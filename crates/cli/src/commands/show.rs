@@ -1,19 +1,27 @@
+use crate::commands::diff::stat_entries;
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read};
 use crate::target::Target;
 use crate::views;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{CommitNode, DiffFile, DiffTarget, GraphPageRequest, GraphSeedFilter};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use shared_types::{
+    CommitNode, DiffFile, DiffFileStats, DiffTarget, GraphPageRequest, GraphSeedFilter,
+};
+use std::path::{Component, Path};
+use workspace_runtime::reads::ReadOperation;
 
 const COMMAND: &str = "show";
 const COMMIT_PREFIX: &str = "commit ";
+const BINARY_FILE: &str = "binary file cannot be displayed";
+const STAT_REQUIRES_REVISION: &str = "--stat cannot be combined with REV:PATH";
+const INVALID_TREE_PATH: &str = "revision path must be relative and contain no '..' or NUL";
 
 #[derive(Serialize)]
 struct ShowResult {
     commit: CommitNode,
     files: Vec<DiffFile>,
+    stats: Vec<DiffFileStats>,
 }
 
 #[derive(Serialize)]
@@ -22,7 +30,18 @@ struct ShowListing {
     data: ShowResult,
 }
 
-pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
+pub async fn run(
+    target: &Target,
+    revision: &str,
+    no_patch: bool,
+    stat: bool,
+) -> Result<Output, Failure> {
+    if let Some((revision, path)) = revision.split_once(':') {
+        if stat {
+            return Err(Error::Validation { reason: STAT_REQUIRES_REVISION.to_owned() }.into());
+        }
+        return file_at_revision(target, revision, path).await;
+    }
     let sha = resolve_revision(target, COMMAND, revision).await?;
     let request = GraphPageRequest {
         seed_filter: Some(GraphSeedFilter { hidden_refs: Vec::new(), solo_ref: Some(sha.clone()) }),
@@ -31,31 +50,94 @@ pub async fn run(target: &Target, revision: &str) -> Result<Output, Failure> {
         limit: 1,
     };
     let page = target.read(ReadOperation::GraphPage { request }).await?;
-    let ReadResult::GraphPage(page) = page else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(page, GraphPage(page), COMMAND);
     let commit = page
         .nodes
         .into_iter()
         .next()
         .ok_or_else(|| Error::RevisionNotFound { revision: revision.to_owned() })?;
+    if no_patch {
+        let text = header(&commit);
+        return Output::new(
+            COMMAND,
+            &ShowListing {
+                operation: COMMAND,
+                data: ShowResult { commit, files: Vec::new(), stats: Vec::new() },
+            },
+            text,
+        );
+    }
     let diff_target = match commit.parents.first() {
         Some(parent) => DiffTarget::TreeToTree { old_sha: parent.clone(), new_sha: sha },
         None => DiffTarget::EmptyTreeToTree { new_sha: sha },
     };
-    let result = target.read(ReadOperation::Diff { target: diff_target }).await?;
-    let ReadResult::Diff(files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
-    let text = format!(
-        "{COMMIT_PREFIX}{}\n{}\n\n{}",
-        views::sanitize(&commit.sha),
-        views::sanitize(&commit.summary),
-        views::diff_patch(&files)
-    );
+    if stat {
+        let stats = stat_entries(target, COMMAND, diff_target, Vec::new(), false).await?;
+        let text = format!("{}\n\n{}", header(&commit), views::diff_stats(&stats));
+        return Output::new(
+            COMMAND,
+            &ShowListing {
+                operation: COMMAND,
+                data: ShowResult { commit, files: Vec::new(), stats },
+            },
+            text,
+        );
+    }
+    let result =
+        target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await?;
+    expect_read!(result, Diff(mut files), COMMAND);
+    let text = format!("{}\n\n{}", header(&commit), views::diff_patch(&files));
+    files
+        .iter_mut()
+        .flat_map(|file| file.hunks.iter_mut())
+        .flat_map(|hunk| hunk.lines.iter_mut())
+        .for_each(|line| line.raw_content.clear());
     Output::new(
         COMMAND,
-        &ShowListing { operation: COMMAND, data: ShowResult { commit, files } },
+        &ShowListing { operation: COMMAND, data: ShowResult { commit, files, stats: Vec::new() } },
         text,
+    )
+}
+
+fn header(commit: &CommitNode) -> String {
+    format!("{COMMIT_PREFIX}{}\n{}", views::sanitize(&commit.sha), views::sanitize(&commit.summary))
+}
+
+#[derive(Serialize)]
+struct ShowFileAtRevision {
+    operation: &'static str,
+    data: ShowFileAtRevisionData,
+}
+
+#[derive(Serialize)]
+struct ShowFileAtRevisionData {
+    revision: String,
+    path: String,
+    content: String,
+}
+
+async fn file_at_revision(target: &Target, revision: &str, path: &str) -> Result<Output, Failure> {
+    let candidate = Path::new(path);
+    if candidate.is_absolute()
+        || path.contains('\0')
+        || candidate.components().any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(Error::Validation { reason: INVALID_TREE_PATH.to_owned() }.into());
+    }
+    let sha = resolve_revision(target, COMMAND, revision).await?;
+    let path = path.to_owned();
+    let result = target
+        .read(ReadOperation::FileAtRevision { path: path.clone(), revision: sha.clone() })
+        .await?;
+    expect_read!(result, FileAtRevision(bytes), COMMAND);
+    let content = String::from_utf8(bytes)
+        .map_err(|_| Error::FileInspectionRefused { path: path.clone(), reason: BINARY_FILE })?;
+    Output::new(
+        COMMAND,
+        &ShowFileAtRevision {
+            operation: COMMAND,
+            data: ShowFileAtRevisionData { revision: sha, path, content: content.clone() },
+        },
+        content,
     )
 }

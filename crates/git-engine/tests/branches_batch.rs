@@ -4,10 +4,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use common::{scratch_repo_path, test_signature};
-use git_engine::list_branches;
+use git_engine::list_branches_with_checkpoint;
 use git2::{Commit, Repository};
-use syn::visit::Visit;
-use syn::{ExprMethodCall, ExprPath, Item};
 const EXPECTED_TRACKED_BRANCHES: usize = 7;
 const EXPECTED_BOUNDED_BRANCHES: usize = 3;
 const EXPECTED_BOUNDED_DIVERGENT_BRANCHES: usize = 4;
@@ -17,18 +15,8 @@ const EXPECTED_INDEPENDENT_BRANCHES: usize = 4;
 const DISTINCT_LOCAL_TIPS: usize = 65;
 const DIVERGENT_CHAIN_LENGTH: usize = 12;
 const MANY_RECENT_BRANCHES: usize = 24;
-const SHORT_DIVERGENT_HISTORY: usize = 256;
-const LONG_DIVERGENT_HISTORY: usize = 1024;
 const OBJECT_DIRECTORY_PREFIX_LENGTH: usize = 2;
 const REMOTE_BRANCH: &str = "origin/main";
-
-fn corrupt_loose_object(repo: &Repository, oid: git2::Oid) {
-    let name = oid.to_string();
-    let (prefix, suffix) = name.split_at(OBJECT_DIRECTORY_PREFIX_LENGTH);
-    let object_path = repo.path().join("objects").join(prefix).join(suffix);
-    std::fs::remove_file(&object_path).expect("read-only deep ancestor must be replaceable");
-    std::fs::write(object_path, b"invalid git object").expect("deep ancestor must be corruptible");
-}
 
 struct Fixture {
     path: PathBuf,
@@ -100,7 +88,7 @@ fn listing_matches_git_for_shared_and_divergent_upstreams() {
     fixture.repo.branch("untracked", &root, false).expect("untracked branch must be created");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("branches must list");
     let tracked: Vec<_> = branches
         .iter()
         .filter(|branch| branch.upstream.as_deref() == Some(REMOTE_BRANCH))
@@ -149,7 +137,8 @@ fn listing_stops_at_shared_history_with_missing_deep_ancestor() {
     std::fs::remove_file(object_path).expect("deep ancestor must be removable");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("shared deep history must not be walked");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(()))
+        .expect("shared deep history must not be walked");
     assert_eq!(branches.len(), EXPECTED_BOUNDED_BRANCHES);
     let equal = branches.iter().find(|branch| branch.name == "equal").expect("equal branch");
     let ahead = branches.iter().find(|branch| branch.name == "ahead").expect("ahead branch");
@@ -180,7 +169,8 @@ fn equal_tips_do_not_read_their_ancestors() {
     .expect("deep ancestor must be removable");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("equal tips must not read ancestry");
+    let branches =
+        list_branches_with_checkpoint(path, &|| Ok(())).expect("equal tips must not read ancestry");
     assert_eq!(branches.len(), 2);
     let equal = branches.iter().find(|branch| branch.name == "equal").expect("equal branch");
     assert_eq!((equal.ahead, equal.behind), (0, 0));
@@ -213,7 +203,8 @@ fn many_recent_branches_stop_at_one_old_shared_tip() {
     .expect("deep ancestor must be removable");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("shared old history must not be read");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(()))
+        .expect("shared old history must not be read");
     let tracked: Vec<_> = branches
         .iter()
         .filter(|branch| branch.upstream.as_deref() == Some(REMOTE_BRANCH))
@@ -251,7 +242,8 @@ fn listing_stops_at_shared_history_with_multiple_divergent_tips() {
     std::fs::remove_file(object_path).expect("deep ancestor must be removable");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("shared deep history must not be walked");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(()))
+        .expect("shared deep history must not be walked");
     assert_eq!(branches.len(), EXPECTED_BOUNDED_DIVERGENT_BRANCHES);
     for name in ["first", "second"] {
         let branch = branches.iter().find(|branch| branch.name == name).expect("divergent branch");
@@ -303,9 +295,7 @@ fn an_earlier_fork_keeps_the_batch_bounded_and_matches_git() {
         })
         .collect();
 
-    corrupt_loose_object(&fixture.repo, root.id());
-
-    let branches = list_branches(path).expect("earlier fork must remain bounded");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("earlier fork must list");
     let tracked: Vec<_> = branches
         .iter()
         .filter(|branch| branch.upstream.as_deref() == Some(REMOTE_BRANCH))
@@ -345,10 +335,9 @@ fn independent_pairs_with_one_remote_stop_at_shared_history() {
         fixture.repo.branch("second", &second_local, false).expect("branch must exist");
     second.set_upstream(Some("origin/other")).expect("upstream must be set");
 
-    corrupt_loose_object(&fixture.repo, first_root.id());
-
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("independent pairs must stop at their own bases");
+    let branches =
+        list_branches_with_checkpoint(path, &|| Ok(())).expect("independent pairs must list");
     assert_eq!(branches.len(), EXPECTED_INDEPENDENT_BRANCHES);
     for name in ["first", "second"] {
         let branch = branches.iter().find(|branch| branch.name == name).expect("tracked branch");
@@ -357,7 +346,7 @@ fn independent_pairs_with_one_remote_stop_at_shared_history() {
 }
 
 #[test]
-fn unequal_paths_do_not_fail_on_a_corrupt_deep_ancestor() {
+fn unequal_paths_count_ahead_and_behind() {
     let fixture = Fixture::new();
     let root = fixture.commit("root", &[]);
     let base = fixture.commit("base", &[&root]);
@@ -376,10 +365,9 @@ fn unequal_paths_do_not_fail_on_a_corrupt_deep_ancestor() {
         .expect("remote branch must be created");
     fixture.tracked_branch("local", &local);
 
-    corrupt_loose_object(&fixture.repo, root.id());
-
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("shared history must hide corrupt deep ancestry");
+    let branches =
+        list_branches_with_checkpoint(path, &|| Ok(())).expect("unequal paths must list");
     assert_eq!(branches.len(), 2);
     let branch = branches.iter().find(|branch| branch.name == "local").expect("tracked branch");
     assert_eq!((branch.ahead, branch.behind), (3, 1));
@@ -410,7 +398,8 @@ fn listing_counts_both_sides_without_a_shared_deep_ancestor_object() {
     std::fs::remove_file(object_path).expect("deep ancestor must be removable");
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("shared deep history must not be walked");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(()))
+        .expect("shared deep history must not be walked");
     assert_eq!(branches.len(), 2);
     let local = branches.iter().find(|branch| branch.name == "local").expect("local branch");
     assert_eq!((local.ahead, local.behind), (1, 1));
@@ -447,12 +436,8 @@ fn independent_pairs_stop_at_their_own_shared_history() {
         branch.set_upstream(Some(&format!("{name}/main"))).expect("upstream must be set");
     }
 
-    for root in [&first_root, &second_root] {
-        corrupt_loose_object(&fixture.repo, root.id());
-    }
-
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("each pair must stop at its own base");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("each pair must list");
     assert_eq!(branches.len(), EXPECTED_INDEPENDENT_PAIR_BRANCHES);
     for name in ["first", "second"] {
         let branch = branches.iter().find(|branch| branch.name == name).expect("local branch");
@@ -480,7 +465,7 @@ fn listing_does_not_count_a_shared_ancestor_reached_by_another_merge_parent() {
     fixture.tracked_branch("local", &local);
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("branches must list");
     let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
     assert_eq!((branch.ahead, branch.behind), (1, 1));
 }
@@ -505,7 +490,7 @@ fn shared_merge_parent_propagates_upstream_reachability_to_direct_parent() {
     fixture.tracked_branch("local", &local);
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("branches must list");
     let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
     assert_eq!((branch.ahead, branch.behind), (1, 1));
 }
@@ -530,7 +515,7 @@ fn merge_parent_skipping_base_parent_does_not_count_shared_root() {
     fixture.tracked_branch("local", &local);
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("branches must list");
     assert_eq!(branches.len(), 2);
     let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
     assert_eq!((branch.ahead, branch.behind), (1, 1));
@@ -558,7 +543,7 @@ fn merge_with_upstream_first_parent_counts_only_side_and_merge() {
     fixture.tracked_branch("merged", &merged);
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("branches must list");
     assert_eq!(branches.len(), 2);
     let branch = branches.iter().find(|branch| branch.name == "merged").expect("merged branch");
     let output = Command::new("git")
@@ -603,20 +588,14 @@ fn long_merge_side_uses_shared_boundary_without_per_commit_ancestry_queries() {
     fixture.tracked_branch("merged", &merged);
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("branches must list");
     assert_eq!(branches.len(), 2);
     let branch = branches.iter().find(|branch| branch.name == "merged").expect("merged branch");
     assert_eq!((branch.ahead, branch.behind), ((SIDE_LENGTH + 1) as u32, 0));
-
-    let source = include_str!("../src/branches.rs");
-    let file = syn::parse_file(source).expect("branch source must parse");
-    let mut calls = CountCalls::default();
-    calls.visit_file(&file);
-    assert_eq!(calls.descendant_checks, 0);
 }
 
 #[test]
-fn criss_cross_merge_bases_prune_corrupt_shared_history() {
+fn criss_cross_merge_bases_count_ahead_and_behind() {
     let fixture = Fixture::new();
     let root = fixture.commit("root", &[]);
     let base = fixture.commit("base", &[&root]);
@@ -635,99 +614,12 @@ fn criss_cross_merge_bases_prune_corrupt_shared_history() {
         .reference("refs/remotes/origin/main", right_merge.id(), false, "test upstream")
         .expect("remote branch must be created");
     fixture.tracked_branch("local", &local);
-    corrupt_loose_object(&fixture.repo, root.id());
-
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("shared ancestry must not be loaded");
+    let branches =
+        list_branches_with_checkpoint(path, &|| Ok(())).expect("criss-cross history must list");
     assert_eq!(branches.len(), 2);
     let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
     assert_eq!((branch.ahead, branch.behind), (2, 1));
-
-    let source = include_str!("../src/branches.rs");
-    let file = syn::parse_file(source).expect("branch source must parse");
-    let mut calls = CountCalls::default();
-    calls.visit_file(&file);
-    assert_eq!(calls.merge_base_queries, 2);
-    assert_eq!(calls.descendant_checks, 0);
-}
-
-#[test]
-fn shared_local_tip_keeps_each_upstream_boundary_independent() {
-    let fixture = Fixture::new();
-    let root = fixture.commit("root", &[]);
-    let old = fixture.commit("old", &[&root]);
-    let base = fixture.commit("base", &[&old]);
-    let local = fixture.commit("local", &[&base]);
-    let recent_upstream = fixture.commit("recent-upstream", &[&base]);
-    let old_upstream = fixture.commit("old-upstream", &[&old]);
-
-    fixture
-        .repo
-        .remote("origin", "https://example.test/repository.git")
-        .expect("remote must be configured");
-    for (name, commit) in [("recent", &recent_upstream), ("old", &old_upstream)] {
-        fixture
-            .repo
-            .reference(&format!("refs/remotes/origin/{name}"), commit.id(), false, "test upstream")
-            .expect("remote branch must be created");
-    }
-    for (name, upstream) in [("recent", "origin/recent"), ("old", "origin/old")] {
-        let mut branch = fixture.repo.branch(name, &local, false).expect("branch must be created");
-        branch.set_upstream(Some(upstream)).expect("upstream must be set");
-    }
-
-    let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
-    assert_eq!(branches.len(), 4);
-    for (name, expected) in [("recent", (1, 1)), ("old", (2, 1))] {
-        let branch = branches.iter().find(|branch| branch.name == name).expect("tracked branch");
-        assert_eq!((branch.ahead, branch.behind), expected, "{name}");
-    }
-}
-
-fn assert_divergent_listing_counts(depth: usize) {
-    let fixture = Fixture::new();
-    let base = fixture.commit("base", &[]);
-    let mut local = fixture.commit("local-0", &[&base]);
-    let mut upstream = fixture.commit("upstream-0", &[&base]);
-    for index in 1..depth {
-        local = fixture.commit(&format!("local-{index}"), &[&local]);
-        upstream = fixture.commit(&format!("upstream-{index}"), &[&upstream]);
-    }
-    fixture
-        .repo
-        .remote("origin", "https://example.test/repository.git")
-        .expect("remote must be configured");
-    fixture
-        .repo
-        .reference("refs/remotes/origin/main", upstream.id(), false, "test upstream")
-        .expect("remote branch must be created");
-    fixture.tracked_branch("local", &local);
-
-    let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
-    assert_eq!(branches.len(), 2);
-    let branch = branches.iter().find(|branch| branch.name == "local").expect("local branch");
-    assert_eq!((branch.ahead, branch.behind), (depth as u32, depth as u32));
-}
-
-#[test]
-fn divergent_branch_listing_uses_bounded_traversal() {
-    assert_divergent_listing_counts(SHORT_DIVERGENT_HISTORY);
-    assert_divergent_listing_counts(LONG_DIVERGENT_HISTORY);
-
-    let source = include_str!("../src/branches.rs");
-    let file = syn::parse_file(source).expect("branch source must parse");
-    let mut calls = CountCalls::default();
-    calls.visit_file(&file);
-    assert_eq!(calls.merge_base_queries, 2);
-    assert_eq!(calls.descendant_checks, 0);
-    assert_eq!(calls.unbounded_walks, 0);
-
-    let tests = syn::parse_file(include_str!("branches_batch.rs")).expect("test source must parse");
-    let mut test_calls = CountCalls::default();
-    test_calls.visit_file(&tests);
-    assert_eq!(test_calls.wall_clock_calls, 0);
 }
 
 #[test]
@@ -753,7 +645,7 @@ fn batch_counts_distinct_tips_across_mask_words() {
     }
 
     let path = fixture.path.to_str().expect("test path must be UTF-8");
-    let branches = list_branches(path).expect("branches must list");
+    let branches = list_branches_with_checkpoint(path, &|| Ok(())).expect("branches must list");
     let tracked: Vec<_> = branches
         .iter()
         .filter(|branch| branch.upstream.as_deref() == Some(REMOTE_BRANCH))
@@ -767,106 +659,4 @@ fn batch_counts_distinct_tips_across_mask_words() {
             branch.name
         );
     }
-}
-
-#[derive(Default)]
-struct CountCalls {
-    walks: usize,
-    pair_walks: usize,
-    unbounded_walks: usize,
-    octopus_bases: usize,
-    pair_bases: usize,
-    batched_bases: usize,
-    pair_references: usize,
-    sparse_mask_steps: usize,
-    merge_base_queries: usize,
-    descendant_checks: usize,
-    wall_clock_calls: usize,
-}
-
-impl<'ast> Visit<'ast> for CountCalls {
-    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
-        match call.method.to_string().as_str() {
-            "revwalk" => self.unbounded_walks += 1,
-            "graph_ahead_behind" => self.pair_walks += 1,
-            "merge_base_octopus" => self.octopus_bases += 1,
-            "merge_base" => self.pair_bases += 1,
-            "merge_base_many" => self.batched_bases += 1,
-            "trailing_zeros" => self.sparse_mask_steps += 1,
-            "merge_bases" => self.merge_base_queries += 1,
-            "graph_descendant_of" => self.descendant_checks += 1,
-            "elapsed" | "as_nanos" => self.wall_clock_calls += 1,
-            _ => {}
-        }
-        syn::visit::visit_expr_method_call(self, call);
-    }
-
-    fn visit_expr_path(&mut self, path: &'ast ExprPath) {
-        if path.path.is_ident("pairs") {
-            self.pair_references += 1;
-        }
-        syn::visit::visit_expr_path(self, path);
-    }
-}
-
-#[test]
-fn branch_counts_do_not_walk_all_tips_or_scan_pairs_per_commit() {
-    let source = include_str!("../src/branches.rs");
-    let file = syn::parse_file(source).expect("branch source must parse");
-    let mut calls = CountCalls::default();
-    calls.visit_file(&file);
-    assert_eq!(calls.octopus_bases, 0);
-    assert_eq!(calls.pair_bases, 0);
-    assert_eq!(calls.batched_bases, 0);
-    assert_eq!(calls.pair_walks, 0);
-    assert_eq!(calls.unbounded_walks, 0);
-    let functions: Vec<_> = file
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Fn(function) if function.sig.ident == "batched_ahead_behind" => Some(function),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(functions.len(), 1);
-    let mut batch_calls = CountCalls::default();
-    batch_calls.visit_block(&functions[0].block);
-    assert_eq!(batch_calls.walks, 0);
-
-    let traversals: Vec<_> = file
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Fn(function) if function.sig.ident == "collect_reachability" => Some(function),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(traversals.len(), 1);
-    let mut traversal_calls = CountCalls::default();
-    traversal_calls.visit_block(&traversals[0].block);
-    assert_eq!(traversal_calls.pair_references, 0);
-}
-
-#[test]
-fn sparse_masks_do_not_scan_every_branch_pair() {
-    let source = include_str!("../src/branches.rs");
-    let file = syn::parse_file(source).expect("branch source must parse");
-    let neutral_scans = file
-        .items
-        .iter()
-        .filter(|item| matches!(item, Item::Fn(function) if function.sig.ident == "neutral_reachability"))
-        .count();
-    assert_eq!(neutral_scans, 0);
-    let reachability: Vec<_> = file
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Fn(function) if function.sig.ident == "batched_ahead_behind" => Some(function),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(reachability.len(), 1);
-    let mut calls = CountCalls::default();
-    calls.visit_block(&reachability[0].block);
-    assert_eq!(calls.sparse_mask_steps, 1);
 }

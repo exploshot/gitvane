@@ -24,6 +24,27 @@ const DNS_MARKERS: [&str; 4] = ["dns", "name resolution", "failed to lookup", "n
 const TIMEOUT_MARKERS: [&str; 2] = ["timed out", "timeout"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialSource {
+    Stored,
+    Supplied,
+}
+
+impl CredentialSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Stored => "stored",
+            Self::Supplied => "supplied",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyExpectation {
+    Json,
+    Opaque,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionFailure {
     Dns,
     Timeout,
@@ -32,16 +53,39 @@ pub enum ConnectionFailure {
     ProxyAuthentication,
     Routing,
     Redirect,
+    Moved,
+    NotFound,
     Authentication,
     Authorization,
     RateLimited,
     UnsupportedVersion,
     ServerUnavailable,
+    EmptyResponse,
+    MalformedResponse,
     Protocol,
     Unclassified,
 }
 
 impl ConnectionFailure {
+    pub fn detail_for(self, source: CredentialSource, resource: Option<&str>) -> String {
+        match (self, resource) {
+            (Self::Authentication, _) => {
+                format!("the {} credential was rejected by the provider", source.label())
+            }
+            (Self::Authorization, _) => {
+                format!("the {} credential lacks the required scope", source.label())
+            }
+            (Self::NotFound, Some(resource)) => {
+                format!("the requested {resource} was not found")
+            }
+            (Self::Moved, Some(resource)) => format!(
+                "the {resource} has moved permanently; the redirect was not followed, \
+                 refresh the repository link"
+            ),
+            (other, _) => other.detail().to_owned(),
+        }
+    }
+
     pub fn detail(self) -> &'static str {
         match self {
             Self::Dns => "the provider host name could not be resolved",
@@ -51,16 +95,24 @@ impl ConnectionFailure {
             Self::ProxyAuthentication => "the configured proxy rejected its authentication",
             Self::Routing => "the provider host could not be reached",
             Self::Redirect => "the provider redirected the request to another location",
+            Self::Moved => "the resource has moved permanently; the redirect was not followed",
+            Self::NotFound => "the requested resource was not found",
             Self::Authentication => "the stored credential was rejected by the provider",
             Self::Authorization => "the stored credential lacks the required scope",
             Self::RateLimited => "the provider rate limit is exhausted",
             Self::UnsupportedVersion => "the provider version does not support this endpoint",
             Self::ServerUnavailable => "the provider reported a server-side failure",
+            Self::EmptyResponse => "the provider returned an empty response",
+            Self::MalformedResponse => "the provider returned a body that is not valid JSON",
             Self::Protocol => "the provider response did not match the expected contract",
             Self::Unclassified => {
                 "the provider transport failure could not be classified; its delivery is unknown"
             }
         }
+    }
+
+    pub fn halves_page(self) -> bool {
+        matches!(self, Self::Timeout | Self::ServerUnavailable | Self::MalformedResponse)
     }
 
     pub fn retryable(self) -> bool {
@@ -69,6 +121,7 @@ impl ConnectionFailure {
             Self::Timeout
                 | Self::RateLimited
                 | Self::ServerUnavailable
+                | Self::EmptyResponse
                 | Self::Routing
                 | Self::Unclassified
         )
@@ -187,6 +240,8 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
 }
 
 const NOT_MODIFIED: u16 = 304;
+const MOVED_PERMANENTLY: u16 = 301;
+const PERMANENT_REDIRECT: u16 = 308;
 const UNAUTHORIZED: u16 = 401;
 const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
@@ -199,7 +254,10 @@ pub const MAX_RATE_LIMIT_MESSAGE_SCAN_BYTES: usize = 4_096;
 const SECONDARY_RATE_LIMIT_MARKERS: [&[u8]; 2] = [b"secondary rate limit", b"abuse detection"];
 
 pub fn is_secondary_rate_limit(status: StatusCode, headers: &HeaderMap) -> bool {
-    status.as_u16() == FORBIDDEN && headers.contains_key(RETRY_AFTER_HEADER)
+    status.as_u16() == FORBIDDEN
+        && headers.contains_key(RETRY_AFTER_HEADER)
+        && read_first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)
+            == HeaderReading::Value(EXHAUSTED_BUDGET)
 }
 
 fn names_secondary_rate_limit(body: &[u8]) -> bool {
@@ -219,6 +277,7 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
         && read_first_numeric_header(headers, &RATE_LIMIT_REMAINING_HEADERS)
             == HeaderReading::Value(EXHAUSTED_BUDGET);
     match code {
+        MOVED_PERMANENTLY | PERMANENT_REDIRECT => Some(ConnectionFailure::Moved),
         _ if status.is_redirection() => Some(ConnectionFailure::Redirect),
         TOO_MANY_REQUESTS => Some(ConnectionFailure::RateLimited),
         FORBIDDEN if exhausted || is_secondary_rate_limit(status, headers) => {
@@ -227,7 +286,8 @@ pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<Connec
         UNAUTHORIZED => Some(ConnectionFailure::Authentication),
         PROXY_AUTHENTICATION => Some(ConnectionFailure::ProxyAuthentication),
         FORBIDDEN => Some(ConnectionFailure::Authorization),
-        NOT_FOUND | CONFLICT | UNPROCESSABLE => Some(ConnectionFailure::Protocol),
+        NOT_FOUND => Some(ConnectionFailure::NotFound),
+        CONFLICT | UNPROCESSABLE => Some(ConnectionFailure::Protocol),
         _ if status.is_server_error() => Some(ConnectionFailure::ServerUnavailable),
         _ => Some(ConnectionFailure::Protocol),
     }
@@ -255,9 +315,13 @@ pub fn classify_conditional_response(
     headers: &HeaderMap,
     body: &[u8],
     validator_sent: bool,
+    expectation: BodyExpectation,
 ) -> Option<ConnectionFailure> {
     if validator_sent && status.as_u16() == NOT_MODIFIED {
         return None;
+    }
+    if expectation == BodyExpectation::Json && status == StatusCode::OK && body.is_empty() {
+        return Some(ConnectionFailure::EmptyResponse);
     }
     classify_response(status, headers, body)
 }

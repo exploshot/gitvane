@@ -30,8 +30,8 @@ fn cancellation_refusal_is_shared_with_worker_consumers() {
 #[derive(Default)]
 struct Clock(AtomicU64);
 impl LeaseClock for Clock {
-    fn now(&self) -> Duration {
-        Duration::from_secs(self.0.load(Ordering::Acquire))
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        Ok(Duration::from_secs(self.0.load(Ordering::Acquire)))
     }
 }
 struct Authority {
@@ -47,6 +47,13 @@ impl WorktreeAuthority for Authority {
     }
     fn validate(&self) -> Result<(), LeaseError> {
         if self.valid.load(Ordering::Acquire) { Ok(()) } else { Err(LeaseError::AuthorityRefused) }
+    }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
     }
 }
 struct Fixture {

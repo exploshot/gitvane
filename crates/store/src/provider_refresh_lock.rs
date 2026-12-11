@@ -1,0 +1,51 @@
+use std::path::PathBuf;
+
+use shared_errors::Result;
+
+#[cfg(not(unix))]
+use crate::error::store_failure;
+
+#[cfg(unix)]
+const REFRESH_LOCK_SUFFIX: &str = "-oauth-refresh-";
+const REFRESH_LOCK_OPERATION: &str = "provider_oauth_refresh_lock";
+const REFRESH_LOCK_TABLE: &str = "provider_profiles_v1";
+
+#[derive(Clone)]
+pub struct ProviderRefreshLock {
+    #[cfg(unix)]
+    database_path: PathBuf,
+}
+
+impl ProviderRefreshLock {
+    pub(crate) fn new(database_path: PathBuf) -> Self {
+        #[cfg(unix)]
+        {
+            Self { database_path }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = database_path;
+            Self {}
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn acquire(&self, connection_id: &str) -> Result<std::os::fd::OwnedFd> {
+        crate::sidecar_lock::acquire(
+            &self.database_path,
+            REFRESH_LOCK_SUFFIX,
+            connection_id,
+            REFRESH_LOCK_OPERATION,
+            REFRESH_LOCK_TABLE,
+        )
+    }
+
+    #[cfg(not(unix))]
+    pub fn acquire(&self, _: &str) -> Result<()> {
+        Err(store_failure(
+            REFRESH_LOCK_OPERATION,
+            REFRESH_LOCK_TABLE,
+            "provider OAuth refresh locking requires Unix",
+        ))
+    }
+}

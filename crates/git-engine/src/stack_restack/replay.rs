@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git2::{Commit, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
+use git2::{Commit, ErrorCode, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
 use super::StackRestackCancellation;
+use super::refs::branch_tip;
 use super::synthetic_anchor::{Anchors, Transport};
 use crate::repository::git_err;
 use crate::stack_graph::{ValidatedStack, rejected};
@@ -241,9 +242,15 @@ pub(super) fn restack_lines(
             }));
         }
         let parent_branch = primary.parent_branch.clone();
-        let fork = Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
         let original_tip =
             original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
+        let recorded_fork =
+            Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
+        let parent_tip = match original_tips.get(&parent_branch) {
+            Some(tip) => *tip,
+            None => branch_tip(repository, &parent_branch)?,
+        };
+        let fork = advanced_fork(repository, parent_tip, recorded_fork, original_tip)?;
         let secondary_parent = match secondary_edges.first() {
             Some(edge) => Some(SecondaryParent::StackNode {
                 parent_branch: edge.parent_branch.clone(),
@@ -268,6 +275,23 @@ pub(super) fn restack_lines(
         });
     }
     Ok(lines)
+}
+
+pub(crate) fn advanced_fork(
+    repository: &Repository,
+    parent_tip: Oid,
+    recorded_fork: Oid,
+    original_tip: Oid,
+) -> Result<Oid, Error> {
+    let base = match repository.merge_base(parent_tip, original_tip) {
+        Ok(base) => base,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(recorded_fork),
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    let advanced = repository
+        .graph_descendant_of(base, recorded_fork)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(if advanced { base } else { recorded_fork })
 }
 
 fn detect_external_secondary(
@@ -462,6 +486,7 @@ pub(super) struct ReplayContext<'ctx, 'anchor> {
     pub anchors: &'ctx mut Anchors<'anchor>,
     pub lines: &'ctx [RestackLine],
     pub line: &'ctx RestackLine,
+    pub policy: crate::StructuralPolicy,
 }
 
 pub(super) fn replay_commits(
@@ -471,11 +496,11 @@ pub(super) fn replay_commits(
     onto: Oid,
     secondary_tip: Option<Oid>,
 ) -> Result<Replay, Error> {
-    let ReplayContext { repository, anchors, lines, line } = context;
+    let ReplayContext { repository, anchors, lines, line, policy } = context;
     let mut base = onto;
     let mut tier_two: Option<Option<Transport<'_>>> = None;
     let mut tier = StackResolutionTier::CherryPick;
-    let structural_enabled = structural::enabled(repository)?;
+    let structural_enabled = policy.is_enabled();
     for (position, picked) in commits.iter().enumerate().skip(start) {
         let picked_commit =
             repository.find_commit(*picked).map_err(|err| git_err(OPERATION, err))?;
@@ -713,7 +738,7 @@ fn replay_independent(
     Ok(Some(base))
 }
 
-pub(super) fn commit_like(
+pub(crate) fn commit_like(
     repository: &Repository,
     original: &Commit<'_>,
     tree: Oid,
@@ -926,7 +951,7 @@ fn changed_paths(
     Ok(paths)
 }
 
-pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
+pub(crate) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
         let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
@@ -939,15 +964,21 @@ pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     Ok(paths.into_iter().collect())
 }
 
+pub(super) struct DriveOptions<'a> {
+    pub cancellation: &'a dyn StackRestackCancellation,
+    pub selected: &'a BTreeSet<String>,
+    pub policy: crate::StructuralPolicy,
+}
+
 pub(super) fn drive<'a>(
     repository: &Repository,
     anchors: &mut Anchors<'_>,
     trunk_branch: &str,
     trunk_tip: Oid,
     lines: &'a [RestackLine],
-    cancellation: &dyn StackRestackCancellation,
-    selected: &BTreeSet<String>,
+    options: DriveOptions<'_>,
 ) -> Result<Driven<'a>, Error> {
+    let DriveOptions { cancellation, selected, policy } = options;
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
     let mut stops = Stops::default();
     let mut requested = false;
@@ -971,9 +1002,8 @@ pub(super) fn drive<'a>(
                     anchors,
                     lines,
                     line,
-                    parent_tip,
-                    secondary_tip,
-                    carry,
+                    ReplayLineBase { parent_tip, secondary_tip, carry },
+                    policy,
                 )?;
                 let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
                 (outcome, cause)
@@ -1014,6 +1044,7 @@ pub(super) fn drive_seeded<'a>(
     trunk_tip: Oid,
     lines: &'a [RestackLine],
     mut seeds: BTreeMap<String, Seed>,
+    policy: crate::StructuralPolicy,
 ) -> Result<Driven<'a>, Error> {
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
     let mut stops = Stops::default();
@@ -1030,9 +1061,8 @@ pub(super) fn drive_seeded<'a>(
                             anchors,
                             lines,
                             line,
-                            parent_tip,
-                            secondary_tip,
-                            carry,
+                            ReplayLineBase { parent_tip, secondary_tip, carry },
+                            policy,
                         )?;
                         let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
                         (outcome, cause)
@@ -1110,15 +1140,21 @@ fn unchanged(line: &RestackLine, parent_tip: Oid, secondary_tip: Option<Oid>) ->
         }
 }
 
+struct ReplayLineBase {
+    parent_tip: Oid,
+    secondary_tip: Option<Oid>,
+    carry: Option<Carry>,
+}
+
 fn replay_line(
     repository: &Repository,
     anchors: &mut Anchors<'_>,
     lines: &[RestackLine],
     line: &RestackLine,
-    parent_tip: Oid,
-    secondary_tip: Option<Oid>,
-    carry: Option<Carry>,
+    base: ReplayLineBase,
+    policy: crate::StructuralPolicy,
 ) -> Result<Outcome, Error> {
+    let ReplayLineBase { parent_tip, secondary_tip, carry } = base;
     if unchanged(line, parent_tip, secondary_tip) {
         return Ok(Outcome::Unchanged(line.original_tip));
     }
@@ -1134,7 +1170,7 @@ fn replay_line(
     }
     Ok(
         match replay_commits(
-            ReplayContext { repository, anchors, lines, line },
+            ReplayContext { repository, anchors, lines, line, policy },
             &commits,
             FIRST_POSITION,
             parent_tip,

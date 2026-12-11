@@ -1,4 +1,5 @@
 use crate::VerifiedDaemonArtifact;
+use crate::VerifiedResourceBundle;
 use shared_errors::RemoteConnectError as Error;
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
@@ -35,6 +36,15 @@ impl DeploymentConsentToken {
         let offered = RemoteConsentArtifact::from_manifest(artifact.manifest())?;
         if !self.request.artifacts().contains(&offered) {
             return Err(Error::ConsentArtifactUnapproved);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_resources(&self, bundle: &VerifiedResourceBundle) -> Result<()> {
+        for resource in bundle.consent_resources() {
+            if !self.request.resources().contains(&resource) {
+                return Err(Error::ConsentArtifactUnapproved);
+            }
         }
         Ok(())
     }

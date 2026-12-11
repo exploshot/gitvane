@@ -1,0 +1,502 @@
+use std::collections::HashMap;
+
+use providers::contract::identity::{ProviderInstance, RepositoryLocator};
+use providers::contract::time::SystemClock;
+use providers::transport::origin::InstanceOrigin;
+use shared_errors::Error;
+use shared_types::provider::{ProviderAccountListing, ProviderKind};
+use shared_types::pull_request_inbox::{
+    PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
+    PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxStaleReason, PrInboxStateCounts,
+    PrInboxSyncSummary,
+};
+use shared_types::{PR_INBOX_LIST_LIMIT, PrQueryState, PrTeamMembershipStatus};
+
+use crate::pr_fact_refresh::FactRefreshEmitter;
+use crate::provider_commands::{change_request_browser_url, repository_browser_url};
+use crate::provider_environment::ProviderEnvironment;
+use crate::provider_restore::ProviderRestoreOutcome;
+use crate::pull_request_inbox::{
+    list_pull_request_inbox_service, poll_pull_request_inbox_refreshing_facts,
+    sweep_pull_request_inbox_refreshing_facts,
+};
+use crate::pull_request_inbox_watch::PrInboxWatchSink;
+
+pub const DASHBOARD_PULL_REQUEST_FETCH_LIMIT: u32 = PR_INBOX_LIST_LIMIT;
+pub const DASHBOARD_PULL_REQUEST_BUCKETS: [PrInboxBucket; 2] =
+    [PrInboxBucket::ReviewRequested, PrInboxBucket::Authored];
+pub const DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS: bool = true;
+pub const DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS: usize = 2;
+
+const PAGE_BUCKET_MISMATCH: &str = "dashboard inbox page belongs to another bucket";
+const PULL_REQUEST_NUMBER_INVALID: &str = "dashboard pull request number is not positive";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum DashboardPullRequestFilter {
+    #[default]
+    All,
+    ReviewRequested,
+    Authored,
+}
+
+impl DashboardPullRequestFilter {
+    pub const ORDERED: [Self; 3] = [Self::All, Self::ReviewRequested, Self::Authored];
+
+    pub fn includes(self, bucket: PrInboxBucket) -> bool {
+        match self {
+            Self::All => true,
+            Self::ReviewRequested => bucket == PrInboxBucket::ReviewRequested,
+            Self::Authored => bucket == PrInboxBucket::Authored,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DashboardInboxFailure {
+    Authentication,
+    RateLimited,
+    Offline,
+    Other,
+}
+
+impl From<&PrInboxStaleReason> for DashboardInboxFailure {
+    fn from(reason: &PrInboxStaleReason) -> Self {
+        match reason {
+            PrInboxStaleReason::Authentication => Self::Authentication,
+            PrInboxStaleReason::RateLimited { .. } => Self::RateLimited,
+            PrInboxStaleReason::Offline => Self::Offline,
+            PrInboxStaleReason::RefreshStalled
+            | PrInboxStaleReason::Provider(_)
+            | PrInboxStaleReason::InvalidPage
+            | PrInboxStaleReason::PageCap => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DashboardPullRequestNotice {
+    Reconnect,
+    NeverSynced,
+    Incomplete(DashboardInboxFailure),
+    Truncated,
+    TeamUnavailable,
+    TeamCurrent { teams: usize },
+    TeamRefreshed { teams: usize },
+}
+
+impl DashboardPullRequestNotice {
+    pub fn is_informational(self) -> bool {
+        matches!(self, Self::TeamCurrent { .. } | Self::TeamRefreshed { .. })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DashboardPullRequestAccount {
+    Connected { login: String, web_url: String },
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardPullRequestRow {
+    pub number: u64,
+    pub updated_at: Option<i64>,
+    pub account: DashboardPullRequestAccount,
+    pub repository_web_url: Option<String>,
+    pub inbox_row: PrInboxRow,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardAccountNotice {
+    pub connection_id: String,
+    pub login: Option<String>,
+    pub notice: DashboardPullRequestNotice,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardPullRequestGroup {
+    pub bucket: PrInboxBucket,
+    pub rows: Vec<DashboardPullRequestRow>,
+    pub notice: Option<DashboardPullRequestNotice>,
+    pub account_notices: Vec<DashboardAccountNotice>,
+}
+
+impl DashboardPullRequestGroup {
+    pub fn shows_empty_line(&self) -> bool {
+        self.rows.is_empty() && self.notice.is_none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardAccountIdentity {
+    pub kind: ProviderKind,
+    pub login: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum HiddenByFilter {
+    NotFiltered,
+    Count(usize),
+    Unavailable(Error),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DashboardPullRequestCounts {
+    pub all: usize,
+    pub review_requested: usize,
+    pub authored: usize,
+}
+
+impl DashboardPullRequestCounts {
+    pub fn of(self, filter: DashboardPullRequestFilter) -> usize {
+        match filter {
+            DashboardPullRequestFilter::All => self.all,
+            DashboardPullRequestFilter::ReviewRequested => self.review_requested,
+            DashboardPullRequestFilter::Authored => self.authored,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DashboardPullRequests {
+    pub counts: DashboardPullRequestCounts,
+    pub state_counts: PrInboxStateCounts,
+    pub groups: Vec<DashboardPullRequestGroup>,
+    pub account_identities: HashMap<String, DashboardAccountIdentity>,
+    pub shows_account_login: bool,
+    pub accounts_exist: bool,
+    pub needs_initial_sweep: bool,
+    pub hidden_by_filter: HiddenByFilter,
+}
+
+impl DashboardPullRequests {
+    pub fn build(
+        review_requested: PrInboxPage,
+        authored: PrInboxPage,
+        hidden_by_filter: HiddenByFilter,
+        listing: &ProviderAccountListing,
+    ) -> Result<Self, Error> {
+        let directory = AccountDirectory::new(listing)?;
+        let counts = DashboardPullRequestCounts {
+            all: review_requested.all_count,
+            review_requested: review_requested.review_requested_count,
+            authored: review_requested.authored_count,
+        };
+        let state_counts = review_requested.state_counts;
+        let pages = [review_requested, authored];
+        let needs_initial_sweep = needs_initial_sweep(&pages);
+        let groups = DASHBOARD_PULL_REQUEST_BUCKETS
+            .into_iter()
+            .zip(pages)
+            .map(|(bucket, page)| build_group(bucket, page, &directory))
+            .collect::<Result<Vec<_>, Error>>()?;
+        let account_identities = listing
+            .accounts
+            .iter()
+            .map(|account| {
+                (
+                    account.provider_account_id.clone(),
+                    DashboardAccountIdentity { kind: account.kind, login: account.login.clone() },
+                )
+            })
+            .collect();
+        Ok(Self {
+            counts,
+            state_counts,
+            groups,
+            account_identities,
+            shows_account_login: listing.accounts.len() >= DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS,
+            accounts_exist: accounts_exist(listing),
+            needs_initial_sweep,
+            hidden_by_filter,
+        })
+    }
+
+    pub fn groups_for(
+        &self,
+        filter: DashboardPullRequestFilter,
+    ) -> impl Iterator<Item = &DashboardPullRequestGroup> {
+        self.groups.iter().filter(move |group| filter.includes(group.bucket))
+    }
+}
+
+pub fn dashboard_default_filter() -> PrInboxFilter {
+    PrInboxFilter { query: None, include_drafts: DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS }
+}
+
+pub fn dashboard_inbox_request(
+    bucket: PrInboxBucket,
+    state: &PrQueryState,
+    filter: &PrInboxFilter,
+) -> PrInboxListRequest {
+    PrInboxListRequest {
+        bucket,
+        state: state.clone(),
+        filter: filter.clone(),
+        limit: DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
+        provider_account_id: None,
+        connection_id: None,
+    }
+}
+
+pub fn accounts_exist(listing: &ProviderAccountListing) -> bool {
+    !listing.accounts.is_empty() || !listing.unavailable.is_empty()
+}
+
+pub fn status_notice(
+    bucket: PrInboxBucket,
+    status: &PrInboxAccountStatus,
+) -> Option<DashboardPullRequestNotice> {
+    match &status.state {
+        PrInboxAccountState::ReconnectRequired => Some(DashboardPullRequestNotice::Reconnect),
+        PrInboxAccountState::NeverSynced => Some(DashboardPullRequestNotice::NeverSynced),
+        PrInboxAccountState::Failed { reason } => {
+            Some(DashboardPullRequestNotice::Incomplete(reason.into()))
+        }
+        PrInboxAccountState::Truncated => Some(DashboardPullRequestNotice::Truncated),
+        PrInboxAccountState::Complete
+        | PrInboxAccountState::Partial
+        | PrInboxAccountState::CredentialPending => {
+            team_notice(bucket, status).or_else(|| team_membership_notice(status))
+        }
+    }
+}
+
+pub async fn load_dashboard_pull_requests(
+    environment: &ProviderEnvironment,
+    state: &PrQueryState,
+    filter: &PrInboxFilter,
+) -> Result<DashboardPullRequests, Error> {
+    let provider = environment.provider().as_ref();
+    let store = environment.store().as_ref();
+    let list = |bucket, filter: &PrInboxFilter| {
+        list_pull_request_inbox_service(
+            provider,
+            store,
+            dashboard_inbox_request(bucket, state, filter),
+            &SystemClock,
+        )
+    };
+    let review_requested = list(PrInboxBucket::ReviewRequested, filter).await?;
+    let authored = list(PrInboxBucket::Authored, filter).await?;
+    let default_filter = dashboard_default_filter();
+    let hidden_by_filter = if *filter == default_filter {
+        HiddenByFilter::NotFiltered
+    } else {
+        match list(PrInboxBucket::Authored, &default_filter).await {
+            Ok(page) => HiddenByFilter::Count(page.all_count.saturating_sub(authored.all_count)),
+            Err(error) => HiddenByFilter::Unavailable(error),
+        }
+    };
+    let listing = provider.cached_accounts().await?;
+    DashboardPullRequests::build(review_requested, authored, hidden_by_filter, &listing)
+}
+
+pub async fn dashboard_pull_request_accounts_exist(
+    environment: &ProviderEnvironment,
+) -> Result<bool, Error> {
+    Ok(accounts_exist(&environment.provider().cached_accounts().await?))
+}
+
+pub async fn restore_dashboard_accounts(
+    environment: &ProviderEnvironment,
+    emit: FactRefreshEmitter,
+) -> Result<ProviderRestoreOutcome, Error> {
+    let provider = environment.provider();
+    let outcome = provider.restore_once().await?;
+    if let ProviderRestoreOutcome::Restored(listing) = &outcome {
+        provider.enqueue_fact_refreshes_for_listing(listing, emit).await;
+    }
+    Ok(outcome)
+}
+
+pub async fn sweep_dashboard_pull_requests(
+    environment: &ProviderEnvironment,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxSyncSummary, Error> {
+    sweep_pull_request_inbox_refreshing_facts(
+        environment.provider(),
+        environment.store(),
+        environment.inbox_gate(),
+        &SystemClock,
+        emit,
+    )
+    .await
+}
+
+pub async fn poll_dashboard_pull_requests(
+    environment: &ProviderEnvironment,
+    sink: &PrInboxWatchSink,
+    emit: FactRefreshEmitter,
+) -> Result<PrInboxPollOutcome, Error> {
+    poll_pull_request_inbox_refreshing_facts(
+        environment.provider(),
+        environment.store(),
+        environment.inbox_gate(),
+        sink,
+        &SystemClock,
+        emit,
+    )
+    .await
+}
+
+struct DirectoryAccount {
+    login: String,
+    instance: ProviderInstance,
+}
+
+struct AccountDirectory {
+    accounts: HashMap<String, DirectoryAccount>,
+}
+
+impl AccountDirectory {
+    fn new(listing: &ProviderAccountListing) -> Result<Self, Error> {
+        let accounts = listing
+            .accounts
+            .iter()
+            .map(|account| {
+                let instance = ProviderInstance::new(
+                    account.kind,
+                    account.deployment,
+                    InstanceOrigin::parse(&account.api_origin)?,
+                    InstanceOrigin::parse(&account.web_origin)?,
+                );
+                let login = account.login.clone();
+                Ok((account.connection_id.clone(), DirectoryAccount { login, instance }))
+            })
+            .collect::<Result<HashMap<_, _>, Error>>()?;
+        Ok(Self { accounts })
+    }
+
+    fn login(&self, connection_id: &str) -> Option<String> {
+        self.account(connection_id).map(|account| account.login.clone())
+    }
+
+    fn account(&self, connection_id: &str) -> Option<&DirectoryAccount> {
+        self.accounts.get(connection_id)
+    }
+}
+
+fn bucket_statuses(page: &PrInboxPage) -> impl Iterator<Item = &PrInboxAccountStatus> {
+    page.accounts
+        .iter()
+        .filter(|status| status.bucket.is_none() || status.bucket == Some(page.bucket))
+}
+
+fn team_notice(
+    bucket: PrInboxBucket,
+    status: &PrInboxAccountStatus,
+) -> Option<DashboardPullRequestNotice> {
+    let team_missing = matches!(
+        status.team_membership,
+        Some(PrTeamMembershipStatus::Unavailable { .. })
+            | Some(PrTeamMembershipStatus::RefreshFailed { .. })
+    );
+    (bucket == PrInboxBucket::ReviewRequested && team_missing)
+        .then_some(DashboardPullRequestNotice::TeamUnavailable)
+}
+
+fn team_membership_notice(status: &PrInboxAccountStatus) -> Option<DashboardPullRequestNotice> {
+    match status.team_membership {
+        Some(PrTeamMembershipStatus::Current { teams, .. }) => {
+            Some(DashboardPullRequestNotice::TeamCurrent { teams })
+        }
+        Some(PrTeamMembershipStatus::Refreshed { teams }) => {
+            Some(DashboardPullRequestNotice::TeamRefreshed { teams })
+        }
+        _ => None,
+    }
+}
+
+fn page_notice(page: &PrInboxPage) -> Option<DashboardPullRequestNotice> {
+    let statuses: Vec<&PrInboxAccountStatus> = bucket_statuses(page).collect();
+    let any_state = |predicate: fn(&PrInboxAccountState) -> bool| {
+        statuses.iter().any(|status| predicate(&status.state))
+    };
+    if any_state(|state| matches!(state, PrInboxAccountState::ReconnectRequired)) {
+        return Some(DashboardPullRequestNotice::Reconnect);
+    }
+    if any_state(|state| matches!(state, PrInboxAccountState::NeverSynced)) {
+        return Some(DashboardPullRequestNotice::NeverSynced);
+    }
+    if statuses.is_empty() {
+        return Some(DashboardPullRequestNotice::Incomplete(DashboardInboxFailure::Other));
+    }
+    let failure = statuses.iter().find_map(|status| match &status.state {
+        PrInboxAccountState::Failed { reason } => Some(DashboardInboxFailure::from(reason)),
+        _ => None,
+    });
+    if let Some(failure) = failure {
+        return Some(DashboardPullRequestNotice::Incomplete(failure));
+    }
+    if page.truncated || any_state(|state| matches!(state, PrInboxAccountState::Truncated)) {
+        return Some(DashboardPullRequestNotice::Truncated);
+    }
+    statuses.iter().find_map(|status| team_notice(page.bucket, status))
+}
+
+fn needs_initial_sweep(pages: &[PrInboxPage]) -> bool {
+    let mut statuses = pages.iter().flat_map(|page| page.accounts.iter()).peekable();
+    statuses.peek().is_none()
+        || statuses.any(|status| {
+            status.last_complete_at.is_none()
+                && !matches!(
+                    status.state,
+                    PrInboxAccountState::ReconnectRequired | PrInboxAccountState::CredentialPending
+                )
+        })
+}
+
+fn build_group(
+    bucket: PrInboxBucket,
+    page: PrInboxPage,
+    directory: &AccountDirectory,
+) -> Result<DashboardPullRequestGroup, Error> {
+    if page.bucket != bucket {
+        return Err(Error::Validation { reason: PAGE_BUCKET_MISMATCH.to_owned() });
+    }
+    let notice = page_notice(&page);
+    let account_notices = bucket_statuses(&page)
+        .filter_map(|status| {
+            status_notice(bucket, status).map(|notice| DashboardAccountNotice {
+                connection_id: status.connection_id.clone(),
+                login: directory.login(&status.connection_id),
+                notice,
+            })
+        })
+        .collect();
+    let rows = page
+        .items
+        .into_iter()
+        .map(|row| build_row(row, directory))
+        .collect::<Result<Vec<_>, Error>>()?;
+    Ok(DashboardPullRequestGroup { bucket, rows, notice, account_notices })
+}
+
+fn build_row(
+    row: PrInboxRow,
+    directory: &AccountDirectory,
+) -> Result<DashboardPullRequestRow, Error> {
+    let number = u64::try_from(row.pull_request.number)
+        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
+    let (account, repository_web_url) = match directory.account(&row.connection_id) {
+        Some(directory_account) => {
+            let instance = &directory_account.instance;
+            let locator = RepositoryLocator::parse(&row.repository_full_path)?;
+            (
+                DashboardPullRequestAccount::Connected {
+                    login: directory_account.login.clone(),
+                    web_url: change_request_browser_url(instance, &locator, number)?,
+                },
+                Some(repository_browser_url(instance, &locator)?),
+            )
+        }
+        None => (DashboardPullRequestAccount::Unavailable, None),
+    };
+    Ok(DashboardPullRequestRow {
+        number,
+        updated_at: row.pull_request.provider_updated_at.filter(|updated| *updated > 0),
+        account,
+        repository_web_url,
+        inbox_row: row,
+    })
+}

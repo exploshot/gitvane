@@ -1,32 +1,108 @@
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SurfaceDensity {
     #[default]
     Comfortable,
     Compact,
+    Spacious,
 }
 
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppearanceTheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AppearanceAccent {
+    #[default]
+    Violet,
+    Blue,
+    Teal,
+    Rose,
+    Amber,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ContentWidth {
+    #[default]
+    Fluid,
+    Readable,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiffLayout {
+    #[default]
+    Unified,
+    Split,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GraphHoverLineage {
+    #[default]
+    Ancestors,
+    Descendants,
+    Both,
+}
+
+pub const MIN_UI_FONT_SIZE_PX: u8 = 12;
+pub const MAX_UI_FONT_SIZE_PX: u8 = 18;
+pub const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
+pub const MIN_INTERFACE_SCALE_PERCENT: u16 = 80;
+pub const MAX_INTERFACE_SCALE_PERCENT: u16 = 200;
+pub const DEFAULT_INTERFACE_SCALE_PERCENT: u16 = 100;
+pub const INTERFACE_SCALE_STEP_PERCENT: u16 = 10;
+
+const fn default_ui_font_size_px() -> u8 {
+    DEFAULT_UI_FONT_SIZE_PX
+}
+
+const fn default_interface_scale_percent() -> u16 {
+    DEFAULT_INTERFACE_SCALE_PERCENT
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct GeneralSettings {
     pub restore_session_on_launch: bool,
 }
 
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AppearanceSettings {
     pub density: SurfaceDensity,
+    pub theme: AppearanceTheme,
+    pub accent: AppearanceAccent,
+    #[serde(default = "default_ui_font_size_px")]
+    pub font_size_px: u8,
+    #[serde(default = "default_interface_scale_percent")]
+    pub scale_percent: u16,
+    pub content_width: ContentWidth,
+    pub graph_hover_lineage: GraphHoverLineage,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            density: SurfaceDensity::default(),
+            theme: AppearanceTheme::default(),
+            accent: AppearanceAccent::default(),
+            font_size_px: DEFAULT_UI_FONT_SIZE_PX,
+            scale_percent: DEFAULT_INTERFACE_SCALE_PERCENT,
+            content_width: ContentWidth::default(),
+            graph_hover_lineage: GraphHoverLineage::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchIntegrationDefault {
     #[default]
@@ -35,7 +111,7 @@ pub enum BranchIntegrationDefault {
     Rebase,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct BranchIntegrationSettings {
     pub default_operation: BranchIntegrationDefault,
@@ -51,19 +127,487 @@ impl Default for BranchIntegrationSettings {
     }
 }
 
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
-#[serde(rename_all = "camelCase", default)]
+pub const MIN_GRAPH_PAGE_SIZE: u32 = 100;
+pub const MAX_GRAPH_PAGE_SIZE: u32 = 5_000;
+pub const DEFAULT_GRAPH_PAGE_SIZE: u32 = 5_000;
+pub const MIN_GRAPH_NODE_LIMIT: u32 = 10_000;
+pub const MAX_GRAPH_NODE_LIMIT: u32 = 200_000;
+pub const DEFAULT_GRAPH_NODE_LIMIT: u32 = 200_000;
+pub const MIN_REFRESH_INTERVAL_MS: u32 = 5_000;
+pub const MAX_REFRESH_INTERVAL_MS: u32 = 120_000;
+pub const DEFAULT_REFRESH_INTERVAL_MS: u32 = 15_000;
+pub const MIN_RECONCILIATION_INTERVAL_MS: u32 = 15_000;
+pub const MAX_RECONCILIATION_INTERVAL_MS: u32 = 300_000;
+pub const DEFAULT_RECONCILIATION_INTERVAL_MS: u32 = 60_000;
+const INVALID_PERFORMANCE: &str = "performance setting is outside its allowed range";
+const INVALID_KEYBOARD_BINDING: &str = "invalid keyboard shortcut binding";
+const MIN_FUNCTION_KEY: u8 = 1;
+const MAX_FUNCTION_KEY: u8 = 12;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct PerformanceSettings {
+    pub graph_page_size: u32,
+    pub graph_node_limit: u32,
+    pub refresh_interval_ms: u32,
+    pub reconciliation_interval_ms: u32,
+}
+
+impl Default for PerformanceSettings {
+    fn default() -> Self {
+        Self {
+            graph_page_size: DEFAULT_GRAPH_PAGE_SIZE,
+            graph_node_limit: DEFAULT_GRAPH_NODE_LIMIT,
+            refresh_interval_ms: DEFAULT_REFRESH_INTERVAL_MS,
+            reconciliation_interval_ms: DEFAULT_RECONCILIATION_INTERVAL_MS,
+        }
+    }
+}
+
+impl PerformanceSettings {
+    pub fn validate(&self) -> shared_errors::Result<()> {
+        if !(MIN_GRAPH_PAGE_SIZE..=MAX_GRAPH_PAGE_SIZE).contains(&self.graph_page_size)
+            || !(MIN_GRAPH_NODE_LIMIT..=MAX_GRAPH_NODE_LIMIT).contains(&self.graph_node_limit)
+            || !(MIN_REFRESH_INTERVAL_MS..=MAX_REFRESH_INTERVAL_MS)
+                .contains(&self.refresh_interval_ms)
+            || !(MIN_RECONCILIATION_INTERVAL_MS..=MAX_RECONCILIATION_INTERVAL_MS)
+                .contains(&self.reconciliation_interval_ms)
+        {
+            return Err(shared_errors::Error::Validation {
+                reason: INVALID_PERFORMANCE.to_owned(),
+            });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct KeyboardSettings {
+    pub bindings: std::collections::BTreeMap<String, String>,
+}
+
+const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
+    "workspace-open-settings",
+    "workspace-open-shortcuts",
+    "workspace-zoom-in",
+    "workspace-zoom-out",
+    "workspace-zoom-reset",
+    "repo-stage-selected",
+    "repo-unstage-selected",
+    "repo-commit",
+    "repo-fetch",
+    "repo-pull",
+    "repo-push",
+    "repo-refresh",
+    "navigation-open-global-search",
+    "navigation-open-command-palette",
+    "navigation-new-tab",
+    "navigation-close-tab",
+    "navigation-show-home",
+    "navigation-show-repository",
+    "navigation-show-pull-requests",
+    "navigation-show-agents",
+    "graph-commit-details",
+    "navigation-move-tab-left",
+    "navigation-move-tab-right",
+    "diff-previous-hunk",
+    "diff-next-hunk",
+    "review-mode-files",
+    "review-mode-comments",
+    "review-mode-constellation",
+    "review-next-step",
+    "review-previous-step",
+    "review-next-file",
+    "review-previous-file",
+    "review-shortcut-sheet",
+    "review-next-stack",
+    "review-previous-stack",
+    "review-toggle-node",
+    "review-fit",
+    "review-toggle-reviewed",
+    "issues-start-work",
+    "issues-open-in-provider",
+];
+
+pub fn check_keyboard_bindings(
+    bindings: &std::collections::BTreeMap<String, String>,
+) -> std::result::Result<(), shared_errors::SettingsEditRejection> {
+    use shared_errors::SettingsEditRejection as Rejection;
+    let mut seen = std::collections::BTreeSet::new();
+    for (id, chord) in bindings {
+        if !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str()) {
+            return Err(Rejection::UnknownShortcut);
+        }
+        if chord == KEYBOARD_UNBOUND {
+            continue;
+        }
+        if KeyboardChord::parse(chord).is_none() {
+            return Err(Rejection::ChordInvalid);
+        }
+        if reserved_keyboard_chord(chord) {
+            return Err(Rejection::ChordReserved);
+        }
+        if !seen.insert(chord) {
+            return Err(Rejection::ChordConflict);
+        }
+    }
+    Ok(())
+}
+
+impl KeyboardSettings {
+    pub fn validate(&self) -> shared_errors::Result<()> {
+        check_keyboard_bindings(&self.bindings).map_err(|_| shared_errors::Error::Validation {
+            reason: INVALID_KEYBOARD_BINDING.to_owned(),
+        })
+    }
+}
+
+fn reserved_keyboard_chord(chord: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        matches!(chord, "Mod+KeyQ" | "Mod+KeyH" | "Mod+KeyM")
+    } else {
+        matches!(chord, "Alt+F4" | "Mod+Alt+Delete")
+    }
+}
+
+pub const KEYBOARD_UNBOUND: &str = "";
+const KEYBOARD_CHORD_SEPARATOR: char = '+';
+const KEYBOARD_MODIFIER_PRIMARY: &str = "Mod";
+const KEYBOARD_MODIFIER_ALT: &str = "Alt";
+const KEYBOARD_MODIFIER_SHIFT: &str = "Shift";
+const KEYBOARD_LETTER_PREFIX: &str = "Key";
+const KEYBOARD_DIGIT_PREFIX: &str = "Digit";
+const KEYBOARD_FUNCTION_PREFIX: char = 'F';
+const NAMED_KEYBOARD_KEYS: &[(&str, &str)] = &[
+    ("ArrowUp", "up"),
+    ("ArrowDown", "down"),
+    ("ArrowLeft", "left"),
+    ("ArrowRight", "right"),
+    ("Enter", "enter"),
+    ("Escape", "escape"),
+    ("Tab", "tab"),
+    ("Space", "space"),
+    ("Backspace", "backspace"),
+    ("Delete", "delete"),
+    ("Comma", ","),
+    ("Slash", "/"),
+    ("Equal", "="),
+    ("Minus", "-"),
+    ("BracketLeft", "["),
+    ("BracketRight", "]"),
+    ("BraceLeft", "{"),
+    ("BraceRight", "}"),
+    ("Add", "+"),
+    ("Subtract", "-"),
+];
+
+fn single_ascii(text: &str, accepts: fn(&char) -> bool) -> Option<char> {
+    let mut characters = text.chars();
+    let first = characters.next()?;
+    (characters.next().is_none() && accepts(&first)).then_some(first)
+}
+
+fn keyboard_key_name(code: &str) -> Option<String> {
+    if let Some((_, name)) = NAMED_KEYBOARD_KEYS.iter().find(|(named, _)| *named == code) {
+        return Some((*name).to_owned());
+    }
+    if let Some(letter) = code.strip_prefix(KEYBOARD_LETTER_PREFIX) {
+        return single_ascii(letter, char::is_ascii_uppercase)
+            .map(|letter| letter.to_ascii_lowercase().to_string());
+    }
+    if let Some(digit) = code.strip_prefix(KEYBOARD_DIGIT_PREFIX) {
+        return single_ascii(digit, char::is_ascii_digit).map(|digit| digit.to_string());
+    }
+    let number = code.strip_prefix(KEYBOARD_FUNCTION_PREFIX)?;
+    let in_range = number.bytes().all(|byte| byte.is_ascii_digit())
+        && number
+            .parse::<u8>()
+            .is_ok_and(|value| (MIN_FUNCTION_KEY..=MAX_FUNCTION_KEY).contains(&value));
+    in_range.then(|| code.to_ascii_lowercase())
+}
+
+fn keyboard_key_code(name: &str) -> Option<String> {
+    if let Some((code, _)) = NAMED_KEYBOARD_KEYS.iter().find(|(_, named)| *named == name) {
+        return Some((*code).to_owned());
+    }
+    let code = match single_ascii(name, |_| true) {
+        Some(letter) if letter.is_ascii_lowercase() => {
+            format!("{KEYBOARD_LETTER_PREFIX}{}", letter.to_ascii_uppercase())
+        }
+        Some(digit) if digit.is_ascii_digit() => format!("{KEYBOARD_DIGIT_PREFIX}{digit}"),
+        _ => name.to_ascii_uppercase(),
+    };
+    keyboard_key_name(&code).filter(|resolved| resolved == name).map(|_| code)
+}
+
+const KEYBOARD_MODIFIERS: [&str; 3] =
+    [KEYBOARD_MODIFIER_PRIMARY, KEYBOARD_MODIFIER_ALT, KEYBOARD_MODIFIER_SHIFT];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardChord {
+    pub primary: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: String,
+}
+
+impl KeyboardChord {
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split(KEYBOARD_CHORD_SEPARATOR).collect::<Vec<_>>();
+        let key = keyboard_key_name(parts.pop()?)?;
+        let mut previous = None;
+        for part in &parts {
+            let rank = KEYBOARD_MODIFIERS.iter().position(|modifier| modifier == part)?;
+            if previous >= Some(rank) {
+                return None;
+            }
+            previous = Some(rank);
+        }
+        Some(Self {
+            primary: parts.contains(&KEYBOARD_MODIFIER_PRIMARY),
+            alt: parts.contains(&KEYBOARD_MODIFIER_ALT),
+            shift: parts.contains(&KEYBOARD_MODIFIER_SHIFT),
+            key,
+        })
+    }
+
+    pub fn text(&self) -> Option<String> {
+        let code = keyboard_key_code(&self.key)?;
+        let modifiers = [self.primary, self.alt, self.shift]
+            .into_iter()
+            .zip(KEYBOARD_MODIFIERS)
+            .filter_map(|(held, modifier)| held.then_some(modifier));
+        Some(
+            modifiers
+                .chain([code.as_str()])
+                .collect::<Vec<_>>()
+                .join(&KEYBOARD_CHORD_SEPARATOR.to_string()),
+        )
+    }
+}
+
+pub const MIN_CONCURRENT_AGENTS: u32 = 1;
+pub const MAX_CONCURRENT_AGENTS: u32 = 16;
+pub const DEFAULT_CONCURRENT_AGENTS: u32 = 4;
+pub const MIN_AGENT_VCPUS: u8 = 1;
+pub const MAX_AGENT_VCPUS: u8 = 8;
+pub const DEFAULT_AGENT_VCPUS: u8 = 2;
+pub const MIN_AGENT_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_AGENT_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const DEFAULT_AGENT_MEMORY_BYTES: u64 = 1024 * 1024 * 1024;
+pub const MIN_AGENT_RUNTIME_SECONDS: u64 = 1;
+pub const MAX_AGENT_RUNTIME_SECONDS: u64 = 24 * 60 * 60;
+pub const DEFAULT_AGENT_RUNTIME_SECONDS: u64 = 3600;
+pub const MIN_AGENT_OUTPUT_BYTES: u64 = 1;
+pub const MAX_AGENT_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
+pub const DEFAULT_AGENT_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentCli {
+    #[default]
+    Codex,
+    ClaudeCode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct AgentsSettings {
+    pub reviewer_cli: AgentCli,
+    pub feature_cli: AgentCli,
+    pub conflict_cli: AgentCli,
+    pub codex_model: Option<crate::agent_tooling::ModelField>,
+    pub claude_code_model: Option<crate::agent_tooling::ModelField>,
+    pub max_concurrent_agents: u32,
+}
+
+impl Default for AgentsSettings {
+    fn default() -> Self {
+        Self {
+            reviewer_cli: AgentCli::Codex,
+            feature_cli: AgentCli::Codex,
+            conflict_cli: AgentCli::Codex,
+            codex_model: None,
+            claude_code_model: None,
+            max_concurrent_agents: DEFAULT_CONCURRENT_AGENTS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IsolationBackendPreference {
+    #[default]
+    MicroVm,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentNetworkPolicy {
+    Off,
+    #[default]
+    Allowlist,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SandboxingSettings {
+    pub isolation_backend: IsolationBackendPreference,
+    pub network_policy: AgentNetworkPolicy,
+    pub cpu_count: u8,
+    pub memory_bytes: u64,
+    pub runtime_seconds: u64,
+    pub output_bytes: u64,
+    pub microvm_scratch_root: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSettingsStatus {
+    pub codex_installed: Option<bool>,
+    pub claude_code_installed: Option<bool>,
+    pub effective_backend: Option<crate::agent_runtime::IsolationClass>,
+    pub fallback_reason: Option<shared_errors::MicroVmRefusal>,
+    pub mcp_endpoint_enabled: bool,
+    pub mcp_endpoint_address: Option<String>,
+}
+
+impl Default for SandboxingSettings {
+    fn default() -> Self {
+        Self {
+            isolation_backend: IsolationBackendPreference::MicroVm,
+            network_policy: AgentNetworkPolicy::Allowlist,
+            cpu_count: DEFAULT_AGENT_VCPUS,
+            memory_bytes: DEFAULT_AGENT_MEMORY_BYTES,
+            runtime_seconds: DEFAULT_AGENT_RUNTIME_SECONDS,
+            output_bytes: DEFAULT_AGENT_OUTPUT_BYTES,
+            microvm_scratch_root: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct WorktreeSettings {
+    pub default_parent_template: String,
+    pub branch_prefix: String,
+    pub prune_stale_on_open: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
+    pub diff_layout: DiffLayout,
     pub review_order: crate::review_order::ReviewOrderRules,
     pub dependency_insights: crate::dependency_insights::DependencyInsightSettings,
     pub branch_integration: BranchIntegrationSettings,
+    #[serde(default)]
+    pub performance: PerformanceSettings,
+    #[serde(default)]
+    pub keyboard: KeyboardSettings,
+    #[serde(default)]
+    pub agents: AgentsSettings,
+    #[serde(default)]
+    pub sandboxing: SandboxingSettings,
+    #[serde(default)]
+    pub worktrees: WorktreeSettings,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;
+
+pub fn scratch_root_shape_valid(raw: &str) -> bool {
+    let path = std::path::Path::new(raw);
+    !raw.is_empty()
+        && raw.len() <= MAX_SCRATCH_ROOT_PATH_BYTES
+        && path.is_absolute()
+        && path.components().all(|component| {
+            matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+        })
+}
+
+const INVALID_SCRATCH_ROOT: &str = "micro VM scratch root must be a bounded absolute path";
+const INVALID_AGENT_LIMITS: &str = "agent settings exceed runtime limits";
+const INVALID_WORKTREE_SETTINGS: &str = "invalid worktree settings";
+const WORKTREE_PARENT_PLACEHOLDERS: [&str; 2] = ["{repo}", "{branch}"];
+
+fn invalid(reason: String) -> shared_errors::Error {
+    shared_errors::Error::Validation { reason }
+}
+
+impl AppearanceSettings {
+    fn validate(&self) -> shared_errors::Result<()> {
+        let scale = self.scale_percent;
+        if !(MIN_INTERFACE_SCALE_PERCENT..=MAX_INTERFACE_SCALE_PERCENT).contains(&scale)
+            || !(scale - MIN_INTERFACE_SCALE_PERCENT).is_multiple_of(INTERFACE_SCALE_STEP_PERCENT)
+        {
+            return Err(invalid(format!(
+                "interface scale must be between {MIN_INTERFACE_SCALE_PERCENT} and {MAX_INTERFACE_SCALE_PERCENT} percent in steps of {INTERFACE_SCALE_STEP_PERCENT}"
+            )));
+        }
+        if !(MIN_UI_FONT_SIZE_PX..=MAX_UI_FONT_SIZE_PX).contains(&self.font_size_px) {
+            return Err(invalid(format!(
+                "UI font size must be between {MIN_UI_FONT_SIZE_PX} and {MAX_UI_FONT_SIZE_PX} px"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl WorktreeSettings {
+    fn validate(&self) -> shared_errors::Result<()> {
+        let template = &self.default_parent_template;
+        let unplaced = WORKTREE_PARENT_PLACEHOLDERS
+            .iter()
+            .fold(template.clone(), |text, placeholder| text.replace(placeholder, ""));
+        if template.chars().any(char::is_control)
+            || !template.is_empty() && !std::path::Path::new(template).is_absolute()
+            || template.contains('{') && unplaced.contains(['{', '}'])
+            || self.branch_prefix.chars().any(char::is_control)
+            || self.branch_prefix.starts_with('/')
+            || self.branch_prefix.contains("..")
+        {
+            return Err(invalid(INVALID_WORKTREE_SETTINGS.to_owned()));
+        }
+        Ok(())
+    }
+}
+
+impl AppSettings {
+    pub fn validated(&self) -> shared_errors::Result<&Self> {
+        self.appearance.validate()?;
+        self.performance.validate()?;
+        self.keyboard.validate()?;
+        self.worktrees.validate()?;
+        if !(MIN_CONCURRENT_AGENTS..=MAX_CONCURRENT_AGENTS)
+            .contains(&self.agents.max_concurrent_agents)
+            || !(MIN_AGENT_VCPUS..=MAX_AGENT_VCPUS).contains(&self.sandboxing.cpu_count)
+            || !(MIN_AGENT_MEMORY_BYTES..=MAX_AGENT_MEMORY_BYTES)
+                .contains(&self.sandboxing.memory_bytes)
+            || !(MIN_AGENT_RUNTIME_SECONDS..=MAX_AGENT_RUNTIME_SECONDS)
+                .contains(&self.sandboxing.runtime_seconds)
+            || !(MIN_AGENT_OUTPUT_BYTES..=MAX_AGENT_OUTPUT_BYTES)
+                .contains(&self.sandboxing.output_bytes)
+        {
+            return Err(invalid(INVALID_AGENT_LIMITS.to_owned()));
+        }
+        if self
+            .sandboxing
+            .microvm_scratch_root
+            .as_deref()
+            .is_some_and(|root| !root.trim().is_empty() && !scratch_root_shape_valid(root))
+        {
+            return Err(invalid(INVALID_SCRATCH_ROOT.to_owned()));
+        }
+        self.review_order.validated()?;
+        self.dependency_insights.validated()?;
+        Ok(self)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StoreIdentity {
     pub file_name: String,
@@ -74,14 +618,14 @@ pub struct StoreIdentity {
     pub workspace_session_rows: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationIdentity {
     pub name: String,
     pub version: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceTab {
     pub id: String,
@@ -93,17 +637,14 @@ pub struct WorkspaceTab {
     pub review: Option<WorkspaceReview>,
 }
 
-#[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkspaceSession {
     pub tabs: Vec<WorkspaceTab>,
     pub active_tab_id: Option<String>,
 }
 
-/// Provider identity only. Credentials, review bodies and cached permissions are never persisted.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceReview {
     pub connection_id: String,

@@ -10,18 +10,41 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
+
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location('daemon_bundle', ROOT / 'tools/ci/daemon_bundle.py')
 bundle = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bundle)
 TARGET = 'x86_64-unknown-linux-musl'
+ARM64_TARGET = 'aarch64-unknown-linux-musl'
+ARM64_ELF_MACHINE = 183
 MACOS_TARGET = 'aarch64-apple-darwin'
 VERSION = '0.1.0'
+PT_NOTE = 4
+ELF_PADDING_BYTES = 32
+SECOND_PROGRAM_HEADER = bundle.ELF_HEADER_SIZE + bundle.PROGRAM_HEADER_SIZE
+
+
+def install_make_fixture(directory, overrides=''):
+    initialize_fixture_repository(directory)
+    (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
+    gate = directory / 'tools/ci/gate.py'
+    gate.parent.mkdir(parents=True)
+    gate.write_text((ROOT / 'tools/ci/gate.py').read_text())
+    gate.with_name('read_dagger_var.py').write_text(
+        (ROOT / 'tools/ci/read_dagger_var.py').read_text())
+    binary = directory / 'bin'
+    binary.mkdir()
+    nix = binary / 'nix'
+    nix.write_text('#!/bin/sh\ntest "$1" = develop && test "$2" = --command || exit 99\nshift 2\nexec "$@"\n')
+    nix.chmod(0o700)
+    return binary
 
 
 def elf(machine=62, extra_type=None, dynamic_tag=0):
     count = 1 if extra_type is None else 2
-    data = bytearray(64 + 56 * count + 32)
+    data = bytearray(bundle.ELF_HEADER_SIZE + bundle.PROGRAM_HEADER_SIZE * count + ELF_PADDING_BYTES)
     data[:7] = b'\x7fELF\x02\x01\x01'
     struct.pack_into('<HHI', data, 16, 2, machine, 1)
     struct.pack_into('<Q', data, 32, 64)
@@ -37,6 +60,21 @@ def elf(machine=62, extra_type=None, dynamic_tag=0):
 def identity():
     return dict(schemaVersion=1, product='gitvane-daemon', binaryVersion=VERSION,
                 protocolVersion=1, os='linux', arch='x86_64')
+
+
+def linux_bundle_fixture(temporary):
+    directory = Path(temporary) / 'bundle'
+    directory.mkdir()
+    binary = directory / 'gitvane-daemon'
+    pins = Path(temporary) / 'expected-guest-pins.txt'
+    pins.write_bytes(b'fixture guest pins')
+    data = elf(machine=ARM64_ELF_MACHINE)
+    data[-pins.stat().st_size:] = pins.read_bytes()
+    binary.write_bytes(data)
+    binary.chmod(0o755)
+    cargo = Path(temporary) / 'Cargo.toml'
+    cargo.write_text('[workspace.package]\nversion = "0.1.0"\n')
+    return directory, binary, cargo, pins
 
 
 def macho():
@@ -202,13 +240,109 @@ class DaemonBundle(unittest.TestCase):
     def test_probe_requires_exact_identity(self):
         changes = dict(schemaVersion=True, product='other', binaryVersion='9.9.9',
                        protocolVersion=0, os='macos', arch='aarch64', extra='field')
-        self.assertEqual(len(changes), 7)
+        self.assertGreater(len(identity()), 0)
+        self.assertEqual(set(changes), set(identity()) | {'extra'})
         for key, value in changes.items():
             probe = identity() | {key: value}
-            with self.subTest(key=key), patch.object(bundle, 'bounded_process', return_value=json.dumps(probe).encode()), self.assertRaises(ValueError):
-                bundle.read_probe('/unused', TARGET, VERSION)
-        with patch.object(bundle, 'bounded_process', return_value=json.dumps(identity()).encode()):
-            self.assertEqual(bundle.read_probe('/unused', TARGET, VERSION), identity())
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bundle.read_probe(json.dumps(probe).encode(), TARGET, VERSION)
+        self.assertEqual(bundle.read_probe(json.dumps(identity()).encode(), TARGET, VERSION), identity())
+
+    def test_linux_export_contains_manifest_without_executing_target_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, binary, cargo, pins = linux_bundle_fixture(temporary)
+            probe = Path(temporary) / 'probe.json'
+            probe.write_text(json.dumps(identity() | {'arch': 'aarch64'}))
+            arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
+                         '/native/verify_daemon_bundle', str(probe), str(pins)]
+            with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process', return_value=b'') as run:
+                bundle.main()
+            run.assert_called_once_with(['/native/verify_daemon_bundle', str(directory), ARM64_TARGET, VERSION])
+            manifest = json.loads((directory / 'manifest.json').read_text())
+            self.assertEqual(manifest['target'], ARM64_TARGET)
+            self.assertEqual(manifest['sha256'], hashlib.sha256(binary.read_bytes()).hexdigest())
+            entries = {path.name for path in directory.iterdir()}
+            self.assertGreater(len(entries), 0)
+            self.assertEqual(entries, {'gitvane-daemon', 'manifest.json'})
+
+    def test_linux_probe_output_is_bounded_before_manifest_creation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, _, cargo, pins = linux_bundle_fixture(temporary)
+            probe = Path(temporary) / 'probe.json'
+            probe.write_bytes(b'x' * (bundle.MAX_PROCESS_BYTES + 1))
+            arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
+                         '/native/verify_daemon_bundle', str(probe), str(pins)]
+            with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process') as run:
+                with self.assertRaisesRegex(ValueError, 'probe output exceeded limit'):
+                    bundle.main()
+            run.assert_not_called()
+            self.assertFalse((directory / 'manifest.json').exists())
+
+    def test_linux_export_rejects_missing_or_mismatched_embedded_pins(self):
+        expected_errors = {
+            'missing-argument': 'requires expected guest pins',
+            'mismatched': 'does not embed expected guest pins',
+            'empty': 'empty or too large',
+            'oversized': 'empty or too large',
+            'trailing-overlay': 'does not embed expected guest pins',
+            'non-load-segment': 'does not embed expected guest pins',
+            'split-load-segments': 'does not embed expected guest pins',
+            'unmapped-load-overlay': 'load segment exceeds mapped memory',
+        }
+        cases = tuple(expected_errors)
+        self.assertGreater(len(cases), 0)
+        rejected = 0
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                directory, binary, cargo, pins = linux_bundle_fixture(temporary)
+                probe = Path(temporary) / 'probe.json'
+                probe.write_text(json.dumps(identity() | {'arch': 'aarch64'}))
+                arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
+                             '/native/verify_daemon_bundle', str(probe)]
+                if case != 'missing-argument':
+                    arguments.append(str(pins))
+                if case == 'mismatched':
+                    pins.write_bytes(b'wrong guest pins')
+                if case == 'empty':
+                    pins.write_bytes(b'')
+                if case == 'oversized':
+                    pins.write_bytes(b'x' * (bundle.MAX_GUEST_PINS_BYTES + 1))
+                if case == 'trailing-overlay':
+                    binary.write_bytes(elf(machine=ARM64_ELF_MACHINE) + pins.read_bytes())
+                if case == 'non-load-segment':
+                    data = elf(machine=ARM64_ELF_MACHINE, extra_type=PT_NOTE)
+                    struct.pack_into('<Q', data, bundle.ELF_HEADER_SIZE + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     len(data) - ELF_PADDING_BYTES)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     ELF_PADDING_BYTES)
+                    data[-pins.stat().st_size:] = pins.read_bytes()
+                    binary.write_bytes(data)
+                if case == 'split-load-segments':
+                    data = elf(machine=ARM64_ELF_MACHINE, extra_type=bundle.PT_LOAD)
+                    boundary = len(data) - ELF_PADDING_BYTES
+                    struct.pack_into('<Q', data, bundle.ELF_HEADER_SIZE + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     boundary)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_FILE_OFFSET,
+                                     boundary)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     ELF_PADDING_BYTES)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_MEMORY_SIZE_OFFSET,
+                                     ELF_PADDING_BYTES)
+                    start = boundary - pins.stat().st_size // 2
+                    data[start:start + pins.stat().st_size] = pins.read_bytes()
+                    binary.write_bytes(data)
+                if case == 'unmapped-load-overlay':
+                    data = elf(machine=ARM64_ELF_MACHINE) + pins.read_bytes()
+                    struct.pack_into('<Q', data, bundle.ELF_HEADER_SIZE + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     len(data))
+                    binary.write_bytes(data)
+                with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process') as run:
+                    with self.assertRaisesRegex(ValueError, expected_errors[case]):
+                        bundle.main()
+                run.assert_not_called()
+                self.assertFalse((directory / 'manifest.json').exists())
+                rejected += 1
+        self.assertEqual(rejected, len(cases))
 
     def test_manifest_describes_final_copied_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -217,14 +351,14 @@ class DaemonBundle(unittest.TestCase):
             binary.write_bytes(data)
             binary.chmod(0o755)
             with patch.object(bundle, 'read_probe', return_value=identity()):
-                result = bundle.produce(temporary, TARGET, VERSION)
+                result = bundle.produce(temporary, TARGET, VERSION, b'')
             self.assertEqual(result, dict(schemaVersion=1, product='gitvane-daemon',
                 binaryVersion=VERSION, protocolVersion=1, target=TARGET,
                 byteLength=len(data), sha256=hashlib.sha256(data).hexdigest()))
             self.assertEqual(json.loads((Path(temporary) / 'manifest.json').read_text()), result)
             self.assertEqual({path.name for path in Path(temporary).iterdir()}, {'gitvane-daemon', 'manifest.json'})
             with self.assertRaises(ValueError):
-                bundle.produce(temporary, TARGET, VERSION)
+                bundle.produce(temporary, TARGET, VERSION, b'')
 
     def test_rejects_symlink_empty_oversize_and_nonexecutable_files(self):
         for kind in ('symlink', 'empty', 'oversize', 'nonexecutable'):
@@ -239,10 +373,10 @@ class DaemonBundle(unittest.TestCase):
                             stream.truncate(bundle.MAX_BINARY_BYTES + 1)
                     binary.chmod(0o644 if kind == 'nonexecutable' else 0o755)
                 with self.assertRaises(ValueError):
-                    bundle.produce(temporary, TARGET, VERSION)
+                    bundle.produce(temporary, TARGET, VERSION, b'')
                 self.assertFalse((Path(temporary) / 'manifest.json').exists())
 
-    def test_rejects_mutation_during_probe(self):
+    def test_rejects_mutation_during_identity_validation(self):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'gitvane-daemon'
             binary.write_bytes(elf())
@@ -251,9 +385,9 @@ class DaemonBundle(unittest.TestCase):
                 binary.write_bytes(b'changed')
                 return identity()
             with patch.object(bundle, 'read_probe', side_effect=mutate), self.assertRaises(ValueError):
-                bundle.produce(temporary, TARGET, VERSION)
+                bundle.produce(temporary, TARGET, VERSION, b'')
 
-    def test_growth_during_probe_uses_a_capped_reread(self):
+    def test_growth_during_identity_validation_uses_a_capped_reread(self):
         with tempfile.TemporaryDirectory() as temporary:
             binary = Path(temporary) / 'gitvane-daemon'
             binary.write_bytes(elf())
@@ -278,7 +412,7 @@ class DaemonBundle(unittest.TestCase):
                     stream.truncate(1024 * 1024)
                 return identity()
             with patch.object(bundle, 'MAX_BINARY_BYTES', 256), patch.object(Path, 'open', bounded_open), patch.object(bundle, 'read_probe', side_effect=grow), self.assertRaises(ValueError):
-                bundle.produce(temporary, TARGET, VERSION)
+                bundle.produce(temporary, TARGET, VERSION, b'')
             self.assertEqual(reads, [257, 257])
             self.assertFalse((Path(temporary) / 'manifest.json').exists())
 
@@ -320,21 +454,22 @@ class DaemonBundleExport(unittest.TestCase):
     def test_macos_export_executes_dagger_lane_and_publishes_complete_bundle(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            overrides = '\ngate-lock-acquire:\n\t@mkdir "$(GATE_LOCK)"\ngate-lock-release:\n\t@rmdir "$(GATE_LOCK)"\n'
-            (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
+            binary = install_make_fixture(directory)
             sdk = directory / 'sdk'
             (sdk / 'usr/include').mkdir(parents=True)
             (sdk / 'usr/lib').mkdir(parents=True)
             (sdk / 'usr/include/stdio.h').write_bytes(b'fixture')
             (sdk / 'usr/lib/libSystem.tbd').write_bytes(b'fixture')
             exporter = directory / 'exporter'
-            exporter.write_text("#!/usr/bin/env python3\nimport json,sys\nfrom pathlib import Path\nPath('dagger-arguments.json').write_text(json.dumps(sys.argv[1:]))\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_bytes(b'macos fixture')\n(output/'manifest.json').write_bytes(b'fixture manifest')\n")
+            exporter.write_text("#!/usr/bin/env python3\nimport json,sys\nfrom pathlib import Path\nassert sys.argv[1:3] == ['-m', 'ci']\ndel sys.argv[1:3]\nPath('dagger-arguments.json').write_text(json.dumps(sys.argv[1:]))\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_bytes(b'macos fixture')\n(output/'manifest.json').write_bytes(b'fixture manifest')\n")
             exporter.chmod(0o700)
-            lock = directory / 'gate.lock'
-            result = subprocess.run(['make', 'daemon-bundle', f'DAEMON_TARGET={MACOS_TARGET}',
-                                     f'DAGGER_RUN={exporter}', f'GATE_LOCK={lock}',
-                                     'GATE_RAW_LOG=unused', f'MACOS_SDK={sdk}'],
-                                    cwd=directory, capture_output=True, text=True)
+            install_dagger_fixture(binary, exporter)
+            lock = fixture_gate_lock(directory, 'fixture')
+            result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={MACOS_TARGET}',
+                                     'DAGGER_ENGINE=fixture', f'MACOS_SDK={sdk}'],
+                                    cwd=directory, env={**os.environ,
+                                    'PATH': str(binary) + os.pathsep + os.environ['PATH']},
+                                    capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             arguments = json.loads((directory / 'dagger-arguments.json').read_text())
             self.assertGreaterEqual(len(arguments), 5)
@@ -342,7 +477,7 @@ class DaemonBundleExport(unittest.TestCase):
             self.assertIn(f'--macos-sdk={sdk}', arguments)
             output = directory / 'dist/daemon-bundles' / MACOS_TARGET
             self.assertEqual({path.name for path in output.iterdir()}, {'gitvane-daemon', 'manifest.json'})
-            self.assertFalse(lock.exists())
+            self.assertTrue(lock.is_file())
 
     def test_failed_export_preserves_previous_bundle_and_valid_export_replaces_it(self):
         for mode in ('failed', 'valid', 'missing-manifest'):
@@ -352,28 +487,20 @@ class DaemonBundleExport(unittest.TestCase):
                 destination.mkdir(parents=True)
                 (destination / 'gitvane-daemon').write_text('previous')
                 (destination / 'manifest.json').write_text('previous manifest')
-                (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text())
-                gate = directory / 'tools/ci/gate.py'
-                gate.parent.mkdir(parents=True)
-                gate.write_text((ROOT / 'tools/ci/gate.py').read_text())
+                binary = install_make_fixture(directory)
                 exporter = directory / 'exporter'
                 exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_text('new')\nmode=os.environ['EXPORT_MODE']\nPath('export-ran').write_text(mode)\nif mode=='failed': sys.exit(1)\nif mode=='valid': (output/'manifest.json').write_text('new manifest')\n")
                 exporter.chmod(0o700)
-                binary = directory / 'bin'
-                binary.mkdir()
-                nix = binary / 'nix'
-                nix.write_text('#!/bin/sh\nexit 99\n')
-                nix.chmod(0o700)
-                lock = directory / 'gate.lock'
+                install_dagger_fixture(binary, exporter)
+                lock = fixture_gate_lock(directory, 'fixture')
                 result = subprocess.run(['make',
-                    'daemon-bundle', f'DAEMON_TARGET={TARGET}', f'DAGGER_RUN={exporter}',
-                    f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'], cwd=directory,
+                    'build-daemon', f'DAEMON_TARGET={TARGET}', 'DAGGER_ENGINE=fixture'], cwd=directory,
                     env={**os.environ, 'EXPORT_MODE': mode,
                          'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True)
                 self.assertEqual((directory / 'export-ran').read_text(), mode, result.stderr)
                 self.assertEqual(result.returncode == 0, mode == 'valid', result.stderr)
-                self.assertFalse(lock.exists(), result.stderr)
+                self.assertTrue(lock.is_file(), result.stderr)
                 self.assertEqual((destination / 'gitvane-daemon').read_text(), 'new' if mode == 'valid' else 'previous')
                 self.assertEqual((destination / 'manifest.json').read_text(), 'new manifest' if mode == 'valid' else 'previous manifest')
                 self.assertEqual({path.name for path in destination.parent.iterdir()}, {TARGET})
@@ -392,25 +519,24 @@ class DaemonBundleExport(unittest.TestCase):
                 self.assertGreater(len(old_manifest), 0)
                 (destination / 'gitvane-daemon').write_bytes(old_binary)
                 (destination / 'manifest.json').write_bytes(old_manifest)
-                overrides = '\ngate-lock-acquire:\n\t@mkdir "$(GATE_LOCK)"\ngate-lock-release:\n\t@rmdir "$(GATE_LOCK)"\n\t@touch gate-released\n'
-                (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
+                binary = install_make_fixture(directory)
                 executables = directory / 'executables'
                 executables.mkdir()
                 exporter = executables / 'exporter'
                 exporter.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_text('new daemon')\n(output/'manifest.json').write_text('new manifest')\n")
                 exporter.chmod(0o700)
+                install_dagger_fixture(binary, exporter)
                 mover = executables / 'mv'
                 mover.write_text("#!/usr/bin/env python3\nimport os,shutil,signal,sys\nfrom pathlib import Path\nsource,destination=sys.argv[1:]\nmode=os.environ['PUBLISH_MODE']\nif Path(source).name=='bundle' and mode!='interrupt': sys.exit(1)\nif Path(source).name=='previous' and mode=='rollback-failure': sys.exit(1)\nshutil.move(source,destination)\nif Path(destination).name=='previous' and mode=='interrupt': os.kill(os.getppid(),signal.SIGTERM)\n")
                 mover.chmod(0o700)
-                lock = directory / 'gate-lock'
-                result = subprocess.run(['make', 'daemon-bundle', f'DAEMON_TARGET={TARGET}',
-                    f'DAGGER_RUN={exporter}', f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'],
+                lock = fixture_gate_lock(directory, 'fixture')
+                result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
+                    'DAGGER_ENGINE=fixture'],
                     cwd=directory, env={**os.environ, 'PUBLISH_MODE': mode,
-                    'PATH': str(executables) + os.pathsep + os.environ['PATH']},
+                    'PATH': str(executables) + os.pathsep + str(binary) + os.pathsep + os.environ['PATH']},
                     capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertFalse(lock.exists())
-                self.assertTrue((directory / 'gate-released').is_file())
+                self.assertTrue(lock.is_file())
                 if mode == 'rollback-failure':
                     self.assertFalse(destination.exists())
                     recoveries = list(destination.parent.glob('.export.*/previous'))
@@ -437,20 +563,21 @@ class DaemonBundleExport(unittest.TestCase):
                         (destination / 'manifest.json').write_bytes(b'last-good manifest')
                         self.assertGreater((destination / 'gitvane-daemon').stat().st_size, 0)
                         self.assertGreater((destination / 'manifest.json').stat().st_size, 0)
-                    overrides = '\ngate-lock-acquire:\n\t@mkdir "$(GATE_LOCK)"\ngate-lock-release:\n\t@rmdir "$(GATE_LOCK)"\n\t@touch gate-released\n'
-                    (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text() + overrides)
+                    binary = install_make_fixture(directory)
                     exporter = directory / 'exporter'
                     exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\nmode=os.environ['EXPORT_MODE']\n(output/'gitvane-daemon').write_bytes(b'' if mode=='empty-binary' else b'new binary')\nif mode!='missing-manifest': (output/'manifest.json').write_bytes(b'new manifest')\nPath('export-ran').write_text(mode)\nif mode=='complete-but-failed': sys.exit(41)\n")
                     exporter.chmod(0o700)
-                    lock = directory / 'gate-lock'
-                    result = subprocess.run(['make', 'daemon-bundle', f'DAEMON_TARGET={TARGET}',
-                        f'DAGGER_RUN={exporter}', f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'],
-                        cwd=directory, env={**os.environ, 'EXPORT_MODE': mode},
+                    install_dagger_fixture(binary, exporter)
+                    lock = fixture_gate_lock(directory, 'fixture')
+                    result = subprocess.run(['make', 'build-daemon', f'DAEMON_TARGET={TARGET}',
+                        'DAGGER_ENGINE=fixture'],
+                        cwd=directory, env={**os.environ, 'EXPORT_MODE': mode,
+                        'PATH': str(binary) + os.pathsep + os.environ['PATH']},
                         capture_output=True, text=True, timeout=15)
                     self.assertEqual((directory / 'export-ran').read_text(), mode)
                     self.assertEqual(result.returncode == 0, mode == 'valid', result.stderr)
-                    self.assertFalse(lock.exists())
-                    self.assertTrue((directory / 'gate-released').is_file())
+                    self.assertTrue(lock.is_file())
+                    self.assertTrue(lock.is_file())
                     if mode == 'valid':
                         self.assertEqual((destination / 'gitvane-daemon').read_bytes(), b'new binary')
                         self.assertEqual((destination / 'manifest.json').read_bytes(), b'new manifest')

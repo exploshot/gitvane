@@ -188,6 +188,7 @@ void git_repository_free(git_repository *repo)
 	git__free(repo->commondir);
 	git__free(repo->workdir);
 	git__free(repo->namespace);
+	git__free(repo->config_head);
 	git__free(repo->ident_name);
 	git__free(repo->ident_email);
 
@@ -341,6 +342,33 @@ int git_repository__new(git_repository **out, git_oid_t oid_type)
 	repo->is_worktree = 0;
 	repo->oid_type = oid_type;
 
+	return 0;
+}
+
+int git_repository_new_config_context(
+	git_repository **out, const char *gitdir, const char *head)
+{
+	git_repository *repo;
+	int error;
+
+	GIT_ASSERT_ARG(out);
+	GIT_ASSERT_ARG(gitdir);
+	GIT_ASSERT_ARG(head);
+	*out = NULL;
+
+	if ((error = git_repository__new(&repo, GIT_OID_DEFAULT)) < 0)
+		return error;
+
+	repo->gitdir = git__strdup(gitdir);
+	repo->commondir = git__strdup(gitdir);
+	repo->config_head = git__strdup(head);
+	if (!repo->gitdir || !repo->commondir || !repo->config_head) {
+		git_error_set_oom();
+		git_repository_free(repo);
+		return -1;
+	}
+
+	*out = repo;
 	return 0;
 }
 
@@ -3046,7 +3074,7 @@ int git_repository_foreach_worktree(git_repository *repo,
 		git_worktree_free(worktree);
 		worktree = NULL;
 
-		if ((error = git_worktree_lookup(&worktree, repo, worktrees.strings[i]) < 0) ||
+		if ((error = git_worktree_lookup(&worktree, repo, worktrees.strings[i])) < 0 ||
 		    (error = git_repository_open_from_worktree(&worktree_repo, worktree)) < 0) {
 			if (error != GIT_ENOTFOUND)
 				goto out;

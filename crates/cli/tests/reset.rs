@@ -60,10 +60,10 @@ fn current_branch(fixture: &common::Fixture) -> String {
 }
 
 #[test]
-fn reset_rejects_missing_mode_flag() {
+fn reset_rejects_mode_without_branch_and_revision() {
     let fixture = repository();
     let branch = current_branch(&fixture);
-    let (exit, reply) = json_in(&fixture.path, ["reset", &branch, "HEAD"]);
+    let (exit, reply) = json_in(&fixture.path, ["reset", &branch, "--mode", "soft"]);
     assert_eq!(exit, 2);
     common::assert_failure(&reply, "validation", "invalid_input");
 }
@@ -192,6 +192,77 @@ fn revert_creates_inverse_commit() {
     assert_eq!(commit.parent_id(0).unwrap(), second);
     let content = fs::read_to_string(fixture.path.join(TRACKED)).unwrap();
     assert_eq!(content, "one\n");
+}
+
+#[test]
+fn revert_abort_on_conflict_dispatches_gui_operation() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let second = commit_second(&fixture);
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["revert", "--abort-on-conflict", &second.to_string()]);
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "revert", "revertCommit");
+    let new_oid = reply["result"]["data"]["commitOid"].as_str().unwrap();
+    let commit = fixture.repo.find_commit(git2::Oid::from_str(new_oid).unwrap()).unwrap();
+    assert_eq!(commit.parent_id(FIRST_PARENT_INDEX).unwrap(), second);
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), "one\n");
+}
+
+#[test]
+fn revert_abort_on_conflict_reports_conflict_and_restores_repository() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let second = commit_second(&fixture);
+    let third = commit_tracked(&fixture, THIRD_CONTENT, THIRD_MESSAGE, second);
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["revert", "--abort-on-conflict", &second.to_string()]);
+
+    assert_eq!(exit, 5, "{reply}");
+    common::assert_failure(&reply, "revert_conflict", "conflict");
+    let message = reply["message"].as_str().unwrap();
+    assert!(message.contains(&second.to_string()), "{message}");
+    assert!(message.contains(TRACKED), "{message}");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(third));
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert!(on_disk_conflicts(&fixture.repo).is_empty());
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), THIRD_CONTENT);
+    assert!(fixture.repo.statuses(None).unwrap().is_empty());
+}
+
+#[test]
+fn revert_abort_on_conflict_refuses_dirty_worktree_without_changing_it() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let second = commit_second(&fixture);
+    fs::write(fixture.path.join(TRACKED), THIRD_CONTENT).unwrap();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["revert", "--abort-on-conflict", &second.to_string()]);
+
+    assert_eq!(exit, 4, "{reply}");
+    common::assert_failure(&reply, "revert_refused", "refused");
+    assert!(reply["message"].as_str().unwrap().contains("clean index and working tree"));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(second));
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert!(on_disk_conflicts(&fixture.repo).is_empty());
+    assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), THIRD_CONTENT);
+}
+
+#[test]
+fn revert_abort_on_conflict_rejects_no_commit() {
+    let fixture = repository();
+    let (exit, reply) =
+        json_in(&fixture.path, ["revert", "--abort-on-conflict", "--no-commit", "HEAD"]);
+
+    assert_eq!(exit, 2, "{reply}");
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
 }
 
 #[test]

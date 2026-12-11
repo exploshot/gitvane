@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession,
+    BranchIntegrationSession, WorktreeUnavailableReason,
 };
 
 const SOURCE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -75,9 +75,28 @@ fn recovered_session_round_trips_with_its_original_request() {
         worktree_path: "/worktree".to_owned(),
         source_worktree_path: None,
         pause: None,
+        unavailable_reason: None,
     });
     assert_eq!(wire["request"]["sourceRef"], request.source_ref);
     assert_eq!(wire["worktreePath"], "/worktree");
+}
+
+#[test]
+fn unavailable_integration_session_round_trips_with_a_typed_reason() {
+    let wire = round_trip(BranchIntegrationSession {
+        request: BranchIntegrationRequest {
+            source_ref: "refs/heads/topic".to_owned(),
+            target_ref: "refs/heads/main".to_owned(),
+            expected_source_oid: SOURCE_OID.to_owned(),
+            expected_target_oid: TARGET_OID.to_owned(),
+            operation: BranchIntegrationOperation::Merge,
+        },
+        worktree_path: "/missing".to_owned(),
+        source_worktree_path: None,
+        pause: None,
+        unavailable_reason: Some(WorktreeUnavailableReason::Missing),
+    });
+    assert_eq!(wire["unavailableReason"], "missing");
 }
 
 #[test]

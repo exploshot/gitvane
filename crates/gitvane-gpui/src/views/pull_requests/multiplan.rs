@@ -1,0 +1,683 @@
+use std::path::PathBuf;
+
+use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
+use shared_errors::{Error, Result};
+use shared_types::multiplan::MultiplanAnalysis;
+
+use super::{PullRequestPanel, RepositoryActionRequested};
+use crate::copy;
+use crate::jobs::tracked_view;
+use crate::messages::{MessageKey, MessageKind};
+use crate::model::{
+    AskAction, GraphKey, GraphMove, MultiplanAction, MultiplanLoad, MultiplanPopover,
+    MultiplanSection, QuestionAction, available_stacks, ensure_build_started,
+    ensure_pull_request_created,
+};
+use crate::organisms::{CanvasAction, pan_zoom_action};
+use crate::pull_requests::{
+    PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
+};
+
+const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
+
+tracked_view!(PullRequestPanel);
+
+impl PullRequestPanel {
+    pub(super) fn multiplan_action(&mut self, action: MultiplanAction, cx: &mut Context<Self>) {
+        match action {
+            MultiplanAction::Retry => return self.open_multiplan(cx),
+            MultiplanAction::Create => return self.create_multiplan(cx),
+            MultiplanAction::StackOpen => return self.open_multiplan_stack_pick(cx),
+            MultiplanAction::Refresh => return self.refresh_multiplan_builds(cx),
+            MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
+            MultiplanAction::ApplyWindow => return self.change_multiplan_window(cx),
+            MultiplanAction::Pick(id) => return self.pick_multiplan_pr(&id, cx),
+            MultiplanAction::ToggleNearby(id) => self.multiplan.toggle_nearby(id),
+            MultiplanAction::AddSelected => return self.add_multiplan_prs(cx),
+            MultiplanAction::StackRepository(path) => {
+                return self.choose_multiplan_stack_repository(&path, cx);
+            }
+            MultiplanAction::StackPick(id) => return self.create_multiplan_from_stack(&id, cx),
+            MultiplanAction::Section(section) => self.multiplan.section = section,
+            MultiplanAction::EditTitle(text) => self.multiplan.set_title(text),
+            MultiplanAction::StackCancel => self.multiplan.close_stack_pick(),
+            MultiplanAction::ToggleGoal => self.multiplan.toggle_goal_editor(),
+            MultiplanAction::EditGoal(text) => self.multiplan.set_goal(text),
+            MultiplanAction::Popover(kind) => self.multiplan.toggle_popover(kind),
+            MultiplanAction::DismissPopover => self.multiplan.set_popover(None),
+            MultiplanAction::EditWindow(field, text) => {
+                self.multiplan.set_window_field(field, text)
+            }
+            MultiplanAction::WindowDay(day) => self.multiplan.toggle_window_day(day),
+            MultiplanAction::WindowEnabled => self.multiplan.toggle_window_enabled(),
+            MultiplanAction::RepositoryFilter(name) => {
+                self.multiplan.toggle_repository_filter(&name)
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_multiplan(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.selected = true;
+        self.local_selected = false;
+        self.saved.set_applied(None);
+        self.multiplan.load = MultiplanLoad::Loading;
+        self.multiplan_generation += 1;
+        let generation = self.multiplan_generation;
+        let loading = self.runtime.multiplans();
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLANS,
+            copy::MULTIPLAN_LIST_FAILED,
+            generation,
+            loading,
+            cx,
+            |panel, list, cx| {
+                panel.multiplan.set_list(list);
+                if let Some(id) = panel.multiplan.current().map(str::to_owned) {
+                    panel.select_multiplan(&id, cx);
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    pub fn load_programme_summaries(&mut self, cx: &mut Context<Self>) {
+        if self.multiplan.summary_load != MultiplanLoad::Idle {
+            return;
+        }
+        self.multiplan.summary_load = MultiplanLoad::Loading;
+        let loading = self.runtime.multiplan_summaries();
+        self.spawn_tracked(copy::JOB_LOADING_PROGRAMMES, loading, cx, |panel, outcome, cx| {
+            match outcome {
+                Ok((multiplans, outcomes)) => {
+                    panel.multiplan.summary_retries = 0;
+                    if outcomes.iter().all(|outcome| outcome.is_ok()) {
+                        panel.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(PROGRAMME_SUMMARIES_GROUP, cx)
+                        });
+                    }
+                    let mut analyses = Vec::new();
+                    for outcome in outcomes {
+                        match outcome {
+                            Ok(analysis) => analyses.push(analysis),
+                            Err(error) => panel.report_summary_failure(&error, cx),
+                        }
+                    }
+                    panel.multiplan.set_summaries(multiplans, &analyses)
+                }
+                Err(error) => {
+                    panel.multiplan.summary_load = MultiplanLoad::Failed;
+                    panel.report_summary_failure(&error, cx);
+                    panel.retry_programme_summaries(cx);
+                }
+            }
+        });
+    }
+
+    fn retry_programme_summaries(&mut self, cx: &mut Context<Self>) {
+        if self.multiplan.summary_retries >= PROGRAMME_SUMMARY_RETRY_LIMIT {
+            return;
+        }
+        self.multiplan.summary_retries += 1;
+        let delay = PROGRAMME_SUMMARY_RETRY_INTERVAL * self.multiplan.summary_retries as u32;
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(delay).await;
+            if let Some(panel) = this.upgrade() {
+                panel.update(cx, |panel, cx| {
+                    panel.multiplan.summary_load = MultiplanLoad::Idle;
+                    panel.load_programme_summaries(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn open_programme(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.multiplan.selected = true;
+        self.local_selected = false;
+        self.saved.set_applied(None);
+        self.select_multiplan(id, cx);
+    }
+
+    pub(super) fn select_multiplan(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.multiplan.select(id) {
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+            return;
+        }
+        self.multiplan_generation += 1;
+        let generation = self.multiplan_generation;
+        let loading = self.runtime.multiplan_analysis(id.to_owned());
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN,
+            copy::MULTIPLAN_LOAD_FAILED,
+            generation,
+            loading,
+            cx,
+            move |panel, analysis, cx| {
+                if let Err(error) = panel.multiplan.set_analysis(&analysis) {
+                    panel.multiplan.load = MultiplanLoad::Failed;
+                    panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                    return;
+                }
+                panel.load_multiplan_nearby(generation, cx);
+            },
+        );
+        cx.notify();
+    }
+
+    fn refresh_multiplan(&mut self, mark_read: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let loading = self.runtime.multiplan_analysis(id);
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN,
+            copy::MULTIPLAN_LOAD_FAILED,
+            generation,
+            loading,
+            cx,
+            move |panel, analysis, cx| match panel.multiplan.set_analysis(&analysis) {
+                Ok(()) if mark_read => panel.mark_multiplan_read(cx),
+                Ok(()) => {}
+                Err(error) => panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
+            },
+        );
+    }
+
+    fn load_multiplan_nearby(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let nearby = self.runtime.multiplan_nearby(id);
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN_NEARBY,
+            copy::MULTIPLAN_NEARBY_FAILED,
+            generation,
+            nearby,
+            cx,
+            |panel, nearby, _| panel.multiplan.set_nearby(nearby),
+        );
+    }
+
+    pub(super) fn add_multiplan_prs(&mut self, cx: &mut Context<Self>) {
+        let request = self.multiplan.add_selected_request();
+        self.request_multiplan_action(
+            copy::JOB_ADDING_MULTIPLAN_PR,
+            copy::MULTIPLAN_ADD_FAILED,
+            request,
+            |runtime, (id, identities, revision)| {
+                runtime.add_multiplan_providers(id, identities, revision)
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn change_multiplan_window(&mut self, cx: &mut Context<Self>) {
+        let request = self.multiplan.window_request();
+        self.request_multiplan_action(
+            copy::JOB_CHANGING_MULTIPLAN_WINDOW,
+            copy::MULTIPLAN_WINDOW_FAILED,
+            request,
+            |runtime, (id, window, revision)| runtime.set_multiplan_window(id, window, revision),
+            cx,
+        );
+    }
+
+    pub(super) fn change_multiplan_goal(&mut self, cx: &mut Context<Self>) {
+        let request = self.multiplan.goal_request();
+        self.request_multiplan_action(
+            copy::JOB_CHANGING_MULTIPLAN_GOAL,
+            copy::MULTIPLAN_GOAL_FAILED,
+            request,
+            |runtime, (id, goal, revision)| runtime.set_multiplan_goal(id, goal, revision),
+            cx,
+        );
+    }
+
+    pub(super) fn compose_multiplan(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.toggle_composing(self.multiplan.selected);
+        if self.multiplan.selected {
+            cx.notify();
+        } else {
+            self.open_multiplan(cx);
+        }
+    }
+
+    pub(super) fn open_multiplan_stack_pick(&mut self, cx: &mut Context<Self>) {
+        match self.runtime.recent_local_paths() {
+            Ok(paths) => self.multiplan.open_stack_pick(paths),
+            Err(error) => self.report_error(copy::MULTIPLAN_STACKS_FAILED, &error, cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn choose_multiplan_stack_repository(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.multiplan.choose_stack_repository(path) {
+            self.report_error(copy::MULTIPLAN_STACKS_FAILED, &error, cx);
+            return;
+        }
+        let owned = path.to_owned();
+        let listing = self.runtime.stack_listing(PathBuf::from(path));
+        let stacks = async move { available_stacks(listing.await?) };
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN_STACKS,
+            copy::MULTIPLAN_STACKS_FAILED,
+            generation,
+            stacks,
+            cx,
+            move |panel, stacks, _| panel.multiplan.set_stack_choices(&owned, stacks),
+        );
+        cx.notify();
+    }
+
+    pub(super) fn create_multiplan_from_stack(&mut self, stack_id: &str, cx: &mut Context<Self>) {
+        if self.multiplan.busy() {
+            return;
+        }
+        match self.multiplan.stack_request(stack_id) {
+            Ok((title, path, stack)) => {
+                let creating = self.runtime.create_multiplan_from_stack(title, path, stack);
+                self.spawn_created_multiplan(
+                    copy::JOB_CREATING_MULTIPLAN_FROM_STACK,
+                    copy::MULTIPLAN_STACK_CREATE_FAILED,
+                    creating,
+                    None,
+                    cx,
+                );
+            }
+            Err(error) => self.report_error(copy::MULTIPLAN_STACK_CREATE_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn create_multiplan(&mut self, cx: &mut Context<Self>) {
+        let title = self.multiplan.title.trim().to_owned();
+        if title.is_empty() || self.multiplan.busy() {
+            return;
+        }
+        let creating = self.runtime.create_multiplan(title);
+        self.spawn_created_multiplan(
+            copy::JOB_CREATING_MULTIPLAN,
+            copy::MULTIPLAN_CREATE_FAILED,
+            creating,
+            Some(MultiplanPopover::Add),
+            cx,
+        );
+    }
+
+    fn spawn_created_multiplan(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        creating: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
+        open: Option<MultiplanPopover>,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.multiplan_generation;
+        let latch = self.multiplan.latch_create();
+        let settled = async move {
+            let outcome = creating.await;
+            latch.set(false);
+            outcome
+        };
+        self.spawn_multiplan(label, failure, generation, settled, cx, move |panel, created, cx| {
+            let multiplan = created.snapshot.multiplan;
+            let id = multiplan.id.clone();
+            panel.multiplan.close_stack_pick();
+            panel.multiplan.add_created(multiplan);
+            panel.select_multiplan(&id, cx);
+            panel.multiplan.popover = open;
+        });
+        cx.notify();
+    }
+
+    pub(super) fn pick_multiplan_pr(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.multiplan.select_approval_pr(id) {
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+        } else {
+            self.mark_multiplan_read(cx);
+        }
+        cx.notify();
+    }
+
+    fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
+        let Some(request) = self.multiplan.read_request().transpose() else {
+            return;
+        };
+        self.request_multiplan_action(
+            copy::JOB_MARKING_MULTIPLAN_READ,
+            copy::MULTIPLAN_READ_FAILED,
+            request,
+            |runtime, (id, pr_id, revision, content_hash)| {
+                runtime.mark_multiplan_read(id, pr_id, revision, content_hash)
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn multiplan_graph_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.multiplan.selected || self.multiplan.section != MultiplanSection::Dependencies {
+            return false;
+        }
+        let Some(key) = GraphKey::of(&event.keystroke) else {
+            return false;
+        };
+        match key {
+            GraphKey::Move(movement) => self.multiplan.move_graph_focus(movement),
+            GraphKey::Open => {
+                if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
+                    self.pick_multiplan_pr(&id, cx);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn multiplan_canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        match pan_zoom_action(&mut self.multiplan.canvas, action) {
+            Some(CanvasAction::DragEnd) => {
+                if let Some(id) = self.multiplan.end_graph_drag() {
+                    self.pick_multiplan_pr(&id, cx);
+                }
+            }
+            Some(CanvasAction::Step(delta)) => self.multiplan.move_graph_focus(if delta > 0 {
+                GraphMove::Right
+            } else {
+                GraphMove::Left
+            }),
+            Some(
+                CanvasAction::Wheel { .. }
+                | CanvasAction::Pinch { .. }
+                | CanvasAction::Zoom { .. }
+                | CanvasAction::DragBegin(_)
+                | CanvasAction::DragMove(_)
+                | CanvasAction::Jump(_)
+                | CanvasAction::Fit
+                | CanvasAction::FitWidth
+                | CanvasAction::Analyse
+                | CanvasAction::OpenRepository
+                | CanvasAction::ToggleFold(_)
+                | CanvasAction::ToggleHunk(_)
+                | CanvasAction::ToggleReviewed(_)
+                | CanvasAction::ToggleReviewedFold(_)
+                | CanvasAction::Thread(_)
+                | CanvasAction::RevealNotes(_)
+                | CanvasAction::Range(_)
+                | CanvasAction::Resize { .. }
+                | CanvasAction::ResetSize(_)
+                | CanvasAction::Delete,
+            )
+            | None => {}
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_multiplan_repository(&mut self, cx: &mut Context<Self>) {
+        match self.multiplan.repository_action() {
+            Ok(Some(action)) => cx.emit(RepositoryActionRequested(action)),
+            Ok(None) => {}
+            Err(error) => self.report_error(copy::MULTIPLAN_REPOSITORY_ACTION_FAILED, &error, cx),
+        }
+    }
+
+    pub(super) fn close_multiplan_pr(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.multiplan.close_approval_pr() {
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_multiplan_confirm(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.multiplan.toggle_confirmed() {
+            self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn approve_multiplan_pr(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.multiplan.approval().and_then(|view| view.target.clone()) else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let approving = runtime.approve_multiplan(
+            target.multiplan_id.clone(),
+            target.pr_key,
+            target.revision,
+            target.content_hash,
+        );
+        let reloading = runtime.multiplan_analysis(target.multiplan_id);
+        self.run_multiplan_action(
+            copy::JOB_APPROVING_MULTIPLAN,
+            copy::MULTIPLAN_APPROVE_FAILED,
+            async move {
+                approving.await?;
+                reloading.await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn start_multiplan_pr_build(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.multiplan.approval().and_then(|view| view.target.clone()) else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let starting = runtime.start_multiplan_build(
+            target.multiplan_id.clone(),
+            target.pr_key,
+            target.repository_id,
+            target.target_branch,
+        );
+        let reloading = runtime.multiplan_analysis(target.multiplan_id);
+        self.run_multiplan_action(
+            copy::JOB_STARTING_MULTIPLAN_BUILD,
+            copy::MULTIPLAN_START_FAILED,
+            async move {
+                ensure_build_started(&starting.await?)?;
+                reloading.await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn open_multiplan_pull_request(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.multiplan.approval().filter(|view| view.can_open_pr) else {
+            return;
+        };
+        let Some(target) = view.target.clone() else {
+            return;
+        };
+        if self.multiplan.busy() {
+            return;
+        }
+        match self.multiplan.arm_open_pr() {
+            Ok(true) => {}
+            Ok(false) => {
+                cx.notify();
+                return;
+            }
+            Err(error) => return self.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
+        }
+        let runtime = self.runtime.clone();
+        self.run_multiplan_action(
+            copy::JOB_OPENING_MULTIPLAN_PR,
+            copy::MULTIPLAN_OPEN_PR_FAILED,
+            async move {
+                let opening = runtime.open_multiplan_pull_request(
+                    target.multiplan_id.clone(),
+                    target.pr_key,
+                    target.revision,
+                    target.content_hash,
+                );
+                ensure_pull_request_created(&opening.await?)?;
+                runtime.multiplan_analysis(target.multiplan_id).await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn refresh_multiplan_builds(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let queued = self.runtime.queued_multiplan_builds(id.clone());
+        let reloading = self.runtime.multiplan_analysis(id);
+        self.run_multiplan_action(
+            copy::JOB_REFRESHING_MULTIPLAN_BUILDS,
+            copy::MULTIPLAN_REFRESH_FAILED,
+            async move {
+                queued.await?;
+                reloading.await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn multiplan_question_action(
+        &mut self,
+        action: QuestionAction,
+        cx: &mut Context<Self>,
+    ) {
+        let (label, failure) = match &action {
+            QuestionAction::Choose { question, option } => {
+                self.multiplan.choose_option(question, option);
+                cx.notify();
+                return;
+            }
+            QuestionAction::Answer(_) => {
+                (copy::JOB_ANSWERING_MULTIPLAN, copy::MULTIPLAN_ANSWER_FAILED)
+            }
+            QuestionAction::Reopen(_) => {
+                (copy::JOB_REOPENING_MULTIPLAN, copy::MULTIPLAN_REOPEN_FAILED)
+            }
+            QuestionAction::Accept(_) | QuestionAction::Dismiss(_) => {
+                (copy::JOB_RESOLVING_MULTIPLAN, copy::MULTIPLAN_SUGGESTION_FAILED)
+            }
+        };
+        if self.multiplan.busy() {
+            return;
+        }
+        let request = self.multiplan.question_request(&action);
+        self.request_multiplan_action(
+            label,
+            failure,
+            request,
+            |runtime, (transition, command)| runtime.question_command(transition, command),
+            cx,
+        );
+    }
+
+    pub(super) fn multiplan_ask_action(&mut self, action: AskAction, cx: &mut Context<Self>) {
+        match action {
+            AskAction::Toggle => {
+                self.multiplan.toggle_ask();
+                cx.notify();
+            }
+            AskAction::Submit => {
+                if self.multiplan.busy() {
+                    return;
+                }
+                let request = self.multiplan.ask_request();
+                self.request_multiplan_action(
+                    copy::JOB_ASKING_MULTIPLAN,
+                    copy::MULTIPLAN_ASK_FAILED,
+                    request,
+                    PullRequestRuntime::ask_multiplan_question,
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn request_multiplan_action<Input, Work>(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        request: Result<Input>,
+        start: impl FnOnce(&PullRequestRuntime, Input) -> Work,
+        cx: &mut Context<Self>,
+    ) where
+        Work: Future<Output = Result<MultiplanAnalysis>> + 'static,
+    {
+        match request {
+            Ok(input) => {
+                let work = start(&self.runtime, input);
+                self.run_multiplan_action(label, failure, work, cx);
+            }
+            Err(error) => self.report_error(failure, &error, cx),
+        }
+    }
+
+    fn run_multiplan_action(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        work: impl Future<Output = Result<MultiplanAnalysis>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.multiplan.set_busy(true) {
+            self.report_error(failure, &error, cx);
+            return;
+        }
+        let generation = self.multiplan_generation;
+        self.spawn_tracked(label, work, cx, move |panel, outcome, cx| {
+            if panel.multiplan_generation != generation {
+                return;
+            }
+            let applied = outcome.and_then(|analysis| {
+                panel.multiplan.set_busy(false)?;
+                panel.multiplan.set_analysis(&analysis)
+            });
+            match applied {
+                Ok(()) => panel.mark_multiplan_read(cx),
+                Err(error) => {
+                    panel.report_error(failure, &error, cx);
+                    if let Err(error) = panel.multiplan.set_busy(false) {
+                        panel.report_error(failure, &error, cx);
+                    }
+                    panel.refresh_multiplan(failure != copy::MULTIPLAN_READ_FAILED, cx);
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn report_summary_failure(&self, error: &Error, cx: &mut Context<Self>) {
+        let key =
+            MessageKey::bare(PROGRAMME_SUMMARIES_GROUP, MessageKind::ProgrammeSummariesFailed);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(key, copy::MULTIPLAN_LIST_FAILED, Some(error.to_string()), cx)
+        });
+    }
+
+    fn spawn_multiplan<T: 'static>(
+        &self,
+        label: &'static str,
+        failure: &'static str,
+        generation: u64,
+        work: impl Future<Output = Result<T>> + 'static,
+        cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        self.spawn_tracked(label, work, cx, move |panel, outcome, cx| {
+            if panel.multiplan_generation != generation {
+                return;
+            }
+            match outcome {
+                Ok(value) => apply(panel, value, cx),
+                Err(error) => {
+                    if panel.multiplan.load == MultiplanLoad::Loading {
+                        panel.multiplan.load = MultiplanLoad::Failed;
+                    }
+                    panel.report_error(failure, &error, cx);
+                }
+            }
+        });
+    }
+}

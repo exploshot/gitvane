@@ -9,17 +9,14 @@ use notify::event::{CreateKind, ModifyKind, RemoveKind};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
 use shared_errors::Error;
-use specta::Type;
 
 pub const MAX_SUBSCRIPTIONS: usize = shared_types::remote_catalog::MAX_WATCH_SUBSCRIPTIONS;
-const MAX_WATCH_PATHS: usize = 4096;
+const NATIVE_RECURSION: bool = !cfg!(target_os = "linux");
+const GIT_ENTRY: &str = ".git";
 const MAX_REF_CHANGES: usize = 4096;
-const MAX_RECOVERY_PARENT_ENTRIES: usize = MAX_WATCH_PATHS;
 const MAX_ERROR_CHARACTERS: usize = 256;
 const TOPOLOGY_RESYNC: &str = "Native watch topology changed; resynchronization required";
 const ERR_RECOVERY_ROOT_NO_PARENT: &str = "repository recovery-ref root has no parent directory";
-const ERR_RECOVERY_PARENT_SCAN_BUDGET: &str =
-    "repository recovery-ref parent exceeds the watch scan budget";
 const ERR_ANCESTOR_SYMLINK: &str = "repository watch ancestor path must not be a symlink";
 const ERR_ANCESTOR_NOT_DIR: &str = "repository watch ancestor path must be a directory";
 const ERR_EVENT_PATH_METADATA: &str = "inspect repository watcher event path";
@@ -30,11 +27,12 @@ const ERR_IO_FAILURE_PREFIX: &str = "repository watcher io failure";
 const ERR_TERMINAL_EMIT_COMBINED_SUFFIX: &str = "; also failed to emit terminal watch event: ";
 const ERR_REF_CHANGES_LOCK_POISONED: &str = "repository watcher ref-change lock poisoned";
 // see NGG-242/NGG-268
-const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(200);
+const LOCAL_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(100);
 const REMOTE_MAX_COALESCE_WINDOW: Duration = Duration::from_millis(25);
 // see NGG-242/NGG-268
 const LOCAL_SETTLE_INTERVAL: Duration = Duration::from_millis(40);
 const REMOTE_SETTLE_INTERVAL: Duration = Duration::from_millis(5);
+const REPOSITORY_AVAILABILITY_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy)]
 pub enum WatchProfile {
@@ -53,13 +51,13 @@ impl WatchProfile {
 
 // see NGG-242
 #[derive(Clone, Copy)]
-struct CoalescePolicy {
-    settle: Duration,
-    max_window: Duration,
+pub(crate) struct CoalescePolicy {
+    pub(crate) settle: Duration,
+    pub(crate) max_window: Duration,
 }
 
 impl CoalescePolicy {
-    const LOCAL: Self =
+    pub(crate) const LOCAL: Self =
         Self { settle: LOCAL_SETTLE_INTERVAL, max_window: LOCAL_MAX_COALESCE_WINDOW };
     const REMOTE: Self =
         Self { settle: REMOTE_SETTLE_INTERVAL, max_window: REMOTE_MAX_COALESCE_WINDOW };
@@ -81,7 +79,7 @@ const MAX_OWNER_ID_LENGTH: usize = 128;
 const OWNER_ID_EXTRA_CHARACTERS: [u8; 2] = *b"-_";
 const ERR_WINDOW_MISMATCH: &str = "repository watcher owner belongs to another window";
 
-#[derive(Clone, Serialize, Type)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryWatchSubscription {
     pub subscription: u32,
@@ -90,7 +88,7 @@ pub struct RepositoryWatchSubscription {
     pub watched_directories: u32,
 }
 
-#[derive(Clone, Serialize, Type)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryWatchEvent {
     pub subscription: u32,
@@ -98,110 +96,50 @@ pub struct RepositoryWatchEvent {
     pub generation: u32,
     pub sequence: u32,
     pub error: Option<String>,
+    pub unavailable_reason: Option<shared_types::RepositoryUnavailableReason>,
     #[serde(skip)]
-    #[specta(skip)]
     pub ref_changes: Option<Vec<String>>,
 }
 
 type EmitInvalidation = Arc<dyn Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync>;
+type ReportExit = Arc<dyn Fn(RepositoryWatchEvent) + Send + Sync>;
 type WatchWorker = JoinHandle<Result<(), Error>>;
 type RefChanges = Arc<Mutex<Option<BTreeSet<String>>>>;
-type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>);
+type NewDirectories = Arc<Mutex<Vec<PathBuf>>>;
+type SpawnedWatchWorker = (Arc<AtomicBool>, WatchWorker, Option<RefChanges>, u32, Arc<AtomicBool>);
 
 struct Subscription {
     stop: Arc<AtomicBool>,
     worker: Option<WatchWorker>,
-    directories: usize,
     _ref_changes: Option<RefChanges>,
+    exited: Arc<AtomicBool>,
 }
 
 // see NGG-302
 struct RecoveryCoverage {
     parent: PathBuf,
     root: PathBuf,
-    baseline: HashSet<PathBuf>,
     parent_attached: bool,
     root_attached: bool,
-    parent_scanned: bool,
     parent_identity: Option<DirectoryIdentity>,
     root_identity: Option<DirectoryIdentity>,
 }
 
 impl RecoveryCoverage {
-    fn attempt_attach(&mut self, watcher: &mut RecommendedWatcher) -> Result<bool, Error> {
-        if self.parent_attached {
-            match dir_state(&self.parent)? {
-                Some(identity) if Some(identity) == self.parent_identity => {}
-                _ => return Ok(true),
-            }
+    fn identity_changed(&mut self) -> Result<bool, Error> {
+        if self.parent_attached && dir_state(&self.parent)? != self.parent_identity {
+            return Ok(true);
         }
-        if self.root_attached {
-            match dir_state(&self.root)? {
-                Some(identity) if Some(identity) == self.root_identity => {}
-                _ => return Ok(true),
-            }
+        if self.root_attached && dir_state(&self.root)? != self.root_identity {
+            return Ok(true);
         }
         if !self.parent_attached {
-            match dir_state(&self.parent)? {
-                Some(identity) => {
-                    watcher
-                        .watch(&self.parent, RecursiveMode::NonRecursive)
-                        .map_err(watch_error)?;
-                    match dir_state(&self.parent)? {
-                        Some(post) if post == identity => {}
-                        _ => return Ok(true),
-                    }
-                    self.parent_attached = true;
-                    self.parent_identity = Some(identity);
-                }
-                None => return Ok(false),
-            }
+            self.parent_identity = dir_state(&self.parent)?;
+            self.parent_attached = self.parent_identity.is_some();
         }
-        if self.parent_attached && !self.parent_scanned {
-            if self.parent_has_unknown_child()? {
-                return Ok(true);
-            }
-            match dir_state(&self.parent)? {
-                Some(post) if Some(post) == self.parent_identity => {}
-                _ => return Ok(true),
-            }
-            self.parent_scanned = true;
-        }
-        if self.parent_attached
-            && !self.root_attached
-            && let Some(identity) = dir_state(&self.root)?
-        {
-            watcher.watch(&self.root, RecursiveMode::NonRecursive).map_err(watch_error)?;
-            match dir_state(&self.root)? {
-                Some(post) if post == identity => {}
-                _ => return Ok(true),
-            }
-            self.root_attached = true;
-            self.root_identity = Some(identity);
-        }
-        Ok(false)
-    }
-
-    fn parent_has_unknown_child(&self) -> Result<bool, Error> {
-        let entries = std::fs::read_dir(&self.parent).map_err(io_error)?;
-        let mut scanned = 0usize;
-        for entry in entries {
-            scanned += 1;
-            if scanned > MAX_RECOVERY_PARENT_ENTRIES {
-                return Err(invalid(ERR_RECOVERY_PARENT_SCAN_BUDGET));
-            }
-            let entry = entry.map_err(io_error)?;
-            let path = entry.path();
-            let file_type = entry.file_type().map_err(io_error)?;
-            if file_type.is_symlink() {
-                return Ok(true);
-            }
-            if path == self.root || self.baseline.contains(&path) {
-                continue;
-            }
-            if file_type.is_dir() {
-                return Ok(true);
-            }
+        if self.parent_attached && !self.root_attached {
+            self.root_identity = dir_state(&self.root)?;
+            self.root_attached = self.root_identity.is_some();
         }
         Ok(false)
     }
@@ -271,6 +209,7 @@ struct WatchState {
 pub struct RepositoryWatchService {
     state: Arc<Mutex<WatchState>>,
     emit: EmitInvalidation,
+    report_exit: Option<ReportExit>,
     profile: WatchProfile,
 }
 
@@ -281,56 +220,43 @@ struct WatchCoverage {
     recovery: Option<RecoveryCoverage>,
 }
 
-fn reserve_capacity(
-    state: &mut WatchState,
-    owner: &str,
-    watched_count: usize,
-    reserved_recovery_paths: usize,
-) -> Result<(Option<u32>, u32), Error> {
-    let previous_id = state.owners.get(owner).and_then(|owner| owner.subscription);
-    let replaced_directories = previous_id
-        .and_then(|id| state.subscriptions.get(&id))
-        .map_or(0, |value| value.directories);
-    if previous_id.is_none() && state.subscriptions.len() >= MAX_SUBSCRIPTIONS
-        || state.subscriptions.values().map(|value| value.directories).sum::<usize>()
-            - replaced_directories
-            + watched_count
-            + reserved_recovery_paths
-            > MAX_WATCH_PATHS
-    {
-        return Err(invalid("native watcher capacity reached; token polling remains available"));
-    }
+fn next_subscription(state: &mut WatchState) -> Result<u32, Error> {
     state.next = state
         .next
         .checked_add(1)
         .ok_or_else(|| invalid("repository watcher identity exhausted"))?;
-    let subscription = state.next;
-    Ok((previous_id, subscription))
+    Ok(state.next)
+}
+
+fn replaced_subscription(state: &WatchState, owner: &str) -> Result<Option<u32>, Error> {
+    let previous_id = state.owners.get(owner).and_then(|owner| owner.subscription);
+    if previous_id.is_none() && state.subscriptions.len() >= MAX_SUBSCRIPTIONS {
+        return Err(invalid("native watcher capacity reached; token polling remains available"));
+    }
+    Ok(previous_id)
 }
 
 fn build_recovery_coverage(
     common: PathBuf,
-    paths: &[PathBuf],
-    watched_paths: &HashSet<PathBuf>,
     recovery_ancestors: Option<(PathBuf, PathBuf)>,
     recovery_watch_roots: Vec<PathBuf>,
 ) -> Result<WatchCoverage, Error> {
     let mut content_roots = vec![common.join("objects"), common.join("logs")];
-    let worktree_metadata = common.join("worktrees");
-    for path in paths {
-        if path.parent() == Some(worktree_metadata.as_path()) {
-            content_roots.push(path.join("logs"));
+    match std::fs::read_dir(common.join("worktrees")) {
+        Ok(entries) => {
+            for entry in entries {
+                content_roots.push(entry.map_err(io_error)?.path().join("logs"));
+            }
         }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_error(error)),
     }
-    let recovery_baseline = watched_paths.clone();
     // see NGG-302
     let (expected_creation, recovery_ancestor_paths, recovery) = match recovery_ancestors {
         Some((recovery_parent, recovery_root)) => {
             // see NGG-302
             content_roots.extend(recovery_watch_roots);
             content_roots.push(recovery_root.clone());
-            let parent_already_watched = watched_paths.contains(&recovery_parent);
-            let root_already_watched = watched_paths.contains(&recovery_root);
             let parent_identity = dir_state(&recovery_parent)?;
             let root_identity = dir_state(&recovery_root)?;
             let expected_creation =
@@ -339,10 +265,8 @@ fn build_recovery_coverage(
             let coverage = RecoveryCoverage {
                 parent: recovery_parent,
                 root: recovery_root,
-                baseline: recovery_baseline,
-                parent_attached: parent_already_watched && parent_identity.is_some(),
-                root_attached: root_already_watched && root_identity.is_some(),
-                parent_scanned: false,
+                parent_attached: parent_identity.is_some(),
+                root_attached: root_identity.is_some(),
                 parent_identity,
                 root_identity,
             };
@@ -352,6 +276,10 @@ fn build_recovery_coverage(
     };
     Ok(WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery })
 }
+
+pub const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
+const WORKER_ENDED_UNEXPECTEDLY: &str = "repository watcher worker ended unexpectedly";
+const EXCLUSIVE_WATCH_GENERATION: u32 = 0;
 
 impl RepositoryWatchService {
     pub fn new(
@@ -373,8 +301,17 @@ impl RepositoryWatchService {
                 closed: false,
             })),
             emit: Arc::new(emit),
+            report_exit: None,
             profile,
         }
+    }
+
+    pub fn with_exit_report(
+        mut self,
+        report: impl Fn(RepositoryWatchEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.report_exit = Some(Arc::new(report));
+        self
     }
 
     pub fn reset_owner(&self, window: &str, owner: &str) -> Result<(), Error> {
@@ -453,6 +390,19 @@ impl RepositoryWatchService {
         Ok(released)
     }
 
+    pub fn subscribe_exclusive(
+        &self,
+        window: &str,
+        owner: &str,
+        repo_path: &str,
+    ) -> Result<u32, Error> {
+        self.reset_owner(window, owner)?;
+        let request = self
+            .begin_subscription(window, owner)?
+            .ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })?;
+        Ok(self.subscribe(window, request, repo_path, EXCLUSIVE_WATCH_GENERATION)?.subscription)
+    }
+
     pub fn subscribe(
         &self,
         window: &str,
@@ -461,13 +411,13 @@ impl RepositoryWatchService {
         generation: u32,
     ) -> Result<RepositoryWatchSubscription, Error> {
         validate_owner_id(window)?;
-        {
-            let state = lock(&self.state)?;
+        let subscription = {
+            let mut state = lock(&self.state)?;
             validate_request(&state, window, &request)?;
-        }
+            replaced_subscription(&state, &request.owner)?;
+            next_subscription(&mut state)?
+        };
         let paths = git_engine::repository_watch_paths(repo_path)?;
-        let mut state = lock(&self.state)?;
-        validate_request(&state, window, &request)?;
         let watched_paths: HashSet<PathBuf> = paths.iter().cloned().collect();
         // see NGG-302
         let remote = matches!(self.profile, WatchProfile::Remote);
@@ -481,34 +431,14 @@ impl RepositoryWatchService {
         } else {
             None
         };
-        let reserved_recovery_paths = match &recovery_ancestors {
-            Some((parent, root)) => {
-                [parent, root].into_iter().filter(|path| !watched_paths.contains(*path)).count()
-            }
-            None => 0,
-        };
-        let (previous_id, subscription) =
-            reserve_capacity(&mut state, &request.owner, paths.len(), reserved_recovery_paths)?;
-        let response = RepositoryWatchSubscription {
-            subscription,
-            repo_path: repo_path.to_string(),
-            generation,
-            watched_directories: paths.len() as u32,
-        };
         let common = git_engine::repository_identity(repo_path)?;
         let recovery_watch_roots = if remote {
             git_engine::repository_recovery_watch_roots(repo_path)?
         } else {
             Vec::new()
         };
-        let coverage = build_recovery_coverage(
-            common,
-            &paths,
-            &watched_paths,
-            recovery_ancestors,
-            recovery_watch_roots,
-        )?;
-        let (stop, worker, ref_changes) = self.spawn_watch_worker(
+        let coverage = build_recovery_coverage(common, recovery_ancestors, recovery_watch_roots)?;
+        let (stop, worker, ref_changes, watched_directories, exited) = self.spawn_watch_worker(
             repo_path,
             generation,
             subscription,
@@ -516,15 +446,19 @@ impl RepositoryWatchService {
             watched_paths,
             coverage,
         )?;
-        state.subscriptions.insert(
-            subscription,
-            Subscription {
-                stop,
-                worker: Some(worker),
-                directories: paths.len() + reserved_recovery_paths,
-                _ref_changes: ref_changes,
-            },
-        );
+        let started = Subscription {
+            stop,
+            worker: Some(worker),
+            _ref_changes: ref_changes,
+            exited: Arc::clone(&exited),
+        };
+        let mut state = lock(&self.state)?;
+        if exited.load(Ordering::Acquire) {
+            return Err(invalid("repository watcher stopped before registration"));
+        }
+        validate_request(&state, window, &request)?;
+        let previous_id = replaced_subscription(&state, &request.owner)?;
+        state.subscriptions.insert(subscription, started);
         let owner = state
             .owners
             .get_mut(&request.owner)
@@ -533,7 +467,12 @@ impl RepositoryWatchService {
         let replaced = previous_id.and_then(|id| state.subscriptions.remove(&id));
         drop(state);
         drop(replaced);
-        Ok(response)
+        Ok(RepositoryWatchSubscription {
+            subscription,
+            repo_path: repo_path.to_string(),
+            generation,
+            watched_directories,
+        })
     }
 
     fn spawn_watch_worker(
@@ -560,8 +499,9 @@ impl RepositoryWatchService {
         let callback_ref_changes = ref_changes.clone();
         let callback_common =
             if remote { Some(git_engine::repository_identity(repo_path)?) } else { None };
-        let relevance =
-            if remote { None } else { Some(git_engine::repository_watch_relevance(repo_path)?) };
+        let relevance = watch_relevance(repo_path, remote)?;
+        let new_directories: NewDirectories = Arc::new(Mutex::new(Vec::new()));
+        let callback_new_directories = Arc::clone(&new_directories);
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 if callback_stop.load(Ordering::Acquire)
@@ -571,13 +511,22 @@ impl RepositoryWatchService {
                 }
                 match result {
                     Ok(event) => {
-                        if remote {
+                        queue_directories(&callback_new_directories, &event, &callback_error);
+                        if let Some(common) = &callback_common {
                             match topology_invalidated(
                                 &event,
-                                &watched_paths,
-                                &content_roots,
-                                &expected_creation,
-                                &recovery_ancestor_paths,
+                                TopologyScope {
+                                    watched: &watched_paths,
+                                    git_dir: common,
+                                    content_roots: &content_roots,
+                                    expected_creation: &expected_creation,
+                                    recovery_ancestors: &recovery_ancestor_paths,
+                                },
+                                |path| {
+                                    relevance.affects_repository(std::slice::from_ref(
+                                        &path.to_path_buf(),
+                                    ))
+                                },
                                 |path| {
                                     std::fs::symlink_metadata(path)
                                         .map(|metadata| metadata.is_dir())
@@ -597,18 +546,13 @@ impl RepositoryWatchService {
                             return;
                         }
                         if !callback_topology.load(Ordering::Acquire) {
-                            if let Some(relevance) = &relevance {
-                                match relevance.affects_repository(&event.paths) {
-                                    Ok(true) => {}
-                                    Ok(false) => return,
-                                    Err(error) => {
-                                        if !record_callback_error(
-                                            &callback_error,
-                                            &error.to_string(),
-                                        ) {
-                                            callback_stop.store(true, Ordering::Release);
-                                            return;
-                                        }
+                            match relevance.affects_repository(&event.paths) {
+                                Ok(true) => {}
+                                Ok(false) => return,
+                                Err(error) => {
+                                    if !record_callback_error(&callback_error, &error.to_string()) {
+                                        callback_stop.store(true, Ordering::Release);
+                                        return;
                                     }
                                 }
                             }
@@ -640,9 +584,13 @@ impl RepositoryWatchService {
                         }
                     }
                     Err(error) => {
-                        if !record_callback_error(&callback_error, &error.to_string()) {
+                        let budget = matches!(error.kind, notify::ErrorKind::MaxFilesWatch);
+                        if !record_callback_error(&callback_error, &callback_detail(&error)) {
                             callback_stop.store(true, Ordering::Release);
                             return;
+                        }
+                        if budget {
+                            callback_topology.store(true, Ordering::Release);
                         }
                     }
                 }
@@ -656,62 +604,93 @@ impl RepositoryWatchService {
                 }
             })
             .map_err(watch_error)?;
+        let worker_relevance = watch_relevance(repo_path, remote)?;
+        let mut watched_directories = 0;
+        let mut walked = HashSet::new();
         for path in paths {
-            watcher.watch(path, RecursiveMode::NonRecursive).map_err(watch_error)?;
+            if NATIVE_RECURSION && paths.iter().any(|root| root != path && path.starts_with(root)) {
+                continue;
+            }
+            watched_directories +=
+                watch_tree(&mut watcher, &worker_relevance, path.clone(), &mut walked)?;
         }
         let worker_stop = Arc::clone(&stop);
+        let exited = Arc::new(AtomicBool::new(false));
+        let worker_exited = Arc::clone(&exited);
         let state = Arc::downgrade(&self.state);
         let emit = Arc::clone(&self.emit);
+        let report_exit = self.report_exit.clone();
         let event_template = RepositoryWatchEvent {
             subscription,
             repo_path: repo_path.to_string(),
             generation,
             sequence: 0,
             error: None,
+            unavailable_reason: None,
             ref_changes: None,
         };
+        let exit_event = event_template.clone();
         let policy = self.profile.policy();
-        let worker_context =
-            RecoveryWorker { policy, watcher, recovery, ref_changes: ref_changes.clone() };
+        let worker_context = RecoveryWorker {
+            policy,
+            watcher,
+            relevance: worker_relevance,
+            new_directories,
+            recovery,
+            ref_changes: ref_changes.clone(),
+        };
         let worker = std::thread::Builder::new()
             .name(format!("gitvane-watch-{subscription}"))
             .spawn(move || {
                 let result = run_events(
                     receiver,
-                    worker_stop,
+                    Arc::clone(&worker_stop),
                     topology_changed,
                     last_error,
-                    emit,
+                    Arc::clone(&emit),
                     event_template,
                     worker_context,
                 );
-                if let Err(error) = &result {
-                    eprintln!("repository watcher stopped with an error: {error}");
-                    if let Some(state) = state.upgrade() {
-                        match state.lock() {
-                            Ok(mut state) => {
-                                if let Some(mut failed) = state.subscriptions.remove(&subscription)
+                let exit_detail = (!worker_stop.load(Ordering::Acquire)).then(|| {
+                    result
+                        .as_ref()
+                        .err()
+                        .map_or_else(|| WORKER_ENDED_UNEXPECTEDLY.to_owned(), Error::to_string)
+                });
+                if let Some(state) = state.upgrade() {
+                    match state.lock() {
+                        Ok(mut state) => {
+                            worker_exited.store(true, Ordering::Release);
+                            if result.is_err()
+                                && let Some(mut failed) = state.subscriptions.remove(&subscription)
+                            {
+                                drop(failed.worker.take());
+                                if let Some(owner) = state
+                                    .owners
+                                    .values_mut()
+                                    .find(|owner| owner.subscription == Some(subscription))
                                 {
-                                    drop(failed.worker.take());
-                                    if let Some(owner) = state
-                                        .owners
-                                        .values_mut()
-                                        .find(|owner| owner.subscription == Some(subscription))
-                                    {
-                                        owner.subscription = None;
-                                    }
+                                    owner.subscription = None;
                                 }
                             }
-                            Err(_) => eprintln!("repository watcher state lock poisoned"),
                         }
+                        Err(_) => eprintln!("repository watcher state lock poisoned"),
                     }
+                }
+                let exit_event = RepositoryWatchEvent { error: exit_detail, ..exit_event };
+                if let Some(report) = report_exit {
+                    report(exit_event);
+                } else if exit_event.error.is_some()
+                    && let Err(error) = emit(exit_event)
+                {
+                    eprintln!("repository watcher exit not delivered: {error}");
                 }
                 result
             })
             .map_err(|error| {
                 invalid(&format!("cannot start repository watcher worker: {error}"))
             })?;
-        Ok((stop, worker, ref_changes))
+        Ok((stop, worker, ref_changes, watched_directories, exited))
     }
 
     pub fn unsubscribe(&self, window: &str, owner: &str, subscription: u32) -> Result<(), Error> {
@@ -757,6 +736,19 @@ impl RepositoryWatchService {
                 .ok_or_else(|| invalid("repository watcher subscription has no worker"))?
         };
         worker.join().map_err(|_| invalid("repository watcher worker did not complete"))?
+    }
+
+    pub fn attach_if_running(
+        &self,
+        subscription: u32,
+        attach: impl FnOnce() -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
+        let state = lock(&self.state)?;
+        let running = state
+            .subscriptions
+            .get(&subscription)
+            .is_some_and(|started| !started.exited.load(Ordering::Acquire));
+        if running { attach() } else { Ok(false) }
     }
 
     pub fn active_subscription_count(&self) -> Result<usize, Error> {
@@ -834,14 +826,22 @@ fn validate_request(
     Ok(())
 }
 
+pub struct TopologyScope<'a> {
+    pub watched: &'a HashSet<PathBuf>,
+    pub git_dir: &'a std::path::Path,
+    pub content_roots: &'a [PathBuf],
+    pub expected_creation: &'a [PathBuf],
+    pub recovery_ancestors: &'a [PathBuf],
+}
+
 pub fn topology_invalidated(
     event: &notify::Event,
-    watched: &HashSet<PathBuf>,
-    content_roots: &[PathBuf],
-    expected_creation: &[PathBuf],
-    recovery_ancestors: &[PathBuf],
+    scope: TopologyScope<'_>,
+    is_relevant: impl Fn(&std::path::Path) -> Result<bool, Error>,
     metadata_is_dir: impl Fn(&std::path::Path) -> std::io::Result<bool>,
 ) -> Result<bool, Error> {
+    let TopologyScope { watched, git_dir, content_roots, expected_creation, recovery_ancestors } =
+        scope;
     if event.need_rescan() {
         return Ok(true);
     }
@@ -861,11 +861,12 @@ pub fn topology_invalidated(
     if content_root_topology && event.paths.iter().any(|path| content_roots.contains(path)) {
         return Ok(true);
     }
-    let relevant: Vec<_> = event
-        .paths
-        .iter()
-        .filter(|path| !content_roots.iter().any(|root| path.starts_with(root)))
-        .collect();
+    let mut relevant = Vec::new();
+    for path in &event.paths {
+        if !content_roots.iter().any(|root| path.starts_with(root)) && is_relevant(path)? {
+            relevant.push(path);
+        }
+    }
     if !event.paths.is_empty() && relevant.is_empty() {
         return Ok(false);
     }
@@ -876,13 +877,20 @@ pub fn topology_invalidated(
     {
         return Ok(false);
     }
+    let is_topology_path = |path: &PathBuf| {
+        !NATIVE_RECURSION
+            || watched.contains(path)
+            || recovery_ancestors.contains(path)
+            || path.starts_with(git_dir)
+            || is_checkout_link(path, watched)
+    };
     if matches!(
         event.kind,
         EventKind::Any
             | EventKind::Create(CreateKind::Folder)
             | EventKind::Remove(RemoveKind::Folder)
     ) {
-        return Ok(true);
+        return Ok(relevant.is_empty() || relevant.iter().any(|path| is_topology_path(path)));
     }
     if !matches!(
         event.kind,
@@ -890,7 +898,7 @@ pub fn topology_invalidated(
     ) {
         return Ok(false);
     }
-    for path in relevant {
+    for path in relevant.into_iter().filter(|path| is_topology_path(path)) {
         if watched.contains(path) {
             return Ok(true);
         }
@@ -915,6 +923,11 @@ pub fn topology_invalidated(
         }
     }
     Ok(false)
+}
+
+fn is_checkout_link(path: &std::path::Path, watched: &HashSet<PathBuf>) -> bool {
+    path.file_name().is_some_and(|name| name == GIT_ENTRY)
+        && path.parent().is_some_and(|parent| watched.contains(parent))
 }
 
 fn event_ref_changes(event: &notify::Event, common: &std::path::Path) -> Option<Vec<String>> {
@@ -978,6 +991,8 @@ fn ignored_git_metadata(relative: &std::path::Path) -> bool {
 struct RecoveryWorker {
     policy: CoalescePolicy,
     watcher: RecommendedWatcher,
+    relevance: git_engine::RepositoryWatchRelevance,
+    new_directories: NewDirectories,
     recovery: Option<RecoveryCoverage>,
     ref_changes: Option<RefChanges>,
 }
@@ -987,10 +1002,30 @@ fn reconcile_recovery(
     topology_changed: &Arc<AtomicBool>,
 ) -> Result<(), Error> {
     let Some(coverage) = worker.recovery.as_mut() else { return Ok(()) };
-    if coverage.attempt_attach(&mut worker.watcher)? {
+    if coverage.identity_changed()? {
         topology_changed.store(true, Ordering::Release);
     }
     Ok(())
+}
+
+fn terminal_on_error(
+    outcome: Result<(), Error>,
+    describe: bool,
+    emit: &EmitInvalidation,
+    event: &mut RepositoryWatchEvent,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    let Err(error) = outcome else { return Ok(()) };
+    if stop.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let detail = describe.then(|| error.to_string());
+    match emit_terminal(emit, event, stop, detail) {
+        Ok(()) => Err(error),
+        Err(emit_error) => {
+            Err(invalid(&format!("{error}{ERR_TERMINAL_EMIT_COMBINED_SUFFIX}{emit_error}")))
+        }
+    }
 }
 
 fn reconcile_or_terminal(
@@ -1003,18 +1038,16 @@ fn reconcile_or_terminal(
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
-    if let Err(error) = reconcile_recovery(worker, topology_changed) {
-        if stop.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        return match emit_terminal(emit, event, stop, None) {
-            Ok(()) => Err(error),
-            Err(emit_error) => {
-                Err(invalid(&format!("{error}{ERR_TERMINAL_EMIT_COMBINED_SUFFIX}{emit_error}")))
-            }
-        };
-    }
-    Ok(())
+    terminal_on_error(reconcile_recovery(worker, topology_changed), false, emit, event, stop)
+}
+
+fn register_new_directories(
+    worker: &mut RecoveryWorker,
+    emit: &EmitInvalidation,
+    event: &mut RepositoryWatchEvent,
+    stop: &Arc<AtomicBool>,
+) -> Result<(), Error> {
+    terminal_on_error(watch_new_directories(worker), true, emit, event, stop)
 }
 
 fn emit_terminal(
@@ -1034,10 +1067,26 @@ fn emit_terminal(
         Some(detail) => format!("{detail}; {TOPOLOGY_RESYNC}"),
         None => TOPOLOGY_RESYNC.to_string(),
     });
+    repository_unavailable(event)?;
     event.ref_changes = None;
     emit(event.clone())?;
     stop.store(true, Ordering::Release);
     Ok(())
+}
+
+fn repository_unavailable(event: &mut RepositoryWatchEvent) -> Result<bool, Error> {
+    match git_engine::repository_metadata(&event.repo_path) {
+        Ok(_) => Ok(false),
+        Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+            event.error = Some(error.to_string());
+            event.unavailable_reason = Some(git_engine::repository_unavailable_reason(
+                std::path::Path::new(&event.repo_path),
+            ));
+            event.ref_changes = None;
+            Ok(true)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn run_events(
@@ -1049,6 +1098,7 @@ fn run_events(
     mut event: RepositoryWatchEvent,
     mut worker: RecoveryWorker,
 ) -> Result<(), Error> {
+    let mut availability_checked = std::time::Instant::now();
     if stop.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -1065,8 +1115,21 @@ fn run_events(
         return Ok(());
     }
     while !stop.load(Ordering::Acquire) {
+        if availability_checked.elapsed() >= REPOSITORY_AVAILABILITY_CHECK_INTERVAL {
+            availability_checked = std::time::Instant::now();
+            if repository_unavailable(&mut event)? {
+                event.sequence = event
+                    .sequence
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("repository watcher event sequence exhausted"))?;
+                emit(event.clone())?;
+                stop.store(true, Ordering::Release);
+                return Ok(());
+            }
+        }
         match receiver.recv_timeout(worker.policy.max_window) {
             Ok(()) => {
+                register_new_directories(&mut worker, &emit, &mut event, &stop)?;
                 reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 let started = std::time::Instant::now();
                 while let Some(wait) = next_wait_or_flush(
@@ -1078,7 +1141,7 @@ fn run_events(
                         return Ok(());
                     }
                     match receiver.recv_timeout(wait) {
-                        Ok(()) => {}
+                        Ok(()) => register_new_directories(&mut worker, &emit, &mut event, &stop)?,
                         Err(mpsc::RecvTimeoutError::Timeout) => break,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                     }
@@ -1086,6 +1149,7 @@ fn run_events(
                 if stop.load(Ordering::Acquire) {
                     return Ok(());
                 }
+                register_new_directories(&mut worker, &emit, &mut event, &stop)?;
                 // see NGG-302
                 reconcile_or_terminal(&mut worker, &topology_changed, &emit, &mut event, &stop)?;
                 if stop.load(Ordering::Acquire) {
@@ -1106,27 +1170,111 @@ fn run_events(
                     lock(&last_error)?.take()
                 };
                 event.ref_changes = match &worker.ref_changes {
-                    Some(ref_changes) => match lock_ref_changes(ref_changes) {
-                        Ok(mut changes) => changes
-                            .replace(BTreeSet::new())
-                            .map(|changes| changes.into_iter().collect()),
-                        Err(error) if terminal => {
-                            event.ref_changes = None;
-                            emit(event.clone())?;
-                            return Err(error);
-                        }
-                        Err(error) => return Err(error),
-                    },
+                    Some(ref_changes) => lock_ref_changes(ref_changes)?
+                        .replace(BTreeSet::new())
+                        .map(|changes| changes.into_iter().collect()),
                     None => None,
                 };
+                if terminal {
+                    repository_unavailable(&mut event)?;
+                }
                 emit(event.clone())?;
                 if terminal {
                     stop.store(true, Ordering::Release);
                     return Ok(());
                 }
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                register_new_directories(&mut worker, &emit, &mut event, &stop)?;
+            }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
+fn watch_relevance(
+    repo_path: &str,
+    remote: bool,
+) -> Result<git_engine::RepositoryWatchRelevance, Error> {
+    let relevance = git_engine::repository_watch_relevance(repo_path)?;
+    Ok(if remote { relevance.with_unknown_metadata_relevant() } else { relevance })
+}
+
+fn queue_directories(
+    queue: &NewDirectories,
+    event: &notify::Event,
+    errors: &Mutex<Option<String>>,
+) {
+    let announces = matches!(
+        event.kind,
+        EventKind::Create(CreateKind::Folder) | EventKind::Modify(ModifyKind::Name(_))
+    );
+    if NATIVE_RECURSION || !announces {
+        return;
+    }
+    if let Err(error) = lock(queue).map(|mut pending| pending.extend_from_slice(&event.paths)) {
+        record_callback_error(errors, &error.to_string());
+    }
+}
+
+fn skip_vanished<T>(result: std::io::Result<T>) -> Result<Option<T>, Error> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io_error(error)),
+    }
+}
+
+fn watch_tree(
+    watcher: &mut RecommendedWatcher,
+    relevance: &git_engine::RepositoryWatchRelevance,
+    start: PathBuf,
+    walked: &mut HashSet<PathBuf>,
+) -> Result<u32, Error> {
+    if NATIVE_RECURSION {
+        watcher.watch(&start, RecursiveMode::Recursive).map_err(watch_error)?;
+        return Ok(1);
+    }
+    let mut watched = 0;
+    let mut pending = vec![start];
+    while let Some(directory) = pending.pop() {
+        if !relevance.affects_repository(std::slice::from_ref(&directory))? {
+            continue;
+        }
+        if !walked.insert(directory.clone()) {
+            continue;
+        }
+        match watcher.watch(&directory, RecursiveMode::NonRecursive) {
+            Ok(()) => watched += 1,
+            Err(error)
+                if matches!(
+                    &error.kind,
+                    notify::ErrorKind::Io(source) if source.kind() == std::io::ErrorKind::NotFound
+                ) =>
+            {
+                continue;
+            }
+            Err(error) => return Err(watch_error(error)),
+        }
+        let Some(entries) = skip_vanished(std::fs::read_dir(&directory))? else { continue };
+        for entry in entries {
+            let Some(entry) = skip_vanished(entry)? else { continue };
+            if skip_vanished(entry.file_type())?.is_some_and(|kind| kind.is_dir()) {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(watched)
+}
+
+fn watch_new_directories(worker: &mut RecoveryWorker) -> Result<(), Error> {
+    let queued = std::mem::take(&mut *lock(&worker.new_directories)?);
+    for path in queued {
+        if skip_vanished(std::fs::symlink_metadata(&path))?
+            .is_some_and(|metadata| metadata.is_dir())
+        {
+            watch_tree(&mut worker.watcher, &worker.relevance, path, &mut HashSet::new())?;
         }
     }
     Ok(())
@@ -1154,11 +1302,20 @@ fn lock_ref_changes(mutex: &RefChanges) -> Result<MutexGuard<'_, Option<BTreeSet
 fn invalid(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }
 }
-fn watch_error(error: notify::Error) -> Error {
+fn callback_detail(error: &notify::Error) -> String {
+    match error.kind {
+        notify::ErrorKind::MaxFilesWatch => Error::WatchBudgetExceeded.to_string(),
+        _ => error.to_string(),
+    }
+}
+pub(crate) fn watch_error(error: notify::Error) -> Error {
+    if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {
+        return Error::WatchBudgetExceeded;
+    }
     invalid(&format!(
         "native repository watcher unavailable: {error}; token polling remains available"
     ))
 }
-fn io_error(error: std::io::Error) -> Error {
+pub(crate) fn io_error(error: std::io::Error) -> Error {
     invalid(&format!("{ERR_IO_FAILURE_PREFIX}: {error}"))
 }

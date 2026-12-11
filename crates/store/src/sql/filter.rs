@@ -4,7 +4,7 @@ use shared_types::{PrQuery, PrQueryState};
 
 use crate::sql::error::sql_err;
 use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
-use crate::sql::tables::SQL_RECORD_SUBJECT;
+use crate::sql::subjects::RECORD_SUBJECT;
 use crate::sql::types::{CommitOid, PullRequestState, RecordId};
 
 pub const SAVED_VIEW_FILTER_MAX_DEPTH: usize = shared_types::PR_QUERY_MAX_DEPTH;
@@ -117,12 +117,12 @@ impl SavedViewFilter {
 
     pub fn to_validated_json(&self) -> Result<String> {
         self.validated()?;
-        serde_json::to_string(self).map_err(sql_err(ENCODE_OPERATION, SQL_RECORD_SUBJECT))
+        serde_json::to_string(self).map_err(sql_err(ENCODE_OPERATION, RECORD_SUBJECT))
     }
 
     pub fn from_validated_json(raw: &str) -> Result<Self> {
         let parsed: Self =
-            serde_json::from_str(raw).map_err(sql_err(DECODE_OPERATION, SQL_RECORD_SUBJECT))?;
+            serde_json::from_str(raw).map_err(sql_err(DECODE_OPERATION, RECORD_SUBJECT))?;
         parsed.validated()?;
         Ok(parsed)
     }

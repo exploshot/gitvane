@@ -1,0 +1,1676 @@
+use std::collections::VecDeque;
+use std::future::Future;
+use std::net::ToSocketAddrs;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::pin::Pin;
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use sha1::{Digest, Sha1};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use reqwest::{
+    Url,
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION},
+    redirect::Policy,
+};
+use serde::Deserialize;
+use shared_errors::{Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId as ModelAccountId, AccountRegistry, AccountToolKind,
+};
+use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
+use shared_types::provider::{ProviderProfile, ProviderTokenKind};
+use tokio::sync::{Semaphore, mpsc};
+
+use crate::contract::auth::{
+    ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
+    OsApiCredentialStore,
+};
+use crate::contract::identity::{AccountId, AccountScope, ProviderInstance};
+use crate::model_lanes::{ModelKeychain, OsModelKeychain};
+use crate::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
+use crate::transport::origin::InstanceOrigin;
+
+const NONCE_BYTES: usize = 32;
+pub const MAX_EGRESS_EVENTS: usize = 256;
+const HTTPS_PORT: u16 = shared_types::microvm::EGRESS_HTTPS_PORT;
+const MAX_REDIRECTS: usize = 5;
+pub const MAX_EGRESS_BODY_BYTES: usize = 512 * 1024;
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_REQUEST_BODY_BYTES: usize = MAX_EGRESS_BODY_BYTES;
+const MODEL_OPENAI_HOST: &str = "api.openai.com";
+const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
+const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
+const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
+const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
+const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
+const CODEX_AUTH_HOST: &str = "auth.openai.com";
+const CODEX_AUTH_PATH: &str = "/oauth/token";
+const MODEL_CHATGPT_ROUTING_PATH: &str = "/backend-api/wham/accounts/check";
+const MODEL_CHATGPT_BUNDLE_PATH: &str = "/backend-api/wham/config/bundle";
+const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
+const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
+const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
+const ACCEPT_HEADER: &str = "accept";
+const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
+const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const ACCOUNT_ROUTING_HEADER: &str = "x-openai-account-routing-override";
+const FEDRAMP_HEADER: &str = "x-openai-fedramp";
+const FEDRAMP_TRUE: &str = "true";
+const ACCOUNT_ROUTING_US: &str = "us";
+const ACCOUNT_ROUTING_US_CR: &str = "us_cr";
+const CONTENT_ENCODING_HEADER: &str = "content-encoding";
+const ZSTD_CONTENT_ENCODING: &str = "zstd";
+const UPGRADE_HEADER: &str = "upgrade";
+const CONNECTION_HEADER: &str = "connection";
+const WEBSOCKET_KEY_HEADER: &str = "sec-websocket-key";
+const WEBSOCKET_VERSION_HEADER: &str = "sec-websocket-version";
+const WEBSOCKET_ACCEPT_HEADER: &str = "sec-websocket-accept";
+const OPENAI_BETA_HEADER: &str = "openai-beta";
+const WEBSOCKET_PROTOCOL: &str = "websocket";
+const KEEP_ALIVE_CONNECTION: &str = "keep-alive";
+const WEBSOCKET_VERSION: &str = "13";
+const WEBSOCKET_KEY_BYTES: usize = 16;
+const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const WEBSOCKET_STATUS: u16 = 101;
+const MAX_GUEST_HEADERS: usize = 14;
+const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const JSON_CONTENT_TYPE: &str = "application/json";
+const BEARER_PREFIX: &[u8] = b"Bearer ";
+const PACKAGE_HOSTS: &[&str] = &[
+    PACKAGE_NIX_CACHE_HOST,
+    "index.crates.io",
+    "static.crates.io",
+    "registry.npmjs.org",
+    "pypi.org",
+    "files.pythonhosted.org",
+];
+const STREAM_CHANNEL_CAPACITY: usize = 1;
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+const EVENT_STREAM_CONTENT_TYPE: &str = "text/event-stream";
+const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
+const INVALID_EVENT_HOST: &str = "<invalid>";
+const MAX_DNS_LABEL_BYTES: usize = 63;
+const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(2);
+pub const EGRESS_FIRST_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+pub const MAX_CONCURRENT_DNS_RESOLUTIONS: usize = 16;
+static DNS_RESOLUTION_PERMITS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+const DNS_POLICY_PROBE_ADDRESS: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+const IPV6_GLOBAL_UNICAST_MASK: u16 = 0xe000;
+const IPV6_GLOBAL_UNICAST_PREFIX: u16 = 0x2000;
+const IPV6_TRANSITION_PREFIX: u16 = 0x2002;
+const IPV6_SPECIAL_PREFIX: u16 = 0x2001;
+const IPV6_TEREDO_SUFFIX: u16 = 0;
+const IPV6_DOCUMENTATION_SUFFIX: u16 = 0x0db8;
+const NON_GLOBAL_V4_NETWORKS: &[(Ipv4Addr, u8)] = &[
+    (Ipv4Addr::new(0, 0, 0, 0), 8),
+    (Ipv4Addr::new(100, 64, 0, 0), 10),
+    (Ipv4Addr::new(192, 0, 0, 0), 24),
+    (Ipv4Addr::new(192, 0, 2, 0), 24),
+    (Ipv4Addr::new(192, 88, 99, 0), 24),
+    (Ipv4Addr::new(198, 18, 0, 0), 15),
+    (Ipv4Addr::new(198, 51, 100, 0), 24),
+    (Ipv4Addr::new(203, 0, 113, 0), 24),
+    (Ipv4Addr::new(240, 0, 0, 0), 4),
+];
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EgressTimeoutContract {
+    pub first_reply_seconds: u64,
+    pub inter_chunk_seconds: u64,
+    pub total_seconds: u64,
+    pub allowed_chunk_count: u64,
+}
+
+pub fn egress_timeout_contract() -> Result<EgressTimeoutContract> {
+    let contract: EgressTimeoutContract =
+        serde_json::from_str(include_str!("../../../nix/egress-timeouts.json"))
+            .map_err(|_| refused())?;
+    let body_chunk_count = contract.allowed_chunk_count.checked_sub(1).ok_or_else(refused)?;
+    let body_budget =
+        contract.inter_chunk_seconds.checked_mul(body_chunk_count).ok_or_else(refused)?;
+    let first_reply_budget =
+        contract.inter_chunk_seconds.checked_add(contract.total_seconds).ok_or_else(refused)?;
+    if contract.inter_chunk_seconds == 0
+        || contract.total_seconds != body_budget
+        || contract.first_reply_seconds <= first_reply_budget
+    {
+        return Err(refused());
+    }
+    Ok(contract)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EgressMethod {
+    Get,
+    Post,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EgressRefusal {
+    WrongSession,
+    WrongNonce,
+    InvalidRequest,
+    HostNotAllowed,
+    AddressForbidden,
+    ResolutionChanged,
+    ResolutionTimedOut,
+    RedirectNotAllowed,
+    Revoked,
+    WrongCapability,
+    CredentialUnavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EgressDecision {
+    Allowed,
+    ConnectFailed,
+    Refused(EgressRefusal),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EgressEventOverflow {
+    pub dropped: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EgressEvent {
+    pub session: MicroVmSessionId,
+    pub host: String,
+    pub decision: EgressDecision,
+    pub status: Option<u16>,
+    pub elapsed_ms: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct EgressNonce([u8; NONCE_BYTES]);
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct GatewayCapability([u8; NONCE_BYTES]);
+
+impl GatewayCapability {
+    pub fn as_bytes(&self) -> &[u8; NONCE_BYTES] {
+        &self.0
+    }
+}
+
+impl TryFrom<&[u8]> for GatewayCapability {
+    type Error = Error;
+
+    fn try_from(bytes: &[u8]) -> Result<Self> {
+        let bytes = bytes.try_into().map_err(|_| refused())?;
+        Ok(Self(bytes))
+    }
+}
+
+#[derive(Clone)]
+pub struct AllowedHost {
+    host: String,
+    methods: Vec<EgressMethod>,
+}
+
+impl AllowedHost {
+    pub fn new(host: &str, methods: Vec<EgressMethod>) -> Result<Self> {
+        if !valid_host(host) || host.parse::<IpAddr>().is_ok() || methods.is_empty() {
+            return Err(refused());
+        }
+        Ok(Self { host: host.to_owned(), methods })
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn methods(&self) -> &[EgressMethod] {
+        &self.methods
+    }
+}
+
+#[derive(Clone)]
+pub struct EgressPolicy {
+    hosts: Vec<AllowedHost>,
+}
+
+impl EgressPolicy {
+    pub fn new(hosts: Vec<AllowedHost>) -> Self {
+        Self { hosts }
+    }
+
+    pub fn hosts(&self) -> &[AllowedHost] {
+        &self.hosts
+    }
+}
+
+pub struct EgressRequest {
+    pub url: String,
+    pub method: EgressMethod,
+    pub account_id: String,
+    pub headers: Vec<(String, String)>,
+}
+
+pub struct EgressResponse {
+    pub status: u16,
+    pub body: EgressBody,
+}
+
+pub struct HttpResponse {
+    pub status: u16,
+    pub location: Option<String>,
+    pub body: EgressBody,
+}
+
+pub enum EgressBody {
+    Complete(Vec<u8>),
+    Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
+    Chunked(mpsc::Receiver<Result<Option<Vec<u8>>>>),
+    WebSocket {
+        accept: String,
+        sender: mpsc::Sender<Vec<u8>>,
+        receiver: mpsc::Receiver<Result<Option<Vec<u8>>>>,
+    },
+}
+
+pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
+
+pub trait HttpTransport: Send + Sync {
+    fn exchange<'a>(
+        &'a self,
+        destination: &'a PinnedDestination,
+        request: &'a EgressRequest,
+        body: &'a [u8],
+        authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a>;
+}
+
+pub struct PinnedHttpsTransport;
+
+impl HttpTransport for PinnedHttpsTransport {
+    fn exchange<'a>(
+        &'a self,
+        destination: &'a PinnedDestination,
+        request: &'a EgressRequest,
+        body: &'a [u8],
+        authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async move {
+            let timeouts = egress_timeout_contract()?;
+            let websocket_key = websocket_request_key(request)?;
+            let client = reqwest::Client::builder()
+                .http1_only()
+                .https_only(true)
+                .no_proxy()
+                .redirect(Policy::none())
+                .connect_timeout(EGRESS_FIRST_REPLY_TIMEOUT)
+                .resolve(destination.tls_host(), destination.address())
+                .build()
+                .map_err(|_| refused())?;
+            let mut builder = match request.method {
+                EgressMethod::Get => client.get(&request.url),
+                EgressMethod::Post => client.post(&request.url).body(body.to_vec()),
+            };
+            if request.method == EgressMethod::Post {
+                builder = builder.header(CONTENT_TYPE, JSON_CONTENT_TYPE);
+            }
+            let has_authorization = authorization.is_some();
+            if let Some((name, value)) = authorization {
+                if name != AUTHORIZATION
+                    && name != HeaderName::from_static(GITLAB_PRIVATE_TOKEN_HEADER)
+                    && name != HeaderName::from_static(ANTHROPIC_KEY_HEADER)
+                {
+                    return Err(refused());
+                }
+                if name == HeaderName::from_static(ANTHROPIC_KEY_HEADER) {
+                    builder = builder.header(ANTHROPIC_VERSION_HEADER, ANTHROPIC_VERSION);
+                }
+                builder = builder.header(name, value);
+            }
+            for (name, value) in &request.headers {
+                let name = HeaderName::try_from(name.as_str()).map_err(|_| refused())?;
+                if has_authorization
+                    && (name == AUTHORIZATION || name.as_str() == ANTHROPIC_KEY_HEADER)
+                {
+                    continue;
+                }
+                let value = HeaderValue::try_from(value.as_str()).map_err(|_| refused())?;
+                builder = builder.header(name, value);
+            }
+            let response = tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, builder.send())
+                .await
+                .map_err(|_| refused())?
+                .map_err(|_| refused())?;
+            if let Some(key) = websocket_key
+                && response.status().as_u16() == WEBSOCKET_STATUS
+            {
+                return receive_upstream_websocket(response, key).await;
+            }
+            receive_upstream_response_streaming_with_contract(response, timeouts).await
+        })
+    }
+}
+
+fn websocket_connection(value: &str) -> bool {
+    let mut upgrade = false;
+    for token in value.split(',').map(str::trim) {
+        if token.eq_ignore_ascii_case(UPGRADE_HEADER) && !upgrade {
+            upgrade = true;
+        } else if !token.eq_ignore_ascii_case(KEEP_ALIVE_CONNECTION) {
+            return false;
+        }
+    }
+    upgrade
+}
+
+fn websocket_request_key(request: &EgressRequest) -> Result<Option<&str>> {
+    let websocket_headers =
+        [UPGRADE_HEADER, CONNECTION_HEADER, WEBSOCKET_KEY_HEADER, WEBSOCKET_VERSION_HEADER];
+    if !request.headers.iter().any(|(name, _)| websocket_headers.contains(&name.as_str())) {
+        return Ok(None);
+    }
+    let url = Url::parse(&request.url).map_err(|_| refused())?;
+    if request.method != EgressMethod::Get
+        || url.scheme() != "https"
+        || !url.host_str().is_some_and(chatgpt_workspace_host)
+        || !url.path().starts_with(MODEL_CHATGPT_PATH)
+    {
+        return Err(refused());
+    }
+    for name in websocket_headers {
+        if request.headers.iter().filter(|(candidate, _)| candidate == name).count() != 1 {
+            return Err(refused());
+        }
+    }
+    let value = |name| {
+        request
+            .headers
+            .iter()
+            .find(|(candidate, _)| candidate == name)
+            .map(|(_, value)| value.as_str())
+            .ok_or_else(refused)
+    };
+    if !value(UPGRADE_HEADER)?.eq_ignore_ascii_case(WEBSOCKET_PROTOCOL)
+        || !websocket_connection(value(CONNECTION_HEADER)?)
+        || value(WEBSOCKET_VERSION_HEADER)? != WEBSOCKET_VERSION
+    {
+        return Err(refused());
+    }
+    let key = value(WEBSOCKET_KEY_HEADER)?;
+    if BASE64.decode(key).map_err(|_| refused())?.len() != WEBSOCKET_KEY_BYTES {
+        return Err(refused());
+    }
+    Ok(Some(key))
+}
+
+pub async fn receive_upstream_websocket(
+    response: reqwest::Response,
+    key: &str,
+) -> Result<HttpResponse> {
+    let expected_accept = BASE64.encode(Sha1::digest(format!("{key}{WEBSOCKET_GUID}").as_bytes()));
+    let headers = response.headers();
+    let header = |name| {
+        if headers.get_all(name).iter().count() != 1 {
+            return Err(refused());
+        }
+        headers.get(name).ok_or_else(refused)?.to_str().map_err(|_| refused())
+    };
+    if response.status().as_u16() != WEBSOCKET_STATUS
+        || !header(UPGRADE_HEADER)?.eq_ignore_ascii_case(WEBSOCKET_PROTOCOL)
+        || !websocket_connection(header(CONNECTION_HEADER)?)
+        || header(WEBSOCKET_ACCEPT_HEADER)? != expected_accept
+    {
+        return Err(refused());
+    }
+    let upgraded = tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, response.upgrade())
+        .await
+        .map_err(|_| refused())?
+        .map_err(|_| refused())?;
+    let (sender, mut input) = mpsc::channel::<Vec<u8>>(STREAM_CHANNEL_CAPACITY);
+    let (output, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let timeout = Duration::from_secs(egress_timeout_contract()?.inter_chunk_seconds);
+    tokio::spawn(async move {
+        let (mut read, mut write) = tokio::io::split(upgraded);
+        let download = async {
+            let mut buffer = vec![0; STREAM_CHUNK_BYTES];
+            let mut received = 0_usize;
+            loop {
+                let length = tokio::time::timeout(timeout, read.read(&mut buffer))
+                    .await
+                    .map_err(|_| refused())?
+                    .map_err(|_| refused())?;
+                if length == 0 {
+                    return Ok(None);
+                }
+                received = received.checked_add(length).ok_or_else(refused)?;
+                if received > MAX_RESPONSE_BYTES {
+                    return Err(refused());
+                }
+                output.send(Ok(Some(buffer[..length].to_vec()))).await.map_err(|_| refused())?;
+            }
+        };
+        let upload = async {
+            let mut sent = 0_usize;
+            while let Some(chunk) = input.recv().await {
+                sent = sent.checked_add(chunk.len()).ok_or_else(refused)?;
+                if chunk.is_empty() || chunk.len() > STREAM_CHUNK_BYTES || sent > MAX_RESPONSE_BYTES
+                {
+                    return Err(refused());
+                }
+                tokio::time::timeout(timeout, write.write_all(&chunk))
+                    .await
+                    .map_err(|_| refused())?
+                    .map_err(|_| refused())?;
+            }
+            Ok(None)
+        };
+        let result = tokio::select! {
+            biased;
+            () = output.closed() => return,
+            result = upload => result,
+            result = download => result,
+        };
+        let _ = output.send(result).await;
+    });
+    Ok(HttpResponse {
+        status: WEBSOCKET_STATUS,
+        location: None,
+        body: EgressBody::WebSocket { accept: expected_accept, sender, receiver },
+    })
+}
+
+pub async fn receive_upstream_response(response: reqwest::Response) -> Result<HttpResponse> {
+    receive_upstream_response_with_contract(response, egress_timeout_contract()?, false).await
+}
+
+pub async fn receive_upstream_response_streaming(
+    response: reqwest::Response,
+) -> Result<HttpResponse> {
+    receive_upstream_response_streaming_with_contract(response, egress_timeout_contract()?).await
+}
+
+async fn receive_upstream_response_streaming_with_contract(
+    response: reqwest::Response,
+    timeouts: EgressTimeoutContract,
+) -> Result<HttpResponse> {
+    receive_upstream_response_with_contract(response, timeouts, true).await
+}
+
+async fn receive_upstream_response_with_contract(
+    mut response: reqwest::Response,
+    timeouts: EgressTimeoutContract,
+    stream_body: bool,
+) -> Result<HttpResponse> {
+    let status = response.status().as_u16();
+    let location = response
+        .headers()
+        .get(LOCATION)
+        .map(|value| value.to_str().map(str::to_owned).map_err(|_| refused()))
+        .transpose()?;
+    if REDIRECT_STATUSES.contains(&status) && location.is_some() {
+        return Ok(HttpResponse { status, location, body: EgressBody::Complete(Vec::new()) });
+    }
+    let streaming = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .map(|value| {
+            value
+                .to_str()
+                .map(|text| {
+                    text.split(';').next().is_some_and(|kind| {
+                        kind.trim().eq_ignore_ascii_case(EVENT_STREAM_CONTENT_TYPE)
+                    })
+                })
+                .map_err(|_| refused())
+        })
+        .transpose()?
+        == Some(true);
+    if streaming || stream_body {
+        let (sender, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
+        tokio::spawn(async move {
+            let mut total = 0_usize;
+            let deadline = if streaming {
+                None
+            } else {
+                Some(tokio::time::Instant::now() + Duration::from_secs(timeouts.total_seconds))
+            };
+            loop {
+                let inter_chunk_deadline = tokio::time::Instant::now() + inter_chunk_timeout;
+                let chunk_deadline = match deadline {
+                    Some(total_deadline) => total_deadline.min(inter_chunk_deadline),
+                    None => inter_chunk_deadline,
+                };
+                let chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()).await;
+                let chunk = match chunk {
+                    Ok(Ok(Some(chunk))) => chunk,
+                    Ok(Ok(None)) => break,
+                    Ok(Err(_)) | Err(_) => {
+                        let _ = sender.send(Err(refused())).await;
+                        return;
+                    }
+                };
+                total = match total.checked_add(chunk.len()) {
+                    Some(length) if length <= MAX_RESPONSE_BYTES => length,
+                    _ => {
+                        let _ = sender.send(Err(refused())).await;
+                        return;
+                    }
+                };
+                for part in chunk.chunks(STREAM_CHUNK_BYTES) {
+                    if sender.send(Ok(Some(part.to_vec()))).await.is_err() {
+                        return;
+                    }
+                }
+            }
+            let _ = sender.send(Ok(None)).await;
+        });
+        let body =
+            if streaming { EgressBody::Streaming(receiver) } else { EgressBody::Chunked(receiver) };
+        return Ok(HttpResponse { status, location, body });
+    }
+    let bytes = tokio::time::timeout(Duration::from_secs(timeouts.total_seconds), async {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = tokio::time::timeout(
+            Duration::from_secs(timeouts.inter_chunk_seconds),
+            response.chunk(),
+        )
+        .await
+        .map_err(|_| refused())?
+        .map_err(|_| refused())?
+        {
+            let length = bytes.len().checked_add(chunk.len()).ok_or_else(refused)?;
+            if length > MAX_RESPONSE_BYTES {
+                return Err(refused());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    })
+    .await
+    .map_err(|_| refused())??;
+    Ok(HttpResponse { status, location, body: EgressBody::Complete(bytes) })
+}
+
+pub struct EgressExchange {
+    pub decisions: Vec<EgressEvent>,
+    pub response: Result<EgressResponse>,
+}
+
+pub trait CredentialAttachment: Send + Sync {
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>>;
+}
+
+pub struct NoCredentials;
+
+impl CredentialAttachment for NoCredentials {
+    fn authorization(
+        &self,
+        _host: &str,
+        _account_id: &str,
+        _url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        Ok(None)
+    }
+}
+
+pub struct HostScopedCredentials {
+    credentials: Arc<dyn CredentialAttachment>,
+    credential_hosts: Vec<&'static str>,
+}
+
+impl HostScopedCredentials {
+    pub fn new(
+        credentials: Arc<dyn CredentialAttachment>,
+        credential_hosts: Vec<&'static str>,
+    ) -> Self {
+        Self { credentials, credential_hosts }
+    }
+}
+
+impl CredentialAttachment for HostScopedCredentials {
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        if self.credential_hosts.contains(&host) {
+            self.credentials.authorization(host, account_id, url)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+struct ProfileCredential {
+    host: String,
+    scope: AccountScope,
+    token_kind: ProviderTokenKind,
+}
+
+struct ModelCredential {
+    host: &'static str,
+    account_id: String,
+    handle: Option<String>,
+}
+
+pub struct ProfileCredentials {
+    entries: Vec<ProfileCredential>,
+    model_entries: Vec<ModelCredential>,
+    model_keychain: Arc<dyn ModelKeychain>,
+}
+
+impl ProfileCredentials {
+    pub fn model_hosts(&self) -> Vec<&'static str> {
+        self.model_entries.iter().map(|entry| entry.host).collect()
+    }
+
+    pub fn from_profiles(profiles: &[ProviderProfile]) -> Result<(EgressPolicy, Self)> {
+        let mut entries = Vec::new();
+        let mut hosts = Vec::new();
+        for profile in profiles {
+            let api = InstanceOrigin::parse(&profile.account.api_origin)?;
+            let web = InstanceOrigin::parse(&profile.account.web_origin)?;
+            if api.port() != HTTPS_PORT
+                || profile.proxy.is_some()
+                || profile.trusted_root_pem.is_some()
+            {
+                return Err(refused());
+            }
+            let scope = AccountScope::new(
+                ProviderInstance::new(
+                    profile.account.kind,
+                    profile.account.deployment,
+                    api.clone(),
+                    web,
+                ),
+                AccountId::new(&profile.account.account_id)?,
+            );
+            if entries.iter().any(|entry: &ProfileCredential| {
+                entry.host == api.host()
+                    && entry.scope.account().as_str() == scope.account().as_str()
+            }) {
+                return Err(refused());
+            }
+            if !hosts.iter().any(|allowed: &AllowedHost| allowed.host() == api.host()) {
+                hosts.push(AllowedHost::new(api.host(), vec![EgressMethod::Get])?);
+            }
+            entries.push(ProfileCredential {
+                host: api.host().to_owned(),
+                scope,
+                token_kind: profile.token_kind,
+            });
+        }
+        Ok((
+            EgressPolicy::new(hosts),
+            Self { entries, model_entries: Vec::new(), model_keychain: Arc::new(OsModelKeychain) },
+        ))
+    }
+
+    pub fn from_configuration(
+        profiles: &[ProviderProfile],
+        registry: &AccountRegistry,
+        selected_account: Option<&ModelAccountId>,
+    ) -> Result<(EgressPolicy, Self)> {
+        Self::from_configuration_with_keychain(
+            profiles,
+            registry,
+            selected_account,
+            Arc::new(OsModelKeychain),
+        )
+    }
+
+    pub fn from_configuration_with_keychain(
+        profiles: &[ProviderProfile],
+        registry: &AccountRegistry,
+        selected_account: Option<&ModelAccountId>,
+        model_keychain: Arc<dyn ModelKeychain>,
+    ) -> Result<(EgressPolicy, Self)> {
+        let (mut policy, mut credentials) = Self::with_package_hosts(profiles, model_keychain)?;
+        if let Some(selected_account) = selected_account {
+            let account = registry
+                .accounts()
+                .iter()
+                .find(|account| &account.id == selected_account && account.enabled)
+                .ok_or_else(refused)?;
+            credentials.allow_model_account(
+                &mut policy,
+                account.tool,
+                &account.credential,
+                &account.id,
+                true,
+            )?;
+        }
+        Ok((policy, credentials))
+    }
+
+    pub fn from_injected_subscription(
+        profiles: &[ProviderProfile],
+        tool: AccountToolKind,
+        account: &ModelAccountId,
+    ) -> Result<(EgressPolicy, Self)> {
+        let (mut policy, mut credentials) =
+            Self::with_package_hosts(profiles, Arc::new(OsModelKeychain))?;
+        credentials.allow_model_account(
+            &mut policy,
+            tool,
+            &AccountCredentialReference::SubscriptionProfile,
+            account,
+            false,
+        )?;
+        Ok((policy, credentials))
+    }
+
+    fn with_package_hosts(
+        profiles: &[ProviderProfile],
+        model_keychain: Arc<dyn ModelKeychain>,
+    ) -> Result<(EgressPolicy, Self)> {
+        let (mut policy, mut credentials) = Self::from_profiles(profiles)?;
+        credentials.model_keychain = model_keychain;
+        for host in PACKAGE_HOSTS {
+            if !policy.hosts.iter().any(|allowed| allowed.host() == *host) {
+                policy.hosts.push(AllowedHost::new(host, vec![EgressMethod::Get])?);
+            }
+        }
+        Ok((policy, credentials))
+    }
+
+    fn allow_model_account(
+        &mut self,
+        policy: &mut EgressPolicy,
+        tool: AccountToolKind,
+        credential: &AccountCredentialReference,
+        account: &ModelAccountId,
+        refreshable: bool,
+    ) -> Result<()> {
+        let hosts: &[&'static str] = match tool {
+            AccountToolKind::ClaudeCode => &[MODEL_ANTHROPIC_HOST],
+            AccountToolKind::Codex => match credential {
+                AccountCredentialReference::SubscriptionProfile => &MODEL_CHATGPT_WORKSPACE_HOSTS,
+                _ => &[MODEL_OPENAI_HOST],
+            },
+        };
+        let handle = match credential {
+            AccountCredentialReference::ApiKey { handle } => Some(handle.clone()),
+            AccountCredentialReference::SubscriptionProfile => None,
+            AccountCredentialReference::Endpoint { .. } => return Err(refused()),
+        };
+        for host in hosts.iter().copied() {
+            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
+                policy
+                    .hosts
+                    .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
+            }
+            self.model_entries.push(ModelCredential {
+                host,
+                account_id: account.as_str().to_owned(),
+                handle: handle.clone(),
+            });
+        }
+        if refreshable
+            && tool == AccountToolKind::Codex
+            && matches!(credential, AccountCredentialReference::SubscriptionProfile)
+        {
+            policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);
+            self.model_entries.push(ModelCredential {
+                host: CODEX_AUTH_HOST,
+                account_id: account.as_str().to_owned(),
+                handle: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+impl CredentialAttachment for ProfileCredentials {
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        if PACKAGE_HOSTS.contains(&host) {
+            return Ok(None);
+        }
+        if let Some(entry) = self
+            .model_entries
+            .iter()
+            .find(|entry| entry.host == host && entry.account_id == account_id)
+        {
+            return match &entry.handle {
+                Some(handle) => {
+                    let secret = self.model_keychain.read(handle).map_err(|_| refused())?;
+                    let (name, prefix) = if host == MODEL_ANTHROPIC_HOST {
+                        (HeaderName::from_static(ANTHROPIC_KEY_HEADER), &b""[..])
+                    } else {
+                        (AUTHORIZATION, BEARER_PREFIX)
+                    };
+                    Ok(Some((name, secret.header(prefix).map_err(|_| refused())?)))
+                }
+                None => Ok(None),
+            };
+        }
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.host == host && entry.scope.account().as_str() == account_id)
+            .ok_or_else(refused)?;
+        let token = match entry.token_kind {
+            ProviderTokenKind::PersonalAccess => OsApiCredentialStore.load(&entry.scope)?,
+            ProviderTokenKind::OAuth => {
+                let envelope = OsOAuthCredentialStore.load(&entry.scope)?;
+                if let Some(expires_at) = envelope.expires_at() {
+                    let now =
+                        SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| refused())?;
+                    let now = i64::try_from(now.as_secs()).map_err(|_| refused())?;
+                    if now >= expires_at {
+                        return Err(refused());
+                    }
+                }
+                envelope.access().to_api_token()?
+            }
+        };
+        let scheme = if entry.token_kind == ProviderTokenKind::OAuth {
+            AuthScheme::Bearer
+        } else {
+            AuthScheme::default_for(entry.scope.instance().kind())
+        };
+        let credential = BoundCredential::new(
+            entry.scope.clone(),
+            entry.scope.instance().origin().clone(),
+            scheme,
+            token,
+        )?;
+        credential.authorize(url).map(Some)
+    }
+}
+
+#[derive(Clone)]
+pub struct SystemResolver;
+
+impl Resolver for SystemResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>> {
+        let addresses = (host, HTTPS_PORT).to_socket_addrs().map_err(|_| refused())?;
+        let answers: Vec<IpAddr> = addresses.map(|address| address.ip()).collect();
+        if answers.is_empty() {
+            return Err(refused());
+        }
+        Ok(answers)
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
+    }
+}
+
+pub trait Resolver: Send + Sync {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>>;
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync>;
+}
+
+struct ResolvedAnswers(Vec<IpAddr>);
+
+impl Resolver for ResolvedAnswers {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        Ok(self.0.clone())
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(Self(self.0.clone()))
+    }
+}
+
+async fn resolve_with_deadline<R: Resolver + ?Sized>(
+    resolver: &R,
+    host: &str,
+    unavailable: EgressRefusal,
+) -> std::result::Result<Vec<IpAddr>, EgressRefusal> {
+    let deadline = tokio::time::Instant::now() + DNS_RESOLUTION_TIMEOUT;
+    let permits = DNS_RESOLUTION_PERMITS
+        .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_DNS_RESOLUTIONS)));
+    let permit = tokio::time::timeout_at(deadline, Arc::clone(permits).acquire_owned())
+        .await
+        .map_err(|_| EgressRefusal::ResolutionTimedOut)?
+        .map_err(|_| EgressRefusal::ResolutionTimedOut)?;
+    let worker = resolver.duplicate();
+    let host = host.to_owned();
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        worker.resolve(&host)
+    });
+    match tokio::time::timeout_at(deadline, task).await {
+        Ok(Ok(Ok(answers))) => Ok(answers),
+        Ok(Ok(Err(_))) | Ok(Err(_)) => Err(unavailable),
+        Err(_) => Err(EgressRefusal::ResolutionTimedOut),
+    }
+}
+
+pub trait Connector {
+    type Connection;
+
+    fn connect(&self, destination: &PinnedDestination) -> Result<Self::Connection>;
+}
+
+struct ApprovedConnector;
+
+impl Connector for ApprovedConnector {
+    type Connection = ();
+
+    fn connect(&self, _destination: &PinnedDestination) -> Result<()> {
+        Ok(())
+    }
+}
+
+pub struct EgressService {
+    policy: EgressPolicy,
+}
+
+pub struct EgressExchangeContext {
+    pub session: MicroVmSessionId,
+    pub first_reply_deadline: tokio::time::Instant,
+}
+
+impl EgressService {
+    pub fn new(policy: EgressPolicy) -> Self {
+        Self { policy }
+    }
+
+    pub async fn execute(
+        &self,
+        session: MicroVmSessionId,
+        request: EgressRequest,
+        body: &[u8],
+        resolver: &(impl Resolver + ?Sized),
+        transport: &(impl HttpTransport + ?Sized),
+        credentials: &(impl CredentialAttachment + ?Sized),
+    ) -> Result<EgressExchange> {
+        self.execute_until(
+            EgressExchangeContext {
+                session,
+                first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+            },
+            request,
+            body,
+            resolver,
+            transport,
+            credentials,
+        )
+        .await
+    }
+
+    pub async fn execute_until(
+        &self,
+        context: EgressExchangeContext,
+        request: EgressRequest,
+        body: &[u8],
+        resolver: &(impl Resolver + ?Sized),
+        transport: &(impl HttpTransport + ?Sized),
+        credentials: &(impl CredentialAttachment + ?Sized),
+    ) -> Result<EgressExchange> {
+        let EgressExchangeContext { session, first_reply_deadline } = context;
+        let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
+        proxy.current_host = event_host(&request.url);
+        let result = tokio::time::timeout_at(
+            first_reply_deadline,
+            Self::execute_checked(
+                &mut proxy,
+                &nonce,
+                request,
+                body,
+                resolver,
+                transport,
+                credentials,
+            ),
+        )
+        .await;
+        let response = match result {
+            Ok(response) => response,
+            Err(_) => {
+                proxy.fail_pending_hop();
+                Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Egress,
+                    session_id: session,
+                    cause: None,
+                })
+            }
+        };
+        Ok(EgressExchange { decisions: proxy.events().iter().cloned().collect(), response })
+    }
+
+    async fn execute_checked(
+        proxy: &mut EgressProxy,
+        nonce: &EgressNonce,
+        mut request: EgressRequest,
+        body: &[u8],
+        resolver: &(impl Resolver + ?Sized),
+        transport: &(impl HttpTransport + ?Sized),
+        credentials: &(impl CredentialAttachment + ?Sized),
+    ) -> Result<EgressResponse> {
+        let session = &proxy.session.clone();
+        let header_host =
+            Url::parse(&request.url).ok().and_then(|url| url.host_str().map(str::to_owned));
+        let chatgpt_host = header_host.as_deref().is_some_and(chatgpt_workspace_host);
+        if websocket_request_key(&request).is_err()
+            || request.headers.len() > MAX_GUEST_HEADERS
+            || request.headers.iter().any(|(name, value)| {
+                !matches!(
+                    name.as_str(),
+                    "authorization"
+                        | ANTHROPIC_KEY_HEADER
+                        | ANTHROPIC_VERSION_HEADER
+                        | ANTHROPIC_BETA_HEADER
+                        | ACCEPT_HEADER
+                        | CHATGPT_ACCOUNT_HEADER
+                        | ACCOUNT_ROUTING_HEADER
+                        | FEDRAMP_HEADER
+                        | CONTENT_ENCODING_HEADER
+                        | UPGRADE_HEADER
+                        | CONNECTION_HEADER
+                        | WEBSOCKET_KEY_HEADER
+                        | WEBSOCKET_VERSION_HEADER
+                        | OPENAI_BETA_HEADER
+                ) || (name == OPENAI_BETA_HEADER && !chatgpt_host)
+                    || (name == CHATGPT_ACCOUNT_HEADER && !chatgpt_host)
+                    || (name == FEDRAMP_HEADER && (!chatgpt_host || value != FEDRAMP_TRUE))
+                    || (name == ACCOUNT_ROUTING_HEADER
+                        && (!chatgpt_host
+                            || !matches!(
+                                value.as_str(),
+                                ACCOUNT_ROUTING_US | ACCOUNT_ROUTING_US_CR
+                            )))
+                    || (name == CONTENT_ENCODING_HEADER
+                        && (!chatgpt_host
+                            || request.method != EgressMethod::Post
+                            || value != ZSTD_CONTENT_ENCODING))
+                    || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
+                    || HeaderValue::try_from(value.as_str()).is_err()
+            })
+            || (header_host.as_deref() == Some(PACKAGE_NIX_CACHE_HOST)
+                && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
+            || (header_host.as_deref() == Some(CODEX_AUTH_HOST)
+                && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
+            || (!request.headers.is_empty()
+                && !chatgpt_host
+                && !matches!(
+                    header_host.as_deref(),
+                    Some(
+                        MODEL_OPENAI_HOST
+                            | MODEL_ANTHROPIC_HOST
+                            | CODEX_AUTH_HOST
+                            | PACKAGE_NIX_CACHE_HOST
+                    )
+                ))
+        {
+            proxy.record(
+                &event_host(&request.url),
+                EgressDecision::Refused(EgressRefusal::InvalidRequest),
+            );
+            return Err(refused());
+        }
+        if body.len() > MAX_REQUEST_BODY_BYTES
+            || (request.method == EgressMethod::Get && !body.is_empty())
+        {
+            proxy.record(
+                &event_host(&request.url),
+                EgressDecision::Refused(EgressRefusal::InvalidRequest),
+            );
+            return Err(refused());
+        }
+        for hop in 0..=MAX_REDIRECTS {
+            let hop_started = Instant::now();
+            proxy.current_host = event_host(&request.url);
+            let probe = ResolvedAnswers(vec![IpAddr::V4(DNS_POLICY_PROBE_ADDRESS)]);
+            let checked = if hop == 0 {
+                proxy.authorize(session, nonce, &request, &probe)?
+            } else {
+                proxy.authorize_redirect(session, nonce, &request, &probe)?
+            };
+            let host = checked.tls_host();
+            let answers = match resolve_with_deadline(
+                resolver,
+                host,
+                EgressRefusal::AddressForbidden,
+            )
+            .await
+            {
+                Ok(answers) => answers,
+                Err(reason) => {
+                    proxy.record(host, EgressDecision::Refused(reason.clone()));
+                    return Err(resolution_error(reason));
+                }
+            };
+            let resolved = ResolvedAnswers(answers);
+            let pinned = if hop == 0 {
+                proxy.authorize(session, nonce, &request, &resolved)?
+            } else {
+                proxy.authorize_redirect(session, nonce, &request, &resolved)?
+            };
+            let url = Url::parse(&request.url).map_err(|_| refused())?;
+            let authorization =
+                match credentials.authorization(pinned.tls_host(), &request.account_id, &url) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        proxy.record(
+                            pinned.tls_host(),
+                            EgressDecision::Refused(EgressRefusal::CredentialUnavailable),
+                        );
+                        return Err(refused());
+                    }
+                };
+            let answers = match resolve_with_deadline(
+                resolver,
+                pinned.tls_host(),
+                EgressRefusal::ResolutionChanged,
+            )
+            .await
+            {
+                Ok(answers) => answers,
+                Err(reason) => {
+                    proxy.record(pinned.tls_host(), EgressDecision::Refused(reason.clone()));
+                    return Err(resolution_error(reason));
+                }
+            };
+            proxy.connect(&pinned, &ResolvedAnswers(answers), &ApprovedConnector)?;
+            let reply = match transport.exchange(&pinned, &request, body, authorization).await {
+                Ok(reply) => reply,
+                Err(_) => {
+                    proxy.fail_hop(pinned.tls_host());
+                    return Err(refused());
+                }
+            };
+            let elapsed_ms =
+                u64::try_from(hop_started.elapsed().as_millis()).map_err(|_| refused())?;
+            proxy.complete_hop(pinned.tls_host(), reply.status, elapsed_ms)?;
+            if REDIRECT_STATUSES.contains(&reply.status)
+                && let Some(location) = reply.location
+            {
+                if hop == MAX_REDIRECTS
+                    || request.method != EgressMethod::Get
+                    || !request.headers.is_empty()
+                {
+                    proxy.record(
+                        pinned.tls_host(),
+                        EgressDecision::Refused(EgressRefusal::RedirectNotAllowed),
+                    );
+                    return Err(refused());
+                }
+                let next = match url.join(&location) {
+                    Ok(next) => next,
+                    Err(_) => {
+                        proxy.record(
+                            pinned.tls_host(),
+                            EgressDecision::Refused(EgressRefusal::RedirectNotAllowed),
+                        );
+                        return Err(refused());
+                    }
+                };
+                request.url = next.to_string();
+                continue;
+            }
+            return Ok(EgressResponse { status: reply.status, body: reply.body });
+        }
+        Err(refused())
+    }
+}
+
+fn resolution_error(reason: EgressRefusal) -> Error {
+    if reason == EgressRefusal::ResolutionTimedOut {
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Egress,
+            reason: MicroVmRefusal::EgressDnsTimedOut,
+        }
+    } else {
+        refused()
+    }
+}
+
+pub struct PinnedDestination {
+    session: MicroVmSessionId,
+    nonce: EgressNonce,
+    host: String,
+    address: IpAddr,
+    answers: Vec<IpAddr>,
+}
+
+impl PinnedDestination {
+    pub fn address(&self) -> SocketAddr {
+        SocketAddr::new(self.address, HTTPS_PORT)
+    }
+
+    pub fn tls_host(&self) -> &str {
+        &self.host
+    }
+}
+
+struct EgressEventBuffer {
+    events: VecDeque<EgressEvent>,
+    overflow: EgressEventOverflow,
+}
+
+impl EgressEventBuffer {
+    fn new() -> Self {
+        Self {
+            events: VecDeque::with_capacity(MAX_EGRESS_EVENTS),
+            overflow: EgressEventOverflow { dropped: 0 },
+        }
+    }
+
+    fn push(&mut self, event: EgressEvent) {
+        if self.events.len() == MAX_EGRESS_EVENTS {
+            let _ = self.events.pop_front();
+            self.overflow.dropped += 1;
+        }
+        self.events.push_back(event);
+    }
+}
+
+pub struct EgressProxy {
+    session: MicroVmSessionId,
+    nonce: EgressNonce,
+    policy: EgressPolicy,
+    events: EgressEventBuffer,
+    current_host: String,
+}
+
+impl EgressProxy {
+    pub fn new(session: MicroVmSessionId, policy: EgressPolicy) -> Result<(Self, EgressNonce)> {
+        let mut bytes = [0; NONCE_BYTES];
+        getrandom::fill(&mut bytes).map_err(|_| refused())?;
+        let nonce = EgressNonce(bytes);
+        Ok((
+            Self {
+                session,
+                nonce: nonce.clone(),
+                policy,
+                events: EgressEventBuffer::new(),
+                current_host: INVALID_EVENT_HOST.to_owned(),
+            },
+            nonce,
+        ))
+    }
+
+    pub fn events(&self) -> &VecDeque<EgressEvent> {
+        &self.events.events
+    }
+
+    pub fn event_overflow(&self) -> EgressEventOverflow {
+        self.events.overflow
+    }
+
+    pub fn authorize(
+        &mut self,
+        session: &MicroVmSessionId,
+        nonce: &EgressNonce,
+        request: &EgressRequest,
+        resolver: &(impl Resolver + ?Sized),
+    ) -> Result<PinnedDestination> {
+        let result = self.authorize_checked(session, nonce, request, resolver, false);
+        if let Err(reason) = &result {
+            self.record(&event_host(&request.url), EgressDecision::Refused(reason.clone()));
+        }
+        result.map_err(|_| refused())
+    }
+
+    pub fn authorize_redirect(
+        &mut self,
+        session: &MicroVmSessionId,
+        nonce: &EgressNonce,
+        request: &EgressRequest,
+        resolver: &(impl Resolver + ?Sized),
+    ) -> Result<PinnedDestination> {
+        let result = self.authorize_checked(session, nonce, request, resolver, true);
+        if let Err(reason) = &result {
+            self.record(&event_host(&request.url), EgressDecision::Refused(reason.clone()));
+        }
+        result.map_err(|_| refused())
+    }
+
+    pub fn connect<C: Connector>(
+        &mut self,
+        pinned: &PinnedDestination,
+        resolver: &(impl Resolver + ?Sized),
+        connector: &C,
+    ) -> Result<C::Connection> {
+        if let Err(reason) = self.connect_checked(pinned, resolver) {
+            self.record(pinned.tls_host(), EgressDecision::Refused(reason));
+            return Err(refused());
+        }
+        let result = connector.connect(pinned);
+        self.record(
+            pinned.tls_host(),
+            if result.is_ok() { EgressDecision::Allowed } else { EgressDecision::ConnectFailed },
+        );
+        result
+    }
+
+    fn authorize_checked(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &EgressNonce,
+        request: &EgressRequest,
+        resolver: &(impl Resolver + ?Sized),
+        redirect: bool,
+    ) -> std::result::Result<PinnedDestination, EgressRefusal> {
+        self.check_identity(session, nonce)?;
+        let url = Url::parse(&request.url).map_err(|_| EgressRefusal::InvalidRequest)?;
+        if url.scheme() != "https"
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(EgressRefusal::InvalidRequest);
+        }
+        let host = match url.host_str() {
+            Some(host)
+                if valid_host(host) && !host.contains('*') && host.parse::<IpAddr>().is_err() =>
+            {
+                host
+            }
+            _ => return Err(EgressRefusal::InvalidRequest),
+        };
+        if chatgpt_workspace_host(host)
+            && !url.path().starts_with(MODEL_CHATGPT_PATH)
+            && !(host == MODEL_CHATGPT_HOST
+                && [MODEL_CHATGPT_ROUTING_PATH, MODEL_CHATGPT_BUNDLE_PATH].contains(&url.path())
+                && request.method == EgressMethod::Get
+                && request.url.strip_prefix("https://").and_then(|value| value.strip_prefix(host))
+                    == Some(url.path()))
+        {
+            return Err(EgressRefusal::HostNotAllowed);
+        }
+        if host == CODEX_AUTH_HOST
+            && (url.path() != CODEX_AUTH_PATH
+                || url.query().is_some()
+                || request.method != EgressMethod::Post)
+        {
+            return Err(EgressRefusal::HostNotAllowed);
+        }
+        let authority = request
+            .url
+            .strip_prefix("https://")
+            .ok_or(EgressRefusal::InvalidRequest)?
+            .split(['/', '?', '#'])
+            .next()
+            .ok_or(EgressRefusal::InvalidRequest)?;
+        if authority != host {
+            return Err(EgressRefusal::InvalidRequest);
+        }
+        if !self.policy.hosts.iter().any(|allowed| {
+            host_matches(&allowed.host, host) && allowed.methods.contains(&request.method)
+        }) {
+            return Err(if redirect {
+                EgressRefusal::RedirectNotAllowed
+            } else {
+                EgressRefusal::HostNotAllowed
+            });
+        }
+        let answers = resolver.resolve(host).map_err(|_| EgressRefusal::AddressForbidden)?;
+        if answers.is_empty() || answers.iter().any(|address| forbidden(*address)) {
+            return Err(EgressRefusal::AddressForbidden);
+        }
+        let address = answers[0];
+        Ok(PinnedDestination {
+            session: session.clone(),
+            nonce: nonce.clone(),
+            host: host.to_owned(),
+            address,
+            answers,
+        })
+    }
+
+    fn connect_checked(
+        &self,
+        pinned: &PinnedDestination,
+        resolver: &(impl Resolver + ?Sized),
+    ) -> std::result::Result<(), EgressRefusal> {
+        self.check_identity(&pinned.session, &pinned.nonce)?;
+        let mut current =
+            resolver.resolve(&pinned.host).map_err(|_| EgressRefusal::ResolutionChanged)?;
+        if current.is_empty() || current.iter().any(|address| forbidden(*address)) {
+            return Err(EgressRefusal::AddressForbidden);
+        }
+        let mut approved = pinned.answers.clone();
+        current.sort_unstable();
+        approved.sort_unstable();
+        if current != approved {
+            return Err(EgressRefusal::ResolutionChanged);
+        }
+        Ok(())
+    }
+
+    fn check_identity(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &EgressNonce,
+    ) -> std::result::Result<(), EgressRefusal> {
+        if session != &self.session {
+            return Err(EgressRefusal::WrongSession);
+        }
+        if nonce != &self.nonce {
+            return Err(EgressRefusal::WrongNonce);
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, host: &str, decision: EgressDecision) {
+        self.events.push(EgressEvent {
+            session: self.session.clone(),
+            host: host.to_owned(),
+            decision,
+            status: None,
+            elapsed_ms: None,
+        });
+    }
+
+    fn complete_hop(&mut self, host: &str, status: u16, elapsed_ms: u64) -> Result<()> {
+        let event = self.events.events.back_mut().ok_or_else(refused)?;
+        if event.host != host || event.decision != EgressDecision::Allowed {
+            return Err(refused());
+        }
+        event.status = Some(status);
+        event.elapsed_ms = Some(elapsed_ms);
+        Ok(())
+    }
+
+    fn fail_hop(&mut self, host: &str) {
+        if let Some(event) = self.events.events.back_mut()
+            && event.host == host
+            && event.decision == EgressDecision::Allowed
+        {
+            event.decision = EgressDecision::ConnectFailed;
+        } else {
+            self.record(host, EgressDecision::ConnectFailed);
+        }
+    }
+
+    fn fail_pending_hop(&mut self) {
+        if let Some(event) = self.events.events.back_mut()
+            && event.decision == EgressDecision::Allowed
+            && event.status.is_none()
+        {
+            event.decision = EgressDecision::ConnectFailed;
+        } else {
+            self.record(&self.current_host.clone(), EgressDecision::ConnectFailed);
+        }
+    }
+}
+
+pub struct Gateway {
+    session: MicroVmSessionId,
+    capability: GatewayCapability,
+    active: Arc<AtomicBool>,
+    events: EgressEventBuffer,
+}
+
+pub struct Channel {
+    session: MicroVmSessionId,
+    active: Arc<AtomicBool>,
+}
+
+impl Channel {
+    pub fn session(&self) -> &MicroVmSessionId {
+        &self.session
+    }
+
+    pub fn require_active(&self, gateway: &mut Gateway) -> Result<()> {
+        gateway.check_channel(self)
+    }
+}
+
+impl Gateway {
+    pub fn new(session: MicroVmSessionId) -> Result<(Self, GatewayCapability)> {
+        let mut bytes = [0; NONCE_BYTES];
+        getrandom::fill(&mut bytes).map_err(|_| refused())?;
+        let capability = GatewayCapability(bytes);
+        Ok((
+            Self {
+                session,
+                capability: capability.clone(),
+                active: Arc::new(AtomicBool::new(true)),
+                events: EgressEventBuffer::new(),
+            },
+            capability,
+        ))
+    }
+
+    pub fn events(&self) -> &VecDeque<EgressEvent> {
+        &self.events.events
+    }
+
+    pub fn event_overflow(&self) -> EgressEventOverflow {
+        self.events.overflow
+    }
+
+    pub fn open(
+        &mut self,
+        session: &MicroVmSessionId,
+        capability: &GatewayCapability,
+    ) -> Result<Channel> {
+        let result = if !self.active.load(Ordering::Acquire) {
+            Err(EgressRefusal::Revoked)
+        } else if session != &self.session {
+            Err(EgressRefusal::WrongSession)
+        } else if capability != &self.capability {
+            Err(EgressRefusal::WrongCapability)
+        } else {
+            Ok(Channel { session: self.session.clone(), active: Arc::clone(&self.active) })
+        };
+        self.record_invalid_host_decision(&result);
+        result.map_err(|_| refused())
+    }
+
+    fn record_invalid_host_decision<T>(&mut self, result: &std::result::Result<T, EgressRefusal>) {
+        self.events.push(EgressEvent {
+            session: self.session.clone(),
+            host: INVALID_EVENT_HOST.to_owned(),
+            decision: match result {
+                Ok(_) => EgressDecision::Allowed,
+                Err(reason) => EgressDecision::Refused(reason.clone()),
+            },
+            status: None,
+            elapsed_ms: None,
+        });
+    }
+
+    fn check_channel(&mut self, channel: &Channel) -> Result<()> {
+        let result =
+            if !Arc::ptr_eq(&self.active, &channel.active) || channel.session != self.session {
+                Err(EgressRefusal::WrongSession)
+            } else if !self.active.load(Ordering::Acquire) {
+                Err(EgressRefusal::Revoked)
+            } else {
+                Ok(())
+            };
+        self.record_invalid_host_decision(&result);
+        result.map_err(|_| refused())
+    }
+
+    pub fn revoke(&mut self) {
+        self.active.store(false, Ordering::Release);
+    }
+}
+
+fn refused() -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Egress, reason: MicroVmRefusal::EgressDenied }
+}
+
+fn event_host(raw: &str) -> String {
+    match Url::parse(raw) {
+        Ok(url) => match url.host_str() {
+            Some(host) if valid_host(host) => host.to_owned(),
+            _ => INVALID_EVENT_HOST.to_owned(),
+        },
+        Err(_) => INVALID_EVENT_HOST.to_owned(),
+    }
+}
+
+fn valid_host(host: &str) -> bool {
+    let value = match host.strip_prefix("*.") {
+        Some(suffix) => suffix,
+        None => host,
+    };
+    !value.is_empty()
+        && host.len() <= MAX_EGRESS_HOST_BYTES
+        && value.parse::<IpAddr>().is_err()
+        && value.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= MAX_DNS_LABEL_BYTES
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+}
+
+fn chatgpt_workspace_host(host: &str) -> bool {
+    MODEL_CHATGPT_WORKSPACE_HOSTS.contains(&host)
+}
+
+fn host_matches(allowed: &str, actual: &str) -> bool {
+    match allowed.strip_prefix("*.") {
+        Some(suffix) => actual.split_once('.').is_some_and(|(_, remainder)| remainder == suffix),
+        None => allowed == actual,
+    }
+}
+
+fn forbidden(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(ip) => forbidden_v4(ip),
+        IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4() {
+                return forbidden_v4(mapped);
+            }
+            let segments = ip.segments();
+            segments[0] & IPV6_GLOBAL_UNICAST_MASK != IPV6_GLOBAL_UNICAST_PREFIX
+                || segments[0] == IPV6_TRANSITION_PREFIX
+                || (segments[0] == IPV6_SPECIAL_PREFIX
+                    && (segments[1] == IPV6_TEREDO_SUFFIX
+                        || segments[1] == IPV6_DOCUMENTATION_SUFFIX))
+        }
+    }
+}
+
+fn forbidden_v4(ip: Ipv4Addr) -> bool {
+    ip.is_private()
+        || ip.is_loopback()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_unspecified()
+        || NON_GLOBAL_V4_NETWORKS.iter().any(|(network, prefix)| {
+            let mask = u32::MAX << (u32::BITS - u32::from(*prefix));
+            u32::from(ip) & mask == u32::from(*network) & mask
+        })
+}

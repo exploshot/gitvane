@@ -3,9 +3,11 @@ use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 pub use shared_types::{MergeCleanup, MergeOutcome, MergeStatus};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
-use crate::command_failure::bounded_failure_detail;
+use crate::StructuralPolicy;
+use crate::command_failure::{MAX_ERROR_CHARS, bounded_failure_detail};
 use crate::git_environment::{
     GitEnvironmentPolicy, capture_capped_output, select_repository_location,
 };
@@ -20,14 +22,24 @@ const FF_ONLY: &str = "--ff-only";
 const ABORT: &str = "--abort";
 const CONTINUE: &str = "--continue";
 const MESSAGE: &str = "-m";
+const COMMIT: &str = "commit";
+const PRESERVE_MESSAGE_CLEANUP: &str = "--cleanup=whitespace";
+const MERGE_MESSAGE_FILE: &str = "MERGE_MSG";
+const MERGE_MESSAGE_PARENT: &str = "merge message path has no parent directory";
+const MERGE_FAILURE_SEPARATOR: &str = "; ";
+const MERGE_MESSAGE_RESTORE_FAILED: &str = "MERGE_MSG restore failed: ";
 const ARGUMENT_TERMINATOR: &str = "--";
 const WORKING_DIRECTORY_FLAG: &str = "-C";
 const REPOSITORY_PATH_REQUIRED: &str = "merge requires a repository worktree";
 const HEAD: &str = "HEAD";
+const NOT_FAST_FORWARD: &str = "the current tip is not an ancestor of the target";
 const INVALID_MESSAGE: &str = "merge message contains NUL";
+const BLANK_MESSAGE: &str = "merge message is blank";
 const INVALID_STATE: &str = "repository is not in a merge";
 const MERGE_ALREADY_ACTIVE: &str = "repository already has an operation in progress";
 const GIT_EDITOR: &str = "GIT_EDITOR";
+const GIT_REFLOG_ACTION: &str = "GIT_REFLOG_ACTION";
+const PULL_REFLOG_ACTION: &str = "pull";
 const NONINTERACTIVE_EDITOR: &str = ":";
 const STRUCTURAL_MERGE_RECORD: &str = "gitvane-structural-merge.json";
 const MERGE_HEAD: &str = "MERGE_HEAD";
@@ -58,6 +70,29 @@ pub fn start_merge(
     no_ff: bool,
     message: Option<&str>,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<MergeOutcome, Error> {
+    let flag = no_ff.then_some(NO_FF);
+    run_merge(repo_path, revision, flag, message, environment, policy)
+}
+
+pub fn start_fast_forward_merge(
+    repo_path: &str,
+    revision: &str,
+    message: Option<&str>,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
+) -> Result<MergeOutcome, Error> {
+    run_merge(repo_path, revision, Some(FF_ONLY), message, environment, policy)
+}
+
+fn run_merge(
+    repo_path: &str,
+    revision: &str,
+    flag: Option<&str>,
+    message: Option<&str>,
+    environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
     if message.is_some_and(|value| value.contains('\0')) {
         return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
@@ -70,18 +105,25 @@ pub fn start_merge(
     let before = head_oid(&repo)?;
     let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(NO_EDIT);
-    if no_ff {
-        command.arg(NO_FF);
+    if let Some(flag) = flag {
+        command.arg(flag);
     }
     if let Some(message) = message {
         command.arg(MESSAGE).arg(message);
     }
     command.arg(ARGUMENT_TERMINATOR).arg(revision);
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
+    let output = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    )?;
     let after = open_repository(repo_path)?;
     if !output.status.success() {
-        return paused_merge_or_error(&after, &output);
+        if flag == Some(FF_ONLY) && after.state() == RepositoryState::Clean {
+            refuse_diverged(repo_path, revision)?;
+        }
+        return paused_merge_or_error(&after, &output, policy);
     }
     let oid = head_oid(&after)?;
     let status = if after.state() == RepositoryState::Merge {
@@ -96,6 +138,25 @@ pub fn start_merge(
         head_oid: oid,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
+    })
+}
+
+fn refuse_diverged(repo_path: &str, revision: &str) -> Result<(), Error> {
+    let target = Oid::from_str(&crate::revision::resolve_revision(repo_path, revision)?)
+        .map_err(|error| git_err(MERGE, error))?;
+    let repo = open_repository(repo_path)?;
+    let head_ref = repo.head().map_err(|error| git_err(HEAD, error))?;
+    let head = head_ref.peel_to_commit().map_err(|error| git_err(HEAD, error))?.id();
+    let descends = |ancestor: Oid, descendant: Oid| {
+        repo.graph_descendant_of(descendant, ancestor).map_err(|error| git_err(MERGE, error))
+    };
+    if head == target || descends(head, target)? || descends(target, head)? {
+        return Ok(());
+    }
+    Err(Error::BranchFastForwardRefused {
+        branch_name: head_ref.shorthand().map_err(|error| git_err(HEAD, error))?.to_owned(),
+        detail: NOT_FAST_FORWARD.to_owned(),
     })
 }
 
@@ -114,9 +175,18 @@ pub(crate) fn fast_forward_merge(
         return Ok(false);
     }
     let mut command = command(&repo, environment)?;
-    command.arg(MERGE).arg(FF_ONLY).arg(ARGUMENT_TERMINATOR).arg(target.to_string());
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
+    command
+        .env(GIT_REFLOG_ACTION, PULL_REFLOG_ACTION)
+        .arg(MERGE)
+        .arg(FF_ONLY)
+        .arg(ARGUMENT_TERMINATOR)
+        .arg(target.to_string());
+    let output = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    )?;
     if !output.status.success() {
         return Err(output_error(&output));
     }
@@ -128,26 +198,110 @@ pub(crate) fn fast_forward_merge(
 
 pub fn continue_merge(
     repo_path: &str,
+    message: Option<&str>,
     environment: GitEnvironmentPolicy,
+    policy: StructuralPolicy,
 ) -> Result<MergeOutcome, Error> {
+    if message.is_some_and(|value| value.contains('\0')) {
+        return Err(Error::Validation { reason: INVALID_MESSAGE.to_owned() });
+    }
+    if message.is_some_and(|value| value.trim().is_empty()) {
+        return Err(Error::Validation { reason: BLANK_MESSAGE.to_owned() });
+    }
     let repo = open_repository(repo_path)?;
     if repo.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: INVALID_STATE.to_owned() });
     }
     let mut command = command(&repo, environment)?;
-    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR).arg(MERGE).arg(CONTINUE);
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
-    if !output.status.success() {
-        return Err(output_error(&output));
+    let mut backup = None;
+    command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
+    if let Some(message) = message {
+        let message_backup = MergeMessageBackup::capture(repo.path().join(MERGE_MESSAGE_FILE))?;
+        write_file_atomically(&message_backup.path, message.as_bytes())?;
+        backup = Some(message_backup);
+        command.arg(COMMIT).arg(NO_EDIT).arg(PRESERVE_MESSAGE_CLEANUP);
+    } else {
+        command.arg(MERGE).arg(CONTINUE);
     }
-    let after = open_repository(repo_path)?;
-    Ok(MergeOutcome {
-        status: MergeStatus::Merged,
-        head_oid: head_oid(&after)?,
-        structurally_resolved_paths: Vec::new(),
-        cleanup: MergeCleanup::default(),
-    })
+    let captured = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    );
+    let succeeded = captured.as_ref().is_ok_and(|output| output.status.success());
+    let restored = match &backup {
+        Some(backup) if !succeeded => backup.restore(),
+        _ => Ok(()),
+    };
+    let continued = captured.and_then(|output| {
+        let after = open_repository(repo_path)?;
+        if !output.status.success() {
+            return paused_merge_or_error(&after, &output, policy);
+        }
+        Ok(MergeOutcome {
+            status: MergeStatus::Merged,
+            head_oid: head_oid(&after)?,
+            structurally_resolved_paths: Vec::new(),
+            cleanup: MergeCleanup::default(),
+            discard_backup: None,
+        })
+    });
+    match (continued, restored) {
+        (Ok(outcome), Ok(())) => Ok(outcome),
+        (Ok(_), Err(restore_failure)) => Err(restore_failure),
+        (Err(failure), Ok(())) => Err(failure),
+        (Err(failure), Err(restore_failure)) => Err(process_error(format!(
+            "{}{MERGE_FAILURE_SEPARATOR}{MERGE_MESSAGE_RESTORE_FAILED}{}",
+            failure_detail(&failure),
+            failure_detail(&restore_failure)
+        ))),
+    }
+}
+
+fn failure_detail(error: &Error) -> String {
+    match error {
+        Error::Git { detail, .. } => detail.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn write_file_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<(), Error> {
+    let directory = path.parent().ok_or_else(|| process_error(MERGE_MESSAGE_PARENT.to_owned()))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|error| process_error(error.to_string()))?;
+    temporary.write_all(bytes).map_err(|error| process_error(error.to_string()))?;
+    temporary.as_file().sync_all().map_err(|error| process_error(error.to_string()))?;
+    temporary.persist(path).map_err(|error| process_error(error.error.to_string()))?;
+    Ok(())
+}
+
+struct MergeMessageBackup {
+    path: PathBuf,
+    original: Option<Vec<u8>>,
+}
+
+impl MergeMessageBackup {
+    fn capture(path: PathBuf) -> Result<Self, Error> {
+        let original = match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(process_error(error.to_string())),
+        };
+        Ok(Self { path, original })
+    }
+
+    fn restore(&self) -> Result<(), Error> {
+        match &self.original {
+            Some(bytes) => write_file_atomically(&self.path, bytes),
+            None => match std::fs::remove_file(&self.path) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    Err(process_error(error.to_string()))
+                }
+                _ => Ok(()),
+            },
+        }
+    }
 }
 
 pub fn abort_merge(
@@ -160,8 +314,12 @@ pub fn abort_merge(
     }
     let mut command = command(&repo, environment)?;
     command.arg(MERGE).arg(ABORT);
-    let output =
-        capture_capped_output(&mut command, MERGE, MAX_MERGE_OUTPUT_BYTES, MAX_MERGE_OUTPUT_BYTES)?;
+    let output = capture_capped_output(
+        &mut command,
+        MERGE,
+        Some(MAX_MERGE_OUTPUT_BYTES),
+        MAX_MERGE_OUTPUT_BYTES,
+    )?;
     if !output.status.success() {
         return Err(output_error(&output));
     }
@@ -171,6 +329,7 @@ pub fn abort_merge(
         head_oid: head_oid(&after)?,
         structurally_resolved_paths: Vec::new(),
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
     })
 }
 
@@ -188,7 +347,11 @@ pub(crate) fn command(
     Ok(command)
 }
 
-fn paused_merge_or_error(repo: &Repository, output: &Output) -> Result<MergeOutcome, Error> {
+fn paused_merge_or_error(
+    repo: &Repository,
+    output: &Output,
+    policy: StructuralPolicy,
+) -> Result<MergeOutcome, Error> {
     if repo.state() != RepositoryState::Merge {
         return Err(output_error(output));
     }
@@ -196,7 +359,7 @@ fn paused_merge_or_error(repo: &Repository, output: &Output) -> Result<MergeOutc
     if !index.has_conflicts() {
         return Err(output_error(output));
     }
-    let structurally_resolved_paths = if structural_replay::enabled(repo)? {
+    let structurally_resolved_paths = if policy.is_enabled() {
         structural_replay::resolve_merge_conflicts(repo, &mut index)?
     } else {
         Vec::new()
@@ -209,6 +372,7 @@ fn paused_merge_or_error(repo: &Repository, output: &Output) -> Result<MergeOutc
         head_oid,
         structurally_resolved_paths,
         cleanup: MergeCleanup::default(),
+        discard_backup: None,
     })
 }
 
@@ -248,19 +412,23 @@ pub fn structurally_resolved_merge_paths(repo_path: &str) -> Result<Vec<String>,
         .collect())
 }
 
+pub(crate) fn remove_structural_merge_record(repo: &Repository) -> Result<(), Error> {
+    match std::fs::remove_file(repo.path().join(STRUCTURAL_MERGE_RECORD)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(process_error(error.to_string())),
+    }
+}
+
 fn write_structural_merge_record(
     repo: &Repository,
     head_oid: &str,
     paths: &[String],
 ) -> Result<(), Error> {
-    let record_path = repo.path().join(STRUCTURAL_MERGE_RECORD);
     if paths.is_empty() {
-        return match std::fs::remove_file(record_path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(process_error(error.to_string())),
-        };
+        return remove_structural_merge_record(repo);
     }
+    let record_path = repo.path().join(STRUCTURAL_MERGE_RECORD);
     let index = repo.index().map_err(|error| git_err(MERGE, error))?;
     let resolved_paths = paths
         .iter()
@@ -301,16 +469,16 @@ fn merge_head_oid(repo: &Repository) -> Result<String, Error> {
     Ok(value.trim().to_owned())
 }
 
-fn head_oid(repo: &Repository) -> Result<String, Error> {
+pub(crate) fn head_oid(repo: &Repository) -> Result<String, Error> {
     let head = repo.head().map_err(|error| git_err(HEAD, error))?;
     let commit = head.peel_to_commit().map_err(|error| git_err(HEAD, error))?;
     Ok(commit.id().to_string())
 }
 
-fn process_error(detail: String) -> Error {
+pub(crate) fn process_error(detail: String) -> Error {
     Error::Git { operation: MERGE, detail }
 }
 
-fn output_error(output: &Output) -> Error {
-    process_error(bounded_failure_detail(&output.stdout, &output.stderr))
+pub(crate) fn output_error(output: &Output) -> Error {
+    process_error(bounded_failure_detail(&output.stdout, &output.stderr, MAX_ERROR_CHARS))
 }

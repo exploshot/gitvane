@@ -148,6 +148,7 @@ struct git_repository {
 	char *commondir;
 	char *workdir;
 	char *namespace;
+	char *config_head;
 
 	char *ident_name;
 	char *ident_email;

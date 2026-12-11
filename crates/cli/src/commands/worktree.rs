@@ -1,4 +1,4 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -7,19 +7,29 @@ use shared_types::{WorktreeLockRequest, WorktreeRemoveWithBranchRequest};
 use std::path::Path;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::worktree_overview::summarize_worktrees;
 
 const LIST_ABOUT: &str = "List worktrees";
 const ADD_ABOUT: &str = "Add a linked worktree";
+const ADD_DETACHED_ABOUT: &str = "Add a detached worktree at a commit";
+const ADD_PATH_HELP: &str = "Directory for the new worktree";
 const REMOVE_ABOUT: &str = "Remove a linked worktree";
-const PRUNE_ABOUT: &str = "Prune administrative files for missing worktrees";
+const REMOVE_REGISTRATION_ABOUT: &str = "Remove an inaccessible worktree registration";
+const PRUNE_ABOUT: &str = "Prune missing worktrees and recover recorded removals";
 const LOCK_ABOUT: &str = "Lock a worktree against removal";
 const UNLOCK_ABOUT: &str = "Unlock a worktree";
 
 const LIST_COMMAND: &str = "worktree.list";
+const LIST_STATUS_COMMAND: &str = "worktree.list.status";
 const ADD_COMMAND: &str = "worktree.add";
+const ADD_DETACHED_COMMAND: &str = "worktree.add-detached";
 const REMOVE_COMMAND: &str = "worktree.remove";
+const REMOVE_REGISTRATION_COMMAND: &str = "worktree.remove-registration";
 const PRUNE_COMMAND: &str = "worktree.prune";
+const PRUNE_INVOCATION: [&str; 2] = ["worktree", "prune"];
+const STAGED_REMOVAL_COMPLETED: &str = "Completed staged removal";
+const STAGING_REQUIRES_ATTENTION: &str = "Staging path requires attention";
 const LOCK_COMMAND: &str = "worktree.lock";
 const UNLOCK_COMMAND: &str = "worktree.unlock";
 
@@ -32,19 +42,33 @@ const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum WorktreeCommand {
     #[command(about = LIST_ABOUT)]
-    List,
+    List {
+        #[arg(help = "Include dirty state, upstream divergence and agent occupancy", long)]
+        status: bool,
+    },
     #[command(about = ADD_ABOUT)]
     Add {
-        #[arg(help = "Directory for the new worktree", value_parser = crate::parse_text)]
+        #[arg(help = ADD_PATH_HELP, value_parser = crate::parse_text)]
         path: String,
         #[arg(help = "Existing branch to check out", long, value_parser = crate::parse_text)]
         branch: Option<String>,
         #[arg(help = "Create and check out a new branch", short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
         new_branch: Option<String>,
+        #[arg(help = "Create or reset a branch to the start point and check it out", short = 'B', value_parser = crate::parse_text, conflicts_with_all = ["branch", "new_branch"])]
+        reset_branch: Option<String>,
         #[arg(help = "Check out revision without -b, or start a new branch with -b", value_parser = crate::parse_text)]
         start: Option<String>,
         #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
         name: Option<String>,
+    },
+    #[command(about = ADD_DETACHED_ABOUT)]
+    AddDetached {
+        #[arg(help = ADD_PATH_HELP, value_parser = crate::parse_text)]
+        path: String,
+        #[arg(help = "Full commit OID to check out", value_parser = crate::parse_text)]
+        commit_oid: String,
+        #[arg(help = "Administrative name of the new worktree", long, value_parser = crate::parse_text)]
+        name: String,
     },
     #[command(about = REMOVE_ABOUT)]
     Remove {
@@ -54,6 +78,11 @@ pub enum WorktreeCommand {
         with_branch: bool,
         #[arg(help = "Force removal; repeat for a locked worktree", short = 'f', long, action = clap::ArgAction::Count)]
         force: u8,
+    },
+    #[command(about = REMOVE_REGISTRATION_ABOUT)]
+    RemoveRegistration {
+        #[arg(help = "Inaccessible worktree directory to unregister", value_parser = crate::parse_text)]
+        path: String,
     },
     #[command(about = PRUNE_ABOUT)]
     Prune,
@@ -77,13 +106,23 @@ pub async fn run(
     placement: git_engine::WorktreePlacement,
 ) -> Result<Output, Failure> {
     match command {
-        WorktreeCommand::List => list(target).await,
-        WorktreeCommand::Add { path, branch, new_branch, start, name } => {
+        WorktreeCommand::List { status: false } => list(target).await,
+        WorktreeCommand::List { status: true } => list_status(target).await,
+        WorktreeCommand::Add { path, branch, new_branch, reset_branch, start, name } => {
+            let new_branch = match (new_branch, reset_branch) {
+                (Some(branch_name), _) => Some(NewBranch { branch_name, force: false }),
+                (None, Some(branch_name)) => Some(NewBranch { branch_name, force: true }),
+                (None, None) => None,
+            };
             add(target, path, branch, new_branch, start, name, placement).await
+        }
+        WorktreeCommand::AddDetached { path, commit_oid, name } => {
+            add_detached(target, path, commit_oid, name, placement).await
         }
         WorktreeCommand::Remove { path, with_branch, force } => {
             remove(target, path, with_branch, force).await
         }
+        WorktreeCommand::RemoveRegistration { path } => remove_registration(target, path).await,
         WorktreeCommand::Prune => prune(target).await,
         WorktreeCommand::Lock { path, reason } => lock(target, path, reason).await,
         WorktreeCommand::Unlock { path } => unlock(target, path).await,
@@ -92,17 +131,34 @@ pub async fn run(
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Worktrees {}).await?;
-    let ReadResult::Worktrees(worktrees) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Worktrees(worktrees), LIST_COMMAND);
     Output::new(LIST_COMMAND, &result, views::worktrees(worktrees))
+}
+
+async fn list_status(target: &Target) -> Result<Output, Failure> {
+    let worktrees = target.read(ReadOperation::Worktrees {}).await?.into_list_worktrees()?;
+    let paths: Vec<String> = worktrees.iter().map(|worktree| worktree.path.clone()).collect();
+    let mut states = Vec::with_capacity(paths.len());
+    for chunk in paths.chunks(git_engine::MAX_WORKTREE_STATE_PATHS) {
+        let read = ReadOperation::WorktreeStates { paths: chunk.to_vec() };
+        states.extend(target.read(read).await?.into_get_worktree_states()?);
+    }
+    let branches = target.read(ReadOperation::BranchRefs {}).await?.into_branches()?;
+    let leases = target.repository_leases().await?;
+    let overview = summarize_worktrees(worktrees, states, &branches, leases);
+    Output::new(LIST_STATUS_COMMAND, &overview, views::worktree_overview(&overview))
+}
+
+struct NewBranch {
+    branch_name: String,
+    force: bool,
 }
 
 async fn add(
     target: &Target,
     path: String,
     branch: Option<String>,
-    new_branch: Option<String>,
+    new_branch: Option<NewBranch>,
     start: Option<String>,
     name: Option<String>,
     placement: git_engine::WorktreePlacement,
@@ -119,7 +175,9 @@ async fn add(
         Some(start) => start,
         None => DEFAULT_START.to_owned(),
     };
-    let branch_name = match branch.or_else(|| new_branch.clone()) {
+    let force_branch = new_branch.as_ref().is_some_and(|new_branch| new_branch.force);
+    let new_branch_name = new_branch.as_ref().map(|new_branch| new_branch.branch_name.clone());
+    let branch_name = match branch.or(new_branch_name) {
         Some(branch) => branch,
         None => name.clone(),
     };
@@ -143,7 +201,7 @@ async fn add(
                             &name,
                             &path,
                             &branch_name,
-                            &start,
+                            git_engine::BranchStart { start_point: &start, force: force_branch },
                             placement,
                             git_engine::GitEnvironmentPolicy::HonourCaller,
                         )
@@ -179,6 +237,7 @@ async fn add(
                     worktree_path: path,
                     branch_name,
                     start_point: start,
+                    force_branch,
                     placement,
                 }
             } else if at_revision {
@@ -203,6 +262,25 @@ async fn add(
     Output::new(ADD_COMMAND, &result, views::worktree_state(state))
 }
 
+async fn add_detached(
+    target: &Target,
+    path: String,
+    commit_oid: String,
+    name: String,
+    placement: git_engine::WorktreePlacement,
+) -> Result<Output, Failure> {
+    let result = target
+        .mutate(MutationOperation::AddDetachedWorktree {
+            name,
+            worktree_path: path,
+            commit_oid,
+            placement,
+        })
+        .await?;
+    expect_mutation!(&result, AddDetachedWorktree(state), ADD_DETACHED_COMMAND);
+    Output::new(ADD_DETACHED_COMMAND, &result, views::worktree_state(state))
+}
+
 async fn remove(
     target: &Target,
     path: String,
@@ -215,10 +293,9 @@ async fn remove(
             .mutate(MutationOperation::RemoveWorktree { worktree_path, force })
             .await
             .map_err(|err| echo_worktree_argument(err, &path))?;
-        let MutationResult::RemoveWorktree(state) = &result else {
-            return Err(result_mismatch(REMOVE_COMMAND));
-        };
-        let human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
+        expect_mutation!(&result, RemoveWorktree(state), REMOVE_COMMAND);
+        let mut human = format!("Removed worktree {}\n", views::sanitize(&state.worktree.path));
+        human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
         return Output::new(REMOVE_COMMAND, &result, human);
     }
 
@@ -229,15 +306,26 @@ async fn remove(
         .mutate(MutationOperation::RemoveWorktreeWithBranch { request, force })
         .await
         .map_err(|err| echo_worktree_argument(err, &path))?;
-    let MutationResult::RemoveWorktreeWithBranch(state) = &result else {
-        return Err(result_mismatch(REMOVE_COMMAND));
-    };
-    let human = format!(
+    expect_mutation!(&result, RemoveWorktreeWithBranch(state), REMOVE_COMMAND);
+    let mut human = format!(
         "Removed worktree {} and branch {}\n",
         views::sanitize(&state.worktree.path),
         views::sanitize(&branch_name)
     );
+    human.push_str(&views::merge_cleanup_recovery(&state.cleanup_recovery));
     Output::new(REMOVE_COMMAND, &result, human)
+}
+
+async fn remove_registration(target: &Target, path: String) -> Result<Output, Failure> {
+    let worktree_path = target.worktree_path_argument(&path)?;
+    let result = target
+        .mutate(MutationOperation::RemoveWorktreeRegistration { worktree_path })
+        .await
+        .map_err(|err| echo_worktree_argument(err, &path))?;
+    expect_mutation!(&result, RemoveWorktree(state), REMOVE_REGISTRATION_COMMAND);
+    let human =
+        format!("Removed worktree registration {}\n", views::sanitize(&state.worktree.path));
+    Output::new(REMOVE_REGISTRATION_COMMAND, &result, human)
 }
 
 fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {
@@ -251,19 +339,27 @@ fn echo_worktree_argument(failure: Failure, argument: &str) -> Failure {
 
 async fn prune(target: &Target) -> Result<Output, Failure> {
     let result = target.mutate(MutationOperation::PruneWorktrees {}).await?;
-    let MutationResult::PruneWorktrees(worktrees) = &result else {
-        return Err(result_mismatch(PRUNE_COMMAND));
-    };
-    Output::new(PRUNE_COMMAND, &result, views::worktrees(worktrees))
+    expect_mutation!(&result, PruneWorktrees(pruned), PRUNE_COMMAND);
+    let mut human = views::worktrees(&pruned.pruned_registrations);
+    for outcome in &pruned.staged_path_outcomes {
+        let label = match outcome.status {
+            git_engine::StagedPathStatus::Completed => STAGED_REMOVAL_COMPLETED,
+            git_engine::StagedPathStatus::RequiresAttention => STAGING_REQUIRES_ATTENTION,
+        };
+        human.push_str(&format!("{label} {}\n", views::sanitize(&outcome.path)));
+    }
+    human.push_str(&views::merge_cleanup_recovery_hinting(
+        &pruned.cleanup_recovery,
+        &PRUNE_INVOCATION,
+    ));
+    Output::new(PRUNE_COMMAND, &result, human)
 }
 
 async fn lock(target: &Target, path: String, reason: Option<String>) -> Result<Output, Failure> {
     let worktree_path = target.worktree_path_argument(&path)?;
     let request = WorktreeLockRequest { worktree_path, locked: true, reason };
     let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
-    let MutationResult::WorktreeLock(state) = &result else {
-        return Err(result_mismatch(LOCK_COMMAND));
-    };
+    expect_mutation!(&result, WorktreeLock(state), LOCK_COMMAND);
     Output::new(LOCK_COMMAND, &result, views::worktree_state(state))
 }
 
@@ -271,9 +367,7 @@ async fn unlock(target: &Target, path: String) -> Result<Output, Failure> {
     let worktree_path = target.worktree_path_argument(&path)?;
     let request = WorktreeLockRequest { worktree_path, locked: false, reason: None };
     let result = target.mutate(MutationOperation::WorktreeLock { request }).await?;
-    let MutationResult::WorktreeLock(state) = &result else {
-        return Err(result_mismatch(UNLOCK_COMMAND));
-    };
+    expect_mutation!(&result, WorktreeLock(state), UNLOCK_COMMAND);
     Output::new(UNLOCK_COMMAND, &result, views::worktree_state(state))
 }
 
@@ -288,9 +382,7 @@ fn derive_name(path: &str) -> Result<String, Failure> {
 async fn branch_name_at(target: &Target, path: &str) -> Result<String, Failure> {
     let result =
         target.read(ReadOperation::WorktreeState { worktree_path: path.to_owned() }).await?;
-    let ReadResult::WorktreeState(state) = &result else {
-        return Err(result_mismatch(REMOVE_COMMAND));
-    };
+    expect_read!(&result, WorktreeState(state), REMOVE_COMMAND);
     state
         .worktree
         .branch_name

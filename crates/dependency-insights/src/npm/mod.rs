@@ -7,15 +7,17 @@ use std::collections::BTreeMap;
 use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryProvenance, ConstraintKind, DeclaredConstraint, DependencyIdentity, DependencyInsight,
-    DependencyInsightStatus, Ecosystem, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES,
-    PackageSource, ReleaseAvailability, ResolutionState, ResolvedVersion,
+    DependencyInsightStatus, DependencyUnsupportedReason, Ecosystem, MAX_DEPENDENCY_INSIGHTS,
+    MAX_DEPENDENCY_VERSION_BYTES, PackageSource, ReleaseAvailability, ResolutionState,
+    ResolvedVersion,
 };
 
 use document::Document;
-use lockfile::ParsedLockfile;
+pub(crate) use lockfile::{PACKAGE_LOCK, PNPM_LOCK, ParsedLockfile, SHRINKWRAP_LOCK};
 
 pub use document::{
     MAX_NPM_DOCUMENT_BYTES, MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES, MAX_NPM_STRING_BYTES,
+    MAX_NPM_YAML_DOCUMENTS,
 };
 
 pub const MAX_NPM_REGISTRY_SCOPES: usize = 512;
@@ -104,6 +106,28 @@ pub fn parse_manifest(
     lockfile: Option<NpmLockfile<'_>>,
     registry: &RegistryContext,
 ) -> Result<Vec<DependencyInsight>> {
+    parse_manifest_locked(path, bytes, lockfile, registry).map(|(rows, _)| rows)
+}
+
+pub(crate) fn yaml_object(
+    path: &str,
+    bytes: &[u8],
+) -> Result<serde_json::Map<String, serde_json::Value>> {
+    let document = Document { path, lockfile: false };
+    let mut documents = document.yaml_documents(bytes)?.into_iter();
+    match (documents.next(), documents.next()) {
+        (None, _) => Ok(serde_json::Map::new()),
+        (Some(root), None) => Ok(document.object(&root)?.clone()),
+        (Some(_), Some(_)) => Err(document.error("expected a single yaml document")),
+    }
+}
+
+pub(crate) fn parse_manifest_locked<'a>(
+    path: &str,
+    bytes: &[u8],
+    lockfile: Option<NpmLockfile<'a>>,
+    registry: &RegistryContext,
+) -> Result<(Vec<DependencyInsight>, Option<ParsedLockfile<'a>>)> {
     let document = Document { path, lockfile: false };
     registry.validate(document)?;
     let value = document.json(bytes)?;
@@ -237,19 +261,25 @@ pub fn parse_manifest(
             } else {
                 DependencyInsightStatus::Unknown
             };
+            let unsupported_reason = (resolution_state == ResolutionState::UnsupportedSource
+                && source == PackageSource::Unsupported
+                && declared_source.is_none())
+            .then_some(DependencyUnsupportedReason::RegistryNotDeclared);
             insights.push(DependencyInsight {
                 identity: DependencyIdentity {
                     ecosystem: Ecosystem::Npm,
                     name: name.to_owned(),
                     alias_of,
                     source,
+                    version: None,
                     manifest_path: path.to_owned(),
                     workspace_root: workspace_root.to_owned(),
                 },
                 declared,
                 resolved,
                 resolution_state,
-                unsupported_reason: None,
+                unsupported_reason,
+                failure_reason: None,
                 status,
                 findings: Vec::new(),
                 releases: ReleaseAvailability::default(),
@@ -257,7 +287,7 @@ pub fn parse_manifest(
             });
         }
     }
-    Ok(insights)
+    Ok((insights, parsed_lock))
 }
 
 fn alias_identity<'a>(

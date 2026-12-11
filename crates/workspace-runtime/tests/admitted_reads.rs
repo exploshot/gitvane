@@ -31,9 +31,10 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
     let changed = Arc::clone(&swapped);
     let git_file = checkout.join(".git");
     let target = unrelated.join(".git");
+    let expected_common = target.clone();
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
-        &GitScheduler::default(),
+        &GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         ReadOperation::Status {},
         None,
@@ -51,7 +52,11 @@ async fn replaced_git_file_is_refused(checkout: &Path) {
     )
     .await;
     assert!(swapped.load(Ordering::SeqCst));
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == expected_common
+    ));
 }
 
 #[cfg(unix)]
@@ -77,7 +82,7 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
     let checkpoint_root = root.path().to_path_buf();
     let result = execute_admitted_read(
         ReadAuthority::new(scope.clone(), admission.clone(), HistoryOwner::in_process()),
-        &GitScheduler::default(),
+        &GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         ReadOperation::Status {},
         None,
@@ -97,17 +102,25 @@ async fn main_checkout_git_directory_replaced_at_same_path_is_refused() {
     assert!(swapped.load(Ordering::SeqCst));
     assert_ne!((admitted.dev(), admitted.ino()), (replacement.dev(), replacement.ino()));
     assert_eq!(admission.gitdir(), gitdir.canonicalize().unwrap());
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == gitdir
+    ));
     assert!(matches!(
         scope.validate_repository_admission(&admission),
-        Err(Error::Validation { .. })
+        Err(Error::RepositoryPathUnavailable { .. })
     ));
     let checkout = checkout.to_str().unwrap();
     let direct =
         git_engine::with_repository_binding(admission.canonical(), admission.metadata(), || {
             git_engine::get_repository_status(checkout)
         });
-    assert!(matches!(direct, Err(Error::Validation { .. })));
+    assert!(matches!(
+        direct,
+        Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+            if path == gitdir
+    ));
 }
 
 #[tokio::test]
@@ -152,16 +165,17 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
     let changed = Arc::clone(&swapped);
     let git_file = first.join(".git");
     std::fs::write(second_gitdir.join("gitdir"), format!("{}\n", git_file.display())).unwrap();
+    let swapped_gitdir = second_gitdir.clone();
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
-        &GitScheduler::default(),
+        &GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         ReadOperation::Status {},
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         move || {
             if !changed.swap(true, Ordering::SeqCst) {
-                std::fs::write(&git_file, format!("gitdir: {}\n", second_gitdir.display()))
+                std::fs::write(&git_file, format!("gitdir: {}\n", swapped_gitdir.display()))
                     .unwrap();
                 assert!(
                     git_engine::get_repository_status(git_file.parent().unwrap().to_str().unwrap())
@@ -173,7 +187,11 @@ async fn linked_worktree_git_file_replaced_with_same_common_directory_is_refused
     )
     .await;
     assert!(swapped.load(Ordering::SeqCst));
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(
+        result,
+        Err(Error::RepositoryMetadataChanged { role: "Git directory", path })
+            if path == second_gitdir
+    ));
 }
 
 #[tokio::test]
@@ -202,7 +220,7 @@ async fn a_remote_grant_keeps_its_original_admission_after_regrant() {
         .grant_repository_identity(identity.clone(), root.path(), GrantSource::UserDialog)
         .unwrap();
     let original = Arc::new(scope.admit(root.path()).unwrap());
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let result = execute_admitted_read(
         ReadAuthority::new(scope.clone(), original.clone(), HistoryOwner::in_process()),
         &scheduler,
@@ -257,7 +275,7 @@ async fn session_checkpoint_refuses_before_reading_a_file() {
         )
         .unwrap();
     let admission = Arc::new(scope.admit(root.path()).unwrap());
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
         &scheduler,
@@ -286,7 +304,7 @@ async fn admission_from_another_runtime_cannot_authorize_a_read() {
     let admission = Arc::new(first.admit(root.path()).unwrap());
     let result = execute_admitted_read(
         ReadAuthority::new(second, admission, HistoryOwner::in_process()),
-        &GitScheduler::default(),
+        &GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         ReadOperation::Status {},
         None,
@@ -327,7 +345,7 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     ));
     let services =
         ReadServices { graph_cache: None, graph_pages: Some(pages.clone()), history_index: None };
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let operation = ReadOperation::GraphPage {
         request: GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 10 },
     };
@@ -395,7 +413,7 @@ async fn desktop_graph_walk_does_not_hold_the_shared_store_mutex() {
         ReadServices { graph_cache: None, graph_pages: Some(pages.clone()), history_index: None };
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
-        &GitScheduler::default(),
+        &GitScheduler::new(Default::default()).unwrap(),
         services,
         ReadOperation::GraphPage {
             request: GraphPageRequest {

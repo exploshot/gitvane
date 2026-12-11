@@ -1,0 +1,297 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, Entity, SharedString, Stateful, div, px};
+use gpui_component::input::InputState;
+
+use crate::atoms::{
+    ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
+    button, chevron_action, icon_button, icon_sized, input_field, muted_text, press, press_if,
+    section_title, toggle,
+};
+use crate::copy;
+use crate::element_ids::{
+    DEPENDENCIES_COMPARE_SWITCH_ID, DEPENDENCIES_CONFIG_OPEN_ID, DEPENDENCIES_GROUP_SWITCH_ID,
+    DEPENDENCIES_REF_BASE_SELECTOR, DEPENDENCIES_REF_HEAD_SELECTOR, DEPENDENCIES_REF_SWAP_ID,
+    DEPENDENCIES_REFRESH_ADVISORIES_ID, DEPENDENCIES_SCAN_MANIFESTS_ID,
+    DEPENDENCIES_SIDEBAR_SELECTOR, choice_id,
+};
+use crate::model::{
+    DependencyAction, DependencyInventoryBody, DependencyInventoryView, DependencyRefsView, RefSide,
+};
+use crate::molecules::{
+    DropdownAlign, SwitcherPanel, dependency_facet_row, dependency_policy_row, labelled_row,
+    menu_row, open_on_arrows, settings_group, switcher_dropdown,
+};
+use crate::theme;
+use gpui_base::v_flex;
+
+pub struct DependencySidebar<'a> {
+    pub view: &'a DependencyInventoryView,
+    pub comparing: bool,
+    pub group_by_risk: bool,
+    pub refs: Option<DependencyRefsView>,
+    pub ref_filter: Option<Entity<InputState>>,
+    pub config_available: bool,
+}
+
+fn section<E: IntoElement>(
+    title: impl Into<SharedString>,
+    rows: impl IntoIterator<Item = E>,
+) -> Div {
+    settings_group(title, None, None, rows.into_iter().map(IntoElement::into_any_element))
+}
+
+fn switch(
+    id: &'static str,
+    label: &'static str,
+    on: bool,
+    action: DependencyAction,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    labelled_row(label, toggle(id, on, press(action_click(on_action, action))))
+}
+
+fn data_row(
+    label: &'static str,
+    id: &'static str,
+    tooltip: &'static str,
+    status: Option<AnyElement>,
+    enabled: bool,
+    action: DependencyAction,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    labelled_row(
+        label,
+        div().flex().items_center().gap_2().children(status).child(icon_button(
+            id,
+            IconName::RefreshCw,
+            tooltip,
+            IconButtonKind::Compact,
+            press_if(enabled, action_click(on_action, action)),
+        )),
+    )
+}
+
+fn manifests_status(view: &DependencyInventoryView) -> AnyElement {
+    if matches!(view.body, DependencyInventoryBody::Loading) {
+        icon_sized(IconName::LoaderCircle, IconSize::Chip, theme::palette().text_faint)
+            .into_any_element()
+    } else {
+        muted_text(copy::dependency_data_manifests(view.manifests)).into_any_element()
+    }
+}
+
+fn view_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
+    section(
+        copy::DEPENDENCY_SECTION_VIEW,
+        [
+            (
+                DEPENDENCIES_GROUP_SWITCH_ID,
+                copy::DEPENDENCY_GROUP_BY_RISK,
+                props.group_by_risk,
+                DependencyAction::ToggleGroupByRisk,
+            ),
+            (
+                DEPENDENCIES_COMPARE_SWITCH_ID,
+                copy::DEPENDENCY_COMPARE_REFS,
+                props.comparing,
+                DependencyAction::ToggleCompare,
+            ),
+        ]
+        .map(|(id, label, on, action)| switch(id, label, on, action, on_action)),
+    )
+}
+
+fn ref_row(
+    side: RefSide,
+    refs: &DependencyRefsView,
+    filter: Option<&Entity<InputState>>,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let (selector, label, value) = match side {
+        RefSide::Base => {
+            (DEPENDENCIES_REF_BASE_SELECTOR, copy::DEPENDENCY_REF_BASE_LABEL, refs.base.as_deref())
+        }
+        RefSide::Head => (
+            DEPENDENCIES_REF_HEAD_SELECTOR,
+            copy::DEPENDENCY_REF_HEAD_LABEL,
+            Some(refs.head.as_str()),
+        ),
+    };
+    let open = refs.menu == Some(side);
+    let value =
+        SharedString::from(value.map_or(copy::DEPENDENCY_REF_UNSET, |name| name).to_owned());
+    let trigger = chevron_action(
+        selector,
+        value.clone(),
+        (IconName::ChevronDown, IconSize::Chip, false),
+        press(action_click(on_action, DependencyAction::SetRefMenu((!open).then_some(side)))),
+    )
+    .hint(value);
+    let opener = Rc::clone(on_action);
+    let trigger = open_on_arrows(trigger, move |cx| {
+        opener(DependencyAction::SetRefMenu(Some(side)), cx);
+    });
+    let panel = filter.filter(|_| open).map(|filter| SwitcherPanel {
+        title: label,
+        search: Some(input_field(filter).into_any_element()),
+        rows: refs
+            .choices
+            .iter()
+            .map(|(index, name)| {
+                menu_row(
+                    choice_id(selector, *index),
+                    SharedString::from(name.clone()),
+                    false,
+                    press(action_click(on_action, DependencyAction::PickRef(*index))),
+                )
+                .into_any_element()
+            })
+            .collect(),
+        empty: copy::DEPENDENCY_REF_EMPTY,
+        footer: Vec::new(),
+    });
+    let dismiss = Rc::clone(on_action);
+    v_flex().gap_1().debug_selector(|| selector.to_owned()).child(section_title(label)).child(
+        switcher_dropdown(
+            selector,
+            trigger,
+            panel,
+            DropdownAlign::Start,
+            theme::MENU_WIDTH_PX,
+            move |_, _, cx| dismiss(DependencyAction::SetRefMenu(None), cx),
+        )
+        .w_full(),
+    )
+}
+
+fn refs_section(
+    refs: &DependencyRefsView,
+    filter: Option<&Entity<InputState>>,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    section(
+        copy::DEPENDENCY_COMPARE_REFS,
+        [
+            ref_row(RefSide::Base, refs, filter, on_action),
+            ref_row(RefSide::Head, refs, filter, on_action),
+            div().child(icon_button(
+                DEPENDENCIES_REF_SWAP_ID,
+                IconName::GitCompareArrows,
+                copy::DEPENDENCY_REF_SWAP,
+                IconButtonKind::Compact,
+                press_if(refs.base.is_some(), action_click(on_action, DependencyAction::SwapRefs)),
+            )),
+        ],
+    )
+}
+
+fn facets_sections<'a>(
+    view: &'a DependencyInventoryView,
+    on_action: &'a ActionHandler<DependencyAction>,
+) -> impl Iterator<Item = Div> + 'a {
+    view.facets.iter().map(move |group| {
+        section(
+            group.group.title(),
+            group
+                .rows
+                .iter()
+                .map(|row| dependency_facet_row(row, on_action).into_any_element())
+                .chain(
+                    group
+                        .rows
+                        .is_empty()
+                        .then(|| muted_text(copy::DEPENDENCY_FACET_NONE).into_any_element()),
+                ),
+        )
+    })
+}
+
+fn policies_section(
+    view: &DependencyInventoryView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let rows =
+        view.policies.iter().enumerate().map(|(index, policy)| {
+            dependency_policy_row(index, policy, on_action).into_any_element()
+        });
+    section(
+        copy::dependency_policies_heading(view.policies.len()),
+        rows.chain(
+            view.policies
+                .is_empty()
+                .then(|| muted_text(copy::DEPENDENCY_POLICIES_NONE).into_any_element()),
+        ),
+    )
+}
+
+fn data_section(props: &DependencySidebar, on_action: &ActionHandler<DependencyAction>) -> Div {
+    section(
+        copy::DEPENDENCY_SECTION_DATA,
+        [
+            data_row(
+                copy::DEPENDENCY_DATA_MANIFESTS,
+                DEPENDENCIES_SCAN_MANIFESTS_ID,
+                copy::DEPENDENCY_DATA_SCAN_MANIFESTS,
+                Some(manifests_status(props.view)),
+                true,
+                DependencyAction::ScanManifests,
+                on_action,
+            ),
+            data_row(
+                copy::DEPENDENCY_DATA_ADVISORIES,
+                DEPENDENCIES_REFRESH_ADVISORIES_ID,
+                copy::DEPENDENCY_DATA_REFRESH_ADVISORIES,
+                props
+                    .view
+                    .advisories_status
+                    .clone()
+                    .map(|status| muted_text(status).into_any_element()),
+                props.view.online,
+                DependencyAction::SyncCorpus,
+                on_action,
+            ),
+        ],
+    )
+}
+
+fn config_section(available: bool, on_action: &ActionHandler<DependencyAction>) -> Div {
+    section(
+        copy::DEPENDENCY_SECTION_CONFIG,
+        [div().child(button(
+            ButtonKind::Secondary,
+            DEPENDENCIES_CONFIG_OPEN_ID,
+            copy::DEPENDENCY_CONFIG_OPEN,
+            press_if(available, action_click(on_action, DependencyAction::OpenConfig)),
+        ))],
+    )
+}
+
+pub fn dependency_sidebar(
+    props: DependencySidebar,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    div()
+        .debug_selector(|| DEPENDENCIES_SIDEBAR_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_4()
+        .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX))
+        .h_full()
+        .p(px(theme::SPACE_12_PX))
+        .id(DEPENDENCIES_SIDEBAR_SELECTOR)
+        .overflow_y_scroll()
+        .child(view_section(&props, on_action))
+        .children(
+            props
+                .refs
+                .as_ref()
+                .map(|refs| refs_section(refs, props.ref_filter.as_ref(), on_action)),
+        )
+        .children(facets_sections(props.view, on_action))
+        .child(policies_section(props.view, on_action))
+        .child(data_section(&props, on_action))
+        .child(config_section(props.config_available, on_action))
+}

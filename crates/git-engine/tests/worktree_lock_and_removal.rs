@@ -11,6 +11,12 @@ use shared_types::{
 };
 
 const FEATURE_BRANCH: &str = "feature";
+const UPSTREAM_BRANCH: &str = "integrated";
+const REMOTE_BRANCH_REF: &str = "refs/remotes/origin/integration";
+const HEAD_CHECKED_REF: &str = "HEAD";
+const LAGGING_BRANCH: &str = "lagging";
+const LAGGING_WORKTREE_NAME: &str = "lagging-worktree";
+const LAGGING_WORKTREE_PATH: &str = "lagging-worktree";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
@@ -370,10 +376,7 @@ fn remove_worktree_with_branch_refuses_the_current_worktree() {
         0,
     )
     .expect_err("removing the current worktree must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
     assert!(
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
@@ -405,10 +408,7 @@ fn remove_worktree_with_branch_refuses_a_locked_worktree() {
         0,
     )
     .expect_err("removing a locked worktree must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
     assert!(
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
@@ -444,7 +444,7 @@ fn listing_keeps_a_locked_worktree_with_a_deleted_directory() {
     let state = git_engine::get_worktree_state(repo_path(&fixture), &worktree_path)
         .expect("state of a locked missing worktree must resolve");
     assert!(state.worktree.locked);
-    assert!(!state.is_current);
+    assert!(!state.worktree.is_current);
     assert!(state.status.entries.is_empty());
 }
 
@@ -486,7 +486,9 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
     assert_population(consequence.blockers.len(), EXPECTED_BLOCKER_COUNT, "unmerged blockers");
     assert!(matches!(
         &consequence.blockers[0],
-        ConsequenceBlocker::BranchUnmerged { branch_name } if branch_name == FEATURE_BRANCH
+        ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref }
+            if branch_name == FEATURE_BRANCH
+                && checked_ref == HEAD_CHECKED_REF
     ));
 
     let err = git_engine::remove_worktree_with_branch(
@@ -495,15 +497,46 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
         0,
     )
     .expect_err("removing an unmerged branch must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert!(Path::new(&worktree_path).exists(), "the worktree must survive a refusal");
     assert!(
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_ok(),
         "the branch must survive a refusal"
     );
+}
+
+#[test]
+fn worktree_removal_accepts_a_head_reachable_from_its_upstream() {
+    let fixture = build_fixture("remove-upstream-merged");
+    let worktree_path = add_feature_worktree(&fixture);
+    commit_ahead_of_main(&worktree_path);
+    let tip = feature_tip(&fixture);
+    let main_tip = fixture.repo.head().unwrap().target().unwrap();
+    assert_ne!(main_tip, tip);
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch(UPSTREAM_BRANCH, &commit, false).unwrap();
+    fixture
+        .repo
+        .find_branch(FEATURE_BRANCH, BranchType::Local)
+        .unwrap()
+        .set_upstream(Some(UPSTREAM_BRANCH))
+        .unwrap();
+
+    let consequence = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .unwrap();
+    assert_population(consequence.deleted_refs.len(), EXPECTED_DELETED_REF_COUNT, "deleted refs");
+    assert!(consequence.blockers.is_empty());
+    git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        0,
+    )
+    .unwrap();
+    assert!(!Path::new(&worktree_path).exists());
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err());
 }
 
 #[test]
@@ -612,10 +645,7 @@ fn consequence_preview_reports_dirty_paths_and_the_dirty_blocker() {
         0,
     )
     .expect_err("removing a dirty worktree must be refused");
-    assert!(
-        matches!(err, Error::Worktree { operation: "remove_worktree_with_branch", .. }),
-        "unexpected error: {err}"
-    );
+    assert!(matches!(err, Error::BranchMutationRefused { .. }), "unexpected error: {err}");
     assert_eq!(
         std::fs::read_to_string(linked.join(DIRTY_FILE)).expect("untracked file must survive"),
         "untracked\n"
@@ -733,4 +763,77 @@ fn remove_worktree_with_branch_force_overrides_locked_and_dirty_blockers() {
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err(),
         "the branch must be gone"
     );
+}
+
+fn add_lagging_worktree(fixture: &Fixture) -> String {
+    git_engine::add_worktree(
+        repo_path(fixture),
+        LAGGING_WORKTREE_NAME,
+        LAGGING_WORKTREE_PATH,
+        LAGGING_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .worktree
+    .path
+}
+
+fn feature_tip(fixture: &Fixture) -> git2::Oid {
+    fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).unwrap().get().target().unwrap()
+}
+
+fn assert_feature_survives(fixture: &Fixture, worktree_path: &str, tip: git2::Oid) {
+    let worktrees = git_engine::list_worktrees(repo_path(fixture)).unwrap();
+    assert!(worktrees.len() >= EXPECTED_WORKTREE_COUNT_AFTER_ADD);
+    assert!(worktrees.iter().any(|worktree| worktree.path == worktree_path));
+    assert!(Path::new(worktree_path).exists());
+    assert_eq!(feature_tip(fixture), tip);
+}
+
+#[test]
+fn worktree_removal_accepts_a_remote_branch_from_a_lagging_linked_checkout() {
+    let fixture = build_fixture("remove-remote-linked");
+    let worktree_path = add_feature_worktree(&fixture);
+    let lagging_path = add_lagging_worktree(&fixture);
+    commit_ahead_of_main(&worktree_path);
+    let tip = feature_tip(&fixture);
+    fixture.repo.reference(REMOTE_BRANCH_REF, tip, false, "NGG-3019").unwrap();
+    let lagging = Repository::open(&lagging_path).unwrap();
+    assert_ne!(lagging.head().unwrap().target(), Some(tip));
+
+    let preview = git_engine::preview_worktree_removal_with_branch(
+        &lagging_path,
+        &removal_request(&worktree_path),
+    )
+    .unwrap();
+    assert!(preview.removed_worktree_paths.len() >= MINIMUM_POPULATION);
+    assert!(preview.blockers.is_empty());
+    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
+        .unwrap();
+
+    assert!(!Path::new(&worktree_path).exists());
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err());
+    assert_eq!(fixture.repo.find_reference(REMOTE_BRANCH_REF).unwrap().target(), Some(tip));
+    assert!(Path::new(&lagging_path).exists());
+}
+
+#[test]
+fn worktree_removal_refuses_when_neither_head_nor_a_remote_branch_contains_the_target() {
+    let fixture = build_fixture("remove-uncontained-linked");
+    let worktree_path = add_feature_worktree(&fixture);
+    let lagging_path = add_lagging_worktree(&fixture);
+    commit_ahead_of_main(&worktree_path);
+    let tip = feature_tip(&fixture);
+
+    let preview = git_engine::preview_worktree_removal_with_branch(
+        &lagging_path,
+        &removal_request(&worktree_path),
+    )
+    .unwrap();
+    assert_population(preview.blockers.len(), EXPECTED_BLOCKER_COUNT, "unmerged blockers");
+    assert!(matches!(&preview.blockers[0], ConsequenceBlocker::BranchUnmerged { .. }));
+    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
+        .expect_err("an uncontained branch must preserve the worktree");
+    assert_feature_survives(&fixture, &worktree_path, tip);
+    assert!(Path::new(&lagging_path).exists());
 }

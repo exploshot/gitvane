@@ -1,31 +1,55 @@
+pub mod guest_layers;
 use std::net::IpAddr;
 
 pub mod advisory;
+pub mod avatar;
 pub mod contract;
+pub mod credential_store;
+pub mod egress;
 pub mod feedback;
 pub mod git_config_credentials;
 pub mod github;
+pub mod github_account_emails;
+pub mod github_conversation;
+mod github_graphql;
 mod github_inbox;
+pub mod github_mutations;
+pub mod github_review_comment;
 mod github_signal;
 mod github_sync;
+mod github_timeline;
 pub mod gitlab;
 mod gitlab_inbox;
 mod gitlab_signal;
 mod gitlab_sync;
+mod gitlab_timeline;
+mod image_download;
 mod issue_retry_after;
 pub mod issue_sources;
 pub mod issue_tracker;
+pub mod jira;
+mod json_bounds;
+pub mod model_lanes;
+pub mod model_provider_status;
+pub mod model_tooling;
 pub mod oauth;
+pub mod preview_route;
+mod probe_cache;
 pub mod provider_issues;
 mod provider_link;
+mod pull_request_events;
 pub mod pull_request_start;
 pub mod release;
+mod retry_after;
 pub mod review_capture;
 pub mod review_repository;
 pub mod stack_markers;
+pub mod subscription_auth;
 pub mod token_credentials;
+pub mod token_scope;
 pub mod transport;
 mod wire;
+pub use wire::MAX_PROSE_BYTES;
 pub mod youtrack;
 
 use git_engine::{
@@ -87,10 +111,6 @@ impl KeychainAccount {
     fn missing(&self) -> Error {
         Error::MissingCredential { host: self.host.clone(), username: Some(self.username.clone()) }
     }
-
-    fn authentication_failed(&self) -> Error {
-        Error::Authentication { host: self.host.clone(), username: Some(self.username.clone()) }
-    }
 }
 
 pub trait KeychainBackend: Send + Sync {
@@ -101,12 +121,8 @@ pub struct OsKeychain;
 
 impl KeychainBackend for OsKeychain {
     fn secret(&self, account: &KeychainAccount) -> Result<SecretBytes> {
-        let entry = keyring::Entry::new(&account.service(), account.username())
-            .map_err(|_| account.authentication_failed())?;
-        let bytes = entry.get_secret().map_err(|error| match error {
-            keyring::Error::NoEntry => account.missing(),
-            _ => account.authentication_failed(),
-        })?;
+        let bytes = credential_store::read(&account.service(), account.username())?
+            .ok_or_else(|| account.missing())?;
         if bytes.is_empty() {
             return Err(account.missing());
         }

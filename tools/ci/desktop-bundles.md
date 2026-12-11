@@ -1,39 +1,20 @@
-# Desktop bundles
+# Desktop bundles (GPUI)
 
-Targets (NGG-38): macOS `aarch64-apple-darwin` and `x86_64-apple-darwin` (`.app`, `.dmg`),
-Linux `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (AppImage, `.deb`).
-No Windows.
+`make gpui-bundle GPUI_BUNDLE_TARGET=linux|macos` (clean tree) exports to
+`dist/gpui-bundle-<target>`; `.github/workflows/desktop-bundles.yml` runs both
+on `arc-next-git-gui` and at most drafts a release (tag ref, `publish` input).
 
-## Local
-
-Run `make tauri-bundle TAURI_BUNDLE_TARGET=<target>` on a clean tree and a configured
-Dagger engine; macOS targets also need `MACOS_SDK=<MacOSX.sdk path>`. The build takes
-the gate lock. Output is `dist/tauri-bundles/<target>/` with `source-revision.txt`; a
-failed export preserves the previous output.
-
-- Linux (`Ci.tauriLinuxBundle`): builds the `.deb` and AppImage natively for the target,
-  writes `SHA256SUMS`, installs the `.deb` in clean `debian:bookworm` and launches both
-  under `xvfb-run` through `tools/ci/desktop_smoke.py`.
-- macOS (`Ci.tauriMacosBundle`): cross-builds the executable and assembles an unsigned
-  `.app` with `tools/ci/macos_app_bundle.py`. Signing, the launch smoke and the `.dmg`
-  run on a Mac with `tools/ci/macos_package.sh <bundle-dir> <output-dir> <target>
-  <daemon-bundle>`. The arm64 daemon bundle is verified and placed under
-  `Contents/Resources/daemon-bundles/aarch64-apple-darwin` before app signing.
-
-The smoke has no `--version` flag to call: it launches the app twice with an isolated
-`HOME` and passes when the app creates `<app_data_dir>/state.sqlite3` and stays running.
-
-## CI
-
-`.github/workflows/desktop-bundles.yml` runs on `workflow_dispatch` and on `v*` tags.
-Each target uploads a `gitvane-<target>` workflow artifact. Without secrets, macOS
-bundles are ad-hoc signed and not notarized; `signing.txt` records the mode.
-
-Secrets, referenced by name: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`,
-`TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`.
-
-The `publish` job runs only for a tag ref dispatched with `publish: true`,
-in the `release` environment. It requires every Apple secret, notarized macOS bundles,
-and matching revisions and checksums, then creates a **draft** GitHub Release. Nothing
-is published automatically; a maintainer publishes the draft.
+- linux: `Ci.gpuiLinuxDeb` packs `gitvane-gpui`, desktop entry, icons and the
+  AppArmor profile into a `.deb`, installs it in a clean `ubuntu:24.04`, checks
+  files and `ldd`, and requires a headless launch to survive 15 s (timeout exit 124) without a panic.
+- macos: `Ci.gpuiMacosBundle` signs `GitVane.app` with pinned `rcodesign`.
+  `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` give a Developer ID
+  signature; `APPLE_APP_STORE_CONNECT_API_KEY` also notarizes and staples.
+  `APPLE_CERTIFICATE` is the base64 of the `.p12`;
+  `APPLE_APP_STORE_CONNECT_API_KEY` is the JSON written by
+  `rcodesign encode-app-store-connect-api-key` (issuer, key id, base64 key).
+  The signer needs a linux/arm64 or linux/amd64 engine (the pinned rcodesign builds).
+  Without them the app is ad-hoc signed. `signing.txt` is `adhoc`, `signed` or
+  `notarized`; the release job requires `notarized`. The validator checks
+  `Info.plist` fields, executable, icon and signature seal.
+- No AppImage, no DMG; the macOS artifact is `GitVane.app.zip`.

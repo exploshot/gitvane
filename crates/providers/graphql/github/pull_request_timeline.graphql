@@ -1,0 +1,25 @@
+query PullRequestTimeline($owner: String!, $name: String!, $number: Int!, $limit: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      number
+      createdAt
+      author { __typename login }
+      timelineItems(
+        last: $limit
+        itemTypes: [PULL_REQUEST_COMMIT, REVIEW_REQUESTED_EVENT, PULL_REQUEST_REVIEW, LABELED_EVENT]
+      ) {
+        nodes {
+          __typename
+          ... on PullRequestCommit {
+            commit { committedDate author { user { login } } }
+          }
+          ... on ReviewRequestedEvent { createdAt actor { __typename login } }
+          ... on PullRequestReview { submittedAt author { __typename login } }
+          ... on LabeledEvent { createdAt actor { __typename login } }
+        }
+      }
+    }
+  }
+  rateLimit { cost }
+}

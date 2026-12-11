@@ -15,7 +15,7 @@ use providers::transport::rate_limit::{MAX_RETRY_AFTER_SECONDS, RetryAdvice};
 use reqwest::Method;
 use shared_errors::Result;
 
-const ALL_FAILURES: [ConnectionFailure; 14] = [
+const ALL_FAILURES: [ConnectionFailure; 18] = [
     ConnectionFailure::Dns,
     ConnectionFailure::Timeout,
     ConnectionFailure::Trust,
@@ -23,11 +23,15 @@ const ALL_FAILURES: [ConnectionFailure; 14] = [
     ConnectionFailure::ProxyAuthentication,
     ConnectionFailure::Routing,
     ConnectionFailure::Redirect,
+    ConnectionFailure::Moved,
+    ConnectionFailure::NotFound,
     ConnectionFailure::Authentication,
     ConnectionFailure::Authorization,
     ConnectionFailure::RateLimited,
     ConnectionFailure::UnsupportedVersion,
     ConnectionFailure::ServerUnavailable,
+    ConnectionFailure::EmptyResponse,
+    ConnectionFailure::MalformedResponse,
     ConnectionFailure::Protocol,
     ConnectionFailure::Unclassified,
 ];
@@ -55,6 +59,10 @@ fn failure_index(failure: ConnectionFailure) -> usize {
         ConnectionFailure::ServerUnavailable => 11,
         ConnectionFailure::Protocol => 12,
         ConnectionFailure::Unclassified => 13,
+        ConnectionFailure::Moved => 14,
+        ConnectionFailure::NotFound => 15,
+        ConnectionFailure::EmptyResponse => 16,
+        ConnectionFailure::MalformedResponse => 17,
     }
 }
 

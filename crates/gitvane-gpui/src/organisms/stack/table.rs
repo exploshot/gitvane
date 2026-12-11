@@ -1,0 +1,162 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+
+use gpui::{Div, FontWeight, MouseButton, SharedString, div, px};
+
+use super::common::{pill, status_word};
+use super::{StackHandler, StackTree};
+use crate::atoms::{
+    BadgeTone, IconButtonKind, IconName, action_click, badge, icon_button, lane_canvas, meta_text,
+    muted_text, press, pressable,
+};
+use crate::copy;
+use crate::element_ids::{
+    STACK_TABLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, stack_lane_toggle_id, stack_table_cell_id,
+    stack_table_row_id,
+};
+use crate::model::{StackFold, StackTableRow, StackTrunkRow};
+use crate::molecules::grow_cell;
+use crate::theme::{self, ThemeStyle};
+
+fn cell(width_px: f32) -> Div {
+    div().flex_none().w(px(width_px)).truncate()
+}
+
+fn row_frame() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .h(px(theme::COMMIT_ROW_HEIGHT_PX))
+        .flex_none()
+        .type_primary()
+}
+
+fn table_header() -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_NUMBER)))
+        .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(muted_text(copy::STACK_COLUMN_LANE)))
+        .child(grow_cell().child(muted_text(copy::STACK_COLUMN_LAYER)))
+        .child(
+            cell(theme::STACK_PULL_REQUEST_COLUMN_PX)
+                .child(muted_text(copy::STACK_COLUMN_PULL_REQUEST)),
+        )
+        .child(cell(theme::STACK_CI_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_CI)))
+        .child(cell(theme::STACK_SYNC_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_SYNC)))
+}
+
+fn fold_toggle(index: usize, fold: &StackFold, on_action: &StackHandler) -> impl IntoElement {
+    let (glyph, label) = match fold.collapsed {
+        true => (IconName::ChevronRight, copy::STACK_LANE_EXPAND),
+        false => (IconName::ChevronDown, copy::STACK_LANE_COLLAPSE),
+    };
+    let toggle = action_click(on_action, fold.toggle);
+    icon_button(
+        stack_lane_toggle_id(index),
+        glyph,
+        label,
+        IconButtonKind::Compact,
+        press(move |event, window, cx| {
+            cx.stop_propagation();
+            toggle(event, window, cx);
+        }),
+    )
+}
+
+fn layer_cell(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div {
+    grow_cell()
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(row.fold.as_ref().map(|fold| fold_toggle(index, fold, on_action)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(SharedString::from(row.title.clone())),
+        )
+        .child(meta_text(row.branch.clone()).min_w_0().truncate())
+        .children(row.here.then(|| badge(copy::STACK_YOU_ARE_HERE, BadgeTone::Accent)))
+        .children(
+            row.fold
+                .as_ref()
+                .filter(|fold| fold.collapsed)
+                .map(|fold| meta_text(fold.hidden.clone())),
+        )
+}
+
+fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div {
+    let palette = theme::palette();
+    let marked = |column: &'static str, element: Div| {
+        let id = stack_table_cell_id(index, column);
+        element.debug_selector(move || id)
+    };
+    let body = row_frame()
+        .when(row.paused, |element| element.bg(palette.running_bg.rgba()))
+        .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
+        .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
+        .child(marked("lane", cell(theme::GRAPH_RAIL_WIDTH_PX)).child(lane_canvas(
+            row.rail.clone(),
+            theme::GRAPH_RAIL_WIDTH_PX,
+            index,
+            None,
+        )))
+        .child(marked("layer", layer_cell(index, row, on_action)))
+        .child(
+            marked("pull-request", cell(theme::STACK_PULL_REQUEST_COLUMN_PX))
+                .child(pill(&row.pull_request)),
+        )
+        .child(marked("ci", cell(theme::STACK_CI_COLUMN_PX)).child(status_word(&row.ci)))
+        .child(marked("sync", cell(theme::STACK_SYNC_COLUMN_PX)).child(status_word(&row.sync)));
+    let selector = stack_table_row_id(index);
+    div().debug_selector(move || selector).child(pressable(
+        body,
+        stack_table_row_id(index),
+        press(action_click(on_action, row.select)),
+    ))
+}
+
+fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {
+    row_frame()
+        .debug_selector(|| STACK_TRUNK_ROW_SELECTOR.to_owned())
+        .child(cell(theme::STACK_NUMBER_COLUMN_PX))
+        .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(lane_canvas(
+            trunk.rail.clone(),
+            theme::GRAPH_RAIL_WIDTH_PX,
+            index,
+            None,
+        )))
+        .child(grow_cell().child(meta_text(trunk.branch.clone())))
+}
+
+pub fn branch_table(
+    rows: &[StackTableRow],
+    trunk: Option<&StackTrunkRow>,
+    tree: &StackTree,
+    on_action: &StackHandler,
+) -> Option<Div> {
+    let focus = tree.handle.clone();
+    let on_key = Rc::clone(&tree.on_key);
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        div()
+            .debug_selector(|| STACK_TABLE_SELECTOR.to_owned())
+            .track_focus(&tree.handle)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&focus, cx))
+            .on_key_down(move |event, _, cx| on_key(event, cx))
+            .flex()
+            .flex_col()
+            .child(table_header())
+            .children(rows.iter().enumerate().map(|(index, row)| table_row(index, row, on_action)))
+            .children(trunk.map(|trunk| trunk_row(trunk, rows.len()))),
+    )
+}

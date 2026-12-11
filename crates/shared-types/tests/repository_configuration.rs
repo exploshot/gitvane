@@ -1,10 +1,17 @@
 use shared_errors::RepositoryConfigurationRejection as Rejection;
+use shared_types::agent_tooling::McpServerActivation;
 use shared_types::repository_configuration::{
-    ConfigurationRule, ConfigurationScope, MAX_BRANCH_PATTERN_BYTES, MAX_IDENTIFIER_BYTES,
-    MAX_REVISION_BYTES, McpDecision, McpPolicy, McpPolicyEntry,
+    ConfigurationRule, ConfigurationScope, EffectiveConfiguration, MAX_BRANCH_PATTERN_BYTES,
+    MAX_CONFIGURATION_LAYERS, MAX_IDENTIFIER_BYTES, MAX_REVISION_BYTES, McpDecision, McpPolicy,
+    McpPolicyEntry, McpSecretReference, McpServerDefinition, McpServerTransport,
     REPOSITORY_CONFIGURATION_SCHEMA_VERSION, RepositoryConfiguration, ResolutionContext,
-    SkillReference, branch_pattern_matches, resolve_configuration,
+    SkillReference, branch_pattern_matches, open_repository_directory, resolve_configuration,
 };
+
+#[cfg(unix)]
+use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 const SERVER: &str = "filesystem";
 const TOOL: &str = "read.file";
@@ -15,6 +22,44 @@ const BRANCH_PATTERN_REJECTION_FLOOR: usize = 12;
 const BRANCH_PATTERN_ACCEPTANCE_FLOOR: usize = 5;
 const MCP_REJECTION_FLOOR: usize = 4;
 const MATCH_CASE_FLOOR: usize = 8;
+const REPOSITORY_IDENTITY: &str = "repository-1";
+const ACTIVATION_UPDATED_AT_MS: i64 = 1;
+const RAW_SECRET_ARGUMENT_CASE_FLOOR: usize = 8;
+const LITERAL_ARGUMENT_CASE_FLOOR: usize = 2;
+const SPLIT_CREDENTIAL_CASE_FLOOR: usize = 3;
+const MULTI_CASE_FLOOR: usize = 3;
+const NEW_WIRE_TYPE_FLOOR: usize = 3;
+const EXECUTABLE_MODE: u32 = 0o700;
+const NON_EXECUTABLE_MODE: u32 = 0o600;
+
+#[cfg(unix)]
+fn write_executable(path: &std::path::Path, content: &str) {
+    std::fs::write(path, content).expect("write executable fixture");
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(EXECUTABLE_MODE))
+        .expect("mark executable fixture");
+}
+
+fn stdio_server() -> McpServerDefinition {
+    McpServerDefinition {
+        id: SERVER.to_owned(),
+        transport: McpServerTransport::GuestStdio,
+        executable: "tools/server".to_owned(),
+        args: vec!["--read-only".to_owned()],
+        env_refs: vec!["keychain:mcp_token".to_owned().try_into().expect("keychain reference")],
+        workdir: Some("tools".to_owned()),
+    }
+}
+
+fn server_activation(definition_digest: String) -> McpServerActivation {
+    McpServerActivation::new(
+        REPOSITORY_IDENTITY.to_owned(),
+        SERVER.to_owned(),
+        definition_digest,
+        true,
+        ACTIVATION_UPDATED_AT_MS,
+    )
+    .expect("valid server activation")
+}
 
 fn rule(id: &str, value: &str) -> ConfigurationRule {
     ConfigurationRule { id: id.to_owned(), enabled: true, value: value.to_owned() }
@@ -463,6 +508,7 @@ fn a_wire_payload_carrying_a_permissive_default_is_refused_at_deserialization() 
         "rules": [],
         "skills": [],
         "mcpPolicy": { "defaultDecision": "allow", "entries": [] },
+        "mcpServers": [],
     });
     let decoded = serde_json::from_value::<RepositoryConfiguration>(payload);
     assert!(decoded.is_err(), "a permissive mcp default crossed the wire");
@@ -497,4 +543,570 @@ fn a_skill_revision_is_an_identifier_bounded_to_its_own_limit() {
         Err(Rejection::ValueTooLarge { field }) => assert_eq!(field, "skills.revision"),
         other => panic!("an overlong revision was not refused: {other:?}"),
     }
+}
+
+#[test]
+fn v1_repository_configuration_decodes_as_v2_with_its_populated_policy() {
+    let payload = serde_json::json!({
+        "schemaVersion": 1,
+        "scope": { "kind": "repository" },
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": {
+            "defaultDecision": "deny",
+            "entries": [{ "server": SERVER, "tool": TOOL, "decision": "allow" }]
+        }
+    });
+    let decoded: RepositoryConfiguration =
+        serde_json::from_value(payload).expect("valid v1 fixture should decode");
+    assert_eq!(decoded.schema_version(), REPOSITORY_CONFIGURATION_SCHEMA_VERSION);
+    assert_eq!(decoded.mcp_policy().entries.len(), 1);
+    assert!(decoded.mcp_policy().permits(SERVER, TOOL));
+    assert!(decoded.mcp_servers().is_empty());
+    let encoded = serde_json::to_value(&decoded).expect("v2 encoding");
+    assert_eq!(
+        encoded["schemaVersion"],
+        serde_json::json!(REPOSITORY_CONFIGURATION_SCHEMA_VERSION)
+    );
+    assert_eq!(encoded["mcpServers"], serde_json::json!([]));
+}
+
+#[test]
+fn explicit_null_server_lists_are_rejected_in_v1_and_v2_payloads() {
+    let base = serde_json::json!({
+        "scope": { "kind": "repository" },
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+        "mcpServers": null
+    });
+    let mut v1 = base.clone();
+    v1["schemaVersion"] = serde_json::json!(1);
+    let mut v2 = base;
+    v2["schemaVersion"] = serde_json::json!(2);
+    assert!(serde_json::from_value::<RepositoryConfiguration>(v1).is_err());
+    assert!(serde_json::from_value::<RepositoryConfiguration>(v2).is_err());
+}
+
+#[test]
+fn server_and_effective_wire_types_validate_before_deserialization_succeeds() {
+    let invalid = serde_json::json!({
+        "id": "*",
+        "transport": "guestStdio",
+        "executable": "server",
+        "args": [],
+        "envRefs": [],
+        "workdir": null
+    });
+    assert!(serde_json::from_value::<McpServerDefinition>(invalid).is_err());
+
+    let effective = serde_json::json!({
+        "schemaVersion": 2,
+        "appliedScopes": [],
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+        "mcpServers": [{
+            "id": "*",
+            "transport": "guestStdio",
+            "executable": "server",
+            "args": [],
+            "envRefs": [],
+            "workdir": null
+        }]
+    });
+    assert!(
+        serde_json::from_value::<shared_types::repository_configuration::EffectiveConfiguration>(
+            effective
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn effective_configuration_rejects_oversized_applied_scopes() {
+    let scopes = vec![serde_json::json!({ "kind": "repository" }); MAX_CONFIGURATION_LAYERS + 1];
+    assert!(scopes.len() > MAX_CONFIGURATION_LAYERS);
+    let payload = serde_json::json!({
+        "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+        "appliedScopes": scopes,
+        "rules": [],
+        "skills": [],
+        "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+        "mcpServers": []
+    });
+    let error = serde_json::from_value::<EffectiveConfiguration>(payload)
+        .expect_err("oversized applied scopes must be rejected");
+    assert!(error.to_string().contains("layers"));
+}
+
+#[test]
+fn new_configuration_wire_types_reject_unknown_fields() {
+    type RejectsUnknownField = fn(serde_json::Value) -> bool;
+    let fixtures: Vec<(&str, serde_json::Value, RejectsUnknownField)> = vec![
+        (
+            "McpServerDefinition",
+            serde_json::json!({
+                "id": SERVER,
+                "transport": "guestStdio",
+                "executable": "server",
+                "args": [],
+                "envRefs": [],
+                "workdir": null,
+                "unknown": true
+            }),
+            |value| serde_json::from_value::<McpServerDefinition>(value).is_err(),
+        ),
+        (
+            "RepositoryConfiguration",
+            serde_json::json!({
+                "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+                "scope": { "kind": "repository" },
+                "rules": [],
+                "skills": [],
+                "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+                "mcpServers": [],
+                "unknown": true
+            }),
+            |value| serde_json::from_value::<RepositoryConfiguration>(value).is_err(),
+        ),
+        (
+            "EffectiveConfiguration",
+            serde_json::json!({
+                "schemaVersion": REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+                "appliedScopes": [],
+                "rules": [],
+                "skills": [],
+                "mcpPolicy": { "defaultDecision": "deny", "entries": [] },
+                "mcpServers": [],
+                "unknown": true
+            }),
+            |value| serde_json::from_value::<EffectiveConfiguration>(value).is_err(),
+        ),
+    ];
+    assert!(fixtures.len() >= NEW_WIRE_TYPE_FLOOR);
+    for (name, payload, rejects_unknown_field) in fixtures {
+        let mut known = payload.clone();
+        known.as_object_mut().expect("wire object").remove("unknown");
+        assert!(!rejects_unknown_field(known), "{name} valid fixture rejected");
+        assert!(rejects_unknown_field(payload), "{name} accepted an unknown field");
+    }
+}
+
+#[test]
+fn secret_inputs_require_opaque_keychain_references() {
+    assert!(McpSecretReference::try_from("literal-secret".to_owned()).is_err());
+    assert!(McpSecretReference::try_from("keychain:bad handle".to_owned()).is_err());
+    let mut server = stdio_server();
+    server.args = vec!["--token=literal-secret".to_owned()];
+    assert!(server.validate().is_err());
+    let wire = serde_json::json!({
+        "id": SERVER,
+        "transport": "guestStdio",
+        "executable": "server",
+        "args": ["--token=literal-secret"],
+        "envRefs": [],
+        "workdir": null
+    });
+    assert!(serde_json::from_value::<McpServerDefinition>(wire).is_err());
+    let literal_environment = serde_json::json!({
+        "id": SERVER,
+        "transport": "guestStdio",
+        "executable": "server",
+        "args": [],
+        "envRefs": ["TOKEN=literal-secret"],
+        "workdir": null
+    });
+    assert!(serde_json::from_value::<McpServerDefinition>(literal_environment).is_err());
+}
+
+#[test]
+fn named_secret_arguments_are_refused_without_rejecting_literal_arguments() {
+    let marked = [
+        "TOKEN=value",
+        "SECRET: value",
+        "password=value",
+        "PASSWD=value",
+        "API_KEY=value",
+        "apikey=value",
+        "PRIVATE_KEY=value",
+        "CREDENTIAL=value",
+        "--toKeN=value",
+        "Authorization: Bearer x",
+        "export AUTH_HEADER=value",
+    ];
+    assert!(marked.len() >= RAW_SECRET_ARGUMENT_CASE_FLOOR);
+    for argument in marked {
+        let mut server = stdio_server();
+        server.args = vec![argument.to_owned()];
+        assert!(server.validate().is_err(), "accepted {argument}");
+        let encoded = serde_json::to_value(server).expect("serialize server");
+        assert!(serde_json::from_value::<McpServerDefinition>(encoded).is_err());
+    }
+    let split_flags = ["--token", "--api_key", "--private-key", "--cookie"];
+    assert!(split_flags.len() >= SPLIT_CREDENTIAL_CASE_FLOOR);
+    for flag in split_flags {
+        let mut server = stdio_server();
+        server.args = vec![flag.to_owned(), "literal-secret".to_owned()];
+        assert!(server.validate().is_err(), "accepted {flag}");
+        let encoded = serde_json::to_value(server).expect("serialize server");
+        assert!(serde_json::from_value::<McpServerDefinition>(encoded).is_err());
+    }
+    let literals = ["--mode=secret", "report: bearer summary", "--read-only"];
+    assert!(literals.len() >= LITERAL_ARGUMENT_CASE_FLOOR);
+    for argument in literals {
+        let mut server = stdio_server();
+        server.args = vec![argument.to_owned()];
+        assert!(server.validate().is_ok(), "refused {argument}");
+    }
+}
+
+#[test]
+fn server_definitions_reject_duplicate_ids_and_wildcards() {
+    let server = stdio_server();
+    let servers = vec![server.clone(), server.clone()];
+    assert!(servers.len() > 1);
+    let duplicate = RepositoryConfiguration::new_with_servers(
+        ConfigurationScope::Repository,
+        Vec::new(),
+        Vec::new(),
+        policy(Vec::new()),
+        servers,
+    );
+    assert!(matches!(duplicate, Err(Rejection::DuplicateEntry { field: "mcpServers" })));
+
+    let mut wildcard = server;
+    wildcard.id = "*".to_owned();
+    let refused = RepositoryConfiguration::new_with_servers(
+        ConfigurationScope::Repository,
+        Vec::new(),
+        Vec::new(),
+        policy(Vec::new()),
+        vec![wildcard],
+    );
+    assert!(matches!(refused, Err(Rejection::McpWildcardRejected)));
+}
+
+#[test]
+fn server_definitions_reject_path_escape_and_unapproved_network_targets() {
+    let mut server = stdio_server();
+    let escaped = ["../server", "/absolute/server", "tools/../server", "tools\\server"];
+    assert!(escaped.len() >= MULTI_CASE_FLOOR);
+    for executable in escaped {
+        server.executable = executable.to_owned();
+        assert!(server.validate().is_err(), "accepted {executable}");
+    }
+    server = stdio_server();
+    server.workdir = Some("tools/../elsewhere".to_owned());
+    assert!(server.validate().is_err());
+
+    let root = tempfile::tempdir().expect("repository fixture");
+    write_executable(&root.path().join("server"), "fake");
+    server.executable = "./server".to_owned();
+    server.workdir = None;
+    server.validate_in_repository(root.path()).expect("root-relative executable");
+
+    server.transport = McpServerTransport::GuestStreamableHttp;
+    server.args.clear();
+    server.env_refs.clear();
+    server.workdir = None;
+    let rejected_urls = [
+        "http://example.com:4317/proxy",
+        "http://user@127.0.0.1:4317/proxy",
+        "http://127.0.0.1:4317/proxy?secret=x",
+        "http://127.0.0.1:4317/proxy#fragment",
+    ];
+    assert!(rejected_urls.len() >= MULTI_CASE_FLOOR);
+    for url in rejected_urls {
+        server.executable = url.to_owned();
+        assert!(server.validate().is_err(), "accepted {url}");
+    }
+    server.executable = "http://127.0.0.1:4317/proxy".to_owned();
+    assert!(server.validate().is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn server_definitions_reject_symlink_traversal() {
+    let root = tempfile::tempdir().expect("root");
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::write(outside.path().join("server"), "fake").expect("fake executable");
+    std::os::unix::fs::symlink(outside.path(), root.path().join("tools")).expect("symlink fixture");
+    let server = stdio_server();
+    assert!(matches!(
+        server.validate_in_repository(root.path()),
+        Err(Rejection::InvalidIdentifier { field: "mcpServers.executable" })
+    ));
+
+    let safe_root = tempfile::tempdir().expect("safe root");
+    std::fs::create_dir(safe_root.path().join("tools")).expect("tools directory");
+    write_executable(&safe_root.path().join("tools/server"), "fake");
+    std::os::unix::fs::symlink(outside.path(), safe_root.path().join("linked"))
+        .expect("workdir symlink fixture");
+    let mut workdir_server = stdio_server();
+    workdir_server.workdir = Some("linked".to_owned());
+    assert!(matches!(
+        workdir_server.validate_in_repository(safe_root.path()),
+        Err(Rejection::InvalidIdentifier { field: "mcpServers.workdir" })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_directory_descriptor_survives_a_symlink_swap() {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    let root = tempfile::tempdir().expect("root");
+    let outside = tempfile::tempdir().expect("outside");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    write_executable(&root.path().join("tools/server"), "safe");
+    write_executable(&outside.path().join("server"), "outside");
+    let directory = open_repository_directory(root.path(), "tools").expect("open workdir");
+    std::fs::rename(root.path().join("tools"), root.path().join("held")).expect("rename directory");
+    std::os::unix::fs::symlink(outside.path(), root.path().join("tools")).expect("swap in symlink");
+
+    let opened = openat(
+        &directory,
+        "server",
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .expect("open through retained directory");
+    let mut contents = String::new();
+    std::fs::File::from(opened).read_to_string(&mut contents).expect("read retained file");
+    assert_eq!(contents, "safe");
+    assert!(matches!(
+        stdio_server().validate_in_repository(root.path()),
+        Err(Rejection::InvalidIdentifier { field: "mcpServers.executable" })
+    ));
+    assert!(stdio_server().definition_digest(root.path()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn repository_executable_requires_user_execute_permission() {
+    let root = tempfile::tempdir().expect("root");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    let executable = root.path().join("tools/server");
+    std::fs::write(&executable, "server").expect("write server");
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(NON_EXECUTABLE_MODE))
+        .expect("remove execute permission");
+    let server = stdio_server();
+    assert!(matches!(
+        server.validate_in_repository(root.path()),
+        Err(Rejection::InvalidIdentifier { field: "mcpServers.executable" })
+    ));
+    assert!(server.definition_digest(root.path()).is_err());
+
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(EXECUTABLE_MODE))
+        .expect("set execute permission");
+    server.validate_in_repository(root.path()).expect("executable accepted");
+    server.definition_digest(root.path()).expect("executable hashed");
+}
+
+#[test]
+fn changed_server_definition_invalidates_activation_digest() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    std::fs::create_dir(root.path().join("other")).expect("alternate directory");
+    write_executable(&root.path().join("tools/server"), "original");
+    write_executable(&root.path().join("tools/other"), "alternate");
+    let original = stdio_server();
+    let digest = original.definition_digest(root.path()).expect("valid definition digest");
+    let activation = server_activation(digest);
+    assert!(
+        original
+            .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
+            .expect("activation")
+            .is_some()
+    );
+
+    let mut variants = Vec::new();
+    let mut executable = original.clone();
+    executable.executable = "tools/other".to_owned();
+    variants.push(executable);
+    let mut arguments = original.clone();
+    arguments.args.push("--verbose".to_owned());
+    variants.push(arguments);
+    let mut environment = original.clone();
+    environment.env_refs.push("keychain:other".to_owned().try_into().expect("keychain reference"));
+    variants.push(environment);
+    let mut workdir = original.clone();
+    workdir.workdir = Some("other".to_owned());
+    variants.push(workdir);
+    assert!(variants.len() >= MULTI_CASE_FLOOR);
+    for changed in &variants {
+        assert!(
+            changed
+                .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
+                .expect("comparison")
+                .is_none()
+        );
+    }
+    std::fs::write(root.path().join("tools/server"), "changed").expect("changed executable");
+    assert!(
+        original
+            .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
+            .expect("file content comparison")
+            .is_none()
+    );
+
+    let mut proxy = stdio_server();
+    proxy.transport = McpServerTransport::GuestStreamableHttp;
+    proxy.executable = "http://127.0.0.1:4317/proxy".to_owned();
+    proxy.args.clear();
+    proxy.env_refs.clear();
+    proxy.workdir = None;
+    let proxy_activation =
+        server_activation(proxy.definition_digest(root.path()).expect("proxy digest"));
+    proxy.executable = "http://127.0.0.1:4317/other".to_owned();
+    assert!(
+        proxy
+            .activated_resources(&proxy_activation, REPOSITORY_IDENTITY, root.path())
+            .expect("endpoint")
+            .is_none()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn activation_retains_executable_across_symlink_swap() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let outside = tempfile::tempdir().expect("outside fixture");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    write_executable(&root.path().join("tools/server"), "safe");
+    write_executable(&outside.path().join("server"), "outside");
+    let server = stdio_server();
+    let activation =
+        server_activation(server.definition_digest(root.path()).expect("definition digest"));
+    let resources = server
+        .activated_resources(&activation, REPOSITORY_IDENTITY, root.path())
+        .expect("activation")
+        .expect("activated resources");
+    assert!(resources.workdir.is_some());
+    let mut executable = resources.executable.expect("retained executable");
+    std::fs::rename(root.path().join("tools"), root.path().join("held")).expect("rename directory");
+    std::os::unix::fs::symlink(outside.path(), root.path().join("tools")).expect("swap in symlink");
+    let mut contents = String::new();
+    executable.read_to_string(&mut contents).expect("read retained executable");
+    assert_eq!(contents, "safe");
+}
+
+#[test]
+fn guest_image_commands_and_unapproved_proxy_routes_cannot_activate() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    write_executable(&root.path().join("server"), "fake");
+    let command = McpServerDefinition {
+        executable: "fixed_guest_command".to_owned(),
+        workdir: None,
+        ..stdio_server()
+    };
+    let command_activation =
+        server_activation(command.definition_digest(root.path()).expect("command digest"));
+    assert!(
+        command
+            .activated_resources(&command_activation, REPOSITORY_IDENTITY, root.path())
+            .expect("command activation")
+            .is_none()
+    );
+
+    let mut proxy = stdio_server();
+    proxy.transport = McpServerTransport::GuestStreamableHttp;
+    proxy.executable = "http://127.0.0.1:4317/proxy".to_owned();
+    proxy.args.clear();
+    proxy.env_refs.clear();
+    proxy.workdir = None;
+    let proxy_activation =
+        server_activation(proxy.definition_digest(root.path()).expect("proxy digest"));
+    assert!(
+        proxy
+            .activated_resources(&proxy_activation, REPOSITORY_IDENTITY, root.path())
+            .expect("proxy activation")
+            .is_none()
+    );
+}
+
+#[test]
+fn server_definitions_resolve_by_specificity_without_changing_deny_policy() {
+    let mut narrower = stdio_server();
+    narrower.args.push("--narrow".to_owned());
+    let layers = vec![
+        RepositoryConfiguration::new_with_servers(
+            ConfigurationScope::Repository,
+            Vec::new(),
+            Vec::new(),
+            policy(vec![entry(SERVER, TOOL, McpDecision::Deny)]),
+            vec![stdio_server()],
+        )
+        .expect("repository layer"),
+        RepositoryConfiguration::new_with_servers(
+            worktree(WORKTREE_IDENTITY),
+            Vec::new(),
+            Vec::new(),
+            policy(vec![entry(SERVER, TOOL, McpDecision::Allow)]),
+            vec![narrower.clone()],
+        )
+        .expect("worktree layer"),
+    ];
+    assert_eq!(layers.len(), 2);
+    let context = ResolutionContext {
+        branch_name: None,
+        worktree_identity: Some(WORKTREE_IDENTITY.to_owned()),
+    };
+    let effective = resolve_configuration(&layers, &context).expect("resolve");
+    assert_eq!(effective.mcp_servers.len(), 1);
+    assert_eq!(effective.mcp_servers[0], narrower);
+    assert_eq!(effective.mcp_policy.entries.len(), 1);
+    assert!(!effective.permits(SERVER, TOOL));
+}
+
+#[test]
+fn opening_configuration_only_parses_server_definitions() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    let marker = root.path().join("launched");
+    let script = format!("#!/bin/sh\ntouch {}\n", marker.display());
+    write_executable(&root.path().join("tools/server"), &script);
+    let config = RepositoryConfiguration::new_with_servers(
+        ConfigurationScope::Repository,
+        Vec::new(),
+        Vec::new(),
+        policy(vec![entry(SERVER, TOOL, McpDecision::Allow)]),
+        vec![stdio_server()],
+    )
+    .expect("configuration");
+    assert_eq!(config.mcp_servers().len(), 1);
+    let serialized = serde_json::to_vec(&config).expect("serialize");
+    let opened: RepositoryConfiguration = serde_json::from_slice(&serialized).expect("open");
+    assert_eq!(opened.mcp_servers().len(), 1);
+    opened.mcp_servers()[0].validate_in_repository(root.path()).expect("safe path");
+    let layers = vec![opened];
+    assert_eq!(layers.len(), 1);
+    let effective = resolve_configuration(&layers, &ResolutionContext::default()).expect("resolve");
+    assert_eq!(effective.mcp_servers.len(), 1);
+    assert!(effective.permits(SERVER, TOOL));
+    assert!(!marker.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn executable_definition_digest_uses_the_exact_transferred_bytes() {
+    let root = tempfile::tempdir().expect("repository root");
+    std::fs::create_dir(root.path().join("tools")).expect("tools directory");
+    let original = b"\x7fELForiginal executable";
+    let changed = b"\x7fELFchanged executable";
+    let executable = root.path().join("tools/server");
+    std::fs::write(&executable, original).expect("executable bytes");
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(EXECUTABLE_MODE))
+        .expect("executable permissions");
+    let definition = stdio_server();
+    let activation_digest = definition.definition_digest(root.path()).expect("activation digest");
+    assert_eq!(
+        definition.definition_digest_with_executable_bytes(original).expect("original digest"),
+        activation_digest
+    );
+    assert_ne!(
+        definition.definition_digest_with_executable_bytes(changed).expect("changed digest"),
+        activation_digest
+    );
 }

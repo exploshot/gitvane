@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use shared_errors::{Error, Result};
-use specta::Type;
 
 use crate::review_order::{
     MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_SYMBOL_BYTES,
@@ -38,7 +37,7 @@ const IDENTITY_ENTRY_MEMORY_BYTES: usize = std::mem::size_of::<ReviewNodeId>()
     + MAX_REVIEW_ID_BYTES * 2
     + std::mem::size_of::<usize>() * 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewPriority {
     Primary,
@@ -46,7 +45,7 @@ pub enum ReviewPriority {
     Skim,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewChangeKind {
     Runtime,
@@ -62,7 +61,7 @@ pub enum ReviewChangeKind {
     Imports,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ReviewDensity {
     #[serde(rename = "0.1x")]
     PointOne,
@@ -72,7 +71,7 @@ pub enum ReviewDensity {
     Ten,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnalysisScope {
     pub provider_kind: ProviderKind,
@@ -83,7 +82,7 @@ pub struct ReviewAnalysisScope {
     pub head_oid: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewNoTextualChangeReason {
     Binary,
@@ -92,7 +91,7 @@ pub enum ReviewNoTextualChangeReason {
     Empty,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewLineUnavailableReason {
     ProviderOmitted,
@@ -101,7 +100,7 @@ pub enum ReviewLineUnavailableReason {
     AggregateBudget,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -114,7 +113,7 @@ pub enum ReviewFileLineCoverage {
     Unavailable { reason: ReviewLineUnavailableReason },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewInventoryTruncationReason {
     PageCap,
@@ -123,7 +122,7 @@ pub enum ReviewInventoryTruncationReason {
     ByteLimit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -135,7 +134,7 @@ pub enum ReviewInventoryCompleteness {
     Truncated { reason: ReviewInventoryTruncationReason },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewInventoryFile {
     pub id: String,
@@ -144,7 +143,7 @@ pub struct ReviewInventoryFile {
     pub line_coverage: ReviewFileLineCoverage,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnalysisInventory {
     pub scope: ReviewAnalysisScope,
@@ -152,7 +151,7 @@ pub struct ReviewAnalysisInventory {
     pub files: Vec<ReviewInventoryFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnalysis {
     pub schema_version: String,
@@ -169,7 +168,7 @@ pub struct ReviewAnalysis {
     pub relations_truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnalysisManifest {
     pub schema_version: String,
@@ -192,7 +191,7 @@ pub struct ReviewAnalysisManifest {
     pub complete: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewStackSummary {
     pub id: String,
@@ -204,7 +203,7 @@ fn review_publication_complete() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewAnalysisPage {
     pub generation: String,
@@ -216,7 +215,7 @@ pub struct ReviewAnalysisPage {
     pub relations: Vec<ReviewRelation>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewStack {
     pub id: String,
@@ -226,14 +225,25 @@ pub struct ReviewStack {
     pub cohesion: ReviewStackCohesion,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+impl ReviewStack {
+    pub fn summary(&self) -> Result<ReviewStackSummary> {
+        Ok(ReviewStackSummary {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            file_count: u32::try_from(self.file_ids.len())
+                .map_err(|_| invalid("review stack file count is unrepresentable"))?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewStackTree {
     pub stack_id: String,
     pub tree: ReviewTree,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewFile {
     pub id: String,
@@ -247,14 +257,14 @@ pub struct ReviewFile {
     pub ranking: ReviewNodeRanking,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewSectionTree {
     pub sections: Vec<ReviewSection>,
     pub branches: Vec<ReviewBranch>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewSection {
     pub id: String,
@@ -267,13 +277,13 @@ pub struct ReviewSection {
     pub ranking: ReviewNodeRanking,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewTree {
     pub branches: Vec<ReviewBranch>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewBranch {
     pub parent_id: String,
@@ -282,9 +292,7 @@ pub struct ReviewBranch {
     pub explanation: String,
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -304,14 +312,14 @@ pub enum ReviewNodeId {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetReviewDensityRequest {
     pub provider_account_id: String,
     pub density: ReviewDensity,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetReviewNodeExpandedRequest {
     pub scope: ReviewAnalysisScope,
@@ -319,7 +327,7 @@ pub struct SetReviewNodeExpandedRequest {
     pub expanded: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetReviewNodesExpandedRequest {
     pub scope: ReviewAnalysisScope,
@@ -327,7 +335,7 @@ pub struct SetReviewNodesExpandedRequest {
     pub expanded: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewNodeExpansion {
     pub node_id: ReviewNodeId,
@@ -335,17 +343,7 @@ pub struct ReviewNodeExpansion {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum InboxRankingSignal {
@@ -358,7 +356,7 @@ pub enum InboxRankingSignal {
     ConfiguredTeammateAuthor,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -373,7 +371,7 @@ pub enum InboxSignalValue {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboxScoreComponent {
     pub signal: InboxRankingSignal,
@@ -382,7 +380,7 @@ pub struct InboxScoreComponent {
     pub contribution: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RankedInboxRow {
     pub row: PrInboxRow,
@@ -390,7 +388,7 @@ pub struct RankedInboxRow {
     pub score_breakdown: Vec<InboxScoreComponent>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboxRanking {
     pub policy_version: u32,
@@ -1017,14 +1015,7 @@ impl ReviewAnalysis {
             stack_summaries: self
                 .stacks
                 .iter()
-                .map(|stack| {
-                    Ok(ReviewStackSummary {
-                        id: stack.id.clone(),
-                        title: stack.title.clone(),
-                        file_count: u32::try_from(stack.file_ids.len())
-                            .map_err(|_| invalid("review stack file count is unrepresentable"))?,
-                    })
-                })
+                .map(ReviewStack::summary)
                 .collect::<Result<Vec<_>>>()?,
             file_ids: self.files.iter().map(|file| file.id.clone()).collect(),
             file_tree_stack_ids: self.file_tree.iter().map(|tree| tree.stack_id.clone()).collect(),
@@ -1508,7 +1499,7 @@ const SIGNALS: [InboxRankingSignal; SIGNAL_COUNT] = [
     InboxRankingSignal::ConfiguredTeammateAuthor,
 ];
 
-fn compare_ranked_rows(left: &RankedInboxRow, right: &RankedInboxRow) -> Ordering {
+pub fn compare_ranked_inbox_rows(left: &RankedInboxRow, right: &RankedInboxRow) -> Ordering {
     right
         .rank_score
         .cmp(&left.rank_score)
@@ -1584,7 +1575,7 @@ impl InboxRanking {
         if self
             .rows
             .windows(2)
-            .any(|rows| compare_ranked_rows(&rows[0], &rows[1]) == Ordering::Greater)
+            .any(|rows| compare_ranked_inbox_rows(&rows[0], &rows[1]) == Ordering::Greater)
         {
             return Err(invalid("inbox ranking rows are not in canonical order"));
         }

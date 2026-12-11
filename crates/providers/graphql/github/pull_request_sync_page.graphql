@@ -1,0 +1,69 @@
+query PullRequestSyncPage($owner: String!, $name: String!, $cursor: String,
+    $states: [PullRequestState!]!,
+    $pageSize: Int!, $labelSize: Int!, $reviewerSize: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequests(first: $pageSize, states: $states,
+        orderBy: {field: UPDATED_AT, direction: DESC}, after: $cursor) {
+      nodes {
+        fullDatabaseId
+        number
+        title
+        state
+        isDraft
+        body
+        changedFiles
+        totalCommentsCount
+        headRefOid
+        baseRefOid
+        headRefName
+        baseRefName
+        author { __typename login }
+        assignees(first: $reviewerSize) {
+          nodes { login avatarUrl }
+          pageInfo { hasNextPage }
+        }
+        additions
+        deletions
+        mergeable
+        statusCheckRollup { state contexts {
+          checkRunCountsByState { state count } statusContextCountsByState { state count } } }
+        stackEntry { position stack { number size } }
+        reviewDecision
+        updatedAt
+        createdAt
+        closedAt
+        mergedAt
+        reviews(first: 1, states: [APPROVED, COMMENTED, CHANGES_REQUESTED, DISMISSED]) {
+          totalCount
+          nodes { submittedAt }
+        }
+        labels(first: $labelSize) {
+          nodes { name color }
+          pageInfo { hasNextPage }
+        }
+        reviewRequests(first: $reviewerSize) {
+          nodes {
+            requestedReviewer {
+              __typename
+              ... on User { login avatarUrl }
+              ... on Bot { login avatarUrl }
+              ... on Mannequin { login avatarUrl }
+              ... on Team { slug }
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+        latestReviews(first: $reviewerSize) {
+          nodes {
+            state
+            author { __typename login avatarUrl }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+  rateLimit { cost }
+}

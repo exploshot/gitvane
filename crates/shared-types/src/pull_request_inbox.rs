@@ -1,14 +1,17 @@
 use shared_errors::{Error, Result};
-use specta::Type;
 
 use crate::{
-    pr_query::PrQuery,
+    pr_query::{PrQuery, PrQueryState},
     pull_request_ipc::NormalizedPullRequest,
     saved_pr_view_ipc::{SavedPrViewOrigin, SavedPrViewRejectionReason},
     team_membership::PrTeamMembershipStatus,
 };
 
-pub const MAX_PR_INBOX_PAGES_PER_BUCKET: u32 = 10;
+// see NGG-3539
+pub const MAX_PR_INBOX_PAGES_PER_BUCKET: u32 = 17;
+// see NGG-2755
+pub const DASHBOARD_RECENT_PR_WINDOW_DAYS: i64 = 30;
+pub const DASHBOARD_RECENT_PR_MAX_PAGES: u32 = 4;
 pub const MIN_PR_INBOX_LIST_LIMIT: u32 = 1;
 pub const PR_INBOX_LIST_LIMIT: u32 = 1_000;
 pub const MAX_CONDITIONAL_REQUEST_KEY_BYTES: usize = 2_048;
@@ -23,14 +26,34 @@ const INVALID_ETAG: &str = "conditional validator etag is invalid";
 const INVALID_LAST_MODIFIED: &str = "conditional validator last-modified is invalid";
 const MISSING_VALIDATOR: &str = "conditional validator record carries no validator";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum PrInboxBucket {
     Authored,
     ReviewRequested,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum PrInboxStateScope {
+    Open,
+    Recent,
+}
+
+pub const PR_INBOX_STATE_SCOPES: [PrInboxStateScope; 2] =
+    [PrInboxStateScope::Open, PrInboxStateScope::Recent];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxStateCounts {
+    pub open: usize,
+    pub closed: usize,
+    pub merged: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxRow {
     pub pull_request: NormalizedPullRequest,
@@ -48,7 +71,7 @@ pub struct PrInboxRow {
     pub repository_full_path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -62,9 +85,10 @@ pub enum PrInboxAccountState {
     Truncated,
     Failed { reason: PrInboxStaleReason },
     ReconnectRequired,
+    CredentialPending,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxProviderFailure {
     pub code: String,
@@ -72,21 +96,23 @@ pub struct PrInboxProviderFailure {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrInboxStaleReason {
     RefreshStalled,
     Authentication,
-    RateLimited,
+    RateLimited {
+        #[serde(rename = "resetAt")]
+        reset_at: Option<i64>,
+    },
     Offline,
     Provider(PrInboxProviderFailure),
     InvalidPage,
     PageCap,
 }
 
-// see NGG-329: a reconnect status is one per account, so it has no bucket,
-// and a restored account may never have been registered in the store.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+// see NGG-329
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxAccountStatus {
     pub connection_id: String,
@@ -98,55 +124,79 @@ pub struct PrInboxAccountStatus {
     pub team_membership: Option<PrTeamMembershipStatus>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxPage {
     pub bucket: PrInboxBucket,
     pub items: Vec<PrInboxRow>,
-    pub authored_count: u32,
-    pub review_requested_count: u32,
-    pub all_count: u32,
+    pub authored_count: usize,
+    pub review_requested_count: usize,
+    pub all_count: usize,
+    pub state_counts: PrInboxStateCounts,
     pub truncated: bool,
     pub accounts: Vec<PrInboxAccountStatus>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxSyncSummary {
     pub accounts: Vec<PrInboxAccountStatus>,
     pub changed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxChangedEvent {
     pub connection_ids: Vec<String>,
+    pub repositories: Vec<PrInboxChangedRepository>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxChangedRepository {
+    pub connection_id: String,
+    pub remote_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxAccountPollInterval {
+    pub connection_id: String,
+    pub seconds: u32,
 }
 
 // see NGG-336
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxPollOutcome {
     pub changed: bool,
     pub next_poll_after_seconds: u32,
+    pub account_poll_intervals: Vec<PrInboxAccountPollInterval>,
+    pub changed_connection_ids: Vec<String>,
+    pub changed_repositories: Vec<PrInboxChangedRepository>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxFilter {
     pub query: Option<PrQuery>,
     pub include_drafts: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxListRequest {
     pub bucket: PrInboxBucket,
+    pub state: PrQueryState,
     pub filter: PrInboxFilter,
     pub limit: u32,
+    #[serde(default)]
+    pub provider_account_id: Option<String>,
+    #[serde(default)]
+    pub connection_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrInboxFilterDto {
     pub id: String,
@@ -157,7 +207,7 @@ pub struct SavedPrInboxFilterDto {
     pub origin: SavedPrViewOrigin,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrInboxFilterInput {
     pub id: Option<String>,
@@ -166,7 +216,7 @@ pub struct SavedPrInboxFilterInput {
     pub sort_order: i32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrInboxFilterRejectionDto {
     pub id: String,
@@ -176,7 +226,7 @@ pub struct SavedPrInboxFilterRejectionDto {
     pub reason: SavedPrViewRejectionReason,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedPrInboxFilterPage {
     pub filters: Vec<SavedPrInboxFilterDto>,
@@ -186,7 +236,7 @@ pub struct SavedPrInboxFilterPage {
 }
 
 // see NGG-329: restored on launch when the active filter was never saved
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PrInboxLastUsedFilter {
     pub bucket: PrInboxBucket,

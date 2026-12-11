@@ -27,6 +27,118 @@ fn fixture() -> (tempfile::TempDir, Repository, Oid) {
 }
 
 #[test]
+fn commit_churn_skips_merges_and_diffs_root_against_empty_tree() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let signature = Signature::new("Author", "author@example.test", &Time::new(100, 0)).unwrap();
+    let first_blob = repo.blob(b"one\n").unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert("file.txt", first_blob, 0o100644).unwrap();
+    let first_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let first =
+        repo.commit(Some("HEAD"), &signature, &signature, "first", &first_tree, &[]).unwrap();
+    let first_commit = repo.find_commit(first).unwrap();
+    let second_blob = repo.blob(b"two\n").unwrap();
+    let mut builder = repo.treebuilder(Some(&first_tree)).unwrap();
+    builder.insert("file.txt", second_blob, 0o100644).unwrap();
+    let second_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let second = repo
+        .commit(Some("HEAD"), &signature, &signature, "second", &second_tree, &[&first_commit])
+        .unwrap();
+    let side_blob = repo.blob(b"side\n").unwrap();
+    let mut builder = repo.treebuilder(Some(&first_tree)).unwrap();
+    builder.insert("file.txt", side_blob, 0o100644).unwrap();
+    let side_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let side = repo
+        .commit(
+            Some("refs/heads/side"),
+            &signature,
+            &signature,
+            "side",
+            &side_tree,
+            &[&first_commit],
+        )
+        .unwrap();
+    let second_commit = repo.find_commit(second).unwrap();
+    let side_commit = repo.find_commit(side).unwrap();
+    let merge_blob = repo.blob(b"integration\n").unwrap();
+    let mut builder = repo.treebuilder(Some(&second_tree)).unwrap();
+    builder.insert("integration.txt", merge_blob, 0o100644).unwrap();
+    let merge_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let merge = repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "merge",
+            &merge_tree,
+            &[&second_commit, &side_commit],
+        )
+        .unwrap();
+    let snapshot =
+        capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
+            .unwrap();
+    let mut nodes = Vec::new();
+    let count = stream_commit_history(
+        &snapshot,
+        2,
+        || Ok(()),
+        |_, batch| {
+            nodes.extend_from_slice(batch);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(count, 4);
+    assert_eq!(nodes.len(), 4);
+    let checkpoints = Cell::new(0);
+    let churn = git_engine::commit_churn(&snapshot, &nodes, || {
+        checkpoints.set(checkpoints.get() + 1);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(churn.len(), nodes.len());
+    assert!(checkpoints.get() >= nodes.len());
+    let by_sha = nodes
+        .iter()
+        .zip(churn.iter().copied())
+        .map(|(node, churn)| (node.sha.as_str(), churn))
+        .collect::<HashMap<_, _>>();
+    assert_eq!(by_sha.len(), 4);
+    assert_eq!(by_sha.get(first.to_string().as_str()), Some(&(1, 0)));
+    assert_eq!(by_sha.get(second.to_string().as_str()), Some(&(1, 1)));
+    assert_eq!(by_sha.get(merge.to_string().as_str()), Some(&(0, 0)));
+    let activity = nodes
+        .iter()
+        .zip(churn)
+        .map(|(node, (additions, deletions))| shared_types::repository_insights::ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions,
+            deletions,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(activity.len(), nodes.len());
+    let db = store::open_in_memory().unwrap();
+    store::begin_repository_activity(&db, "repo", "head", 0).unwrap();
+    store::append_repository_activity(&db, "repo", "head", 0, activity.len(), &activity).unwrap();
+    store::begin_repository_activity_lines(&db, "repo", "head", activity.len() as u64).unwrap();
+    store::append_repository_activity_lines(&db, "repo", "head", 0, &activity).unwrap();
+    store::finish_repository_activity_lines(&db, "repo", "head", activity.len() as u64, || Ok(()))
+        .unwrap();
+    let (_, days) =
+        store::get_repository_activity_days(&db, "repo", "head", 0, 0).unwrap().unwrap();
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0].commits, nodes.len() as u64);
+    assert_eq!(days[0].additions, 3);
+    assert_eq!(days[0].deletions, 2);
+    assert_eq!(days[0].largest.len(), nodes.len() - 1);
+    assert!(!days[0].largest.iter().any(|item| item.sha == merge.to_string()));
+}
+
+#[test]
 fn merge_chunks_are_contiguous_and_match_existing_global_topological_order() {
     let (directory, _, _) = fixture();
     let snapshot =
@@ -178,7 +290,7 @@ fn cancellation_stops_before_publishing_the_next_batch_and_during_prepass() {
 }
 
 #[test]
-fn capture_refuses_a_changed_ref_set_and_batch_limits_are_enforced() {
+fn capture_recovers_a_changed_ref_set_and_batch_limits_are_enforced() {
     let (directory, repo, merge) = fixture();
     let checkpoints = Cell::new(0);
     let result = capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || {
@@ -188,8 +300,17 @@ fn capture_refuses_a_changed_ref_set_and_batch_limits_are_enforced() {
         }
         Ok(())
     });
-    assert!(
-        matches!(result, Err(Error::Validation { reason }) if reason.contains("references changed"))
+    let recovered = result.unwrap();
+    assert_eq!(checkpoints.get(), 5);
+    let expected_tip = repo.refname_to_id("refs/heads/main").unwrap().to_string();
+    assert_eq!(
+        recovered
+            .refs()
+            .tips()
+            .iter()
+            .find(|tip| tip.name() == "refs/heads/main")
+            .map(|tip| tip.target_oid()),
+        Some(expected_tip.as_str())
     );
     let snapshot =
         capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || Ok(()))
@@ -205,6 +326,34 @@ fn capture_refuses_a_changed_ref_set_and_batch_limits_are_enforced() {
             Err(Error::Validation { .. })
         ));
     }
+}
+
+#[test]
+fn capture_stops_after_bounded_ref_churn() {
+    let (directory, repo, merge) = fixture();
+    let checkpoints = Cell::new(0);
+    let mut tip = merge;
+    let result = capture_commit_history_snapshot(directory.path().to_str().unwrap(), None, || {
+        let count = checkpoints.get() + 1;
+        checkpoints.set(count);
+        if count % 2 == 0 {
+            tip = commit(
+                &repo,
+                "refs/heads/main",
+                &format!("changed-{count}"),
+                900 + count as i64,
+                &[tip],
+            );
+        }
+        Ok(())
+    });
+    assert!(matches!(
+        result,
+        Err(Error::HistoryIndexRetry {
+            reason: shared_errors::HistoryIndexRetry::ReferencesChanged
+        })
+    ));
+    assert_eq!(checkpoints.get(), 8);
 }
 
 #[test]

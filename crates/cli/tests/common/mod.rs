@@ -1,15 +1,55 @@
 #![allow(dead_code)]
 use serde_json::Value;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Write};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
+pub const INTERNAL_EXIT: i32 = gitvane_cli::reply::EXIT_INTERNAL as i32;
+pub const REFUSED_EXIT: i32 = gitvane_cli::reply::EXIT_REFUSED as i32;
 pub const AUTHOR: &str = "CLI fixture";
 pub const EMAIL: &str = "cli@example.invalid";
 pub const TRACKED: &str = "tracked.txt";
+pub const NESTED: &str = "dir/inner.txt";
+
+#[cfg(unix)]
+const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+
+#[cfg(unix)]
+pub fn gui_owner_lock_is_free(data_dir: &Path) -> bool {
+    let lock_path =
+        store::sidecar_path(&store::durable_engine_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .expect("GUI owner lock file");
+    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock)
+                .expect("release GUI owner probe");
+            true
+        }
+        Err(rustix::io::Errno::WOULDBLOCK) => false,
+        Err(error) => panic!("GUI owner probe failed: {error}"),
+    }
+}
+
+pub fn close_gui_owner(sql: &store::SqlStore, data_dir: &Path) {
+    tokio::runtime::Runtime::new().expect("runtime").block_on(close_gui_owner_async(sql, data_dir));
+}
+
+pub async fn close_gui_owner_async(sql: &store::SqlStore, data_dir: &Path) {
+    #[cfg(unix)]
+    assert!(!gui_owner_lock_is_free(data_dir));
+    sql.close().await.expect("close GUI owner");
+    #[cfg(unix)]
+    assert!(gui_owner_lock_is_free(data_dir));
+    #[cfg(not(unix))]
+    let _ = data_dir;
+}
 
 pub struct Fixture {
     pub temp: tempfile::TempDir,
@@ -33,28 +73,79 @@ pub fn repository() -> Fixture {
     Fixture { temp, path, repo, head }
 }
 
-pub fn two_hunk_repository() -> (Fixture, usize) {
-    let fixture = repository();
-    let base = (0..30).map(|line| format!("line {line}\n")).collect::<String>();
-    std::fs::write(fixture.path.join(TRACKED), &base).unwrap();
+pub fn commit_file(fixture: &Fixture, relative: &str, content: impl AsRef<[u8]>) {
+    let full = fixture.path.join(relative);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, content).unwrap();
     let mut index = fixture.repo.index().unwrap();
-    index.add_path(Path::new(TRACKED)).unwrap();
+    index.add_path(Path::new(relative)).unwrap();
     index.write().unwrap();
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
-    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     fixture
         .repo
-        .commit(Some("HEAD"), &signature, &signature, "baseline", &tree, &[&parent])
+        .commit(Some("HEAD"), &signature, &signature, "add file", &tree, &[&parent])
         .unwrap();
+}
+
+pub fn commit_on(
+    repo: &git2::Repository,
+    reference: &str,
+    parents: &[git2::Oid],
+    message: &str,
+) -> git2::Oid {
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parents: Vec<_> = parents.iter().map(|parent| repo.find_commit(*parent).unwrap()).collect();
+    let parent_refs: Vec<_> = parents.iter().collect();
+    repo.commit(
+        Some(reference),
+        &signature,
+        &signature,
+        message,
+        &parents[0].tree().unwrap(),
+        &parent_refs,
+    )
+    .unwrap()
+}
+
+fn paths_of(items: &Value) -> Vec<String> {
+    items.as_array().unwrap().iter().map(|item| item["path"].as_str().unwrap().to_owned()).collect()
+}
+
+pub fn paths(reply: &Value) -> Vec<String> {
+    paths_of(&reply["result"]["data"])
+}
+
+pub fn matched(reply: &Value) -> Vec<String> {
+    paths_of(&reply["result"]["data"]["matches"])
+}
+
+pub fn create_contained_branch(fixture: &Fixture, name: &str) {
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let branch_tip = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "branch work", &tree, &[&parent])
+        .unwrap();
+    let branch_commit = fixture.repo.find_commit(branch_tip).unwrap();
+    fixture.repo.branch(name, &branch_commit, false).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "base followup", &tree, &[&branch_commit])
+        .unwrap();
+}
+
+pub fn two_hunk_repository() -> (Fixture, usize) {
+    let fixture = repository();
+    let base = (0..30).map(|line| format!("line {line}\n")).collect::<String>();
+    commit_file(&fixture, TRACKED, &base);
     let modified = base.replace("line 2\n", "changed 2\n").replace("line 25\n", "changed 25\n");
     std::fs::write(fixture.path.join(TRACKED), &modified).unwrap();
     let changed_lines =
         base.lines().zip(modified.lines()).filter(|(before, after)| before != after).count();
     assert!(changed_lines > 0);
-    drop(parent);
-    drop(tree);
-    drop(index);
     (fixture, changed_lines)
 }
 
@@ -84,14 +175,20 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    let arguments: Vec<OsString> =
+        arguments.into_iter().map(|argument| argument.as_ref().to_os_string()).collect();
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .arg("--repo")
         .arg(repository)
         .arg("--json")
-        .args(arguments)
+        .args(&arguments)
         .output()
         .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    let diff = arguments
+        .first()
+        .is_some_and(|argument| matches!(argument.to_str(), Some("diff" | "show" | "stash")));
+    // see NGG-1925
+    assert_json_stderr(&output.stderr, diff);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
 }
 
@@ -114,8 +211,23 @@ where
         .env("GIT_INDEX_FILE", other.join(".git/index"))
         .output()
         .unwrap();
-    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_json_stderr(&output.stderr, false);
     (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
+
+fn assert_json_stderr(stderr: &[u8], diff: bool) {
+    if !diff {
+        assert!(stderr.is_empty(), "{}", String::from_utf8_lossy(stderr));
+        return;
+    }
+    let text = std::str::from_utf8(stderr).expect("UTF-8 stderr");
+    for line in text.lines() {
+        let progress = line.strip_prefix("Diff progress: ").expect("unexpected JSON stderr");
+        let (completed, total) = progress.split_once('/').expect("diff progress fraction");
+        let completed: u32 = completed.parse().expect("completed diff units");
+        let total: u32 = total.parse().expect("total diff units");
+        assert!(completed <= total, "{line}");
+    }
 }
 
 #[cfg(unix)]

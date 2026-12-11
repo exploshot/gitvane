@@ -12,8 +12,8 @@ use providers::contract::{
 };
 use providers::github::GithubAdapter;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
-    origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
+    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
     Request, StatusCode,
@@ -21,7 +21,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::PrInboxBucket;
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -138,12 +138,14 @@ fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GithubAda
     .unwrap();
     let clock = Arc::new(TestClock(AtomicI64::new(NOW_SECONDS)));
     let sleeper = Arc::new(AdvancingSleeper { clock: clock.clone() });
-    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        clock,
-        sleeper,
-        Arc::new(TestJitter),
-    );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            clock,
+            sleeper,
+            Arc::new(TestJitter),
+        );
     GithubAdapter::new(client).unwrap()
 }
 
@@ -193,14 +195,22 @@ impl Node {
     fn json(&self) -> Value {
         json!({
             "__typename": "PullRequest",
-            "fullDatabaseId": self.id,
+            "fullDatabaseId": self.id.to_string(),
             "number": self.number,
             "title": format!("PR {}", self.number),
             "state": self.state,
             "isDraft": self.draft,
             "headRefOid": OID_A,
             "baseRefOid": OID_B,
-            "author": { "login": VIEWER_LOGIN },
+            "headRefName": "head",
+            "baseRefName": "base",
+            "author": { "__typename": "User", "login": VIEWER_LOGIN },
+            "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+            "additions": 0,
+            "deletions": 0,
+            "mergeable": "UNKNOWN",
+            "statusCheckRollup": Value::Null,
+            "stackEntry": Value::Null,
             "reviewDecision": Value::Null,
             "updatedAt": "2026-09-12T12:00:00Z",
             "repository": {
@@ -230,7 +240,12 @@ async fn fetch_first(
     adapter: &GithubAdapter,
     bucket: PrInboxBucket,
 ) -> Result<PullRequestInboxPage> {
-    fetch(adapter, bucket, PullRequestInboxCursor::first(adapter.scope(), bucket)).await
+    fetch(
+        adapter,
+        bucket,
+        PullRequestInboxCursor::first(adapter.scope(), bucket, PrInboxStateScope::Open),
+    )
+    .await
 }
 
 fn assert_validation(result: Result<PullRequestInboxPage>) {
@@ -242,6 +257,46 @@ fn assert_validation_reason(result: Result<PullRequestInboxPage>, expected: &str
         Err(Error::Validation { reason }) => assert_eq!(reason, expected),
         other => panic!("expected {expected}: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn eighty_one_pr_inbox_uses_three_batched_provider_requests() {
+    const INBOX_ITEMS: usize = 81;
+    const PAGE_ITEMS: usize = 40;
+    const EXPECTED_REQUESTS: usize = 3;
+    const REPOSITORY_ID: u64 = 42;
+    const REPOSITORY_PATH: &str = "octocat/hello-world";
+    const FIRST_CURSOR: &str = "first-page";
+    const SECOND_CURSOR: &str = "second-page";
+    let scope = cloud_scope();
+    let nodes: Vec<Value> = (1..=INBOX_ITEMS)
+        .map(|number| {
+            Node::open(number as i64, number as u32, REPOSITORY_ID, REPOSITORY_PATH).json()
+        })
+        .collect();
+    assert_eq!(nodes.len(), INBOX_ITEMS);
+    let transport = ScriptedTransport::new(vec![
+        search_reply(nodes[..PAGE_ITEMS].to_vec(), Some(FIRST_CURSOR)),
+        search_reply(nodes[PAGE_ITEMS..PAGE_ITEMS * 2].to_vec(), Some(SECOND_CURSOR)),
+        search_reply(nodes[PAGE_ITEMS * 2..].to_vec(), None),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let mut cursor = PullRequestInboxCursor::first(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+    );
+    let mut observed = 0;
+    loop {
+        let page = fetch(&adapter, PrInboxBucket::Authored, cursor).await.unwrap();
+        observed += page.items().len();
+        match page.next() {
+            Some(next) => cursor = next.clone(),
+            None => break,
+        }
+    }
+    assert_eq!(observed, INBOX_ITEMS);
+    transport.assert_exhausted(EXPECTED_REQUESTS);
 }
 
 #[tokio::test]
@@ -285,11 +340,7 @@ async fn a_review_requested_page_sends_the_team_inclusive_search() {
     team["reviewRequests"]["nodes"] = json!([{
         "requestedReviewer": {
             "__typename": "Team",
-            "slug": "reviewers",
-            "members": {
-                "nodes": [{ "login": VIEWER_LOGIN }],
-                "pageInfo": { "hasNextPage": false }
-            }
+            "slug": "reviewers"
         }
     }]);
     let transport = ScriptedTransport::new(vec![search_reply(vec![direct, team], None)]);
@@ -314,21 +365,9 @@ async fn inbox_rejects_items_outside_the_authenticated_viewers_bucket() {
     other_reviewer["reviewRequests"]["nodes"] = json!([{
         "requestedReviewer": { "__typename": "User", "login": "someone-else" }
     }]);
-    let mut other_team = Node::open(6006, 8, 42, "octocat/hello-world").json();
-    other_team["reviewRequests"]["nodes"] = json!([{
-        "requestedReviewer": {
-            "__typename": "Team",
-            "slug": "other-team",
-            "members": {
-                "nodes": [{ "login": "someone-else" }],
-                "pageInfo": { "hasNextPage": false }
-            }
-        }
-    }]);
     let transport = ScriptedTransport::new(vec![
         search_reply(vec![other_author], None),
         search_reply(vec![other_reviewer], None),
-        search_reply(vec![other_team], None),
         raw_reply(
             StatusCode::OK,
             serde_json::to_vec(&json!({
@@ -355,14 +394,10 @@ async fn inbox_rejects_items_outside_the_authenticated_viewers_bucket() {
         BUCKET_MISMATCH_REASON,
     );
     assert_validation_reason(
-        fetch_first(&adapter, PrInboxBucket::ReviewRequested).await,
-        BUCKET_MISMATCH_REASON,
-    );
-    assert_validation_reason(
         fetch_first(&adapter, PrInboxBucket::Authored).await,
         VIEWER_MISMATCH_REASON,
     );
-    const EXPECTED_REQUESTS: usize = 4;
+    const EXPECTED_REQUESTS: usize = 3;
     transport.assert_exhausted(EXPECTED_REQUESTS);
 }
 
@@ -390,7 +425,7 @@ async fn inbox_query_requests_view_and_row_facts() {
     let query = bodies[0]["query"].as_str().expect("query");
     assert!(query.contains("viewer { databaseId login }"));
     assert!(query.contains("assignees("));
-    assert!(query.contains("members("));
+    assert!(!query.contains("members("));
     assert!(query.contains("statusCheckRollup"));
     assert!(query.contains("mergeable"));
     assert!(query.contains("stackEntry"));
@@ -476,8 +511,13 @@ async fn a_repeated_cursor_is_rejected() {
         Some("c2FtZQ=="),
     )]);
     let adapter = adapter(&scope, transport.clone());
-    let cursor =
-        PullRequestInboxCursor::next(adapter.scope(), PrInboxBucket::Authored, "c2FtZQ==").unwrap();
+    let cursor = PullRequestInboxCursor::next(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        "c2FtZQ==",
+    )
+    .unwrap();
 
     assert_validation(fetch(&adapter, PrInboxBucket::Authored, cursor).await);
     transport.assert_exhausted(1);
@@ -511,11 +551,19 @@ async fn a_cursor_for_another_bucket_or_account_sends_no_request() {
     let cases = [
         (
             PrInboxBucket::Authored,
-            PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::ReviewRequested),
+            PullRequestInboxCursor::first(
+                adapter.scope(),
+                PrInboxBucket::ReviewRequested,
+                PrInboxStateScope::Open,
+            ),
         ),
         (
             PrInboxBucket::Authored,
-            PullRequestInboxCursor::first(&other_account, PrInboxBucket::Authored),
+            PullRequestInboxCursor::first(
+                &other_account,
+                PrInboxBucket::Authored,
+                PrInboxStateScope::Open,
+            ),
         ),
     ];
     const EXPECTED_CASES: usize = 2;
@@ -530,7 +578,15 @@ async fn a_cursor_for_another_bucket_or_account_sends_no_request() {
 async fn an_oversized_cursor_is_rejected() {
     let scope = cloud_scope();
     let oversized = "a".repeat(MAX_INBOX_CURSOR_BYTES + 1);
-    assert!(PullRequestInboxCursor::next(&scope, PrInboxBucket::Authored, &oversized).is_err());
+    assert!(
+        PullRequestInboxCursor::next(
+            &scope,
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            &oversized
+        )
+        .is_err()
+    );
 
     let transport = ScriptedTransport::new(vec![search_reply(
         vec![Node::open(9201, 1, 42, "octocat/hello-world").json()],
@@ -632,12 +688,37 @@ async fn a_self_hosted_instance_is_unavailable_without_a_request() {
         scope_at("https://ghes.internal/api/v3", "https://ghes.internal", Deployment::SelfHosted);
     let transport = ScriptedTransport::new(Vec::new());
     let adapter = adapter(&scope, transport.clone());
-    let cursor = PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::Authored);
+    let cursor = PullRequestInboxCursor::first(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+    );
 
     let outcome =
         adapter.list_pull_request_inbox_page(PrInboxBucket::Authored, cursor).await.unwrap();
 
     assert!(matches!(outcome, CapabilityOutcome::Unavailable { .. }));
+    transport.assert_zero_requests();
+}
+
+#[tokio::test]
+async fn a_custom_cloud_origin_is_rejected_without_a_request() {
+    let scope = scope_at("https://custom.github.com", "https://github.com", Deployment::Cloud);
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = adapter(&scope, transport.clone());
+    let cursor = PullRequestInboxCursor::first(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+    );
+
+    let result = adapter.list_pull_request_inbox_page(PrInboxBucket::Authored, cursor).await;
+
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason == "custom GitHub origin is not supported for the inbox"
+    ));
     transport.assert_zero_requests();
 }
 

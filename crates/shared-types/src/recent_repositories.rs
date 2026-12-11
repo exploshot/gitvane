@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RecentRepositoryProfile {
     Release,
@@ -20,9 +19,37 @@ impl RecentRepositoryProfile {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentRepositoryEntry {
     pub path: String,
     pub opened_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<RecentRepositoryAvailability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<RecentRemoteRepository>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentRemoteRepository {
+    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    pub remote_path: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_endpoint: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum RecentRepositoryAvailability {
+    Available,
+    Missing,
+    InvalidRepository,
+    PermissionDenied,
+    IdentityChanged,
+    RemoteSessionExpired,
+    RemoteHostUnreachable,
 }

@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
+use shared_errors::StackRejection;
+use shared_types::ipc_refusal::IpcStackRefusal;
 use shared_types::{
-    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackImportPreview, StackImportRecord,
-    StackProvenance,
+    ForeignStackTool, STACK_SCHEMA_VERSION, Stack, StackBranchUnavailable, StackImportPreview,
+    StackImportRecord, StackProvenance,
 };
 
 const IMPORTED_AT_UNIX_MS: i64 = 1_700_000_000_000;
@@ -17,11 +19,53 @@ fn snapshot() -> Value {
     })
 }
 
+#[test]
+fn stack_branch_unavailable_reasons_have_stable_wire_names() {
+    assert_eq!(
+        serde_json::to_value(StackBranchUnavailable::MissingBranch).unwrap(),
+        json!("missingBranch")
+    );
+    assert_eq!(
+        serde_json::to_value(StackBranchUnavailable::MissingParent).unwrap(),
+        json!("missingParent")
+    );
+    assert_eq!(
+        serde_json::to_value(StackBranchUnavailable::NoCommonAncestor).unwrap(),
+        json!("noCommonAncestor")
+    );
+}
+
+#[test]
+fn recovery_stale_refusal_has_stable_wire_name() {
+    let reason = StackRejection::StackRecoveryPreviewStale { stack_id: "stack-one".to_owned() };
+    let refusal = IpcStackRefusal::from(&reason);
+    assert_eq!(refusal, IpcStackRefusal::StackRecoveryPreviewStale);
+    assert_eq!(serde_json::to_value(refusal).unwrap(), json!("stackRecoveryPreviewStale"));
+}
+
+#[test]
+fn stack_land_refusals_have_stable_wire_names() {
+    let cases = [
+        (IpcStackRefusal::LandEmpty, "landEmpty"),
+        (IpcStackRefusal::LandTrunkUnavailable, "landTrunkUnavailable"),
+        (IpcStackRefusal::LandHeadsOutsideTrunk, "landHeadsOutsideTrunk"),
+        (IpcStackRefusal::LandBindingMissing, "landBindingMissing"),
+        (IpcStackRefusal::LandProviderUnsupported, "landProviderUnsupported"),
+        (IpcStackRefusal::LandPreviewStale, "landPreviewStale"),
+        (IpcStackRefusal::LandSourceRepositoryMismatch, "landSourceRepositoryMismatch"),
+    ];
+    assert!(!cases.is_empty());
+    for (reason, wire_name) in cases {
+        assert_eq!(serde_json::to_value(reason).unwrap(), json!(wire_name));
+    }
+}
+
 fn stack_with(provenance: Value, extra: Option<(&str, Value)>) -> Value {
     let mut document = json!({
         "id": "stack-one",
         "repositoryIdentity": "directory:1:1",
         "trunkBranch": "main",
+        "displayName": null,
         "schemaVersion": STACK_SCHEMA_VERSION,
         "provenance": provenance,
         "nodes": [],
@@ -64,6 +108,17 @@ fn stack_frozen_branches_default_for_existing_payloads_and_serialize_when_presen
     decoded.frozen_branches.push("stack/a".to_string());
     let encoded = serde_json::to_value(&decoded).unwrap();
     assert_eq!(encoded["frozenBranches"], json!(["stack/a"]));
+}
+
+#[test]
+fn stack_display_name_defaults_for_existing_payloads_and_round_trips() {
+    let mut existing = stack_with(json!({"kind": "native"}), None);
+    existing.as_object_mut().expect("stack object").remove("displayName");
+    let mut decoded: Stack = serde_json::from_value(existing).expect("legacy stack decoded");
+    assert_eq!(decoded.display_name, None);
+    decoded.display_name = Some("Phase 4 delivery".to_string());
+    let encoded = serde_json::to_value(&decoded).expect("named stack encoded");
+    assert_eq!(encoded["displayName"], "Phase 4 delivery");
 }
 
 #[test]

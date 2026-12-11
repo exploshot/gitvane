@@ -2,6 +2,8 @@ use std::fs::File;
 use std::future::Future;
 use std::io::{Seek, SeekFrom, Write};
 use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use reqwest::{
@@ -49,8 +51,12 @@ pub trait AdvisoryTransport: Send + Sync {
     fn get(&self, url: Url, headers: HeaderMap) -> BundleFuture<'_, AdvisoryResponse>;
 }
 
+pub type FirstRequestAnnouncer = Arc<dyn Fn() + Send + Sync>;
+
 pub struct ReqwestAdvisoryTransport {
     client: reqwest::Client,
+    announcer: Option<FirstRequestAnnouncer>,
+    announced: AtomicBool,
 }
 
 impl ReqwestAdvisoryTransport {
@@ -69,7 +75,12 @@ impl ReqwestAdvisoryTransport {
             .user_agent(USER_AGENT)
             .build()
             .map_err(|_| invalid(BUNDLE_ID, "cannot construct HTTPS client"))?;
-        Ok(Self { client })
+        Ok(Self { client, announcer: None, announced: AtomicBool::new(false) })
+    }
+
+    pub fn announcing_first_request(mut self, announcer: FirstRequestAnnouncer) -> Self {
+        self.announcer = Some(announcer);
+        self
     }
 }
 
@@ -90,6 +101,11 @@ impl BundleBody for ResponseBody {
 impl AdvisoryTransport for ReqwestAdvisoryTransport {
     fn get(&self, url: Url, headers: HeaderMap) -> BundleFuture<'_, AdvisoryResponse> {
         Box::pin(async move {
+            if let Some(announcer) = &self.announcer
+                && !self.announced.swap(true, Ordering::AcqRel)
+            {
+                announcer();
+            }
             let response = self
                 .client
                 .get(url)
@@ -270,10 +286,10 @@ async fn download(
     if started.elapsed() >= Duration::from_secs(ADVISORY_BUNDLE_DEADLINE_SECONDS) {
         return Err(invalid(BUNDLE_ID, "bundle deadline exceeded"));
     }
-    let freshness = if inspection.rejected_records == 0 {
-        AdvisoryFreshness::Fresh
-    } else {
+    let freshness = if inspection.invalid_ratio() {
         AdvisoryFreshness::Invalid
+    } else {
+        AdvisoryFreshness::Fresh
     };
     let provenance = AdvisoryProvenance {
         source: AdvisorySourceKind::OsvBulkExport,

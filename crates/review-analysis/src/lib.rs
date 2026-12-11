@@ -1,9 +1,9 @@
 use sha2::{Digest, Sha256};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod graph;
+mod hunk_walk;
 mod ordering;
 mod patch_header;
 mod phase;
@@ -11,6 +11,8 @@ mod reconciliation;
 mod stacks;
 mod titles;
 mod tokens;
+pub use hunk_walk::{HunkWalk, WALK_EDGE_CAP, WalkEdge, WalkStack, WalkUnit, derive_hunk_walk};
+pub use patch_header::parse_hunk_header;
 pub use reconciliation::{
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus, ReconciledReviewCapture,
@@ -27,7 +29,7 @@ use crate::graph::{FileFacts, RelationGraph, SectionFacts};
 use crate::ordering::{
     OrderedNode, kind_order, order_group, priority_for, ranking_for, score_node,
 };
-use crate::phase::PhaseTimer;
+use crate::phase::{PhaseTimer, PhaseTotal};
 use crate::tokens::{LanguageFamily, language_family, rust_module_scopes, tokenize_hunk};
 use shared_errors::{Error, Result, ReviewOrderRuleSource};
 use shared_types::account_registry::MAX_ACCOUNTS;
@@ -42,8 +44,11 @@ use shared_types::{
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNodeId, ReviewOrderRuleTable,
     ReviewPriority, ReviewScoreComponent, ReviewSection, ReviewSectionTree, ReviewStack,
     ReviewStackCohesion, ReviewStackTree, ReviewTree, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+    compare_ranked_inbox_rows,
 };
 
+const FIRST_PUBLICATION_BATCH: usize = 1;
+const MAX_PUBLICATION_BATCH: usize = 128;
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_AGE_DAYS: i64 = 14;
 const DIFF_BUCKET_LINES: u64 = 250;
@@ -58,7 +63,11 @@ const FILE_BUILD_PHASE: &str = "analyze-file-build";
 const RELATION_GRAPH_PHASE: &str = "analyze-relation-graph";
 const STACK_GROUPING_PHASE: &str = "analyze-stack-grouping";
 const NODE_ORDERING_PHASE: &str = "analyze-node-ordering";
+const STACK_ORDERING_PHASE: &str = "analyze-stack-ordering";
+const PAGE_MATERIALIZATION_PHASE: &str = "analyze-page-materialization";
+const PUBLICATION_PHASE: &str = "analyze-publication";
 const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
+const HOTSPOT_UNAVAILABLE_SUMMARY: &str = "Hotspot history unavailable:";
 const STACK_ID_PREFIX: &str = "stack";
 const SECTION_ID_PREFIX: &str = "section";
 const SECTION_ID_HEX_BYTES: usize = 24;
@@ -291,16 +300,22 @@ fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
     Ok(())
 }
 
-fn authoritative_diff(
+fn local_review_evidence(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
-) -> Result<BTreeMap<String, AuthoritativeDiffFile>> {
+) -> Result<Vec<ReviewDiffFileEvidence>> {
     validate_inventory_fence(inventory)?;
-    let diff = exact_tree_to_tree_review_evidence(
+    exact_tree_to_tree_review_evidence(
         repo_path,
         &inventory.scope.base_oid,
         &inventory.scope.head_oid,
-    )?;
+    )
+}
+
+fn authoritative_diff(
+    inventory: &ReviewAnalysisInventory,
+    diff: Vec<ReviewDiffFileEvidence>,
+) -> Result<BTreeMap<String, AuthoritativeDiffFile>> {
     if diff.len() != inventory.files.len() {
         return Err(invalid("review analysis inventory does not match the complete diff"));
     }
@@ -927,7 +942,7 @@ fn build_section_tree(
     if members.is_empty() {
         return Ok(None);
     }
-    let ordered = order_group(graph, members, &scored.scores)?;
+    let ordered = order_group(graph, members, &scored.scores, &BTreeMap::new())?;
     let mut ranks = BTreeMap::new();
     for (position, node) in ordered.iter().enumerate() {
         ranks.insert(node.index, (order_rank(position)?, node.reason.clone()));
@@ -987,12 +1002,14 @@ struct AssemblyContext<'a, 'source> {
     groups: &'a [stacks::StackGroup],
     scored: &'a ScoredNodes,
     table: &'a ReviewOrderRuleTable,
+    hotspot_scores: &'a BTreeMap<String, u32>,
+    hotspot_unavailable_reason: Option<&'a str>,
     inventory: &'a ReviewAnalysisInventory,
     diff: &'a BTreeMap<String, AuthoritativeDiffFile>,
     base_reader: &'a RevisionBlobReader<'source>,
     head_reader: &'a RevisionBlobReader<'source>,
     begin: &'a mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &'a mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    publish: &'a mut dyn FnMut(Vec<ReviewAnalysisPage>) -> Result<()>,
     progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
 }
 
@@ -1002,6 +1019,8 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         groups,
         scored,
         table,
+        hotspot_scores,
+        hotspot_unavailable_reason,
         inventory,
         diff,
         base_reader,
@@ -1011,22 +1030,16 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         progress,
     } = context;
     let sections_by_file = section_nodes_by_file(graph)?;
-    let mut file_ranks: BTreeMap<usize, (u32, OrderedNode)> = BTreeMap::new();
+    let mut stack_ordering = PhaseTotal::new();
+    let mut page_materialization = PhaseTotal::new();
+    let mut publication = PhaseTotal::new();
+    let partitioned_at = Instant::now();
     let mut stacks = Vec::with_capacity(groups.len());
     let mut trees = Vec::with_capacity(groups.len());
+    let mut batch_size = FIRST_PUBLICATION_BATCH;
+    let mut batch = Vec::with_capacity(MAX_PUBLICATION_BATCH);
     for (position, group) in groups.iter().enumerate() {
-        let ordered = order_group(graph, &group.members, &scored.scores)?;
-        let ids = node_ids_for(graph, &group.members)?;
-        let branches = ordering::branches_for(graph, &ordered, &ids)?;
-        let mut file_ids = Vec::with_capacity(ordered.len());
-        for (rank, node) in ordered.into_iter().enumerate() {
-            let id = ids
-                .get(&node.index)
-                .ok_or_else(|| invalid("review stack file id is unavailable"))?
-                .clone();
-            file_ids.push(id);
-            file_ranks.insert(node.index, (order_rank(rank)?, node));
-        }
+        let file_ids = node_ids_for(graph, &group.members)?.into_values().collect();
         let shared_prefix = match &group.cohesion {
             ReviewStackCohesion::PathAffinity { shared_prefix } => Some(shared_prefix.as_str()),
             ReviewStackCohesion::RelationComponent { .. } | ReviewStackCohesion::Unrelated => None,
@@ -1058,8 +1071,9 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             file_ids,
             cohesion: group.cohesion.clone(),
         });
-        trees.push(ReviewStackTree { stack_id, tree: ReviewTree { branches } });
+        trees.push(ReviewStackTree { stack_id, tree: ReviewTree { branches: Vec::new() } });
     }
+    stack_ordering.add(partitioned_at)?;
 
     let file_count = drafts.len();
     let stack_count = stacks.len();
@@ -1069,6 +1083,10 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
     } else {
         ""
     };
+    let hotspot_notice = match hotspot_unavailable_reason {
+        Some(reason) => format!(" {HOTSPOT_UNAVAILABLE_SUMMARY} {reason}."),
+        None => String::new(),
+    };
     let mut analysis = ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         scope: inventory.scope.clone(),
@@ -1076,7 +1094,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             .to_string(),
         summary: format!(
             "Review {file_count} changed files across {stack_count} stacks linked by \
-             {relation_count} relations.{truncation_notice}"
+             {relation_count} relations.{truncation_notice}{hotspot_notice}"
         ),
         confidence: None,
         stacks,
@@ -1084,13 +1102,14 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
         file_tree: trees,
         order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
         order_rule_digest: table.digest(),
-        relations: graph.relations.clone(),
+        relations: Vec::new(),
         relations_truncated: graph.relations_truncated,
     };
-    for draft in drafts.iter_mut() {
-        materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
-    }
+    let begun_at = Instant::now();
     let generation = begin(&analysis)?;
+    publication.add(begun_at)?;
+    analysis.relations = graph.relations.clone();
+    let partitioning_at = Instant::now();
     let file_stacks = analysis
         .stacks
         .iter()
@@ -1115,20 +1134,40 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             .ok_or_else(|| invalid("review relation stack is unavailable"))?
             .push(relation.clone());
     }
+    page_materialization.add(partitioning_at)?;
     for (position, group) in groups.iter().enumerate() {
+        let ordering_at = Instant::now();
+        let ordered = order_group(graph, &group.members, &scored.scores, hotspot_scores)?;
+        let ids = node_ids_for(graph, &group.members)?;
+        let branches = ordering::branches_for(graph, &ordered, &ids)?;
+        let mut file_ids = Vec::with_capacity(ordered.len());
+        let mut file_ranks: BTreeMap<usize, (u32, OrderedNode)> = BTreeMap::new();
+        for (rank, node) in ordered.into_iter().enumerate() {
+            let id = ids
+                .get(&node.index)
+                .ok_or_else(|| invalid("review stack file id is unavailable"))?
+                .clone();
+            file_ids.push(id);
+            file_ranks.insert(node.index, (order_rank(rank)?, node));
+        }
         let stack = analysis
             .stacks
-            .get(position)
+            .get_mut(position)
             .ok_or_else(|| invalid("review stack partition is unavailable"))?;
+        stack.file_ids = file_ids;
         let tree = analysis
             .file_tree
-            .get(position)
+            .get_mut(position)
             .ok_or_else(|| invalid("review stack tree is unavailable"))?;
+        tree.tree.branches = branches;
+        stack_ordering.add(ordering_at)?;
+        let materializing_at = Instant::now();
         let mut stack_files = Vec::with_capacity(group.members.len());
         for index in &group.members {
             let draft = drafts
                 .get_mut(*index)
                 .ok_or_else(|| invalid("review stack file draft is unavailable"))?;
+            materialize_file_anchors(draft, diff, base_reader, head_reader, &inventory.scope)?;
             let members = sections_by_file
                 .get(*index)
                 .ok_or_else(|| invalid("review file section nodes are unavailable"))?;
@@ -1175,8 +1214,7 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             } else {
                 None
             };
-        progress(file_count, file_count, Some(position + 1), Some(stack_count))?;
-        publish(ReviewAnalysisPage {
+        let page = ReviewAnalysisPage {
             generation: generation.clone(),
             ordinal,
             next_ordinal,
@@ -1184,9 +1222,26 @@ fn assemble(drafts: &mut [FileDraft], context: AssemblyContext<'_, '_>) -> Resul
             files: stack_files.clone(),
             file_tree: tree.clone(),
             relations,
-        })?;
+        };
+        page_materialization.add(materializing_at)?;
+        let publishing_at = Instant::now();
+        progress(file_count, file_count, Some(position + 1), Some(stack_count))?;
+        batch.push(page);
+        if batch.len() >= batch_size {
+            publish(std::mem::take(&mut batch))?;
+            batch_size = batch_size.saturating_mul(2).min(MAX_PUBLICATION_BATCH);
+        }
+        publication.add(publishing_at)?;
         analysis.files.extend(stack_files);
     }
+    if !batch.is_empty() {
+        let publishing_at = Instant::now();
+        publish(batch)?;
+        publication.add(publishing_at)?;
+    }
+    stack_ordering.finish(STACK_ORDERING_PHASE, groups.len());
+    page_materialization.finish(PAGE_MATERIALIZATION_PHASE, file_count);
+    publication.finish(PUBLICATION_PHASE, stack_count);
     analysis.files.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(analysis)
 }
@@ -1271,17 +1326,64 @@ pub fn analyze_pull_request_with_rules_and_publication(
     table_source: &ReviewOrderRuleSource,
     progress: &mut impl FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
     begin: &mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
-    publish: &mut dyn FnMut(ReviewAnalysisPage) -> Result<()>,
+    publish: &mut dyn FnMut(Vec<ReviewAnalysisPage>) -> Result<()>,
 ) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let local_diff_started = Instant::now();
+    let local_evidence = local_review_evidence(repo_path, inventory)?;
+    let local_diff_duration = local_diff_started.elapsed();
+    let (analysis, mut durations) = analyze_pull_request_with_rules_and_hotspots(
+        repo_path,
+        inventory,
+        ReviewOrderRuleInput { table: rule_table, source: table_source },
+        &ReviewHotspotInput::Available(BTreeMap::new()),
+        local_evidence,
+        ReviewAnalysisCallbacks { progress, begin, publish },
+    )?;
+    durations.authoritative_diff += local_diff_duration;
+    Ok((analysis, durations))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewHotspotInput {
+    Available(BTreeMap<String, u32>),
+    Unavailable { reason: String },
+}
+
+pub struct ReviewAnalysisCallbacks<'a> {
+    pub progress: &'a mut dyn FnMut(usize, usize, Option<usize>, Option<usize>) -> Result<()>,
+    pub begin: &'a mut dyn FnMut(&ReviewAnalysis) -> Result<String>,
+    pub publish: &'a mut dyn FnMut(Vec<ReviewAnalysisPage>) -> Result<()>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewOrderRuleInput<'a> {
+    pub table: &'a ReviewOrderRuleTable,
+    pub source: &'a ReviewOrderRuleSource,
+}
+
+pub fn analyze_pull_request_with_rules_and_hotspots(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+    rules: ReviewOrderRuleInput<'_>,
+    hotspots: &ReviewHotspotInput,
+    local_evidence: Vec<ReviewDiffFileEvidence>,
+    callbacks: ReviewAnalysisCallbacks<'_>,
+) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let ReviewAnalysisCallbacks { progress, begin, publish } = callbacks;
+    let empty_scores = BTreeMap::new();
+    let (hotspot_scores, hotspot_unavailable_reason) = match hotspots {
+        ReviewHotspotInput::Available(scores) => (scores, None),
+        ReviewHotspotInput::Unavailable { reason } => (&empty_scores, Some(reason.as_str())),
+    };
     let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
-    let rule_table = rule_table.validated(table_source)?;
+    let rule_table = rules.table.validated(rules.source)?;
     let source = RevisionBlobSource::open(repo_path)?;
     let base_reader = source.revision(&inventory.scope.base_oid)?;
     let head_reader = source.revision(&inventory.scope.head_oid)?;
     let setup_duration = setup_phase.finish(SETUP_PHASE, inventory.files.len());
     let diff_phase = PhaseTimer::start();
-    let diff = authoritative_diff(repo_path, inventory)?;
+    let diff = authoritative_diff(inventory, local_evidence)?;
     let authoritative_diff_duration = diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
     let build_phase = PhaseTimer::start();
     let mut drafts = Vec::with_capacity(inventory.files.len());
@@ -1319,6 +1421,8 @@ pub fn analyze_pull_request_with_rules_and_publication(
             groups: &groups,
             scored: &scored,
             table: rule_table,
+            hotspot_scores,
+            hotspot_unavailable_reason,
             inventory,
             diff: &diff,
             base_reader: &base_reader,
@@ -1470,7 +1574,7 @@ pub fn validate_review_analysis(
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
 ) -> Result<()> {
-    let diff = authoritative_diff(repo_path, inventory)?;
+    let diff = authoritative_diff(inventory, local_review_evidence(repo_path, inventory)?)?;
     let source = RevisionBlobSource::open(repo_path)?;
     let base_reader = source.revision(&analysis.scope.base_oid)?;
     let head_reader = source.revision(&analysis.scope.head_oid)?;
@@ -1818,31 +1922,6 @@ fn diff_value(additions: Option<u32>, deletions: Option<u32>) -> Result<InboxSig
     }
 }
 
-fn compare_ranked(left: &RankedInboxRow, right: &RankedInboxRow) -> Ordering {
-    right
-        .rank_score
-        .cmp(&left.rank_score)
-        .then_with(|| {
-            match (
-                left.row.pull_request.provider_updated_at,
-                right.row.pull_request.provider_updated_at,
-            ) {
-                (Some(left), Some(right)) => right.cmp(&left),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            }
-        })
-        .then_with(|| left.row.provider_account_id.cmp(&right.row.provider_account_id))
-        .then_with(|| left.row.repository_remote_id.cmp(&right.row.repository_remote_id))
-        .then_with(|| {
-            left.row
-                .pull_request
-                .remote_pull_request_id
-                .cmp(&right.row.pull_request.remote_pull_request_id)
-        })
-}
-
 pub fn rank_pull_request_inbox(
     inputs: &[InboxRankingInput],
     context: &InboxRankingContext,
@@ -1898,7 +1977,7 @@ pub fn rank_pull_request_inbox(
         })?;
         rows.push(RankedInboxRow { row: input.row.clone(), rank_score, score_breakdown });
     }
-    rows.sort_by(compare_ranked);
+    rows.sort_by(compare_ranked_inbox_rows);
     let ranking = InboxRanking {
         policy_version: INBOX_RANKING_POLICY_VERSION,
         evaluated_at: context.evaluated_at,

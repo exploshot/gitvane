@@ -37,7 +37,14 @@ pub fn list(
     let mut output = render_table(LIST_TITLE, LIST_HEADERS, rows);
     for (path, conflict) in entries {
         for (index, hunk) in conflict.hunks.iter().enumerate() {
-            output.push_str(&format!("\n{HUNK} {} ({path})\n", index + 1));
+            output.push_str(&format!(
+                "\n{HUNK} {} ({path}) lines {}-{} {OURS}={} {THEIRS}={}\n",
+                index + 1,
+                hunk.marker_start_line,
+                hunk.marker_end_line,
+                sanitize(&hunk.ours_label),
+                sanitize(&hunk.theirs_label)
+            ));
             render_side(&mut output, OURS, &hunk.ours);
             if let Some(ancestor) = &hunk.ancestor {
                 render_side(&mut output, BASE, ancestor);

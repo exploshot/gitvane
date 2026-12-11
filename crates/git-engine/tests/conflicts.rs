@@ -2,10 +2,13 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 
-use git2::{Oid, Repository, Signature, build::CheckoutBuilder};
+use git2::{Oid, Repository, Signature, WorktreeAddOptions, build::CheckoutBuilder};
 use rustix::{fs::Mode, process::umask};
 use shared_errors::Error;
-use shared_types::{ConflictResolution, ConflictResolutionChoice};
+use shared_types::{
+    ConflictAgentNodeIdentity, ConflictResolution, ConflictResolutionChoice, StackId,
+    StackOperationId,
+};
 
 const EXPECTED_CONFLICT_COUNT: usize = 1;
 const EXPECTED_HUNK_COUNT: usize = 1;
@@ -24,12 +27,39 @@ const SYMLINK_TARGET: &str = "target.txt";
 const SYMLINK_MODE: u32 = 0o120000;
 const OURS_STAGE: i32 = 2;
 const EXECUTABLE_MODE: u32 = 0o100755;
-const RESTRICTIVE_UMASK: u32 = 0o077;
+const RESTRICTIVE_UMASK: rustix::fs::RawMode = 0o077;
 const REGULAR_RESTRICTED_PERMISSIONS: u32 = 0o600;
 const EXECUTABLE_RESTRICTED_PERMISSIONS: u32 = 0o700;
 const UMASK_TEST_CHILD: &str = "GITVANE_CONFLICT_UMASK_TEST_CHILD";
 const OVERSIZED_CONFLICT_BYTES: u64 = 8 * 1024 * 1024 + 1;
 const OVERSIZED_CONFLICT_BLOB_BYTES: usize = 64 * 1024 * 1024 + 1;
+const SWAPPED_ADMIN_INDEX: &[u8] = b"substituted index";
+const SWAP_WORKTREE_NAME: &str = "swap-conflict";
+
+#[test]
+fn conflict_agent_bundle_seals_only_the_paused_conflict_set() {
+    let fixture = build_fixture("agent-bundle");
+    let path = fixture.path.to_str().expect("repository path");
+    let conflicts = git_engine::get_merge_conflicts(path).expect("conflicts");
+    assert_eq!(conflicts.len(), EXPECTED_CONFLICT_COUNT);
+    let node = ConflictAgentNodeIdentity {
+        stack_id: StackId::new("stack-a".to_owned()),
+        operation_id: StackOperationId::new("operation-a".to_owned()),
+        branch_name: "feature/a".to_owned(),
+    };
+    let expected = vec![CONFLICT_FILE.to_owned()];
+    let bundle = git_engine::seal_conflict_agent_bundle(node.clone(), &expected, conflicts.clone())
+        .expect("sealed bundle");
+    assert_eq!(bundle.paths().len(), EXPECTED_CONFLICT_COUNT);
+    assert_eq!(bundle.paths()[0].path, CONFLICT_FILE);
+    assert!(bundle.paths()[0].stages.ours.is_some());
+    assert!(matches!(
+        git_engine::seal_conflict_agent_bundle(node, &[SECOND_CONFLICT_FILE.to_owned()], conflicts),
+        Err(Error::ConflictAgentRefused {
+            reason: shared_errors::ConflictAgentRefusal::Unavailable
+        })
+    ));
+}
 
 struct Fixture {
     path: PathBuf,
@@ -103,12 +133,22 @@ fn build_fixture(name: &str) -> Fixture {
 }
 
 fn build_fixture_with_conflict_path(name: &str, conflict_path: &str) -> Fixture {
+    build_fixture_with_contents(name, conflict_path, INITIAL_CONTENT, OURS_CONTENT, THEIRS_CONTENT)
+}
+
+fn build_fixture_with_contents(
+    name: &str,
+    conflict_path: &str,
+    initial: &str,
+    ours_content: &str,
+    theirs_content: &str,
+) -> Fixture {
     let path = scratch_repo_path(name);
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir_all(&path).expect("scratch dir must be creatable");
     let repo = Repository::init(&path).expect("repository must be initializable");
 
-    write_file(&path, conflict_path, INITIAL_CONTENT);
+    write_file(&path, conflict_path, initial);
     stage(&repo, conflict_path);
     let signature = test_signature();
     let mut index = repo.index().expect("index must be readable");
@@ -119,13 +159,13 @@ fn build_fixture_with_conflict_path(name: &str, conflict_path: &str) -> Fixture 
         .expect("base commit must succeed");
     let base = repo.find_commit(base_oid).expect("base commit must be findable");
 
-    write_file(&path, conflict_path, OURS_CONTENT);
+    write_file(&path, conflict_path, ours_content);
     stage(&repo, conflict_path);
     commit(&repo, Some("HEAD"), "ours", &base);
     let ours =
         repo.head().expect("HEAD must be readable").peel_to_commit().expect("HEAD must peel");
 
-    write_file(&path, conflict_path, THEIRS_CONTENT);
+    write_file(&path, conflict_path, theirs_content);
     stage(&repo, conflict_path);
     let theirs_oid = commit(&repo, Some("refs/heads/theirs"), "theirs", &base);
     let theirs = repo.find_commit(theirs_oid).expect("their commit must be findable");
@@ -281,6 +321,74 @@ fn get_merge_conflicts_exposes_all_three_stages_and_hunks() {
     assert_eq!(hunk.ancestor, None, "normal merge conflicts omit a diff3 ancestor hunk");
     assert_eq!(hunk.ours, OURS_CONTENT.as_bytes());
     assert_eq!(hunk.theirs, THEIRS_CONTENT.as_bytes());
+    assert_eq!((hunk.ours_start, hunk.ours_end), (0, 1));
+    assert_eq!((hunk.theirs_start, hunk.theirs_end), (0, 1));
+}
+
+fn auto_merged_insertion_fixture(name: &str) -> Fixture {
+    build_fixture_with_contents(
+        name,
+        CONFLICT_FILE,
+        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\nshared\ntail\n",
+        "head\nours-context\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\nours\ntail\n",
+        "head\nspacer-a\nspacer-b\nspacer-c\nspacer-d\nspacer-e\nspacer-f\ntheirs-context\nspacer-g\nspacer-h\nspacer-i\nspacer-j\nspacer-k\nspacer-l\ntheirs\ntail\n",
+    )
+}
+
+#[test]
+fn conflict_editor_ranges_follow_auto_merged_insertion_before_conflict() {
+    let fixture = auto_merged_insertion_fixture("auto-merged-insertion");
+    let conflict = single_conflict(&fixture);
+    let editor = conflict.editor.expect("regular conflict has editor content");
+    let ours = conflict.ours.expect("ours stage");
+    let theirs = conflict.theirs.expect("theirs stage");
+    assert_eq!(editor.hunks.len(), EXPECTED_HUNK_COUNT);
+    assert_eq!(conflict.hunks.len(), EXPECTED_HUNK_COUNT);
+    assert_eq!((editor.hunks[0].start_line, editor.hunks[0].end_line), (15, 16));
+    assert_eq!((conflict.hunks[0].ours_start, conflict.hunks[0].ours_end), (14, 15));
+    assert_eq!((conflict.hunks[0].theirs_start, conflict.hunks[0].theirs_end), (14, 15));
+    assert_eq!(
+        ours.content.split_inclusive(|byte| *byte == b'\n').nth(14),
+        Some(b"ours\n".as_slice())
+    );
+    assert_eq!(
+        theirs.content.split_inclusive(|byte| *byte == b'\n').nth(14),
+        Some(b"theirs\n".as_slice())
+    );
+}
+
+#[test]
+fn conflict_editor_classifies_side_unique_lines_outside_hunks() {
+    use shared_types::ConflictOutsideLine::{Common, Ours, Theirs};
+
+    let fixture = auto_merged_insertion_fixture("outside-provenance");
+    let conflict = single_conflict(&fixture);
+    let editor = conflict.editor.expect("regular conflict has editor content");
+    assert_eq!(conflict.hunks.len(), EXPECTED_HUNK_COUNT);
+    assert_eq!(editor.ours_provenance.len(), 16);
+    assert_eq!(editor.theirs_provenance.len(), 16);
+    assert_eq!(editor.ours_provenance[0], Common);
+    assert_eq!(editor.ours_provenance[1], Ours);
+    assert_eq!(editor.ours_provenance[7], Common);
+    assert_eq!(editor.theirs_provenance[1], Common);
+    assert_eq!(editor.theirs_provenance[7], Theirs);
+    assert_eq!(editor.theirs_provenance[15], Common);
+}
+
+#[test]
+fn conflict_hunk_ranges_track_repeated_and_empty_fragments() {
+    let fixture = build_fixture("structural-ranges");
+    write_file(
+        &fixture.path,
+        CONFLICT_FILE,
+        "repeat\n<<<<<<< ours\n=======\nincoming\n>>>>>>> theirs\nmiddle\n<<<<<<< ours\nrepeat\n=======\nchanged\n>>>>>>> theirs\nend\n",
+    );
+    let conflict = single_conflict(&fixture);
+    assert_eq!(conflict.hunks.len(), 2);
+    assert_eq!((conflict.hunks[0].ours_start, conflict.hunks[0].ours_end), (1, 1));
+    assert_eq!((conflict.hunks[0].theirs_start, conflict.hunks[0].theirs_end), (1, 2));
+    assert_eq!((conflict.hunks[1].ours_start, conflict.hunks[1].ours_end), (2, 3));
+    assert_eq!((conflict.hunks[1].theirs_start, conflict.hunks[1].theirs_end), (3, 4));
 }
 
 #[test]
@@ -373,6 +481,73 @@ fn resolve_merge_conflicts_accepts_theirs() {
         .expect("theirs resolution must succeed");
 
     assert_resolved(&fixture, THEIRS_CONTENT.as_bytes());
+}
+
+fn resolve_started_merge(name: &str, choice: ConflictResolutionChoice, expected_content: &[u8]) {
+    let fixture = build_fixture(name);
+    fixture
+        .repo
+        .config()
+        .expect("repository config must be readable")
+        .set_str("user.name", "Test Author")
+        .expect("merge author must be configured");
+    fixture
+        .repo
+        .config()
+        .expect("repository config must be readable")
+        .set_str("user.email", "author@example.test")
+        .expect("merge email must be configured");
+    git_engine::abort_merge(repo_path(&fixture), git_engine::GitEnvironmentPolicy::ScrubInherited)
+        .expect("fixture merge must be aborted");
+    let outcome = git_engine::start_merge(
+        repo_path(&fixture),
+        "theirs",
+        false,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("merge start must pause on the content conflict");
+    assert!(matches!(outcome.status, git_engine::MergeStatus::Conflicted));
+
+    let conflicts = git_engine::get_merge_conflicts(repo_path(&fixture))
+        .expect("paused merge conflict must be listed");
+    let conflict_population = conflicts.len();
+    assert!(conflict_population >= 1, "expected a listed conflict, got {conflict_population}");
+    assert_eq!(conflict_population, EXPECTED_CONFLICT_COUNT);
+    let conflict = conflicts.into_iter().next().expect("listed conflict must exist");
+    let resolutions = vec![ConflictResolution { path: conflict.path, choice }];
+    git_engine::resolve_merge_conflicts(repo_path(&fixture), &resolutions)
+        .expect("listed conflict must resolve");
+    assert_resolved(&fixture, expected_content);
+
+    let outcome = git_engine::continue_merge(
+        repo_path(&fixture),
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("resolved merge must continue");
+    assert!(matches!(outcome.status, git_engine::MergeStatus::Merged));
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+}
+
+#[test]
+fn resolve_started_merge_accepts_ours_and_continues() {
+    resolve_started_merge(
+        "started-merge-ours",
+        ConflictResolutionChoice::Ours,
+        OURS_CONTENT.as_bytes(),
+    );
+}
+
+#[test]
+fn resolve_started_merge_accepts_theirs_and_continues() {
+    resolve_started_merge(
+        "started-merge-theirs",
+        ConflictResolutionChoice::Theirs,
+        THEIRS_CONTENT.as_bytes(),
+    );
 }
 
 #[test]
@@ -837,4 +1012,81 @@ fn resolve_merge_conflicts_leaves_index_conflicted_when_staging_fails() {
         .expect("conflict entries must be valid");
     assert_eq!(conflicts.len(), 2, "both conflicts must remain in the index");
     assert_eq!(std::fs::read(index_path).expect("index must remain readable"), original_index);
+}
+
+#[test]
+fn conflict_resolution_refuses_replaced_admin_directory() {
+    run_conflict_directory_swap(true);
+}
+
+#[test]
+fn conflict_resolution_refuses_replaced_worktree_directory() {
+    run_conflict_directory_swap(false);
+}
+
+fn run_conflict_directory_swap(swap_admin: bool) {
+    let name = if swap_admin { "admin-directory-swap" } else { "worktree-directory-swap" };
+    let mut fixture = build_fixture(name);
+    let outside = create_outside_path(&mut fixture, name);
+    let linked_path = outside.join("linked");
+    let branch = fixture.repo.find_reference("refs/heads/theirs").expect("theirs branch");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&branch));
+    fixture
+        .repo
+        .worktree(SWAP_WORKTREE_NAME, &linked_path, Some(&options))
+        .expect("linked worktree");
+    let linked = Repository::open(&linked_path).expect("linked repository");
+    let ours = fixture.repo.head().expect("main head").target().expect("main commit");
+    let annotated = linked.find_annotated_commit(ours).expect("ours annotated commit");
+    linked.merge(&[&annotated], None, None).expect("linked merge conflict");
+    let index = linked.index().expect("linked index");
+    let population = index.conflicts().expect("conflict iterator").count();
+    assert!(population >= EXPECTED_CONFLICT_COUNT);
+    assert_eq!(population, EXPECTED_CONFLICT_COUNT);
+
+    let admin = fixture.repo.path().join("worktrees").join(SWAP_WORKTREE_NAME);
+    let swapped_path = if swap_admin { admin.clone() } else { linked_path.clone() };
+    let saved_path = outside.join("original");
+    let pin = std::fs::File::open(&linked_path).expect("linked pin");
+    std::fs::rename(&swapped_path, &saved_path).expect("move admitted directory");
+    std::fs::create_dir(&swapped_path).expect("replacement directory");
+    if swap_admin {
+        std::fs::write(admin.join("index"), SWAPPED_ADMIN_INDEX).expect("replacement index");
+    } else {
+        std::fs::write(linked_path.join(CONFLICT_FILE), b"substituted worktree")
+            .expect("replacement worktree file");
+    }
+    let resolutions = [ConflictResolution {
+        path: CONFLICT_FILE.to_owned(),
+        choice: ConflictResolutionChoice::Merged { content: MERGED_CONTENT.to_vec() },
+    }];
+    let error = git_engine::resolve_merge_conflicts_pinned(
+        linked_path.to_str().expect("linked path UTF-8"),
+        &pin,
+        &resolutions,
+    )
+    .expect_err("directory swap must fail closed");
+    assert!(
+        matches!(
+            &error,
+            Error::Validation { .. }
+                | Error::Repo { .. }
+                | Error::RepositoryPathUnavailable { .. }
+                | Error::RepositoryNotFound { .. }
+        ),
+        "{error:?}"
+    );
+    assert!(swapped_path.is_dir());
+    if swap_admin {
+        assert_eq!(
+            std::fs::read(admin.join("index")).expect("substituted index"),
+            SWAPPED_ADMIN_INDEX
+        );
+    } else {
+        assert_eq!(
+            std::fs::read(linked_path.join(CONFLICT_FILE)).expect("substituted worktree file"),
+            b"substituted worktree"
+        );
+    }
 }

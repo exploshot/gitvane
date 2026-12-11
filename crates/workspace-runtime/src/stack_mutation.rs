@@ -22,12 +22,16 @@ pub async fn execute_guarded_stack_mutation<T, F>(
     operation: F,
 ) -> Result<T, Error>
 where
-    T: Serialize + Send + 'static,
+    T: Serialize + Clone + Send + 'static,
     F: FnOnce(PathBuf, JobContext) -> Result<T, Error> + Send + 'static,
 {
     let common = admission.common().to_path_buf();
+    let job = match job {
+        Some(job) => job,
+        None => crate::jobs::named_job_for_scope("stack-mutation", &common)?,
+    };
     scheduler
-        .run_mutation(interruption, Some(common), job, move |context| {
+        .run_mutation(interruption, Some(common), Some(job), move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             let guard = gate.acquire(Arc::clone(&admission))?;

@@ -2,21 +2,22 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
+use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Repository, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
 use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
-    LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome, local_pull_request_for_merge,
-    prepare_local_pull_request_merge, unresolved_local_review_thread_count,
+    LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
+    local_pull_request_for_merge, prepare_local_pull_request_merge,
+    unresolved_local_review_thread_count,
 };
-use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::structural_replay;
-use crate::validation::canonical_oid;
+use crate::validation::{canonical_oid, local_branch_name_is_valid};
 use crate::{LocalPullRequestId, LocalPullRequestState, list_worktrees};
+use crate::{branch_integration::short_branch_name, ref_prefixes::LOCAL_BRANCH_REF_PREFIX};
 
 pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
 pub const MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES: usize = 4096;
@@ -29,6 +30,8 @@ pub const MAX_LOCAL_MERGE_WORKTREES: usize = 1024;
 pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
 
 const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
+const START_REF_TRANSACTION_OPERATION: &str = "start_local_merge_ref_transaction";
+const COMMIT_LOCAL_MERGE_OPERATION: &str = "commit_local_merge";
 const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
 const GIT_PROGRAM: &str = "git";
 const UPDATE_REF: &str = "update-ref";
@@ -36,10 +39,31 @@ const UPDATE_REF_STDIN: &str = "--stdin";
 const UPDATE_REF_NO_DEREF: &str = "--no-deref";
 const UPDATE_REF_REFLOG: &str = "-m";
 const MAX_REF_ERROR_CHARS: usize = 4096;
+const TARGET_EMPTY: &str = "branch name must not be empty";
+const TARGET_TOO_LONG: &str = "local branch reference exceeds its byte limit";
+const TARGET_NAMESPACE: &str = "reference must be in refs/heads/";
+const TARGET_SYNTAX: &str = "branch name does not satisfy Git branch name syntax";
+const TARGET_MISSING: &str = "local branch reference does not exist";
+const TARGET_SYMBOLIC: &str = "local branch reference must be direct, not symbolic";
 
 enum RefTransactionOutcome {
     Updated,
     Rejected(String),
+}
+
+struct RefUpdate<'a> {
+    reference: &'a str,
+    next: Oid,
+    expected: Oid,
+}
+
+struct MergeCommit<'a> {
+    base_oid: Oid,
+    head_oid: Oid,
+    tree_oid: Oid,
+    strategy: LocalMergeStrategy,
+    message: &'a str,
+    target_worktree: Option<&'a Path>,
 }
 
 const GIT: &str = "git";
@@ -92,7 +116,8 @@ pub enum LocalMergeRefusal {
     Conflicts { paths: Vec<String>, truncated: bool },
     DirtyTargetWorktree { path: String },
     Busy,
-    Corrupt { cause: String },
+    Corrupt { cause: LocalPullRequestCorruption },
+    ChangedDuringMerge,
     RevisionExhausted,
 }
 
@@ -107,8 +132,58 @@ pub fn merge_local_pull_request(
     request: &MergeLocalPullRequestRequest,
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
-    merge_local_pull_request_with_rendezvous(repo_path, request, gate, environment, || Ok(()))
+    merge_local_pull_request_with_rendezvous(
+        repo_path,
+        request,
+        gate,
+        environment,
+        || Ok(()),
+        policy,
+    )
+}
+
+pub fn merge_local_pull_request_on_target(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
+) -> Result<MergeLocalPullRequestOutcome, Error> {
+    merge_local_pull_request_on_target_with_rendezvous(
+        repo_path,
+        request,
+        expected_target_oid,
+        gate,
+        environment,
+        || Ok(()),
+        policy,
+    )
+}
+
+pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
+    rendezvous: F,
+    policy: crate::StructuralPolicy,
+) -> Result<MergeLocalPullRequestOutcome, Error>
+where
+    F: FnOnce() -> Result<(), Error>,
+{
+    merge_local_pull_request_at_target(
+        repo_path,
+        request,
+        expected_target_oid,
+        gate,
+        environment,
+        rendezvous,
+        policy,
+    )
 }
 
 #[doc(hidden)]
@@ -118,6 +193,30 @@ pub fn merge_local_pull_request_with_rendezvous<F>(
     gate: &LocalMergeGate,
     environment: GitEnvironmentPolicy,
     rendezvous: F,
+    policy: crate::StructuralPolicy,
+) -> Result<MergeLocalPullRequestOutcome, Error>
+where
+    F: FnOnce() -> Result<(), Error>,
+{
+    merge_local_pull_request_at_target(
+        repo_path,
+        request,
+        &request.expected_base_oid,
+        gate,
+        environment,
+        rendezvous,
+        policy,
+    )
+}
+
+fn merge_local_pull_request_at_target<F>(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    expected_target_oid: &str,
+    gate: &LocalMergeGate,
+    environment: GitEnvironmentPolicy,
+    rendezvous: F,
+    policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
     F: FnOnce() -> Result<(), Error>,
@@ -125,9 +224,10 @@ where
     if let Some(refusal) = gate_refusal(gate)? {
         return Ok(MergeLocalPullRequestOutcome::Refused(refusal));
     }
-    validate_request(request)?;
+    let target_branch = validate_request(request)?;
     let expected_head = canonical_oid(&request.expected_head_oid, "expected head oid")?;
     let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
+    let expected_target = canonical_oid(expected_target_oid, "expected target oid")?;
     let repository = open_repository(repo_path)?;
     let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
         LocalPullRequestForMerge::Found(value) => value,
@@ -135,9 +235,7 @@ where
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing));
         }
         LocalPullRequestForMerge::Corrupt(cause) => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                cause: format!("{cause:?}"),
-            }));
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt { cause }));
         }
     };
     if pull_request.state != LocalPullRequestState::Open {
@@ -161,24 +259,34 @@ where
             observed: pull_request.base_oid,
         }));
     }
-    let target_reference = match repository.find_reference(&request.target_branch) {
+    let target_reference = match repository.find_reference(&target_branch) {
         Ok(reference) => reference,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
-                expected: request.expected_base_oid.clone(),
-                observed: None,
-            }));
+            return Err(target_validation(&request.target_branch, TARGET_MISSING));
         }
         Err(error) => return Err(git_err("find_local_merge_target", error)),
     };
+    if target_reference.symbolic_target_bytes().is_some() {
+        return Err(target_validation(&request.target_branch, TARGET_SYMBOLIC));
+    }
     let target_oid = target_reference.target();
-    if target_oid != Some(expected_base) {
+    if target_oid != Some(expected_target) {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
+            expected: expected_target_oid.to_owned(),
+            observed: target_oid.map(|oid| oid.to_string()),
+        }));
+    }
+    if expected_target != expected_base
+        && !repository
+            .graph_descendant_of(expected_target, expected_base)
+            .map_err(|error| git_err("check_local_merge_target_ancestry", error))?
+    {
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
             expected: request.expected_base_oid.clone(),
             observed: target_oid.map(|oid| oid.to_string()),
         }));
     }
-    let target_worktree = match target_worktree(repo_path, &request.target_branch)? {
+    let target_worktree = match target_worktree(repo_path, &target_branch)? {
         Some(TargetWorktree::Dirty(path)) => {
             return Ok(MergeLocalPullRequestOutcome::Refused(
                 LocalMergeRefusal::DirtyTargetWorktree { path },
@@ -188,7 +296,7 @@ where
         None => None,
     };
     let base = repository
-        .find_commit(expected_base)
+        .find_commit(expected_target)
         .map_err(|error| git_err("find_local_merge_base", error))?;
     let head = repository
         .find_commit(expected_head)
@@ -200,7 +308,7 @@ where
     if index.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
         return Err(validation("local merge index exceeds its entry limit"));
     }
-    if index.has_conflicts() && structural_replay::enabled(&repository)? {
+    if index.has_conflicts() && policy.is_enabled() {
         structural_replay::resolve_merge_conflicts_in_memory(&repository, &mut index)?;
     }
     if index.has_conflicts() {
@@ -218,12 +326,14 @@ where
     let message = merge_message(request, &pull_request.title)?;
     let merge_oid = commit_local_merge(
         &repository,
-        expected_base,
-        expected_head,
-        tree.id(),
-        request.strategy,
-        &message,
-        target_worktree.as_deref(),
+        MergeCommit {
+            base_oid: expected_target,
+            head_oid: expected_head,
+            tree_oid: tree.id(),
+            strategy: request.strategy,
+            message: &message,
+            target_worktree: target_worktree.as_deref(),
+        },
         environment,
     )?;
     let metadata_oid =
@@ -236,7 +346,7 @@ where
             }
             MarkLocalPullRequestMergedOutcome::Corrupt(cause) => {
                 return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                    cause: format!("{cause:?}"),
+                    cause,
                 }));
             }
         };
@@ -245,12 +355,8 @@ where
     let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
     if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
         &repository,
-        &request.target_branch,
-        merge_oid,
-        expected_base,
-        &metadata_ref,
-        metadata_oid,
-        expected_metadata,
+        RefUpdate { reference: &target_branch, next: merge_oid, expected: expected_target },
+        RefUpdate { reference: &metadata_ref, next: metadata_oid, expected: expected_metadata },
         environment,
     )? {
         let observed_metadata =
@@ -265,35 +371,27 @@ where
                     LocalMergeRefusal::UnresolvedThreads { count },
                 ));
             }
-            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
-                cause: "local pull request changed during merge".into(),
-            }));
+            return Ok(MergeLocalPullRequestOutcome::Refused(
+                LocalMergeRefusal::ChangedDuringMerge,
+            ));
         }
         let observed =
-            observed_ref_target(&repository, &request.target_branch, "observe_local_merge_target")?;
-        if observed.as_deref() != Some(request.expected_base_oid.as_str()) {
+            observed_ref_target(&repository, &target_branch, "observe_local_merge_target")?;
+        if observed.as_deref() != Some(expected_target_oid) {
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
-                expected: request.expected_base_oid.clone(),
+                expected: expected_target_oid.to_owned(),
                 observed,
             }));
         }
         return Err(Error::Git { operation: "update_local_merge_refs", detail });
     }
-    Ok(MergeLocalPullRequestOutcome::Merged {
-        merge_oid: merge_oid.to_string(),
-        target_branch: request.target_branch.clone(),
-    })
+    Ok(MergeLocalPullRequestOutcome::Merged { merge_oid: merge_oid.to_string(), target_branch })
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn update_merge_refs(
     repository: &Repository,
-    target_ref: &str,
-    merge_oid: Oid,
-    expected_base: Oid,
-    metadata_ref: &str,
-    metadata_oid: Oid,
-    expected_metadata: Oid,
+    target: RefUpdate<'_>,
+    metadata: RefUpdate<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<RefTransactionOutcome, Error> {
     let mut command = Command::new(GIT_PROGRAM);
@@ -310,12 +408,15 @@ fn update_merge_refs(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| Error::Git {
-            operation: "start_local_merge_ref_transaction",
-            detail: error.to_string(),
-        })?;
+        .map_err(|error| spawn_error(START_REF_TRANSACTION_OPERATION, &error))?;
     let script = format!(
-        "start\nupdate {target_ref} {merge_oid} {expected_base}\nupdate {metadata_ref} {metadata_oid} {expected_metadata}\nprepare\ncommit\n"
+        "start\nupdate {} {} {}\nupdate {} {} {}\nprepare\ncommit\n",
+        target.reference,
+        target.next,
+        target.expected,
+        metadata.reference,
+        metadata.next,
+        metadata.expected,
     );
     let mut input = child.stdin.take().ok_or_else(|| Error::Git {
         operation: "write_local_merge_ref_transaction",
@@ -339,17 +440,12 @@ fn update_merge_refs(
     Ok(RefTransactionOutcome::Rejected(detail))
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn commit_local_merge(
     repository: &git2::Repository,
-    base_oid: Oid,
-    head_oid: Oid,
-    tree_oid: Oid,
-    strategy: LocalMergeStrategy,
-    message: &str,
-    target_worktree: Option<&Path>,
+    merge: MergeCommit<'_>,
     environment: GitEnvironmentPolicy,
 ) -> Result<Oid, Error> {
+    let MergeCommit { base_oid, head_oid, tree_oid, strategy, message, target_worktree } = merge;
     let config = match target_worktree {
         Some(path) => target_worktree_commit_config(path, environment)?,
         None => Vec::new(),
@@ -473,7 +569,7 @@ fn git_output_with_config(
     command.args(args).stdin(Stdio::null());
     select_repository_location(&mut command, repository, environment)?;
     command.env(GIT_EDITOR, NONINTERACTIVE_EDITOR);
-    command.output().map_err(|error| git_process_error(error.to_string()))
+    command.output().map_err(|error| spawn_error(COMMIT_LOCAL_MERGE_OPERATION, &error))
 }
 
 fn git_success(
@@ -500,7 +596,7 @@ fn git_output_error(output: &Output) -> Error {
 }
 
 fn git_process_error(detail: String) -> Error {
-    Error::Git { operation: "commit_local_merge", detail }
+    Error::Git { operation: COMMIT_LOCAL_MERGE_OPERATION, detail }
 }
 
 fn gate_refusal(gate: &LocalMergeGate) -> Result<Option<LocalMergeRefusal>, Error> {
@@ -533,12 +629,24 @@ fn validate_failed_checks(failed: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<(), Error> {
-    if request.target_branch.len() > MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES
-        || !request.target_branch.starts_with(LOCAL_BRANCH_REF_PREFIX)
-        || !Reference::is_valid_name(&request.target_branch)
+fn target_validation(target: &str, condition: &str) -> Error {
+    Error::Validation { reason: format!("local merge target branch {target:?}: {condition}") }
+}
+
+fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<String, Error> {
+    let target = &request.target_branch;
+    let branch =
+        short_branch_name(target).ok_or_else(|| target_validation(target, TARGET_NAMESPACE))?;
+    if branch.is_empty() {
+        return Err(target_validation(target, TARGET_EMPTY));
+    }
+    if branch.len() > MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES - LOCAL_BRANCH_REF_PREFIX.len() {
+        return Err(target_validation(target, TARGET_TOO_LONG));
+    }
+    if !local_branch_name_is_valid(branch)
+        .map_err(|error| target_validation(target, &format!("{TARGET_SYNTAX}: {error}")))?
     {
-        return Err(validation("local merge target branch is invalid"));
+        return Err(target_validation(target, TARGET_SYNTAX));
     }
     if request.strategy == LocalMergeStrategy::Merge && request.squash_message.is_some() {
         return Err(validation("merge strategy cannot carry a squash message"));
@@ -546,7 +654,7 @@ fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<(), Error>
     if let Some(message) = &request.squash_message {
         validate_message(message)?;
     }
-    Ok(())
+    Ok(format!("{LOCAL_BRANCH_REF_PREFIX}{branch}"))
 }
 
 fn merge_message(request: &MergeLocalPullRequestRequest, title: &str) -> Result<String, Error> {
@@ -574,7 +682,7 @@ fn validate_message(message: &str) -> Result<(), Error> {
 fn target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<TargetWorktree>, Error> {
     let branch = target_branch
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        .ok_or_else(|| validation("local merge target branch is invalid"))?;
+        .ok_or_else(|| target_validation(target_branch, TARGET_NAMESPACE))?;
     let worktrees = list_worktrees(repo_path)?;
     if worktrees.len() > MAX_LOCAL_MERGE_WORKTREES {
         return Err(validation("local merge worktree count exceeds its limit"));

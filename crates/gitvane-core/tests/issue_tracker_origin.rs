@@ -9,17 +9,25 @@ use std::thread;
 use std::time::Duration;
 
 use gitvane_core::issue_trackers::{
-    PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, TrackerService, branch_issue_short_name,
-    connect_impl, detected_prefixes, get_bindings_impl, limit_verified_bindings, matched_projects,
+    JiraIssueAction, PROJECT_LIST_CACHE_CAPACITY, ProjectListCache, ProjectListVersion,
+    TrackerService, bindings_from_sources, branch_issue_short_name, connect_impl,
+    detected_prefixes, jira_action_admitted, limit_verified_bindings, matched_projects,
     resolve_bindings,
 };
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
 use keyring::mock::MockCredential;
 use providers::issue_tracker::{TrackerClient, ValidatedTrackerConnection};
-use shared_errors::Error;
+use shared_errors::{CredentialStoreUnavailableReason, Error, JobCancellationCause};
 use shared_types::{
     BranchRef, RefKind, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
+    TrackerSource,
 };
+
+#[path = "gitlab_token_scope_map.rs"]
+mod gitlab_token_scope_map;
+
+#[path = "live_guest_layers.rs"]
+mod live_guest_layers;
 
 static TRACKER_CREDENTIALS: Once = Once::new();
 const LOCKED_CONNECTION_ID: &str = "locked-tracker";
@@ -27,8 +35,12 @@ const LOCKED_BASE_URL: &str = "https://locked.example/";
 const HEALTHY_CONNECTION_ID: &str = "healthy-tracker";
 const HEALTHY_BASE_URL: &str = "https://healthy.example/";
 const HEALTHY_TOKEN: &[u8] = b"healthy-token";
-const TRACKER_PROVIDER: &str = "YouTrack issue tracker";
 const INDEPENDENT_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+const UNVERIFIED_PREFIX_MESSAGE: &str = "issue prefix is not configured for this repository";
+
+fn project_list_version() -> ProjectListVersion {
+    ProjectListVersion::new(TrackerSource::YouTrack, "https://tracker.example/", None)
+}
 
 struct TrackerCredentialFixture;
 
@@ -43,11 +55,13 @@ impl CredentialBuilderApi for TrackerCredentialFixture {
             connection_id: LOCKED_CONNECTION_ID.to_owned(),
             base_url: LOCKED_BASE_URL.to_owned(),
             label: "Locked".to_owned(),
+            source: Default::default(),
         };
         let healthy = TrackerConnection {
             connection_id: HEALTHY_CONNECTION_ID.to_owned(),
             base_url: HEALTHY_BASE_URL.to_owned(),
             label: "Healthy".to_owned(),
+            source: Default::default(),
         };
         let locked_account = ValidatedTrackerConnection::new(&locked).unwrap().credential_account();
         let healthy_account =
@@ -83,6 +97,7 @@ async fn origin_change_rejects_without_verifying_the_new_origin() {
         connection_id: "work".to_string(),
         base_url: "https://tracker.example/".to_string(),
         label: "Work".to_string(),
+        source: Default::default(),
     };
     store::put_tracker_connection(&store, &existing).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -166,10 +181,11 @@ fn detects_project_keys_in_branch_refs_without_tag_refs() {
             connection_id: "work".to_owned(),
             base_url: "https://tracker.example/".to_owned(),
             label: "Work".to_owned(),
+            source: Default::default(),
         },
     )
     .unwrap();
-    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    let bindings = bindings_of(&store, root.path().to_str().unwrap());
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
 }
@@ -202,10 +218,11 @@ fn issue_prefix_discovery_stops_at_the_bounded_branch_ref_window() {
             connection_id: "work".to_owned(),
             base_url: "https://tracker.example/".to_owned(),
             label: "Work".to_owned(),
+            source: Default::default(),
         },
     )
     .unwrap();
-    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    let bindings = bindings_of(&store, root.path().to_str().unwrap());
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].prefixes, vec!["HOT".to_owned()]);
     assert!(!bindings.iter().any(|binding| binding.prefixes.iter().any(|prefix| prefix == "NGG")));
@@ -217,6 +234,7 @@ fn connected_tracker_resolves_detected_keys_without_persisted_mapping() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     }];
     let detected = vec!["NGG".to_owned()];
     assert!(!connections.is_empty());
@@ -231,6 +249,7 @@ fn explicit_owner_keeps_its_prefix_and_adds_unclaimed_detection() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     }];
     let override_binding = RepositoryTrackerBinding {
         repository_path: "/repo".to_owned(),
@@ -255,6 +274,7 @@ fn manual_old_binding_keeps_new_detected_project_on_the_same_connection() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     }];
     let manual = RepositoryTrackerBinding {
         repository_path: "/repo".to_owned(),
@@ -289,6 +309,7 @@ fn detected_project_is_considered_on_each_connected_tracker() {
         connection_id: id.to_owned(),
         base_url: format!("https://{id}.example/"),
         label: id.to_owned(),
+        source: Default::default(),
     });
     let bindings = resolve_bindings("/repo", Vec::new(), &connections, &["NGG".to_owned()]);
     assert_eq!(connections.len(), 2);
@@ -334,9 +355,10 @@ fn detects_project_only_in_the_four_thousandth_commit() {
         connection_id: "work".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     };
     store::put_tracker_connection(&store, &connection).unwrap();
-    let bindings = get_bindings_impl(&store, root.path().to_str().unwrap()).unwrap();
+    let bindings = bindings_of(&store, root.path().to_str().unwrap());
     assert_eq!(HISTORY_LENGTH, 4_100);
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].prefixes, vec!["NGG".to_owned()]);
@@ -392,7 +414,7 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
     for connection_id in ["work", "personal"] {
         for key in &keys {
             let available = cache
-                .get_or_fetch(connection_id, &keys, false, || {
+                .get_or_fetch(connection_id, &project_list_version(), &keys, false, || {
                     calls += 1;
                     std::future::ready(Ok(Ok(projects.clone())))
                 })
@@ -409,7 +431,7 @@ async fn sixteen_detected_keys_fetch_one_project_list_per_connection() {
     assert_eq!(calls, 2);
     cache.invalidate("work").await;
     let _ = cache
-        .get_or_fetch("work", &keys, false, || {
+        .get_or_fetch("work", &project_list_version(), &keys, false, || {
             calls += 1;
             std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
         })
@@ -428,7 +450,7 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
 
     for connection_id in &connection_ids[..PROJECT_LIST_CACHE_CAPACITY] {
         cache
-            .get_or_fetch(connection_id, &[], false, || {
+            .get_or_fetch(connection_id, &project_list_version(), &[], false, || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 std::future::ready(Ok(Ok(HashSet::new())))
             })
@@ -438,7 +460,7 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
     }
 
     cache
-        .get_or_fetch(&connection_ids[0], &[], false, || {
+        .get_or_fetch(&connection_ids[0], &project_list_version(), &[], false, || {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(Ok(Ok(HashSet::new())))
         })
@@ -447,16 +469,22 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
         .unwrap();
 
     cache
-        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &[], false, || {
-            calls.fetch_add(1, Ordering::SeqCst);
-            std::future::ready(Ok(Ok(HashSet::new())))
-        })
+        .get_or_fetch(
+            &connection_ids[PROJECT_LIST_CACHE_CAPACITY],
+            &project_list_version(),
+            &[],
+            false,
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Ok(Ok(HashSet::new())))
+            },
+        )
         .await
         .unwrap()
         .unwrap();
 
     cache
-        .get_or_fetch(&connection_ids[0], &[], false, || {
+        .get_or_fetch(&connection_ids[0], &project_list_version(), &[], false, || {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(Ok(Ok(HashSet::new())))
         })
@@ -466,7 +494,7 @@ async fn project_list_cache_evicts_least_recently_used_connection_at_capacity() 
     assert_eq!(calls.load(Ordering::SeqCst), PROJECT_LIST_CACHE_CAPACITY + 1);
 
     cache
-        .get_or_fetch(&connection_ids[1], &[], false, || {
+        .get_or_fetch(&connection_ids[1], &project_list_version(), &[], false, || {
             calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(Ok(Ok(HashSet::new())))
         })
@@ -488,7 +516,7 @@ async fn evicted_in_flight_project_list_returns_successful_fetch() {
     let slow_id = connection_ids[0].clone();
     let slow = tokio::spawn(async move {
         slow_cache
-            .get_or_fetch(&slow_id, &[], false, || async move {
+            .get_or_fetch(&slow_id, &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 let fetched: Result<Result<HashSet<String>, TrackerIssueListFailure>, Error> =
@@ -501,7 +529,7 @@ async fn evicted_in_flight_project_list_returns_successful_fetch() {
 
     for connection_id in &connection_ids[1..PROJECT_LIST_CACHE_CAPACITY] {
         cache
-            .get_or_fetch(connection_id, &[], false, || -> std::future::Ready<
+            .get_or_fetch(connection_id, &project_list_version(), &[], false, || -> std::future::Ready<
                     Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
                 > {
                 std::future::ready(Ok(Ok(HashSet::new())))
@@ -511,7 +539,7 @@ async fn evicted_in_flight_project_list_returns_successful_fetch() {
             .unwrap();
     }
     cache
-        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &[], false, || -> std::future::Ready<
+        .get_or_fetch(&connection_ids[PROJECT_LIST_CACHE_CAPACITY], &project_list_version(), &[], false, || -> std::future::Ready<
                 Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
             > {
             std::future::ready(Ok(Ok(HashSet::new())))
@@ -533,7 +561,7 @@ async fn slow_project_list_fetch_does_not_block_another_connection() {
     let slow_cache = Arc::clone(&cache);
     let slow = tokio::spawn(async move {
         slow_cache
-            .get_or_fetch("slow", &[], false, || async move {
+            .get_or_fetch("slow", &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 Ok(Ok(HashSet::from(["SLOW".to_owned()])))
@@ -546,7 +574,7 @@ async fn slow_project_list_fetch_does_not_block_another_connection() {
     let shared_cache = Arc::clone(&cache);
     let shared = tokio::spawn(async move {
         shared_cache
-            .get_or_fetch("slow", &[], false, || async {
+            .get_or_fetch("slow", &project_list_version(), &[], false, || async {
                 Ok(Ok(HashSet::from(["DUPLICATE".to_owned()])))
             })
             .await
@@ -556,7 +584,7 @@ async fn slow_project_list_fetch_does_not_block_another_connection() {
     tokio::task::yield_now().await;
     let fast = tokio::time::timeout(
         INDEPENDENT_FETCH_TIMEOUT,
-        cache.get_or_fetch("fast", &[], false, || async {
+        cache.get_or_fetch("fast", &project_list_version(), &[], false, || async {
             Ok(Ok(HashSet::from(["FAST".to_owned()])))
         }),
     )
@@ -580,7 +608,7 @@ async fn invalidated_project_list_fetch_does_not_return_stale_projects() {
     let fetch_cache = Arc::clone(&cache);
     let request = tokio::spawn(async move {
         fetch_cache
-            .get_or_fetch("work", &[], false, || async move {
+            .get_or_fetch("work", &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 Ok(Ok(HashSet::from(["STALE".to_owned()])))
@@ -592,8 +620,7 @@ async fn invalidated_project_list_fetch_does_not_return_stale_projects() {
     release_sender.send(()).unwrap();
     assert!(matches!(
         request.await.unwrap(),
-        Err(Error::Validation { reason })
-            if reason == "issue tracker project list request was invalidated"
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
     ));
 }
 
@@ -605,7 +632,7 @@ async fn invalidated_project_list_waiter_does_not_refetch() {
     let fetch_cache = Arc::clone(&cache);
     let request = tokio::spawn(async move {
         fetch_cache
-            .get_or_fetch("work", &[], false, || async move {
+            .get_or_fetch("work", &project_list_version(), &[], false, || async move {
                 started_sender.send(()).unwrap();
                 release_receiver.await.unwrap();
                 let fetched: Result<Result<HashSet<String>, TrackerIssueListFailure>, Error> =
@@ -623,7 +650,7 @@ async fn invalidated_project_list_waiter_does_not_refetch() {
     let waiter = tokio::spawn(async move {
         waiter_started_sender.send(()).unwrap();
         waiter_cache
-            .get_or_fetch("work", &[], false, || -> std::future::Ready<
+            .get_or_fetch("work", &project_list_version(), &[], false, || -> std::future::Ready<
                 Result<Result<HashSet<String>, TrackerIssueListFailure>, Error>,
             > {
                 waiter_call_count.fetch_add(1, Ordering::SeqCst);
@@ -636,8 +663,14 @@ async fn invalidated_project_list_waiter_does_not_refetch() {
     cache.invalidate("work").await;
     release_sender.send(()).unwrap();
 
-    assert!(matches!(request.await.unwrap(), Err(Error::Validation { .. })));
-    assert!(matches!(waiter.await.unwrap(), Err(Error::Validation { .. })));
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
+    ));
+    assert!(matches!(
+        waiter.await.unwrap(),
+        Err(Error::JobCancelled { cause: JobCancellationCause::SupersededByNewerRequest, .. })
+    ));
     assert_eq!(waiter_calls.load(Ordering::SeqCst), 0);
 }
 
@@ -647,7 +680,7 @@ async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_
     let mut calls = 0;
     let old = HashSet::from(["OLD".to_owned()]);
     let initial = cache
-        .get_or_fetch("work", &["OLD".to_owned()], true, || {
+        .get_or_fetch("work", &project_list_version(), &["OLD".to_owned()], true, || {
             calls += 1;
             std::future::ready(Ok(Ok(old)))
         })
@@ -658,7 +691,7 @@ async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_
     let created = HashSet::from(["OLD".to_owned(), "NGG".to_owned(), "NEW".to_owned()]);
     let detected = ["NGG".to_owned(), "NEW".to_owned()];
     let refreshed = cache
-        .get_or_fetch("work", &detected, true, || {
+        .get_or_fetch("work", &project_list_version(), &detected, true, || {
             calls += 1;
             std::future::ready(Ok(Ok(created)))
         })
@@ -667,7 +700,7 @@ async fn newly_created_project_refreshes_cached_connection_once_for_all_missing_
         .unwrap();
     assert_eq!(matched_projects(detected.clone(), &refreshed), detected.to_vec());
     let retained = cache
-        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+        .get_or_fetch("work", &project_list_version(), &["NGG".to_owned()], false, || {
             calls += 1;
             std::future::ready(Ok(Err(TrackerIssueListFailure::Network)))
         })
@@ -683,14 +716,16 @@ async fn explicit_issues_refresh_discovers_project_created_after_initial_lookup(
     let cache = ProjectListCache::new();
     let old = HashSet::from(["OLD".to_owned()]);
     let first = cache
-        .get_or_fetch("work", &["NGG".to_owned()], false, || std::future::ready(Ok(Ok(old))))
+        .get_or_fetch("work", &project_list_version(), &["NGG".to_owned()], false, || {
+            std::future::ready(Ok(Ok(old)))
+        })
         .await
         .unwrap()
         .unwrap();
     assert!(!first.contains("NGG"));
     cache.invalidate_all(["work"]).await;
     let refreshed = cache
-        .get_or_fetch("work", &["NGG".to_owned()], false, || {
+        .get_or_fetch("work", &project_list_version(), &["NGG".to_owned()], false, || {
             std::future::ready(Ok(Ok(HashSet::from(["OLD".to_owned(), "NGG".to_owned()]))))
         })
         .await
@@ -708,6 +743,7 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
         connection_id: "lookup-failure-test".to_owned(),
         base_url: "https://tracker.example/".to_owned(),
         label: "Work".to_owned(),
+        source: Default::default(),
     };
     store::put_tracker_connection(&store, &connection).unwrap();
     let candidate = RepositoryTrackerBinding {
@@ -728,6 +764,53 @@ async fn failed_detected_project_lookup_reports_connection_without_a_manual_bind
 }
 
 #[tokio::test]
+async fn jira_actions_reject_unverified_detected_prefixes() {
+    install_tracker_credentials();
+    let root = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let repo_path = root.path().to_str().unwrap().to_owned();
+    let connection = TrackerConnection {
+        connection_id: "unverified-jira-action".to_owned(),
+        base_url: "https://unverified.atlassian.net/".to_owned(),
+        label: "Unverified Jira".to_owned(),
+        source: TrackerSource::Jira,
+    };
+    store::put_tracker_connection(&store, &connection).unwrap();
+    let candidate = RepositoryTrackerBinding {
+        repository_path: repo_path.clone(),
+        connection_id: connection.connection_id.clone(),
+        prefixes: vec!["NGG".to_owned()],
+    };
+    let actions = [
+        JiraIssueAction::Transitions,
+        JiraIssueAction::Transition("31".to_owned()),
+        JiraIssueAction::Comment("Reviewed".to_owned()),
+        JiraIssueAction::RemotePrLink {
+            url: "https://example.com/pull/1".to_owned(),
+            title: "Review".to_owned(),
+        },
+    ];
+    assert_eq!(actions.len(), 4);
+    let service = TrackerService::new(store);
+    for action in actions {
+        let candidate = candidate.clone();
+        let result: Result<Vec<_>, Error> = jira_action_admitted(
+            &service,
+            repo_path.clone(),
+            connection.connection_id.clone(),
+            "NGG-123".to_owned(),
+            action,
+            move |_, _| async move { Ok(vec![candidate]) },
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(Error::Validation { reason }) if reason == UNVERIFIED_PREFIX_MESSAGE
+        ));
+    }
+}
+
+#[tokio::test]
 async fn locked_tracker_credential_error_is_propagated() {
     install_tracker_credentials();
     let root = tempfile::tempdir().unwrap();
@@ -737,11 +820,13 @@ async fn locked_tracker_credential_error_is_propagated() {
         connection_id: LOCKED_CONNECTION_ID.to_owned(),
         base_url: LOCKED_BASE_URL.to_owned(),
         label: "Locked".to_owned(),
+        source: Default::default(),
     };
     let healthy = TrackerConnection {
         connection_id: HEALTHY_CONNECTION_ID.to_owned(),
         base_url: HEALTHY_BASE_URL.to_owned(),
         label: "Healthy".to_owned(),
+        source: Default::default(),
     };
     assert!(TrackerClient::from_keychain(&healthy).unwrap().is_some());
     store::put_tracker_connection(&store, &locked).unwrap();
@@ -767,8 +852,15 @@ async fn locked_tracker_credential_error_is_propagated() {
         .await;
     assert!(matches!(
         result,
-        Err(Error::Provider { provider, detail })
-            if provider == TRACKER_PROVIDER
-                && detail == "could not read issue tracker credentials"
+        Err(Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Locked })
     ));
+}
+
+fn bindings_of(store: &store::SqlStore, path: &str) -> Vec<shared_types::RepositoryTrackerBinding> {
+    bindings_from_sources(
+        store,
+        path,
+        &workspace_runtime::reads::issue_prefix_sources(path).unwrap(),
+    )
+    .unwrap()
 }

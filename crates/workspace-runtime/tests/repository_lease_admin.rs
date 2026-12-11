@@ -74,8 +74,7 @@ fn a_held_lease_is_visible_and_refuses_contenders_until_released() {
         Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
             if owner == HOLD_OWNER && task_id == HOLD_TASK
     ));
-    let leases =
-        Arc::new(LeaseService::new(LEASE_WORKERS, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(LEASE_WORKERS, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases.clone());
     assert!(matches!(
         gate.acquire(admission.clone()),
@@ -137,7 +136,8 @@ fn broken_live_holder_does_not_block_successor_or_reclaim_its_lease() {
     assert_eq!(broken.state, RepositoryLeaseState::Broken);
 
     let successor =
-        hold_repository_lease(scope.clone(), admission.clone(), "successor", "recovery").unwrap();
+        hold_repository_lease(scope.clone(), admission.clone(), SUCCESSOR_OWNER, SUCCESSOR_TASK)
+            .unwrap();
     assert!(successor.view().fence > first_fence);
     assert!(first.release().is_err());
     let active = inspect_repository_lease(scope.clone(), admission.clone()).unwrap().unwrap();
@@ -161,7 +161,8 @@ fn retired_broken_lease_releases_its_record_without_overwriting_a_successor() {
     assert_eq!(retired.lease_id, first_id);
     assert_eq!(retired.state, RepositoryLeaseState::Released);
     let successor =
-        hold_repository_lease(scope.clone(), admission.clone(), "successor", "recovery").unwrap();
+        hold_repository_lease(scope.clone(), admission.clone(), SUCCESSOR_OWNER, SUCCESSOR_TASK)
+            .unwrap();
     retire_broken_repository_lease(scope.clone(), admission.clone(), &first_id).unwrap();
     let current = inspect_repository_lease(scope.clone(), admission.clone()).unwrap().unwrap();
     assert_eq!(current.lease_id, successor.view().lease_id);

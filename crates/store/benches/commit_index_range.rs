@@ -20,7 +20,7 @@ const SNAPSHOT: &str = "deterministic-600k-v1";
 fn failure(error: impl Display) -> Error {
     Error::Store {
         operation: "commit_index_range_benchmark",
-        table: "commit_index_v2".into(),
+        table: "commit_index_v3".into(),
         detail: error.to_string(),
     }
 }

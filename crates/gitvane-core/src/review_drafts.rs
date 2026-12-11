@@ -4,21 +4,19 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use crate::provider_adapter::ReviewSubmission;
+use crate::provider_adapter::{ReviewPresence, ReviewSubmission};
 use providers::contract::dto::ReviewVerdict;
 use providers::contract::time::Clock;
 use shared_errors::{Error, ReviewAnchorRejection};
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, AnchorStateDto, DraftCommentAnchorOutcome, DraftCommentDto,
-    ReconcileReviewDraftAnchorsResponse, ReviewDraftDto, ReviewDraftStateDto,
-    ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
-    SubmitReviewDraftRequest,
+    ReconcileReviewDraftAnchorsResponse, ReconcileReviewDraftSubmissionOutcome, ReviewDraftDto,
+    ReviewDraftReconciliationStatus, ReviewDraftVerdictDto, SaveReviewDraftRequest,
+    SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
-use store::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE,
-    REVIEW_DRAFT_TABLE,
-};
+use store::engine::{DRAFT_COMMENTS, REVIEW_DRAFTS};
+use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
 
 pub struct ConnectedAccountIdentity {
     pub provider_kind: store::StoredProviderKind,
@@ -41,6 +39,18 @@ pub trait ReviewDraftProvider {
         repository: ProviderRepository,
         submission: ReviewSubmission,
     ) -> ReviewProviderFuture<'_, ProviderReviewReceipt>;
+
+    fn server_clock_seconds(
+        &self,
+        repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>>;
+
+    fn reconcile_review(
+        &self,
+        repository: ProviderRepository,
+        submission: ReviewSubmission,
+        server_started_at: Option<i64>,
+    ) -> ReviewProviderFuture<'_, ReviewPresence>;
 }
 
 fn missing_record(table: &'static str, detail: String) -> Error {
@@ -55,12 +65,15 @@ const RELOCATED_LINE_START: &str = "relocated line_start is not representable as
 const RELOCATED_LINE_END: &str = "relocated line_end is not representable as a stored line";
 const UNREPRESENTABLE_PROVIDER_LINE: &str =
     "comment line number is not representable as an unsigned line index";
+const INVERTED_COMMENT_RANGE: &str = "comment range ends before it starts";
 const MISSING_PREVIOUS_TEXT: &str = "anchor source text is unavailable at the anchor head";
 const MISSING_ANCHOR_RESOLUTION: &str =
     "the repository anchor pass returned fewer resolutions than the plan requested";
 const DELETED_DURING_RELOCATION: &str = "draft comment deleted during anchor relocation";
 const STALE_ANCHOR_PLAN: &str = "draft anchor changed after reconciliation was planned";
 const MISSING_ANCHOR_SOURCE: &str = "anchor source text is unavailable at the requested revision";
+const SUBMISSION_REQUIRES_DRAFTING: &str =
+    "only a review draft in the drafting state can be submitted";
 const SUBMISSION_TARGET_MISMATCH: &str =
     "submit request repository and number do not match the review draft's own pull request";
 const UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER: &str =
@@ -73,6 +86,14 @@ const SUBMISSION_TIMED_OUT: &str =
     "the provider did not answer the submission in time; check the change request before reopening";
 const TOO_MANY_DRAFT_COMMENTS: &str = "review draft comment count exceeds the store ceiling";
 const SUBMIT_REVIEW_PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
+const RECONCILE_REQUIRES_UNCONFIRMED: &str =
+    "only an unconfirmed review draft can be reconciled with the provider";
+const RECONCILE_SUBMITTED_DETAIL: &str = "the provider holds the whole review";
+const RECONCILE_RETURNED_DETAIL: &str = "the provider holds none of the review";
+const RECONCILE_PARTIAL_DETAIL: &str =
+    "the provider holds only part of the review; resolve it there or discard the draft";
+const RECONCILE_STAGED_DETAIL: &str = "unpublished GitLab draft notes from this account remain on the change request; delete them there without publishing, then reconcile again";
+const RECONCILE_UNDETERMINED_DETAIL: &str = "the provider cannot confirm what it holds, for example because the submission predates start-time tracking, the review head moved after submitting, or the provider clock or approvals were unreadable; check the change request, then confirm or discard the draft";
 
 fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
     match request.side {
@@ -99,16 +120,6 @@ fn provider_side(side: store::DiffSide) -> providers::contract::dto::DiffSide {
     match side {
         store::DiffSide::Original => providers::contract::dto::DiffSide::Original,
         store::DiffSide::Modified => providers::contract::dto::DiffSide::Modified,
-    }
-}
-
-fn draft_state(state: store::ReviewDraftState) -> ReviewDraftStateDto {
-    match state {
-        store::ReviewDraftState::Drafting => ReviewDraftStateDto::Drafting,
-        store::ReviewDraftState::Submitting => ReviewDraftStateDto::Submitting,
-        store::ReviewDraftState::Submitted => ReviewDraftStateDto::Submitted,
-        store::ReviewDraftState::Discarded => ReviewDraftStateDto::Discarded,
-        store::ReviewDraftState::Unconfirmed => ReviewDraftStateDto::Unconfirmed,
     }
 }
 
@@ -176,7 +187,7 @@ fn review_draft_dto(
         worktree_id: draft.worktree_id.map(|id| id.as_str().to_string()),
         base_oid: draft.base_oid.as_str().to_string(),
         head_oid: draft.head_oid.as_str().to_string(),
-        state: draft_state(draft.state),
+        state: draft.state,
         verdict: draft_verdict(draft.verdict),
         body: draft.body,
         updated_at: draft.updated_at,
@@ -213,7 +224,7 @@ pub async fn save_review_draft_impl(
         base_oid: store::CommitOid::parse(&draft.base_oid)?,
         head_oid: store::CommitOid::parse(&draft.head_oid)?,
         // NGG-343: state is lifecycle-owned; save_metadata ignores this.
-        state: store::ReviewDraftState::Drafting,
+        state: store::OutboxState::Queued,
         verdict: store_verdict(draft.verdict),
         body: draft.body,
         updated_at: draft.updated_at,
@@ -237,12 +248,39 @@ pub async fn save_review_draft_impl(
     store.save_review_draft(record, comments).await?;
     let persisted = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
-            REVIEW_DRAFT_TABLE,
+            REVIEW_DRAFTS.name(),
             format!("review draft {} not found after save", draft.id),
         )
     })?;
     let stored_comments = store.list_draft_comments(draft_id).await?;
     Ok(review_draft_dto(persisted, stored_comments))
+}
+
+pub async fn load_review_draft_impl(
+    store: &store::SqlStore,
+    pull_request_id: &str,
+) -> Result<Option<ReviewDraftDto>, Error> {
+    let id = store::RecordId::parse(pull_request_id)?;
+    let live = store
+        .list_review_drafts_for_pull_request(id)
+        .await?
+        .into_iter()
+        .filter(|draft| {
+            matches!(
+                draft.state,
+                store::OutboxState::Queued
+                    | store::OutboxState::Sending
+                    | store::OutboxState::Uncertain
+            )
+        })
+        .max_by_key(|draft| draft.updated_at);
+    match live {
+        Some(draft) => {
+            let comments = store.list_draft_comments(draft.id.clone()).await?;
+            Ok(Some(review_draft_dto(draft, comments)))
+        }
+        None => Ok(None),
+    }
 }
 
 pub async fn delete_draft_comment_impl(
@@ -288,7 +326,7 @@ async fn ensure_submission_target_matches_draft(
     provider: &impl ReviewDraftProvider,
     draft: &store::ReviewDraftRecord,
     request: &SubmitReviewDraftRequest,
-) -> Result<(), Error> {
+) -> Result<String, Error> {
     let pull_request =
         store.find_pull_request(draft.pull_request_id.clone()).await?.ok_or_else(|| {
             missing_record(
@@ -330,7 +368,7 @@ async fn ensure_submission_target_matches_draft(
             reason: format!("{SUBMISSION_TARGET_MISMATCH}: draft {}", draft.id),
         });
     }
-    Ok(())
+    Ok(provider_repository.full_path)
 }
 
 pub async fn submit_review_draft_impl(
@@ -353,35 +391,34 @@ pub async fn submit_review_draft_within(
     let draft_id = store::RecordId::parse(&request.review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
-            REVIEW_DRAFT_TABLE,
+            REVIEW_DRAFTS.name(),
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
-    ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
-    let (draft, stored_comments) = store
+    if draft.state != store::OutboxState::Queued {
+        return Err(Error::Validation {
+            reason: format!("{SUBMISSION_REQUIRES_DRAFTING}: draft {}", draft.id),
+        });
+    }
+    let current_path =
+        ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
+    let server_started_at = provider.server_clock_seconds(request.repository.clone()).await?;
+    let (draft, stored_comments, _submission_guard) = store
         .begin_review_draft_submission(
             draft_id.clone(),
             draft.pull_request_id,
             clock.unix_seconds()?,
+            server_started_at,
         )
         .await?;
 
     let verdict = provider_verdict(draft.verdict);
-    let mut comments = Vec::with_capacity(stored_comments.len());
-    for stored in stored_comments {
-        comments.push(providers::contract::dto::DraftComment {
-            path: stored.comment.path.as_str().to_string(),
-            side: provider_side(stored.comment.side),
-            line: u64::try_from(stored.comment.line_start)
-                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?,
-            body: stored.comment.body,
-        });
-    }
+    let comments = provider_comments(stored_comments)?;
 
     let submission = tokio::time::timeout(
         provider_timeout,
         provider.submit_review(
-            request.repository,
+            ProviderRepository { full_path: current_path, ..request.repository },
             ReviewSubmission {
                 number: request.number,
                 expected_head: draft.head_oid.as_str().to_string(),
@@ -405,19 +442,23 @@ pub async fn submit_review_draft_within(
             land_provider_receipt(store, clock, draft_id, receipt).await
         }
         Ok(Err(err)) => {
-            if matches!(err, Error::ReviewPartiallySubmitted { .. }) {
+            if matches!(
+                err,
+                Error::ReviewPartiallySubmitted { .. } | Error::ReviewDraftCleanupIncomplete { .. }
+            ) {
                 let receipt = ProviderReviewReceipt {
                     confirmed: false,
                     receipt_id: None,
                     detail: err.to_string(),
                 };
-                return land_provider_receipt(store, clock, draft_id, receipt).await;
+                land_provider_receipt(store, clock, draft_id, receipt).await?;
+                return Err(err);
             }
             match store
                 .transition_review_draft_state(
                     draft_id,
-                    store::ReviewDraftState::Submitting,
-                    store::ReviewDraftState::Drafting,
+                    store::OutboxState::Sending,
+                    store::OutboxState::Queued,
                     clock.unix_seconds()?,
                 )
                 .await
@@ -433,6 +474,123 @@ pub async fn submit_review_draft_within(
     }
 }
 
+fn outcome(
+    status: ReviewDraftReconciliationStatus,
+    posted: usize,
+    expected: usize,
+    detail: String,
+) -> Result<ReconcileReviewDraftSubmissionOutcome, Error> {
+    Ok(ReconcileReviewDraftSubmissionOutcome {
+        status,
+        posted: presence_count(posted)?,
+        expected: presence_count(expected)?,
+        detail,
+    })
+}
+
+fn provider_comments(
+    stored_comments: Vec<store::StoredDraftComment>,
+) -> Result<Vec<providers::contract::dto::DraftComment>, Error> {
+    stored_comments
+        .into_iter()
+        .map(|stored| -> Result<_, Error> {
+            let line_start = u64::try_from(stored.comment.line_start)
+                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?;
+            let line_end = u64::try_from(stored.comment.line_end)
+                .map_err(|_| invalid_line(UNREPRESENTABLE_PROVIDER_LINE))?;
+            if line_end < line_start {
+                return Err(invalid_line(INVERTED_COMMENT_RANGE));
+            }
+            Ok(providers::contract::dto::DraftComment {
+                path: stored.comment.path.as_str().to_string(),
+                side: provider_side(stored.comment.side),
+                start_line: (line_start < line_end).then_some(line_start),
+                line: line_end,
+                body: stored.comment.body,
+            })
+        })
+        .collect()
+}
+
+fn presence_count(count: usize) -> Result<u32, Error> {
+    u32::try_from(count).map_err(|_| invalid_line(TOO_MANY_DRAFT_COMMENTS))
+}
+
+pub async fn reconcile_review_draft_submission_impl(
+    store: &store::SqlStore,
+    provider: &impl ReviewDraftProvider,
+    clock: &dyn Clock,
+    request: SubmitReviewDraftRequest,
+) -> Result<ReconcileReviewDraftSubmissionOutcome, Error> {
+    let draft_id = store::RecordId::parse(&request.review_draft_id)?;
+    let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
+        missing_record(
+            REVIEW_DRAFTS.name(),
+            format!("review draft {} not found", request.review_draft_id),
+        )
+    })?;
+    if draft.state != store::OutboxState::Uncertain {
+        return Err(Error::Validation {
+            reason: format!("{RECONCILE_REQUIRES_UNCONFIRMED}: draft {}", draft.id),
+        });
+    }
+    ensure_submission_target_matches_draft(store, provider, &draft, &request).await?;
+    let stored_comments = store.list_draft_comments(draft_id.clone()).await?;
+    let server_started_at = store.find_review_draft_submission_started_at(draft_id.clone()).await?;
+    let presence = provider
+        .reconcile_review(
+            request.repository,
+            ReviewSubmission {
+                number: request.number,
+                expected_head: draft.head_oid.as_str().to_string(),
+                expected_base: Some(draft.base_oid.as_str().to_string()),
+                verdict: provider_verdict(draft.verdict),
+                body: draft.body,
+                comments: provider_comments(stored_comments)?,
+            },
+            server_started_at,
+        )
+        .await?;
+    match presence {
+        ReviewPresence::Posted { expected } => {
+            store.confirm_review_draft_submission(draft_id, clock.unix_seconds()?).await?;
+            outcome(
+                ReviewDraftReconciliationStatus::Submitted,
+                expected,
+                expected,
+                RECONCILE_SUBMITTED_DETAIL.to_owned(),
+            )
+        }
+        ReviewPresence::NotPosted { expected } => {
+            store.reopen_unconfirmed_review_draft(draft_id, clock.unix_seconds()?).await?;
+            outcome(
+                ReviewDraftReconciliationStatus::ReturnedToDraft,
+                0,
+                expected,
+                RECONCILE_RETURNED_DETAIL.to_owned(),
+            )
+        }
+        ReviewPresence::Partial { posted, expected } => outcome(
+            ReviewDraftReconciliationStatus::Partial,
+            posted,
+            expected,
+            RECONCILE_PARTIAL_DETAIL.to_owned(),
+        ),
+        ReviewPresence::Staged { staged, expected } => outcome(
+            ReviewDraftReconciliationStatus::Staged,
+            0,
+            expected,
+            format!("{staged} {RECONCILE_STAGED_DETAIL}"),
+        ),
+        ReviewPresence::Undetermined { expected } => outcome(
+            ReviewDraftReconciliationStatus::Undetermined,
+            0,
+            expected,
+            RECONCILE_UNDETERMINED_DETAIL.to_owned(),
+        ),
+    }
+}
+
 async fn land_provider_receipt(
     store: &store::SqlStore,
     clock: &dyn Clock,
@@ -442,15 +600,12 @@ async fn land_provider_receipt(
     // NGG-343: an unconfirmed write may or may not have landed on
     // the provider, so it lands in a terminal state that autosave
     // cannot revive into a re-submittable Drafting row.
-    let landed = if receipt.confirmed {
-        store::ReviewDraftState::Submitted
-    } else {
-        store::ReviewDraftState::Unconfirmed
-    };
+    let landed =
+        if receipt.confirmed { store::OutboxState::Sent } else { store::OutboxState::Uncertain };
     match store
         .transition_review_draft_state(
             draft_id,
-            store::ReviewDraftState::Submitting,
+            store::OutboxState::Sending,
             landed,
             clock.unix_seconds()?,
         )
@@ -479,17 +634,19 @@ pub struct StaleAnchorRequest {
     pub anchor_head_oid: String,
 }
 
+#[derive(Clone)]
 pub enum PlannedAnchor {
     Fresh(store::RecordId),
     Stale { comment: Box<store::StoredDraftComment>, request: StaleAnchorRequest },
 }
 
+#[derive(Clone)]
 pub struct AnchorReconciliationPlan {
     draft: store::ReviewDraftRecord,
     anchors: Vec<PlannedAnchor>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct ValidatedAnchorResolutions {
     resolutions: Vec<shared_types::AnchorResolution>,
 }
@@ -520,7 +677,7 @@ pub async fn plan_review_draft_anchors(
 ) -> Result<AnchorReconciliationPlan, Error> {
     let draft_id = store::RecordId::parse(&review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
-        missing_record(REVIEW_DRAFT_TABLE, format!("review draft {review_draft_id} not found"))
+        missing_record(REVIEW_DRAFTS.name(), format!("review draft {review_draft_id} not found"))
     })?;
     let stored_comments = store.list_draft_comments(draft_id).await?;
 
@@ -610,7 +767,7 @@ pub async fn apply_review_draft_anchors(
                         .any(|current| current.comment.id == stored_comment.comment.id)
                     {
                         return Err(missing_record(
-                            DRAFT_COMMENT_TABLE,
+                            DRAFT_COMMENTS.name(),
                             format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
                         ));
                     }
@@ -643,7 +800,7 @@ pub async fn ensure_review_draft_anchor_plan_current(
     plan: &AnchorReconciliationPlan,
 ) -> Result<(), Error> {
     let current_draft = store.find_review_draft(plan.draft.id.clone()).await?.ok_or_else(|| {
-        missing_record(REVIEW_DRAFT_TABLE, format!("review draft {} not found", plan.draft.id))
+        missing_record(REVIEW_DRAFTS.name(), format!("review draft {} not found", plan.draft.id))
     })?;
     if current_draft != plan.draft {
         return Err(Error::Validation { reason: STALE_ANCHOR_PLAN.to_string() });
@@ -656,7 +813,7 @@ pub async fn ensure_review_draft_anchor_plan_current(
                 .find(|current| current.comment.id == comment.comment.id)
                 .ok_or_else(|| {
                     missing_record(
-                        DRAFT_COMMENT_TABLE,
+                        DRAFT_COMMENTS.name(),
                         format!("{DELETED_DURING_RELOCATION}: {}", comment.comment.id),
                     )
                 })?;
@@ -743,6 +900,22 @@ pub fn validate_review_draft_anchor_resolutions(
         }
     }
     Ok(ValidatedAnchorResolutions { resolutions })
+}
+
+pub fn resolve_planned_review_draft_anchors(
+    workdir: &str,
+    plan: &AnchorReconciliationPlan,
+) -> Result<ValidatedAnchorResolutions, Error> {
+    let requests = plan.stale_requests();
+    let base_oid = plan.base_oid();
+    let head_oid = plan.head_oid();
+    let resolutions = resolve_review_draft_anchors(
+        workdir.to_owned(),
+        base_oid.to_owned(),
+        head_oid.to_owned(),
+        requests.clone(),
+    )?;
+    validate_review_draft_anchor_resolutions(workdir, base_oid, head_oid, requests, resolutions)
 }
 
 pub fn resolve_review_draft_anchors(

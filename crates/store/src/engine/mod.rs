@@ -1,0 +1,369 @@
+mod bus_thread_index_migration;
+mod committer;
+mod compaction;
+mod dependency_inventory_migration;
+mod dependency_policy_migration;
+mod flow_execution_runs_migration;
+mod foreign_commits;
+mod format;
+mod inspect;
+mod keyspace;
+mod metrics;
+mod multiplan_goal_migration;
+mod peer_metrics;
+mod published;
+mod pull_request_conflict_attempts_migration;
+mod pull_request_refresh_facts_migration;
+mod registry;
+mod repository_settings_migration;
+mod retention;
+mod snapshot;
+mod table;
+mod transfer;
+mod write_set;
+
+use std::{
+    path::Path,
+    sync::{Arc, mpsc},
+    thread::JoinHandle,
+    time::Instant,
+};
+
+use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
+use shared_errors::Error;
+use tokio::sync::watch;
+
+#[cfg(feature = "test-support")]
+pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
+pub use self::{
+    committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
+    compaction::{EngineCompaction, compact_exclusive},
+    format::{
+        ENGINE_FORMAT, MigrationBackup, MigrationStep, backup_path, backup_staging_path,
+        stored_engine_format,
+    },
+    inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
+    keyspace::{
+        DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix, MAX_RECORD_BYTES,
+        PrefixCollision, Record, RecordKey, RecordVersion, prefix_collisions,
+    },
+    metrics::{LatencyPercentiles, METRIC_SAMPLE_WINDOW, MetricsSnapshot, PeerMetrics},
+    peer_metrics::PeerDirectory,
+    registry::{
+        ADVISORY_PACKAGES, ADVISORY_POINTER, ADVISORY_PROVENANCE, ADVISORY_REJECTED,
+        AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED,
+        AGENT_EGRESS_ALLOWED_OVERFLOW, AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS,
+        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, AGENT_RUN_EVENT_CLOCK, AGENT_RUN_INBOX_WAKES,
+        AGENT_RUN_INJECTED_CREDENTIALS, AGENT_RUN_PROCESS_IDENTITY, AGENT_RUN_PROVENANCE,
+        AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT, AGENT_RUN_USAGE,
+        AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_RUNS_BY_GROUP, AGENT_RUNS_BY_SESSION,
+        AGENT_TOOL_CALLS, APP_SETTINGS, AUTHORIZED_REPOSITORIES, BUS_CLOCK_STATE, BUS_DELIVERIES,
+        BUS_DELIVERIES_BY_LEASE_EXPIRY, BUS_DELIVERIES_BY_MESSAGE,
+        BUS_DELIVERIES_BY_RECIPIENT_STATE, BUS_GRANTS, BUS_GRANTS_BY_RECIPIENT, BUS_MAILBOXES,
+        BUS_MESSAGES, BUS_MESSAGES_BY_ID, BUS_MESSAGES_BY_IDEMPOTENCY, BUS_MESSAGES_BY_PARENT,
+        BUS_MESSAGES_BY_SENT_AT, BUS_MESSAGES_BY_THREAD, BUS_PRINCIPALS, BUS_PRINCIPALS_BY_RUN,
+        BUS_PRINCIPALS_BY_SESSION, BUS_RETENTION_CURSOR, BUS_THREADS, COMMIT_COUNTER,
+        CONDITIONAL_REQUEST_VALIDATORS, CONFLICT_AGENT_DRAFT_BY_OPERATION, CONFLICT_AGENT_DRAFTS,
+        DEPENDENCY_INVENTORY, DEPENDENCY_POLICIES, DRAFT_COMMENT_OWNERS, DRAFT_COMMENTS,
+        DURABLE_ACCOUNT_REGISTRY, FLOW_DEFINITIONS, FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS,
+        FLOW_EXECUTIONS_BY_FLOW, FLOW_EXECUTIONS_BY_MULTIPLAN_PR, FLOW_RUNNING_EXECUTIONS,
+        FLOW_SIMULATIONS, FLOW_VERSIONS, FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER,
+        LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER, LEDGER_MARKS, LOCAL_AGENT_REPORTS_BY_SCOPE,
+        LOCAL_AGENT_REVIEW_REPORTS, LOCAL_AGENT_SUGGESTION_RUNS, LOCAL_CHECK_DEFINITIONS,
+        LOCAL_CHECK_RUNS, LOCAL_PULL_REQUEST_PROJECTION_GENERATION, LOCAL_PULL_REQUEST_PROJECTIONS,
+        LOCAL_TASK_LAUNCH_PROFILE, MCP_APPROVAL_BOUNDARIES, MCP_APPROVAL_POLICY_DIGESTS,
+        MCP_APPROVAL_SCOPE, MCP_SERVER_ACTIVATIONS, MCP_TOOL_APPROVALS, MICROVM_RESIDUE,
+        MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE, MODEL_POOL_BINDINGS,
+        MODEL_POOL_BINDINGS_BY_ACCOUNT, MODEL_POOL_BINDINGS_BY_RELEASE,
+        MODEL_POOL_CAPACITY_SAMPLES, MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS,
+        MULTIPLAN_REVISIONS, MULTIPLANS, OUTBOX_OPERATIONS, OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
+        PINNED_REPOSITORIES, POOL_HISTORY_RETENTION, PR_INBOX_LAST_USED_FILTER,
+        PREVIEW_CAPACITY_GUARD, PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS,
+        PREVIEW_VM_OWNERSHIP, PROVIDER_ACCOUNT_TEAM_REFRESHES, PROVIDER_ACCOUNT_TEAMS,
+        PROVIDER_ACCOUNTS, PROVIDER_ACCOUNTS_BY_HOST, PROVIDER_ACCOUNTS_BY_NATURAL_KEY,
+        PROVIDER_PROFILE_GENERATION, PROVIDER_PROFILES, PROVIDER_REPOSITORIES,
+        PROVIDER_REPOSITORIES_BY_FULL_PATH, PROVIDER_REPOSITORIES_BY_REMOTE_ID,
+        PULL_REQUEST_CACHE_REVISIONS, PULL_REQUEST_INBOX_ENTRIES, PULL_REQUEST_INBOX_STATES,
+        PULL_REQUEST_ISSUE_LINKS, PULL_REQUEST_REFRESH_FACTS, PULL_REQUEST_REVIEWERS,
+        PULL_REQUEST_SNAPSHOT_CHECKS, PULL_REQUEST_SNAPSHOT_COMMENTS,
+        PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES,
+        PULL_REQUEST_SNAPSHOT_MANIFESTS, PULL_REQUEST_SYNC_STATES, PULL_REQUESTS,
+        PULL_REQUESTS_BY_REMOTE_ID, PULL_REQUESTS_BY_REPOSITORY, RECENT_REPOSITORIES,
+        REGISTERED_PREFIXES, REMOTE_DEPLOYMENT_CONSENT, REPOSITORIES, REPOSITORY_BY_GIT_DIR,
+        REPOSITORY_COMMAND_OPTIONS, REPOSITORY_CONFIGURATION, REPOSITORY_PROVIDER_LINKS,
+        REPOSITORY_PROVIDER_LINKS_BY_LOCAL, REPOSITORY_PROVIDER_LINKS_BY_PROVIDER,
+        REPOSITORY_SETTINGS, REVIEW_ANALYSES, REVIEW_ANALYSIS_CHUNKS, REVIEW_ANALYSIS_FILE_INDEX,
+        REVIEW_ANALYSIS_NODE_EXPANSIONS, REVIEW_ANALYSIS_SECTIONS, REVIEW_ANALYSIS_SETTINGS,
+        REVIEW_ANALYSIS_TEAMMATES, REVIEW_COMPARISONS, REVIEW_DRAFTS,
+        REVIEW_DRAFTS_BY_PULL_REQUEST, REVIEW_MARK_HEADS, REVIEW_MARKS, REVIEW_PUBLICATION_STATES,
+        SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS, SAVED_PR_VIEW_PRESET_SEEDS,
+        SAVED_PR_VIEWS, STACK_BRANCH_OWNERS, STACK_DROPPED_CHANGE_SEQUENCE, STACK_DROPPED_CHANGES,
+        STACK_GROUP_IMPORTS, STACK_IDENTITIES, STACK_OPERATION_GATES,
+        STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS, STACK_PLAN_DRAFTS, STACK_PLAN_TITLES,
+        STACK_RECORDED_RESOLUTIONS, STACK_RECORDS, STACK_REVISIONS, TRACKER_BINDINGS,
+        TRACKER_CONNECTIONS, WORKSPACE_SESSION, WORKTREE_VIEW_STATE, WORKTREES,
+        WORKTREES_BY_REPOSITORY,
+    },
+    retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
+    snapshot::Snapshot,
+    transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
+    write_set::WriteSet,
+};
+use self::{
+    committer::{QueuedWrite, begin_immediate},
+    foreign_commits::ForeignCommitWatch,
+    format::{
+        MIGRATION_STEPS, migrate, open_database, record_format_marker, refuse_network_filesystem,
+        refuse_newer_format, stored_format,
+    },
+    metrics::EngineMetrics,
+    published::PublishedCounter,
+    table::{
+        ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_commit_counter, write_format_version,
+    },
+};
+use crate::error::{store_err, store_failure};
+
+const OPTIMISTIC_ATTEMPTS: usize = 32;
+
+pub struct Engine {
+    database: Arc<Database>,
+    queue: Option<mpsc::Sender<QueuedWrite>>,
+    committer: Option<JoinHandle<Result<(), Error>>>,
+    published: watch::Receiver<RecordVersion>,
+    metrics: Arc<EngineMetrics>,
+    peers: Option<PeerDirectory>,
+    foreign_commits: Option<ForeignCommitWatch>,
+}
+
+impl Engine {
+    pub fn open(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
+        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Retain)
+    }
+
+    pub fn open_rebuildable(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
+        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Skip)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn open_at(
+        path: &Path,
+        limits: CommitLimits,
+        target_format: u32,
+        steps: &[MigrationStep],
+        backup: MigrationBackup,
+    ) -> Result<Self, Error> {
+        Self::open_with(path, limits, target_format, steps, backup)
+    }
+
+    pub fn open_on_backend(
+        backend: impl redb::StorageBackend,
+        limits: CommitLimits,
+    ) -> Result<Self, Error> {
+        validate(limits)?;
+        let database = Database::builder()
+            .create_with_backend(backend)
+            .map_err(store_err("open", ENGINE_SUBJECT))?;
+        Self::start(database, limits, ENGINE_FORMAT, None)
+    }
+
+    fn open_with(
+        path: &Path,
+        limits: CommitLimits,
+        target_format: u32,
+        steps: &[MigrationStep],
+        backup: MigrationBackup,
+    ) -> Result<Self, Error> {
+        validate(limits)?;
+        refuse_network_filesystem(path)?;
+        refuse_newer_format(path, target_format)?;
+        let mut database = open_database(path, ConcurrencyMode::MultiWriter)?;
+        transfer::sweep_staging(&backup_staging_path(path))?;
+        if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
+            database = migrate(path, database, target_format, steps, backup)?;
+        }
+        let engine = Self::start(database, limits, target_format, Some(path))?;
+        record_format_marker(path, target_format)?;
+        Ok(engine)
+    }
+
+    pub fn import(source: &Path, destination: &Path) -> Result<(), Error> {
+        transfer::import(source, destination)
+    }
+
+    pub fn export(&self, destination: &Path) -> Result<(), Error> {
+        transfer::export(&self.database, destination)
+    }
+
+    fn start(
+        database: Database,
+        limits: CommitLimits,
+        format: u32,
+        path: Option<&Path>,
+    ) -> Result<Self, Error> {
+        let peers = path.map(PeerDirectory::beside);
+        let counter = initialise(&database, format)?;
+        let enrollment = peers.as_ref().map(PeerDirectory::enroll).transpose()?;
+        let database = Arc::new(database);
+        let (published_sender, published) = watch::channel(counter);
+        let published_sender = Arc::new(PublishedCounter::new(published_sender));
+        let foreign_commits = path
+            .map(|path| {
+                ForeignCommitWatch::start(
+                    path,
+                    Arc::clone(&database),
+                    Arc::clone(&published_sender),
+                )
+            })
+            .transpose()?;
+        let (queue, inbox) = mpsc::channel();
+        let metrics = Arc::new(EngineMetrics::new());
+        let committer = committer::spawn(
+            Arc::clone(&database),
+            inbox,
+            Arc::clone(&published_sender),
+            limits,
+            Arc::clone(&metrics),
+            enrollment,
+        )?;
+        Ok(Self {
+            database,
+            queue: Some(queue),
+            committer: Some(committer),
+            published,
+            metrics,
+            peers,
+            foreign_commits,
+        })
+    }
+
+    pub fn submit(&self, set: WriteSet) -> Result<PendingCommit, Error> {
+        let (completion, receipt) = mpsc::sync_channel(1);
+        let queue = self
+            .queue
+            .as_ref()
+            .ok_or_else(|| store_failure("submit", ENGINE_SUBJECT, "engine closed"))?;
+        self.metrics.enqueued();
+        queue.send(QueuedWrite { set, completion, enqueued: Instant::now() }).map_err(|error| {
+            self.metrics.dequeued();
+            store_err("submit", ENGINE_SUBJECT)(error)
+        })?;
+        Ok(PendingCommit::new(receipt))
+    }
+
+    pub fn metrics(&self) -> MetricsSnapshot {
+        self.metrics.snapshot()
+    }
+
+    pub fn peer_metrics(&self) -> Result<Vec<PeerMetrics>, Error> {
+        self.peers.as_ref().map_or_else(|| Ok(Vec::new()), PeerDirectory::read)
+    }
+
+    pub fn inspect(
+        &self,
+        only: Option<&str>,
+        sample_limit: usize,
+    ) -> Result<EngineInspection, Error> {
+        inspect::inspect(&self.snapshot()?, only, sample_limit)
+    }
+
+    pub fn verify(&self) -> Result<Vec<VerifyFinding>, Error> {
+        inspect::verify(&self.snapshot()?)
+    }
+
+    pub fn trim_agent_log(&self) -> Result<AgentLogTrim, Error> {
+        retention::trim_agent_log(self)
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot, Error> {
+        Snapshot::begin(&self.database)
+    }
+
+    pub fn commit_optimistic<T>(
+        &self,
+        mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T), Error>,
+    ) -> Result<T, Error> {
+        let mut remaining = OPTIMISTIC_ATTEMPTS;
+        loop {
+            let (writes, staged) = stage(&self.snapshot()?)?;
+            if writes.is_empty() {
+                return Ok(staged);
+            }
+            match self.submit(writes)?.wait() {
+                Ok(_) => return Ok(staged),
+                Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<RecordVersion> {
+        self.published.clone()
+    }
+
+    pub fn close(mut self) -> Result<(), Error> {
+        self.shutdown()?;
+        let database = Arc::clone(&self.database);
+        drop(self);
+        Arc::into_inner(database)
+            .ok_or_else(|| store_failure("close", ENGINE_SUBJECT, "database still shared"))?
+            .close()
+            .map_err(store_err("close", ENGINE_SUBJECT))
+    }
+
+    fn shutdown(&mut self) -> Result<(), Error> {
+        drop(self.queue.take());
+        let committed = match self.committer.take() {
+            Some(committer) => committer.join().map_err(|_panic| {
+                store_failure("close", ENGINE_SUBJECT, "committer thread panicked")
+            })?,
+            None => Ok(()),
+        };
+        let observed = self.foreign_commits.take().map_or(Ok(()), ForeignCommitWatch::stop);
+        committed.and(observed)
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        drop(self.shutdown());
+    }
+}
+
+fn validate(limits: CommitLimits) -> Result<(), Error> {
+    if let Some(collision) = prefix_collisions(REGISTERED_PREFIXES).first() {
+        let detail = format!("keyspaces {} and {} overlap", collision.first, collision.second);
+        return Err(store_failure("open", ENGINE_SUBJECT, &detail));
+    }
+    if limits.max_batch_writes == 0 || limits.max_batch_delay > MAX_BATCH_DELAY {
+        return Err(store_failure("open", ENGINE_SUBJECT, "commit limits out of range"));
+    }
+    Ok(())
+}
+
+fn initialise(database: &Database, format: u32) -> Result<RecordVersion, Error> {
+    let transaction = begin_immediate(database)?;
+    let counter = {
+        let mut table = transaction
+            .open_table(ENGINE_RECORDS)
+            .map_err(store_err("open_table", ENGINE_SUBJECT))?;
+        let stored = typed_record(&table, &registry::FORMAT_VERSION, &RecordKey::new())?;
+        let counter = typed_record(&table, &registry::COMMIT_COUNTER, &RecordKey::new())?;
+        match (stored.map(|record| record.value), counter.map(|record| record.version)) {
+            (Some(found), _) if found != format => {
+                return Err(Error::Migration { version_found: found, version_expected: format });
+            }
+            (Some(_), Some(counter)) => counter,
+            (None, None) if table.is_empty().map_err(store_err("is_empty", ENGINE_SUBJECT))? => {
+                write_commit_counter(&mut table, RecordVersion::ABSENT)?;
+                write_format_version(&mut table, format)?;
+                RecordVersion::ABSENT
+            }
+            (Some(_), None) | (None, _) => {
+                return Err(store_failure("open", ENGINE_SUBJECT, "engine records incomplete"));
+            }
+        }
+    };
+    transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))?;
+    Ok(counter)
+}

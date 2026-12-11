@@ -1,8 +1,0 @@
-DROP TABLE review_analysis_configured_teammate;
-DROP TABLE review_analysis_settings;
-DROP INDEX review_analysis_node_expansion_shape;
-DROP TABLE review_analysis_node_expansion;
-DROP INDEX review_analysis_invalid_head_pruning;
-DROP INDEX review_analysis_current_lookup;
-DROP TABLE review_analysis;
-DROP TABLE pull_request_review_comparison;

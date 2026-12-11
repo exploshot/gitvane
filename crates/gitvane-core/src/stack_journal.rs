@@ -36,7 +36,7 @@ where
 {
     let handle = tokio::runtime::Handle::try_current()
         .map_err(|_| Error::Ipc { detail: NO_TOKIO_RUNTIME.to_string() })?;
-    handle.block_on(future)
+    tokio::task::block_in_place(|| handle.block_on(future))
 }
 
 impl git_engine::StackOperationJournal for SqlStackOperationJournal {
@@ -96,12 +96,13 @@ impl git_engine::StackOperationJournal for SqlStackOperationJournal {
     }
 
     fn load_resolution(&self, key: &git_engine::StackResolutionKey) -> Result<Option<String>> {
-        block_on(self.store.load_stack_resolution(
-            self.repository_identity.clone(),
-            key.ancestor_tree.to_string(),
-            key.ours_tree.to_string(),
-            key.theirs_tree.to_string(),
-        ))
+        store::load_stack_resolution(
+            &self.store,
+            &self.repository_identity,
+            &key.ancestor_tree.to_string(),
+            &key.ours_tree.to_string(),
+            &key.theirs_tree.to_string(),
+        )
     }
 
     fn record_resolution(
@@ -109,13 +110,14 @@ impl git_engine::StackOperationJournal for SqlStackOperationJournal {
         key: &git_engine::StackResolutionKey,
         tree: String,
     ) -> Result<()> {
-        block_on(self.store.record_stack_resolution(
-            self.repository_identity.clone(),
-            key.ancestor_tree.to_string(),
-            key.ours_tree.to_string(),
-            key.theirs_tree.to_string(),
-            tree,
-        ))
+        store::record_stack_resolution(
+            &self.store,
+            &self.repository_identity,
+            &key.ancestor_tree.to_string(),
+            &key.ours_tree.to_string(),
+            &key.theirs_tree.to_string(),
+            &tree,
+        )
     }
 
     fn begin(&mut self, operation: &StackOperation) -> Result<()> {

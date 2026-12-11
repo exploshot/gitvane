@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal};
 use shared_types::remote_protocol::{
-    ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
-    MIN_FRAME_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
-    RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcMethod,
-    RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
+    ClientHello, HandshakeNonce, JsonRpcVersion, MAX_CHUNKED_REQUEST_BYTES,
+    MAX_CHUNKED_REQUEST_FRAMING_BYTES, MAX_CHUNKED_REQUEST_WIRE_BYTES, MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES, MIN_FRAME_BYTES, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId,
+    RemoteIncarnationId, RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode,
+    RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
+use shared_types::{WorkingFileSaveRequest, WorkingFileVersion};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::remote_codec::{
     ProtocolBinding, RequestReplayGuard, decode_hello, decode_welcome, encode_hello, encode_welcome,
 };
+use workspace_runtime::repository_operation::RepositoryOperation;
 
 const VERSION_SIX: u16 = 6;
 
@@ -17,6 +21,7 @@ const VERSION_SIX: u16 = 6;
 enum FixtureOperation {
     Status {},
     File { path: String },
+    Pair { first: String, second: String },
 }
 
 fn handshake() -> (ClientHello, ServerWelcome) {
@@ -232,6 +237,66 @@ fn frames_are_bounded_before_decode_and_during_encode() {
     let RpcResponse::Success(value) = &mut response else { panic!("expected success fixture") };
     value.result.push("x".repeat(MIN_FRAME_BYTES));
     refuses(codec.encode_response(&response, &request), RemoteProtocolRefusal::FrameTooLarge);
+}
+
+#[test]
+fn chunked_mutation_accepts_exactly_four_mibibytes_of_escaped_edit_text() {
+    let codec = binding();
+    let base = request(1);
+    let mut edit = RpcRequest {
+        jsonrpc: base.jsonrpc,
+        protocol_version: base.protocol_version,
+        session_id: base.session_id,
+        incarnation: base.incarnation,
+        id: base.id,
+        grant_id: base.grant_id,
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::Mutation(MutationOperation::SaveWorkingFile {
+            request: WorkingFileSaveRequest {
+                path: "edit.txt".to_owned(),
+                content: "\n".repeat(MAX_CHUNKED_REQUEST_BYTES),
+                version: WorkingFileVersion {
+                    scope: "scope".to_owned(),
+                    identity: "identity".to_owned(),
+                    blob_oid: "blob".to_owned(),
+                    mode: 0,
+                },
+            },
+        }),
+    };
+    let encoded = codec.encode_transfer_request(&edit).unwrap();
+    assert!(encoded.len() > MAX_CHUNKED_REQUEST_BYTES);
+    assert!(encoded.len() <= MAX_CHUNKED_REQUEST_WIRE_BYTES);
+    let decoded: RpcRequest<RepositoryOperation> = codec.decode_transfer_request(&encoded).unwrap();
+    assert_eq!(serde_json::to_vec(&decoded).unwrap(), encoded);
+
+    let RepositoryOperation::Mutation(MutationOperation::SaveWorkingFile { request }) =
+        &mut edit.params
+    else {
+        panic!("expected edit fixture")
+    };
+    request.content.push('\n');
+    refuses(codec.encode_transfer_request(&edit), RemoteProtocolRefusal::FrameTooLarge);
+    let oversized = serde_json::to_vec(&edit).unwrap();
+    refuses(
+        codec.decode_transfer_request::<RepositoryOperation>(&oversized),
+        RemoteProtocolRefusal::FrameTooLarge,
+    );
+}
+
+#[test]
+fn chunked_mutation_rejects_aggregate_decoded_payload_above_the_framing_allowance() {
+    let codec = binding();
+    let mut request = request(2);
+    let half = MAX_CHUNKED_REQUEST_BYTES / 2 + MAX_CHUNKED_REQUEST_FRAMING_BYTES;
+    request.method = RpcMethod::RepositoryMutation;
+    request.params = FixtureOperation::Pair { first: "x".repeat(half), second: "x".repeat(half) };
+    refuses(codec.encode_transfer_request(&request), RemoteProtocolRefusal::FrameTooLarge);
+    let oversized = serde_json::to_vec(&request).unwrap();
+    refuses(
+        codec.decode_transfer_request::<FixtureOperation>(&oversized),
+        RemoteProtocolRefusal::FrameTooLarge,
+    );
 }
 
 #[test]

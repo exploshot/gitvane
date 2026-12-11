@@ -32,7 +32,7 @@ pub fn break_agent_lease(
     lease_id: &str,
     leases: &LeaseService,
 ) -> Result<(), Error> {
-    let requested = LeaseId::from_hex(lease_id).map_err(|_| not_found(lease_id))?;
+    let requested = parse_agent_lease_id(lease_id)?;
     let snapshot = leases.snapshot().map_err(map_lease_error)?;
     let scoped = snapshot
         .iter()
@@ -61,12 +61,25 @@ pub fn list_admitted_leases(
         .collect()
 }
 
+pub fn list_common_leases(
+    admission: &RepositoryAdmission,
+    leases: &LeaseService,
+) -> Result<Vec<AgentWorktreeLease>, Error> {
+    leases
+        .snapshot()
+        .map_err(map_lease_error)?
+        .into_iter()
+        .filter(|entry| entry.common.as_path() == admission.common())
+        .map(to_dto)
+        .collect()
+}
+
 pub fn break_admitted_lease(
     admission: &RepositoryAdmission,
     lease_id: &str,
     leases: &LeaseService,
 ) -> Result<(), Error> {
-    let requested = LeaseId::from_hex(lease_id).map_err(|_| not_found(lease_id))?;
+    let requested = parse_agent_lease_id(lease_id)?;
     let snapshot = leases.snapshot().map_err(map_lease_error)?;
     let scoped =
         snapshot.iter().any(|entry| entry.lease_id == requested && admitted(entry, admission));
@@ -77,6 +90,10 @@ pub fn break_admitted_lease(
         LeaseError::NotFound => not_found(lease_id),
         other => map_lease_error(other),
     })
+}
+
+pub fn parse_agent_lease_id(lease_id: &str) -> Result<LeaseId, Error> {
+    LeaseId::from_hex(lease_id).map_err(|_| not_found(lease_id))
 }
 
 fn admitted(entry: &LeaseSnapshot, admission: &RepositoryAdmission) -> bool {

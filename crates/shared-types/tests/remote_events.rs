@@ -51,6 +51,22 @@ fn ordered_events_reject_replay_gaps_and_foreign_grants() -> TestResult {
     assert!(event.validate().is_err());
     Ok(())
 }
+
+#[test]
+fn resync_after_epoch_advance_accepts_consumed_producer_sequence() -> TestResult {
+    let mut event = event()?;
+    let mut order = InvalidationOrder::default();
+    order.accept(&event, &event.session_id, &event.incarnation)?;
+    event.epoch = RequestId::new(2)?;
+    event.sequence = RequestId::new(2)?;
+    assert!(order.accept(&event, &event.session_id, &event.incarnation).is_err());
+    event.kind = InvalidationKind::ResyncRequired;
+    order.accept(&event, &event.session_id, &event.incarnation)?;
+    event.kind = InvalidationKind::Changed;
+    event.sequence = RequestId::new(3)?;
+    order.accept(&event, &event.session_id, &event.incarnation)?;
+    Ok(())
+}
 #[test]
 fn ref_count_bytes_and_head_format_are_bounded() -> TestResult {
     let mut event = event()?;

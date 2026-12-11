@@ -12,8 +12,8 @@ pub enum SshDirectoryError {
     HostKeyUnverified,
     #[error("the ssh known-hosts file cannot be used: {reason}")]
     HostTrustUnusable { reason: &'static str },
-    #[error("the remote ssh session failed for an unrecognised reason")]
-    SessionFailed,
+    #[error("the remote ssh session failed{}", .tail.suffix())]
+    SessionFailed { tail: crate::StderrTail },
     #[error("the remote directory does not exist")]
     DirectoryMissing,
     #[error("the remote directory could not be read: permission denied")]

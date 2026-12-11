@@ -1,20 +1,24 @@
 #![cfg(unix)]
 use agents::{
-    LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
-    RepositoryLeaseHolder, RepositoryLeaseStatus, SystemLeaseClock,
+    LeaseClock, LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, SystemLeaseClock,
+    WorkerTiming, start_owned_worker,
 };
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope};
+use shared_types::{BranchHygieneVerdict, BranchRemovalRequest};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
     MutationAdmission, MutationOperation, execute_guarded_mutation, guarded_mutation_path,
 };
+use workspace_runtime::repository_lease_admin::{break_repository_lease, hold_repository_lease};
 use workspace_runtime::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLocalLeaseBackend,
 };
@@ -22,6 +26,12 @@ use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
+const REF_ONLY_BRANCH: &str = "ref-only-target";
+const LEASED_SIBLING: &str = "agent-leased-sibling";
+const IDLE_OWN_WORKTREE_BRANCH: &str = "idle-own-worktree";
+use crate::stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
+
+const MINIMUM_WORKTREE_POPULATION: usize = 3;
 const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const INCUMBENT_OWNER: &str = "incumbent";
 const INCUMBENT_TASK: &str = "incumbent-task";
@@ -31,6 +41,740 @@ const HANDOFF_PARSE_TEST_CHILD: &str = "GITVANE_HANDOFF_PARSE_TEST_CHILD";
 const HANDOFF_PARSE_TEST_NAME: &str =
     "lease_gate::handoff_numeric_values_propagate_parse_failures_as_typed_refusals";
 const HANDOFF_PARSE_TEST_MARKER: &str = "handoff parse refusal checked";
+const SECOND_RUN_ID: &str = "0123456789abcdef0123456789abcdee";
+const PUBLICATION_SWAP_CLOCK_CALL: usize = 2;
+const PUBLICATION_OBSERVATION_CLOCK_CALL: usize = 4;
+const PUBLICATION_SWAP_TIMEOUT: Duration = Duration::from_secs(5);
+const PUBLICATION_WORKER_TTL: Duration = Duration::from_secs(60);
+const PUBLICATION_HEARTBEAT: Duration = Duration::from_secs(20);
+const PUBLICATION_ADVISORY_FILE: &str = "gitvane-lease.json";
+
+struct PublicationSwapClock {
+    calls: AtomicUsize,
+    entered: mpsc::Sender<usize>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl LeaseClock for PublicationSwapClock {
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        if call == PUBLICATION_SWAP_CLOCK_CALL || call == PUBLICATION_OBSERVATION_CLOCK_CALL {
+            self.entered.send(call).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+        }
+        Ok(Duration::ZERO)
+    }
+}
+
+#[tokio::test]
+async fn launch_publishes_to_admitted_gitdir_after_publication_time_path_swap() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    let replacement = root.path().join("replacement");
+    let parked = root.path().join("parked");
+    git2::Repository::init(&repository).unwrap();
+    git2::Repository::init(&replacement).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository).unwrap(),
+            &repository,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&repository).unwrap());
+    let (entered_sender, entered_receiver) = mpsc::channel();
+    let (release_sender, release_receiver) = mpsc::channel();
+    let clock = PublicationSwapClock {
+        calls: AtomicUsize::new(0),
+        entered: entered_sender,
+        release: Mutex::new(release_receiver),
+    };
+    let leases = Arc::new(LeaseService::new(1, Arc::new(clock)).unwrap());
+    let gate = LeaseMutationAdmission::new(scope, Arc::clone(&leases));
+    let worktree = gate.admit_worktree(admission).unwrap();
+    let (launched_sender, launched_receiver) = mpsc::channel();
+    let launch = std::thread::spawn(move || {
+        let worker = start_owned_worker(
+            leases,
+            worktree,
+            "worker",
+            "task",
+            WorkerTiming { ttl: PUBLICATION_WORKER_TTL, heartbeat_interval: PUBLICATION_HEARTBEAT },
+            |_| Ok(()),
+        );
+        launched_sender.send(worker).unwrap();
+    });
+
+    assert_eq!(
+        entered_receiver.recv_timeout(PUBLICATION_SWAP_TIMEOUT).unwrap(),
+        PUBLICATION_SWAP_CLOCK_CALL
+    );
+    std::fs::rename(&repository, &parked).unwrap();
+    std::fs::rename(&replacement, &repository).unwrap();
+    release_sender.send(()).unwrap();
+    assert_eq!(
+        entered_receiver.recv_timeout(PUBLICATION_SWAP_TIMEOUT).unwrap(),
+        PUBLICATION_OBSERVATION_CLOCK_CALL
+    );
+    assert!(parked.join(".git").join(PUBLICATION_ADVISORY_FILE).is_file());
+    assert!(!repository.join(".git").join(PUBLICATION_ADVISORY_FILE).exists());
+    release_sender.send(()).unwrap();
+    let worker = launched_receiver.recv_timeout(PUBLICATION_SWAP_TIMEOUT).unwrap().unwrap();
+    assert!(worker.wait().await.is_err());
+    launch.join().unwrap();
+}
+
+#[test]
+fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let path = root.path().canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let admission = Arc::new(scope.admit(&path).expect("repository admission"));
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let agent_root = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+    let first_path = agent_root.join(INCUMBENT_LEASE_ID);
+    let second_path = agent_root.join(SECOND_RUN_ID);
+    let mut first = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &first_path)
+        .expect("first run lease");
+    let mut second = gate
+        .acquire_run_lease(Arc::clone(&admission), REQUESTER_OWNER, INCUMBENT_TASK, &second_path)
+        .expect("second run lease");
+    assert_ne!(first.grant().record().worktree_path(), second.grant().record().worktree_path());
+    assert!(matches!(
+        gate.acquire_run_lease(
+            Arc::clone(&admission),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+            &first_path
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    first.release_checkout_coordination().expect("first worktree created");
+    second.release_checkout_coordination().expect("second worktree created");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout during active runs");
+    checkout.release().expect("release checkout");
+    let guard = gate.acquire(Arc::clone(&admission)).expect("mutation during active runs");
+    guard.execute_with_publication(&mut |_| Ok(())).expect("publish during active runs");
+    assert!(matches!(
+        gate.acquire_run_lease(
+            Arc::clone(&admission),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+            &first_path
+        ),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    first.release().expect("release first run");
+    second.release().expect("release second run");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout lease");
+    assert!(matches!(
+        gate.acquire_run_lease(
+            Arc::clone(&admission),
+            INCUMBENT_OWNER,
+            INCUMBENT_TASK,
+            &first_path
+        ),
+        Err(Error::WorktreeOccupiedByAgent {
+            worktree_path,
+            owner,
+            task_id,
+        }) if worktree_path == path.display().to_string()
+            && owner == REQUESTER_OWNER
+            && task_id == INCUMBENT_TASK
+    ));
+    checkout.release().expect("release checkout");
+
+    let incumbent = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        INCUMBENT_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("incumbent checkout lease");
+    let broken = break_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        &incumbent.view().lease_id,
+    )
+    .expect("break root lease");
+    assert_eq!(
+        broken.state,
+        workspace_runtime::repository_lease_admin::RepositoryLeaseState::Broken
+    );
+    assert!(incumbent.release().is_err());
+    let mut run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &first_path)
+        .expect("run lease after broken root");
+    run.release_checkout_coordination().expect("worktree created after broken root");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout during active recovered run");
+    checkout.release().expect("release checkout");
+    run.release().expect("release run");
+    let checkout = hold_repository_lease(scope, admission, REQUESTER_OWNER, INCUMBENT_TASK)
+        .expect("checkout after run");
+    checkout.release().expect("release checkout");
+}
+
+#[test]
+fn repository_reservation_modes_scope_refusal_by_operation() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let path = root.path().canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let admission = Arc::new(scope.admit(&path).expect("repository admission"));
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+    let other_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
+    let mut run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .expect("run lease");
+    run.release_checkout_coordination().expect("run worktree created");
+    let removals = [
+        MutationOperation::RemoveWorktree {
+            worktree_path: run_path.display().to_string(),
+            force: 0,
+        },
+        MutationOperation::RemoveWorktreeRegistration {
+            worktree_path: run_path.display().to_string(),
+        },
+        MutationOperation::RemoveWorktreeWithBranch {
+            request: shared_types::WorktreeRemoveWithBranchRequest {
+                worktree_path: run_path.display().to_string(),
+                branch_name: REF_ONLY_BRANCH.to_owned(),
+            },
+            force: 0,
+        },
+        MutationOperation::WorktreeLock {
+            request: shared_types::WorktreeLockRequest {
+                worktree_path: run_path.display().to_string(),
+                locked: true,
+                reason: None,
+            },
+        },
+    ];
+    assert_eq!(removals.len(), 4);
+    for operation in &removals {
+        assert!(
+            matches!(
+                gate.acquire_for_operation(Arc::clone(&admission), operation),
+                Err(Error::WorktreeOccupiedByAgent { .. })
+            ),
+            "{} must be refused on a live run checkout",
+            operation.command_name()
+        );
+    }
+    let unrelated = MutationOperation::RemoveWorktree {
+        worktree_path: other_path.display().to_string(),
+        force: 0,
+    };
+    gate.acquire_for_operation(Arc::clone(&admission), &unrelated)
+        .expect("removal of an unleased path is admitted")
+        .execute_with_publication(&mut |_| Ok(()))
+        .expect("publish unrelated removal");
+    let purge = MutationOperation::PurgeHistory {
+        request: PurgeRequest {
+            paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+            refs: RefScope::All,
+            replace_text: Vec::new(),
+            prune_empty: PruneEmpty::Drop,
+            dry_run: false,
+            add_to_gitignore: false,
+            expected_plan_fingerprint: None,
+        },
+    };
+    assert!(matches!(
+        gate.acquire_for_operation(Arc::clone(&admission), &purge),
+        Err(Error::RepositoryLeaseBusy { .. })
+    ));
+    assert!(matches!(
+        gate.acquire_for_operation(Arc::clone(&admission), &MutationOperation::PruneWorktrees {}),
+        Err(Error::RepositoryLeaseBusy { .. })
+    ));
+    gate.acquire_for_operation(
+        Arc::clone(&admission),
+        &MutationOperation::IgnoreFile { file: "target".to_owned() },
+    )
+    .expect("user checkout mutation admitted during a run")
+    .execute_with_publication(&mut |_| Ok(()))
+    .expect("publish user checkout mutation");
+    run.release().expect("release run");
+    gate.acquire_for_operation(Arc::clone(&admission), &purge)
+        .expect("purge admitted after the run lease is released");
+}
+
+#[test]
+fn occupied_repository_lease_reports_linked_holder_worktree() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let repository = git2::Repository::init(root.path()).expect("repository initialized");
+    std::fs::write(root.path().join("fixture"), "fixture\n").expect("fixture written");
+    let mut index = repository.index().expect("repository index");
+    index.add_path(Path::new("fixture")).expect("fixture staged");
+    index.write().expect("index written");
+    let tree = repository.find_tree(index.write_tree().expect("tree written")).expect("tree found");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let requester_path = root.path().canonicalize().expect("requester path");
+    let holder_name = "linked-holder";
+    git_engine::add_worktree(
+        requester_path.to_str().expect("requester UTF-8"),
+        holder_name,
+        holder_name,
+        holder_name,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("holder worktree created");
+    let holder_path = requester_path.join(holder_name).canonicalize().expect("holder path");
+    assert_ne!(requester_path, holder_path);
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [&requester_path, &holder_path] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).expect("repository identity"),
+                path,
+                GrantSource::UserDialog,
+            )
+            .expect("repository grant");
+    }
+    let requester = Arc::new(scope.admit(&requester_path).expect("requester admission"));
+    let holder = Arc::new(scope.admit(&holder_path).expect("holder admission"));
+    let held = hold_repository_lease(Arc::clone(&scope), holder, INCUMBENT_OWNER, INCUMBENT_TASK)
+        .expect("holder lease");
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
+    let gate = LeaseMutationAdmission::new(scope, leases);
+    let run_path =
+        requester.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
+    assert!(matches!(
+        gate.acquire_run_lease(
+            Arc::clone(&requester),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+            &run_path,
+        ),
+        Err(Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id })
+            if worktree_path == holder_path.display().to_string()
+                && owner == INCUMBENT_OWNER
+                && task_id == INCUMBENT_TASK
+    ));
+    assert!(matches!(
+        gate.acquire(requester),
+        Err(Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id })
+            if worktree_path == holder_path.display().to_string()
+                && owner == INCUMBENT_OWNER
+                && task_id == INCUMBENT_TASK
+    ));
+    held.release().expect("holder lease released");
+}
+
+#[test]
+fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(root.path()).unwrap();
+    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("fixture")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tip =
+        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let main = root.path().canonicalize().unwrap();
+    let branch = "cleanup-target";
+    git_engine::add_worktree(
+        main.to_str().unwrap(),
+        branch,
+        branch,
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let target = main.join(branch).canonicalize().unwrap();
+    let sibling_name = "mutation-sibling";
+    git_engine::add_worktree(
+        main.to_str().unwrap(),
+        sibling_name,
+        sibling_name,
+        sibling_name,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let sibling = main.join(sibling_name).canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [&main, &target, &sibling] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).unwrap(),
+                path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+    }
+    let cleanup_leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
+    let worker_leases = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
+    let cleanup_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&cleanup_leases));
+    let worker_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&worker_leases));
+    let main_admission = Arc::new(scope.admit(&main).unwrap());
+    let target_admission = Arc::new(scope.admit(&target).unwrap());
+    let sibling_admission = Arc::new(scope.admit(&sibling).unwrap());
+    let worktree = worker_gate.admit_worktree(Arc::clone(&target_admission)).unwrap();
+    let sibling_worktree = cleanup_gate.admit_worktree(Arc::clone(&sibling_admission)).unwrap();
+    let sibling_owner = cleanup_leases.open_session("sibling-worker").unwrap();
+    let owner = worker_leases.open_session("worker").unwrap();
+    let operation = MutationOperation::CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate {
+            branch_name: branch.to_owned(),
+            tip_oid: tip.to_string(),
+        },
+        condition: git_engine::BranchCleanupCondition::Head,
+    };
+    let durable = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&target_admission),
+        INCUMBENT_OWNER,
+        INCUMBENT_TASK,
+    )
+    .unwrap();
+    assert!(matches!(
+        cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
+        Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
+            if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
+    ));
+    durable.release().unwrap();
+    let mutation = worker_gate.acquire(sibling_admission).unwrap();
+    assert!(matches!(
+        cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
+        Err(Error::RepositoryLeaseBusy { .. })
+    ));
+    mutation.release().unwrap();
+    let held = worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
+    assert!(matches!(
+        cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
+        Err(Error::AgentLeaseAdvisoryBusy)
+    ));
+    drop(held);
+
+    let backend =
+        RepositoryLocalLeaseBackend::new(Arc::clone(&scope), Arc::clone(&main_admission)).unwrap();
+    assert!(backend.live_record().unwrap().is_none());
+    let cleanup = cleanup_gate.acquire_for_operation(main_admission, &operation).unwrap();
+    assert!(matches!(
+        cleanup_leases.acquire(&sibling_owner, &sibling_worktree, "task", Duration::from_secs(60)),
+        Err(LeaseError::Occupied)
+    ));
+    assert!(matches!(
+        worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)),
+        Err(LeaseError::Occupied)
+    ));
+    assert!(matches!(
+        hold_repository_lease(
+            Arc::clone(&scope),
+            Arc::clone(&target_admission),
+            INCUMBENT_OWNER,
+            INCUMBENT_TASK,
+        ),
+        Err(Error::RepositoryScopeBusy)
+    ));
+    cleanup.release().unwrap();
+    hold_repository_lease(scope, target_admission, INCUMBENT_OWNER, INCUMBENT_TASK)
+        .unwrap()
+        .release()
+        .unwrap();
+    assert!(worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).is_ok());
+}
+
+#[test]
+fn runtime_mutation_record_on_another_worktree_gives_neutral_cleanup_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(root.path()).unwrap();
+    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("fixture")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tip =
+        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let main = root.path().canonicalize().unwrap();
+    let branch = "idle-cleanup-target";
+    let busy_name = "mutating-sibling";
+    for name in [branch, busy_name] {
+        git_engine::add_worktree(
+            main.to_str().unwrap(),
+            name,
+            name,
+            name,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+    }
+    let busy_path = main.join(busy_name).canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [&main, &busy_path] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).unwrap(),
+                path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+    }
+    let cleanup_gate = LeaseMutationAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap()),
+    );
+    let mutating_gate = LeaseMutationAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap()),
+    );
+    let main_admission = Arc::new(scope.admit(&main).unwrap());
+    let busy_admission = Arc::new(scope.admit(&busy_path).unwrap());
+    let operation = MutationOperation::CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate {
+            branch_name: branch.to_owned(),
+            tip_oid: tip.to_string(),
+        },
+        condition: git_engine::BranchCleanupCondition::Head,
+    };
+
+    let mutation = mutating_gate.acquire(busy_admission).unwrap();
+    let refusal = cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation);
+    assert!(!matches!(refusal, Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy { .. })));
+    mutation.release().unwrap();
+    cleanup_gate.acquire_for_operation(main_admission, &operation).unwrap().release().unwrap();
+}
+
+struct AgentLeaseElsewhere {
+    _root: tempfile::TempDir,
+    scope: Arc<RepositoryScope>,
+    main: PathBuf,
+    tip: String,
+    gate: LeaseMutationAdmission,
+    leased_path: PathBuf,
+}
+
+fn agent_lease_elsewhere()
+-> (AgentLeaseElsewhere, workspace_runtime::repository_lease_admin::RepositoryLeaseHold) {
+    let root = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(root.path()).unwrap();
+    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("fixture")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tip =
+        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    repository.branch(REF_ONLY_BRANCH, &repository.find_commit(tip).unwrap(), false).unwrap();
+    let main = root.path().canonicalize().unwrap();
+    for name in [LEASED_SIBLING, IDLE_OWN_WORKTREE_BRANCH] {
+        git_engine::add_worktree(
+            main.to_str().unwrap(),
+            name,
+            name,
+            name,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .unwrap();
+    }
+    let leased_path = main.join(LEASED_SIBLING).canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let idle_path = main.join(IDLE_OWN_WORKTREE_BRANCH).canonicalize().unwrap();
+    for path in [&main, &leased_path, &idle_path] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).unwrap(),
+                path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+    }
+    let worktrees = git_engine::list_worktrees(main.to_str().unwrap()).unwrap();
+    assert!(worktrees.len() >= MINIMUM_WORKTREE_POPULATION);
+    assert_eq!(
+        worktrees
+            .iter()
+            .filter(|worktree| worktree.branch_name.as_deref() == Some(REF_ONLY_BRANCH))
+            .count(),
+        0
+    );
+    let held = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&leased_path).unwrap()),
+        INCUMBENT_OWNER,
+        INCUMBENT_TASK,
+    )
+    .unwrap();
+    let gate = LeaseMutationAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap()),
+    );
+    (
+        AgentLeaseElsewhere { _root: root, scope, main, tip: tip.to_string(), gate, leased_path },
+        held,
+    )
+}
+
+#[test]
+fn non_runtime_agent_lease_on_another_worktree_never_fails_or_names_a_ref_only_branch() {
+    let (fixture, held) = agent_lease_elsewhere();
+    let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());
+    let operation = MutationOperation::CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate {
+            branch_name: REF_ONLY_BRANCH.to_owned(),
+            tip_oid: fixture.tip.clone(),
+        },
+        condition: git_engine::BranchCleanupCondition::Head,
+    };
+    let refusal = fixture.gate.acquire_for_operation(admission, &operation);
+    assert!(!matches!(
+        &refusal,
+        Err(Error::WorktreeOccupiedByAgent { worktree_path, .. })
+            if *worktree_path == fixture.leased_path.display().to_string()
+    ));
+    assert!(matches!(refusal, Err(Error::RepositoryLeaseBusy { .. })));
+    held.release().unwrap();
+}
+
+#[test]
+fn ref_only_cleanup_is_busy_while_a_branch_with_its_own_worktree_proceeds() {
+    let (fixture, held) = agent_lease_elsewhere();
+    let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());
+    let worktrees = git_engine::list_worktrees(fixture.main.to_str().unwrap()).unwrap();
+    let owning = |branch: &str| {
+        worktrees.iter().filter(|worktree| worktree.branch_name.as_deref() == Some(branch)).count()
+    };
+    assert!(worktrees.len() >= MINIMUM_WORKTREE_POPULATION);
+    assert_eq!(owning(REF_ONLY_BRANCH), 0);
+    assert_eq!(owning(IDLE_OWN_WORKTREE_BRANCH), 1);
+    let cleanup = |branch: &str| MutationOperation::CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate {
+            branch_name: branch.to_owned(),
+            tip_oid: fixture.tip.clone(),
+        },
+        condition: git_engine::BranchCleanupCondition::Head,
+    };
+    let ref_only =
+        fixture.gate.acquire_for_operation(Arc::clone(&admission), &cleanup(REF_ONLY_BRANCH));
+    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy { .. })));
+    let own =
+        fixture.gate.acquire_for_operation(admission, &cleanup(IDLE_OWN_WORKTREE_BRANCH)).unwrap();
+    own.release().unwrap();
+    held.release().unwrap();
+}
+
+#[test]
+fn remove_branch_and_worktree_with_a_lease_on_another_worktree_does_not_name_it() {
+    let (fixture, held) = agent_lease_elsewhere();
+    let admission = Arc::new(fixture.scope.admit(&fixture.main).unwrap());
+    let removal = |branch: &str| MutationOperation::RemoveBranchAndWorktree {
+        base_ref: "HEAD".to_owned(),
+        request: BranchRemovalRequest {
+            branch_name: branch.to_owned(),
+            observed_tip_oid: fixture.tip.clone(),
+            observed_verdict: BranchHygieneVerdict::Fresh,
+        },
+    };
+    let ref_only =
+        fixture.gate.acquire_for_operation(Arc::clone(&admission), &removal(REF_ONLY_BRANCH));
+    assert!(!matches!(&ref_only, Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(matches!(ref_only, Err(Error::RepositoryLeaseBusy { .. })));
+    let idle =
+        fixture.gate.acquire_for_operation(admission, &removal(IDLE_OWN_WORKTREE_BRANCH)).unwrap();
+    idle.release().unwrap();
+    held.release().unwrap();
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn created_run_worktree_unlocks_retained_checkout_coordination() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let path = root.path().canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let admission = Arc::new(scope.admit(&path).expect("repository admission"));
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+
+    let mut run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .expect("run lease");
+    let inherited = run
+        .clone_coordination_guard_for_test()
+        .expect("duplicate coordination descriptor")
+        .expect("run coordination descriptor");
+    run.release_checkout_coordination().expect("worktree created");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout during run with retained descriptor");
+    assert!(inherited.metadata().is_ok());
+    checkout.release().expect("release checkout");
+    run.release().expect("release run lease");
+
+    let mut run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .expect("run lease");
+    let inherited = run
+        .clone_coordination_guard_for_test()
+        .expect("duplicate coordination descriptor")
+        .expect("run coordination descriptor");
+    run.release_checkout_coordination().expect("worktree created");
+    let checkout = hold_repository_lease(scope, admission, REQUESTER_OWNER, INCUMBENT_TASK)
+        .expect("checkout during run with retained descriptor");
+    assert!(inherited.metadata().is_ok());
+    checkout.release().expect("release checkout");
+    drop(run);
+}
 
 fn assert_handoff_parse_child_refuses(executable: &Path, descriptor: &str, fence: &str) {
     let output = Command::new(executable)
@@ -60,9 +804,8 @@ fn handoff_numeric_values_propagate_parse_failures_as_typed_refusals() {
             )
             .expect("repository grant");
         let admission = Arc::new(scope.admit(&path).expect("repository admission"));
-        let leases = Arc::new(
-            LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
-        );
+        let leases =
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
         let gate = LeaseMutationAdmission::new(scope, leases);
         assert!(matches!(gate.acquire(admission), Err(Error::RepositoryLeaseHandoffRefused)));
         println!("{HANDOFF_PARSE_TEST_MARKER}");
@@ -110,7 +853,7 @@ fn occupied_mutation_refusal_names_incumbent_repository_lease_owner() {
     )
     .unwrap();
     let _incumbent_permit = incumbent_backend.try_acquire(request).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope, leases);
     let error = match gate.acquire(admission) {
         Ok(_) => panic!("occupied repository lease was acquired"),
@@ -151,9 +894,9 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
     )
     .unwrap();
     let _permit = backend.try_acquire(lease_request).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases));
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let request = PurgeRequest {
         paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
         refs: RefScope::All,
@@ -170,13 +913,16 @@ async fn history_purge_refuses_when_repository_lease_is_held_elsewhere() {
         MutationOperation::PurgeHistory { request },
         None,
         gate,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap_err();
     assert!(matches!(
         error,
-        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+        Error::RepositoryLeaseBusy { owner, task_id, .. }
             if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
     ));
 }
@@ -194,7 +940,7 @@ fn non_utf8_mutation_path_settles_acquired_guard() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases);
     let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
     let invalid = PathBuf::from(std::ffi::OsString::from_vec(vec![INVALID_UTF8_BYTE]));
@@ -231,7 +977,7 @@ impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAcqu
 
 #[cfg(feature = "lease-test-support")]
 #[test]
-fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
+fn first_acquisition_contention_reports_repository_lease_busy() {
     use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::ControlBoundWritten;
 
     let root = tempfile::tempdir().unwrap();
@@ -250,7 +996,7 @@ fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
     let first_gate = Arc::new(
         LeaseMutationAdmission::new(
             scope.clone(),
-            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
         )
         .with_test_hook(Arc::new(PauseAcquisition {
             phase: ControlBoundWritten,
@@ -260,7 +1006,7 @@ fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
     );
     let contender_gate = LeaseMutationAdmission::new(
         scope.clone(),
-        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
     );
     let admission = Arc::new(scope.admit(&path).unwrap());
     let acquiring = std::thread::spawn(move || first_gate.acquire(admission));
@@ -273,11 +1019,10 @@ fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
         Err(error) => error,
     };
     drop(first.unwrap());
-    assert!(matches!(
-        error,
-        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
-            if owner == "unknown" && task_id == "establishing"
-    ));
+    assert!(matches!(&error, Error::RepositoryScopeBusy));
+    assert_eq!(error.code(), "repository_scope_busy");
+    assert!(!error.to_string().contains("checkout coordination"));
+    assert!(!error.to_string().contains("establishing"));
 }
 
 #[tokio::test]
@@ -311,13 +1056,13 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             )
             .unwrap();
     }
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
     let worktree = gate.admit_worktree(Arc::new(scope.admit(&target).unwrap())).unwrap();
     let owner = leases.open_session("worker").unwrap();
     let worker = leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
     let permit = worker.begin_mutation().unwrap();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     for broken in [false, true] {
         if broken {
             leases.break_lease(worker.id()).unwrap();
@@ -332,7 +1077,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             },
             None,
             gate.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::mutations::GuardedMutationSettings {
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
         )
         .await
         .unwrap_err();
@@ -354,7 +1102,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         },
         None,
         gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap();
@@ -389,7 +1140,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             vec![identity.as_str().to_owned()]
         );
     }
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
     assert!(matches!(
         gate.admit_worktree(Arc::new(foreign.admit(&path).unwrap())),
@@ -403,7 +1154,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         guard.checkpoint(),
         Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == path
     ));
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let mut refused = Vec::new();
     for regranted in [false, true] {
         if regranted {
@@ -415,10 +1166,14 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
             scope.clone(),
             &scheduler,
             admission.clone(),
-            MutationOperation::StageFile { path: "file.txt".into() },
-            None,
             gate.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::mutations::AdmittedMutationRequest {
+                operation: MutationOperation::StageFile { path: "file.txt".into() },
+                job: None,
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                submodule_source: None,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
             || Ok(()),
         )
         .await;
@@ -448,10 +1203,14 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         scope.clone(),
         &scheduler,
         Arc::new(scope.admit(&path).unwrap()),
-        MutationOperation::StageFile { path: "file.txt".into() },
-        None,
         gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::AdmittedMutationRequest {
+            operation: MutationOperation::StageFile { path: "file.txt".into() },
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            submodule_source: None,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
         || Ok(()),
     )
     .await
@@ -469,7 +1228,10 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         MutationOperation::StageFile { path: "missing.txt".into() },
         None,
         gate,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await;
     assert!(
@@ -495,7 +1257,7 @@ fn publication_unwind_releases_and_revoked_release_stays_close_only() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases);
     let admission = Arc::new(scope.admit(&path).unwrap());
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -577,7 +1339,7 @@ fn publication_unlock_failure_is_returned_to_the_mutation_caller() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases)
         .with_test_hook(Arc::new(PublicationUnlockFailure));
     let guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
@@ -596,7 +1358,7 @@ fn release_failure_preserves_callback_error_and_panic_payload() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases).with_test_hook(Arc::new(
         ReleaseFailure(
             workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseUnlock,
@@ -632,7 +1394,7 @@ fn release_failure_settles_success_and_checkpoint_refusal() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = LeaseMutationAdmission::new(scope.clone(), leases).with_test_hook(Arc::new(
         ReleaseFailure(
             workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseUnlock,
@@ -665,7 +1427,7 @@ fn preframe_release_failure_allows_higher_fence_reacquisition() {
     let identity = repository_identity_from_directory(&path).unwrap();
     let scope = Arc::new(RepositoryScope::default());
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let failing =
         LeaseMutationAdmission::new(scope.clone(), leases.clone())
             .with_test_hook(Arc::new(ReleaseFailure(
@@ -721,7 +1483,7 @@ fn release_preserves_repository_lease_error_codes() {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let cases = [
         (LeaseError::StateUnavailable, "repository_lease_state_unavailable"),
         (
@@ -764,4 +1526,203 @@ fn release_preserves_repository_lease_error_codes() {
             expected_code == "repository_lease_invalid_input"
         );
     }
+}
+
+#[tokio::test]
+async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
+    const IGNORED_SECOND: &str = "second-owner.log";
+    const IGNORED_THIRD: &str = "first-owner.log";
+    const IDLE_MUTATION_BUDGET: Duration = Duration::from_secs(2);
+
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let idle_gate = Arc::new(LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    ));
+    let _idle_worktree = idle_gate.admit_worktree(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let _idle_backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    let second_gate = Arc::new(LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    ));
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    for (gate, file) in [(second_gate, IGNORED_SECOND), (idle_gate, IGNORED_THIRD)] {
+        let started = std::time::Instant::now();
+        execute_guarded_mutation(
+            scope.clone(),
+            &scheduler,
+            path.clone(),
+            MutationOperation::IgnoreFile { file: file.to_owned() },
+            None,
+            gate,
+            workspace_runtime::mutations::GuardedMutationSettings {
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(started.elapsed() < IDLE_MUTATION_BUDGET);
+    }
+    let ignore = std::fs::read_to_string(path.join(".gitignore")).unwrap();
+    assert!(ignore.contains(IGNORED_SECOND));
+    assert!(ignore.contains(IGNORED_THIRD));
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn run_lease_taken_between_check_and_acquire_is_refused() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::AfterRunLeaseCheck;
+
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
+    let plain_gate = LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    );
+    let mut earlier_run = plain_gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .unwrap();
+    earlier_run.release_checkout_coordination().unwrap();
+    earlier_run.release().unwrap();
+    let (reached, wait) = std::sync::mpsc::channel();
+    let (resume, continue_acquire) = std::sync::mpsc::channel();
+    let hooked_gate = Arc::new(
+        LeaseMutationAdmission::new(
+            scope.clone(),
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+        )
+        .with_test_hook(Arc::new(PauseAcquisition {
+            phase: AfterRunLeaseCheck,
+            reached,
+            resume: std::sync::Mutex::new(continue_acquire),
+        })),
+    );
+    let mutation_admission = Arc::clone(&admission);
+    let mutating = std::thread::spawn(move || {
+        hooked_gate.acquire_for_operation(mutation_admission, &MutationOperation::PruneWorktrees {})
+    });
+    wait.recv_timeout(Duration::from_secs(4)).unwrap();
+    let racing_run = plain_gate.acquire_run_lease(
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+        &run_path,
+    );
+    resume.send(()).unwrap();
+    let mutation = mutating.join().unwrap();
+    assert!(
+        racing_run.is_err(),
+        "a run lease was granted after the live-run check and before the repository lease"
+    );
+    drop(mutation.unwrap());
+}
+
+const RUN_LEASE_FILE_PREFIX: &str = "gitvane-lease-run-";
+const RUN_LOCK_SUFFIX: &str = ".lock";
+const RUN_CONTROL_SUFFIX: &str = "-control";
+const BACKUP_MARKER: &str = ".backup-";
+const MINIMUM_BACKUPS: usize = 1;
+const LOCK_IDENTITIES_PER_SLOT: usize = 2;
+const HEADER_IDENTITIES: usize = 1;
+
+fn change_run_lease_devices(common: &Path, run_id: &str) {
+    let open = |suffix: &str| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(common.join(format!("{RUN_LEASE_FILE_PREFIX}{run_id}{suffix}")))
+            .unwrap()
+    };
+    let lock = open(RUN_LOCK_SUFFIX);
+    for offset in [0, LOCK_SLOT_SIZE] {
+        rewrite_stored_devices(&lock, offset, LOCK_SLOT_SIZE, LOCK_IDENTITIES_PER_SLOT).unwrap();
+    }
+    let control = open(RUN_CONTROL_SUFFIX);
+    rewrite_stored_devices(&control, 0, CONTROL_HEADER_SIZE, HEADER_IDENTITIES).unwrap();
+}
+
+#[tokio::test]
+async fn prune_from_a_linked_worktree_repairs_run_leases_with_a_stale_stored_device() {
+    let root = tempfile::tempdir().unwrap();
+    let main = root.path().canonicalize().unwrap().join("main");
+    let repository = git2::Repository::init(&main).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tree = repository.find_tree(repository.index().unwrap().write_tree().unwrap()).unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let linked = root.path().canonicalize().unwrap().join("linked");
+    repository.worktree("linked", &linked, None).unwrap();
+    let stale = root.path().canonicalize().unwrap().join("stale");
+    repository.worktree("stale", &stale, None).unwrap();
+    std::fs::remove_dir_all(&stale).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&main).unwrap(),
+            &main,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&main).unwrap());
+    let gate = Arc::new(LeaseMutationAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    ));
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+    gate.acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .unwrap()
+        .release()
+        .unwrap();
+    change_run_lease_devices(admission.common(), INCUMBENT_LEASE_ID);
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+
+    let pruned = execute_guarded_mutation(
+        Arc::clone(&scope),
+        &scheduler,
+        linked.clone(),
+        MutationOperation::PruneWorktrees {},
+        None,
+        Arc::clone(&gate) as Arc<dyn MutationAdmission>,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::HonourCaller,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
+    )
+    .await
+    .unwrap()
+    .into_prune_worktrees()
+    .unwrap();
+
+    assert_eq!(pruned.pruned_registrations.len(), 1);
+    let backups = std::fs::read_dir(admission.common())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(RUN_LEASE_FILE_PREFIX) && name.contains(BACKUP_MARKER))
+        .count();
+    assert!(backups >= MINIMUM_BACKUPS);
 }

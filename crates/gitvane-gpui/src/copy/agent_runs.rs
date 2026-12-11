@@ -1,0 +1,263 @@
+pub const AGENT_RUNS_SEPARATOR: &str = " · ";
+pub const AGENT_RUNS_NOT_REPORTED: &str = "Not reported";
+pub const AGENT_RUNS_MODE_FLOWS: &str = "Flows";
+
+pub fn agent_runs_active_count(count: usize) -> String {
+    format!("{count} active")
+}
+
+pub fn or_not_reported<T>(value: Option<T>, text: impl FnOnce(T) -> String) -> String {
+    value.map_or_else(|| AGENT_RUNS_NOT_REPORTED.to_owned(), text)
+}
+
+pub fn agent_runs_progress_steps(completed: u32, total: u32) -> String {
+    format!("{completed} of {total} steps")
+}
+
+pub fn agent_runs_tokens(tokens: u64) -> String {
+    format!("{tokens} tokens")
+}
+
+pub fn agent_runs_cost_usd(micros: u64) -> String {
+    const MICROS_PER_DOLLAR: u64 = 1_000_000;
+    const MICROS_PER_CENT: u64 = 10_000;
+    let dollars = micros / MICROS_PER_DOLLAR;
+    let cents = (micros % MICROS_PER_DOLLAR) / MICROS_PER_CENT;
+    format!("${dollars}.{cents:02}")
+}
+
+pub fn agent_runs_short_title(kind: &str, short_id: &str) -> String {
+    format!("{kind} {short_id}")
+}
+
+pub fn agent_runs_isolation_pair(required: &str, actual: &str) -> String {
+    format!("{required} → {actual}")
+}
+
+pub fn agent_runs_failure_with_detail(label: &str, detail: &str) -> String {
+    format!("{label}: {detail}")
+}
+
+pub fn agent_runs_cli_exit(code: i32) -> String {
+    format!("Agent CLI exited with code {code}")
+}
+
+pub fn agent_runs_runner_exit(code: i32) -> String {
+    format!("Runner exited with code {code}")
+}
+
+pub const AGENT_RUNS_CANCEL_WARNING: &str = "The run stops now. Its worktree and log stay.";
+
+pub const AGENT_RUNS_CONFIRM_TITLE: &str = "Cancel this run";
+
+pub const AGENT_RUN_STATE_QUEUED: &str = "Queued";
+pub const AGENT_RUN_STATE_WAITING_FOR_ACCOUNT: &str = "Waiting for account";
+pub const AGENT_RUN_STATE_PREPARING: &str = "Preparing";
+pub const AGENT_RUN_STATE_RUNNING: &str = "Running";
+pub const AGENT_RUN_STATE_IDLE: &str = "Idle";
+pub const AGENT_RUN_STATE_PAUSING: &str = "Pausing";
+pub const AGENT_RUN_STATE_PAUSED: &str = "Paused";
+pub const AGENT_RUN_STATE_CANCELLING: &str = "Cancelling";
+pub const AGENT_RUN_STATE_COMPLETED: &str = "Completed";
+pub const AGENT_RUN_STATE_FAILED: &str = "Failed";
+pub const AGENT_RUN_STATE_CANCELLED: &str = "Cancelled";
+pub const AGENT_RUN_STATE_RECOVERY_BLOCKED: &str = "Recovery blocked";
+
+pub const AGENT_RUN_GROUP_NEEDS_YOU: &str = "Needs you";
+pub const AGENT_RUN_GROUP_ACTIVE: &str = "Running";
+pub const AGENT_RUN_GROUP_QUEUED: &str = "Queued";
+pub const AGENT_RUN_GROUP_FINISHED: &str = "Finished";
+
+pub const AGENT_RUN_CONTROL_PAUSE: &str = "Pause";
+pub const AGENT_RUN_CONTROL_RESUME: &str = "Resume";
+pub const AGENT_RUN_CONTROL_CHECK_INBOX: &str = "Check inbox";
+pub const AGENT_RUN_CONTROL_CANCEL: &str = "Cancel run";
+pub const AGENT_RUN_CONTROL_RUN_AGAIN: &str = "Run again";
+
+pub const AGENT_RUN_KIND_LOCAL_TASK: &str = "Local task";
+pub const AGENT_RUN_KIND_AUTHOR: &str = "Author";
+pub const AGENT_RUN_KIND_REVIEWER: &str = "Reviewer";
+pub const AGENT_RUN_KIND_CONFLICT: &str = "Conflict";
+pub const AGENT_RUN_KIND_USER_LAYER_BUILD: &str = "Layer build";
+
+pub const AGENT_RUN_STEP_ADMISSION: &str = "Admission";
+pub const AGENT_RUN_STEP_WORKTREE_CREATE: &str = "Create worktree";
+pub const AGENT_RUN_STEP_RUNNER_START: &str = "Start runner";
+pub const AGENT_RUN_STEP_EXECUTION: &str = "Execution";
+pub const AGENT_RUN_STEP_EGRESS_DENIED: &str = "Egress denied";
+pub const AGENT_RUN_STEP_GUEST_EXIT: &str = "Guest exit";
+pub const AGENT_RUN_STEP_OUTPUT_ARTIFACT: &str = "Output artifact";
+pub const AGENT_RUN_STEP_PAUSE: &str = "Pause";
+pub const AGENT_RUN_STEP_STOP: &str = "Stop";
+pub const AGENT_RUN_STEP_RECONCILE: &str = "Reconcile";
+pub const AGENT_RUN_STEP_WORKTREE_CLEANUP: &str = "Clean up worktree";
+
+pub const AGENT_RUN_STEP_STATE_STARTED: &str = "Started";
+pub const AGENT_RUN_STEP_STATE_SUCCEEDED: &str = "Succeeded";
+pub const AGENT_RUN_STEP_STATE_FAILED: &str = "Failed";
+
+pub const AGENT_RUN_FACT_KIND: &str = "Kind";
+pub const AGENT_RUN_FACT_PROVIDER: &str = "Provider";
+pub const AGENT_RUN_FACT_TICKET: &str = "Ticket";
+pub const AGENT_RUN_FACT_REPOSITORY: &str = "Repository";
+pub const AGENT_RUN_FACT_WORKTREE: &str = "Worktree";
+pub const AGENT_RUN_FACT_LEASE: &str = "Lease holder";
+pub const AGENT_RUN_FACT_ISOLATION: &str = "Isolation";
+pub const AGENT_RUN_FACT_ATTEMPT: &str = "Attempt";
+pub const AGENT_RUN_FACT_STARTED: &str = "Started";
+pub const AGENT_RUN_FACT_FLOW: &str = "Flow";
+pub const AGENT_RUN_FACT_UPDATED: &str = "Updated";
+pub const AGENT_RUN_FACT_PROGRESS: &str = "Progress";
+pub const AGENT_RUN_FACT_TOKENS: &str = "Tokens";
+pub const AGENT_RUN_NO_LEASE: &str = "No lease";
+
+pub fn agent_runs_lease_holder(owner: &str, task: &str) -> String {
+    format!("{owner}{AGENT_RUNS_SEPARATOR}{task}")
+}
+
+pub fn agent_runs_worktree_fact(path: &str, availability: &str) -> String {
+    format!("{path}{AGENT_RUNS_SEPARATOR}{availability}")
+}
+
+pub const AGENT_RUN_WORKTREE_NONE: &str = "No worktree";
+pub const AGENT_RUN_WORKTREE_AVAILABLE: &str = "Available";
+pub const AGENT_RUN_WORKTREE_REMOVED: &str = "Removed";
+pub const AGENT_RUN_WORKTREE_MISSING: &str = "Missing";
+pub const AGENT_RUN_WORKTREE_UNAVAILABLE: &str = "Unavailable";
+
+pub const AGENT_RUN_TAB_OUTPUT: &str = "Output";
+pub const AGENT_RUN_TAB_ARTIFACTS: &str = "Artifacts";
+pub const AGENT_RUN_TAB_EGRESS: &str = "Egress";
+pub const AGENT_RUN_FOLLOW: &str = "Follow";
+pub const AGENT_RUN_CONSOLE_DROPPED_PREFIX: &str = "Earlier lines dropped: ";
+
+pub const AGENT_RUNS_EMPTY_TITLE: &str = "No agent runs yet";
+pub const AGENT_RUNS_EMPTY: &str =
+    "Runs start from a flow. Open Flows, pick one and run it against this repository.";
+pub const AGENT_RUNS_NEW: &str = "New";
+pub const AGENT_RUNS_OPEN_FLOW: &str = "Open flow";
+pub const AGENT_RUNS_SEARCH_PLACEHOLDER: &str = "Search runs";
+pub const AGENT_RUNS_NO_MATCHES: &str = "No runs match your search.";
+pub const AGENT_RUN_TAIL_STOPPED: &str = "Stopped by you";
+pub const AGENT_RUN_TAIL_WAITING: &str = "Waiting for a free slot";
+pub const AGENT_RUN_DETAIL_OVERVIEW: &str = "Overview";
+pub const AGENT_RUN_DETAIL_CONSOLE: &str = "Console";
+pub const AGENT_RUNS_NO_REPOSITORY_TITLE: &str = "No repository open";
+pub const AGENT_RUNS_NO_REPOSITORY: &str = "Open a repository to see its agent runs.";
+pub const AGENT_RUNS_SELECTION_MISSING: &str = "No run selected";
+pub const AGENT_RUNS_SELECT_RUN: &str =
+    "The run is no longer listed. Pick another run on the left.";
+pub const AGENT_RUNS_OUTPUT_PENDING: &str = "Output appears when the run finishes.";
+pub const AGENT_RUNS_ARTIFACTS_EMPTY: &str = "This run has no artifacts.";
+pub const AGENT_RUNS_EGRESS_EMPTY: &str = "No network requests were recorded.";
+pub const AGENT_RUNS_ARTIFACT_STALE: &str = "Artifact chunk arrived out of order";
+pub const AGENT_RUNS_ARTIFACT_NOT_TEXT: &str = "Artifact is not valid text";
+
+pub const AGENT_RUNS_LOAD_GROUP: &str = "agent-runs-load";
+pub const AGENT_RUNS_METRICS_GROUP: &str = "agent-runs-metrics";
+pub const AGENT_RUNS_CONTROL_GROUP: &str = "agent-runs-control";
+pub const AGENT_RUNS_START_GROUP: &str = "agent-runs-start";
+pub const AGENT_RUNS_DECIDE_GROUP: &str = "agent-runs-decide";
+pub const AGENT_RUNS_POLL_GROUP: &str = "agent-runs-poll";
+pub const JOB_LOADING_AGENT_RUNS: &str = "Loading agent runs";
+pub const JOB_PAUSING_AGENT_RUN: &str = "Pausing run";
+pub const JOB_RESUMING_AGENT_RUN: &str = "Resuming run";
+pub const JOB_CHECKING_AGENT_RUN_INBOX: &str = "Checking inbox";
+pub const JOB_CANCELLING_AGENT_RUN: &str = "Cancelling run";
+pub const JOB_LOADING_AGENT_RUN_DETAIL: &str = "Loading run details";
+pub const JOB_LOADING_AGENT_RUN_OUTPUT: &str = "Loading run output";
+pub const JOB_LOADING_AGENT_RUN_ARTIFACT: &str = "Loading artifact";
+pub const JOB_LOADING_TASK_BRANCHES: &str = "Loading branches";
+pub const JOB_STARTING_AGENT_RUN: &str = "Starting agent";
+pub const JOB_DECIDING_FLOW: &str = "Applying flow decision";
+
+pub const AGENT_RUNS_FLOW_LINK_GROUP: &str = "agent-runs-flow-link";
+pub const AGENT_RUNS_FLOW_LINK_FAILED: &str = "The flow of this run could not be loaded";
+pub const AGENT_RUNS_LOAD_FAILED: &str = "Agent runs could not be loaded";
+pub const AGENT_RUNS_CONTROL_FAILED: &str = "Run control failed";
+pub const AGENT_RUNS_CANCEL_AFTER_START_FAILED: &str = "Run started; cancel failed";
+pub const AGENT_RUNS_START_FAILED: &str = "Agent could not be started";
+pub const AGENT_RUNS_RERUN_FLOW_OWNED: &str =
+    "This run belongs to a flow and cannot be run again here. Use Open flow, then Run flow.";
+pub const AGENT_RUNS_FLOW_DECISION_FAILED: &str = "Flow decision failed";
+
+pub const FLOW_DECISION_APPROVE: &str = "Approve";
+pub const FLOW_DECISION_REJECT: &str = "Reject";
+pub const FLOW_DECISION_RESUME: &str = "Resume";
+pub const FLOW_DECISION_STOP: &str = "Stop";
+
+pub const AGENT_RUN_FAILURE_ADMISSION: &str = "Admission refused";
+pub const AGENT_RUN_FAILURE_MODEL_UNAVAILABLE: &str = "Model unavailable";
+pub const AGENT_RUN_FAILURE_MODEL_REJECTED: &str = "Model rejected the request";
+pub const AGENT_RUN_FAILURE_TOOL_DENIED: &str = "Tool use denied";
+pub const AGENT_RUN_FAILURE_TOOL_STOPPED: &str = "Tool call stopped";
+pub const AGENT_RUN_FAILURE_TOOL_REJECTED: &str = "Tool result rejected";
+pub const AGENT_RUN_FAILURE_TOOL_SERVER: &str = "Tool server failed to start";
+pub const AGENT_RUN_FAILURE_INVALID_REQUEST: &str = "Invalid request";
+pub const AGENT_RUN_FAILURE_VALIDATION: &str = "Validation failed";
+pub const AGENT_RUN_FAILURE_OUTPUT_UNREAD: &str = "Output was never read";
+pub const AGENT_RUN_FAILURE_OUTPUT_INVALID: &str = "Output rejected";
+pub const AGENT_RUN_FAILURE_ENVIRONMENT_CONFIGURATION: &str = "Environment configuration invalid";
+pub const AGENT_RUN_FAILURE_ENVIRONMENT_SETUP: &str = "Environment setup failed";
+pub const AGENT_RUN_FAILURE_ENVIRONMENT_LAYER: &str = "Environment layer unavailable";
+pub const AGENT_RUN_FAILURE_ISOLATION_UNAVAILABLE: &str = "Isolation unavailable";
+pub const AGENT_RUN_FAILURE_LEASE_OCCUPIED: &str = "Worktree is leased by another run";
+pub const AGENT_RUN_FAILURE_LEASE_FENCED: &str = "Worktree lease was fenced";
+pub const AGENT_RUN_FAILURE_WORKTREE_CHANGED: &str = "Worktree changed";
+pub const AGENT_RUN_FAILURE_SOURCE_UNAVAILABLE: &str = "Source unavailable";
+pub const AGENT_RUN_FAILURE_PARENT_FLOW_ENDED: &str = "Parent flow ended";
+pub const AGENT_RUN_FAILURE_SESSION_UNAVAILABLE: &str = "Session unavailable";
+pub const AGENT_RUN_FAILURE_INBOX: &str = "Inbox delivery failed";
+pub const AGENT_RUN_FAILURE_USER_LAYER: &str = "Layer base incompatible";
+pub const AGENT_RUN_FAILURE_BUNDLE_MISMATCH: &str = "Staged bundle mismatch";
+pub const AGENT_RUN_FAILURE_RUNNER: &str = "Runner failed";
+pub const AGENT_RUN_FAILURE_EGRESS_STALLED: &str = "Network egress stalled";
+pub const AGENT_RUN_FAILURE_ATTEMPTS_EXHAUSTED: &str = "Attempts exhausted";
+pub const AGENT_RUN_FAILURE_STOP_UNCONFIRMED: &str = "Stop was not confirmed";
+pub const AGENT_RUN_FAILURE_PERSISTENCE: &str = "Run state could not be saved";
+
+pub const AGENT_RUNS_TITLE: &str = "Agents";
+pub const AGENT_RUNS_LOAD_MORE: &str = "Load more";
+pub const AGENT_RUNS_ARTIFACT_PICK: &str = "Select an artifact to read it.";
+pub const AGENT_RUNS_FLOW_DECISION_WARNING: &str = "This decision cannot be undone.";
+pub const AGENT_RUNS_STEPS_TITLE: &str = "Steps";
+pub const AGENT_RUNS_FACTS_TITLE: &str = "Details";
+
+pub fn agent_runs_dropped_lines(count: usize) -> String {
+    format!("{AGENT_RUN_CONSOLE_DROPPED_PREFIX}{count}")
+}
+
+pub fn agent_runs_artifact_meta(size_bytes: u64, age: &str) -> String {
+    format!("{size_bytes} B{AGENT_RUNS_SEPARATOR}{age}")
+}
+
+pub fn agent_runs_egress_denial(host: &str, port: Option<u16>, reason: &str, count: u64) -> String {
+    match port {
+        Some(port) => {
+            format!("{host}:{port}{AGENT_RUNS_SEPARATOR}{reason}{AGENT_RUNS_SEPARATOR}{count}x")
+        }
+        None => format!("{host}{AGENT_RUNS_SEPARATOR}{reason}{AGENT_RUNS_SEPARATOR}{count}x"),
+    }
+}
+
+pub fn agent_runs_egress_allowed(host: &str, status: u16, elapsed_ms: u64) -> String {
+    format!("{host}{AGENT_RUNS_SEPARATOR}{status}{AGENT_RUNS_SEPARATOR}{elapsed_ms} ms")
+}
+
+pub fn agent_runs_egress_overflow(count: u64) -> String {
+    format!("{count} more not shown")
+}
+
+pub const AGENT_RUN_EGRESS_HOST_NOT_ALLOWED: &str = "Host not allowed";
+pub const AGENT_RUN_EGRESS_HOST_APPROVAL_REQUIRED: &str = "Host needs approval";
+pub const AGENT_RUN_EGRESS_FLOW_LIMIT: &str = "Flow limit reached";
+pub const AGENT_RUN_EGRESS_SOCKET_STALLED: &str = "Socket stalled";
+pub const AGENT_RUN_EGRESS_RESOLUTION_TIMED_OUT: &str = "Resolution timed out";
+pub const AGENT_RUN_EGRESS_ADDRESS_FORBIDDEN: &str = "Address forbidden";
+pub const AGENT_RUN_EGRESS_INVALID_REQUEST: &str = "Invalid request";
+pub const AGENT_RUN_EGRESS_REDIRECT_NOT_ALLOWED: &str = "Redirect not allowed";
+pub const AGENT_RUN_EGRESS_RESOLUTION_CHANGED: &str = "Resolution changed";
+pub const AGENT_RUN_EGRESS_CREDENTIAL_UNAVAILABLE: &str = "Credential unavailable";
+pub const AGENT_RUN_EGRESS_TRANSPORT_FAILED: &str = "Transport failed";
+
+pub const AGENT_RUN_ATTENTION_GROUP: &str = "agent-run-attention";

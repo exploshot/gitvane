@@ -1,0 +1,483 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{App, AsyncApp, Context, Entity, SharedString, WeakEntity};
+use shared_errors::{Error, JobCancellationCause, Result};
+
+use crate::copy;
+use crate::messages::{MessageCentre, deliver_from_task};
+use crate::runtime::RuntimeFuture;
+use crate::theme;
+
+pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
+
+const PERCENT_SCALE: u64 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobStage {
+    Queued,
+    Running,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobOutcome {
+    Finished,
+    Failed,
+    Cancelled,
+    Unavailable(&'static str),
+    Warning(&'static str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveJob {
+    pub id: u64,
+    pub label: SharedString,
+    pub stage: JobStage,
+    pub completed: u32,
+    pub total: Option<u32>,
+    pub started_at: Instant,
+}
+
+impl ActiveJob {
+    pub fn elapsed(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.started_at)
+    }
+
+    pub fn percent(&self) -> Option<u8> {
+        let total = self.total.filter(|total| *total > 0)?;
+        let scaled = u64::from(self.completed) * PERCENT_SCALE / u64::from(total);
+        u8::try_from(scaled.min(PERCENT_SCALE)).ok()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedJob {
+    pub id: u64,
+    pub label: SharedString,
+    pub outcome: JobOutcome,
+    pub elapsed: Duration,
+    pub openable: Option<PathBuf>,
+}
+
+pub type JobCanceller = Rc<dyn Fn(u64, &mut App)>;
+pub type JobOpener = Rc<dyn Fn(PathBuf, &mut App)>;
+
+#[derive(Clone)]
+pub struct JobAction {
+    pub label: &'static str,
+    pub run: Rc<dyn Fn(&mut App)>,
+}
+
+pub struct BackgroundJobs {
+    active: Vec<ActiveJob>,
+    finished: Vec<FinishedJob>,
+    cancellers: HashMap<u64, JobCanceller>,
+    actions: HashMap<u64, Vec<JobAction>>,
+    next_id: u64,
+}
+
+impl BackgroundJobs {
+    pub fn new() -> Self {
+        Self {
+            active: Vec::new(),
+            finished: Vec::new(),
+            cancellers: HashMap::new(),
+            actions: HashMap::new(),
+            next_id: 0,
+        }
+    }
+
+    pub fn running(&self) -> impl Iterator<Item = &ActiveJob> {
+        self.active.iter().filter(|job| job.stage == JobStage::Running)
+    }
+
+    pub fn queued(&self) -> impl Iterator<Item = &ActiveJob> {
+        self.active.iter().filter(|job| job.stage == JobStage::Queued)
+    }
+
+    pub fn finished(&self) -> &[FinishedJob] {
+        &self.finished
+    }
+
+    pub fn started_count(&self) -> u64 {
+        self.next_id
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    pub fn current(&self) -> Option<&ActiveJob> {
+        self.running().next().or_else(|| self.queued().next())
+    }
+
+    pub fn others(&self) -> usize {
+        self.active.len().saturating_sub(1)
+    }
+
+    pub fn visible(&self) -> bool {
+        !self.active.is_empty() || !self.finished.is_empty()
+    }
+
+    pub fn start(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
+        self.admit(label.into(), JobStage::Running, cx)
+    }
+
+    pub fn start_cancellable(
+        &mut self,
+        label: impl Into<SharedString>,
+        canceller: JobCanceller,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.start(label, cx);
+        self.cancellers.insert(id, canceller);
+        id
+    }
+
+    pub fn start_with_actions(
+        &mut self,
+        label: impl Into<SharedString>,
+        actions: Vec<JobAction>,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.start(label, cx);
+        self.actions.insert(id, actions);
+        id
+    }
+
+    pub fn revise(
+        &mut self,
+        id: u64,
+        label: impl Into<SharedString>,
+        actions: Vec<JobAction>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.job_mut(id)?.label = label.into();
+        self.actions.insert(id, actions);
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn actions_of(&self, id: u64) -> &[JobAction] {
+        self.actions.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn cancellable(&self, id: u64) -> bool {
+        self.cancellers.contains_key(&id)
+    }
+
+    pub fn cancel(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(canceller) = self.cancellers.get(&id).cloned() {
+            canceller(id, cx);
+        }
+    }
+
+    pub fn enqueue(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
+        self.admit(label.into(), JobStage::Queued, cx)
+    }
+
+    fn admit(&mut self, label: SharedString, stage: JobStage, cx: &mut Context<Self>) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.active.push(ActiveJob {
+            id,
+            label,
+            stage,
+            completed: 0,
+            total: None,
+            started_at: Instant::now(),
+        });
+        cx.notify();
+        id
+    }
+
+    fn untracked() -> Error {
+        Error::Validation { reason: copy::JOB_UNTRACKED.to_owned() }
+    }
+
+    fn job_mut(&mut self, id: u64) -> Result<&mut ActiveJob> {
+        self.active.iter_mut().find(|job| job.id == id).ok_or_else(Self::untracked)
+    }
+
+    pub fn report(
+        &mut self,
+        id: u64,
+        completed: u32,
+        total: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let job = self.job_mut(id)?;
+        if job.stage == JobStage::Queued {
+            job.started_at = Instant::now();
+        }
+        job.stage = JobStage::Running;
+        job.completed = completed;
+        job.total = total;
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn discard(&mut self, id: u64, cx: &mut Context<Self>) -> Result<()> {
+        self.retire(id)?;
+        cx.notify();
+        Ok(())
+    }
+
+    fn retire(&mut self, id: u64) -> Result<ActiveJob> {
+        let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
+        let job = self.active.remove(index);
+        self.cancellers.remove(&job.id);
+        self.actions.remove(&job.id);
+        Ok(job)
+    }
+
+    pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {
+        self.finish_openable(id, outcome, None, cx)
+    }
+
+    pub fn finish_openable(
+        &mut self,
+        id: u64,
+        outcome: JobOutcome,
+        openable: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let job = self.retire(id)?;
+        let elapsed = job.elapsed(Instant::now());
+        self.finished.push(FinishedJob {
+            id: job.id,
+            label: job.label,
+            outcome,
+            elapsed,
+            openable,
+        });
+        let overflow = self.finished.len().saturating_sub(theme::JOB_HISTORY_LIMIT);
+        self.finished.drain(..overflow);
+        cx.notify();
+        Ok(())
+    }
+}
+
+impl Default for BackgroundJobs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn settle(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    outcome: JobOutcome,
+    cx: &mut AsyncApp,
+) {
+    let finished = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx));
+    report_untracked(messages, finished, cx);
+}
+
+pub fn discard(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    cx: &mut AsyncApp,
+) {
+    let discarded = jobs.update(cx, |jobs, cx| jobs.discard(id, cx));
+    report_untracked(messages, discarded, cx);
+}
+
+fn report_untracked(messages: &Entity<MessageCentre>, outcome: Result<()>, cx: &mut AsyncApp) {
+    if let Err(error) = outcome {
+        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
+}
+
+pub async fn track<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    track_classified(jobs, messages, label, work, |_| JobOutcome::Finished, cx).await
+}
+
+pub struct JobTracking<T> {
+    pub canceller: Option<JobCanceller>,
+    pub classify: fn(&T) -> JobOutcome,
+    pub residual: fn(&T) -> Option<(&'static str, String)>,
+}
+
+impl<T> JobTracking<T> {
+    pub fn finished() -> Self {
+        Self { canceller: None, classify: |_| JobOutcome::Finished, residual: |_| None }
+    }
+}
+
+pub fn spawn_tracked_with<V: 'static, T: 'static>(
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
+    label: Option<&'static str>,
+    tracking: JobTracking<T>,
+    work: impl Future<Output = Result<T>> + 'static,
+    cx: &mut Context<V>,
+    apply: impl FnOnce(&mut V, Result<T>, &mut Context<V>) + 'static,
+) {
+    let JobTracking { canceller, classify, residual } = tracking;
+    cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let outcome = match (label, canceller) {
+            (Some(label), Some(canceller)) => {
+                track_cancellable_classified(&jobs, &messages, label, canceller, classify, work, cx)
+                    .await
+            }
+            (Some(label), None) => track(&jobs, &messages, label, work, cx).await,
+            (None, _) => work.await,
+        };
+        if let Ok(value) = &outcome
+            && let Some((summary, detail)) = residual(value)
+        {
+            deliver_from_task(&messages, summary, Some(detail), cx);
+        }
+        if let Some(view) = this.upgrade() {
+            view.update(cx, |view, cx| {
+                apply(view, outcome, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+macro_rules! tracked_view {
+    ($view:ty) => {
+        impl $view {
+            pub(crate) fn spawn_tracked<T: 'static>(
+                &self,
+                label: impl Into<Option<&'static str>>,
+                work: impl std::future::Future<Output = shared_errors::Result<T>> + 'static,
+                cx: &mut gpui::Context<Self>,
+                apply: impl FnOnce(&mut Self, shared_errors::Result<T>, &mut gpui::Context<Self>)
+                + 'static,
+            ) {
+                let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+                $crate::jobs::spawn_tracked_with(
+                    jobs,
+                    messages,
+                    label.into(),
+                    $crate::jobs::JobTracking::finished(),
+                    work,
+                    cx,
+                    apply,
+                );
+            }
+        }
+    };
+}
+
+pub(crate) use tracked_view;
+
+pub async fn track_classified<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    work: impl Future<Output = Result<T>>,
+    classify: impl Fn(&T) -> JobOutcome,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let id = jobs.update(cx, |jobs, cx| jobs.start(label, cx));
+    settle_work(jobs, messages, id, work, classify, cx).await
+}
+
+pub async fn track_cancellable<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    canceller: JobCanceller,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    track_cancellable_classified(
+        jobs,
+        messages,
+        label,
+        canceller,
+        |_| JobOutcome::Finished,
+        work,
+        cx,
+    )
+    .await
+}
+
+pub async fn track_cancellable_classified<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    canceller: JobCanceller,
+    classify: fn(&T) -> JobOutcome,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let id = jobs.update(cx, |jobs, cx| jobs.start_cancellable(label, canceller, cx));
+    settle_work(jobs, messages, id, work, classify, cx).await
+}
+
+async fn settle_work<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    work: impl Future<Output = Result<T>>,
+    classify: impl Fn(&T) -> JobOutcome,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let result = work.await;
+    let outcome = match &result {
+        Ok(value) => classify(value),
+        Err(error) => failure_outcome(error),
+    };
+    settle(jobs, messages, id, outcome, cx);
+    result
+}
+
+pub fn failure_outcome(error: &Error) -> JobOutcome {
+    if is_cancelled(error) { JobOutcome::Cancelled } else { JobOutcome::Failed }
+}
+
+pub fn is_cancelled(error: &Error) -> bool {
+    is_superseded(error) || is_user_cancelled(error)
+}
+
+pub fn is_user_cancelled(error: &Error) -> bool {
+    matches!(error, Error::JobCancelled { cause: JobCancellationCause::RequestedByUser, .. })
+}
+
+pub fn is_endpoint_unsupported(error: &Error) -> bool {
+    matches!(error, Error::RepositoryEndpointUnsupported { .. })
+}
+
+pub fn is_scheduler_shutdown(error: &Error) -> bool {
+    matches!(error, Error::JobCancelled { cause: JobCancellationCause::SchedulerShutdown, .. })
+}
+
+pub fn is_superseded(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::JobCancelled {
+            cause: JobCancellationCause::SupersededByNewerRequest
+                | JobCancellationCause::SchedulerShutdown,
+            ..
+        } | Error::HistorySnapshotExpired
+            | Error::HistoryIndexCancelled
+    )
+}
+
+pub async fn retry_superseded<T>(mut read: impl FnMut() -> RuntimeFuture<T>) -> Result<T> {
+    let mut retries = 0;
+    loop {
+        match read().await {
+            Err(error) if is_superseded(&error) && retries < SUPERSEDED_RETRY_LIMIT => retries += 1,
+            result => return result,
+        }
+    }
+}

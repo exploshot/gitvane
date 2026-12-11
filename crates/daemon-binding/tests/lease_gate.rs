@@ -43,13 +43,13 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             )
             .unwrap();
     }
-    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
     let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
     let worktree = gate.admit_worktree(Arc::new(scope.admit(&target).unwrap())).unwrap();
     let owner = leases.open_session("worker").unwrap();
     let worker = leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
     let permit = worker.begin_mutation().unwrap();
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     for broken in [false, true] {
         if broken {
             leases.break_lease(worker.id()).unwrap();
@@ -64,7 +64,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
             },
             None,
             gate.clone(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::mutations::GuardedMutationSettings {
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
         )
         .await
         .unwrap_err();
@@ -86,7 +89,10 @@ async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_dra
         },
         None,
         gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap();

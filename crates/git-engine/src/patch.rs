@@ -2,14 +2,17 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, Email, EmailCreateOptions, ErrorCode,
-    FileMode, Repository,
+    ApplyLocation, ApplyOptions, Diff, DiffDelta, DiffFile, DiffOptions, Email, EmailCreateOptions,
+    ErrorCode, FileMode, Repository,
 };
 use shared_errors::Error;
 use shared_types::{PatchApplyOutcome, PatchApplyRequest};
 
-use crate::repository::{git_err, open_repository};
-use crate::validation::{nearest_existing_ancestor, validated_oid, validated_repo_path};
+use crate::diff::resolve_tree;
+use crate::repository::{FirstParentTreeError, first_parent_tree, git_err, open_repository};
+use crate::validation::{
+    canonical_git_directories, nearest_existing_ancestor, validated_oid, validated_repo_path,
+};
 
 const BYTES_PER_MEBIBYTE: usize = 1024 * 1024;
 const MAX_PATCH_MEBIBYTES: usize = 4;
@@ -36,6 +39,22 @@ const CREATE_PATCH: &str = "create_patch_from_commit";
 const MERGE_PATCH_UNSUPPORTED: &str = "merge commits require a selected mainline parent";
 const EMPTY_COMMIT_PATCH: &str = "commit contains no file changes";
 const PATCH_NOT_UTF8: &str = "generated patch is not UTF-8";
+const HUNK_NOT_IN_REVISION: &str = "hunk is not in the revision diff";
+const REVERT_DIFF: &str = "revert_hunk_diff";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HunkRange {
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+}
+
+impl HunkRange {
+    fn reversed(self) -> (u32, u32, u32, u32) {
+        (self.new_start, self.new_lines, self.old_start, self.old_lines)
+    }
+}
 
 pub fn create_patch_from_commit(repo_path: &str, commit_oid: &str) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
@@ -45,17 +64,11 @@ pub fn create_patch_from_commit(repo_path: &str, commit_oid: &str) -> Result<Str
         return Err(Error::Validation { reason: MERGE_PATCH_UNSUPPORTED.into() });
     }
     let tree = commit.tree().map_err(|err| git_err(CREATE_PATCH, err))?;
-    let parent_tree = if commit.parent_count() == 0 {
-        None
-    } else {
-        Some(
-            commit
-                .parent(0)
-                .map_err(|err| git_err(CREATE_PATCH, err))?
-                .tree()
-                .map_err(|err| git_err(CREATE_PATCH, err))?,
-        )
-    };
+    let parent_tree = first_parent_tree(&commit).map_err(|error| match error {
+        FirstParentTreeError::Parent(error) | FirstParentTreeError::Tree(error) => {
+            git_err(CREATE_PATCH, error)
+        }
+    })?;
     let diff = repo
         .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
         .map_err(|err| git_err(CREATE_PATCH, err))?;
@@ -94,6 +107,50 @@ pub fn apply_patch(
     })
 }
 
+pub fn revert_hunk(
+    repo_path: &str,
+    old_sha: Option<&str>,
+    new_sha: &str,
+    path: &str,
+    range: HunkRange,
+) -> Result<PatchApplyOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let old_tree = old_sha.map(|sha| resolve_tree(&repo, sha)).transpose()?;
+    let new_tree = resolve_tree(&repo, new_sha)?;
+    let mut diff_options = DiffOptions::new();
+    diff_options.disable_pathspec_match(true).pathspec(path);
+    let diff = repo
+        .diff_tree_to_tree(Some(&new_tree), old_tree.as_ref(), Some(&mut diff_options))
+        .map_err(|err| git_err(REVERT_DIFF, err))?;
+    let delta_paths = validated_delta_paths(&repo, &diff)?;
+    let wanted = range.reversed();
+    let mut matched: usize = 0;
+    {
+        let mut options = ApplyOptions::new();
+        options.hunk_callback(|hunk| {
+            let found = hunk.is_some_and(|hunk| {
+                (hunk.old_start(), hunk.old_lines(), hunk.new_start(), hunk.new_lines()) == wanted
+            });
+            matched += usize::from(found);
+            found
+        });
+        repo.apply(&diff, ApplyLocation::WorkDir, Some(&mut options)).map_err(|failure| {
+            match failure.code() {
+                ErrorCode::ApplyFail => Error::PatchConflict { paths: delta_paths.clone() },
+                _ => Error::PatchRejected { detail: failure.message().to_string() },
+            }
+        })?;
+    }
+    if matched != 1 {
+        return Err(Error::PatchRejected { detail: HUNK_NOT_IN_REVISION.to_string() });
+    }
+    Ok(PatchApplyOutcome {
+        applied_paths: delta_paths,
+        conflicted_paths: Vec::new(),
+        skipped_paths: Vec::new(),
+    })
+}
+
 fn bounded_patch_text(patch_text: &str) -> Result<&[u8], Error> {
     if patch_text.is_empty() {
         return Err(Error::PatchRejected { detail: EMPTY_PATCH.to_string() });
@@ -116,7 +173,14 @@ fn validated_delta_paths(repo: &Repository, diff: &Diff<'_>) -> Result<Vec<Strin
             detail: format!("{TOO_MANY_DELTAS} of {MAX_PATCH_DELTAS}"),
         });
     }
-    let git_directories = canonical_git_directories(repo)?;
+    let (git_directories, _) =
+        canonical_git_directories(repo).map_err(|error| Error::PatchRejected {
+            detail: format!(
+                "{UNRESOLVABLE_GIT_DIRECTORY} '{}': {}",
+                error.path().display(),
+                error.source()
+            ),
+        })?;
     let mut delta_paths = Vec::with_capacity(delta_count);
     for delta in diff.deltas() {
         let old_file = delta.old_file();
@@ -192,21 +256,6 @@ fn reject_git_directory_target(
         }
     }
     Ok(())
-}
-
-fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
-    let mut directories = vec![canonical_git_directory(repo.path())?];
-    let common_directory = canonical_git_directory(repo.commondir())?;
-    if !directories.contains(&common_directory) {
-        directories.push(common_directory);
-    }
-    Ok(directories)
-}
-
-fn canonical_git_directory(path: &Path) -> Result<PathBuf, Error> {
-    path.canonicalize().map_err(|err| Error::PatchRejected {
-        detail: format!("{UNRESOLVABLE_GIT_DIRECTORY}: {err}"),
-    })
 }
 
 fn reject_unsupported_mode(path: &str, mode: FileMode) -> Result<(), Error> {

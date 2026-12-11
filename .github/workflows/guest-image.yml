@@ -1,0 +1,323 @@
+name: Agent guest image
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - ci/src/guest_arch.ts
+      - ci/src/guest_image.ts
+      - ci/src/sidecar_bundle.ts
+      - ci/src/index.ts
+      - ci/tests/test_guest_image.py
+      - Makefile
+      - tools/ci/verify_guest_release_index.py
+      - tools/ci/tests/test_verify_guest_release_index.py
+      - tools/ci/validate_guest_image.py
+      - tools/ci/tests/test_validate_guest_image.py
+      - tools/ci/guest_image_pins.py
+      - tools/ci/guest_image_media.py
+      - tools/ci/guest_image_registry.py
+      - tools/ci/publish_guest_image_dev.py
+      - tools/ci/pull_guest_image_dev.py
+      - tools/ci/install_guest_image.py
+      - tools/ci/tests/test_guest_image_pins.py
+      - tools/ci/tests/test_install_guest_image.py
+      - tools/ci/tests/test_publish_guest_image_dev.py
+      - tools/ci/tests/test_guest_image_workflow.py
+      - tools/ci/tailnet_ci.py
+      - tools/ci/tests/test_tailnet_ci.py
+      - tools/ci/tests/test_ci_tailnet_routing.py
+      - .github/workflows/guest-image.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - nix/**
+      - ci/src/guest_arch.ts
+      - ci/src/guest_image.ts
+      - ci/src/sidecar_bundle.ts
+      - ci/src/index.ts
+      - ci/tests/test_guest_image.py
+      - Makefile
+      - tools/ci/verify_guest_release_index.py
+      - tools/ci/tests/test_verify_guest_release_index.py
+      - tools/ci/validate_guest_image.py
+      - tools/ci/tests/test_validate_guest_image.py
+      - tools/ci/guest_image_pins.py
+      - tools/ci/guest_image_media.py
+      - tools/ci/guest_image_registry.py
+      - tools/ci/publish_guest_image_dev.py
+      - tools/ci/pull_guest_image_dev.py
+      - tools/ci/install_guest_image.py
+      - tools/ci/tests/test_guest_image_pins.py
+      - tools/ci/tests/test_install_guest_image.py
+      - tools/ci/tests/test_publish_guest_image_dev.py
+      - tools/ci/tests/test_guest_image_workflow.py
+      - tools/ci/tailnet_ci.py
+      - tools/ci/tests/test_tailnet_ci.py
+      - tools/ci/tests/test_ci_tailnet_routing.py
+      - .github/workflows/guest-image.yml
+
+permissions:
+  contents: read
+
+env:
+  GUEST_IMAGE_DEV_REGISTRY: https://registry.example
+
+jobs:
+  guest-image:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - arch: x86_64-linux
+            engine: tcp://192.0.2.147:1234
+            engine_group: ngg-remote-dagger-engine
+            output: x86_64_pins
+          - arch: aarch64-linux
+            engine: tcp://internal-host.example:1234
+            engine_group: ngg-macbook-dagger-engine
+            output: aarch64_pins
+    runs-on: [arc-next-git-gui]
+    concurrency:
+      group: ${{ matrix.engine_group }}
+      cancel-in-progress: false
+    timeout-minutes: 360
+    outputs:
+      x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
+      aarch64_pins: ${{ steps.registry.outputs.aarch64_pins }}
+    env:
+      TAILNET_ENGINE: ${{ matrix.engine }}
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
+      DAGGER_VERSION: 0.21.9
+      DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+      DAGGER_DOWNLOAD_RETRIES: 3
+      DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS: 2
+      DAGGER_DOWNLOAD_TIMEOUT_SECONDS: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
+
+      - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback" --engine "$TAILNET_ENGINE"
+
+      - name: Install Dagger
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl --retry "$DAGGER_DOWNLOAD_RETRIES" --retry-delay "$DAGGER_DOWNLOAD_RETRY_DELAY_SECONDS" --retry-all-errors --max-time "$DAGGER_DOWNLOAD_TIMEOUT_SECONDS" -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
+
+      - name: Build native guest image
+        run: |
+          printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
+          make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --cache-slot=b --progress plain'
+
+      - name: Verify guest image
+        env:
+          GUEST_IMAGE_ARCH: ${{ matrix.arch }}
+        run: python3 tools/ci/validate_guest_image.py
+
+      - name: Push guest image to tailnet registry
+        id: registry
+        env:
+          GUEST_IMAGE_ARCH: ${{ matrix.arch }}
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          no_proxy: ''
+        run: |
+          set -euo pipefail
+          python3 tools/ci/publish_guest_image_dev.py
+          pins="dist/guest-images/$GUEST_IMAGE_ARCH/dev-pins.txt"
+          printf '%s=%s\n' '${{ matrix.output }}' "$(base64 -w0 "$pins")" >> "$GITHUB_OUTPUT"
+
+      - name: Leave tailnet
+        if: always() && steps.tailnet_join.outcome == 'failure'
+        run: python3 tools/ci/tailnet_ci.py stop
+
+  publish:
+    needs: guest-image
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: [arc-next-git-gui]
+    outputs:
+      pins: ${{ steps.release.outputs.pins }}
+      digest_pins: ${{ steps.release.outputs.digest_pins }}
+      release_index: ${{ steps.release.outputs.release_index }}
+      release_digest: ${{ steps.release.outputs.release_digest }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      ORAS_VERSION: 1.3.4
+      ORAS_SHA256: f27adb935022d94df8dc77719c322dda592c78a0d57a6f7dcdd8d900b248c454
+      COSIGN_VERSION: 2.6.2
+      COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
+      SHORT_SHA_LENGTH: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          submodules: true
+
+      - name: Join tailnet
+        id: tailnet_join
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c
+        continue-on-error: true
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}
+          args: --accept-dns=true
+
+      - name: Join tailnet without sudo
+        if: steps.tailnet_join.outcome == 'failure'
+        env:
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-publish-${{ github.run_id }}-${{ github.run_attempt }}-fallback"
+
+      - name: Pull and verify guest images by digest
+        env:
+          X86_64_PINS: ${{ needs.guest-image.outputs.x86_64_pins }}
+          AARCH64_PINS: ${{ needs.guest-image.outputs.aarch64_pins }}
+          https_proxy: ${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}
+          no_proxy: ''
+        run: |
+          set -euo pipefail
+          test -n "$X86_64_PINS"
+          test -n "$AARCH64_PINS"
+          pins="$RUNNER_TEMP/guest-image-dev-pins.txt"
+          printf '%s' "$X86_64_PINS" | base64 -d > "$pins"
+          printf '%s' "$AARCH64_PINS" | base64 -d >> "$pins"
+          GUEST_IMAGE_PINS_FILE="$pins" python3 tools/ci/pull_guest_image_dev.py
+
+      - name: Install publishing tools
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz" -o "$RUNNER_TEMP/oras.tar.gz"
+          test "$(sha256sum "$RUNNER_TEMP/oras.tar.gz" | cut -d ' ' -f1)" = "$ORAS_SHA256"
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$RUNNER_TEMP" oras
+          curl -fsSL "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64" -o "$RUNNER_TEMP/cosign"
+          test "$(sha256sum "$RUNNER_TEMP/cosign" | cut -d ' ' -f1)" = "$COSIGN_SHA256"
+          chmod 700 "$RUNNER_TEMP/oras" "$RUNNER_TEMP/cosign"
+
+      - name: Publish and sign guest images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/guest_image_media.py > "$RUNNER_TEMP/guest-image-media.sh"
+          source "$RUNNER_TEMP/guest-image-media.sh"
+          printf '%s' "$GH_TOKEN" | "$RUNNER_TEMP/oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repository="ghcr.io/$owner/gitvane-agent-guest"
+          short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
+          pins="$RUNNER_TEMP/guest-image-pins.txt"
+          layout="$RUNNER_TEMP/guest-image-layout"
+          tags=()
+          references=()
+          : > "$pins"
+          for arch in x86_64-linux aarch64-linux; do
+            for artifact in base codex claude-code rust-toolchain nix-builder; do
+              if [ "$artifact" = base ]; then
+                image="dist/guest-images/$arch/base"
+                disk="rootfs.squashfs"
+                media="$GUEST_ROOTFS_MEDIA_TYPE"
+              else
+                image="dist/guest-images/$arch/layers/$artifact"
+                disk="layer.squashfs"
+                media="$GUEST_LAYER_MEDIA_TYPE"
+              fi
+              tag="$short_sha-$arch-$artifact"
+              tags+=("$tag")
+              (
+                cd "$image"
+                if [ "$artifact" = base ]; then
+                  "$RUNNER_TEMP/oras" push --oci-layout --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" \
+                    "$layout:$tag" "kernel:$GUEST_KERNEL_MEDIA_TYPE" \
+                    "$disk:$media" "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE"
+                else
+                  "$RUNNER_TEMP/oras" push --oci-layout --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" \
+                    "$layout:$tag" "$disk:$media" \
+                    "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE"
+                fi
+              )
+              digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:$tag")"
+              case "$digest" in
+                sha256:*) ;;
+                *) exit 1 ;;
+              esac
+              reference="$repository@$digest"
+              references+=("$reference")
+              python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" "$(stat -c%s "$image/manifest.json")" >> "$pins"
+            done
+          done
+          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
+          "$RUNNER_TEMP/oras" manifest index create --oci-layout "$layout:$short_sha" "${tags[@]}"
+          "$RUNNER_TEMP/oras" manifest fetch --oci-layout "$layout:$short_sha" > "$RUNNER_TEMP/guest-image-release-index.json"
+          python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"
+          release_digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:$short_sha")"
+          case "$release_digest" in
+            sha256:*) ;;
+            *) exit 1 ;;
+          esac
+          "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:$short_sha" "$repository"
+          for reference in "${references[@]}"; do
+            "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
+            "$RUNNER_TEMP/cosign" sign --yes "$reference"
+          done
+          "$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"
+          printf '%s\n' "$release_digest" > "$RUNNER_TEMP/guest-image-release-digest"
+
+      - name: Commit signed guest image release
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repository="ghcr.io/$owner/gitvane-agent-guest"
+          short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
+          release_digest="$(cat "$RUNNER_TEMP/guest-image-release-digest")"
+          "$RUNNER_TEMP/oras" tag "$repository@$release_digest" "$short_sha"
+          cat "$RUNNER_TEMP/guest-image-pins.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Expose release records
+        id: release
+        run: |
+          set -euo pipefail
+          printf 'pins=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest-image-pins.txt")" >> "$GITHUB_OUTPUT"
+          printf 'digest_pins=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest_image_pins.txt")" >> "$GITHUB_OUTPUT"
+          printf 'release_index=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest-image-release-index.json")" >> "$GITHUB_OUTPUT"
+          printf 'release_digest=%s\n' "$(cat "$RUNNER_TEMP/guest-image-release-digest")" >> "$GITHUB_OUTPUT"
+
+      - name: Leave tailnet
+        if: always() && steps.tailnet_join.outcome == 'failure'
+        run: python3 tools/ci/tailnet_ci.py stop

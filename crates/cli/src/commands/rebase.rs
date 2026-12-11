@@ -1,27 +1,32 @@
 use crate::commands::revision::resolve_revision;
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use git_engine::InProgressOperations;
 use shared_errors::Error;
 use shared_types::{RebasePause, RebaseRecoveryEntry};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::ReadOperation;
 
 const PLAN_ABOUT: &str = "Build a rebase plan onto an upstream";
+const AVAILABILITY_ABOUT: &str =
+    "Report whether the commits above an upstream can be rebased interactively";
 const RUN_ABOUT: &str = "Build and execute a rebase onto an upstream";
 const CONTINUE_ABOUT: &str = "Continue a paused rebase";
 const SKIP_ABOUT: &str = "Skip the paused commit and continue rebasing";
 const ABORT_ABOUT: &str = "Abort a paused rebase and restore the original head";
 const RECOVERIES_ABOUT: &str = "List recoverable rebase sequencer states";
 const PLAN_COMMAND: &str = "rebase.plan";
+const AVAILABILITY_COMMAND: &str = "rebase.availability";
 const RUN_COMMAND: &str = "rebase.run";
 const CONTINUE_COMMAND: &str = "rebase.continue";
 const SKIP_COMMAND: &str = "rebase.skip";
 const ABORT_COMMAND: &str = "rebase.abort";
 const RECOVERIES_COMMAND: &str = "rebase.recoveries";
 const UPSTREAM_HELP: &str = "Upstream branch, commit or full object id";
+const ONTO_HELP: &str = "New base branch, commit or full object id";
 const HEAD_ALIAS: &str = "HEAD";
 const AMBIGUOUS_PAUSE: &str =
     "both a native rebase and an older paused rebase are recoverable in this repository";
@@ -39,10 +44,17 @@ pub enum RebaseCommand {
         #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
         upstream: String,
     },
+    #[command(about = AVAILABILITY_ABOUT)]
+    Availability {
+        #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
+        upstream: String,
+    },
     #[command(about = RUN_ABOUT)]
     Run {
         #[arg(value_name = "UPSTREAM", help = UPSTREAM_HELP, value_parser = parse_text)]
         upstream: String,
+        #[arg(long, value_name = "NEWBASE", help = ONTO_HELP, value_parser = parse_text)]
+        onto: Option<String>,
     },
     #[command(about = CONTINUE_ABOUT)]
     Continue,
@@ -57,7 +69,10 @@ pub enum RebaseCommand {
 pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         RebaseCommand::Plan { upstream } => plan(target, &upstream).await,
-        RebaseCommand::Run { upstream } => run_rebase(target, &upstream).await,
+        RebaseCommand::Availability { upstream } => availability(target, &upstream).await,
+        RebaseCommand::Run { upstream, onto } => {
+            run_rebase(target, &upstream, onto.as_deref()).await
+        }
         RebaseCommand::Continue => continue_rebase(target).await,
         RebaseCommand::Skip => skip_rebase(target).await,
         RebaseCommand::Abort => abort_rebase(target).await,
@@ -69,35 +84,48 @@ async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
     let upstream_oid = resolve_revision(target, PLAN_COMMAND, upstream).await?;
     let head_oid = resolve_revision(target, PLAN_COMMAND, HEAD_ALIAS).await?;
     let result = target.read(ReadOperation::BuildRebase { upstream_oid, head_oid }).await?;
-    let ReadResult::BuildRebase(built) = &result else {
-        return Err(result_mismatch(PLAN_COMMAND));
-    };
+    expect_read!(&result, BuildRebase(built), PLAN_COMMAND);
     let text = views::rebase_plan(built);
     Output::new(PLAN_COMMAND, &result, text)
 }
 
-async fn run_rebase(target: &Target, upstream: &str) -> Result<Output, Failure> {
+async fn availability(target: &Target, upstream: &str) -> Result<Output, Failure> {
+    let upstream_oid = resolve_revision(target, AVAILABILITY_COMMAND, upstream).await?;
+    let head_oid = resolve_revision(target, AVAILABILITY_COMMAND, HEAD_ALIAS).await?;
+    let result = target.read(ReadOperation::RebaseAvailability { upstream_oid, head_oid }).await?;
+    expect_read!(&result, RebaseAvailability(availability), AVAILABILITY_COMMAND);
+    let text = views::rebase_availability(availability);
+    Output::new(AVAILABILITY_COMMAND, &result, text)
+}
+
+async fn run_rebase(
+    target: &Target,
+    upstream: &str,
+    onto: Option<&str>,
+) -> Result<Output, Failure> {
     let upstream_oid = resolve_revision(target, RUN_COMMAND, upstream).await?;
+    let newbase_oid = match onto {
+        Some(revision) => Some(resolve_revision(target, RUN_COMMAND, revision).await?),
+        None => None,
+    };
     let expected_head_oid = resolve_revision(target, RUN_COMMAND, HEAD_ALIAS).await?;
     let result = target
-        .mutate(MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid })
+        .mutate(MutationOperation::RunNativeRebase { upstream_oid, newbase_oid, expected_head_oid })
         .await?;
-    let MutationResult::RunNativeRebase(execution) = &result else {
-        return Err(result_mismatch(RUN_COMMAND));
-    };
+    expect_mutation!(&result, RunNativeRebase(execution), RUN_COMMAND);
     let text = views::rebase_execution(execution);
     Output::new(RUN_COMMAND, &result, text)
 }
 
 async fn paused(target: &Target, command: &'static str) -> Result<Option<RebasePause>, Failure> {
-    let native = target.read(ReadOperation::NativeRebaseInProgress {}).await?;
-    let ReadResult::NativeRebaseInProgress(native_active) = native else {
-        return Err(result_mismatch(command));
-    };
+    let progress = target.read(ReadOperation::InProgressOperations {}).await?;
+    expect_read!(
+        progress,
+        InProgressOperations(InProgressOperations { rebasing: native_active, .. }),
+        command
+    );
     let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
-    let ReadResult::RebaseRecoveries(listing) = &result else {
-        return Err(result_mismatch(command));
-    };
+    expect_read!(&result, RebaseRecoveries(listing), command);
     if native_active {
         if listing.entries.iter().any(|entry| {
             matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
@@ -125,16 +153,12 @@ async fn paused(target: &Target, command: &'static str) -> Result<Option<RebaseP
 async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
     let Some(pause) = paused(target, CONTINUE_COMMAND).await? else {
         let result = target.mutate(MutationOperation::ContinueNativeRebase {}).await?;
-        let MutationResult::ContinueNativeRebase(outcome) = &result else {
-            return Err(result_mismatch(CONTINUE_COMMAND));
-        };
+        expect_mutation!(&result, ContinueNativeRebase(outcome), CONTINUE_COMMAND);
         let text = format!("{NATIVE_CONTINUE_TEXT} {}\n", outcome.commit_oid);
         return Output::new(CONTINUE_COMMAND, &result, text);
     };
     let result = target.mutate(MutationOperation::ContinueRebase { pause }).await?;
-    let MutationResult::ContinueRebase(execution) = &result else {
-        return Err(result_mismatch(CONTINUE_COMMAND));
-    };
+    expect_mutation!(&result, ContinueRebase(execution), CONTINUE_COMMAND);
     let text = views::rebase_execution(execution);
     Output::new(CONTINUE_COMMAND, &result, text)
 }
@@ -142,16 +166,12 @@ async fn continue_rebase(target: &Target) -> Result<Output, Failure> {
 async fn abort_rebase(target: &Target) -> Result<Output, Failure> {
     let Some(pause) = paused(target, ABORT_COMMAND).await? else {
         let result = target.mutate(MutationOperation::AbortNativeRebase {}).await?;
-        let MutationResult::AbortNativeRebase(outcome) = &result else {
-            return Err(result_mismatch(ABORT_COMMAND));
-        };
+        expect_mutation!(&result, AbortNativeRebase(outcome), ABORT_COMMAND);
         let text = format!("{NATIVE_ABORT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(ABORT_COMMAND, &result, text);
     };
     let result = target.mutate(MutationOperation::AbortRebase { pause }).await?;
-    let MutationResult::AbortRebase(recovery) = &result else {
-        return Err(result_mismatch(ABORT_COMMAND));
-    };
+    expect_mutation!(&result, AbortRebase(recovery), ABORT_COMMAND);
     let text = views::rebase_abort(recovery);
     Output::new(ABORT_COMMAND, &result, text)
 }
@@ -161,18 +181,14 @@ async fn skip_rebase(target: &Target) -> Result<Output, Failure> {
         return Err(Error::Validation { reason: LEGACY_SKIP_UNSUPPORTED.to_owned() }.into());
     }
     let result = target.mutate(MutationOperation::SkipNativeRebase {}).await?;
-    let MutationResult::SkipNativeRebase(outcome) = &result else {
-        return Err(result_mismatch(SKIP_COMMAND));
-    };
+    expect_mutation!(&result, SkipNativeRebase(outcome), SKIP_COMMAND);
     let text = format!("{NATIVE_SKIP_TEXT} {}\n", outcome.commit_oid);
     Output::new(SKIP_COMMAND, &result, text)
 }
 
 async fn recoveries(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
-    let ReadResult::RebaseRecoveries(listing) = &result else {
-        return Err(result_mismatch(RECOVERIES_COMMAND));
-    };
+    expect_read!(&result, RebaseRecoveries(listing), RECOVERIES_COMMAND);
     let text = views::rebase_recoveries(listing);
     Output::new(RECOVERIES_COMMAND, &result, text)
 }

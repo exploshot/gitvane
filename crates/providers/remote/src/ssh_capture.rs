@@ -29,6 +29,7 @@ const ROOT_UID: u32 = 0;
 const HOST_KEY_CHANGED_MARKER: &str = "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @";
 const HOST_KEY_VERIFICATION_MARKER: &str = "Host key verification failed.";
 pub(crate) const SSH_FAILURE_EXIT: i32 = 255;
+const REFUSAL_REASON_CHARS: usize = 512;
 pub(crate) const SSH_STDIN_OPERATION: &str = "upload_stdin";
 const AUTHENTICATION_MARKERS: [&str; 2] = ["Permission denied", "Too many authentication failures"];
 const UNREACHABLE_MARKERS: [&str; 5] = [
@@ -38,6 +39,9 @@ const UNREACHABLE_MARKERS: [&str; 5] = [
     "Network is unreachable",
     "Operation timed out",
 ];
+const SSH_BANNER_TIMEOUT: &str = "Connection timed out during banner exchange";
+const SSH_TIMED_OUT_PREFIX: &str = "Connection to ";
+const SSH_TIMED_OUT_SUFFIX: &str = " timed out";
 const SSH_CONNECT_PREFIX: &str = "ssh: connect to host ";
 const SSH_RESOLVE_PREFIX: &str = "ssh: Could not resolve hostname ";
 const SSH_RESOLVE_SUFFIX: &str = ": Name or service not known";
@@ -199,6 +203,14 @@ fn authentication_diagnostic(line: &str) -> bool {
 
 fn unreachable_diagnostic(line: &str) -> bool {
     UNREACHABLE_MARKERS.contains(&line)
+        || line == SSH_BANNER_TIMEOUT
+        || line.strip_prefix(SSH_TIMED_OUT_PREFIX).is_some_and(|detail| {
+            detail.strip_suffix(SSH_TIMED_OUT_SUFFIX).is_some_and(|address_port| {
+                address_port.split_once(SSH_PORT_SEPARATOR).is_some_and(|(address, port)| {
+                    address.parse::<std::net::IpAddr>().is_ok() && port.parse::<u16>().is_ok()
+                })
+            })
+        })
         || line.strip_prefix(SSH_CONNECT_PREFIX).is_some_and(|detail| {
             detail.rsplit_once(": ").is_some_and(|(target_port, reason)| {
                 UNREACHABLE_MARKERS.contains(&reason)
@@ -230,13 +242,32 @@ pub(crate) fn classify_connect_error(
         Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) } => {
             match session_connect_error(stderr, phase) {
                 Some(classified) => classified,
-                None => Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
+                None => session_failed_or(
+                    stderr,
+                    phase,
+                    Error::Exited { phase, code: Some(SSH_FAILURE_EXIT) },
+                ),
+            }
+        }
+        exited @ Error::Exited { phase: shared_errors::RemoteConnectPhase::Preparation, code } => {
+            match refusal_reason(stderr) {
+                Some(reason) => {
+                    Error::Preparation(shared_errors::DaemonBootstrapError::ProcessRefused {
+                        code,
+                        reason,
+                    })
+                }
+                None => exited,
             }
         }
         Error::Io { phase, operation: SSH_STDIN_OPERATION, source } => {
             match session_connect_error(stderr, phase) {
                 Some(classified) => classified,
-                None => Error::Io { phase, operation: SSH_STDIN_OPERATION, source },
+                None => session_failed_or(
+                    stderr,
+                    phase,
+                    Error::Io { phase, operation: SSH_STDIN_OPERATION, source },
+                ),
             }
         }
         Error::CleanupFailed { primary, cleanup } => Error::CleanupFailed {
@@ -244,6 +275,37 @@ pub(crate) fn classify_connect_error(
             cleanup,
         },
         other => other,
+    }
+}
+
+fn refusal_reason(stderr: &[u8]) -> Option<String> {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix(shared_errors::DAEMON_BOOTSTRAP_REFUSAL_MARKER).map(|reason| {
+                reason
+                    .chars()
+                    .filter(|character| character.is_ascii_graphic() || *character == ' ')
+                    .take(REFUSAL_REASON_CHARS)
+                    .collect::<String>()
+                    .trim_start_matches(':')
+                    .trim()
+                    .to_owned()
+            })
+        })
+        .filter(|reason| !reason.is_empty())
+}
+
+fn session_failed_or(
+    stderr: &[u8],
+    phase: shared_errors::RemoteConnectPhase,
+    fallback: shared_errors::RemoteConnectError,
+) -> shared_errors::RemoteConnectError {
+    let tail = shared_errors::StderrTail::from_stderr(stderr);
+    if tail.is_empty() {
+        fallback
+    } else {
+        shared_errors::RemoteConnectError::SessionFailed { phase, tail }
     }
 }
 

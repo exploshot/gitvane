@@ -52,6 +52,7 @@ pub enum BranchRemovalRejection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BranchVerdictKind {
+    Fresh,
     Landed,
     Superseded,
     Gone,
@@ -62,6 +63,7 @@ pub enum BranchVerdictKind {
 impl std::fmt::Display for BranchVerdictKind {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let rendered = match self {
+            Self::Fresh => "fresh",
             Self::Landed => "landed",
             Self::Superseded => "superseded",
             Self::Gone => "gone",

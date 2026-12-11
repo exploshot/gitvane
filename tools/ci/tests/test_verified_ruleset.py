@@ -22,6 +22,6 @@ class VerifiedRulesetTests(unittest.TestCase):
         self.assertEqual(len(checks), 1)
         self.assertEqual(checks[0]['integration_id'], GITHUB_ACTIONS_INTEGRATION_ID)
         workflow = WORKFLOW.read_text()
-        jobs = re.findall(r'^    name: (.+)$', workflow, re.MULTILINE)
+        jobs = re.findall(r'^  verify:\n    name: (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(jobs), 1)
         self.assertEqual(checks[0]['context'], jobs[0])

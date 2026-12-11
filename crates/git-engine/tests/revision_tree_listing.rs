@@ -214,9 +214,10 @@ fn manifest_listing_rejects_more_matches_than_the_configured_cap() {
     let revision = source.revision(&oid.to_string()).expect("resolve revision");
     let names = manifest_name_set(&[PACKAGE_JSON]);
 
-    let result = revision.list_blob_paths_by_name(&names);
+    let listing = revision.list_blob_paths_by_name(&names).expect("listing");
 
-    assert!(matches!(result, Err(Error::Validation { .. })), "expected a typed budget error");
+    assert_eq!(listing.truncation, RevisionTreeListingTruncation::MatchesBudgetExceeded);
+    assert_eq!(listing.paths.len(), MAX_MANIFEST_MATCHES);
 }
 
 #[test]

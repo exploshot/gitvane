@@ -1,0 +1,26 @@
+version = 4
+
+[[package]]
+name = "foo"
+version = "0.1.0"
+dependencies = ["serde 1.0.219"]
+
+[[package]]
+name = "detached"
+version = "0.1.0"
+dependencies = ["serde 1.1.0", "orphan 2.0.0"]
+
+[[package]]
+name = "serde"
+version = "1.0.219"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "orphan"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+
+[[package]]
+name = "serde"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncReadExt;
 use workspace_runtime::repository_lease_admin::{
     RepositoryLeaseState, RepositoryLeaseView, break_repository_lease, hold_repository_lease,
-    inspect_repository_lease,
+    inspect_live_worktree_leases, inspect_repository_lease,
 };
 use workspace_runtime::repository_leases::{
     HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseHandoff,
@@ -123,8 +123,8 @@ pub async fn run(
 async fn list(target: &Target) -> Result<Output, Failure> {
     let local = target.local()?;
     let admission = local.admission()?;
-    let view = inspect_repository_lease(local.scope(), admission)?;
-    let leases: Vec<RepositoryLeaseView> = view.into_iter().collect();
+    let mut leases = Vec::from_iter(inspect_repository_lease(local.scope(), admission.clone())?);
+    leases.extend(inspect_live_worktree_leases(local.scope(), admission)?);
     let result = LeaseResult::Leases(leases.clone());
     Output::new(LIST_COMMAND, &result, views::leases(&leases))
 }
@@ -195,7 +195,7 @@ async fn take(
     });
     let failure = match (child_failure, release) {
         (Some(primary), Err(cleanup)) => {
-            Some(Failure::Settlement { primary: Box::new(primary), cleanup })
+            Some(Failure::Settlement { primary: Box::new(primary), cleanup: Box::new(cleanup) })
         }
         (Some(primary), Ok(())) => Some(primary),
         (None, Err(cleanup)) => Some(cleanup.into()),

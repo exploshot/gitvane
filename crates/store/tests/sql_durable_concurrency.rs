@@ -6,7 +6,9 @@ use std::time::Duration;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
-use store::{list_provider_profiles, open_app_sql_store, put_provider_profile};
+use store::{
+    list_provider_profiles, open_app_sql_store, open_peer_sql_store, put_provider_profile,
+};
 
 const CHILD_ROOT: &str = "NGG472_SQL_DURABLE_CHILD_ROOT";
 
@@ -46,7 +48,7 @@ fn profile(id: u64) -> ProviderProfile {
 fn independent_sql_workers_commit_barrier_coordinated_durable_writes() {
     let root = tempfile::tempdir().unwrap();
     let first = Arc::new(open_app_sql_store(root.path()).unwrap());
-    let second = Arc::new(open_app_sql_store(root.path()).unwrap());
+    let second = Arc::new(open_peer_sql_store(root.path()).unwrap());
     let barrier = Arc::new(Barrier::new(2));
     let (outcomes, receiver) = std::sync::mpsc::channel();
     let mut workers = Vec::new();
@@ -65,7 +67,7 @@ fn independent_sql_workers_commit_barrier_coordinated_durable_writes() {
     for worker in workers {
         worker.join().unwrap();
     }
-    let reopened = open_app_sql_store(root.path()).unwrap();
+    let reopened = open_peer_sql_store(root.path()).unwrap();
     let loaded = list_provider_profiles(&reopened).unwrap();
     assert!(loaded.unavailable.is_empty());
     assert_eq!(loaded.profiles.len(), 2);
@@ -76,7 +78,7 @@ fn independent_sql_workers_commit_barrier_coordinated_durable_writes() {
 #[test]
 fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
-        let store = open_app_sql_store(std::path::Path::new(&root)).unwrap();
+        let store = open_peer_sql_store(std::path::Path::new(&root)).unwrap();
         println!("ready");
         std::io::stdout().flush().unwrap();
         let mut signal = [0];
@@ -132,7 +134,7 @@ fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
         std::thread::sleep(Duration::from_millis(10));
     }
     reader.join().unwrap();
-    let reopened = open_app_sql_store(root.path()).unwrap();
+    let reopened = open_peer_sql_store(root.path()).unwrap();
     let loaded = list_provider_profiles(&reopened).unwrap();
     assert_eq!(loaded.profiles.len(), 2);
     assert!(loaded.profiles.iter().any(|profile| profile.account.account_id == "9"));

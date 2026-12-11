@@ -29,6 +29,7 @@ const UNTRUSTED_JITTER: &str = "provider retry jitter exceeded its full-jitter c
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryStop {
     NotRetryable,
+    MinimumPageUnavailable,
     UnsafeToRepeat,
     AttemptsExhausted,
     TotalWaitExhausted,
@@ -39,6 +40,9 @@ impl RetryStop {
     pub fn detail(self) -> &'static str {
         match self {
             Self::NotRetryable => "the provider failure is not retryable",
+            Self::MinimumPageUnavailable => {
+                "the provider failed at the minimum sync page size; no smaller page remains"
+            }
             Self::UnsafeToRepeat => {
                 "a provider write that may have been processed is never retried"
             }
@@ -55,13 +59,15 @@ pub enum RetryDecision {
     GiveUp { reason: RetryStop },
 }
 
-pub fn idempotent_method(method: &Method) -> bool {
+pub fn read_only_method(method: &Method) -> bool {
     *method == Method::GET
         || *method == Method::HEAD
         || *method == Method::OPTIONS
         || *method == Method::TRACE
-        || *method == Method::PUT
-        || *method == Method::DELETE
+}
+
+pub fn idempotent_method(method: &Method) -> bool {
+    read_only_method(method) || *method == Method::PUT || *method == Method::DELETE
 }
 
 pub fn safe_to_repeat(method: &Method, delivery: WriteDelivery) -> bool {
@@ -96,11 +102,36 @@ impl BackoffState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FailFast {
+    Never,
+    OnTransient,
+    OnServerError,
+}
+
+impl FailFast {
+    fn applies(self, failure: ConnectionFailure) -> bool {
+        match self {
+            Self::Never => false,
+            Self::OnTransient => failure.halves_page(),
+            Self::OnServerError => failure == ConnectionFailure::ServerUnavailable,
+        }
+    }
+
+    fn stop(self) -> RetryStop {
+        match self {
+            Self::OnServerError => RetryStop::MinimumPageUnavailable,
+            Self::Never | Self::OnTransient => RetryStop::NotRetryable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackoffPolicy {
     max_attempts: u32,
     base: Duration,
     exponential_ceiling: Duration,
     total_ceiling: Duration,
+    fail_fast: FailFast,
 }
 
 impl BackoffPolicy {
@@ -110,7 +141,16 @@ impl BackoffPolicy {
             base: BASE_BACKOFF,
             exponential_ceiling: MAX_EXPONENTIAL_BACKOFF,
             total_ceiling: MAX_TOTAL_BACKOFF,
+            fail_fast: FailFast::Never,
         }
+    }
+
+    pub fn degrading() -> Self {
+        Self { fail_fast: FailFast::OnTransient, ..Self::bounded() }
+    }
+
+    pub fn minimum_page() -> Self {
+        Self { fail_fast: FailFast::OnServerError, ..Self::bounded() }
     }
 
     pub fn max_retries(&self) -> u32 {
@@ -133,8 +173,18 @@ impl BackoffPolicy {
         if !safe_to_repeat(context.method, context.delivery) {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
         }
+        if !read_only_method(context.method)
+            && (context.failure == ConnectionFailure::ServerUnavailable
+                || (context.failure == ConnectionFailure::Timeout
+                    && context.delivery == WriteDelivery::Unconfirmed))
+        {
+            return Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat });
+        }
         if !context.failure.retryable() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::NotRetryable });
+        }
+        if self.fail_fast.applies(context.failure) {
+            return Ok(RetryDecision::GiveUp { reason: self.fail_fast.stop() });
         }
         if state.retries >= self.max_retries() {
             return Ok(RetryDecision::GiveUp { reason: RetryStop::AttemptsExhausted });

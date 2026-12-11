@@ -1,0 +1,2381 @@
+use std::cmp::Ordering as Compare;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+use std::time::SystemTime;
+
+use gitvane_core::dependency_config;
+pub use gitvane_core::dependency_local::DependencyCompareOutcome;
+use gitvane_core::dependency_local::{
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, MatchedInventory, ReleaseFetch,
+    ReleaseStatus, is_dependency_source, summarize_file,
+};
+pub use gitvane_core::dependency_policy::{RiskGroup, SeverityBand};
+use gitvane_core::dependency_policy::{UpdateKind, UpdateStatus, compare_versions, severity_band};
+use shared_errors::{Error, Result};
+use shared_types::{
+    AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
+    AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
+    AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
+    DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
+    DependencyInventoryRead, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
+    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit,
+    DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope,
+    ReleaseAvailability, ReleaseState, waiver_cap,
+};
+
+use super::dependency_compare::{
+    CompareResult, DeltaFilter, DeltaProfile, DependencyCompareSummary, DependencyDeltaDetailView,
+    DependencyDeltaRowView, DependencyRefsView, RefSide, delta_body, delta_detail,
+};
+use super::dependency_facets::{
+    DependencyPolicyView, FacetFilter, FacetGroupView, FacetSubject, FacetValue, PackageId,
+    RelationFacet, StatusFacet, policy_applies, policy_views,
+};
+use super::dependency_policy_form::{
+    AdvisoryCardView, ChangelogLineView, PackageFactsView, PolicyDraft, PolicyField, PolicyTarget,
+    TimelineEntryView, VersionRowView, policy_card,
+};
+use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
+use super::{LoadGate, invalid};
+use crate::atoms::{BadgeTone, IconName};
+use crate::copy;
+use crate::model::insights::day_label;
+use crate::model::times::{epoch_seconds, fetched_label, relative_short};
+
+const MILLIS_PER_SECOND: i64 = 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DependencyStatus {
+    pub text: &'static str,
+    pub label: &'static str,
+    pub tone: BadgeTone,
+    pub icon: IconName,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StatusNote {
+    #[default]
+    None,
+    Inline(String),
+    Marker(String, BadgeTone),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyRowView {
+    pub path: String,
+    pub status: DependencyStatus,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyBannerView {
+    pub status: DependencyStatus,
+    pub summary: String,
+    pub online: bool,
+    pub surface: BannerSurface,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BannerSurface {
+    History,
+    WorkingTree,
+    LocalReview,
+    PullRequest,
+}
+
+impl BannerSurface {
+    pub fn tag(self) -> (&'static str, &'static str) {
+        match self {
+            Self::History => (copy::DEPENDENCY_HISTORY_TAG, copy::DEPENDENCY_HISTORY_HINT),
+            Self::WorkingTree => (copy::DEPENDENCY_WORKING_TAG, copy::DEPENDENCY_WORKING_HINT),
+            Self::LocalReview => (copy::DEPENDENCY_REVIEW_TAG, copy::DEPENDENCY_REVIEW_HINT),
+            Self::PullRequest => (copy::DEPENDENCY_PR_TAG, copy::DEPENDENCY_PR_HINT),
+        }
+    }
+
+    pub fn scannable(self) -> bool {
+        matches!(self, Self::History | Self::LocalReview)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyAction {
+    CloseDetail,
+    Scan,
+    SyncCorpus,
+    OpenSettings,
+    ToggleFacet(FacetValue),
+    ClearFilters,
+    RevealRow(PackageId),
+    ToggleCompare,
+    SetRefMenu(Option<RefSide>),
+    PickRef(usize),
+    SwapRefs,
+    ToggleSidebar,
+    ToggleGroupByRisk,
+    ScanManifests,
+    SelectRow(PackageId),
+    OpenOrigin,
+    OpenConfig,
+    CloseConfig,
+    PickConfigTab(usize),
+    WriteConfig,
+    SortBy(DependencyColumn),
+    ToggleGroup(RiskGroup),
+    MoveSelection(DependencyStep),
+    OpenRowMenu(PackageId),
+    CloseRowMenu,
+    CopyPackageUrl(PackageId),
+    RowPolicy(PackageId, PolicyKind),
+    OpenPolicyForm(PolicyKind),
+    CancelPolicyForm,
+    SetPolicyScope(PolicyScope),
+    SetPolicyDays(i64),
+    TogglePolicyAcknowledged,
+    SavePolicy,
+    ExtendPolicy(usize),
+    RemovePolicy(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyStep {
+    Previous,
+    Next,
+    Open,
+}
+
+fn stepped_index(current: Option<usize>, step: DependencyStep, len: usize) -> usize {
+    match (current, step) {
+        (None, _) => 0,
+        (Some(at), DependencyStep::Previous) => at.saturating_sub(1),
+        (Some(at), DependencyStep::Open) => at,
+        (Some(at), DependencyStep::Next) => (at + 1).min(len.saturating_sub(1)),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyColumn {
+    Package,
+    Ecosystem,
+    Manifest,
+    Current,
+    Wanted,
+    Latest,
+    Age,
+    Update,
+    Advisories,
+    Status,
+}
+
+impl DependencyColumn {
+    fn compare(
+        self,
+        a: (&DependencyNode, &NodeFacts),
+        b: (&DependencyNode, &NodeFacts),
+    ) -> Compare {
+        let (left, right) = (a.1, b.1);
+        match self {
+            Self::Package => a.0.identity.name.cmp(&b.0.identity.name),
+            Self::Ecosystem => {
+                ecosystem_tag(a.0.identity.ecosystem).cmp(ecosystem_tag(b.0.identity.ecosystem))
+            }
+            Self::Manifest => a.0.manifest.cmp(&b.0.manifest),
+            Self::Current => compare_versions(&a.0.resolved_version, &b.0.resolved_version),
+            Self::Wanted => compare_optional_versions(left.wanted(), right.wanted()),
+            Self::Latest => compare_optional_versions(left.latest(), right.latest()),
+            Self::Age => left.age().cmp(&right.age()),
+            Self::Update => right.update().cmp(&left.update()),
+            Self::Advisories => left.findings.len().cmp(&right.findings.len()),
+            Self::Status => left.risk.cmp(&right.risk),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DependencySort {
+    pub column: DependencyColumn,
+    pub ascending: bool,
+}
+
+impl Default for DependencySort {
+    fn default() -> Self {
+        Self { column: DependencyColumn::Package, ascending: true }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Line {
+    Group { group: RiskGroup, count: usize, collapsed: bool },
+    Row(usize),
+}
+
+fn compare_optional_versions(left: Option<&str>, right: Option<&str>) -> Compare {
+    match (left, right) {
+        (Some(left), Some(right)) => compare_versions(left, right),
+        (left, right) => left.is_some().cmp(&right.is_some()),
+    }
+}
+
+pub fn ecosystem_tag(ecosystem: Ecosystem) -> &'static str {
+    match ecosystem {
+        Ecosystem::Npm => copy::DEPENDENCY_ECOSYSTEM_NPM,
+        Ecosystem::CratesIo => copy::DEPENDENCY_TAG_CARGO,
+    }
+}
+
+pub fn ecosystem_tone(ecosystem: Ecosystem) -> BadgeTone {
+    match ecosystem {
+        Ecosystem::Npm => BadgeTone::Teal,
+        Ecosystem::CratesIo => BadgeTone::Warning,
+    }
+}
+
+pub fn severity_style(band: Option<SeverityBand>) -> Option<(&'static str, BadgeTone)> {
+    match band? {
+        SeverityBand::None => None,
+        SeverityBand::Low => Some((copy::DEPENDENCY_SEVERITY_LOW, BadgeTone::Info)),
+        SeverityBand::Medium => Some((copy::DEPENDENCY_SEVERITY_MEDIUM, BadgeTone::Warning)),
+        SeverityBand::High => Some((copy::DEPENDENCY_SEVERITY_HIGH, BadgeTone::Danger)),
+        SeverityBand::Critical => Some((copy::DEPENDENCY_SEVERITY_CRITICAL, BadgeTone::Critical)),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyFindingView {
+    pub title: String,
+    pub severity: String,
+    pub summary: String,
+    pub fixed: String,
+    pub affected_versions: String,
+    pub ranges: Vec<String>,
+    pub licence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetailRowView {
+    pub name: String,
+    pub versions: String,
+    pub release: String,
+    pub major_upgrade: bool,
+    pub findings: Vec<DependencyFindingView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyOriginView {
+    pub line: Option<String>,
+    pub openable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetailView {
+    pub name: String,
+    pub row: Option<DependencyInventoryRowView>,
+    pub origin: Option<DependencyOriginView>,
+    pub status: DependencyStatus,
+    pub rows: Vec<DependencyDetailRowView>,
+    pub comparison: Vec<(&'static str, Vec<String>)>,
+    pub evidence: Vec<String>,
+    pub corpus: Vec<String>,
+    pub facts: Option<PackageFactsView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetailLoad {
+    pub generation: u64,
+    pub head: String,
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyLoad {
+    pub generation: u64,
+    pub head: String,
+    pub base: Option<String>,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug)]
+struct DetailSlot {
+    generation: u64,
+    scanned: bool,
+    pending: bool,
+    detail: Option<DependencyDetail>,
+}
+
+#[derive(Debug)]
+pub enum DependencySettled {
+    Quiet,
+    Applied(Option<Vec<String>>),
+    Failed(Error),
+}
+
+#[derive(Debug, Default)]
+pub struct DependencyInsightsModel {
+    scope: Option<(String, Option<String>)>,
+    working: bool,
+    generation: u64,
+    summary: Option<DependencyDiffSummary>,
+    loading: bool,
+    summary_failure_reported: bool,
+    detail_failure_reported: bool,
+    detail_generation: u64,
+    detail_for: Option<(String, String)>,
+    slots: HashMap<String, DetailSlot>,
+    tokens: DependencyTokens,
+    inventory: InventoryState,
+}
+
+pub(super) fn status_copy(state: Option<DependencyInsightStatus>) -> DependencyStatus {
+    use DependencyInsightStatus as S;
+    match state {
+        Some(S::Clear) => {
+            status_badge(copy::DEPENDENCY_STATUS_CLEAR, BadgeTone::Accent, IconName::Check)
+        }
+        Some(S::Vulnerable) => status_badge(
+            copy::DEPENDENCY_STATUS_VULNERABLE,
+            BadgeTone::Critical,
+            IconName::TriangleAlert,
+        ),
+        Some(S::Unknown) => short_status(
+            copy::DEPENDENCY_STATUS_UNKNOWN,
+            copy::DEPENDENCY_LABEL_UNKNOWN,
+            BadgeTone::Neutral,
+            IconName::Search,
+        ),
+        Some(S::Unsupported) => short_status(
+            copy::DEPENDENCY_STATUS_UNSUPPORTED,
+            copy::DEPENDENCY_LABEL_UNSUPPORTED,
+            BadgeTone::Neutral,
+            IconName::EyeOff,
+        ),
+        Some(S::Stale) => short_status(
+            copy::DEPENDENCY_STATUS_STALE,
+            copy::DEPENDENCY_LABEL_STALE,
+            BadgeTone::Warning,
+            IconName::Clock,
+        ),
+        Some(S::Offline) => short_status(
+            copy::DEPENDENCY_STATUS_OFFLINE,
+            copy::DEPENDENCY_LABEL_OFFLINE,
+            BadgeTone::Neutral,
+            IconName::Globe,
+        ),
+        Some(S::Failed) => short_status(
+            copy::DEPENDENCY_FAILED,
+            copy::DEPENDENCY_LABEL_FAILED,
+            BadgeTone::Danger,
+            IconName::CircleX,
+        ),
+        None => short_status(
+            copy::DEPENDENCY_STATUS_ABSENT,
+            copy::DEPENDENCY_LABEL_ABSENT,
+            BadgeTone::Neutral,
+            IconName::FileMinus,
+        ),
+    }
+}
+
+const fn short_status(
+    text: &'static str,
+    label: &'static str,
+    tone: BadgeTone,
+    icon: IconName,
+) -> DependencyStatus {
+    DependencyStatus { text, label, tone, icon }
+}
+
+const fn status_badge(text: &'static str, tone: BadgeTone, icon: IconName) -> DependencyStatus {
+    short_status(text, text, tone, icon)
+}
+
+const VULNERABLE_STATUS: DependencyStatus =
+    status_badge(copy::DEPENDENCY_FILTER_VULNERABLE, BadgeTone::Critical, IconName::TriangleAlert);
+
+pub(super) fn insight_state(
+    state: DependencyInsightStatus,
+    freshness: AdvisoryFreshness,
+) -> DependencyStatus {
+    match (state, freshness) {
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Stale) => {
+            status_copy(Some(DependencyInsightStatus::Stale))
+        }
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Absent) => status_copy(None),
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Invalid) => short_status(
+            copy::DEPENDENCY_STATUS_INVALID,
+            copy::DEPENDENCY_LABEL_INVALID,
+            BadgeTone::Danger,
+            IconName::CircleDot,
+        ),
+        (state, _) => status_copy(Some(state)),
+    }
+}
+
+fn file_state(file: &DependencyFileSummary) -> (DependencyStatus, String) {
+    let state =
+        file.status.map_or_else(|| status_copy(None), |state| insight_state(state, file.freshness));
+    let clear = file.status == Some(DependencyInsightStatus::Clear)
+        && file.freshness == AdvisoryFreshness::Fresh;
+    (state, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
+}
+
+fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
+    let (status, summary) = file_state(file);
+    DependencyRowView { path: file.path.clone(), status, summary }
+}
+
+fn release_text(releases: &ReleaseAvailability) -> String {
+    match releases.state {
+        ReleaseState::Known => copy::dependency_release(
+            releases.latest_within_constraint.as_deref(),
+            releases.latest_stable_overall.as_deref(),
+        ),
+        ReleaseState::Unknown => copy::DEPENDENCY_RELEASE_UNKNOWN.to_owned(),
+        ReleaseState::Offline => copy::DEPENDENCY_RELEASE_OFFLINE.to_owned(),
+        ReleaseState::Unsupported => copy::DEPENDENCY_RELEASE_UNSUPPORTED.to_owned(),
+    }
+}
+
+fn severity_text(severity: &AdvisorySeverity) -> String {
+    match severity {
+        AdvisorySeverity::Known { scale, vector } => {
+            let scale = match scale {
+                AdvisorySeverityScale::Cvss3 => copy::DEPENDENCY_SCALE_CVSS3,
+                AdvisorySeverityScale::Cvss4 => copy::DEPENDENCY_SCALE_CVSS4,
+                AdvisorySeverityScale::EcosystemSpecific => copy::DEPENDENCY_SCALE_ECOSYSTEM,
+            };
+            format!("{scale} {vector}")
+        }
+        AdvisorySeverity::Unavailable => copy::DEPENDENCY_SEVERITY_UNAVAILABLE.to_owned(),
+    }
+}
+
+fn range_text(range: &AdvisoryVersionRange) -> String {
+    let kind = match range.kind {
+        AdvisoryRangeKind::Semver => copy::DEPENDENCY_RANGE_SEMVER,
+        AdvisoryRangeKind::Ecosystem => copy::DEPENDENCY_RANGE_ECOSYSTEM,
+    };
+    copy::dependency_range(
+        kind,
+        &range.introduced,
+        range.fixed.as_deref(),
+        range.last_affected.as_deref(),
+        range.limit.as_deref(),
+    )
+}
+
+fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
+    let mut names = vec![finding.identifier.primary.clone()];
+    names.extend(finding.identifier.aliases.iter().cloned());
+    let mut title = names.join(", ");
+    if finding.withdrawn {
+        title = format!("{title} ({})", copy::DEPENDENCY_WITHDRAWN);
+    }
+    DependencyFindingView {
+        title,
+        severity: severity_text(&finding.severity),
+        summary: finding.summary.clone(),
+        fixed: copy::dependency_named_line(copy::DEPENDENCY_FIXED_IN, &finding.fixed_versions),
+        affected_versions: copy::dependency_named_line(
+            copy::DEPENDENCY_AFFECTED_VERSIONS,
+            &finding.affected_versions,
+        ),
+        ranges: finding.affected_ranges.iter().map(range_text).collect(),
+        licence: finding.source_licence.clone(),
+    }
+}
+
+pub(super) fn detail_row(row: &DependencyInsight) -> DependencyDetailRowView {
+    DependencyDetailRowView {
+        name: row.identity.name.clone(),
+        versions: copy::dependency_versions(
+            &row.declared.raw,
+            row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
+        ),
+        release: release_text(&row.releases),
+        major_upgrade: row.releases.major_upgrade,
+        findings: row.findings.iter().map(finding_view).collect(),
+    }
+}
+
+fn identifier_items(identifiers: &[AdvisoryIdentifier]) -> Vec<String> {
+    identifiers.iter().map(|id| id.primary.clone()).collect()
+}
+
+fn identity_items(identities: &[DependencyIdentity]) -> Vec<String> {
+    identities
+        .iter()
+        .map(|identity| {
+            copy::dependency_identity(
+                &identity.name,
+                &identity.manifest_path,
+                identity.source.name(),
+            )
+        })
+        .collect()
+}
+
+fn comparison_lines(comparison: &DependencyComparison) -> Vec<(&'static str, Vec<String>)> {
+    [
+        (copy::DEPENDENCY_INTRODUCED, identifier_items(&comparison.introduced)),
+        (copy::DEPENDENCY_FIXED, identifier_items(&comparison.fixed)),
+        (copy::DEPENDENCY_UNCHANGED, identifier_items(&comparison.unchanged)),
+        (copy::DEPENDENCY_ADDED, identity_items(&comparison.added)),
+        (copy::DEPENDENCY_REMOVED, identity_items(&comparison.removed)),
+        (copy::DEPENDENCY_INCOMPARABLE, identity_items(&comparison.incomparable)),
+    ]
+    .into_iter()
+    .filter(|(_, items)| !items.is_empty())
+    .collect()
+}
+
+fn freshness_label(freshness: AdvisoryFreshness) -> &'static str {
+    match freshness {
+        AdvisoryFreshness::Fresh => copy::DEPENDENCY_FRESH,
+        AdvisoryFreshness::Stale => copy::DEPENDENCY_STALE,
+        AdvisoryFreshness::Absent => copy::DEPENDENCY_ABSENT,
+        AdvisoryFreshness::Invalid => copy::DEPENDENCY_INVALID,
+    }
+}
+
+fn evidence_lines(side: &str, bundles: &[AdvisoryBundleProvenance]) -> Vec<String> {
+    if bundles.is_empty() {
+        return vec![copy::dependency_named_line(side, std::iter::empty::<&str>())];
+    }
+    bundles
+        .iter()
+        .map(|bundle| {
+            let provenance = &bundle.provenance;
+            copy::dependency_named_line(
+                &copy::dependency_evidence_label(side, bundle.ecosystem.name()),
+                [
+                    copy::dependency_corpus_state(
+                        freshness_label(provenance.freshness),
+                        provenance.bundle_revision_sha256.as_deref(),
+                    ),
+                    copy::dependency_corpus_fetched(&fetched_label(provenance.fetched_at_millis)),
+                ],
+            )
+        })
+        .collect()
+}
+
+fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
+    let freshness = freshness_label(corpus.provenance.freshness);
+    let mut lines = vec![
+        copy::dependency_corpus_records(
+            corpus.record_count,
+            corpus.occupied_bytes,
+            corpus.budget_bytes,
+        ),
+        copy::dependency_corpus_state(
+            freshness,
+            corpus.provenance.bundle_revision_sha256.as_deref(),
+        ),
+        copy::dependency_corpus_fetched(&fetched_label(corpus.provenance.fetched_at_millis)),
+    ];
+    lines.extend(corpus.counts_by_ecosystem.iter().map(|entry| {
+        copy::dependency_named_line(entry.ecosystem.name(), [entry.count.to_string()])
+    }));
+    lines
+}
+
+fn detail_view(
+    detail: &DependencyDetail,
+    name: &str,
+    version: Option<&str>,
+) -> DependencyDetailView {
+    let own: Vec<&DependencyInsight> = detail
+        .insights
+        .iter()
+        .filter(|insight| {
+            insight.identity.name == name
+                && version
+                    .is_none_or(|version| insight.identity.version.as_deref() == Some(version))
+        })
+        .collect();
+    let status = file_state(&summarize_file(&detail.path, own.iter().copied())).0;
+    let unknown = status_copy(Some(DependencyInsightStatus::Unknown));
+    DependencyDetailView {
+        name: name.to_owned(),
+        row: None,
+        origin: None,
+        status: if own.is_empty() { unknown } else { status },
+        rows: own.into_iter().map(detail_row).collect(),
+        comparison: comparison_lines(&detail.comparison),
+        evidence: evidence_lines(
+            copy::DEPENDENCY_BASE_EVIDENCE,
+            &detail.comparison.base_provenance,
+        )
+        .into_iter()
+        .chain(evidence_lines(copy::DEPENDENCY_HEAD_EVIDENCE, &detail.comparison.head_provenance))
+        .collect(),
+        corpus: corpus_lines(&detail.corpus),
+        facts: None,
+    }
+}
+
+fn failure_lines(insights: &[DependencyInsight]) -> Option<Vec<String>> {
+    insights.iter().any(|insight| insight.status == DependencyInsightStatus::Failed).then(|| {
+        insights
+            .iter()
+            .filter_map(|insight| insight.failure_reason.as_ref())
+            .map(|reason| match reason {
+                DependencyInsightFailureReason::RejectedAdvisoryRecords { identifiers } => {
+                    copy::dependency_named_line(copy::DEPENDENCY_REJECTED_RECORDS, identifiers)
+                }
+            })
+            .collect()
+    })
+}
+
+impl DependencyInsightsModel {
+    pub fn set_commit(&mut self, head: &str, parents: &[String]) {
+        self.reset(Some((head.to_owned(), parents.first().cloned())));
+    }
+
+    pub fn clear(&mut self) {
+        self.reset(None);
+    }
+
+    pub fn working(&self) -> bool {
+        self.working
+    }
+
+    pub fn set_working(&mut self) {
+        self.reset(None);
+        self.working = true;
+    }
+
+    fn reset(&mut self, scope: Option<(String, Option<String>)>) {
+        self.generation += 1;
+        self.scope = scope;
+        self.working = false;
+        self.summary = None;
+        self.loading = false;
+        self.summary_failure_reported = false;
+        self.reset_detail();
+    }
+
+    fn reset_detail(&mut self) {
+        self.detail_generation += 1;
+        self.detail_failure_reported = false;
+        self.detail_for = None;
+        self.slots.clear();
+        self.tokens = DependencyTokens::default();
+    }
+
+    pub fn dismiss_detail(&mut self) {
+        self.detail_for = None;
+    }
+
+    pub fn scanned(&self, selected: &str) -> bool {
+        self.slots.get(selected).is_some_and(|slot| slot.scanned)
+    }
+
+    pub fn tracked(&self, selected: &str) -> bool {
+        self.slots.contains_key(selected)
+    }
+
+    pub fn focus_tokens(&mut self, selected: &str) {
+        let Some(insights) = self
+            .slots
+            .get(selected)
+            .and_then(|slot| slot.detail.as_ref())
+            .map(|detail| &detail.insights)
+            .or_else(|| self.summary.as_ref().map(|summary| &summary.insights))
+        else {
+            return;
+        };
+        self.tokens = DependencyTokens::build(selected, insights);
+    }
+
+    pub fn open_detail(&mut self, selected: &str, name: &str) -> bool {
+        self.detail_for = Some((selected.to_owned(), name.to_owned()));
+        !self.slots.contains_key(selected)
+    }
+
+    pub fn retain_slot(&mut self, selected: Option<&str>) {
+        self.slots.retain(|path, _| Some(path.as_str()) == selected);
+    }
+
+    pub fn begin_detail(&mut self, path: &str) -> Option<DependencyDetailLoad> {
+        let (head, base) = self.scope.clone()?;
+        self.detail_failure_reported = false;
+        self.detail_generation += 1;
+        let generation = self.detail_generation;
+        self.slots
+            .entry(path.to_owned())
+            .and_modify(|slot| {
+                slot.generation = generation;
+                slot.pending = true;
+            })
+            .or_insert(DetailSlot { generation, scanned: false, pending: true, detail: None });
+        Some(DependencyDetailLoad { generation, head, base })
+    }
+
+    pub fn apply_detail(
+        &mut self,
+        generation: u64,
+        scan: bool,
+        detail: DependencyDetail,
+    ) -> Option<Vec<String>> {
+        let slot = self.slots.get_mut(&detail.path)?;
+        if slot.generation != generation {
+            return None;
+        }
+        if self.tokens.path() == detail.path {
+            self.tokens = DependencyTokens::build(&detail.path, &detail.insights);
+        }
+        if let Some(file) = self
+            .summary
+            .as_mut()
+            .and_then(|summary| summary.files.iter_mut().find(|file| file.path == detail.path))
+        {
+            *file = summarize_file(&detail.path, &detail.insights);
+        }
+        let report = scan.then(|| failure_lines(&detail.insights)).flatten();
+        slot.scanned = scan;
+        slot.pending = false;
+        slot.detail = Some(detail);
+        report
+    }
+
+    pub fn line_tokens(&self, path: &str, new_lineno: Option<u32>, text: &str) -> Vec<LineToken> {
+        self.tokens.line_tokens(path, new_lineno, text)
+    }
+
+    pub fn token_card(&self, key: &str) -> Option<&DependencyCardView> {
+        self.tokens.card(key)
+    }
+
+    pub fn pointer(&mut self, pointer: TokenPointer) -> Option<(String, bool)> {
+        self.tokens.pointer(pointer)
+    }
+
+    pub fn clear_token_hover(&mut self) {
+        self.tokens.clear_hover();
+    }
+
+    pub fn fail_detail(&mut self, path: &str, generation: u64) -> bool {
+        let Some(slot) = self.slots.get_mut(path).filter(|slot| slot.generation == generation)
+        else {
+            return false;
+        };
+        slot.pending = false;
+        if slot.detail.is_none() {
+            self.slots.remove(path);
+        }
+        !std::mem::replace(&mut self.detail_failure_reported, true)
+    }
+
+    pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
+        let (head, base) = self.scope.clone()?;
+        let (generation, paths) = self.begin_paths(changed)?;
+        Some(DependencyLoad { generation, head, base, paths })
+    }
+
+    pub fn begin_working(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
+        if self.working { self.begin_paths(changed) } else { None }
+    }
+
+    fn begin_paths(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
+        self.summary = None;
+        self.loading = false;
+        self.summary_failure_reported = false;
+        self.generation += 1;
+        let mut paths: Vec<String> =
+            changed.iter().filter(|path| is_dependency_source(path)).cloned().collect();
+        paths.sort_unstable();
+        paths.dedup();
+        if paths.is_empty() {
+            return None;
+        }
+        self.loading = true;
+        Some((self.generation, paths))
+    }
+
+    pub fn apply(&mut self, generation: u64, summary: DependencyDiffSummary) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.summary = Some(summary);
+        self.loading = false;
+        true
+    }
+
+    pub fn fail(&mut self, generation: u64) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.summary = None;
+        self.loading = false;
+        !std::mem::replace(&mut self.summary_failure_reported, true)
+    }
+
+    pub fn settle(
+        &mut self,
+        generation: u64,
+        outcome: Result<DependencyDiffSummary>,
+    ) -> DependencySettled {
+        match outcome {
+            Ok(summary) => {
+                if self.apply(generation, summary) {
+                    DependencySettled::Applied(self.take_failure_report())
+                } else {
+                    DependencySettled::Quiet
+                }
+            }
+            Err(error) => {
+                if self.fail(generation) {
+                    DependencySettled::Failed(error)
+                } else {
+                    DependencySettled::Quiet
+                }
+            }
+        }
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn take_failure_report(&mut self) -> Option<Vec<String>> {
+        let lines = failure_lines(&self.summary.as_ref()?.insights)
+            .filter(|_| !self.summary_failure_reported)?;
+        self.summary_failure_reported = true;
+        Some(lines)
+    }
+
+    pub fn banner_view(&self, path: &str, surface: BannerSurface) -> Option<DependencyBannerView> {
+        let summary = self.summary.as_ref()?;
+        let file = summary.files.iter().find(|file| file.path == path)?;
+        let (status, line) = file_state(file);
+        Some(DependencyBannerView { status, summary: line, online: summary.online, surface })
+    }
+
+    pub fn changed_rows(&self) -> Vec<DependencyRowView> {
+        self.summary.iter().flat_map(|summary| summary.files.iter().map(row_view)).collect()
+    }
+
+    pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {
+        let (_, name) = self.detail_for.as_ref().filter(|(path, _)| path == selected)?;
+        let detail = self.slots.get(selected)?.detail.as_ref()?;
+        Some(detail_view(detail, name, None))
+    }
+}
+
+#[derive(Debug)]
+struct ReleaseFacts {
+    latest: String,
+    wanted: Option<String>,
+    update: Option<UpdateKind>,
+    age_days: Option<i64>,
+    release_days: BTreeMap<String, i64>,
+    today: i64,
+    cooldown_ends_day: Option<i64>,
+}
+
+#[derive(Debug)]
+pub(super) struct NodeFacts {
+    facet: StatusFacet,
+    status: DependencyStatus,
+    unchecked: bool,
+    unreported: bool,
+    note: StatusNote,
+    risk: RiskGroup,
+    severity: Option<SeverityBand>,
+    release: Option<ReleaseFacts>,
+    findings: Vec<AdvisoryCardView>,
+    pub(super) search: String,
+}
+
+fn release_timeline(current: &str, facts: &NodeFacts) -> Vec<TimelineEntryView> {
+    let neutral = |version: &'static str| (version.to_owned(), BadgeTone::Neutral);
+    let tagged = facts
+        .latest()
+        .map(|version| (version, neutral(copy::DEPENDENCY_VERSION_LATEST)))
+        .into_iter()
+        .chain(facts.wanted().map(|version| (version, neutral(copy::DEPENDENCY_VERSION_WANTED))))
+        .chain(facts.findings.iter().flat_map(|card| {
+            card.fixed_in
+                .iter()
+                .filter(|version| compare_versions(version, current) == Compare::Greater)
+                .map(move |version| {
+                    (
+                        version.as_str(),
+                        (copy::dependency_timeline_fixes(&card.id), BadgeTone::Success),
+                    )
+                })
+        }))
+        .chain([(current, neutral(copy::DEPENDENCY_VERSION_CURRENT))]);
+    let mut entries: Vec<TimelineEntryView> = Vec::new();
+    let cooldown = facts
+        .release
+        .as_ref()
+        .and_then(|release| release.cooldown_ends_day)
+        .zip(facts.latest())
+        .and_then(|(day, latest)| {
+            day_label(day).map(|date| {
+                (latest, (copy::dependency_timeline_cooldown_ends(&date), BadgeTone::Teal))
+            })
+        });
+    for (version, tag) in tagged.chain(cooldown) {
+        match entries.iter_mut().find(|entry| entry.version == version) {
+            Some(entry) => entry.tags.push(tag),
+            None => entries.push(TimelineEntryView {
+                version: version.to_owned(),
+                released: facts.release_day(version).and_then(day_label),
+                age_days: facts.release_age(version),
+                tags: vec![tag],
+                current: version == current,
+            }),
+        }
+    }
+    entries.sort_by(|left, right| compare_versions(&right.version, &left.version));
+    entries
+}
+
+fn update_name(kind: UpdateKind) -> &'static str {
+    match kind {
+        UpdateKind::Major => copy::DEPENDENCY_UPDATE_MAJOR,
+        UpdateKind::Minor => copy::DEPENDENCY_UPDATE_MINOR,
+        UpdateKind::Patch => copy::DEPENDENCY_UPDATE_PATCH,
+    }
+}
+
+fn release_changelog(current: &str, facts: &NodeFacts) -> Vec<ChangelogLineView> {
+    let update = facts.latest().zip(facts.update().map(update_name)).map(|(latest, kind)| {
+        ChangelogLineView {
+            text: copy::dependency_changelog_update(current, latest, kind),
+            security: false,
+        }
+    });
+    let fixes = facts.findings.iter().filter_map(|card| {
+        let fixed = card
+            .fixed_in
+            .iter()
+            .filter(|version| compare_versions(version, current) == Compare::Greater)
+            .filter(|version| {
+                facts.latest().is_none_or(|latest| compare_versions(version, latest).is_le())
+            })
+            .min_by(|left, right| compare_versions(left, right))?;
+        let severity = severity_style(card.band).map(|(label, _)| label);
+        Some(ChangelogLineView {
+            text: copy::dependency_changelog_security(fixed, &card.id, severity),
+            security: true,
+        })
+    });
+    update.into_iter().chain(fixes).collect()
+}
+
+const UP_TO_DATE_STATUS: DependencyStatus =
+    status_badge(copy::DEPENDENCY_GROUP_UP_TO_DATE, BadgeTone::Quiet, IconName::Check);
+
+const POLICY_FAILED_STATUS: DependencyStatus = status_badge(
+    copy::DEPENDENCY_STATUS_POLICY_FAILED,
+    BadgeTone::Warning,
+    IconName::TriangleAlert,
+);
+
+impl NodeFacts {
+    fn latest(&self) -> Option<&str> {
+        self.release.as_ref().map(|release| release.latest.as_str())
+    }
+
+    fn wanted(&self) -> Option<&str> {
+        self.release.as_ref().and_then(|release| release.wanted.as_deref())
+    }
+
+    fn update(&self) -> Option<UpdateKind> {
+        self.release.as_ref().and_then(|release| release.update)
+    }
+
+    fn release_day(&self, version: &str) -> Option<i64> {
+        self.release.as_ref().and_then(|release| release.release_days.get(version).copied())
+    }
+
+    fn release_age(&self, version: &str) -> Option<i64> {
+        self.release.as_ref().and_then(|release| {
+            release.release_days.get(version).map(|day| release.today.saturating_sub(*day))
+        })
+    }
+
+    fn age(&self) -> Option<i64> {
+        self.release.as_ref().and_then(|release| release.age_days)
+    }
+
+    pub(super) fn subject<'a>(&self, node: &'a DependencyNode, query: &str) -> FacetSubject<'a> {
+        FacetSubject {
+            ecosystem: node.identity.ecosystem,
+            manifest: &node.identity.manifest_path,
+            status: self.facet,
+            update: self.update(),
+            relation: Some(RelationFacet::of(&node.relation)),
+            change: None,
+            in_query: query.is_empty() || self.search.contains(query),
+        }
+    }
+
+    fn apply_status(&mut self, status: &ReleaseStatus, today: i64) {
+        match status {
+            ReleaseStatus::PolicyEvaluationFailed => {
+                self.facet = StatusFacet::Unassessed;
+                self.status = POLICY_FAILED_STATUS;
+                self.note = StatusNote::None;
+                self.risk = RiskGroup::EvaluationFailed;
+            }
+            ReleaseStatus::Evaluated { status: UpdateStatus::UpToDate, .. } => {
+                if self.facet != StatusFacet::Vulnerable && (self.unreported || !self.unchecked) {
+                    self.facet = StatusFacet::UpToDate;
+                    self.status = UP_TO_DATE_STATUS;
+                    self.risk = RiskGroup::UpToDate;
+                }
+            }
+            ReleaseStatus::Evaluated { status, risk } => {
+                self.facet = StatusFacet::of(status);
+                (self.status, self.note) = update_status_parts(status, today);
+                self.risk = *risk;
+            }
+        }
+    }
+}
+
+fn update_status_parts(status: &UpdateStatus, today: i64) -> (DependencyStatus, StatusNote) {
+    let marker = |text: &str, tone| StatusNote::Marker(text.to_owned(), tone);
+    let version = |version: &str| marker(version, BadgeTone::Neutral);
+    let days = |days: i64| StatusNote::Inline(copy::dependency_status_days_left(days));
+    let waived = |expires: Option<i64>| {
+        expires.map_or(StatusNote::None, |day| {
+            marker(
+                &copy::dependency_status_days_left(day.saturating_sub(today)),
+                BadgeTone::Neutral,
+            )
+        })
+    };
+    match status {
+        UpdateStatus::UpToDate => (UP_TO_DATE_STATUS, StatusNote::None),
+        UpdateStatus::Vulnerable { cooldown_bypassed } => (
+            VULNERABLE_STATUS,
+            if *cooldown_bypassed {
+                marker(copy::DEPENDENCY_STATUS_COOLDOWN_BYPASSED, BadgeTone::Warning)
+            } else {
+                StatusNote::None
+            },
+        ),
+        UpdateStatus::Waived { expires_day } => (
+            status_badge(copy::DEPENDENCY_STATUS_WAIVED, BadgeTone::Accent, IconName::EyeOff),
+            waived(*expires_day),
+        ),
+        UpdateStatus::Cooling { days_left } => (
+            status_badge(copy::DEPENDENCY_STATUS_COOLING, BadgeTone::Teal, IconName::Clock),
+            days(*days_left),
+        ),
+        UpdateStatus::Deferred { days_left } => (
+            status_badge(copy::DEPENDENCY_STATUS_DEFERRED, BadgeTone::Info, IconName::Clock),
+            days_left.map_or(StatusNote::None, days),
+        ),
+        UpdateStatus::Skipped { version: skipped, .. } => (
+            status_badge(copy::DEPENDENCY_STATUS_SKIPPED, BadgeTone::Accent, IconName::EyeOff),
+            version(skipped),
+        ),
+        UpdateStatus::Stayed { version: stayed, .. } => (
+            status_badge(copy::DEPENDENCY_STATUS_STAYED, BadgeTone::Accent, IconName::EyeOff),
+            version(stayed),
+        ),
+        UpdateStatus::Outdated { lapsed } => (
+            status_badge(copy::DEPENDENCY_FILTER_OUTDATED, BadgeTone::Warning, IconName::CircleDot),
+            lapsed.map_or(StatusNote::None, |_| {
+                marker(copy::DEPENDENCY_STATUS_LAPSED, BadgeTone::Warning)
+            }),
+        ),
+    }
+}
+
+fn head_profile(load: &InventoryLoad, identity: &DependencyIdentity) -> Option<DeltaProfile> {
+    match load {
+        InventoryLoad::Ready(data) => data.profile(identity),
+        _ => None,
+    }
+}
+
+#[derive(Debug)]
+struct InventoryData {
+    nodes: Vec<DependencyNode>,
+    by_name: HashMap<String, Vec<usize>>,
+    facts: Vec<NodeFacts>,
+    manifests: Vec<String>,
+    online_scan_available: bool,
+    releases_offline: bool,
+    advisories_offline: bool,
+    releases_checked_millis: Option<i64>,
+    releases_unchecked: usize,
+    advisory_npm_packages: BTreeSet<String>,
+}
+
+impl InventoryData {
+    fn profile(&self, identity: &DependencyIdentity) -> Option<DeltaProfile> {
+        let key = *self
+            .by_name
+            .get(&identity.name)?
+            .iter()
+            .find(|&&key| self.nodes.get(key).is_some_and(|node| node.identity == *identity))?;
+        let (node, facts) = (self.nodes.get(key)?, self.facts.get(key)?);
+        Some(DeltaProfile {
+            risk: facts.risk,
+            status: facts.facet,
+            relation: RelationFacet::of(&node.relation),
+        })
+    }
+
+    fn describe(&self, view: &mut DependencyInventoryView, state: &InventoryState) {
+        view.policies = policy_views(&state.policies, state.today, &self.nodes);
+        view.manifests = self.manifests.len();
+        view.online = self.online_scan_available;
+        view.advisories_status = if self.advisories_offline {
+            Some(copy::DEPENDENCY_DATA_NOT_CHECKED.to_owned())
+        } else if self.releases_offline {
+            Some(copy::DEPENDENCY_DATA_OFFLINE.to_owned())
+        } else {
+            self.releases_checked_millis.map(|millis| {
+                let checked =
+                    relative_short(millis / MILLIS_PER_SECOND, epoch_seconds(SystemTime::now()));
+                match self.releases_unchecked {
+                    0 => checked,
+                    count => format!("{checked}, {count} {}", copy::DEPENDENCY_DATA_NOT_CHECKED),
+                }
+            })
+        };
+    }
+
+    fn apply_releases(&mut self, fetch: ReleaseFetch) {
+        match fetch {
+            ReleaseFetch::Offline => self.releases_offline = true,
+            ReleaseFetch::Fetched(fetched) => {
+                self.releases_checked_millis = Some(fetched.fetched_at_millis);
+                self.releases_unchecked = fetched.unchecked;
+                let by_node: std::collections::HashMap<_, _> = fetched
+                    .rows
+                    .iter()
+                    .map(|row| ((&row.identity, row.resolved_version.as_str()), row))
+                    .collect();
+                for (node, facts) in self.nodes.iter().zip(&mut self.facts) {
+                    let Some(row) = by_node.get(&(&node.identity, node.resolved_version.as_str()))
+                    else {
+                        continue;
+                    };
+                    facts.release = Some(ReleaseFacts {
+                        latest: row.latest.clone(),
+                        wanted: row.wanted.clone(),
+                        update: row.update,
+                        age_days: row
+                            .latest_release_day
+                            .map(|day| fetched.today.saturating_sub(day)),
+                        release_days: row.release_days.clone(),
+                        today: fetched.today,
+                        cooldown_ends_day: match &row.status {
+                            ReleaseStatus::Evaluated {
+                                status: UpdateStatus::Cooling { days_left },
+                                ..
+                            } => Some(fetched.today.saturating_add(*days_left)),
+                            _ => None,
+                        },
+                    });
+                    facts.apply_status(&row.status, fetched.today);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+enum InventoryLoad {
+    #[default]
+    Idle,
+    Loading,
+    Ready(InventoryData),
+    Unavailable(DependencyUnavailable),
+    Failed,
+}
+
+#[derive(Debug, Default)]
+enum CompareLoad {
+    #[default]
+    Idle,
+    Loading,
+    Ready(Box<CompareResult>),
+    Unavailable(DependencyUnavailable),
+}
+
+#[derive(Debug, Default)]
+enum OriginLoad {
+    #[default]
+    Idle,
+    Loading,
+    Found(DependencyOrigin),
+    Absent,
+    Unknown,
+    Unavailable,
+}
+
+#[derive(Debug)]
+struct TabDetail {
+    key: usize,
+    identity: DependencyIdentity,
+    generation: u64,
+    detail: Option<DependencyDetail>,
+}
+
+#[derive(Debug, Default)]
+struct InventoryState {
+    loads: LoadGate,
+    policy_loads: LoadGate,
+    compares: LoadGate,
+    details: LoadGate,
+    origins: LoadGate,
+    loaded_head: String,
+    load: InventoryLoad,
+    compare_load: CompareLoad,
+    origin: OriginLoad,
+    facets: Vec<FacetValue>,
+    policies: Vec<DependencyPolicy>,
+    today: i64,
+    query: String,
+    compare: bool,
+    sidebar_hidden: bool,
+    flat: bool,
+    sort: DependencySort,
+    group_toggles: BTreeSet<RiskGroup>,
+    menu: Option<usize>,
+    ref_menu: Option<(RefSide, Vec<String>)>,
+    ref_filter: String,
+    compare_selected: Option<usize>,
+    base: String,
+    head: String,
+    selected: Option<TabDetail>,
+    form: Option<PolicyDraft>,
+}
+
+impl InventoryState {
+    fn data(&self) -> Option<&InventoryData> {
+        match &self.load {
+            InventoryLoad::Ready(data) => Some(data),
+            _ => None,
+        }
+    }
+
+    fn result(&self) -> Option<&CompareResult> {
+        match &self.compare_load {
+            CompareLoad::Ready(result) => Some(result),
+            _ => None,
+        }
+    }
+
+    fn normalised_query(&self) -> String {
+        self.query.trim().to_lowercase()
+    }
+
+    fn drop_selection(&mut self) {
+        self.details.begin();
+        self.origins.begin();
+        self.selected = None;
+        self.form = None;
+        self.origin = OriginLoad::Idle;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyInventoryLoad {
+    pub generation: u64,
+    pub head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyCompareLoad {
+    pub generation: u64,
+    pub base: String,
+    pub head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencySelection {
+    pub generation: u64,
+    pub origin_generation: u64,
+    pub manifest: String,
+    pub identity: DependencyIdentity,
+    pub head: String,
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyInventoryRowView {
+    pub key: PackageId,
+    pub name: String,
+    pub version: String,
+    pub ecosystem: &'static str,
+    pub manifest: String,
+    pub direct: bool,
+    pub wanted: Option<String>,
+    pub latest: Option<String>,
+    pub age_days: Option<i64>,
+    pub update: Option<(&'static str, BadgeTone, bool)>,
+    pub advisories: usize,
+    pub severity: Option<SeverityBand>,
+    pub stay_allowed: bool,
+    pub status: DependencyStatus,
+    pub advisories_unchecked: bool,
+    pub status_unreported: bool,
+    pub ecosystem_tone: BadgeTone,
+    pub status_note: StatusNote,
+    pub selected: bool,
+    pub menu_open: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DependencyGroupView {
+    pub group: RiskGroup,
+    pub label: &'static str,
+    pub count: usize,
+    pub collapsed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DependencyLineView {
+    Group(DependencyGroupView),
+    Row(Box<DependencyInventoryRowView>),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DependencyInventoryBody {
+    #[default]
+    Loading,
+    Unavailable(&'static str),
+    NoManifests,
+    NoMatches,
+    Rows {
+        lines: Vec<DependencyLineView>,
+        total: usize,
+        first: usize,
+        shown: usize,
+    },
+    Delta {
+        rows: Vec<DependencyDeltaRowView>,
+        total: usize,
+        first: usize,
+    },
+    Identical,
+    PickBase,
+    SameRef,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DependencyInventoryView {
+    pub body: DependencyInventoryBody,
+    pub facets: Vec<FacetGroupView>,
+    pub policies: Vec<DependencyPolicyView>,
+    pub filtered: bool,
+    pub summary: Option<DependencyCompareSummary>,
+    pub sort: DependencySort,
+    pub online: bool,
+    pub advisories_status: Option<String>,
+    pub manifests: usize,
+    pub packages: usize,
+}
+
+fn node_facts(
+    node: &DependencyNode,
+    insights: &HashMap<&str, Vec<&DependencyInsight>>,
+) -> NodeFacts {
+    let insight = insights
+        .get(node.identity.name.as_str())
+        .and_then(|named| named.iter().find(|insight| insight.identity == node.identity))
+        .copied();
+    let status = insight.map_or(DependencyInsightStatus::Unknown, |insight| insight.status);
+    let (facet, risk, shown) = match status {
+        DependencyInsightStatus::Vulnerable => {
+            (StatusFacet::Vulnerable, RiskGroup::Vulnerable, VULNERABLE_STATUS)
+        }
+        DependencyInsightStatus::Clear => {
+            (StatusFacet::UpToDate, RiskGroup::UpToDate, UP_TO_DATE_STATUS)
+        }
+        other => (StatusFacet::Unassessed, RiskGroup::Unassessed, status_copy(Some(other))),
+    };
+    let findings = insight.map_or_else(Vec::new, advisory_cards);
+    NodeFacts {
+        facet,
+        status: shown,
+        unchecked: !matches!(
+            status,
+            DependencyInsightStatus::Clear | DependencyInsightStatus::Vulnerable
+        ),
+        unreported: matches!(
+            status,
+            DependencyInsightStatus::Unknown | DependencyInsightStatus::Offline
+        ),
+        note: StatusNote::None,
+        risk,
+        severity: insight.and_then(top_severity),
+        release: None,
+        findings,
+        search: node.identity.name.to_lowercase(),
+    }
+}
+
+fn top_severity(insight: &DependencyInsight) -> Option<SeverityBand> {
+    insight
+        .findings
+        .iter()
+        .filter(|finding| !finding.withdrawn)
+        .filter_map(|finding| severity_band(&finding.severity))
+        .max()
+}
+
+fn advisory_cards(insight: &DependencyInsight) -> Vec<AdvisoryCardView> {
+    insight
+        .findings
+        .iter()
+        .filter(|finding| !finding.withdrawn)
+        .map(|finding| AdvisoryCardView {
+            id: finding.identifier.primary.clone(),
+            band: severity_band(&finding.severity),
+            summary: finding.summary.clone(),
+            fixed_in: finding.fixed_versions.clone(),
+        })
+        .collect()
+}
+
+fn inventory_row_view(
+    key: usize,
+    node: &DependencyNode,
+    facts: &NodeFacts,
+    state: &InventoryState,
+) -> DependencyInventoryRowView {
+    let update = facts.update().map(|update| {
+        let tone = match update {
+            UpdateKind::Patch => BadgeTone::Info,
+            UpdateKind::Minor => BadgeTone::Accent,
+            UpdateKind::Major => BadgeTone::Pink,
+        };
+        (update_name(update), tone, update == UpdateKind::Major)
+    });
+    DependencyInventoryRowView {
+        key: PackageId::of(&node.identity),
+        name: node.identity.name.clone(),
+        version: node.resolved_version.clone(),
+        ecosystem: ecosystem_tag(node.identity.ecosystem),
+        ecosystem_tone: ecosystem_tone(node.identity.ecosystem),
+        manifest: node.manifest.clone(),
+        direct: matches!(node.relation, DependencyRelation::Direct),
+        wanted: facts.wanted().map(str::to_owned),
+        latest: facts.latest().map(str::to_owned),
+        age_days: facts.age(),
+        update,
+        advisories: facts.findings.len(),
+        severity: facts.severity,
+        stay_allowed: matches!(facts.update(), Some(UpdateKind::Major)),
+        status: facts.status,
+        advisories_unchecked: facts.unchecked,
+        status_unreported: facts.unreported
+            && matches!(facts.risk, RiskGroup::Unassessed | RiskGroup::UpToDate),
+        status_note: facts.note.clone(),
+        selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
+        menu_open: state.menu == Some(key),
+    }
+}
+
+pub fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
+    match read.incomplete {
+        Some(DependencyReadLimit::TreeListing) => Some(copy::DEPENDENCY_OMITTED_TREE_LISTING),
+        Some(DependencyReadLimit::Documents) => Some(copy::DEPENDENCY_OMITTED_DOCUMENTS),
+        None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
+    }
+}
+
+fn risk_label(group: RiskGroup, offline: bool) -> &'static str {
+    match group {
+        RiskGroup::Vulnerable => copy::DEPENDENCY_FILTER_VULNERABLE,
+        RiskGroup::MajorBehind => copy::DEPENDENCY_GROUP_MAJOR,
+        RiskGroup::MinorBehind => copy::DEPENDENCY_GROUP_MINOR,
+        RiskGroup::Cooling => copy::DEPENDENCY_STATUS_COOLING,
+        RiskGroup::DeferredOrSkipped => copy::DEPENDENCY_GROUP_DEFERRED,
+        RiskGroup::EvaluationFailed => copy::DEPENDENCY_STATUS_POLICY_FAILED,
+        RiskGroup::UpToDate => copy::DEPENDENCY_GROUP_UP_TO_DATE,
+        RiskGroup::Unassessed if offline => copy::DEPENDENCY_FACET_UNASSESSED_OFFLINE,
+        RiskGroup::Unassessed => copy::DEPENDENCY_FACET_UNASSESSED,
+    }
+}
+
+fn settle<T>(gate: &LoadGate, generation: u64, slot: &mut T, value: T) -> bool {
+    let admitted = gate.admits(generation);
+    if admitted {
+        *slot = value;
+    }
+    admitted
+}
+
+fn unavailable_line(reason: DependencyUnavailable) -> &'static str {
+    match reason {
+        DependencyUnavailable::Path => copy::DEPENDENCY_UNAVAILABLE_PATH,
+        DependencyUnavailable::Repository => copy::DEPENDENCY_UNAVAILABLE_REPOSITORY,
+        DependencyUnavailable::Revision => copy::DEPENDENCY_UNAVAILABLE_REVISION,
+    }
+}
+
+impl DependencyInsightsModel {
+    pub fn head_ref(&self) -> &str {
+        let head = self.inventory.head.trim();
+        if head.is_empty() { copy::DEPENDENCY_REVISION_HEAD } else { head }
+    }
+
+    fn compare_base(&self) -> Option<&str> {
+        let base = self.inventory.base.trim();
+        (self.inventory.compare && !base.is_empty()).then_some(base)
+    }
+
+    pub fn query(&self) -> &str {
+        &self.inventory.query
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.inventory.query = query;
+    }
+
+    pub fn pick_ref(&mut self, index: usize) -> Option<RefSide> {
+        let state = &mut self.inventory;
+        let (side, choices) = state.ref_menu.take()?;
+        let name = choices.into_iter().nth(index)?;
+        match side {
+            RefSide::Base => state.base = name,
+            RefSide::Head => state.head = name,
+        }
+        Some(side)
+    }
+
+    pub fn swap_refs(&mut self) -> bool {
+        let Some(base) = self.compare_base().map(str::to_owned) else {
+            return false;
+        };
+        self.inventory.base = self.head_ref().to_owned();
+        self.inventory.head = base;
+        self.inventory.ref_menu = None;
+        true
+    }
+
+    pub fn set_ref_menu(&mut self, menu: Option<(RefSide, Vec<String>)>) {
+        self.inventory.ref_filter.clear();
+        self.inventory.ref_menu = menu;
+    }
+
+    pub fn ref_filter(&self) -> &str {
+        &self.inventory.ref_filter
+    }
+
+    pub fn set_ref_filter(&mut self, text: String) {
+        self.inventory.ref_filter = text;
+    }
+
+    pub fn refs_view(&self) -> Option<DependencyRefsView> {
+        let needle = self.inventory.ref_filter.as_bytes();
+        self.inventory.compare.then(|| DependencyRefsView {
+            base: self.compare_base().map(str::to_owned),
+            head: self.head_ref().to_owned(),
+            menu: self.inventory.ref_menu.as_ref().map(|(side, _)| *side),
+            choices: self
+                .inventory
+                .ref_menu
+                .iter()
+                .flat_map(|(_, choices)| choices.iter().enumerate())
+                .filter(|(_, name)| contains_ignoring_ascii_case(name, needle))
+                .map(|(index, name)| (index, name.clone()))
+                .collect(),
+        })
+    }
+
+    pub fn comparing_deltas(&self) -> bool {
+        self.compare_base().is_some()
+    }
+
+    pub fn delta_detail_view(&self) -> Option<DependencyDeltaDetailView> {
+        let result = self.inventory.result()?;
+        result.deltas.get(self.inventory.compare_selected?).map(delta_detail)
+    }
+
+    fn compare_keys(&self) -> Option<Vec<usize>> {
+        let result = self.inventory.result()?;
+        let (query, manifests) = (self.inventory.normalised_query(), result.manifests());
+        let profile = |identity: &DependencyIdentity| head_profile(&self.inventory.load, identity);
+        let filter = DeltaFilter {
+            profile: &profile,
+            selected: &self.inventory.facets,
+            query: &query,
+            manifests: &manifests,
+        };
+        Some(filter.keys(result))
+    }
+
+    pub fn step_delta(&mut self, step: DependencyStep) -> Option<usize> {
+        let keys = self.compare_keys()?;
+        let current = self
+            .inventory
+            .compare_selected
+            .and_then(|selected| keys.iter().position(|&key| key == selected));
+        let next = stepped_index(current, step, keys.len());
+        let key = *keys.get(next)?;
+        if current == Some(next) && step != DependencyStep::Open {
+            return None;
+        }
+        self.inventory.compare_selected = Some(key);
+        Some(next)
+    }
+
+    fn visible_package_key(&self, restored: Option<usize>) -> Option<usize> {
+        let rows = self.row_lines()?;
+        let rows: Vec<usize> = rows.into_iter().map(|(_, key)| key).collect();
+        restored
+            .or(self.inventory.selected.as_ref().map(|selected| selected.key))
+            .filter(|key| rows.contains(key))
+            .or(rows.first().copied())
+    }
+
+    fn restored_selection_key(&self) -> Option<usize> {
+        let result = self.inventory.result()?;
+        let wanted = &result.deltas.get(self.inventory.compare_selected?)?.delta.identity;
+        let data = self.inventory.data()?;
+        data.nodes.iter().position(|node| node.identity == *wanted)
+    }
+
+    pub fn comparing_refs(&self) -> bool {
+        self.inventory.compare
+    }
+
+    pub fn sidebar_open(&self) -> bool {
+        !self.inventory.sidebar_hidden
+    }
+
+    pub fn toggle_sidebar(&mut self) {
+        self.inventory.sidebar_hidden = !self.inventory.sidebar_hidden;
+    }
+
+    pub fn grouping_by_risk(&self) -> bool {
+        !self.inventory.flat
+    }
+
+    pub fn toggle_group_by_risk(&mut self) {
+        let state = &mut self.inventory;
+        state.flat = !state.flat;
+        self.reorder_compare();
+    }
+
+    fn reorder_compare(&mut self) {
+        let state = &mut self.inventory;
+        let CompareLoad::Ready(result) = &mut state.compare_load else {
+            return;
+        };
+        let selected = state
+            .compare_selected
+            .and_then(|key| result.deltas.get(key))
+            .map(|entry| entry.delta.identity.clone());
+        let load = &state.load;
+        result.order(!state.flat, &|identity| head_profile(load, identity));
+        state.compare_selected = selected.and_then(|identity| {
+            result.deltas.iter().position(|entry| entry.delta.identity == identity)
+        });
+    }
+
+    pub fn sort_by(&mut self, column: DependencyColumn) {
+        let sort = self.inventory.sort;
+        let ascending = sort.column != column || !sort.ascending;
+        self.inventory.sort = DependencySort { column, ascending };
+    }
+
+    pub fn toggle_group(&mut self, group: RiskGroup) {
+        if !self.inventory.group_toggles.remove(&group) {
+            self.inventory.group_toggles.insert(group);
+        }
+    }
+
+    fn node_index(&self, id: PackageId) -> Option<usize> {
+        let data = self.inventory.data()?;
+        data.nodes.iter().position(|node| PackageId::of(&node.identity) == id)
+    }
+
+    fn delta_index(&self, id: PackageId) -> Option<usize> {
+        let result = self.inventory.result()?;
+        result.deltas.iter().position(|entry| PackageId::of(&entry.delta.identity) == id)
+    }
+
+    pub fn open_menu(&mut self, id: PackageId) {
+        self.inventory.menu = self.node_index(id);
+    }
+
+    pub fn clear_transient(&mut self) -> bool {
+        self.inventory.menu.take().is_some() || self.inventory.form.take().is_some()
+    }
+
+    pub fn close_menu(&mut self) {
+        self.inventory.menu = None;
+    }
+
+    pub fn package_url(&self, id: PackageId) -> Option<String> {
+        let data = self.inventory.data()?;
+        let node = data.nodes.get(self.node_index(id)?)?;
+        Some(copy::dependency_package_url(
+            ecosystem_tag(node.identity.ecosystem),
+            &node.identity.name,
+            &node.resolved_version,
+        ))
+    }
+
+    pub fn step_selection(&mut self, step: DependencyStep) -> Option<(usize, DependencySelection)> {
+        let rows = self.row_lines()?;
+        let current = self
+            .inventory
+            .selected
+            .as_ref()
+            .and_then(|selected| rows.iter().position(|&(_, key)| key == selected.key));
+        let next = stepped_index(current, step, rows.len());
+        let (line, key) = *rows.get(next)?;
+        if current == Some(next) {
+            return None;
+        }
+        self.inventory.menu = None;
+        self.select_package(key).map(|selection| (line, selection))
+    }
+
+    fn row_lines(&self) -> Option<Vec<(usize, usize)>> {
+        let lines = self.lines(self.inventory.data()?);
+        Some(
+            lines
+                .iter()
+                .enumerate()
+                .filter_map(|(line, entry)| match entry {
+                    Line::Row(key) => Some((line, *key)),
+                    Line::Group { .. } => None,
+                })
+                .collect(),
+        )
+    }
+
+    fn lines(&self, data: &InventoryData) -> Vec<Line> {
+        let state = &self.inventory;
+        let query = state.normalised_query();
+        let filter =
+            FacetFilter { selected: &state.facets, query: &query, manifests: &data.manifests };
+        self.lines_from(data, &filter)
+    }
+
+    fn lines_from(&self, data: &InventoryData, filter: &FacetFilter) -> Vec<Line> {
+        let state = &self.inventory;
+        let mut rows: Vec<(usize, &DependencyNode, &NodeFacts)> = data
+            .nodes
+            .iter()
+            .zip(&data.facts)
+            .enumerate()
+            .filter(|(_, (node, facts))| filter.passes(node, facts))
+            .map(|(key, (node, facts))| (key, node, facts))
+            .collect();
+        let grouped = !state.flat;
+        rows.sort_by(|a, b| {
+            let group = if grouped {
+                a.2.risk.cmp(&b.2.risk).then_with(|| b.2.severity.cmp(&a.2.severity))
+            } else {
+                Compare::Equal
+            };
+            let column = state.sort.column.compare((a.1, a.2), (b.1, b.2));
+            let ordered = if state.sort.ascending { column } else { column.reverse() };
+            group.then(ordered).then_with(|| a.1.identity.name.cmp(&b.1.identity.name))
+        });
+        if !grouped {
+            return rows.into_iter().map(|(key, ..)| Line::Row(key)).collect();
+        }
+        let mut groups: Vec<(RiskGroup, Vec<usize>)> = Vec::new();
+        for (key, _, facts) in rows {
+            match groups.last_mut() {
+                Some((group, keys)) if *group == facts.risk => keys.push(key),
+                _ => groups.push((facts.risk, vec![key])),
+            }
+        }
+        let mut lines = Vec::new();
+        for (group, keys) in groups {
+            let collapsed = matches!(group, RiskGroup::UpToDate | RiskGroup::Unassessed)
+                != state.group_toggles.contains(&group);
+            lines.push(Line::Group { group, count: keys.len(), collapsed });
+            if !collapsed {
+                lines.extend(keys.into_iter().map(Line::Row));
+            }
+        }
+        lines
+    }
+
+    pub fn toggle_compare(&mut self) -> Option<DependencySelection> {
+        let leaving = self.inventory.compare;
+        let restored = self.restored_selection_key();
+        let state = &mut self.inventory;
+        state.compare = !state.compare;
+        state.compares.begin();
+        state.compare_load = CompareLoad::Idle;
+        state.compare_selected = None;
+        state.ref_menu = None;
+        state.facets.clear();
+        state.sort = DependencySort::default();
+        let key = if leaving { self.visible_package_key(restored) } else { None };
+        key.and_then(|key| self.select_package(key))
+    }
+
+    pub fn toggle_facet(&mut self, value: FacetValue) {
+        let facets = &mut self.inventory.facets;
+        match facets.iter().position(|chosen| *chosen == value) {
+            Some(index) => {
+                facets.remove(index);
+            }
+            None => facets.push(value),
+        }
+    }
+
+    pub fn clear_filters(&mut self) {
+        self.inventory.facets.clear();
+        self.inventory.query.clear();
+    }
+
+    pub fn reveal_row(&mut self, id: PackageId) -> Option<DependencySelection> {
+        let key = self.node_index(id)?;
+        let data = self.inventory.data()?;
+        let state = &self.inventory;
+        let query = state.normalised_query();
+        let filter =
+            FacetFilter { selected: &state.facets, query: &query, manifests: &data.manifests };
+        let shown = data
+            .nodes
+            .get(key)
+            .zip(data.facts.get(key))
+            .is_some_and(|(node, facts)| filter.passes(node, facts));
+        if !shown {
+            self.clear_filters();
+        }
+        self.inventory.compare_selected = None;
+        self.select_package(key)
+    }
+
+    pub fn advisory_npm_packages(&self) -> Option<BTreeSet<String>> {
+        self.inventory.data().map(|data| data.advisory_npm_packages.clone())
+    }
+
+    pub fn config_available(&self) -> bool {
+        self.inventory.data().is_some()
+    }
+
+    pub fn begin_policies(&mut self) -> u64 {
+        self.inventory.policy_loads.begin()
+    }
+
+    pub fn apply_policies(&mut self, generation: u64, state: DependencyPolicyState, today: i64) {
+        if self.inventory.policy_loads.admits(generation) {
+            self.inventory.policies = state.policies;
+            self.inventory.today = today;
+        }
+    }
+
+    pub fn policies_current(&self, generation: u64) -> bool {
+        self.inventory.policy_loads.admits(generation)
+    }
+
+    pub fn begin_inventory(&mut self) -> DependencyInventoryLoad {
+        let head = self.head_ref().to_owned();
+        let state = &mut self.inventory;
+        state.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
+        state.load = InventoryLoad::Loading;
+        state.drop_selection();
+        state.menu = None;
+        state.loaded_head = head.clone();
+        DependencyInventoryLoad { generation: state.loads.begin(), head }
+    }
+
+    pub fn inventory_latest(&self) -> Arc<AtomicU64> {
+        self.inventory.loads.latest_handle()
+    }
+
+    pub fn apply_inventory(
+        &mut self,
+        generation: u64,
+        matched: MatchedInventory,
+    ) -> Option<Vec<DependencyInsight>> {
+        if !self.inventory.loads.admits(generation) {
+            return None;
+        }
+        let MatchedInventory { outcome, transitive, online } = matched;
+        let (load, direct) = match outcome {
+            DependencyInventoryOutcome::Ready(read) => {
+                let mut insights: HashMap<&str, Vec<&DependencyInsight>> = HashMap::new();
+                for insight in read.direct.iter().chain(&transitive) {
+                    insights.entry(insight.identity.name.as_str()).or_default().push(insight);
+                }
+                let advisories_offline = read
+                    .direct
+                    .iter()
+                    .chain(&transitive)
+                    .any(|insight| insight.status == DependencyInsightStatus::Offline);
+                let facts =
+                    read.inventory.nodes.iter().map(|node| node_facts(node, &insights)).collect();
+                self.inventory.facets.retain(|value| match value {
+                    FacetValue::Ecosystem(ecosystem) => read
+                        .inventory
+                        .nodes
+                        .iter()
+                        .any(|node| node.identity.ecosystem == *ecosystem),
+                    _ => true,
+                });
+                let mut manifests: Vec<String> =
+                    read.inventory.nodes.iter().map(|node| node.manifest.clone()).collect();
+                manifests.sort();
+                manifests.dedup();
+                let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+                for (key, node) in read.inventory.nodes.iter().enumerate() {
+                    by_name.entry(node.identity.name.clone()).or_default().push(key);
+                }
+                let data = InventoryData {
+                    advisory_npm_packages: dependency_config::advisory_npm_packages(&read.direct),
+                    by_name,
+                    nodes: read.inventory.nodes,
+                    facts,
+                    manifests,
+                    online_scan_available: online,
+                    releases_offline: false,
+                    advisories_offline,
+                    releases_checked_millis: None,
+                    releases_unchecked: 0,
+                };
+                (
+                    InventoryLoad::Ready(data),
+                    Some(read.direct.into_iter().chain(transitive).collect()),
+                )
+            }
+            DependencyInventoryOutcome::Unavailable { reason } => {
+                (InventoryLoad::Unavailable(reason), None)
+            }
+        };
+        self.inventory.load = load;
+        self.reorder_compare();
+        direct
+    }
+
+    pub fn inventory_admits(&self, generation: u64) -> bool {
+        self.inventory.loads.admits(generation)
+    }
+
+    pub fn apply_releases(&mut self, generation: u64, fetch: ReleaseFetch) {
+        if !self.inventory.loads.admits(generation) {
+            return;
+        }
+        if let InventoryLoad::Ready(data) = &mut self.inventory.load {
+            data.apply_releases(fetch);
+        }
+        self.reorder_compare();
+    }
+
+    pub fn fail_inventory(&mut self, generation: u64) -> bool {
+        let state = &mut self.inventory;
+        settle(&state.loads, generation, &mut state.load, InventoryLoad::Failed)
+    }
+
+    pub fn begin_compare(&mut self) -> Option<DependencyCompareLoad> {
+        let generation = self.inventory.compares.begin();
+        self.inventory.compare_load = CompareLoad::Idle;
+        self.inventory.compare_selected = None;
+        self.inventory.facets.retain(|value| !matches!(value, FacetValue::Manifest(_)));
+        let base = self.compare_base()?.to_owned();
+        let head = self.head_ref().to_owned();
+        if base == head {
+            return None;
+        }
+        self.inventory.compare_load = CompareLoad::Loading;
+        Some(DependencyCompareLoad { generation, base, head })
+    }
+
+    pub fn apply_compare(&mut self, generation: u64, outcome: DependencyCompareOutcome) {
+        let grouped = !self.inventory.flat;
+        let load = match outcome {
+            DependencyCompareOutcome::Ready(diff) => {
+                let load = &self.inventory.load;
+                let profile = |identity: &DependencyIdentity| head_profile(load, identity);
+                CompareLoad::Ready(Box::new(CompareResult::new(*diff, grouped, &profile)))
+            }
+            DependencyCompareOutcome::Unavailable(reason) => CompareLoad::Unavailable(reason),
+        };
+        let state = &mut self.inventory;
+        if settle(&state.compares, generation, &mut state.compare_load, load) {
+            self.inventory.compare_selected =
+                self.compare_keys().and_then(|keys| keys.first().copied());
+        }
+    }
+
+    pub fn compare_is_partial(&self) -> bool {
+        matches!(&self.inventory.compare_load, CompareLoad::Ready(result) if result.partial)
+    }
+
+    pub fn fail_compare(&mut self, generation: u64) -> bool {
+        let state = &mut self.inventory;
+        settle(&state.compares, generation, &mut state.compare_load, CompareLoad::Idle)
+    }
+
+    pub fn select_row(&mut self, id: PackageId) -> Option<DependencySelection> {
+        if self.comparing_deltas() {
+            self.inventory.compare_selected = self.delta_index(id);
+            return None;
+        }
+        let key = self.node_index(id)?;
+        self.select_package(key)
+    }
+
+    fn select_package(&mut self, key: usize) -> Option<DependencySelection> {
+        let data = self.inventory.data()?;
+        let node = data.nodes.get(key)?;
+        let (manifest, identity) = (node.manifest.clone(), node.identity.clone());
+        let head = self.inventory.loaded_head.clone();
+        let base = self.compare_base().map(str::to_owned);
+        let state = &mut self.inventory;
+        if state.selected.as_ref().is_none_or(|selected| selected.key != key) {
+            state.form = None;
+        }
+        let generation = state.details.begin();
+        let origin_generation = state.origins.begin();
+        state.origin = OriginLoad::Loading;
+        state.selected =
+            Some(TabDetail { key, identity: identity.clone(), generation, detail: None });
+        Some(DependencySelection { generation, origin_generation, manifest, identity, head, base })
+    }
+
+    pub fn dismiss_selection(&mut self) {
+        self.inventory.compare_selected = None;
+        self.inventory.drop_selection();
+    }
+
+    fn selected_node(&self) -> Option<(&DependencyNode, &NodeFacts)> {
+        let key = self.inventory.selected.as_ref()?.key;
+        let data = self.inventory.data()?;
+        Some((data.nodes.get(key)?, data.facts.get(key)?))
+    }
+
+    fn policy_target(&self) -> Option<PolicyTarget<'_>> {
+        let (node, facts) = self.selected_node()?;
+        Some(PolicyTarget {
+            identity: &node.identity,
+            manifest: &node.manifest,
+            current: &node.resolved_version,
+            latest: facts.latest()?,
+            advisories: &facts.findings,
+        })
+    }
+
+    fn package_facts(&self) -> Option<PackageFactsView> {
+        let (node, facts) = self.selected_node()?;
+        let state = &self.inventory;
+        let versions = [
+            (copy::DEPENDENCY_VERSION_CURRENT, Some(node.resolved_version.as_str())),
+            (copy::DEPENDENCY_VERSION_WANTED, facts.wanted()),
+            (copy::DEPENDENCY_VERSION_LATEST, facts.latest()),
+        ]
+        .into_iter()
+        .filter_map(|(tag, version)| {
+            version.map(|version| VersionRowView {
+                tag,
+                version: version.to_owned(),
+                age_days: facts.release_age(version),
+            })
+        })
+        .collect();
+        let why = match &node.relation {
+            DependencyRelation::Direct => vec![copy::dependency_why_direct(&node.manifest)],
+            DependencyRelation::Transitive { parents, .. } => parents
+                .iter()
+                .map(|parent| copy::dependency_why_transitive(&parent.name, &node.manifest))
+                .collect(),
+        };
+        let cards = state
+            .policies
+            .iter()
+            .enumerate()
+            .filter(|(_, policy)| policy_applies(policy, node))
+            .map(|(index, policy)| {
+                let group = policy.group();
+                let cap = waiver_cap(state.policies.iter().filter(|other| other.in_group(&group)));
+                policy_card(index, policy, cap, state.today)
+            })
+            .collect();
+        let timeline = release_timeline(&node.resolved_version, facts);
+        let changelog = release_changelog(&node.resolved_version, facts);
+        let stay_enabled = matches!(facts.update(), Some(UpdateKind::Major));
+        Some(PackageFactsView {
+            versions,
+            advisories: facts.findings.clone(),
+            why,
+            cards,
+            timeline,
+            changelog,
+            can_set: facts.latest().is_some(),
+            stay_enabled,
+            form: state
+                .form
+                .as_ref()
+                .map(|form| form.view(&facts.findings, stay_enabled, state.today)),
+        })
+    }
+
+    pub fn open_policy_form(&mut self, kind: PolicyKind) -> Result<()> {
+        let (_, facts) =
+            self.selected_node().ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_NO_TARGET))?;
+        if kind == PolicyKind::Stay && !matches!(facts.update(), Some(UpdateKind::Major)) {
+            return Err(invalid(copy::DEPENDENCY_POLICY_STAY_UNAVAILABLE));
+        }
+        match self.inventory.form.as_mut() {
+            Some(form) => form.kind = kind,
+            None => self.inventory.form = Some(PolicyDraft::open(kind)),
+        }
+        Ok(())
+    }
+
+    pub fn cancel_policy_form(&mut self) {
+        self.inventory.form = None;
+    }
+
+    pub fn set_policy_scope(&mut self, scope: PolicyScope) {
+        self.inventory.form.iter_mut().for_each(|form| form.scope = scope);
+    }
+
+    pub fn set_policy_days(&mut self, days: i64) {
+        self.inventory.form.iter_mut().for_each(|form| form.set_days(days));
+    }
+
+    pub fn toggle_policy_acknowledged(&mut self) {
+        self.inventory.form.iter_mut().for_each(|form| form.accepted = !form.accepted);
+    }
+
+    pub fn write_policy_field(&mut self, field: PolicyField, text: String) {
+        if let Some(form) = self.inventory.form.as_mut() {
+            form.write(field, text);
+        }
+    }
+
+    pub fn policy_draft(&self, set_by: &str, today: i64) -> Result<DependencyPolicyDraft> {
+        let (Some(form), Some(target)) = (self.inventory.form.as_ref(), self.policy_target())
+        else {
+            return Err(invalid(copy::DEPENDENCY_POLICY_NO_TARGET));
+        };
+        if !form.missing(!target.advisories.is_empty()).is_empty() {
+            return Err(invalid(copy::DEPENDENCY_POLICY_INCOMPLETE));
+        }
+        Ok(form.build(&target, today, set_by))
+    }
+
+    pub fn policy_group(&self, index: usize) -> Result<PolicyGroup> {
+        self.inventory
+            .policies
+            .get(index)
+            .map(DependencyPolicy::group)
+            .ok_or_else(|| invalid(copy::DEPENDENCY_POLICY_STALE))
+    }
+
+    pub fn apply_selection_detail(
+        &mut self,
+        generation: u64,
+        scan: bool,
+        detail: DependencyDetail,
+    ) -> Option<Vec<String>> {
+        let selected = self.inventory.selected.as_mut().filter(|s| s.generation == generation)?;
+        let report = scan.then(|| failure_lines(&detail.insights)).flatten();
+        selected.detail = Some(detail);
+        report
+    }
+
+    pub fn fail_selection_detail(&mut self, generation: u64) -> bool {
+        let matches = self.inventory.selected.as_ref().is_some_and(|s| s.generation == generation);
+        if matches {
+            self.inventory.selected = None;
+        }
+        matches
+    }
+
+    pub fn apply_origin(&mut self, generation: u64, outcome: DependencyOriginOutcome) {
+        let load = match outcome {
+            DependencyOriginOutcome::Found(origin) => OriginLoad::Found(origin),
+            DependencyOriginOutcome::Absent => OriginLoad::Absent,
+            DependencyOriginOutcome::Unknown => OriginLoad::Unknown,
+            DependencyOriginOutcome::Unavailable { .. } => OriginLoad::Unavailable,
+        };
+        let state = &mut self.inventory;
+        settle(&state.origins, generation, &mut state.origin, load);
+    }
+
+    pub fn fail_origin(&mut self, generation: u64) -> bool {
+        let state = &mut self.inventory;
+        settle(&state.origins, generation, &mut state.origin, OriginLoad::Unavailable)
+    }
+
+    pub fn origin_commit(&self) -> Option<&str> {
+        match &self.inventory.origin {
+            OriginLoad::Found(origin) => Some(&origin.commit_oid),
+            _ => None,
+        }
+    }
+
+    pub fn selection_view(&self) -> Option<DependencyDetailView> {
+        let selected = self.inventory.selected.as_ref()?;
+        let detail = selected.detail.as_ref()?;
+        let mut view =
+            detail_view(detail, &selected.identity.name, selected.identity.version.as_deref());
+        let (node, facts) = self.selected_node()?;
+        view.status = facts.status;
+        view.row = Some(inventory_row_view(selected.key, node, facts, &self.inventory));
+        view.facts = self.package_facts();
+        let (line, openable) = match &self.inventory.origin {
+            OriginLoad::Idle => return Some(view),
+            OriginLoad::Loading => (None, false),
+            OriginLoad::Found(origin) => (
+                Some(copy::dependency_origin_found(
+                    &super::rebase::short_oid(&origin.commit_oid),
+                    &origin.summary,
+                    origin.truncated,
+                )),
+                true,
+            ),
+            OriginLoad::Absent => (Some(copy::DEPENDENCY_ORIGIN_ABSENT.to_owned()), false),
+            OriginLoad::Unknown => (Some(copy::DEPENDENCY_ORIGIN_UNKNOWN.to_owned()), false),
+            OriginLoad::Unavailable => {
+                (Some(copy::DEPENDENCY_ORIGIN_UNAVAILABLE.to_owned()), false)
+            }
+        };
+        view.origin = Some(DependencyOriginView { line, openable });
+        Some(view)
+    }
+
+    pub fn inventory_view(
+        &self,
+        window: impl FnOnce(usize) -> Range<usize>,
+    ) -> DependencyInventoryView {
+        let state = &self.inventory;
+        let query = state.normalised_query();
+        let mut view = DependencyInventoryView {
+            filtered: !state.facets.is_empty() || !query.is_empty(),
+            sort: state.sort,
+            ..DependencyInventoryView::default()
+        };
+        if state.compare {
+            self.apply_delta_view(&mut view, &query, window);
+            return view;
+        }
+        match &state.load {
+            InventoryLoad::Idle => view.body = DependencyInventoryBody::NoManifests,
+            InventoryLoad::Failed => {
+                view.body = DependencyInventoryBody::Unavailable(copy::DEPENDENCY_INVENTORY_FAILED)
+            }
+            InventoryLoad::Loading => {}
+            InventoryLoad::Unavailable(reason) => {
+                view.body = DependencyInventoryBody::Unavailable(unavailable_line(*reason))
+            }
+            InventoryLoad::Ready(data) => {
+                let filter = FacetFilter {
+                    selected: &state.facets,
+                    query: &query,
+                    manifests: &data.manifests,
+                };
+                view.facets = filter.groups(&data.nodes, &data.facts);
+                data.describe(&mut view, state);
+                let lines = self.lines_from(data, &filter);
+                view.packages = data.nodes.len();
+                view.body = if data.nodes.is_empty() {
+                    DependencyInventoryBody::NoManifests
+                } else if lines.is_empty() {
+                    DependencyInventoryBody::NoMatches
+                } else {
+                    let range = window(lines.len());
+                    let first = range.start;
+                    let total = lines.len();
+                    let shown = lines
+                        .iter()
+                        .map(|line| match line {
+                            Line::Group { count, .. } => *count,
+                            Line::Row(_) => usize::from(state.flat),
+                        })
+                        .sum();
+                    let lines = lines
+                        .iter()
+                        .skip(range.start)
+                        .take(range.len())
+                        .filter_map(|line| match *line {
+                            Line::Group { group, count, collapsed } => {
+                                Some(DependencyLineView::Group(DependencyGroupView {
+                                    group,
+                                    label: risk_label(
+                                        group,
+                                        data.advisories_offline && data.releases_offline,
+                                    ),
+                                    count,
+                                    collapsed,
+                                }))
+                            }
+                            Line::Row(key) => {
+                                Some(DependencyLineView::Row(Box::new(inventory_row_view(
+                                    key,
+                                    data.nodes.get(key)?,
+                                    data.facts.get(key)?,
+                                    state,
+                                ))))
+                            }
+                        })
+                        .collect();
+                    DependencyInventoryBody::Rows { lines, total, first, shown }
+                };
+            }
+        }
+        view
+    }
+
+    fn apply_delta_view(
+        &self,
+        view: &mut DependencyInventoryView,
+        query: &str,
+        window: impl FnOnce(usize) -> Range<usize>,
+    ) {
+        let state = &self.inventory;
+        if let InventoryLoad::Ready(data) = &state.load {
+            data.describe(view, state);
+        }
+        let Some(base) = self.compare_base() else {
+            view.body = DependencyInventoryBody::PickBase;
+            return;
+        };
+        view.body = match &state.compare_load {
+            _ if base == self.head_ref() => DependencyInventoryBody::SameRef,
+            CompareLoad::Loading => DependencyInventoryBody::Loading,
+            CompareLoad::Idle => {
+                DependencyInventoryBody::Unavailable(copy::DEPENDENCY_COMPARE_FAILED)
+            }
+            CompareLoad::Unavailable(reason) => {
+                DependencyInventoryBody::Unavailable(unavailable_line(*reason))
+            }
+            CompareLoad::Ready(result) => {
+                let manifests = result.manifests();
+                let profile = |identity: &DependencyIdentity| head_profile(&state.load, identity);
+                let filter = DeltaFilter {
+                    profile: &profile,
+                    selected: &state.facets,
+                    query,
+                    manifests: &manifests,
+                };
+                view.facets = filter.groups(&result.deltas);
+                view.packages = result.deltas.len();
+                let (body, summary) = delta_body(result, &filter, state.compare_selected, window);
+                view.summary = summary;
+                body
+            }
+        };
+    }
+}
+
+fn contains_ignoring_ascii_case(haystack: &str, needle: &[u8]) -> bool {
+    needle.is_empty()
+        || haystack
+            .as_bytes()
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+}

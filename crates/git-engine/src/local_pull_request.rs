@@ -7,7 +7,9 @@ use shared_errors::Error;
 use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, ReviewAnchor};
 
 use crate::{
-    git_environment::{GitEnvironmentPolicy, select_repository_location_with_optional_worktree},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
+    },
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, open_repository},
     validation::canonical_oid,
@@ -81,7 +83,7 @@ fn update_local_pull_request_ref(
         .arg(old_oid.to_string())
         .stdin(Stdio::null())
         .output()
-        .map_err(|error| Error::Git { operation, detail: error.to_string() })?;
+        .map_err(|error| spawn_error(operation, &error))?;
     if output.status.success() {
         return Ok(RefUpdateOutcome::Updated);
     }
@@ -294,6 +296,29 @@ pub enum LocalPullRequestCorruption {
     InconsistentPredecessor,
 }
 
+impl std::fmt::Display for LocalPullRequestCorruption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MalformedReference { reference } => write!(f, "malformed reference {reference}"),
+            Self::SymbolicReference { reference } => write!(f, "symbolic reference {reference}"),
+            Self::MissingTarget { reference } => write!(f, "reference {reference} has no target"),
+            Self::MissingObject { object } => write!(f, "missing {object}"),
+            Self::WrongObjectKind { object } => write!(f, "{object} has the wrong kind"),
+            Self::ObjectTooLarge { object, size, max } => {
+                write!(f, "{object} is too large ({size} of {max} bytes)")
+            }
+            Self::InvalidTreeShape => f.write_str("unexpected metadata tree shape"),
+            Self::InvalidManifest => f.write_str("invalid manifest"),
+            Self::UnsupportedSchema { version } => write!(f, "unsupported schema {version}"),
+            Self::UnsupportedState => f.write_str("unsupported state"),
+            Self::BrokenParentLayout => f.write_str("unexpected metadata parent layout"),
+            Self::MissingComparisonCommit { object } => write!(f, "missing {object}"),
+            Self::InconsistentId => f.write_str("inconsistent identifier"),
+            Self::InconsistentPredecessor => f.write_str("inconsistent predecessor"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalPullRequestReadRefusal {
     NamespaceLimit { observed_at_least: usize, max: usize },
@@ -445,6 +470,82 @@ pub fn open_local_pull_request(
         }
         Err(ReadFailure::Unexpected(error)) => Err(error),
     }
+}
+
+pub fn open_local_pull_request_revision(
+    repo_path: &str,
+    id: &LocalPullRequestId,
+    revision_oid: &str,
+) -> Result<OpenLocalPullRequestOutcome, Error> {
+    let repository = open_repository(repo_path)?;
+    let oid = canonical_oid(revision_oid, NON_CANONICAL_REVISION_OID)?;
+    match read_metadata_revision(&repository, oid, id, true) {
+        Ok(metadata) => {
+            Ok(OpenLocalPullRequestOutcome::Found(record(&metadata.manifest, metadata.oid)?))
+        }
+        Err(ReadFailure::Corrupt(cause)) => {
+            Ok(OpenLocalPullRequestOutcome::Refused(LocalPullRequestReadRefusal::Corrupt(cause)))
+        }
+        Err(ReadFailure::Unexpected(error)) => Err(error),
+    }
+}
+
+pub fn matches_local_pull_request_head_advance(
+    repo_path: &str,
+    id: &LocalPullRequestId,
+    expected_revision_oid: &str,
+    observed_revision_oid: &str,
+) -> Result<bool, Error> {
+    let repository = open_repository(repo_path)?;
+    let expected_oid = canonical_oid(expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
+    let observed_oid = canonical_oid(observed_revision_oid, NON_CANONICAL_REVISION_OID)?;
+    let previous = match read_metadata_revision(&repository, expected_oid, id, true) {
+        Ok(value) => value,
+        Err(ReadFailure::Corrupt(_)) => return Ok(false),
+        Err(ReadFailure::Unexpected(error)) => return Err(error),
+    };
+    let observed = match read_metadata_revision(&repository, observed_oid, id, true) {
+        Ok(value) => value,
+        Err(ReadFailure::Corrupt(_)) => return Ok(false),
+        Err(ReadFailure::Unexpected(error)) => return Err(error),
+    };
+    if previous.manifest.state != STATE_OPEN
+        || observed.manifest.state != STATE_OPEN
+        || previous.manifest.head_oid == observed.manifest.head_oid
+    {
+        return Ok(false);
+    }
+    let commit = repository
+        .find_commit(observed_oid)
+        .map_err(|error| git_err("find_local_pull_request_revision", error))?;
+    if commit.parent_id(0).map_err(|error| git_err("read_local_pull_request_predecessor", error))?
+        != expected_oid
+    {
+        return Ok(false);
+    }
+    let revision = match previous.manifest.revision.checked_add(1) {
+        Some(value) => value,
+        None => return Ok(false),
+    };
+    let threads = reconcile_threads(
+        repo_path,
+        &previous.manifest.base_oid,
+        &previous.manifest.head_oid,
+        &observed.manifest.head_oid,
+        previous.manifest.threads.clone(),
+    )?;
+    let expected_manifest = Manifest {
+        schema_version: SCHEMA_VERSION,
+        id: previous.manifest.id,
+        title: previous.manifest.title,
+        state: previous.manifest.state,
+        base_oid: previous.manifest.base_oid,
+        head_oid: observed.manifest.head_oid.clone(),
+        revision,
+        threads,
+        merge_oid: previous.manifest.merge_oid,
+    };
+    Ok(observed.manifest == expected_manifest)
 }
 
 pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequestsOutcome, Error> {
@@ -654,12 +755,8 @@ pub fn create_local_review_thread(
     environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     validate_review_id(&request.thread_id)?;
-    if request.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES {
-        return Ok(LocalReviewThreadMutationOutcome::Refused(
-            LocalReviewThreadRefusal::BodyTooLarge {
-                max_bytes: MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES,
-            },
-        ));
+    if let Some(refusal) = oversized_body_refusal(&request.body) {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(refusal));
     }
     let comment =
         validated_comment(&request.comment_id, &request.author, &request.body, request.created_at)?;
@@ -709,12 +806,8 @@ pub fn reply_local_review_thread(
     environment: GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
     validate_review_id(&request.thread_id)?;
-    if request.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES {
-        return Ok(LocalReviewThreadMutationOutcome::Refused(
-            LocalReviewThreadRefusal::BodyTooLarge {
-                max_bytes: MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES,
-            },
-        ));
+    if let Some(refusal) = oversized_body_refusal(&request.body) {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(refusal));
     }
     let comment =
         validated_comment(&request.comment_id, &request.author, &request.body, request.created_at)?;
@@ -723,15 +816,13 @@ pub fn reply_local_review_thread(
             Ok(context) => context,
             Err(reason) => return Ok(LocalReviewThreadMutationOutcome::Refused(reason)),
         };
-    let thread =
-        match context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id) {
-            Some(thread) => thread,
-            None => {
-                return Ok(LocalReviewThreadMutationOutcome::Refused(
-                    LocalReviewThreadRefusal::ThreadMissing,
-                ));
-            }
-        };
+    let Some(thread) =
+        context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id)
+    else {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(
+            LocalReviewThreadRefusal::ThreadMissing,
+        ));
+    };
     if thread.comments.len() >= MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD {
         return Ok(LocalReviewThreadMutationOutcome::Refused(
             LocalReviewThreadRefusal::CommentLimit { max: MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD },
@@ -758,15 +849,13 @@ pub fn set_local_review_thread_resolution(
             Ok(context) => context,
             Err(reason) => return Ok(LocalReviewThreadMutationOutcome::Refused(reason)),
         };
-    let thread =
-        match context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id) {
-            Some(thread) => thread,
-            None => {
-                return Ok(LocalReviewThreadMutationOutcome::Refused(
-                    LocalReviewThreadRefusal::ThreadMissing,
-                ));
-            }
-        };
+    let Some(thread) =
+        context.manifest.threads.iter_mut().find(|thread| thread.id == request.thread_id)
+    else {
+        return Ok(LocalReviewThreadMutationOutcome::Refused(
+            LocalReviewThreadRefusal::ThreadMissing,
+        ));
+    };
     thread.resolved = request.resolved;
     let updated = thread.clone();
     write_thread_mutation(context, updated, environment)
@@ -831,6 +920,12 @@ struct ThreadMutationContext {
     manifest: Manifest,
 }
 
+fn oversized_body_refusal(body: &str) -> Option<LocalReviewThreadRefusal> {
+    (body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES).then_some(
+        LocalReviewThreadRefusal::BodyTooLarge { max_bytes: MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES },
+    )
+}
+
 fn thread_mutation_context(
     repo_path: &str,
     id: &LocalPullRequestId,
@@ -892,7 +987,7 @@ fn write_thread_mutation(
     let head_oid =
         canonical_manifest_oid(&context.manifest.head_oid).map_err(|failure| match failure {
             ReadFailure::Unexpected(error) => error,
-            ReadFailure::Corrupt(cause) => Error::Validation { reason: format!("{cause:?}") },
+            ReadFailure::Corrupt(cause) => Error::Validation { reason: cause.to_string() },
         })?;
     let parents = unique_oids(&[context.expected, context.base_oid, head_oid]);
     let metadata_oid = write_metadata_commit(&context.repository, &context.manifest, &parents)?;
@@ -935,7 +1030,7 @@ fn read_reference_metadata(
         Ok(metadata) => Ok(metadata),
         Err(ReadFailure::Unexpected(error)) => Err(error),
         Err(ReadFailure::Corrupt(cause)) => Err(Error::Validation {
-            reason: format!("local pull request metadata is corrupt: {cause:?}"),
+            reason: format!("local pull request metadata is corrupt: {cause}"),
         }),
     }
 }

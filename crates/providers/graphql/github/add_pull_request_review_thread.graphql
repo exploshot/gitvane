@@ -1,0 +1,25 @@
+mutation AddPullRequestReviewThread(
+  $pullRequestId: ID!
+  $path: String!
+  $body: String!
+  $subjectType: PullRequestReviewThreadSubjectType!
+  $line: Int
+  $side: DiffSide
+  $startLine: Int
+  $startSide: DiffSide
+) {
+  addPullRequestReviewThread(
+    input: {
+      pullRequestId: $pullRequestId
+      path: $path
+      body: $body
+      subjectType: $subjectType
+      line: $line
+      side: $side
+      startLine: $startLine
+      startSide: $startSide
+    }
+  ) {
+    thread { id }
+  }
+}

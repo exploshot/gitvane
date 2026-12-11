@@ -1,0 +1,200 @@
+use std::path::Path;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, FocusHandle, SharedString, deferred};
+use gpui_base::v_flex;
+
+use crate::atoms::{
+    ActionHandler, ButtonKind, SurfaceVariant, action_click, button, dialog_actions, edit_action,
+    muted_text, press_if, secondary_button, section_title, surface, text_input,
+};
+use crate::copy;
+use crate::element_ids::{
+    AGENT_TASK_BASE_BRANCH_ID, AGENT_TASK_BASE_CLEAR_ID, AGENT_TASK_BASE_ID, AGENT_TASK_BRANCH_ID,
+    AGENT_TASK_CANCEL_ID, AGENT_TASK_DIALOG_SELECTOR, AGENT_TASK_HEAD_ID,
+    AGENT_TASK_INSTRUCTIONS_ID, AGENT_TASK_START_ID, AGENT_TASK_TITLE_ID, agent_task_kind_id,
+};
+use crate::model::{
+    AgentRunAction, AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, TASK_FIELD_COUNT,
+    TASK_KINDS, TaskField, TaskKind, TaskKindOption,
+};
+use crate::molecules::{
+    SelectState, disabled_radio_row, inspector_field_row, labeled_input, radio_row, select_row,
+};
+use crate::organisms::{FocusTrap, modal_frame_sized};
+use crate::theme;
+
+fn kind_row(
+    option: &TaskKindOption,
+    draft: &AgentTaskDraft,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> gpui::Stateful<Div> {
+    let id = agent_task_kind_id(option.slug);
+    let detail = SharedString::from(option.detail);
+    if option.enabled {
+        let selected = draft.kind().same_row(option.kind);
+        let kind = if selected { draft.kind() } else { option.kind };
+        radio_row(
+            id,
+            option.label,
+            Some(detail),
+            selected,
+            Box::new(action_click(on_action, AgentRunAction::SetTaskKind(kind))),
+        )
+    } else {
+        disabled_radio_row(id, option.label, detail)
+    }
+}
+
+const FIELD_COPY: [(&str, &str, &str); TASK_FIELD_COUNT] = [
+    (AGENT_TASK_TITLE_ID, copy::AGENT_TASK_TITLE_LABEL, copy::AGENT_TASK_TITLE_PLACEHOLDER),
+    (
+        AGENT_TASK_INSTRUCTIONS_ID,
+        copy::AGENT_TASK_INSTRUCTIONS_LABEL,
+        copy::AGENT_TASK_INSTRUCTIONS_PLACEHOLDER,
+    ),
+    (AGENT_TASK_BRANCH_ID, copy::AGENT_TASK_BRANCH_LABEL, copy::AGENT_TASK_BRANCH_PLACEHOLDER),
+    (AGENT_TASK_BASE_ID, copy::AGENT_TASK_BASE_LABEL, copy::AGENT_TASK_OID_PLACEHOLDER),
+    (AGENT_TASK_HEAD_ID, copy::AGENT_TASK_HEAD_LABEL, copy::AGENT_TASK_OID_PLACEHOLDER),
+];
+
+fn task_field(
+    draft: &AgentTaskDraft,
+    field: TaskField,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    let (id, label, placeholder) = FIELD_COPY[field as usize];
+    labeled_input(
+        label,
+        text_input(
+            id,
+            draft.text(field),
+            placeholder,
+            edit_action(on_action, move |text| AgentRunAction::EditTask(field, text)),
+        )
+        .multiline_when(field == TaskField::Instructions, theme::FLOW_RUN_BRIEF_MIN_HEIGHT_PX)
+        .autofocus(field == TaskField::Title),
+    )
+}
+
+fn review_target_picker(
+    draft: &AgentTaskDraft,
+    target: ReviewTargetKind,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    let fields: &[TaskField] = match target {
+        ReviewTargetKind::Branch => &[TaskField::ReviewBranch],
+        ReviewTargetKind::CommitRange => &[TaskField::ReviewBase, TaskField::ReviewHead],
+    };
+    v_flex()
+        .gap_2()
+        .child(section_title(copy::AGENT_TASK_TARGET_LABEL))
+        .children(REVIEW_TARGET_KINDS.iter().map(|option| {
+            radio_row(
+                agent_task_kind_id(option.slug),
+                option.label,
+                None,
+                target == option.mode,
+                Box::new(action_click(
+                    on_action,
+                    AgentRunAction::SetTaskKind(TaskKind::Reviewer(option.mode)),
+                )),
+            )
+        }))
+        .children(fields.iter().map(|field| task_field(draft, *field, on_action)))
+}
+
+fn base_branch_select(draft: &AgentTaskDraft, on_action: &ActionHandler<AgentRunAction>) -> Div {
+    let value = match draft.base_branch() {
+        Some(branch) => branch,
+        None => copy::AGENT_TASK_BASE_BRANCH_DETACHED,
+    };
+    select_row(
+        AGENT_TASK_BASE_BRANCH_ID,
+        copy::AGENT_TASK_BASE_BRANCH_LABEL,
+        value.to_owned(),
+        SelectState { open: draft.branch_menu(), enabled: true },
+        AgentRunAction::SetTaskBranchMenu,
+        draft
+            .branches()
+            .iter()
+            .map(|branch| (branch.clone(), AgentRunAction::PickTaskBranch(branch.clone())))
+            .collect(),
+        on_action,
+    )
+}
+
+fn task_panel(
+    draft: &AgentTaskDraft,
+    repository: &Path,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Div {
+    surface(SurfaceVariant::Menu)
+        .debug_selector(|| AGENT_TASK_DIALOG_SELECTOR.to_owned())
+        .gap_2()
+        .child(section_title(copy::AGENT_TASK_TITLE))
+        .child(inspector_field_row(
+            copy::AGENT_RUN_FACT_REPOSITORY,
+            repository.display().to_string(),
+            None,
+        ))
+        .children(draft.base().map(|base| {
+            inspector_field_row(
+                copy::AGENT_TASK_BASE_WORKTREE_LABEL,
+                base.label(),
+                Some(secondary_button(
+                    AGENT_TASK_BASE_CLEAR_ID,
+                    copy::AGENT_TASK_BASE_CLEAR,
+                    action_click(on_action, AgentRunAction::ClearTaskBase),
+                )),
+            )
+        }))
+        .children((!draft.branches().is_empty()).then(|| base_branch_select(draft, on_action)))
+        .children(TASK_KINDS.iter().map(|option| kind_row(option, draft, on_action)))
+        .children(match draft.kind() {
+            TaskKind::Reviewer(target) => Some(review_target_picker(draft, target, on_action)),
+            TaskKind::Feature | TaskKind::Conflict => None,
+        })
+        .children(
+            [TaskField::Title, TaskField::Instructions]
+                .map(|field| task_field(draft, field, on_action)),
+        )
+        .child(muted_text(copy::AGENT_TASK_NOTE))
+        .children(draft.blocker().map(muted_text))
+        .child(dialog_actions(
+            button(
+                ButtonKind::Secondary,
+                AGENT_TASK_CANCEL_ID,
+                copy::CANCEL,
+                press_if(!draft.is_pending(), action_click(on_action, AgentRunAction::CloseTask)),
+            ),
+            button(
+                ButtonKind::Primary,
+                AGENT_TASK_START_ID,
+                copy::AGENT_TASK_START,
+                press_if(draft.can_start(), action_click(on_action, AgentRunAction::SubmitTask)),
+            ),
+        ))
+}
+
+pub fn agent_task_dialog(
+    task: Option<(&AgentTaskDraft, &Path)>,
+    focus: &FocusHandle,
+    on_action: &ActionHandler<AgentRunAction>,
+) -> Option<AnyElement> {
+    task.map(|(draft, repository)| {
+        let dismiss = Rc::clone(on_action);
+        deferred(
+            modal_frame_sized(
+                task_panel(draft, repository, on_action),
+                theme::AGENT_TASK_MODAL_WIDTH_PX,
+            )
+            .bg(theme::MODAL_SCRIM.rgba())
+            .trap_focus(focus)
+            .on_escape(move |_, _, cx| dismiss(AgentRunAction::CloseTask, cx)),
+        )
+        .with_priority(1)
+        .into_any_element()
+    })
+}

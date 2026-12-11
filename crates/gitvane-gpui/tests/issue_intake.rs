@@ -1,0 +1,360 @@
+use gitvane_core::issue_intake::{IssueCursor, IssueListing, SourceFailure, SourceFailureReason};
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{
+    IssueFilter, IssueOrigin, IssueSort, IssueStateFilter, IssuesAction, IssuesBody, IssuesModel,
+    failure_detail, hover_key,
+};
+use shared_types::provider::{
+    ProviderIssue, ProviderIssuePage, ProviderKind, ProviderRepository, ProviderRequestState,
+};
+use shared_types::{
+    BranchCreateRequest, TrackerConnection, TrackerField, TrackerIssueListFailure,
+    TrackerIssuePreview, TrackerProject, TrackerSource, TrackerStateCategory,
+};
+use workspace_runtime::mutations::MutationOperation;
+
+const CONNECTION: &str = "yt";
+const SOURCE: (&str, &str) = (CONNECTION, "NGG");
+const NEXT_OFFSET: u32 = 20;
+
+fn issue(
+    id: &str,
+    summary: &str,
+    category: TrackerStateCategory,
+    updated: Option<i64>,
+) -> TrackerIssuePreview {
+    TrackerIssuePreview {
+        connection_id: CONNECTION.to_owned(),
+        issue_id: id.to_owned(),
+        summary: summary.to_owned(),
+        project: TrackerProject { key: "NGG".to_owned(), name: "NGG".to_owned(), icon: None },
+        issue_type: None,
+        state: Some(TrackerField { name: "Open".to_owned(), color: None }),
+        state_category: category,
+        priority: None,
+        assignees: Vec::new(),
+        labels: Vec::new(),
+        due_date_millis: None,
+        resolved_at_millis: None,
+        description_excerpt: None,
+        reporter: None,
+        created_at_millis: None,
+        updated_at_millis: updated,
+        linked_issues: Vec::new(),
+        subtask_progress: None,
+        estimate_minutes: None,
+        spent_minutes: None,
+        comment_count: None,
+        latest_comment: None,
+        details: None,
+    }
+}
+
+fn connection() -> TrackerConnection {
+    TrackerConnection {
+        connection_id: CONNECTION.to_owned(),
+        base_url: "https://tracker.example.com/".to_owned(),
+        label: "Tracker".to_owned(),
+        source: TrackerSource::YouTrack,
+    }
+}
+
+fn listing(linked: bool) -> IssueListing {
+    IssueListing {
+        issues: vec![
+            issue("NGG-2", "Beta", TrackerStateCategory::Open, Some(40)),
+            issue("NGG-1", "Alpha", TrackerStateCategory::Open, Some(30)),
+            issue("NGG-3", "Gamma", TrackerStateCategory::InProgress, Some(20)),
+        ],
+        connections: vec![connection()],
+        linked,
+        failures: Vec::new(),
+        stale: false,
+        cursor: IssueCursor::new(),
+    }
+}
+
+fn more() -> IssueCursor {
+    IssueCursor::from([((SOURCE.0.to_owned(), SOURCE.1.to_owned()), NEXT_OFFSET)])
+}
+
+fn population(category: Option<TrackerStateCategory>) -> usize {
+    listing(true)
+        .issues
+        .iter()
+        .filter(|issue| category.is_none_or(|wanted| issue.state_category == wanted))
+        .count()
+}
+
+fn loaded(linked: bool) -> IssuesModel {
+    let mut model = IssuesModel::default();
+    let generation = model.begin_refresh();
+    assert!(model.apply(generation, listing(linked), false));
+    model
+}
+
+fn rows(model: &IssuesModel) -> Vec<String> {
+    match model.body() {
+        IssuesBody::Rows(rows) => rows.into_iter().map(|row| row.id).collect(),
+        other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+#[test]
+fn rows_sort_by_updated_then_title_then_id() {
+    let mut model = loaded(true);
+    assert!(population(Some(TrackerStateCategory::Open)) > 1);
+    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)));
+    assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
+    model.set_sort(IssueSort::Title);
+    assert_eq!(model.sort(), IssueSort::Title);
+    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
+    model.set_sort(IssueSort::Id);
+    assert_eq!(model.sort(), IssueSort::Id);
+    assert_eq!(rows(&model), ["NGG-1", "NGG-2"]);
+}
+
+#[test]
+fn state_filter_and_search_narrow_the_rows() {
+    let mut model = loaded(true);
+    assert_eq!(model.state(), IssueStateFilter::Open);
+    let open = population(Some(TrackerStateCategory::Open));
+    assert!(open > 0 && open < population(None));
+    assert_eq!(rows(&model).len(), open);
+    model.set_state(IssueStateFilter::InProgress);
+    assert_eq!(model.state(), IssueStateFilter::InProgress);
+    assert_eq!(rows(&model), ["NGG-3"]);
+    model.set_draft("gam".to_owned());
+    assert_eq!(rows(&model), ["NGG-3"]);
+    model.set_draft("nothing matches".to_owned());
+    assert_eq!(model.body(), IssuesBody::Filtered(population(None)));
+}
+
+#[test]
+fn start_work_plans_a_branch_at_head() {
+    let model = loaded(true);
+    let Some(Ok(MutationOperation::CreateBranch { request })) = model.start_work(0) else {
+        panic!("expected a create branch plan");
+    };
+    assert_eq!(
+        request,
+        BranchCreateRequest {
+            branch_name: "issue/NGG-2-beta".to_owned(),
+            start_point: "HEAD".to_owned()
+        }
+    );
+    assert!(model.start_work(population(Some(TrackerStateCategory::Open))).is_none());
+}
+
+#[test]
+fn unlinked_repository_offers_each_connection_to_link() {
+    let mut model = loaded(false);
+    model.set_draft("unrelated search".to_owned());
+    model.set_prefix(" ngg ".to_owned());
+    let IssuesBody::Unlinked(connections) = model.body() else {
+        panic!("expected connection rows");
+    };
+    assert_eq!(connections.len(), listing(false).connections.len());
+    assert_eq!(connections[0].actions, [(IssuesAction::Link(0), copy::ISSUE_LINK)]);
+    assert!(!model.linked());
+    assert_eq!(
+        model.link_target(0).and_then(Result::ok),
+        Some((CONNECTION.to_owned(), SOURCE.1.to_owned()))
+    );
+    model.set_prefix("1x".to_owned());
+    assert!(model.link_target(0).is_some_and(|target| target.is_err()));
+    model.set_prefix(String::new());
+    assert!(model.link_target(0).is_some_and(|target| target.is_err()));
+    model.clear_prefix();
+    assert_eq!(model.prefix(), "");
+    assert_eq!(model.draft(), "unrelated search");
+    assert!(model.link_target(listing(false).connections.len()).is_none());
+}
+
+#[test]
+fn missing_connection_and_loading_have_their_own_notices() {
+    let mut model = IssuesModel::default();
+    let generation = model.begin_refresh();
+    assert_eq!(model.body(), IssuesBody::Loading);
+    let mut empty = listing(true);
+    empty.connections.clear();
+    assert!(model.apply(generation, empty, false));
+    assert_eq!(model.body(), IssuesBody::Unconnected);
+}
+
+#[test]
+fn the_no_connection_notice_waits_for_the_provider_load() {
+    let mut model = IssuesModel::default();
+    let generation = model.begin_refresh();
+    let mut empty = listing(true);
+    empty.connections.clear();
+    assert!(model.apply(generation, empty, false));
+    let Some((provider_generation, None)) = model.begin_provider() else {
+        panic!("expected a first provider page");
+    };
+    assert_eq!(model.body(), IssuesBody::Loading);
+    model.apply_provider(provider_generation, None, false);
+    assert_eq!(model.body(), IssuesBody::Unconnected);
+}
+
+#[test]
+fn load_more_appends_and_clears_the_cursor() {
+    let mut model = loaded(true);
+    let generation = model.begin_refresh();
+    let mut first = listing(true);
+    first.cursor = more();
+    assert!(model.apply(generation, first, false));
+    let Some((generation, cursor)) = model.begin_more() else {
+        panic!("expected a next page");
+    };
+    assert_eq!(cursor, more());
+    let mut second = listing(true);
+    second.issues = vec![issue("NGG-4", "Delta", TrackerStateCategory::Open, None)];
+    assert!(model.apply(generation, second, true));
+    assert!(model.begin_more().is_none());
+    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 1);
+}
+
+#[test]
+fn only_the_latest_load_is_applied() {
+    let mut model = loaded(true);
+    let stale = model.begin_refresh();
+    let latest = model.begin_refresh();
+    let mut replacement = listing(true);
+    replacement.issues.truncate(1);
+    assert!(!model.apply(stale, listing(true), false));
+    assert!(!model.apply_failed(stale, false));
+    assert_eq!(model.body(), IssuesBody::Loading);
+    assert!(model.apply(latest, replacement, false));
+    assert_eq!(rows(&model).len(), 1);
+}
+
+#[test]
+fn a_page_cannot_start_while_refreshing_and_closing_drops_inflight_results() {
+    let mut model = loaded(true);
+    let generation = model.begin_refresh();
+    assert!(model.begin_more().is_none());
+    model.close();
+    assert!(!model.apply(generation, listing(true), false));
+}
+
+#[test]
+fn a_failed_first_load_withholds_the_empty_notice() {
+    let mut model = IssuesModel::default();
+    let generation = model.begin_refresh();
+    assert_eq!(model.body(), IssuesBody::Loading);
+    assert!(model.apply_failed(generation, false));
+    assert_eq!(model.body(), IssuesBody::Withheld);
+}
+
+#[test]
+fn failure_detail_is_user_facing_and_deduplicated() {
+    let failures = [
+        TrackerIssueListFailure::Network,
+        TrackerIssueListFailure::Network,
+        TrackerIssueListFailure::RateLimited { retry_after_seconds: 30 },
+        TrackerIssueListFailure::InvalidResponseField { field_path: "issues[0]".to_owned() },
+    ]
+    .map(|reason| SourceFailure {
+        connection_id: "jira".to_owned(),
+        reason: SourceFailureReason::Tracker(reason),
+    });
+    let detail = failure_detail(&failures, &[]).unwrap_or_default();
+    assert_eq!(detail.matches(copy::ISSUES_FAILURE_NETWORK).count(), 1);
+    assert!(detail.contains(&copy::issues_failure_rate_limited(30)));
+    assert!(detail.contains(&copy::issues_failure_field("issues[0]")));
+    assert!(!detail.contains("RateLimited"));
+    assert!(failure_detail(&[], &[]).is_none());
+}
+
+#[test]
+fn the_same_issue_key_on_two_connections_resolves_to_its_own_row() {
+    let mut incoming = listing(true);
+    let mut twin = issue("NGG-1", "Alpha twin", TrackerStateCategory::Open, Some(30));
+    twin.connection_id = "jira".to_owned();
+    incoming.issues.push(twin);
+    let mut model = IssuesModel::default();
+    let generation = model.begin_refresh();
+    assert!(model.apply(generation, incoming, false));
+    let first = model.index_of(&hover_key(CONNECTION, "NGG-1"));
+    let second = model.index_of(&hover_key("jira", "NGG-1"));
+    assert!(first.is_some() && second.is_some());
+    assert_ne!(first, second);
+    assert!(model.index_of("NGG-1").is_none());
+}
+
+fn provider_batch(
+    numbers: &[u64],
+    next: Option<&str>,
+) -> Option<(ProviderRepository, ProviderIssuePage)> {
+    let repository = ProviderRepository {
+        connection_id: "gh".to_owned(),
+        remote_id: "1".to_owned(),
+        full_path: "owner/repo".to_owned(),
+        web_url: "https://github.com/owner/repo".to_owned(),
+        can_write: true,
+    };
+    let items = numbers
+        .iter()
+        .map(|number| ProviderIssue {
+            number: *number,
+            id: number.to_string(),
+            title: format!("Provider {number}"),
+            author: "octo".to_owned(),
+            state: ProviderRequestState::Open,
+            assignee: None,
+            assignees: Vec::new(),
+            labels: Vec::new(),
+            source: ProviderKind::GitHub,
+            web_url: format!("https://github.com/owner/repo/issues/{number}"),
+            updated_at_millis: None,
+            description: None,
+            comment_count: None,
+            details: None,
+        })
+        .collect();
+    let page =
+        ProviderIssuePage { items, records: Vec::new(), next_cursor: next.map(str::to_owned) };
+    Some((repository, page))
+}
+
+#[test]
+fn provider_issues_page_filter_by_source_and_mention() {
+    let mut model = loaded(true);
+    let Some((generation, None)) = model.begin_provider() else {
+        panic!("expected a first provider page");
+    };
+    model.apply_provider(generation, provider_batch(&[1, 2], Some("page-2")), false);
+    let Some((generation, Some(cursor))) = model.next_provider_page() else {
+        panic!("expected a next provider page");
+    };
+    assert_eq!(cursor, "page-2");
+    model.apply_provider(generation, provider_batch(&[3], None), true);
+    assert!(model.next_provider_page().is_none());
+    assert_eq!(rows(&model).len(), population(Some(TrackerStateCategory::Open)) + 3);
+    model.set_source(Some(IssueOrigin::GitHub));
+    assert_eq!(rows(&model), ["#1", "#2", "#3"]);
+    model.set_branches(vec!["issue/2-fix".to_owned()]);
+    model.set_scope(IssueFilter::Mentioned);
+    assert_eq!(rows(&model), ["#2"]);
+}
+
+fn mentioned_with_first_page(next: &str) -> IssuesModel {
+    let mut model = loaded(true);
+    model.set_scope(IssueFilter::Mentioned);
+    let Some((generation, None)) = model.begin_provider() else {
+        panic!("expected a first provider page");
+    };
+    model.apply_provider(generation, provider_batch(&[1], Some(next)), false);
+    model
+}
+
+#[test]
+fn a_repeated_provider_cursor_is_reported_once_and_stops_provider_paging() {
+    let mut model = mentioned_with_first_page("same");
+    let Some((generation, Some(_))) = model.next_provider_page() else {
+        panic!("expected a continuation page");
+    };
+    assert!(model.apply_provider(generation, provider_batch(&[2], Some("same")), true));
+    assert!(model.next_provider_page().is_none());
+}

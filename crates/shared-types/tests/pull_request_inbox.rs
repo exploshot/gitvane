@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{
-    PR_INBOX_CHANGED_EVENT, PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason,
+    PR_INBOX_CHANGED_EVENT, PrInboxAccountPollInterval, PrInboxChangedEvent,
+    PrInboxChangedRepository, PrInboxProviderFailure, PrInboxStaleReason,
 };
 use shared_types::{
     ConditionalValidatorRecord, MAX_CONDITIONAL_VALIDATOR_BYTES, NormalizedPullRequest,
@@ -39,6 +40,8 @@ fn sample_row(number: i32) -> PrInboxRow {
             labels: None,
             review_decision: None,
             provider_updated_at: Some(1_700_000_100),
+
+            display: Default::default(),
         },
         is_draft: number % 2 == 0,
         connection_id: CONNECTION_ID.to_string(),
@@ -69,6 +72,7 @@ fn state_kind(state: &PrInboxAccountState) -> &'static str {
         PrInboxAccountState::Truncated => "truncated",
         PrInboxAccountState::Failed { .. } => "failed",
         PrInboxAccountState::ReconnectRequired => "reconnectRequired",
+        PrInboxAccountState::CredentialPending => "credentialPending",
     }
 }
 
@@ -79,11 +83,11 @@ fn every_account_state_round_trips_with_a_distinct_kind_tag() {
         PrInboxAccountState::Partial,
         PrInboxAccountState::Complete,
         PrInboxAccountState::Truncated,
-        PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited },
+        PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited { reset_at: None } },
         PrInboxAccountState::ReconnectRequired,
+        PrInboxAccountState::CredentialPending,
     ];
-    const EXPECTED_STATE_COUNT: usize = 6;
-    assert_eq!(variants.len(), EXPECTED_STATE_COUNT);
+    assert!(!variants.is_empty());
     let mut tags = HashSet::new();
     for variant in &variants {
         let serialized = serde_json::to_string(variant).expect("serialize state");
@@ -93,7 +97,7 @@ fn every_account_state_round_trips_with_a_distinct_kind_tag() {
             serde_json::from_str(&serialized).expect("deserialize state");
         assert_eq!(deserialized, *variant);
     }
-    assert_eq!(tags.len(), EXPECTED_STATE_COUNT);
+    assert_eq!(tags.len(), variants.len());
 
     let failed =
         serde_json::to_string(&PrInboxAccountState::Failed { reason: PrInboxStaleReason::PageCap })
@@ -120,9 +124,10 @@ fn an_inbox_page_round_trips_through_json() {
     const EXPECTED_ACCOUNT_COUNT: usize = 2;
     let page = PrInboxPage {
         bucket: PrInboxBucket::ReviewRequested,
+        state_counts: Default::default(),
         items: (1..=EXPECTED_ROW_COUNT as i32).map(sample_row).collect(),
         authored_count: 4,
-        review_requested_count: EXPECTED_ROW_COUNT as u32,
+        review_requested_count: EXPECTED_ROW_COUNT,
         all_count: 5,
         truncated: false,
         accounts: vec![
@@ -179,10 +184,39 @@ fn sync_summary_and_poll_outcome_round_trip() {
         serde_json::from_str(&serialized).expect("deserialize summary");
     assert_eq!(deserialized, summary);
 
-    let outcome = PrInboxPollOutcome { changed: false, next_poll_after_seconds: 60 };
+    let outcome = PrInboxPollOutcome {
+        changed: false,
+        next_poll_after_seconds: 60,
+        account_poll_intervals: vec![PrInboxAccountPollInterval {
+            connection_id: CONNECTION_ID.to_string(),
+            seconds: 120,
+        }],
+        changed_connection_ids: Vec::new(),
+        changed_repositories: Vec::new(),
+    };
     let wire = serde_json::to_string(&outcome).expect("serialize outcome");
-    assert_eq!(wire, "{\"changed\":false,\"nextPollAfterSeconds\":60}");
+    assert_eq!(
+        wire,
+        "{\"changed\":false,\"nextPollAfterSeconds\":60,\"accountPollIntervals\":[{\"connectionId\":\"connection-1\",\"seconds\":120}],\"changedConnectionIds\":[],\"changedRepositories\":[]}"
+    );
     let back: PrInboxPollOutcome = serde_json::from_str(&wire).expect("deserialize outcome");
+    assert_eq!(back, outcome);
+}
+
+#[test]
+fn account_only_poll_outcome_names_the_changed_connection() {
+    let outcome = PrInboxPollOutcome {
+        changed: true,
+        next_poll_after_seconds: 60,
+        account_poll_intervals: Vec::new(),
+        changed_connection_ids: vec![CONNECTION_ID.to_string()],
+        changed_repositories: Vec::new(),
+    };
+    let wire = serde_json::to_value(&outcome).expect("serialize account-only outcome");
+    assert_eq!(wire["changedConnectionIds"], serde_json::json!([CONNECTION_ID]));
+    assert_eq!(wire["changedRepositories"], serde_json::json!([]));
+    let back: PrInboxPollOutcome =
+        serde_json::from_value(wire).expect("deserialize account-only outcome");
     assert_eq!(back, outcome);
 }
 
@@ -311,7 +345,7 @@ fn every_inbox_stale_reason_serializes_distinctly_including_offline() {
     let reasons = [
         PrInboxStaleReason::RefreshStalled,
         PrInboxStaleReason::Authentication,
-        PrInboxStaleReason::RateLimited,
+        PrInboxStaleReason::RateLimited { reset_at: None },
         PrInboxStaleReason::Offline,
         PrInboxStaleReason::Provider(PrInboxProviderFailure {
             code: PROVIDER_FAILURE_CODE.to_string(),
@@ -338,12 +372,19 @@ fn every_inbox_stale_reason_serializes_distinctly_including_offline() {
 fn the_inbox_changed_event_names_the_changed_accounts() {
     let event = PrInboxChangedEvent {
         connection_ids: vec![CONNECTION_ID.to_string(), "connection-2".to_string()],
+        repositories: vec![PrInboxChangedRepository {
+            connection_id: CONNECTION_ID.to_string(),
+            remote_id: "42".to_string(),
+        }],
     };
     const EXPECTED_CHANGED_ACCOUNTS: usize = 2;
     assert_eq!(event.connection_ids.len(), EXPECTED_CHANGED_ACCOUNTS);
     assert_eq!(PR_INBOX_CHANGED_EVENT, "pr-inbox-changed");
     let wire = serde_json::to_string(&event).expect("serialize event");
-    assert_eq!(wire, "{\"connectionIds\":[\"connection-1\",\"connection-2\"]}");
+    assert_eq!(
+        wire,
+        "{\"connectionIds\":[\"connection-1\",\"connection-2\"],\"repositories\":[{\"connectionId\":\"connection-1\",\"remoteId\":\"42\"}]}"
+    );
     let back: PrInboxChangedEvent = serde_json::from_str(&wire).expect("deserialize event");
     assert_eq!(back, event);
 }

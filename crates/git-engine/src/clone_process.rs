@@ -9,15 +9,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use rustix::fs::{AtFlags, Dir, Mode, OFlags, open, openat, statat, unlinkat};
+use crate::git_environment::spawn_error;
+use rustix::fs::{
+    AtFlags, Dir, Mode, OFlags, fchmod, fstat, mkdirat, open, openat, statat, unlinkat,
+};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use rustix::fs::{RenameFlags, renameat_with};
 use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, geteuid, kill_process};
 use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::remote_clone::{
     CloneCompletion, CloneCredentialMode, CloneDepthMode, CloneDestination, CloneFailure,
     CloneProgressUpdate, CloneStage, CloneUrl,
 };
 use shared_types::remote_protocol::{MAX_DETAIL_CHARACTERS, ProtocolText};
+use shared_types::text_safety::is_bidi_control;
 
 pub const GIT_PROGRAM: &str = "git";
 
@@ -71,6 +77,9 @@ const STDERR_EXCERPT_BYTES: usize = 8192;
 const READ_CHUNK_BYTES: usize = 4096;
 const MAX_REMOVAL_DEPTH: usize = 64;
 const STARTING_UNITS: u32 = 0;
+const STAGING_RANDOM_BYTES: usize = 16;
+const STAGING_CREATE_ATTEMPTS: usize = 16;
+const STAGING_PREFIX: &str = ".gitvane-clone-";
 
 const READER_THREAD_NAME: &str = "gitvane-clone-progress";
 const CLONE_OPERATION: &str = "remote_clone_spawn";
@@ -93,6 +102,9 @@ const CURRENT_DIRECTORY: &[u8] = b".";
 const PARENT_DIRECTORY: &[u8] = b"..";
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+const STAGING_MODE: Mode = Mode::RWXU;
+const STAGING_INVALID_DETAIL: &str = "the private clone staging directory is invalid";
+const STAGING_EXHAUSTED_DETAIL: &str = "private clone staging directory creation exhausted";
 
 const DETAIL_SEPARATOR: &str = " ";
 const SCHEME_SEPARATOR: &str = "://";
@@ -185,7 +197,7 @@ impl CloneProcess {
     }
 
     pub fn run(self, mut on_progress: impl FnMut(CloneProgressUpdate)) -> Result<CloneCompletion> {
-        self.run_inner(&mut on_progress, false, |_, _| Ok(()))
+        self.run_inner(&mut on_progress, |_, _| Ok(()))
     }
 
     pub fn run_with_parent_guard<G>(
@@ -193,13 +205,12 @@ impl CloneProcess {
         mut on_progress: impl FnMut(CloneProgressUpdate),
         guard: impl FnOnce(&CloneDestination, &OwnedFd) -> Result<G>,
     ) -> Result<CloneCompletion> {
-        self.run_inner(&mut on_progress, true, guard)
+        self.run_inner(&mut on_progress, guard)
     }
 
     fn run_inner<G>(
         self,
         on_progress: &mut impl FnMut(CloneProgressUpdate),
-        pin_parent: bool,
         guard: impl FnOnce(&CloneDestination, &OwnedFd) -> Result<G>,
     ) -> Result<CloneCompletion> {
         supported_credential_mode(self.credential_mode)?;
@@ -207,28 +218,32 @@ impl CloneProcess {
         let parent = open_destination_parent(&self.destination)?;
         let segment = destination_segment(&self.destination)?;
         let spawn_guard = guard(&self.destination, &parent)?;
-        ensure_destination_absent(&parent, &segment)?;
+        match statat(&parent, &segment, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(Errno::NOENT) => {}
+            Ok(_) => return Err(invalid_destination()),
+            Err(error) => return Err(spawn_refusal(error.to_string())),
+        }
         let environment = scrubbed_environment()?;
 
+        let (staging_name, staging) = create_staging_directory(&parent)?;
         let mut command = Command::new(&self.program);
         command.arg(CLONE_SUBCOMMAND).arg(PROGRESS_FLAG);
         for argument in depth_arguments {
             command.arg(argument);
         }
         command.arg(ARGUMENT_TERMINATOR).arg(self.url.as_str());
-        if pin_parent {
-            command.arg(self.destination.final_segment());
-            let spawn_parent = parent
-                .as_fd()
-                .try_clone_to_owned()
-                .map_err(|error| spawn_refusal(error.to_string()))?;
-            unsafe {
-                command.pre_exec(move || {
-                    rustix::process::fchdir(&spawn_parent).map_err(std::io::Error::from)
-                });
+        command.arg(staging_name.to_string_lossy().as_ref());
+        let spawn_parent = match parent.as_fd().try_clone_to_owned() {
+            Ok(spawn_parent) => spawn_parent,
+            Err(error) => {
+                remove_staging_directory(&parent, &staging_name, &staging)?;
+                return Err(spawn_refusal(error.to_string()));
             }
-        } else {
-            command.arg(self.destination.as_str());
+        };
+        unsafe {
+            command.pre_exec(move || {
+                rustix::process::fchdir(&spawn_parent).map_err(std::io::Error::from)
+            });
         }
         command.env_clear();
         for (name, value) in environment {
@@ -236,7 +251,13 @@ impl CloneProcess {
         }
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
 
-        let mut child = command.spawn().map_err(|error| spawn_refusal(error.to_string()))?;
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(error) => {
+                remove_staging_directory(&parent, &staging_name, &staging)?;
+                return Err(spawn_error(CLONE_OPERATION, &error));
+            }
+        };
         drop(spawn_guard);
         on_progress(CloneProgressUpdate {
             stage: CloneStage::Starting,
@@ -247,8 +268,10 @@ impl CloneProcess {
         let stderr = match child.stderr.take() {
             Some(stderr) => stderr,
             None => {
-                let outcome = terminate(&mut child);
-                return Err(spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({outcome:?})")));
+                let outcome = terminate(&mut child)
+                    .map_err(|error| spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({error})")))?;
+                remove_staging_directory(&parent, &staging_name, &staging)?;
+                return Err(spawn_refusal(format!("{MISSING_PIPE_DETAIL} ({outcome})")));
             }
         };
 
@@ -259,8 +282,10 @@ impl CloneProcess {
         let _reader = match reader {
             Ok(handle) => handle,
             Err(error) => {
-                let outcome = terminate(&mut child);
-                return Err(spawn_refusal(format!("{error} ({outcome:?})")));
+                let outcome = terminate(&mut child)
+                    .map_err(|fault| spawn_refusal(format!("{error} ({fault})")))?;
+                remove_staging_directory(&parent, &staging_name, &staging)?;
+                return Err(spawn_refusal(format!("{error} ({outcome})")));
             }
         };
 
@@ -268,11 +293,9 @@ impl CloneProcess {
         let driven = match drive(&mut child, &receiver, &self.cancel, on_progress, &mut excerpt) {
             Ok(driven) => driven,
             Err(error) => {
+                terminate(&mut child).map_err(|fault| spawn_refusal(format!("{error} {fault}")))?;
                 let mut detail = error.to_string();
-                if let Err(fault) = terminate(&mut child) {
-                    push_detail(&mut detail, &fault.to_string());
-                }
-                if let Err(fault) = remove_destination(&parent, &segment) {
+                if let Err(fault) = remove_staging_directory(&parent, &staging_name, &staging) {
                     push_detail(&mut detail, &fault.to_string());
                 }
                 return Ok(CloneCompletion::Failed {
@@ -283,21 +306,29 @@ impl CloneProcess {
         };
 
         match driven {
-            Driven::Cancelled => {
-                remove_destination(&parent, &segment).map(|()| CloneCompletion::Cancelled)
+            Driven::Cancelled => remove_staging_directory(&parent, &staging_name, &staging)
+                .map(|()| CloneCompletion::Cancelled),
+            Driven::Exited(status) if status.success() => {
+                let promoted = promote_staging(&parent, &staging_name, &segment);
+                match promoted {
+                    Ok(()) => Ok(CloneCompletion::Succeeded {
+                        head_oid: cloned_head_oid(self.destination.as_str()),
+                        destination: self.destination,
+                    }),
+                    Err(error) => {
+                        remove_staging_directory(&parent, &staging_name, &staging)?;
+                        if error == Errno::EXIST {
+                            Err(invalid_destination())
+                        } else {
+                            Err(spawn_refusal(error.to_string()))
+                        }
+                    }
+                }
             }
-            Driven::Exited(status) if status.success() => Ok(CloneCompletion::Succeeded {
-                head_oid: cloned_head_oid(self.destination.as_str()),
-                destination: self.destination,
-            }),
             Driven::Exited(_) => {
                 let failure = classify_clone_failure(&excerpt);
                 let mut detail = excerpt;
-                // see NGG-291: this process never created a conflicting
-                // destination, so it must not delete another job's tree.
-                if failure != CloneFailure::DestinationConflict
-                    && let Err(fault) = remove_destination(&parent, &segment)
-                {
+                if let Err(fault) = remove_staging_directory(&parent, &staging_name, &staging) {
                     push_detail(&mut detail, &fault.to_string());
                 }
                 Ok(CloneCompletion::Failed { failure, detail: failure_detail(&detail) })
@@ -390,36 +421,102 @@ fn destination_segment(destination: &CloneDestination) -> Result<CString> {
     CString::new(destination.final_segment()).map_err(|_| invalid_destination())
 }
 
-fn ensure_destination_absent(parent: &OwnedFd, segment: &CStr) -> Result<()> {
-    match statat(parent, segment, AtFlags::SYMLINK_NOFOLLOW) {
-        Err(Errno::NOENT) => Ok(()),
-        Ok(_) | Err(_) => Err(invalid_destination()),
+fn create_staging_directory(parent: &OwnedFd) -> Result<(CString, OwnedFd)> {
+    for _ in 0..STAGING_CREATE_ATTEMPTS {
+        let mut random = [0_u8; STAGING_RANDOM_BYTES];
+        getrandom::fill(&mut random).map_err(|error| spawn_refusal(error.to_string()))?;
+        let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        let name = CString::new(format!("{STAGING_PREFIX}{suffix}"))
+            .map_err(|_| cleanup_refusal(STAGING_INVALID_DETAIL))?;
+        match mkdirat(parent, &name, STAGING_MODE) {
+            Ok(()) => {
+                let directory = match openat(parent, &name, DIRECTORY_FLAGS, Mode::empty()) {
+                    Ok(directory) => directory,
+                    Err(error) => return Err(cleanup_errno(error)),
+                };
+                let stat = fstat(&directory).map_err(cleanup_errno)?;
+                if stat.st_uid != geteuid().as_raw() {
+                    return Err(cleanup_refusal(STAGING_INVALID_DETAIL));
+                }
+                let validated = (|| {
+                    fchmod(&directory, STAGING_MODE).map_err(cleanup_errno)?;
+                    let stat = fstat(&directory).map_err(cleanup_errno)?;
+                    if stat.st_mode & libc::S_IRWXU != libc::S_IRWXU
+                        || stat.st_mode & libc::S_IRWXG != 0
+                        || stat.st_mode & libc::S_IRWXO != 0
+                        || !directory_children(&directory)?.is_empty()
+                    {
+                        return Err(cleanup_refusal(STAGING_INVALID_DETAIL));
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = validated {
+                    remove_staging_directory(parent, &name, &directory)?;
+                    return Err(error);
+                }
+                return Ok((name, directory));
+            }
+            Err(Errno::EXIST) => {}
+            Err(error) => return Err(cleanup_errno(error)),
+        }
     }
+    Err(cleanup_refusal(STAGING_EXHAUSTED_DETAIL))
 }
 
-fn remove_destination(parent: &OwnedFd, segment: &CStr) -> Result<()> {
-    remove_directory_tree(parent, segment, MAX_REMOVAL_DEPTH)
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn promote_staging(parent: &OwnedFd, staging: &CStr, destination: &CStr) -> rustix::io::Result<()> {
+    renameat_with(parent, staging, parent, destination, RenameFlags::NOREPLACE)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn promote_staging(
+    _parent: &OwnedFd,
+    _staging: &CStr,
+    _destination: &CStr,
+) -> rustix::io::Result<()> {
+    Err(Errno::NOSYS)
+}
+
+fn remove_staging_directory(parent: &OwnedFd, name: &CStr, staging: &OwnedFd) -> Result<()> {
+    remove_directory_contents(staging, MAX_REMOVAL_DEPTH)?;
+    let named = openat(parent, name, DIRECTORY_FLAGS, Mode::empty()).map_err(cleanup_errno)?;
+    ensure_same_directory(&named, staging)?;
+    unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(cleanup_errno)
+}
+
+fn ensure_same_directory(named: &OwnedFd, owned: &OwnedFd) -> Result<()> {
+    let named_stat = fstat(named).map_err(cleanup_errno)?;
+    let owned_stat = fstat(owned).map_err(cleanup_errno)?;
+    if named_stat.st_dev != owned_stat.st_dev || named_stat.st_ino != owned_stat.st_ino {
+        return Err(cleanup_refusal(STAGING_INVALID_DETAIL));
+    }
+    Ok(())
 }
 
 fn remove_directory_tree(parent: &OwnedFd, name: &CStr, depth: usize) -> Result<()> {
-    let Some(remaining) = depth.checked_sub(1) else {
-        return Err(cleanup_refusal(REMOVAL_DEPTH_DETAIL));
-    };
     let directory = match openat(parent, name, DIRECTORY_FLAGS, Mode::empty()) {
         Ok(directory) => directory,
         Err(Errno::NOENT) => return Ok(()),
         Err(error) => return Err(cleanup_errno(error)),
     };
-    for child in directory_children(&directory)? {
-        match unlinkat(&directory, child.as_c_str(), AtFlags::empty()) {
+    remove_directory_contents(&directory, depth)?;
+    unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(cleanup_errno)
+}
+
+fn remove_directory_contents(directory: &OwnedFd, depth: usize) -> Result<()> {
+    let Some(remaining) = depth.checked_sub(1) else {
+        return Err(cleanup_refusal(REMOVAL_DEPTH_DETAIL));
+    };
+    for child in directory_children(directory)? {
+        match unlinkat(directory, child.as_c_str(), AtFlags::empty()) {
             Ok(()) | Err(Errno::NOENT) => {}
             Err(Errno::ISDIR) | Err(Errno::PERM) => {
-                remove_directory_tree(&directory, child.as_c_str(), remaining)?;
+                remove_directory_tree(directory, child.as_c_str(), remaining)?;
             }
             Err(error) => return Err(cleanup_errno(error)),
         }
     }
-    unlinkat(parent, name, AtFlags::REMOVEDIR).map_err(cleanup_errno)
+    Ok(())
 }
 
 fn directory_children(directory: &OwnedFd) -> Result<Vec<CString>> {
@@ -458,6 +555,15 @@ enum Driven {
 enum Termination {
     AlreadyExited(ExitStatus),
     Killed(ExitStatus),
+}
+
+impl std::fmt::Display for Termination {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyExited(status) => write!(formatter, "child already exited: {status}"),
+            Self::Killed(status) => write!(formatter, "child killed: {status}"),
+        }
+    }
 }
 
 fn drive<F: FnMut(CloneProgressUpdate)>(
@@ -623,7 +729,7 @@ fn failure_detail(excerpt: &str) -> Option<ProtocolText> {
     let joined = words.join(DETAIL_SEPARATOR);
     let bounded: String = joined
         .chars()
-        .filter(|character| !character.is_control() && !is_bidirectional_override(*character))
+        .filter(|character| !character.is_control() && !is_bidi_control(*character))
         .take(MAX_DETAIL_CHARACTERS)
         .collect();
     ProtocolText::try_from(bounded).ok()
@@ -643,8 +749,4 @@ fn redact_userinfo(word: &str) -> String {
         }
         None => word.to_owned(),
     }
-}
-
-fn is_bidirectional_override(character: char) -> bool {
-    matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }

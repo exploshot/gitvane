@@ -1,39 +1,102 @@
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTableMetadata, TableHandle};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
+use shared_types::settings_schema::SettingScope;
+
 use crate::SqlStore;
-use crate::error::store_err;
+use crate::durable_blob::{self, BlobKeyspace, OVERSIZED_OPERATION, plain_key};
+use crate::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION, WORKTREE_VIEW_STATE, WriteSet};
+use crate::error::{store_err, store_failure};
 use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
-use crate::sql::durable_records;
-use crate::sql::tables::{DURABLE_APP_SETTINGS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE};
+use crate::settings_file::{self, SavedSettings};
+use crate::window_bounds::SavedWindowBounds;
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
 pub const DURABLE_RECORD_BUDGET_BYTES: usize = 256 * 1024;
 
 const ENCODE_OPERATION: &str = "durable_encode";
 const DECODE_OPERATION: &str = "durable_decode";
-const OVERSIZED_OPERATION: &str = "durable_oversized";
 const UNKNOWN_ENCODING_OPERATION: &str = "durable_unknown_encoding";
 const EMPTY_VALUE_DETAIL: &str = "durable record value is empty";
 const IDENTITY_OPERATION: &str = "durable_store_identity";
+const SCHEDULED_ADVISORY_CORPUS_KEY: &str = "scheduled_advisory_corpus";
+const WINDOW_BOUNDS_KEY: &str = "window_bounds";
+const WINDOW_BOUNDS_OPERATION: &str = "window_bounds_validate";
+const WINDOW_BOUNDS_UNUSABLE: &str = "saved window size is not positive and finite";
+
+pub fn get_window_bounds(store: &SqlStore) -> Result<Option<SavedWindowBounds>, Error> {
+    let saved: Option<SavedWindowBounds> = read_record(store, &APP_SETTINGS, WINDOW_BOUNDS_KEY)?;
+    if saved.as_ref().is_some_and(|saved| !saved.rect.is_usable()) {
+        return Err(store_failure(
+            WINDOW_BOUNDS_OPERATION,
+            APP_SETTINGS.name(),
+            WINDOW_BOUNDS_UNUSABLE,
+        ));
+    }
+    Ok(saved)
+}
+
+pub fn put_window_bounds(store: &SqlStore, bounds: &SavedWindowBounds) -> Result<(), Error> {
+    write_record(store, &APP_SETTINGS, WINDOW_BOUNDS_KEY, bounds)
+}
+
+pub fn get_scheduled_advisory_corpus_snapshot(
+    store: &SqlStore,
+) -> Result<Option<serde_json::Value>, Error> {
+    read_record(store, &APP_SETTINGS, SCHEDULED_ADVISORY_CORPUS_KEY)
+}
+
+pub fn put_scheduled_advisory_corpus_snapshot(
+    store: &SqlStore,
+    snapshot: &serde_json::Value,
+) -> Result<(), Error> {
+    write_record(store, &APP_SETTINGS, SCHEDULED_ADVISORY_CORPUS_KEY, snapshot)
+}
+
+pub(crate) fn legacy_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
+    read_record::<serde_json::Value>(store, &APP_SETTINGS, APP_SETTINGS_CURRENT_KEY)?
+        .map(|record| {
+            let upgraded = settings_file::upgrade_legacy_record(record)?;
+            serde_json::from_value(upgraded)
+                .map_err(store_err(DECODE_OPERATION, APP_SETTINGS.name()))
+        })
+        .transpose()
+}
 
 pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
-    read_record(store, DURABLE_APP_SETTINGS_TABLE, APP_SETTINGS_CURRENT_KEY)
+    let path = settings_file::global_path(store)?;
+    let Some(settings) = settings_file::read::<AppSettings>(&path, SettingScope::Global)? else {
+        return settings_file::require_available(store, &path).map(|()| None);
+    };
+    settings
+        .validated()
+        .map_err(|error| settings_file::rejection(&path, "", None, error.to_string()))?;
+    Ok(Some(settings))
+}
+
+pub fn update_app_settings(
+    store: &SqlStore,
+    change: impl FnOnce(SavedSettings<AppSettings>) -> Result<AppSettings, Error>,
+) -> Result<AppSettings, Error> {
+    let path = settings_file::global_path(store)?;
+    settings_file::require_available(store, &path)?;
+    settings_file::update(&path, SettingScope::Global, change)
 }
 
 pub fn put_app_settings(store: &SqlStore, settings: &AppSettings) -> Result<(), Error> {
-    write_record(store, DURABLE_APP_SETTINGS_TABLE, APP_SETTINGS_CURRENT_KEY, settings)
+    settings_file::write(&settings_file::global_path(store)?, settings)
 }
 
 pub fn get_workspace_session(store: &SqlStore) -> Result<Option<WorkspaceSession>, Error> {
     let session: Option<WorkspaceSession> =
-        read_record(store, DURABLE_WORKSPACE_SESSION_TABLE, WORKSPACE_SESSION_CURRENT_SLOT)?;
+        read_record(store, &WORKSPACE_SESSION, WORKSPACE_SESSION_CURRENT_SLOT)?;
     if let Some(value) = &session {
         validate_workspace_session(value)?;
     }
@@ -42,7 +105,7 @@ pub fn get_workspace_session(store: &SqlStore) -> Result<Option<WorkspaceSession
 
 pub fn put_workspace_session(store: &SqlStore, session: &WorkspaceSession) -> Result<(), Error> {
     validate_workspace_session(session)?;
-    write_record(store, DURABLE_WORKSPACE_SESSION_TABLE, WORKSPACE_SESSION_CURRENT_SLOT, session)
+    write_record(store, &WORKSPACE_SESSION, WORKSPACE_SESSION_CURRENT_SLOT, session)
 }
 
 pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIdentity, Error> {
@@ -69,40 +132,37 @@ pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIden
         file_name: crate::cache_roles::cache_file_name(database)?,
         schema_version,
         commit_graph_cache_rows,
-        worktree_view_state_rows: count_records(
-            store,
-            crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE,
-        )?,
-        app_settings_rows: count_records(store, DURABLE_APP_SETTINGS_TABLE)?,
-        workspace_session_rows: count_records(store, DURABLE_WORKSPACE_SESSION_TABLE)?,
+        worktree_view_state_rows: count_records(store, &WORKTREE_VIEW_STATE)?,
+        app_settings_rows: u64::from(get_app_settings(store)?.is_some()),
+        workspace_session_rows: count_records(store, &WORKSPACE_SESSION)?,
     })
 }
 
 fn read_record<T: DeserializeOwned + Send + 'static>(
     store: &SqlStore,
-    table: &'static str,
+    keyspace: &'static BlobKeyspace,
     key: &str,
 ) -> Result<Option<T>, Error> {
-    let key = key.to_owned();
-    store.call_blocking(move |connection| {
-        durable_records::get(connection, table, &key)?
-            .map(|value| decode_record(table, &value))
-            .transpose()
-    })
+    let snapshot = store.durable_handle().snapshot()?;
+    durable_blob::get(&snapshot, keyspace, &plain_key(key), DURABLE_RECORD_BUDGET_BYTES)?
+        .map(|value| decode_record(keyspace, &value))
+        .transpose()
 }
 
 fn write_record<T: Serialize>(
     store: &SqlStore,
-    table: &'static str,
+    keyspace: &'static BlobKeyspace,
     key: &str,
     record: &T,
 ) -> Result<(), Error> {
-    let encoded = encode_record(table, record)?;
-    let key = key.to_owned();
-    store.call_blocking(move |connection| durable_records::put(connection, table, &key, &encoded))
+    let encoded = encode_record(keyspace, record)?;
+    let mut writes = WriteSet::new();
+    durable_blob::put_plain(&mut writes, keyspace, key, &encoded)?;
+    store.durable_handle().commit(writes)
 }
 
-fn encode_record<T: Serialize>(table: &'static str, record: &T) -> Result<Vec<u8>, Error> {
+fn encode_record<T: Serialize>(keyspace: &BlobKeyspace, record: &T) -> Result<Vec<u8>, Error> {
+    let table = keyspace.name();
     let body = serde_json::to_vec(record).map_err(store_err(ENCODE_OPERATION, table))?;
     let mut encoded = Vec::with_capacity(1 + body.len());
     encoded.push(DURABLE_RECORD_ENCODING_VERSION);
@@ -117,7 +177,8 @@ fn encode_record<T: Serialize>(table: &'static str, record: &T) -> Result<Vec<u8
     Ok(encoded)
 }
 
-fn decode_record<T: DeserializeOwned>(table: &'static str, bytes: &[u8]) -> Result<T, Error> {
+fn decode_record<T: DeserializeOwned>(keyspace: &BlobKeyspace, bytes: &[u8]) -> Result<T, Error> {
+    let table = keyspace.name();
     if bytes.len() > DURABLE_RECORD_BUDGET_BYTES {
         return Err(Error::Store {
             operation: OVERSIZED_OPERATION,
@@ -142,17 +203,8 @@ fn decode_record<T: DeserializeOwned>(table: &'static str, bytes: &[u8]) -> Resu
     serde_json::from_slice(body).map_err(store_err(DECODE_OPERATION, table))
 }
 
-pub(crate) fn validate_legacy_app_settings(bytes: &[u8]) -> Result<(), Error> {
-    decode_record::<AppSettings>(DURABLE_APP_SETTINGS_TABLE, bytes).map(drop)
-}
-
-pub(crate) fn validate_legacy_workspace_session(bytes: &[u8]) -> Result<(), Error> {
-    let session = decode_record::<WorkspaceSession>(DURABLE_WORKSPACE_SESSION_TABLE, bytes)?;
-    validate_workspace_session(&session)
-}
-
-fn count_records(store: &SqlStore, table: &'static str) -> Result<u64, Error> {
-    store.call_blocking(move |connection| durable_records::count(connection, table))
+fn count_records(store: &SqlStore, keyspace: &BlobKeyspace) -> Result<u64, Error> {
+    durable_blob::count(&store.durable_handle().snapshot()?, keyspace, &RecordKey::new())
 }
 
 fn validate_workspace_session(session: &WorkspaceSession) -> Result<(), Error> {
@@ -171,7 +223,7 @@ fn validate_workspace_session(session: &WorkspaceSession) -> Result<(), Error> {
         };
         if !context_valid || tab.id.is_empty() || !ids.insert(&tab.id) {
             return Err(Error::Store { operation: "workspace_session_validate",
-                table: DURABLE_WORKSPACE_SESSION_TABLE.to_owned(),
+                table: WORKSPACE_SESSION.name().to_owned(),
                 detail: "workspace tab must have a unique identity and exactly one valid repository or review context".to_owned() });
         }
     }

@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{
-    DependencyInsight, DependencyInsightStatus, PackageSource, ReleaseState, ResolutionState,
+    DependencyInsight, DependencyInsightStatus, DependencyUnsupportedReason, PackageSource,
+    ReleaseState, ResolutionState,
 };
 
 use super::invalid;
@@ -15,6 +16,8 @@ pub const MAX_CONFIG_NODES: usize = 2048;
 const INVALID_CONFIG: &str = "repository registry configuration is invalid or exceeds bounds";
 const NPM_REGISTRY: &str = "registry";
 const NPM_SCOPE_SUFFIX: &str = ":registry";
+const YARN_REGISTRY: &str = "npmRegistryServer";
+const YARN_SCOPES: &str = "npmScopes";
 const PUBLIC_NPM: [&str; 2] = ["https://registry.npmjs.org", "https://registry.npmjs.org/"];
 const CRATES_IO: &str = "crates-io";
 const PUBLIC_CARGO: [&str; 2] =
@@ -32,14 +35,14 @@ const _: () = assert!(MAX_CONFIG_ENTRIES <= crate::npm::MAX_NPM_REGISTRY_SCOPES)
 
 pub enum Configuration<T> {
     Parsed(T),
-    Invalid(Error),
+    Invalid,
 }
 
 impl<T> Configuration<T> {
     pub fn from_result(result: Result<T>) -> Self {
         match result {
             Ok(value) => Self::Parsed(value),
-            Err(error) => Self::Invalid(error),
+            Err(_) => Self::Invalid,
         }
     }
 }
@@ -75,18 +78,58 @@ impl NpmConfig {
                 return Err(invalid(INVALID_CONFIG));
             }
             if key == NPM_REGISTRY {
-                self.default = Some(npm_public(value));
+                self.default = Some(narrowed(self.default, npm_public(value)));
             } else if let Some(scope) = key.strip_suffix(NPM_SCOPE_SUFFIX) {
                 if !valid_scope(scope) {
                     return Err(invalid(INVALID_CONFIG));
                 }
-                self.scopes.insert(scope.to_owned(), npm_public(value));
+                let public = narrowed(self.scopes.get(scope).copied(), npm_public(value));
+                self.scopes.insert(scope.to_owned(), public);
                 if self.scopes.len() > MAX_CONFIG_ENTRIES {
                     return Err(invalid(INVALID_CONFIG));
                 }
             }
         }
         Ok(())
+    }
+
+    pub fn merge_yarn(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+        let text = bounded_text(bytes)?;
+        let root = crate::npm::yaml_object(path, text.as_bytes())?;
+        if root.len() > MAX_CONFIG_ENTRIES {
+            return Err(invalid(INVALID_CONFIG));
+        }
+        if let Some(server) = root.get(YARN_REGISTRY) {
+            self.default = Some(narrowed(self.default, npm_public(yarn_server(server)?)));
+        }
+        if let Some(scopes) = root.get(YARN_SCOPES) {
+            let scopes = scopes.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
+            for (name, settings) in scopes {
+                let scope = format!("@{name}");
+                if !valid_scope(&scope) {
+                    return Err(invalid(INVALID_CONFIG));
+                }
+                let settings = settings.as_object().ok_or_else(|| invalid(INVALID_CONFIG))?;
+                if let Some(server) = settings.get(YARN_REGISTRY) {
+                    let public = narrowed(
+                        self.scopes.get(&scope).copied(),
+                        npm_public(yarn_server(server)?),
+                    );
+                    self.scopes.insert(scope, public);
+                }
+                if self.scopes.len() > MAX_CONFIG_ENTRIES {
+                    return Err(invalid(INVALID_CONFIG));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn overlay(&mut self, nearer: Self) {
+        if nearer.default.is_some() {
+            self.default = nearer.default;
+        }
+        self.scopes.extend(nearer.scopes);
     }
 
     pub fn context(&self) -> crate::npm::RegistryContext {
@@ -109,11 +152,18 @@ impl NpmConfig {
                 .collect(),
         }
     }
+}
 
-    pub fn redirects(&self, name: &str) -> bool {
-        let scoped = name.split_once('/').and_then(|(scope, _)| self.scopes.get(scope));
-        matches!(scoped.copied().or(self.default), Some(false))
+fn narrowed(existing: Option<bool>, public: bool) -> bool {
+    existing.is_none_or(|existing| existing && public)
+}
+
+fn yarn_server(value: &serde_json::Value) -> Result<&str> {
+    let value = value.as_str().ok_or_else(|| invalid(INVALID_CONFIG))?;
+    if value.is_empty() || value.len() > MAX_CONFIG_LINE_BYTES {
+        return Err(invalid(INVALID_CONFIG));
     }
+    Ok(value)
 }
 
 fn npm_public(value: &str) -> bool {
@@ -229,8 +279,21 @@ impl CargoConfig {
         }
         Ok(())
     }
+}
 
-    pub fn redirects(&self, name: &str) -> bool {
+pub trait Redirects {
+    fn redirects(&self, name: &str) -> bool;
+}
+
+impl Redirects for NpmConfig {
+    fn redirects(&self, name: &str) -> bool {
+        let scoped = name.split_once('/').and_then(|(scope, _)| self.scopes.get(scope));
+        matches!(scoped.copied().or(self.default), Some(false))
+    }
+}
+
+impl Redirects for CargoConfig {
+    fn redirects(&self, name: &str) -> bool {
         if self.patches.contains(name) || self.registries.get(CRATES_IO) == Some(&false) {
             return true;
         }
@@ -262,14 +325,38 @@ impl CargoConfig {
     }
 }
 
-pub fn refuse(row: &mut DependencyInsight, reason: Option<String>) {
+pub fn refuse_redirected<T: Redirects>(
+    rows: &mut [DependencyInsight],
+    configured: &Configuration<T>,
+    workspace: &Configuration<T>,
+) {
+    let reason = match (configured, workspace) {
+        (Configuration::Invalid, _) | (_, Configuration::Invalid) => {
+            DependencyUnsupportedReason::RegistryConfigurationInvalid
+        }
+        _ => DependencyUnsupportedReason::RegistryRedirected,
+    };
+    for row in rows {
+        let redirected = match (configured, workspace) {
+            (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
+                config.redirects(&row.identity.name) || workspace.redirects(&row.identity.name)
+            }
+            _ => true,
+        };
+        if redirected {
+            refuse(row, reason);
+        }
+    }
+}
+
+fn refuse(row: &mut DependencyInsight, reason: DependencyUnsupportedReason) {
     if matches!(row.identity.source, PackageSource::Registry | PackageSource::Unsupported) {
         row.identity.source = PackageSource::Unsupported;
         row.resolution_state = ResolutionState::UnsupportedSource;
         row.status = DependencyInsightStatus::Unsupported;
         row.resolved = None;
         row.releases.state = ReleaseState::Unsupported;
-        row.unsupported_reason = reason;
+        row.unsupported_reason = Some(reason);
     }
 }
 

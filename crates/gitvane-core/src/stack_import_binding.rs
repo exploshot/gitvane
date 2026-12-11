@@ -112,8 +112,26 @@ pub async fn import_provider_observations(
             issues_for_hints(&preview.binding_hints, StackImportVerificationReason::NoRemote);
         return Ok(result);
     };
-    let remote_identity = providers::parse_remote_repository_identity(&remote.sanitized_url)?;
-    let locator = RepositoryLocator::parse(&remote_identity.full_path())?;
+    let remote_identity = match providers::parse_remote_repository_identity(&remote.sanitized_url) {
+        Ok(identity) => identity,
+        Err(_) => {
+            result.issues = issues_for_hints(
+                &preview.binding_hints,
+                StackImportVerificationReason::UnsupportedRemote,
+            );
+            return Ok(result);
+        }
+    };
+    let locator = match RepositoryLocator::parse(&remote_identity.full_path()) {
+        Ok(locator) => locator,
+        Err(_) => {
+            result.issues = issues_for_hints(
+                &preview.binding_hints,
+                StackImportVerificationReason::UnsupportedRemote,
+            );
+            return Ok(result);
+        }
+    };
     let accounts = match source.accounts().await {
         Ok(accounts) => accounts,
         Err(error) => {
@@ -210,9 +228,17 @@ pub fn bind_import_hints(
     hints: &[StackImportBindingHint],
     observations: &[StackImportProviderObservation],
 ) -> Vec<StackImportVerificationIssue> {
+    bind_import_hints_to_stacks(&mut plan.imported_stacks, hints, observations)
+}
+
+pub fn bind_import_hints_to_stacks(
+    stacks: &mut [shared_types::Stack],
+    hints: &[StackImportBindingHint],
+    observations: &[StackImportProviderObservation],
+) -> Vec<StackImportVerificationIssue> {
     let mut issues = Vec::new();
     let mut found_branches = Vec::new();
-    for stack in &mut plan.imported_stacks {
+    for stack in stacks {
         for node in &mut stack.nodes {
             let node_hints: Vec<&StackImportBindingHint> =
                 hints.iter().filter(|hint| hint.branch_name == node.branch_name).collect();
@@ -220,12 +246,12 @@ pub fn bind_import_hints(
                 continue;
             }
             found_branches.push(node.branch_name.clone());
-            let parent = stack
+            let Some(parent) = stack
                 .edges
                 .iter()
                 .find(|edge| edge.child_branch == node.branch_name && edge.primary)
-                .map(|edge| edge.parent_branch.as_str());
-            let Some(parent) = parent else {
+                .map(|edge| edge.parent_branch.as_str())
+            else {
                 issues.extend(issues_for_hints(
                     &node_hints.into_iter().cloned().collect::<Vec<_>>(),
                     StackImportVerificationReason::NoMatchingRequest,
@@ -254,7 +280,6 @@ pub fn bind_import_hints(
                                 && request.target.repository_id.as_ref().is_some_and(|id| {
                                     id.as_str() == observation.remote_repository_id.as_str()
                                 })
-                                && request.target.ref_name.as_str() == parent
                                 && request.head_oid.as_str() == tip_oid
                                 && request
                                     .source
@@ -265,6 +290,10 @@ pub fn bind_import_hints(
                         })
                     })
                     .collect();
+            let base_mismatch = matches
+                .iter()
+                .any(|(_, observation)| observation.request.target.ref_name != parent);
+            matches.retain(|(_, observation)| observation.request.target.ref_name == parent);
             matches.sort_by(|(_, left), (_, right)| {
                 (
                     left.request.number,
@@ -326,7 +355,7 @@ pub fn bind_import_hints(
                         .map(|source| source.as_str().to_string()),
                     change_request_number: hint.change_request_number,
                     last_seen_head_oid: node.tip_oid.clone(),
-                    target_branch: parent.to_string(),
+                    target_branch: observation.request.target.ref_name.clone(),
                     state: match observation.request.state {
                         ChangeRequestState::Open => ProviderRequestState::Open,
                         ChangeRequestState::Merged => ProviderRequestState::Merged,
@@ -337,6 +366,8 @@ pub fn bind_import_hints(
             } else {
                 let reason = if matches.len() > 1 {
                     StackImportVerificationReason::Ambiguous
+                } else if matches.is_empty() && base_mismatch {
+                    StackImportVerificationReason::BaseMismatch
                 } else {
                     StackImportVerificationReason::NoMatchingRequest
                 };

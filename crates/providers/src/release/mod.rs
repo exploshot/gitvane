@@ -7,7 +7,7 @@ pub use http::{
     ReleaseResponse, ReqwestReleaseHttp, release_retry_delay_seconds,
 };
 
-pub use payload::{MAX_RELEASE_JSON_DEPTH, MAX_RELEASE_RECORDS};
+pub use payload::MAX_RELEASE_JSON_DEPTH;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -32,7 +32,7 @@ impl ReleaseRequest {
         constraint: &str,
         installed: Option<&str>,
     ) -> Result<Self> {
-        if !settings.online_scan_enabled || settings.offline_only {
+        if !settings.network_mode.is_online() {
             return Err(Error::DependencyInsights {
                 reason: DependencyInsightsRejection::OnlineScanDisabled,
             });

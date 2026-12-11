@@ -1,8 +1,10 @@
-use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
-use gitvane_core::provider_adapter::ReviewSubmission;
+use gitvane_core::cli_provider::{
+    require_draft_comment_for_checkout_impl, require_draft_for_checkout_impl,
+};
+use gitvane_core::provider_adapter::{ReviewPresence, ReviewSubmission};
 use gitvane_core::review_drafts::{
     ConnectedAccountIdentity, ReviewDraftProvider, ReviewProviderFuture, save_review_draft_impl,
     submit_review_draft_impl,
@@ -15,10 +17,10 @@ use shared_types::review_draft_ipc::{
     SubmitReviewDraftRequest,
 };
 use store::{
-    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath,
+    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath, OutboxState,
     ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
     PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
+    ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
 };
 
 const ORIGIN: &str = "https://github.com";
@@ -43,7 +45,7 @@ const MIN_COMMENTS: usize = 1;
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
 
 struct SavingClock {
-    database_path: PathBuf,
+    store: Arc<store::SqlStore>,
     draft: ReviewDraftRecord,
     comment: DraftCommentRecord,
     calls: AtomicUsize,
@@ -52,12 +54,21 @@ struct SavingClock {
 impl Clock for SavingClock {
     fn unix_seconds(&self) -> Result<i64> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            let mut connection = store::open_migrated(&self.database_path)?;
-            store::save_review_draft(
-                &mut connection,
-                &self.draft,
-                std::slice::from_ref(&self.comment),
-            )?;
+            let store = Arc::clone(&self.store);
+            let draft = self.draft.clone();
+            let comment = self.comment.clone();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("clock runtime")
+                            .block_on(store.save_review_draft(draft, vec![comment]))
+                    })
+                    .join()
+                    .expect("clock thread")
+            })?;
         }
         Ok(NOW)
     }
@@ -98,12 +109,28 @@ impl ReviewDraftProvider for CapturingProvider {
             })
         })
     }
+
+    fn server_clock_seconds(
+        &self,
+        _repository: ProviderRepository,
+    ) -> ReviewProviderFuture<'_, Option<i64>> {
+        Box::pin(async move { Ok(None) })
+    }
+
+    fn reconcile_review(
+        &self,
+        _repository: ProviderRepository,
+        _submission: ReviewSubmission,
+        _server_started_at: Option<i64>,
+    ) -> ReviewProviderFuture<'_, ReviewPresence> {
+        Box::pin(async move { Ok(ReviewPresence::Undetermined { expected: 0 }) })
+    }
 }
 
 #[tokio::test]
 async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_transition() {
     let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let local_repository_id = RecordId::generate().expect("local repository id");
     sql.upsert_repository(RepositoryRecord {
         id: local_repository_id.clone(),
@@ -160,6 +187,8 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -172,7 +201,7 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         worktree_id: None,
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Commented,
         body: INITIAL_BODY.to_owned(),
         updated_at: NOW,
@@ -193,12 +222,55 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         .await
         .expect("initial draft stored");
 
+    let owned_draft = require_draft_for_checkout_impl(&sql, directory.path(), draft_id.as_str())
+        .await
+        .expect("draft owned by checkout");
+    assert_eq!(owned_draft.id, draft_id);
+    let owned_comment = require_draft_comment_for_checkout_impl(
+        &sql,
+        directory.path(),
+        draft_id.as_str(),
+        comment.id.as_str(),
+    )
+    .await
+    .expect("comment belongs to draft");
+    assert_eq!(owned_comment.comment.id, comment.id);
+    let unknown_comment = RecordId::generate().expect("unknown comment id");
+    assert!(matches!(
+        require_draft_comment_for_checkout_impl(
+            &sql,
+            directory.path(),
+            draft_id.as_str(),
+            unknown_comment.as_str(),
+        )
+        .await,
+        Err(Error::RecordNotFound { .. })
+    ));
+    let other_directory = tempfile::tempdir().expect("other checkout");
+    let other_repository_id = RecordId::generate().expect("other repository id");
+    sql.upsert_repository(RepositoryRecord {
+        id: other_repository_id,
+        canonical_git_dir: LocalDirectoryPath::parse(
+            other_directory.path().to_str().expect("other checkout path"),
+        )
+        .expect("other local repository path"),
+        display_name: "other repository".to_owned(),
+        last_opened_at: NOW,
+        pinned_rank: None,
+    })
+    .await
+    .expect("other repository stored");
+    assert!(matches!(
+        require_draft_for_checkout_impl(&sql, other_directory.path(), draft_id.as_str()).await,
+        Err(Error::Validation { .. })
+    ));
+
     let mut updated_draft = draft;
     updated_draft.body = UPDATED_BODY.to_owned();
     let mut updated_comment = comment;
     updated_comment.body = UPDATED_COMMENT.to_owned();
     let clock = SavingClock {
-        database_path: store::sql_database_path(directory.path()),
+        store: Arc::clone(&sql),
         draft: updated_draft,
         comment: updated_comment,
         calls: AtomicUsize::new(0),
@@ -230,7 +302,7 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
         sql.find_review_draft(draft_id.clone()).await.expect("draft lookup").expect("draft");
     let persisted_comments = sql.list_draft_comments(draft_id).await.expect("comments lookup");
     assert!(persisted_comments.len() >= MIN_COMMENTS);
-    assert_eq!(persisted.state, ReviewDraftState::Submitted);
+    assert_eq!(persisted.state, OutboxState::Sent);
     assert_eq!(persisted.body, UPDATED_BODY);
     assert_eq!(submission.body, persisted.body);
     assert_eq!(submission.comments.len(), persisted_comments.len());
@@ -298,6 +370,8 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     };
     sql.upsert_pull_request(first_pull_request.clone()).await.expect("first pull request stored");
     let other_pull_request_id = RecordId::generate().expect("other pull request id");
@@ -315,7 +389,7 @@ async fn saving_a_draft_cannot_rebind_its_verdict_and_comments_to_another_pull_r
         worktree_id: None,
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Commented,
         body: INITIAL_BODY.to_owned(),
         updated_at: NOW,

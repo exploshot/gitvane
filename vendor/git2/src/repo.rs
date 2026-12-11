@@ -128,6 +128,19 @@ pub struct RepositoryInitOptions {
 }
 
 impl Repository {
+    /// Opens a config-only repository context for `gitdir` and `head`.
+    #[cfg(target_os = "macos")]
+    pub fn config_context(gitdir: &Path, head: &str) -> Result<Repository, Error> {
+        crate::init();
+        let gitdir = gitdir.into_c_string()?;
+        let head = CString::new(head)?;
+        let mut ret = ptr::null_mut();
+        unsafe {
+            try_call!(raw::git_repository_new_config_context(&mut ret, gitdir, head.as_ptr()));
+            Ok(Binding::from_raw(ret))
+        }
+    }
+
     /// Attempt to open an already-existing repository at `path`.
     ///
     /// The path can point to either a normal or bare repository.
@@ -4389,14 +4402,7 @@ mod tests {
         assert_eq!(merge_file_result.path(), Ok(Some("file")));
         assert_eq!(
             String::from_utf8_lossy(merge_file_result.content()).to_string(),
-            r"<<<<<<< ours
-foo
-||||||| ancestor
-base
-=======
-bar
->>>>>>> theirs
-",
+            "<<<<<<< ours\nfoo\n||||||| ancestor\nbase\n=======\nbar\n>>>>>>> theirs\n",
         );
     }
 

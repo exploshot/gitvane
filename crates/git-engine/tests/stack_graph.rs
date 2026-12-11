@@ -9,12 +9,10 @@ use git_engine::{
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackMergeKind,
-    StackMergedParent, StackNativeChainOverride, StackNavigationLink, StackNode, StackNodeOutcome,
-    StackProvenance, StackProviderBinding, StackProviderProjection, StackSubmissionObservedTip,
-    StackSubmissionRemoteTip,
+    ObservedBranchTip, STACK_SCHEMA_VERSION, Stack, StackEdge, StackId, StackNativeChainOverride,
+    StackNavigationLink, StackNode, StackNodeOutcome, StackProvenance, StackProviderBinding,
+    StackProviderProjection, StackSubmissionObservedTip, StackSubmissionRemoteTip,
 };
-use specta::{DataType, Generics, Type, TypeMap};
 
 const TRUNK_SEED: u8 = 0;
 const A_SEED: u8 = 1;
@@ -99,6 +97,7 @@ fn stack_of(id: &str, repository: &str, nodes: Vec<StackNode>, edges: Vec<StackE
         id: StackId::new(id.to_string()),
         repository_identity: repository.to_string(),
         trunk_branch: TRUNK.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes,
@@ -304,14 +303,6 @@ fn order_of(validated: &ValidatedStack) -> Vec<&str> {
 
 fn position(order: &[&str], branch_name: &str) -> usize {
     order.iter().position(|name| *name == branch_name).expect("branch must be ordered")
-}
-
-fn declared_variant_count<T: Type>(label: &str) -> usize {
-    let mut type_map = TypeMap::default();
-    match <T as Type>::inline(&mut type_map, Generics::Definition) {
-        DataType::Enum(declared) => declared.variants().len(),
-        other => panic!("{label} must describe itself as an enum: {other:?}"),
-    }
 }
 
 fn observed(tips: &[(&str, u8)]) -> Vec<ObservedBranchTip> {
@@ -807,26 +798,6 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
     assert!(!outcomes.is_empty(), "the drift fixtures must report nodes");
     let kinds: BTreeSet<&'static str> = outcomes.iter().map(drift_kind).collect();
     assert_eq!(kinds.len(), DRIFT_OUTCOMES_REACHED_BY_ENGINE, "reached: {kinds:?}");
-
-    let later_unit_outcomes = [
-        StackNodeOutcome::ParentMerged {
-            merged_parents: vec![
-                StackMergedParent {
-                    parent_branch: BRANCH_B.to_string(),
-                    merge_kind: StackMergeKind::Squash,
-                },
-                StackMergedParent {
-                    parent_branch: BRANCH_C.to_string(),
-                    merge_kind: StackMergeKind::Rebase,
-                },
-            ],
-        },
-        StackNodeOutcome::Conflicted,
-    ];
-    assert_eq!(
-        declared_variant_count::<StackNodeOutcome>("StackNodeOutcome"),
-        kinds.len() + later_unit_outcomes.len()
-    );
 }
 
 #[test]
@@ -876,6 +847,15 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
     match reason {
         StackRejection::SchemaVersionUnsupported { .. } => 19,
         StackRejection::StackIdEmpty => 20,
+        StackRejection::LandEmpty { .. } => 92,
+        StackRejection::LandTrunkUnavailable { .. } => 93,
+        StackRejection::LandHeadsOutsideTrunk { .. } => 94,
+        StackRejection::LandBindingMissing { .. } => 95,
+        StackRejection::ProviderBindingAmbiguous { .. } => 99,
+        StackRejection::ProviderBindingBaseMismatch { .. } => 100,
+        StackRejection::LandProviderUnsupported { .. } => 96,
+        StackRejection::LandPreviewStale { .. } => 97,
+        StackRejection::LandSourceRepositoryMismatch { .. } => 98,
         StackRejection::OverrideForkUnknown { .. } => 21,
         StackRejection::OverrideChildNotForked { .. } => 22,
         StackRejection::DuplicateOverride { .. } => 23,
@@ -958,18 +938,78 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackCheckoutRefreshUntrackedCollision { .. } => 81,
         StackRejection::StackSubmissionNothingToSubmit { .. } => 82,
         StackRejection::StackSubmissionPreviewStale { .. } => 83,
+        StackRejection::StackRecoveryPreviewStale { .. } => 102,
+        StackRejection::PlanBranchInStack { .. } => 103,
+        StackRejection::StackSyncStale { .. } => 91,
         StackRejection::StackSubmissionInterrupted { .. } => 84,
         StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
         StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
         StackRejection::CheckedOutBranchMissing { .. } => 87,
         StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
         StackRejection::StackSubmissionBaseUnavailable { .. } => 89,
+        StackRejection::BranchTipMissing { .. } => 90,
+        StackRejection::StackProviderBindingPreviewStale { .. } => 101,
     }
 }
 
 #[test]
 fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     let contract_only = [
+        (StackRejection::LandEmpty { stack_id: STACK_ONE.to_string() }, STACK_ONE.to_string()),
+        (
+            StackRejection::LandTrunkUnavailable {
+                remote: SUBMISSION_REMOTE_FIXTURE.to_string(),
+                trunk_branch: TRUNK.to_string(),
+            },
+            TRUNK.to_string(),
+        ),
+        (
+            StackRejection::LandHeadsOutsideTrunk {
+                remote: SUBMISSION_REMOTE_FIXTURE.to_string(),
+                trunk_branch: TRUNK.to_string(),
+                branches: vec![BRANCH_A.to_string()],
+            },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::LandBindingMissing { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::ProviderBindingAmbiguous { branch_name: BRANCH_A.to_string() },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::ProviderBindingBaseMismatch {
+                branch_name: BRANCH_A.to_string(),
+                expected_base: BRANCH_B.to_string(),
+                observed_base: BRANCH_C.to_string(),
+            },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::StackProviderBindingPreviewStale { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::StackRecoveryPreviewStale { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::LandProviderUnsupported { provider: FOREIGN_TOOL.to_string() },
+            FOREIGN_TOOL.to_string(),
+        ),
+        (
+            StackRejection::LandPreviewStale { stack_id: STACK_ONE.to_string() },
+            STACK_ONE.to_string(),
+        ),
+        (
+            StackRejection::LandSourceRepositoryMismatch {
+                branch_name: BRANCH_A.to_string(),
+                number: CHANGE_REQUEST_ONE,
+            },
+            BRANCH_A.to_string(),
+        ),
         (
             StackRejection::StackSubmissionBaseUnavailable { branch_name: BRANCH_A.to_string() },
             BRANCH_A.to_string(),
@@ -979,6 +1019,19 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 stack_id: "stale-stack".to_string(),
                 child_branch: BRANCH_A.to_string(),
             },
+            BRANCH_A.to_string(),
+        ),
+        (StackRejection::StackSyncStale { stack_id: STACK_ONE.to_string() }, STACK_ONE.to_string()),
+        (
+            StackRejection::PlanBranchInStack {
+                branch_name: BRANCH_A.to_string(),
+                stack_id: STACK_ONE.to_string(),
+                plan_name: STACK_TWO.to_string(),
+            },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::BranchTipMissing { branch_name: BRANCH_A.to_string() },
             BRANCH_A.to_string(),
         ),
         (

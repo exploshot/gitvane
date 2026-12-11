@@ -14,6 +14,7 @@ import tomllib
 MAX_BINARY_BYTES = 128 * 1024 * 1024
 MAX_MANIFEST_BYTES = 4096
 MAX_PROCESS_BYTES = 4096
+MAX_GUEST_PINS_BYTES = 16384
 PROCESS_TIMEOUT_SECONDS = 15
 CLEANUP_TIMEOUT_SECONDS = 5
 TARGETS = {
@@ -21,6 +22,7 @@ TARGETS = {
     'aarch64-unknown-linux-musl': (183, 'aarch64'),
 }
 MACOS_TARGET = 'aarch64-apple-darwin'
+BUNDLE_FILES = ('gitvane-daemon', 'manifest.json')
 MACHO_MAGIC = b'\xcf\xfa\xed\xfe'
 MACHO_CPU_ARM64 = 0x0100000c
 MACHO_EXECUTE = 2
@@ -30,6 +32,9 @@ MACHO_CODE_SIGNATURE = 0x1d
 MACHO_SEGMENT_HEADER_SIZE = 72
 ELF_HEADER_SIZE = 64
 PROGRAM_HEADER_SIZE = 56
+PROGRAM_FILE_OFFSET = 8
+PROGRAM_FILE_SIZE_OFFSET = 32
+PROGRAM_MEMORY_SIZE_OFFSET = 40
 PT_LOAD = 1
 PT_DYNAMIC = 2
 PT_INTERP = 3
@@ -69,7 +74,8 @@ def bounded_process(arguments, timeout=PROCESS_TIMEOUT_SECONDS):
                 raise ValueError('process timed out after pipe drainage') from error
             drained_and_reaped = True
             if exit_code != 0:
-                raise ValueError('process failed')
+                diagnostic = bytes(output[process.stderr]).decode(errors='replace').strip()
+                raise ValueError(f'process failed: {diagnostic}')
         return bytes(output[process.stdout])
     finally:
         try:
@@ -99,18 +105,21 @@ def verify_elf(data, target):
             or phnum == 0 or phnum == 65535 or phoff < ELF_HEADER_SIZE
             or phoff + phnum * phentsize > len(data)):
         raise ValueError('invalid ELF architecture or program header table')
-    loads = 0
+    loads = []
     for index in range(phnum):
         header = phoff + index * phentsize
         segment_type = struct.unpack_from('<I', data, header)[0]
-        offset = struct.unpack_from('<Q', data, header + 8)[0]
-        size = struct.unpack_from('<Q', data, header + 32)[0]
+        offset = struct.unpack_from('<Q', data, header + PROGRAM_FILE_OFFSET)[0]
+        size = struct.unpack_from('<Q', data, header + PROGRAM_FILE_SIZE_OFFSET)[0]
         if offset + size > len(data):
             raise ValueError('ELF segment exceeds file')
         if segment_type == PT_INTERP:
             raise ValueError('ELF requires a dynamic interpreter')
         if segment_type == PT_LOAD and size > 0:
-            loads += 1
+            memory_size = struct.unpack_from('<Q', data, header + PROGRAM_MEMORY_SIZE_OFFSET)[0]
+            if size > memory_size:
+                raise ValueError('ELF load segment exceeds mapped memory')
+            loads.append((offset, offset + size))
         if segment_type == PT_DYNAMIC:
             if size == 0 or size % 16 != 0:
                 raise ValueError('invalid ELF dynamic table')
@@ -124,8 +133,9 @@ def verify_elf(data, target):
                     break
             if not terminated:
                 raise ValueError('unterminated ELF dynamic table')
-    if loads == 0:
+    if not loads:
         raise ValueError('ELF has no populated load segment')
+    return loads
 
 
 def verify_macho(data):
@@ -164,8 +174,8 @@ def verify_macho(data):
         raise ValueError('Mach-O must contain one code signature')
 
 
-def read_probe(binary, target, expected_version):
-    identity = json.loads(bounded_process([str(binary), '--probe']))
+def read_probe(output, target, expected_version):
+    identity = json.loads(output)
     keys = {'schemaVersion', 'product', 'binaryVersion', 'protocolVersion', 'os', 'arch'}
     if (not isinstance(identity, dict) or set(identity) != keys
             or type(identity['schemaVersion']) is not int or identity['schemaVersion'] != 1
@@ -178,7 +188,7 @@ def read_probe(binary, target, expected_version):
     return identity
 
 
-def produce(directory, target, expected_version):
+def produce(directory, target, expected_version, probe_output, expected_pins=None):
     if target not in TARGETS:
         raise ValueError('unsupported daemon target')
     directory = Path(directory)
@@ -193,12 +203,15 @@ def produce(directory, target, expected_version):
         data = stream.read(MAX_BINARY_BYTES + 1)
     if len(data) != metadata.st_size:
         raise ValueError('daemon binary changed or exceeds size limit')
-    verify_elf(data, target)
-    identity = read_probe(binary, target, expected_version)
+    loads = verify_elf(data, target)
+    if expected_pins is not None and (not expected_pins or not any(
+            expected_pins in data[start:end] for start, end in loads)):
+        raise ValueError('daemon binary does not embed expected guest pins')
+    identity = read_probe(probe_output, target, expected_version)
     with binary.open('rb') as stream:
         after_probe = stream.read(MAX_BINARY_BYTES + 1)
     if after_probe != data:
-        raise ValueError('daemon binary changed during probe')
+        raise ValueError('daemon binary changed during validation')
     manifest = {
         'schemaVersion': 1,
         'product': 'gitvane-daemon',
@@ -260,7 +273,7 @@ def verify_exported_macos(directory, expected_version, refresh_signed=False):
     directory = Path(directory)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError('invalid macOS daemon bundle directory')
-    if {path.name for path in directory.iterdir()} != {'gitvane-daemon', 'manifest.json'}:
+    if {path.name for path in directory.iterdir()} != set(BUNDLE_FILES):
         raise ValueError('macOS daemon bundle has unexpected entries')
     binary = directory / 'gitvane-daemon'
     metadata = binary.lstat()
@@ -270,7 +283,8 @@ def verify_exported_macos(directory, expected_version, refresh_signed=False):
         raise ValueError('invalid macOS daemon binary')
     manifest_path = directory / 'manifest.json'
     manifest_metadata = manifest_path.lstat()
-    if (not stat.S_ISREG(manifest_metadata.st_mode) or manifest_metadata.st_nlink != 1
+    if (not stat.S_ISREG(manifest_metadata.st_mode)
+            or (not refresh_signed and manifest_metadata.st_nlink != 1)
             or not 0 < manifest_metadata.st_size <= MAX_MANIFEST_BYTES):
         raise ValueError('invalid macOS daemon manifest')
     with binary.open('rb') as stream:
@@ -314,15 +328,27 @@ def main():
         verify_exported_macos(sys.argv[2], expected_version,
                               refresh_signed=sys.argv[1] == '--refresh-signed-macos')
         return
-    if len(sys.argv) not in (5, 6):
-        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier> [native-probe]')
+    if len(sys.argv) not in (6, 7):
+        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier> <probe-output> [expected-pins]')
     directory, target, cargo_manifest, verifier = sys.argv[1:5]
     with open(cargo_manifest, 'rb') as stream:
         expected_version = tomllib.load(stream)['workspace']['package']['version']
-    if target == MACOS_TARGET and len(sys.argv) == 6:
+    if target == MACOS_TARGET:
+        if len(sys.argv) != 6:
+            raise ValueError('macOS daemon bundle does not accept expected guest pins')
         produce_macos(directory, expected_version, sys.argv[5])
-    elif target in TARGETS and len(sys.argv) == 5:
-        produce(directory, target, expected_version)
+    elif target in TARGETS:
+        if len(sys.argv) != 7:
+            raise ValueError('Linux daemon bundle requires expected guest pins')
+        with open(sys.argv[6], 'rb') as stream:
+            expected_pins = stream.read(MAX_GUEST_PINS_BYTES + 1)
+        if not expected_pins or len(expected_pins) > MAX_GUEST_PINS_BYTES:
+            raise ValueError('expected guest pins file is empty or too large')
+        with open(sys.argv[5], 'rb') as stream:
+            probe_output = stream.read(MAX_PROCESS_BYTES + 1)
+        if len(probe_output) > MAX_PROCESS_BYTES:
+            raise ValueError('probe output exceeded limit')
+        produce(directory, target, expected_version, probe_output, expected_pins)
     else:
         raise ValueError('unsupported daemon target or missing native probe')
     bounded_process([verifier, directory, target, expected_version])

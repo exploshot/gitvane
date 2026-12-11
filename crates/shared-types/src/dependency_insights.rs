@@ -1,9 +1,9 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use specta::Type;
 
 use crate::WorkspaceReview;
 
-pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 2;
+pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 4;
+pub const DEPENDENCY_RESOLVER_VERSION: u32 = 2;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
 pub const PACKAGE_SOURCE_COUNT: usize = 5;
@@ -18,6 +18,9 @@ pub const MIN_ADVISORY_SYNC_CADENCE_HOURS: u32 = 1;
 pub const MAX_ADVISORY_SYNC_CADENCE_HOURS: u32 = 720;
 pub const MAX_DEPENDENCY_INSIGHTS: usize = 20_000;
 pub const MAX_DEPENDENCY_SELECTION_ID_BYTES: usize = 128;
+pub const MAX_DEPENDENCY_REVISION_BYTES: usize = 256;
+const FORBIDDEN_REVISION_CHARACTERS: [char; 8] = [' ', '~', '^', ':', '?', '*', '[', '\\'];
+const INVALID_REVISION: &str = "invalid dependency revision";
 const INVALID_SELECTION: &str = "invalid dependency selection identity or generation";
 const INVALID_SELECTOR: &str = "invalid dependency lookup selector";
 pub const MAX_DEPENDENCY_NAME_BYTES: usize = 512;
@@ -26,13 +29,14 @@ pub const MAX_DEPENDENCY_PATH_BYTES: usize = 4_096;
 pub const MAX_ADVISORY_ALIASES: usize = 64;
 pub const MAX_ADVISORY_LINKS: usize = 32;
 pub const MAX_ADVISORY_SUMMARY_BYTES: usize = 4_096;
-pub const MAX_ADVISORY_FINDINGS: usize = 256;
+pub const MAX_ADVISORY_FINDINGS: usize = 1_024;
+pub const MAX_ADVISORY_REJECTED_PACKAGES: usize = 100_000;
 pub const MAX_ADVISORY_AFFECTED_VERSIONS: usize = 4_096;
 pub const ADVISORY_BUNDLE_DIGEST_HEX_LENGTH: usize = 64;
 pub const DEPENDENCY_CLEAR_STATUS_COPY: &str = "No known vulnerabilities found";
 pub const OSV_BULK_EXPORT_SOURCE_NAME: &str = "osvBulkExport";
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyRepositoryTarget {
     pub repo_path: Option<String>,
@@ -40,17 +44,7 @@ pub struct DependencyRepositoryTarget {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum Ecosystem {
@@ -88,17 +82,7 @@ pub fn default_enabled_ecosystems() -> Vec<Ecosystem> {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum PackageSource {
@@ -152,18 +136,19 @@ impl TransmittablePackageName {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyIdentity {
     pub ecosystem: Ecosystem,
     pub name: String,
     pub alias_of: Option<String>,
     pub source: PackageSource,
+    pub version: Option<String>,
     pub manifest_path: String,
     pub workspace_root: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourceSpan {
     pub byte_start: u32,
@@ -173,17 +158,7 @@ pub struct SourceSpan {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum ConstraintKind {
@@ -197,7 +172,7 @@ pub enum ConstraintKind {
     Unparsed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeclaredConstraint {
     pub raw: String,
@@ -205,7 +180,7 @@ pub struct DeclaredConstraint {
     pub kind: ConstraintKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolvedVersion {
     pub version: String,
@@ -214,17 +189,7 @@ pub struct ResolvedVersion {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum ResolutionState {
@@ -235,9 +200,25 @@ pub enum ResolutionState {
     LockfileMalformed,
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
-)]
+const RESOLUTION_RESOLVED: &str = "resolved";
+const RESOLUTION_UNRESOLVED: &str = "unresolved";
+const RESOLUTION_UNSUPPORTED_SOURCE: &str = "unsupported source";
+const RESOLUTION_LOCKFILE_MISSING: &str = "lockfile missing";
+const RESOLUTION_LOCKFILE_MALFORMED: &str = "lockfile malformed";
+
+impl std::fmt::Display for ResolutionState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Resolved => RESOLUTION_RESOLVED,
+            Self::Unresolved => RESOLUTION_UNRESOLVED,
+            Self::UnsupportedSource => RESOLUTION_UNSUPPORTED_SOURCE,
+            Self::LockfileMissing => RESOLUTION_LOCKFILE_MISSING,
+            Self::LockfileMalformed => RESOLUTION_LOCKFILE_MALFORMED,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryIdentifier {
     pub primary: String,
@@ -257,17 +238,7 @@ impl AdvisoryIdentifier {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum AdvisorySeverityScale {
@@ -276,9 +247,7 @@ pub enum AdvisorySeverityScale {
     EcosystemSpecific,
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -291,7 +260,7 @@ pub enum AdvisorySeverity {
 }
 
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum AdvisoryRangeKind {
@@ -299,9 +268,25 @@ pub enum AdvisoryRangeKind {
     Ecosystem,
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
-)]
+const TWO_PART_VERSION_COMPONENTS: usize = 2;
+
+pub fn parse_advisory_version(
+    raw: &str,
+    kind: AdvisoryRangeKind,
+) -> std::result::Result<semver::Version, semver::Error> {
+    if kind == AdvisoryRangeKind::Ecosystem
+        && raw.split('.').count() == TWO_PART_VERSION_COMPONENTS
+        && raw
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        semver::Version::parse(&format!("{raw}.0"))
+    } else {
+        semver::Version::parse(raw)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryVersionRange {
     pub kind: AdvisoryRangeKind,
@@ -311,9 +296,7 @@ pub struct AdvisoryVersionRange {
     pub fixed: Option<String>,
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryFinding {
     pub identifier: AdvisoryIdentifier,
@@ -328,17 +311,7 @@ pub struct AdvisoryFinding {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum ReleaseState {
@@ -348,13 +321,15 @@ pub enum ReleaseState {
     Unsupported,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReleaseAvailability {
     pub latest_within_constraint: Option<String>,
     pub latest_stable_overall: Option<String>,
     pub major_upgrade: bool,
     pub state: ReleaseState,
+    pub latest_release_day: Option<i64>,
+    pub release_days: std::collections::BTreeMap<String, i64>,
 }
 
 impl Default for ReleaseAvailability {
@@ -364,22 +339,14 @@ impl Default for ReleaseAvailability {
             latest_stable_overall: None,
             major_upgrade: false,
             state: ReleaseState::Unknown,
+            latest_release_day: None,
+            release_days: std::collections::BTreeMap::new(),
         }
     }
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyInsightStatus {
@@ -421,17 +388,7 @@ impl DependencyInsightStatus {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum AdvisoryFreshness {
@@ -442,17 +399,7 @@ pub enum AdvisoryFreshness {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-    Type,
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
 #[serde(rename_all = "camelCase")]
 pub enum AdvisorySourceKind {
@@ -467,9 +414,7 @@ impl AdvisorySourceKind {
     }
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryProvenance {
     pub source: AdvisorySourceKind,
@@ -478,9 +423,7 @@ pub struct AdvisoryProvenance {
     pub freshness: AdvisoryFreshness,
 }
 
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryBundleProvenance {
     pub ecosystem: Ecosystem,
@@ -498,21 +441,60 @@ impl Default for AdvisoryProvenance {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum DependencyInsightFailureReason {
+    RejectedAdvisoryRecords { identifiers: Vec<String> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisoryRejectionCode {
+    AdvisoryRecordInvalid,
+}
+
+impl AdvisoryRejectionCode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AdvisoryRecordInvalid => "advisoryRecordInvalid",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RejectedAdvisoryPackage {
+    pub ecosystem: Ecosystem,
+    pub name: String,
+    pub identifier: String,
+    pub reason_code: AdvisoryRejectionCode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyUnsupportedReason {
+    RegistryNotDeclared,
+    RegistryConfigurationInvalid,
+    RegistryRedirected,
+    TransitiveVersionNotSemver,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyInsight {
     pub identity: DependencyIdentity,
     pub declared: DeclaredConstraint,
     pub resolved: Option<ResolvedVersion>,
     pub resolution_state: ResolutionState,
-    pub unsupported_reason: Option<String>,
+    pub unsupported_reason: Option<DependencyUnsupportedReason>,
+    pub failure_reason: Option<DependencyInsightFailureReason>,
     pub findings: Vec<AdvisoryFinding>,
     pub releases: ReleaseAvailability,
     pub provenance: AdvisoryProvenance,
     pub status: DependencyInsightStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyComparison {
     pub base_provenance: Vec<AdvisoryBundleProvenance>,
@@ -523,9 +505,146 @@ pub struct DependencyComparison {
     pub added: Vec<DependencyIdentity>,
     pub removed: Vec<DependencyIdentity>,
     pub incomparable: Vec<DependencyIdentity>,
+    pub incomplete: Option<DependencyReadLimit>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum DependencyRelation {
+    Direct,
+    Transitive { depth: u32, parents: Vec<DependencyIdentity> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyNode {
+    pub identity: DependencyIdentity,
+    pub resolved_version: String,
+    pub relation: DependencyRelation,
+    pub manifest: String,
+    pub lockfile: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInventory {
+    pub revision_oid: String,
+    pub ecosystems: Vec<Ecosystem>,
+    pub nodes: Vec<DependencyNode>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyDelta {
+    pub identity: DependencyIdentity,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub introduced: Vec<AdvisoryIdentifier>,
+    pub fixed: Vec<AdvisoryIdentifier>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInventoryDiff {
+    pub comparison: DependencyComparison,
+    pub changed: Vec<DependencyDelta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyOrigin {
+    pub identity: DependencyIdentity,
+    pub commit_oid: String,
+    pub summary: String,
+    pub author_time: u64,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyUnavailable {
+    Path,
+    Repository,
+    Revision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInventoryRead {
+    pub inventory: DependencyInventory,
+    pub direct: Vec<DependencyInsight>,
+    pub incomplete: Option<DependencyReadLimit>,
+    pub notices: Vec<DependencyNotice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum DependencyNotice {
+    AmbiguousLockfiles { manifest: String, lockfiles: Vec<String> },
+    UnreadableLockfile { manifest: String, lockfile: String, detail: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyReadLimit {
+    TreeListing,
+    Documents,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "status", content = "data", rename_all = "camelCase")]
+pub enum DependencyInventoryOutcome {
+    Ready(DependencyInventoryRead),
+    Unavailable { reason: DependencyUnavailable },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "status", content = "data", rename_all = "camelCase")]
+pub enum DependencyOriginOutcome {
+    Found(DependencyOrigin),
+    Absent,
+    Unknown,
+    Unavailable { reason: DependencyUnavailable },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(transparent)]
+pub struct DependencyRevision(String);
+
+impl DependencyRevision {
+    pub fn try_new(value: String) -> Result<Self> {
+        let ref_name = !value.starts_with(['-', '/', '.'])
+            && !value.ends_with(['/', '.'])
+            && !value.contains("..")
+            && !value.contains("//")
+            && !value.contains("@{")
+            && value != "@"
+            && !value.chars().any(|c| c.is_control() || FORBIDDEN_REVISION_CHARACTERS.contains(&c))
+            && value.split('/').all(|part| !part.starts_with('.') && !part.ends_with(".lock"));
+        if value.is_empty() || value.len() > MAX_DEPENDENCY_REVISION_BYTES || !ref_name {
+            return Err(rejected(DependencyInsightsRejection::AdvisoryRecordInvalid {
+                identifier: INVALID_REVISION.to_owned(),
+                detail: INVALID_REVISION.to_owned(),
+            }));
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for DependencyRevision {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Self::try_new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyAnalysisScope {
     pub selection_id: String,
@@ -535,7 +654,7 @@ pub struct DependencyAnalysisScope {
     pub ecosystems: Vec<Ecosystem>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyInsightSelector {
     pub identity: DependencyIdentity,
@@ -581,7 +700,7 @@ impl DependencyInsightSelector {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyInsightReport {
     pub schema_version: u32,
@@ -591,14 +710,14 @@ pub struct DependencyInsightReport {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EcosystemAdvisoryCount {
     pub ecosystem: Ecosystem,
     pub count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryCorpusStatus {
     pub provenance: AdvisoryProvenance,
@@ -608,7 +727,39 @@ pub struct AdvisoryCorpusStatus {
     pub counts_by_ecosystem: Vec<EcosystemAdvisoryCount>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EcosystemCorpusStatus {
+    pub ecosystem: Ecosystem,
+    pub status: AdvisoryCorpusStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CorpusSyncFailureReason {
+    Download,
+    Install,
+    Worker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CorpusSyncFailure {
+    pub ecosystem: Ecosystem,
+    pub reason: CorpusSyncFailureReason,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryCorpusSyncOutcome {
+    pub status: AdvisoryCorpusStatus,
+    pub ecosystems: Vec<EcosystemCorpusStatus>,
+    pub imported: Vec<Ecosystem>,
+    pub failures: Vec<CorpusSyncFailure>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SyncAdvisoryCorpusRequest {
     pub ecosystems: Vec<Ecosystem>,
@@ -616,12 +767,25 @@ pub struct SyncAdvisoryCorpusRequest {
     pub force: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyNetworkMode {
+    #[default]
+    Offline,
+    Online,
+}
+
+impl DependencyNetworkMode {
+    pub const fn is_online(self) -> bool {
+        matches!(self, Self::Online)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct DependencyInsightSettings {
-    pub offline_only: bool,
+    pub network_mode: DependencyNetworkMode,
     pub enabled_ecosystems: Vec<Ecosystem>,
-    pub online_scan_enabled: bool,
     pub sync_cadence_hours: u32,
     pub corpus_budget_bytes: u64,
 }
@@ -629,9 +793,8 @@ pub struct DependencyInsightSettings {
 impl Default for DependencyInsightSettings {
     fn default() -> Self {
         Self {
-            offline_only: true,
+            network_mode: DependencyNetworkMode::Offline,
             enabled_ecosystems: default_enabled_ecosystems(),
-            online_scan_enabled: false,
             sync_cadence_hours: DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
             corpus_budget_bytes: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
         }

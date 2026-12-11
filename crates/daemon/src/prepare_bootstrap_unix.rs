@@ -47,6 +47,14 @@ const SELF_EXECUTABLE: &str = "/proc/self/exe";
 
 type Result<T> = std::result::Result<T, Error>;
 
+fn private_mode(mode: u32) -> Result<Mode> {
+    match mode {
+        PRIVATE_DIRECTORY => Ok(Mode::RWXU),
+        PRIVATE_FILE => Ok(Mode::RUSR | Mode::WUSR),
+        _ => Err(Error::UnsafeResource),
+    }
+}
+
 #[tokio::main]
 pub async fn run() -> Result<()> {
     let target = compiled_target()?;
@@ -323,7 +331,7 @@ fn safe_ancestor(directory: &File, private_child: bool) -> Result<bool> {
 }
 
 fn ensure_directory(parent: &File, name: &str) -> Result<File> {
-    match mkdirat(parent, name, Mode::from_raw_mode(PRIVATE_DIRECTORY)) {
+    match mkdirat(parent, name, private_mode(PRIVATE_DIRECTORY)?) {
         Ok(()) => {
             sync(parent)?;
         }
@@ -339,7 +347,7 @@ fn install_lock(parent: &File) -> Result<File> {
         parent,
         INSTALL_LOCK,
         flags | OFlags::CREATE | OFlags::EXCL,
-        Mode::from_raw_mode(PRIVATE_FILE),
+        private_mode(PRIVATE_FILE)?,
     ) {
         Ok(fd) => {
             sync(parent)?;
@@ -460,7 +468,7 @@ impl Journal {
         open: impl FnOnce(&File, &str) -> Result<File>,
     ) -> Result<File> {
         let retained_parent = parent.try_clone().map_err(|error| io("retain_parent", error))?;
-        match mkdirat(parent, name, Mode::from_raw_mode(PRIVATE_DIRECTORY)) {
+        match mkdirat(parent, name, private_mode(PRIVATE_DIRECTORY)?) {
             Ok(()) => {}
             Err(error) if error == rustix::io::Errno::EXIST => return Err(Error::Conflict),
             Err(error) => return Err(io("create_attempt_directory", error.into())),
@@ -488,7 +496,7 @@ impl Journal {
                 parent,
                 name,
                 OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::from_raw_mode(mode),
+                private_mode(mode)?,
             )
             .map_err(|error| io("create_attempt_file", error.into()))?,
         );

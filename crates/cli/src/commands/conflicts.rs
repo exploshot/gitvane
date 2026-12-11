@@ -1,5 +1,5 @@
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -10,14 +10,14 @@ use shared_types::{
     ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
 };
 use std::borrow::Cow;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::ReadOperation;
 
 const LIST_ABOUT: &str = "List unresolved merge conflicts";
 const RESOLVE_ABOUT: &str = "Resolve a conflicted path with ours or theirs";
 const LIST_COMMAND: &str = "conflicts.list";
 const RESOLVE_COMMAND: &str = "conflicts.resolve";
-const PATH_HELP: &str = "Conflicted path relative to the current directory";
+const PATH_HELP: &str = "Conflicted path shown by conflicts list";
 const OURS_HELP: &str = "Resolve using our side of the conflict";
 const THEIRS_HELP: &str = "Resolve using their side of the conflict";
 const CHOICE_REQUIRED: &str = "pass exactly one of --ours or --theirs";
@@ -60,6 +60,10 @@ struct CliConflictHunk<'a> {
     ancestor: Option<Cow<'a, str>>,
     ours: Cow<'a, str>,
     theirs: Cow<'a, str>,
+    marker_start_line: usize,
+    marker_end_line: usize,
+    ours_label: &'a str,
+    theirs_label: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     ancestor_encoding: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,6 +91,10 @@ fn check_conflict_content_size(conflicts: &[MergeConflict]) -> Result<(), Error>
             {
                 total = checked_conflict_content_size(total, content.len())?;
             }
+            total = checked_conflict_content_size(
+                total,
+                hunk.ours_label.len() + hunk.theirs_label.len(),
+            )?;
         }
     }
     Ok(())
@@ -124,7 +132,18 @@ impl<'a> From<&'a ConflictHunk> for CliConflictHunk<'a> {
         };
         let (ours, ours_encoding) = encoded_content(&hunk.ours);
         let (theirs, theirs_encoding) = encoded_content(&hunk.theirs);
-        Self { ancestor, ours, theirs, ancestor_encoding, ours_encoding, theirs_encoding }
+        Self {
+            ancestor,
+            ours,
+            theirs,
+            marker_start_line: hunk.marker_start_line,
+            marker_end_line: hunk.marker_end_line,
+            ours_label: &hunk.ours_label,
+            theirs_label: &hunk.theirs_label,
+            ancestor_encoding,
+            ours_encoding,
+            theirs_encoding,
+        }
     }
 }
 
@@ -170,14 +189,10 @@ pub async fn run(command: ConflictsCommand, target: &Target) -> Result<Output, F
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::MergeConflicts {}).await?;
-    let ReadResult::MergeConflicts(conflicts) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, MergeConflicts(conflicts), LIST_COMMAND);
     check_conflict_content_size(conflicts)?;
     let paths_result = target.read(ReadOperation::StructuralMergePaths {}).await?;
-    let ReadResult::StructuralMergePaths(paths) = paths_result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(paths_result, StructuralMergePaths(paths), LIST_COMMAND);
     let display = target.path_display()?;
     let text = views::conflicts_list(conflicts, &paths, &display)?;
     let rendered = CliConflictResult {
@@ -194,12 +209,10 @@ async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> 
         (false, true) => ConflictResolutionChoice::Theirs,
         _ => return Err(Error::Validation { reason: CHOICE_REQUIRED.to_owned() }.into()),
     };
-    let path = target.path_argument(&args.path)?;
+    let path = target.conflict_path_argument(&args.path)?;
     let resolutions = vec![ConflictResolution { path: path.clone(), choice }];
     let result = target.mutate(MutationOperation::ResolveConflicts { resolutions }).await?;
-    let MutationResult::ResolveConflicts(()) = &result else {
-        return Err(result_mismatch(RESOLVE_COMMAND));
-    };
+    expect_mutation!(&result, ResolveConflicts(()), RESOLVE_COMMAND);
     let text = views::conflicts_resolve(&path);
     Output::new(RESOLVE_COMMAND, &result, text)
 }

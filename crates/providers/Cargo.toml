@@ -5,34 +5,46 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+test-support = []
+
 [lib]
 name = "providers"
 path = "src/lib.rs"
 
 [dependencies]
+agents = { workspace = true }
 node-semver = { workspace = true }
 semver = { workspace = true }
 httpdate = { workspace = true }
+chrono = { workspace = true }
 zip = { workspace = true }
 tempfile = { workspace = true }
 image = { workspace = true }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
+store = { workspace = true }
 keyring = { workspace = true }
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 shared-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+sha1 = { workspace = true }
 getrandom = { workspace = true }
+base64 = { workspace = true }
+regex = { workspace = true }
 reqwest = { workspace = true }
-tokio = { workspace = true, features = ["sync", "macros", "rt", "time"] }
+graphql_client = { workspace = true }
+futures-util = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true, features = ["sync", "macros", "rt", "time", "process", "io-util"] }
 
 [dev-dependencies]
 git2 = { workspace = true }
 openssl = { workspace = true }
 syn = { workspace = true }
-tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["sync", "macros", "rt", "rt-multi-thread", "time", "test-util"] }
 tempfile = { workspace = true }
 
 [[test]]

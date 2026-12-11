@@ -1,0 +1,204 @@
+use std::ops::Range;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, ClickEvent, Div, HighlightStyle, Hsla, SharedString, Stateful, StyledText,
+    Window, div, px, relative, rgb, transparent_black,
+};
+
+use shared_types::pr_query::PrQueryState;
+
+use crate::atoms::{
+    AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_dot,
+};
+use crate::copy;
+use crate::element_ids::{
+    pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
+};
+use crate::model::{PrDensity, PullRequestRowView, RowCi, TooltipCard, initials};
+use crate::molecules::{label_badges, reviewer_stack};
+use crate::theme::{self, ThemeStyle};
+
+fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
+    let palette = theme::palette();
+    let (name, color) = match row.detail.state.as_ref()? {
+        PrQueryState::Open => (IconName::GitPullRequest, palette.success),
+        PrQueryState::Merged => (IconName::GitMerge, palette.accent),
+        PrQueryState::Closed | PrQueryState::Locked => (IconName::CircleX, palette.danger),
+    };
+    Some(icon(name, color))
+}
+
+pub fn ci_pill(key: &str, ci: &RowCi) -> Stateful<Div> {
+    div()
+        .id(pull_request_ci_id(key))
+        .card_hint(ci.card.clone())
+        .flex_none()
+        .child(badge(ci.pill.label.clone(), ci.tone))
+}
+
+fn change_stats(additions: i64, deletions: i64) -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .flex_none()
+        .gap_1()
+        .type_secondary()
+        .child(div().text_color(rgb(palette.success)).child(copy::pr_additions(additions)))
+        .child(div().text_color(rgb(palette.danger)).child(copy::pr_deletions(deletions)))
+}
+
+pub struct PullRequestRowOptions {
+    pub shows_repository: bool,
+    pub density: PrDensity,
+    pub shows_updated: bool,
+    pub title_marks: Vec<Range<usize>>,
+}
+
+impl PullRequestRowOptions {
+    pub fn dashboard(shows_repository: bool, density: PrDensity) -> Self {
+        Self { shows_repository, density, shows_updated: true, title_marks: Vec::new() }
+    }
+}
+
+fn title_text(title: &str, marks: &[Range<usize>]) -> StyledText {
+    let highlight = HighlightStyle {
+        background_color: Some(theme::palette().found_bg.rgba().into()),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(SharedString::from(title.to_owned()))
+        .with_highlights(marks.iter().map(|mark| (mark.clone(), highlight)))
+}
+
+fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<AnyElement> {
+    let mut items: Vec<AnyElement> = Vec::new();
+    items.extend(
+        options
+            .shows_repository
+            .then(|| meta_text(row.repository.clone()).min_w_0().truncate().into_any_element()),
+    );
+    items.extend(row.author.as_deref().map(|author| {
+        author_chip(&row.key, author, row.author_picture.clone()).into_any_element()
+    }));
+    items.extend(row.account.clone().map(|account| meta_text(account).into_any_element()));
+    items.extend(row.detail.created.clone().map(|created| meta_text(created).into_any_element()));
+    items.extend(row.updated.as_deref().filter(|_| options.shows_updated).map(|updated| {
+        meta_text(format!("{}{updated}", copy::REPO_PR_UPDATED_PREFIX)).into_any_element()
+    }));
+    items.extend(
+        row.detail
+            .self_reviewed
+            .then(|| badge(copy::REPO_PR_SELF_REVIEWED, BadgeTone::Warning).into_any_element()),
+    );
+    items.extend(
+        label_badges(row.detail.labels.as_deref(), theme::REPO_PR_ROW_LABELS_MAX)
+            .map(IntoElement::into_any_element),
+    );
+    items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
+    items.extend(
+        row.detail
+            .change
+            .map(|change| change_stats(change.additions, change.deletions).into_any_element()),
+    );
+    items
+        .extend(row.detail.comments.clone().map(|comments| meta_text(comments).into_any_element()));
+    items.extend(row.detail.stack_designation.clone().map(|designation| {
+        meta_text(copy::repo_pr_stack_row(&designation))
+            .text_color(rgb(theme::palette().text_faint))
+            .into_any_element()
+    }));
+    items
+}
+
+fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<AnyElement> {
+    let mut items: Vec<AnyElement> = Vec::new();
+    items.extend(
+        options
+            .shows_repository
+            .then(|| meta_text(row.repository.clone()).min_w_0().truncate().into_any_element()),
+    );
+    items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
+    items.extend(
+        row.detail
+            .change
+            .map(|change| change_stats(change.additions, change.deletions).into_any_element()),
+    );
+    items
+}
+
+pub fn pull_request_row(
+    row: &PullRequestRowView,
+    options: PullRequestRowOptions,
+    selected: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let selector = pull_request_row_selector(&row.key);
+    let palette = theme::palette();
+    let edge: Hsla = if selected { rgb(palette.accent).into() } else { transparent_black() };
+    let compact = options.density == PrDensity::Compact;
+    let headline = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(row.detail.ci.as_ref().map(|ci| status_dot(ci.tone.color())))
+        .children(state_icon(row))
+        .child(
+            div()
+                .flex_none()
+                .type_secondary()
+                .text_color(rgb(palette.text_muted))
+                .child(copy::pr_number(row.number)),
+        )
+        .child(
+            div().flex_1().min_w_0().truncate().child(title_text(&row.title, &options.title_marks)),
+        )
+        .child(reviewer_stack(&row.key, row.detail.reviewers.as_deref()))
+        .child(
+            div().flex().flex_none().items_center().gap_1().children(
+                row.pills
+                    .iter()
+                    .filter(|pill| !row.detail.is_inline_pill(pill))
+                    .map(|pill| badge(pill.label.clone(), pill.tone)),
+            ),
+        );
+    let body = div()
+        .id(pull_request_row_id(&row.key))
+        .debug_selector(move || selector)
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap_1()
+        .px_2()
+        .h(px(options.density.row_height_px()))
+        .overflow_hidden()
+        .border_l_2()
+        .border_color(edge)
+        .when(selected, |body| body.bg(palette.accent_bg.rgba()))
+        .hover(|hover| hover.bg(rgb(palette.wash_hover)))
+        .cursor_pointer()
+        .on_click(on_click);
+    let meta_line = div().flex().overflow_hidden().items_center().gap_2();
+    if compact {
+        body.child(
+            headline.child(
+                meta_line
+                    .min_w_0()
+                    .max_w(relative(theme::REPO_PR_COMPACT_META_MAX_FRACTION))
+                    .children(compact_items(row, &options)),
+            ),
+        )
+    } else {
+        body.child(headline).child(meta_line.children(meta_items(row, &options)))
+    }
+}
+
+pub fn author_chip(key: &str, author: &str, picture: Option<AvatarSource>) -> Stateful<Div> {
+    div()
+        .id(pull_request_author_id(key))
+        .card_hint(TooltipCard::titled(author.to_owned()))
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(avatar(initials(author), theme::ISSUE_AVATAR_PX).image(picture))
+        .child(meta_text(author.to_owned()))
+}

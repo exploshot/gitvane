@@ -1,11 +1,13 @@
 use super::{render_table, sanitize};
 use shared_types::{
-    RebaseAction, RebaseExecution, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
-    RebaseRecoveryListing, RebaseRecoveryPhase, RebaseStep,
+    RebaseAvailability, RebaseExecution, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
+    RebaseRecoveryListing, RebaseStep,
 };
 
 const PLAN_TITLE: &str = "Rebase plan";
 const PLAN_HEADERS: [&str; 3] = ["ACTION", "COMMIT", "MESSAGE"];
+const AVAILABLE_TEXT: &str = "Interactive rebase is available\n";
+const BLOCKED_TEXT: &str = "Interactive rebase is unavailable: the range contains merge commit";
 const NONE_TEXT: &str = "(none)";
 const PAUSED: &str = "Paused";
 const APPLIED: &str = "Applied";
@@ -15,6 +17,15 @@ const RECOVERIES_EMPTY: &str = "Rebase recoveries\nNo recoverable rebase state.\
 const UNAVAILABLE: &str = "unavailable";
 const YES: &str = "yes";
 const NO: &str = "no";
+
+pub fn availability(availability: &RebaseAvailability) -> String {
+    match availability {
+        RebaseAvailability::Available => AVAILABLE_TEXT.to_owned(),
+        RebaseAvailability::BlockedByMergeCommit { merge_oid } => {
+            format!("{BLOCKED_TEXT} {}\n", sanitize(merge_oid))
+        }
+    }
+}
 
 pub fn plan(plan: &RebasePlan) -> String {
     let rows = plan.steps.iter().map(step_row).collect();
@@ -26,18 +37,7 @@ fn step_row(step: &RebaseStep) -> [String; 3] {
         Some(message) => sanitize(message),
         None => NONE_TEXT.to_owned(),
     };
-    [action_label(step.action).to_owned(), sanitize(&step.commit_oid), message]
-}
-
-fn action_label(action: RebaseAction) -> &'static str {
-    match action {
-        RebaseAction::Pick => "pick",
-        RebaseAction::Reword => "reword",
-        RebaseAction::Edit => "edit",
-        RebaseAction::Squash => "squash",
-        RebaseAction::Fixup => "fixup",
-        RebaseAction::Drop => "drop",
-    }
+    [step.action.keyword().to_owned(), sanitize(&step.commit_oid), message]
 }
 
 pub fn execution(execution: &RebaseExecution) -> String {
@@ -70,7 +70,7 @@ pub fn recoveries(listing: &RebaseRecoveryListing) -> String {
 fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
     match entry {
         RebaseRecoveryEntry::Available(recovery) => [
-            phase_label(recovery.phase).to_owned(),
+            recovery.phase.to_string(),
             bool_label(recovery.can_continue).to_owned(),
             bool_label(recovery.can_abort).to_owned(),
             sanitize(&recovery.detail),
@@ -81,18 +81,6 @@ fn recovery_row(entry: &RebaseRecoveryEntry) -> [String; 4] {
             bool_label(false).to_owned(),
             sanitize(&unavailable.detail),
         ],
-    }
-}
-
-fn phase_label(phase: RebaseRecoveryPhase) -> &'static str {
-    match phase {
-        RebaseRecoveryPhase::Replay => "replay",
-        RebaseRecoveryPhase::Applying => "applying",
-        RebaseRecoveryPhase::Committing => "committing",
-        RebaseRecoveryPhase::Conflict => "conflict",
-        RebaseRecoveryPhase::Edit => "edit",
-        RebaseRecoveryPhase::Publishing => "publishing",
-        RebaseRecoveryPhase::Aborted => "aborted",
     }
 }
 

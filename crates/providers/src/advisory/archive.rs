@@ -9,14 +9,30 @@ use shared_types::dependency_insights::{
 
 use super::{invalid, record::normalize_record, rejected};
 
-pub const MAX_ADVISORY_ARCHIVE_ENTRIES: usize = 60_000;
+pub const MAX_ADVISORY_ARCHIVE_ENTRIES: usize = 500_000;
 pub const MAX_ADVISORY_COMPRESSION_RATIO: u64 = 200;
 pub const MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
-const MAX_CENTRAL_DIRECTORY_BYTES: u64 = 32 * 1024 * 1024;
+pub const MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_REJECTION_SAMPLES: usize = 32;
+const MAX_REJECTED_RECORDS_PERMILLE: u64 = 20;
+const PERMILLE_DENOMINATOR: u64 = 1_000;
 const ZIP_END_BYTES: usize = 22;
 const ZIP64_LOCATOR_BYTES: usize = 20;
 const ZIP64_LOCATOR_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x06, 0x07];
+const ZIP64_LOCATOR_DISK_OFFSET: usize = 4;
+const ZIP64_LOCATOR_RECORD_OFFSET: usize = 8;
+const ZIP64_LOCATOR_DISKS_OFFSET: usize = 16;
+const ZIP64_END_BYTES: usize = 56;
+const ZIP64_END_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x06, 0x06];
+const ZIP64_END_PAYLOAD_BYTES: u64 = 44;
+const ZIP64_END_SIZE_OFFSET: usize = 4;
+const ZIP64_END_DISK_OFFSET: usize = 16;
+const ZIP64_END_CENTRAL_DISK_OFFSET: usize = 20;
+const ZIP64_END_DISK_ENTRIES_OFFSET: usize = 24;
+const ZIP64_END_TOTAL_ENTRIES_OFFSET: usize = 32;
+const ZIP64_END_CENTRAL_SIZE_OFFSET: usize = 40;
+const ZIP64_END_CENTRAL_START_OFFSET: usize = 48;
+const ZIP64_SINGLE_DISK: u32 = 1;
 const ZIP_MAX_COMMENT_BYTES: usize = u16::MAX as usize;
 const ZIP_END_SIGNATURE: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
 const ZIP_DISK_OFFSET: usize = 4;
@@ -36,7 +52,6 @@ const UNIX_REGULAR_FILE: u32 = 0o100000;
 const ZIP_IDENTIFIER: &str = "osv-archive";
 const JSON_EXTENSION: &str = ".json";
 const READ_OVERFLOW_SENTINEL: u64 = 1;
-const _: () = assert!(MAX_ADVISORY_ARCHIVE_ENTRIES < u16::MAX as usize);
 const _: () = assert!(MAX_ADVISORY_ARCHIVE_ENTRY_BYTES < MAX_ADVISORY_TOTAL_UNCOMPRESSED_BYTES);
 
 #[derive(Debug)]
@@ -44,7 +59,16 @@ pub struct ArchiveInspection {
     pub accepted_records: u64,
     pub rejected_records: u64,
     pub rejection_samples: Vec<DependencyInsightsRejection>,
+    pub rejected_packages: Vec<shared_types::dependency_insights::RejectedAdvisoryPackage>,
     pub uncompressed_bytes: u64,
+}
+
+impl ArchiveInspection {
+    pub fn invalid_ratio(&self) -> bool {
+        let total = self.accepted_records + self.rejected_records;
+        total == 0
+            || self.rejected_records * PERMILLE_DENOMINATOR > total * MAX_REJECTED_RECORDS_PERMILLE
+    }
 }
 
 pub fn inspect_archive<R: Read + Seek>(
@@ -63,6 +87,7 @@ pub fn inspect_archive<R: Read + Seek>(
         accepted_records: 0,
         rejected_records: 0,
         rejection_samples: Vec::new(),
+        rejected_packages: Vec::new(),
         uncompressed_bytes: 0,
     };
     for index in 0..archive.len() {
@@ -110,6 +135,13 @@ pub fn inspect_archive<R: Read + Seek>(
                 reason: reason @ DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
             }) => {
                 inspection.rejected_records += 1;
+                let markers = super::record::rejected_packages(&bytes, ecosystem);
+                if inspection.rejected_packages.len() + markers.len()
+                    > shared_types::dependency_insights::MAX_ADVISORY_REJECTED_PACKAGES
+                {
+                    return Err(invalid(&name, "rejected package marker count exceeds bound"));
+                }
+                inspection.rejected_packages.extend(markers);
                 if inspection.rejection_samples.len() < MAX_REJECTION_SAMPLES {
                     inspection.rejection_samples.push(reason);
                 }
@@ -175,6 +207,10 @@ fn validate_name(raw: &[u8]) -> Result<String> {
     Ok(name.to_owned())
 }
 
+fn classic_matches(classic: u64, sentinel: u64, zip64: u64) -> bool {
+    classic == sentinel || classic == zip64
+}
+
 fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
     let length = reader.seek(SeekFrom::End(0)).map_err(|error| invalid(ZIP_IDENTIFIER, error))?;
     if length > MAX_ADVISORY_BUNDLE_BYTES {
@@ -183,7 +219,8 @@ fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
             limit: MAX_ADVISORY_BUNDLE_BYTES,
         }));
     }
-    let tail_size = length.min((ZIP_END_BYTES + ZIP_MAX_COMMENT_BYTES) as u64) as usize;
+    let tail_size =
+        length.min((ZIP64_LOCATOR_BYTES + ZIP_END_BYTES + ZIP_MAX_COMMENT_BYTES) as u64) as usize;
     reader
         .seek(SeekFrom::End(-(tail_size as i64)))
         .map_err(|error| invalid(ZIP_IDENTIFIER, error))?;
@@ -193,11 +230,6 @@ fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
         .windows(ZIP_END_BYTES)
         .rposition(|window| window.starts_with(&ZIP_END_SIGNATURE))
         .ok_or_else(|| invalid(ZIP_IDENTIFIER, "ZIP end record missing"))?;
-    if end >= ZIP64_LOCATOR_BYTES
-        && tail[end - ZIP64_LOCATOR_BYTES..].starts_with(&ZIP64_LOCATOR_SIGNATURE)
-    {
-        return Err(invalid(ZIP_IDENTIFIER, "ZIP64 archives are outside the supported envelope"));
-    }
     let footer = &tail[end..];
     let word = |offset: usize| u16::from_le_bytes([footer[offset], footer[offset + 1]]);
     let dword = |offset: usize| {
@@ -208,16 +240,109 @@ fn preflight<R: Read + Seek>(reader: &mut R) -> Result<usize> {
             footer[offset + 3],
         ]) as u64
     };
-    let count = usize::from(word(ZIP_TOTAL_ENTRIES_OFFSET));
-    let central_size = dword(ZIP_CENTRAL_SIZE_OFFSET);
-    let central_start = dword(ZIP_CENTRAL_START_OFFSET);
+    let end_offset = length - tail_size as u64 + end as u64;
+    let (count, central_size, central_start) = if end >= ZIP64_LOCATOR_BYTES
+        && tail[end - ZIP64_LOCATOR_BYTES..].starts_with(&ZIP64_LOCATOR_SIGNATURE)
+    {
+        let locator = &tail[end - ZIP64_LOCATOR_BYTES..end];
+        let locator_disk = u32::from_le_bytes(
+            locator[ZIP64_LOCATOR_DISK_OFFSET..ZIP64_LOCATOR_RECORD_OFFSET]
+                .try_into()
+                .map_err(|_| invalid(ZIP_IDENTIFIER, "invalid ZIP64 locator"))?,
+        );
+        let record_offset = u64::from_le_bytes(
+            locator[ZIP64_LOCATOR_RECORD_OFFSET..ZIP64_LOCATOR_DISKS_OFFSET]
+                .try_into()
+                .map_err(|_| invalid(ZIP_IDENTIFIER, "invalid ZIP64 locator"))?,
+        );
+        let disks = u32::from_le_bytes(
+            locator[ZIP64_LOCATOR_DISKS_OFFSET..ZIP64_LOCATOR_BYTES]
+                .try_into()
+                .map_err(|_| invalid(ZIP_IDENTIFIER, "invalid ZIP64 locator"))?,
+        );
+        if locator_disk != 0
+            || disks != ZIP64_SINGLE_DISK
+            || record_offset.checked_add(ZIP64_END_BYTES as u64)
+                != Some(end_offset - ZIP64_LOCATOR_BYTES as u64)
+        {
+            return Err(invalid(ZIP_IDENTIFIER, "invalid ZIP64 locator"));
+        }
+        reader
+            .seek(SeekFrom::Start(record_offset))
+            .map_err(|error| invalid(ZIP_IDENTIFIER, error))?;
+        let mut record = [0; ZIP64_END_BYTES];
+        reader.read_exact(&mut record).map_err(|error| invalid(ZIP_IDENTIFIER, error))?;
+        let long = |start: usize| -> Result<u64> {
+            Ok(u64::from_le_bytes(
+                record[start..start + 8]
+                    .try_into()
+                    .map_err(|_| invalid(ZIP_IDENTIFIER, "invalid ZIP64 record"))?,
+            ))
+        };
+        let disk = u32::from_le_bytes(
+            record[ZIP64_END_DISK_OFFSET..ZIP64_END_CENTRAL_DISK_OFFSET]
+                .try_into()
+                .map_err(|_| invalid(ZIP_IDENTIFIER, "invalid ZIP64 record"))?,
+        );
+        let central_disk = u32::from_le_bytes(
+            record[ZIP64_END_CENTRAL_DISK_OFFSET..ZIP64_END_DISK_ENTRIES_OFFSET]
+                .try_into()
+                .map_err(|_| invalid(ZIP_IDENTIFIER, "invalid ZIP64 record"))?,
+        );
+        let entries_on_disk = long(ZIP64_END_DISK_ENTRIES_OFFSET)?;
+        let entries = long(ZIP64_END_TOTAL_ENTRIES_OFFSET)?;
+        if !record.starts_with(&ZIP64_END_SIGNATURE)
+            || long(ZIP64_END_SIZE_OFFSET)? != ZIP64_END_PAYLOAD_BYTES
+            || disk != 0
+            || central_disk != 0
+            || entries_on_disk != entries
+            || !classic_matches(u64::from(word(ZIP_DISK_ENTRIES_OFFSET)), u16::MAX.into(), entries)
+            || !classic_matches(u64::from(word(ZIP_TOTAL_ENTRIES_OFFSET)), u16::MAX.into(), entries)
+            || !classic_matches(
+                dword(ZIP_CENTRAL_SIZE_OFFSET),
+                u32::MAX.into(),
+                long(ZIP64_END_CENTRAL_SIZE_OFFSET)?,
+            )
+            || !classic_matches(
+                dword(ZIP_CENTRAL_START_OFFSET),
+                u32::MAX.into(),
+                long(ZIP64_END_CENTRAL_START_OFFSET)?,
+            )
+        {
+            return Err(invalid(ZIP_IDENTIFIER, "invalid ZIP64 directory"));
+        }
+        (
+            usize::try_from(entries)
+                .map_err(|_| invalid(ZIP_IDENTIFIER, "ZIP64 entry count overflow"))?,
+            long(ZIP64_END_CENTRAL_SIZE_OFFSET)?,
+            long(ZIP64_END_CENTRAL_START_OFFSET)?,
+        )
+    } else {
+        (
+            usize::from(word(ZIP_TOTAL_ENTRIES_OFFSET)),
+            dword(ZIP_CENTRAL_SIZE_OFFSET),
+            dword(ZIP_CENTRAL_START_OFFSET),
+        )
+    };
+    let directory_end = central_start
+        .checked_add(central_size)
+        .ok_or_else(|| invalid(ZIP_IDENTIFIER, "central directory overflow"))?;
+    let expected_end = if end >= ZIP64_LOCATOR_BYTES
+        && tail[end - ZIP64_LOCATOR_BYTES..].starts_with(&ZIP64_LOCATOR_SIGNATURE)
+    {
+        end_offset - ZIP64_LOCATOR_BYTES as u64 - ZIP64_END_BYTES as u64
+    } else {
+        end_offset
+    };
     if count == 0
         || count > MAX_ADVISORY_ARCHIVE_ENTRIES
         || word(ZIP_DISK_OFFSET) != 0
         || word(ZIP_CENTRAL_DISK_OFFSET) != 0
-        || usize::from(word(ZIP_DISK_ENTRIES_OFFSET)) != count
-        || central_size > MAX_CENTRAL_DIRECTORY_BYTES
-        || central_start + central_size != length - tail_size as u64 + end as u64
+        || (count < u16::MAX as usize
+            && usize::from(word(ZIP_DISK_ENTRIES_OFFSET)) != count
+            && word(ZIP_DISK_ENTRIES_OFFSET) != u16::MAX)
+        || central_size > MAX_ADVISORY_CENTRAL_DIRECTORY_BYTES
+        || directory_end != expected_end
         || ZIP_END_BYTES + usize::from(word(ZIP_COMMENT_LENGTH_OFFSET)) != footer.len()
     {
         return Err(invalid(
@@ -269,7 +394,7 @@ pub struct AdvisoryPackages<R: Read + Seek> {
 impl<R: Read + Seek> AdvisoryPackages<R> {
     pub(super) fn verified(mut reader: R, ecosystem: Ecosystem) -> Result<Self> {
         let inspection = inspect_archive(&mut reader, ecosystem)?;
-        if inspection.rejected_records != 0 {
+        if inspection.invalid_ratio() {
             return Err(invalid(ZIP_IDENTIFIER, "invalid records prevent corpus publication"));
         }
         let archive =
@@ -289,7 +414,13 @@ impl<R: Read + Seek> AdvisoryPackages<R> {
             .read_to_end(&mut bytes)
             .map_err(|error| invalid(&name, error))?;
         check_entry_size(&name, bytes.len() as u64)?;
-        self.pending = super::record::normalize_record(&name, &bytes, self.ecosystem)?.into_iter();
+        self.pending = match super::record::normalize_record(&name, &bytes, self.ecosystem) {
+            Ok(packages) => packages.into_iter(),
+            Err(Error::DependencyInsights {
+                reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. },
+            }) => Vec::new().into_iter(),
+            Err(error) => return Err(error),
+        };
         Ok(())
     }
 }

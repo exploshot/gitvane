@@ -1,0 +1,5 @@
+mutation MinimizeComment($subjectId: ID!, $classifier: ReportedContentClassifiers!) {
+  minimizeComment(input: { subjectId: $subjectId, classifier: $classifier }) {
+    minimizedComment { __typename isMinimized }
+  }
+}

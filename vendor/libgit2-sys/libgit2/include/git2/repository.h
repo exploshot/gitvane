@@ -68,6 +68,11 @@ GIT_EXTERN(int) git_repository_wrap_odb(
 	git_repository **out,
 	git_odb *odb);
 
+GIT_EXTERN(int) git_repository_new_config_context(
+	git_repository **out,
+	const char *gitdir,
+	const char *head);
+
 /**
  * Look for a git repository and copy its path in the given buffer.
  * The lookup start from base_path and walk across parent directories

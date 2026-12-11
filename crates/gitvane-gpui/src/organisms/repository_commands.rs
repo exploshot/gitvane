@@ -1,0 +1,520 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, ClickEvent, Div, ElementId, MouseButton, SharedString, Stateful, Window, div,
+    px,
+};
+use shared_types::{RemoteEntry, RepositoryCommandOptions};
+
+use crate::atoms::{
+    ActionHandler, BadgeTone, ButtonKind, FocusRing, IconName, TooltipExt, action_click, button,
+    caps_title, control_button, icon_badge, meta_text, muted_text, press, press_if, ref_chip,
+    secondary_button, section_title, text_action, toggle, toolbar_divider,
+};
+use crate::copy;
+use crate::element_ids::{
+    COMMAND_CANCEL_ID, COMMAND_CANCEL_PULL_ID, COMMAND_NO_VERIFY_ID, COMMAND_PANEL_SELECTOR,
+    COMMAND_POLICY_ID, COMMAND_PRUNE_ID, COMMAND_REMOTE_ID, COMMAND_RETRY_ID, COMMAND_SUBMIT_ID,
+    COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, TOOLBAR_COMPACT_COMMANDS_ID, command_choice_id,
+    command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
+};
+use crate::model::{
+    CommandAction, CommandKind, MenuAction, PULL_POLICIES, RefRowKind, RefTone, ToolbarAction,
+    ToolbarMenu, ToolbarReadiness, default_remote_name, policy_hint, policy_label,
+};
+use crate::molecules::{
+    DropdownAlign, dropdown_host, ghost_split, option_row, radio_row, reason_menu_row, recovery_row,
+};
+use crate::shortcuts::ShortcutRegistry;
+use crate::theme;
+use gpui_base::v_flex;
+
+pub type CommandHandler = Rc<dyn Fn(CommandAction, &mut App)>;
+
+pub type RemoteHandler = ActionHandler<String>;
+
+pub type ToolbarHandler = ActionHandler<ToolbarAction>;
+
+pub type MenuHandler = ActionHandler<MenuAction>;
+
+pub struct CommandPanelState<'a> {
+    pub kind: CommandKind,
+    pub draft: &'a RepositoryCommandOptions,
+    pub remotes: &'a [RemoteEntry],
+    pub branch: Option<&'a str>,
+    pub upstream: Option<&'a str>,
+    pub no_verify: bool,
+    pub pull_outcome: &'a [SharedString],
+}
+
+pub struct ToolbarState<'a> {
+    pub readiness: ToolbarReadiness,
+    pub compact: bool,
+    pub remote_host: Option<String>,
+    pub open_menu: Option<ToolbarMenu>,
+    pub command_panel: Option<CommandPanelState<'a>>,
+    pub shortcuts: &'a ShortcutRegistry,
+    pub focus: &'a FocusRing,
+    pub cx: &'a App,
+}
+
+impl ToolbarState<'_> {
+    fn focusable(&self, button: Stateful<Div>, id: impl Into<SharedString>) -> Stateful<Div> {
+        self.focus.wrap(button, &id.into(), self.cx)
+    }
+
+    fn control(
+        &self,
+        id: SharedString,
+        glyph: IconName,
+        label: Option<SharedString>,
+        tooltip: SharedString,
+        enabled: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let selector = id.clone();
+        let button = control_button(id.clone(), glyph, label, tooltip, press_if(enabled, on_click))
+            .debug_selector(move || selector.to_string());
+        self.focusable(button, id)
+    }
+}
+
+pub struct ToolbarHandlers<'a> {
+    pub toolbar: &'a ToolbarHandler,
+    pub command: &'a CommandHandler,
+    pub remote: &'a RemoteHandler,
+    pub menu: &'a MenuHandler,
+}
+
+fn toolbar_glyph(action: ToolbarAction) -> IconName {
+    match action {
+        ToolbarAction::Refresh => IconName::RefreshCw,
+        ToolbarAction::Commit => IconName::Check,
+        ToolbarAction::Branch => IconName::GitBranch,
+        ToolbarAction::Settings => IconName::Settings,
+    }
+}
+
+fn command_glyph(kind: CommandKind) -> IconName {
+    match kind {
+        CommandKind::Fetch => IconName::RefreshCw,
+        CommandKind::Pull => IconName::Download,
+        CommandKind::Push => IconName::Upload,
+    }
+}
+
+fn tooltip(label: &str, shortcut_id: Option<&str>, state: &ToolbarState) -> SharedString {
+    match shortcut_id.and_then(|shortcut_id| state.shortcuts.chord_label(shortcut_id)) {
+        Some(chord) => copy::with_shortcut(label, &chord).into(),
+        None => SharedString::from(label.to_owned()),
+    }
+}
+
+fn toolbar_button(
+    action: ToolbarAction,
+    state: &ToolbarState,
+    on_action: &ToolbarHandler,
+) -> Stateful<Div> {
+    let label = action.label();
+    state.control(
+        toolbar_action_id(action.slug()),
+        toolbar_glyph(action),
+        action.labelled(state.compact).then(|| SharedString::from(label)),
+        tooltip(label, action.shortcut_id(), state),
+        action.enabled(state.readiness),
+        action_click(on_action, action),
+    )
+}
+
+fn command_run_button(
+    kind: CommandKind,
+    state: &ToolbarState,
+    on_action: &CommandHandler,
+) -> Stateful<Div> {
+    let label = kind.label();
+    let glyph = if state.readiness.running == Some(kind) {
+        IconName::LoaderCircle
+    } else {
+        command_glyph(kind)
+    };
+    state.control(
+        command_run_id(kind.slug()),
+        glyph,
+        Some(SharedString::from(label)),
+        tooltip(label, Some(kind.shortcut_id()), state),
+        state.readiness.idle(),
+        action_click(on_action, CommandAction::Run(kind)),
+    )
+}
+
+fn command_button(kind: CommandKind, state: &ToolbarState, handlers: &ToolbarHandlers) -> Div {
+    let options = state.control(
+        command_options_id(kind.slug()),
+        IconName::ChevronDown,
+        None,
+        SharedString::from(copy::command_options_of(kind.label())),
+        state.readiness.idle(),
+        action_click(handlers.command, CommandAction::Options(kind)),
+    );
+    command_host(
+        toolbar_action_id(kind.slug()),
+        ghost_split(command_run_button(kind, state, handlers.command), options),
+        state,
+        handlers,
+        &[kind],
+    )
+}
+
+fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
+    v_flex()
+        .p(px(theme::MENU_PADDING_PX))
+        .children(menu.items().into_iter().map(|item| {
+            let id = toolbar_menu_item_id(&item.slug);
+            div()
+                .debug_selector({
+                    let id = id.clone();
+                    move || id.to_string()
+                })
+                .child(reason_menu_row(
+                    id,
+                    item.label,
+                    None,
+                    None,
+                    item.destructive,
+                    action_click(on_menu, MenuAction::Pick(item.choice)),
+                ))
+        }))
+        .into_any_element()
+}
+
+fn cancel_pull_button(state: &ToolbarState, handlers: &ToolbarHandlers) -> Option<Stateful<Div>> {
+    (state.readiness.running == Some(CommandKind::Pull)).then(|| {
+        state.control(
+            SharedString::from(COMMAND_CANCEL_PULL_ID),
+            IconName::X,
+            Some(SharedString::from(copy::COMMAND_CANCEL_PULL)),
+            SharedString::from(copy::COMMAND_CANCEL_PULL),
+            true,
+            action_click(handlers.command, CommandAction::CancelPull),
+        )
+    })
+}
+
+fn menu_split(
+    menu: ToolbarMenu,
+    primary: Stateful<Div>,
+    state: &ToolbarState,
+    on_menu: &MenuHandler,
+) -> Div {
+    let chevron = state.control(
+        toolbar_action_id(menu.slug()),
+        IconName::ChevronDown,
+        None,
+        SharedString::from(menu.label()),
+        menu.enabled(state.readiness),
+        action_click(on_menu, MenuAction::Toggle(menu)),
+    );
+    let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
+    let dismiss = Rc::clone(on_menu);
+    dropdown_host(
+        toolbar_action_id(menu.slug()),
+        ghost_split(primary, chevron),
+        panel,
+        theme::TOOLBAR_MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(MenuAction::Dismiss, cx),
+    )
+}
+
+pub fn repository_toolbar_actions(
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+    remotes: AnyElement,
+) -> Div {
+    let network = if state.compact {
+        vec![
+            command_host(
+                TOOLBAR_COMPACT_COMMANDS_ID,
+                menu_split(
+                    ToolbarMenu::Network,
+                    command_run_button(CommandKind::Fetch, state, handlers.command),
+                    state,
+                    handlers.menu,
+                ),
+                state,
+                handlers,
+                &CommandKind::ALL,
+            )
+            .into_any_element(),
+        ]
+    } else {
+        CommandKind::ALL
+            .into_iter()
+            .map(|kind| command_button(kind, state, handlers).into_any_element())
+            .collect()
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_8_PX))
+        .children(state.remote_host.clone().map(|location| {
+            div()
+                .id(REMOTE_HOST_SELECTOR)
+                .debug_selector(|| REMOTE_HOST_SELECTOR.to_owned())
+                .flex()
+                .min_w_0()
+                .hint(location.clone())
+                .child(
+                    icon_badge(IconName::Server, location, BadgeTone::Accent)
+                        .max_w(px(theme::REMOTE_LOCATION_MAX_WIDTH_PX)),
+                )
+        }))
+        .child(toolbar_button(ToolbarAction::Refresh, state, handlers.toolbar))
+        .child(toolbar_button(ToolbarAction::Commit, state, handlers.toolbar))
+        .child(menu_split(
+            ToolbarMenu::Branch,
+            toolbar_button(ToolbarAction::Branch, state, handlers.toolbar)
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),
+            state,
+            handlers.menu,
+        ))
+        .child(toolbar_divider())
+        .children(network)
+        .children(cancel_pull_button(state, handlers))
+        .child(remotes)
+        .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
+}
+
+fn command_panel(
+    panel: &CommandPanelState,
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+) -> AnyElement {
+    let on_action = handlers.command;
+    let kind = panel.kind;
+    let draft = panel.draft;
+    let remembered = match kind {
+        CommandKind::Fetch => draft.fetch_remote.as_deref(),
+        CommandKind::Push => draft.push_remote.as_deref(),
+        CommandKind::Pull => None,
+    };
+    let chosen = default_remote_name(panel.remotes, remembered);
+    let groups: Vec<Div> = match kind {
+        CommandKind::Fetch => vec![
+            remote_group(panel, chosen, state, handlers),
+            v_flex()
+                .child(toggle_row(
+                    copy::COMMAND_PRUNE_LABEL,
+                    COMMAND_PRUNE_ID,
+                    draft.fetch_prune,
+                    CommandAction::TogglePrune,
+                    state,
+                    handlers,
+                ))
+                .child(toggle_row(
+                    copy::COMMAND_TAGS_LABEL,
+                    COMMAND_TAGS_ID,
+                    draft.fetch_tags,
+                    CommandAction::ToggleTags,
+                    state,
+                    handlers,
+                )),
+        ],
+        CommandKind::Pull => vec![option_group(
+            copy::COMMAND_POLICY_LABEL,
+            PULL_POLICIES.into_iter().enumerate().map(|(index, policy)| {
+                state.focusable(
+                    radio_row(
+                        command_choice_id(COMMAND_POLICY_ID, index),
+                        policy_label(policy),
+                        Some(SharedString::from(policy_hint(policy))),
+                        policy == draft.pull_policy,
+                        Box::new(action_click(on_action, CommandAction::SetPolicy(policy))),
+                    ),
+                    command_choice_id(COMMAND_POLICY_ID, index),
+                )
+            }),
+        )],
+        CommandKind::Push => vec![
+            remote_group(panel, chosen, state, handlers),
+            div().flex().flex_col().child(toggle_row(
+                copy::COMMAND_NO_VERIFY_LABEL,
+                COMMAND_NO_VERIFY_ID,
+                panel.no_verify,
+                CommandAction::ToggleNoVerify,
+                state,
+                handlers,
+            )),
+        ],
+    };
+    let submit_remote = (kind == CommandKind::Push).then_some(chosen).flatten();
+    div()
+        .debug_selector(|| COMMAND_PANEL_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_12_PX))
+        .px(px(theme::SPACE_16_PX))
+        .py(px(theme::SPACE_12_PX))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(theme::SPACE_12_PX))
+                .child(section_title(kind.label()))
+                .children(ref_pair(panel, chosen)),
+        )
+        .child(meta_text(match kind {
+            CommandKind::Fetch => copy::FETCH_HINT,
+            CommandKind::Pull => copy::PULL_HINT,
+            CommandKind::Push => copy::PUSH_HINT,
+        }))
+        .children(detached_line(panel).map(meta_text))
+        .children((kind == CommandKind::Pull && !panel.pull_outcome.is_empty()).then(|| {
+            v_flex()
+                .child(caps_title(copy::COMMAND_LAST_PULL))
+                .children(panel.pull_outcome.iter().cloned().map(meta_text))
+        }))
+        .children(groups)
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(theme::SPACE_8_PX))
+                .child(state.focusable(
+                    secondary_button(
+                        COMMAND_CANCEL_ID,
+                        copy::CANCEL,
+                        action_click(on_action, CommandAction::Close),
+                    ),
+                    COMMAND_CANCEL_ID,
+                ))
+                .child(state.focusable(
+                    button(
+                        ButtonKind::Primary,
+                        COMMAND_SUBMIT_ID,
+                        copy::command_submit(kind.label(), submit_remote),
+                        press(action_click(on_action, CommandAction::Submit)),
+                    ),
+                    COMMAND_SUBMIT_ID,
+                )),
+        )
+        .into_any_element()
+}
+
+fn detached_line(panel: &CommandPanelState) -> Option<&'static str> {
+    match (panel.branch, panel.kind) {
+        (Some(_), _) | (None, CommandKind::Fetch) => None,
+        (None, CommandKind::Pull) => Some(copy::PULL_DETACHED),
+        (None, CommandKind::Push) => Some(copy::PUSH_DETACHED),
+    }
+}
+
+fn ref_pair(panel: &CommandPanelState, chosen: Option<&str>) -> Option<Div> {
+    let branch = panel.branch?;
+    let target = match panel.kind {
+        CommandKind::Fetch => None,
+        CommandKind::Pull => panel.upstream.map(str::to_owned),
+        CommandKind::Push => chosen.map(|remote| copy::remote_ref(remote, branch)),
+    };
+    Some(
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(theme::SPACE_8_PX))
+            .child(ref_chip(branch.to_owned(), RefTone::Head, RefRowKind::LocalBranch))
+            .children(target.into_iter().flat_map(|target| {
+                [
+                    muted_text(copy::ARROW).into_any_element(),
+                    ref_chip(target, RefTone::Remote, RefRowKind::RemoteBranch).into_any_element(),
+                ]
+            })),
+    )
+}
+
+fn option_group(title: &'static str, rows: impl Iterator<Item = Stateful<Div>>) -> Div {
+    v_flex().gap(px(theme::SPACE_4_PX)).child(caps_title(title)).children(rows)
+}
+
+fn remote_group(
+    panel: &CommandPanelState,
+    chosen: Option<&str>,
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+) -> Div {
+    if panel.remotes.is_empty() {
+        return recovery_row(
+            copy::COMMAND_NO_REMOTE,
+            vec![
+                state
+                    .focusable(
+                        text_action(
+                            COMMAND_RETRY_ID,
+                            copy::MANAGED_RETRY,
+                            press(action_click(handlers.command, CommandAction::Retry)),
+                        ),
+                        COMMAND_RETRY_ID,
+                    )
+                    .into_any_element(),
+            ],
+        );
+    }
+    option_group(
+        copy::COMMAND_REMOTE_LABEL,
+        panel.remotes.iter().enumerate().map(|(index, remote)| {
+            let id = command_choice_id(COMMAND_REMOTE_ID, index);
+            state.focusable(
+                radio_row(
+                    id.clone(),
+                    remote.name.clone(),
+                    Some(SharedString::from(remote.sanitized_url.clone())),
+                    Some(remote.name.as_str()) == chosen,
+                    Box::new(action_click(handlers.remote, remote.name.clone())),
+                ),
+                id,
+            )
+        }),
+    )
+}
+
+fn toggle_row(
+    label: &'static str,
+    id: &'static str,
+    on: bool,
+    action: CommandAction,
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+) -> Div {
+    let switch = toggle(id, on, press(action_click(handlers.command, action)))
+        .debug_selector(move || id.to_owned());
+    option_row(label, state.focusable(switch, id))
+        .justify_between()
+        .px(px(theme::SPACE_12_PX))
+        .py(px(theme::SPACE_8_PX))
+}
+
+fn command_host(
+    id: impl Into<ElementId>,
+    trigger: Div,
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+    owns: &[CommandKind],
+) -> Div {
+    let panel = state
+        .command_panel
+        .as_ref()
+        .filter(|panel| owns.contains(&panel.kind))
+        .map(|panel| command_panel(panel, state, handlers));
+    let dismiss = Rc::clone(handlers.command);
+    dropdown_host(
+        id,
+        trigger,
+        panel,
+        theme::COMMAND_PANEL_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(CommandAction::Close, cx),
+    )
+}

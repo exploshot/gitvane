@@ -52,6 +52,8 @@ pub enum SubtreeMutationRefusal {
     DirtyWorktree,
     #[error("prefix has never been added as a subtree")]
     NoPriorSubtree,
+    #[error("subtree history scan is incomplete")]
+    HistoryIncomplete,
     #[error("commit identity is not configured")]
     MissingIdentity,
     // see NGG-193: the prior split commit was resolvable in the trailer

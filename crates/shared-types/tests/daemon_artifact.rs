@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use shared_errors::DaemonArtifactError;
+use shared_errors::{DaemonArtifactError, DaemonArtifactProtocolMismatch};
 use shared_types::daemon_artifact::{
     DAEMON_ARTIFACT_FILENAME, DAEMON_ARTIFACT_SCHEMA_VERSION, DaemonArtifactTarget,
     MAX_DAEMON_ARTIFACT_BYTES, MAX_DAEMON_ARTIFACT_MANIFEST_BYTES, decode_daemon_artifact_manifest,
@@ -128,7 +128,13 @@ fn artifact_manifest_requires_expected_version_exact_schema_product_and_protocol
     for protocol in [0, REMOTE_PROTOCOL_VERSION + 1] {
         value = fixture();
         value["protocolVersion"] = json!(protocol);
-        assert!(matches!(decode(&value), Err(DaemonArtifactError::UnsupportedProtocol)));
+        assert!(matches!(
+            decode(&value),
+            Err(DaemonArtifactError::UnsupportedProtocol(DaemonArtifactProtocolMismatch {
+                found,
+                expected,
+            })) if found == protocol && expected == REMOTE_PROTOCOL_VERSION
+        ));
     }
     value = fixture();
     value["binaryVersion"] = json!("0.2.0");
@@ -162,7 +168,7 @@ fn artifact_manifest_requires_expected_version_exact_schema_product_and_protocol
 
 #[test]
 fn artifact_manifest_rejects_unsupported_targets_and_invalid_lengths_and_digests() {
-    let targets = ["x86_64-unknown-linux-gnu", "x86_64-apple-darwin", "linux", "", "../daemon"];
+    let targets = ["x86_64-unknown-linux-gnu", "i686-apple-darwin", "linux", "", "../daemon"];
     let results: Vec<_> = targets
         .into_iter()
         .map(|target| {

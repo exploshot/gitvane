@@ -20,6 +20,11 @@
 #include "sysdir.h"
 #include "wildmatch.h"
 #include "hash.h"
+#ifdef __APPLE__
+#include <fcntl.h>
+#include <sys/param.h>
+#include <unistd.h>
+#endif
 
 /* Max depth for [include] directives */
 #define MAX_INCLUDE_DEPTH 10
@@ -30,6 +35,7 @@ typedef struct config_file {
 	git_futils_filestamp stamp;
 	unsigned char checksum[GIT_HASH_SHA256_SIZE];
 	char *path;
+	char *origin_path;
 	git_array_t(struct config_file) includes;
 } config_file;
 
@@ -56,6 +62,11 @@ typedef struct {
 	git_config_level_t level;
 	unsigned int depth;
 } config_file_parse_data;
+
+static const char *config_file_origin_path(const config_file *file)
+{
+	return file->origin_path ? file->origin_path : file->path;
+}
 
 static int config_file_read(git_config_list *config_list, const git_repository *repo, config_file *file, git_config_level_t level, int depth);
 static int config_file_read_buffer(git_config_list *config_list, const git_repository *repo, config_file *file, git_config_level_t level, int depth, const char *buf, size_t buflen);
@@ -98,6 +109,7 @@ static void config_file_clear(config_file *file)
 	git_array_clear(file->includes);
 
 	git__free(file->path);
+	git__free(file->origin_path);
 }
 
 static int config_file_open(git_config_backend *cfg, git_config_level_t level, const git_repository *repo)
@@ -501,6 +513,25 @@ int git_config_backend_from_file(git_config_backend **out, const char *path)
 
 	backend->file.path = git__strdup(path);
 	GIT_ERROR_CHECK_ALLOC(backend->file.path);
+#ifdef __APPLE__
+	if (!strncmp(path, "/dev/fd/", CONST_STRLEN("/dev/fd/"))) {
+		char origin[MAXPATHLEN];
+		int fd = open(path, O_RDONLY);
+		if (fd < 0 || fcntl(fd, F_GETPATH, origin) < 0) {
+			if (fd >= 0)
+				close(fd);
+			git_error_set(GIT_ERROR_CONFIG, "failed to resolve pinned config path");
+			config_file_free((git_config_backend *)backend);
+			return -1;
+		}
+		close(fd);
+		backend->file.origin_path = git__strdup(origin);
+		if (!backend->file.origin_path) {
+			config_file_free((git_config_backend *)backend);
+			return -1;
+		}
+	}
+#endif
 	git_array_init(backend->file.includes);
 
 	backend->parent.open = config_file_open;
@@ -571,7 +602,8 @@ static int parse_include(config_file_parse_data *parse_data, const char *file)
 	if (!file)
 		return 0;
 
-	if ((result = git_fs_path_dirname_r(&path, parse_data->file->path)) < 0)
+	if ((result = git_fs_path_dirname_r(&path,
+		config_file_origin_path(parse_data->file))) < 0)
 		return result;
 
 	dir = git_str_detach(&path);
@@ -677,9 +709,14 @@ static int conditional_match_onbranch(
 	 * an endless recursion.
 	 */
 
-	if ((error = git_str_joinpath(&buf, git_repository_path(repo), GIT_HEAD_FILE)) < 0 ||
-	    (error = git_futils_readbuffer(&reference, buf.ptr)) < 0)
-		goto out;
+	if (repo->config_head) {
+		if ((error = git_str_sets(&reference, repo->config_head)) < 0)
+			goto out;
+	} else {
+		if ((error = git_str_joinpath(&buf, git_repository_path(repo), GIT_HEAD_FILE)) < 0 ||
+		    (error = git_futils_readbuffer(&reference, buf.ptr)) < 0)
+			goto out;
+	}
 	git_str_rtrim(&reference);
 
 	if (git__strncmp(reference.ptr, GIT_SYMREF, strlen(GIT_SYMREF)))
@@ -747,7 +784,7 @@ static int parse_conditional_include(config_file_parse_data *parse_data, const c
 
 		if ((error = conditions[i].matches(&matches,
 						   parse_data->repo,
-						   parse_data->file->path,
+					   config_file_origin_path(parse_data->file),
 						   condition + strlen(conditions[i].prefix))) < 0)
 			break;
 
@@ -809,7 +846,8 @@ static int read_on_variable(
 	entry->base.entry.backend_type = git_config_list_add_string(parse_data->config_list, CONFIG_FILE_TYPE);
 	GIT_ERROR_CHECK_ALLOC(entry->base.entry.backend_type);
 
-	entry->base.entry.origin_path = git_config_list_add_string(parse_data->config_list, parse_data->file->path);
+	entry->base.entry.origin_path = git_config_list_add_string(parse_data->config_list,
+		config_file_origin_path(parse_data->file));
 	GIT_ERROR_CHECK_ALLOC(entry->base.entry.origin_path);
 
 	entry->base.entry.level = parse_data->level;

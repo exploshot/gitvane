@@ -7,7 +7,7 @@ use std::time::Duration;
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult};
 use git2::{BranchType, Oid, Repository, WorktreeAddOptions};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, RemoteServer, TransportLimits};
-use shared_types::remote_events::InvalidationKind;
+use shared_types::remote_events::{InvalidationKind, InvalidationOrder};
 use shared_types::remote_protocol::*;
 use shared_types::{BranchCreateRequest, PullPolicy, PullRequest, PullStatus};
 use workspace_runtime::jobs::GitScheduler;
@@ -91,12 +91,13 @@ fn build_binding(target_root: &Path) -> Result<DaemonReadBinding, Box<dyn std::e
         target_root,
         GrantSource::UserDialog,
     )?;
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let binding = DaemonReadBinding::with_repositories_and_watches(
         Arc::clone(&scope),
         scheduler,
         ReadServices::default(),
-        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default()))?),
+        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock))?),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from("Fixture".to_owned())?, Arc::new(scope.admit(target_root)?))],
     )?;
     Ok(binding.with_transport_credentials(Arc::new(HostSshAgent::disabled())))
@@ -155,7 +156,9 @@ async fn pull_fast_forward(
             RepositoryResult::Transport(TransportResult::Pull(outcome)) => Ok(outcome),
             _ => Err("unexpected pull result".into()),
         },
-        RpcResponse::Failure(_) => Err("pull request failed".into()),
+        RpcResponse::Failure(failure) => {
+            Err(format!("pull request failed: {:?}", failure.error).into())
+        }
     }
 }
 
@@ -333,6 +336,8 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     let initial = tokio::time::timeout(WAIT, events.next()).await??;
     assert_eq!(initial.grant_id, grant);
     assert_eq!(initial.sequence.value(), 1);
+    let mut order = InvalidationOrder::default();
+    order.accept(&initial, &client.welcome().session_id, &client.welcome().incarnation)?;
 
     let first_branch = "topic/first";
     git_engine::create_branch(
@@ -345,6 +350,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     let terminal = tokio::time::timeout(WAIT, async {
         loop {
             let event = events.next().await?;
+            order.accept(&event, &client.welcome().session_id, &client.welcome().incarnation)?;
             if event.kind == InvalidationKind::ResyncRequired {
                 return Ok::<_, shared_errors::Error>(event);
             }
@@ -353,6 +359,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     .await??;
     assert_eq!(terminal.epoch, initial.epoch);
     let replacement = tokio::time::timeout(WAIT, events.next()).await??;
+    order.accept(&replacement, &client.welcome().session_id, &client.welcome().incarnation)?;
     assert!(replacement.epoch > initial.epoch);
     assert_eq!(replacement.sequence.value(), 1);
 
@@ -368,14 +375,14 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     let changed = tokio::time::timeout(WAIT, async {
         loop {
             let event = events.next().await?;
+            assert_eq!(event.grant_id, grant);
+            order.accept(&event, &client.welcome().session_id, &client.welcome().incarnation)?;
             if event.updated_refs.iter().any(|name| name == &expected_ref) {
                 return Ok::<_, shared_errors::Error>(event);
             }
         }
     })
     .await??;
-    assert_eq!(changed.epoch, replacement.epoch);
-    assert!(!changed.updated_refs.is_empty());
     assert_eq!(changed.head_oid.as_deref(), Some(head_text.as_str()));
 
     client.close().await?;

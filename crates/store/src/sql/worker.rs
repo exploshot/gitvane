@@ -1,40 +1,58 @@
 use std::any::Any;
 use std::cell::Cell;
+#[cfg(unix)]
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::sync::Condvar;
 #[cfg(feature = "test-support")]
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(all(unix, feature = "test-support"))]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::{AgentBusRejection, AgentRunError, Error, FlowRejection, Result};
+use shared_types::agent_runtime::{AgentRunId, RunState};
 use shared_types::{
     ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
-    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
-    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrInboxStateScope,
+    PrQuery, PrQueryState, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     SetReviewNodesExpandedRequest, ViewerTeams,
 };
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{oneshot, watch};
 
-use crate::secure_fs::{
-    create_private_directory, create_private_staging_file, restrict_existing_file,
+use crate::durable_blob;
+use crate::durable_engine::DurableEngine;
+use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
+use crate::local_pull_request_projection;
+use crate::pr_inbox_filters::{
+    self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
 };
-use crate::sql::backup::{RestoreCandidate, backup_to};
+use crate::secure_fs::create_private_directory;
+use crate::settings_file::{self, SettingsMigrationReport};
+use crate::sql::bus::{
+    self, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationRow, StoredBusDelivery,
+    StoredBusMailbox, StoredBusMailboxRevision, StoredBusPageRow, StoredBusReceiptState,
+    StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
+    StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+};
 use crate::sql::conditional_validators;
-use crate::sql::connection::{checkpoint, establish};
-use crate::sql::dropped_entity_change;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::job_budget::{JobBudgetLog, JobKind};
+use crate::sql::lane_queue::{LaneQueue, LaneRefusal};
 use crate::sql::local_checks;
-use crate::sql::migrate::{apply_migrations, require_current_migrations};
 use crate::sql::open::{
-    open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
+    GuiOwnerLock, ReviewSubmissionLock, acquire_gui_owner_lock, acquire_review_submission_lock,
+    durable_engine_path, sidecar_path,
 };
 use crate::sql::presets::PresetSeedOutcome;
+use crate::sql::profile_changes::ProfileChangeWatcher;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
 use crate::sql::pull_request_cache::{
     self, ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
@@ -43,11 +61,10 @@ use crate::sql::pull_request_cache::{
 };
 use crate::sql::pull_request_inbox::{
     self, PullRequestInboxListing, PullRequestInboxObservation, PullRequestInboxPageOutcome,
-    PullRequestInboxSweep, PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome,
+    PullRequestInboxState, PullRequestInboxSweep, PullRequestInboxSweepFinish,
+    PullRequestInboxSweepOutcome,
 };
-use crate::sql::pull_request_inbox_filters::{
-    self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
-};
+use crate::sql::pull_request_inbox_poll::{self, PullRequestInboxPollClaim};
 use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
@@ -60,137 +77,639 @@ use crate::sql::records::{
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
-    ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
+    self, ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline,
+    ReviewPublicationSelector,
 };
-use crate::sql::stack;
-use crate::sql::stack::StackImportApplication;
-use crate::sql::stack_operation;
-use crate::sql::stack_operation::StackRestackCompletion;
+use crate::sql::stack_group::StackGroup;
 use crate::sql::stack_records::{
-    StackEdgeRecord, StackImportRecord, StackOperationRecord, StackOperationStateRecord,
-    StackOperationStepRecord, StackRecord, StackWithImport,
+    StackEdgeRecord, StackImportApplication, StackImportRecord, StackOperationRecord,
+    StackOperationStateRecord, StackOperationStepRecord, StackRecord, StackRestackCompletion,
+    StackWithImport,
 };
-use crate::sql::stack_resolution;
 use crate::sql::store;
-use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::STORE_SUBJECT;
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
-    PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
-    StoredProviderKind, StoredStackStepState,
+    AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderHost,
+    PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, StoredProviderKind,
+    StoredStackStepState,
 };
+pub(crate) use payload::{PayloadBytes, payload_bytes_of};
+use shared_types::repository_configuration::RepositoryConfiguration;
+use writer_batch::{WriterJob, WriterQueue, batched_job};
 
-pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
+pub const WORKER_QUEUE_CAPACITY: u32 = 256;
+const READER_POOL_SIZE: usize = 4;
+pub const WRITER_BATCH_JOB_LIMIT: usize = 32;
+pub const WRITER_BATCH_BYTE_LIMIT: usize = 1024 * 1024;
+const READ_QUEUE_CAPACITY: u32 = 256;
+const MAINTENANCE_QUEUE_CAPACITY: u32 = 64;
+const READER_THREAD_NAME: &str = "ngg-sql-reader";
+const WRITER_LANE_COUNT: usize = 2;
+const READER_LANE_COUNT: usize = 1;
+const READER_LANE: usize = 0;
 
-const SQL_WORKER_THREAD_NAME: &str = "ngg-sql-store";
+const WORKER_THREAD_NAME: &str = "ngg-sql-store";
 const DISPATCH_OPERATION: &str = "sql_store_dispatch";
 const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
 const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
-const CONNECTION_POISONED: &str = "sql store connection was not reopened after a restore";
-pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
-const RESTORE_OPERATION: &str = "sql_store_restore";
 const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
     "sql_store_recover_interrupted_review_draft_submissions";
+const RECOVERY_WATCHER_THREAD_NAME: &str = "ngg-review-draft-recovery";
 const UNREPRESENTABLE_SWEEP_TIMESTAMP: &str =
     "sweep timestamp is unrepresentable as i64 unix seconds";
 const JOB_PANICKED: &str = "sql store job panicked and was contained";
-const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
-const PEER_RESTORE_REFUSED: &str = "a peer store cannot restore the shared database";
 const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
-const QUEUE_STEP: u32 = 1;
-const PEER_MIGRATION_OPERATION: &str = "sql_peer_initial_migration";
-const PEER_MIGRATION_STAGE_SUFFIX: &str = "-peer-migration-";
-const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
 const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
-const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
+const RECOVERY_RETRY_INTERVAL: Duration = Duration::from_millis(25);
+const _: () = assert!(WORKER_QUEUE_CAPACITY > 0);
+const _: () = assert!(WRITER_BATCH_JOB_LIMIT > 2);
+const _: () = assert!(READ_QUEUE_CAPACITY > 0);
+const _: () = assert!(MAINTENANCE_QUEUE_CAPACITY > 0);
+const _: () = assert!(READER_POOL_SIZE > 0);
 
 type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
-
-struct WorkerState {
-    connection: Option<SqliteConnection>,
-    path: PathBuf,
-    closed: bool,
-    schema_policy: SchemaPolicy,
-}
+type ReadJob = Box<dyn FnOnce(&ReaderState) + Send>;
 
 #[derive(Clone, Copy)]
-enum SchemaPolicy {
-    Migrate,
-    RequireCurrent,
+enum WriterLane {
+    Interactive = 0,
+    Maintenance = 1,
+}
+
+impl WriterLane {
+    const fn job_kind(self) -> JobKind {
+        match self {
+            Self::Interactive => JobKind::Write,
+            Self::Maintenance => JobKind::Maintenance,
+        }
+    }
+}
+
+mod payload;
+mod writer_batch;
+
+struct PoolLifecycle {
+    closed: AtomicBool,
+    #[cfg(feature = "test-support")]
+    completion_sequence: AtomicU64,
+}
+
+impl PoolLifecycle {
+    fn new() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            #[cfg(feature = "test-support")]
+            completion_sequence: AtomicU64::new(0),
+        }
+    }
+
+    fn ensure_open(&self) -> Result<()> {
+        (!self.closed.load(Ordering::SeqCst)).then_some(()).ok_or(Error::StoreClosed)
+    }
+}
+
+struct ReaderState {
+    lifecycle: Arc<PoolLifecycle>,
+}
+
+impl ReaderState {
+    fn ensure_open(&self) -> Result<()> {
+        self.lifecycle.ensure_open()
+    }
+}
+
+struct WorkerState {
+    path: PathBuf,
+    gui_owner_lock: Option<GuiOwnerLock>,
+    closed: bool,
+    lifecycle: Arc<PoolLifecycle>,
 }
 
 impl WorkerState {
-    fn connection(&mut self) -> Result<&mut SqliteConnection> {
-        if self.closed {
-            return Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                CONNECTION_CLOSED.to_string(),
-            ));
-        }
-        match self.connection.as_mut() {
-            Some(connection) => Ok(connection),
-            None => Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                CONNECTION_POISONED.to_string(),
-            )),
-        }
+    fn ensure_open(&self) -> Result<()> {
+        self.lifecycle.ensure_open()
     }
 
     fn close(&mut self) -> Result<()> {
-        let flushed = match self.connection.as_mut() {
-            Some(connection) => checkpoint(connection),
-            None => Ok(()),
-        };
-        self.connection = None;
+        self.lifecycle.closed.store(true, Ordering::SeqCst);
         self.closed = true;
-        flushed
-    }
-
-    fn reopen(&mut self) -> Result<()> {
-        let mut connection = establish(&self.path)?;
-        match self.schema_policy {
-            SchemaPolicy::Migrate => apply_migrations(&mut connection)?,
-            SchemaPolicy::RequireCurrent => require_current_migrations(&mut connection)?,
-        }
-        restrict_sidecars(&self.path)?;
-        self.connection = Some(connection);
-        self.closed = false;
+        self.gui_owner_lock = None;
         Ok(())
     }
 }
 
 thread_local! {
-    static ON_SQL_WORKER: Cell<bool> = const { Cell::new(false) };
+    static ON_STORE_WORKER: Cell<bool> = const { Cell::new(false) };
 }
 
+type RunStateObserver = Box<dyn Fn(AgentRunId, RunState) -> Result<()> + Send + Sync>;
+
 pub struct SqlStore {
-    sender: mpsc::Sender<Job>,
-    queued: Arc<AtomicU32>,
+    path: PathBuf,
+    settings_migration: SettingsMigrationReport,
+    durable: Arc<DurableEngine>,
+    writer_lanes: Arc<WriterQueue>,
+    read_lane: Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    readers: Vec<std::thread::JoinHandle<()>>,
+    #[cfg(feature = "test-support")]
+    lifecycle: Arc<PoolLifecycle>,
+    job_budget_log: Arc<JobBudgetLog>,
+    recovery_watcher: Option<RecoveryWatcher>,
+    bus_enabled: bool,
     review_page_cache: Arc<Mutex<ReviewPageCache>>,
+    bus_receipt_changes: watch::Sender<u64>,
+    profile_changes: ProfileChangeWatcher,
+    run_state_observers: Mutex<Vec<RunStateObserver>>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
     review_analysis_loads: AtomicU64,
+    #[cfg(feature = "test-support")]
+    recent_repository_writes_refused: AtomicBool,
 }
 
-struct QueueSlot {
-    queued: Arc<AtomicU32>,
+pub struct ReviewSubmissionGuard {
+    _lock: ReviewSubmissionLock,
 }
 
-impl QueueSlot {
-    fn acquire(queued: &Arc<AtomicU32>) -> Self {
-        let queued = Arc::clone(queued);
-        queued.fetch_add(QUEUE_STEP, Ordering::SeqCst);
-        Self { queued }
+struct RecoveryWatcher {
+    stopped: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RecoveryWatcher {
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
     }
 }
 
-impl Drop for QueueSlot {
+pub struct ProviderRepositoryGuard {
+    #[cfg(unix)]
+    _lock: std::os::fd::OwnedFd,
+}
+
+pub struct FlowExecutionDriverLock {
+    #[cfg(unix)]
+    _file: FlowExecutionFileLock,
+}
+
+pub struct FlowExecutionDecisionLock {
+    #[cfg(unix)]
+    _file: FlowExecutionFileLock,
+}
+
+const FLOW_EXECUTION_DRIVER_LOCK_OPERATION: &str = "sql_flow_execution_driver_lock";
+const FLOW_EXECUTION_DECISION_LOCK_OPERATION: &str = "sql_flow_execution_decision_lock";
+#[cfg(unix)]
+const FLOW_EXECUTION_WAIT_THREAD_NAME: &str = "ngg-flow-lock-wait";
+#[cfg(unix)]
+static FLOW_EXECUTION_LOCK_COORDINATOR: OnceLock<FlowExecutionLockCoordinator> = OnceLock::new();
+#[cfg(all(unix, feature = "test-support"))]
+static FLOW_EXECUTION_WAIT_THREADS: AtomicUsize = AtomicUsize::new(0);
+#[cfg(unix)]
+struct FlowExecutionLockCoordinator {
+    state: Mutex<FlowExecutionLockCoordinatorState>,
+    changed: Condvar,
+}
+#[cfg(unix)]
+struct FlowExecutionLockCoordinatorState {
+    waits: HashMap<PathBuf, FlowExecutionLockWaitState>,
+}
+#[cfg(unix)]
+struct FlowExecutionLockWaitState {
+    running: bool,
+    waiters: VecDeque<oneshot::Sender<std::result::Result<std::os::fd::OwnedFd, String>>>,
+}
+#[cfg(unix)]
+struct FlowExecutionFileLock {
+    lock: Option<std::os::fd::OwnedFd>,
+}
+#[cfg(not(unix))]
+struct FlowExecutionFileLock;
+#[cfg(unix)]
+impl Drop for FlowExecutionFileLock {
     fn drop(&mut self) {
-        self.queued.fetch_sub(QUEUE_STEP, Ordering::SeqCst);
+        release_flow_execution_file_lock(&self.lock);
+        drop(self.lock.take());
     }
+}
+#[cfg(unix)]
+fn release_flow_execution_file_lock(lock: &Option<std::os::fd::OwnedFd>) {
+    if let Some(lock) = lock
+        && rustix::fs::flock(lock, rustix::fs::FlockOperation::Unlock).is_err()
+    {
+        std::process::abort();
+    }
+}
+
+#[cfg(all(unix, feature = "test-support"))]
+fn duplicate_flow_execution_file_lock(
+    lock: &Option<std::os::fd::OwnedFd>,
+    operation: &'static str,
+) -> Result<std::os::fd::OwnedFd> {
+    let lock = lock.as_ref().ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
+    rustix::io::dup(lock).map_err(sql_err(operation, STORE_SUBJECT))
+}
+
+#[cfg(all(unix, feature = "test-support"))]
+impl FlowExecutionDriverLock {
+    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
+        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DRIVER_LOCK_OPERATION)
+    }
+}
+
+#[cfg(all(unix, feature = "test-support"))]
+impl FlowExecutionDecisionLock {
+    pub fn duplicate_descriptor_for_test(&self) -> Result<std::os::fd::OwnedFd> {
+        duplicate_flow_execution_file_lock(&self._file.lock, FLOW_EXECUTION_DECISION_LOCK_OPERATION)
+    }
+}
+#[cfg(unix)]
+const FLOW_EXECUTION_DRIVER_LOCK_PREFIX: &str = "-flow-execution-";
+const FLOW_EXECUTION_DRIVER_LOCK_SUFFIX: &str = ".lock";
+const FLOW_EXECUTION_DECISION_LOCK_SUFFIX: &str = "-decision.lock";
+
+#[cfg(unix)]
+fn flow_execution_lock_path(path: &Path, id: AgentRunId, suffix: &str) -> PathBuf {
+    sidecar_path(path, &format!("{FLOW_EXECUTION_DRIVER_LOCK_PREFIX}{}{suffix}", id.to_hex()))
+}
+
+#[cfg(unix)]
+fn flow_execution_lock_coordinator() -> &'static FlowExecutionLockCoordinator {
+    FLOW_EXECUTION_LOCK_COORDINATOR.get_or_init(|| FlowExecutionLockCoordinator {
+        state: Mutex::new(FlowExecutionLockCoordinatorState { waits: HashMap::new() }),
+        changed: Condvar::new(),
+    })
+}
+
+#[cfg(unix)]
+fn try_acquire_flow_execution_file_lock(
+    lock_path: &Path,
+    operation: &'static str,
+) -> Result<Option<std::os::fd::OwnedFd>> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    crate::secure_fs::create_private_file(lock_path)?;
+    let lock = open(lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(operation, STORE_SUBJECT))?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(lock)),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(sql_err(operation, STORE_SUBJECT)(error)),
+    }
+}
+
+#[cfg(unix)]
+fn acquire_flow_execution_file_lock(
+    path: &Path,
+    id: AgentRunId,
+    suffix: &str,
+    operation: &'static str,
+) -> Result<Option<FlowExecutionFileLock>> {
+    let lock_path = flow_execution_lock_path(path, id, suffix);
+    try_acquire_flow_execution_file_lock(&lock_path, operation)
+        .map(|lock| lock.map(|lock| FlowExecutionFileLock { lock: Some(lock) }))
+}
+
+#[cfg(unix)]
+fn acquire_flow_execution_driver_lock(
+    path: &Path,
+    id: AgentRunId,
+) -> Result<Option<FlowExecutionDriverLock>> {
+    acquire_flow_execution_file_lock(
+        path,
+        id,
+        FLOW_EXECUTION_DRIVER_LOCK_SUFFIX,
+        FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
+    )
+    .map(|lock| lock.map(|file| FlowExecutionDriverLock { _file: file }))
+}
+
+#[cfg(unix)]
+fn acquire_flow_execution_decision_lock(
+    path: &Path,
+    id: AgentRunId,
+) -> Result<Option<FlowExecutionDecisionLock>> {
+    acquire_flow_execution_file_lock(
+        path,
+        id,
+        FLOW_EXECUTION_DECISION_LOCK_SUFFIX,
+        FLOW_EXECUTION_DECISION_LOCK_OPERATION,
+    )
+    .map(|lock| lock.map(|file| FlowExecutionDecisionLock { _file: file }))
+}
+
+#[cfg(not(unix))]
+fn acquire_flow_execution_driver_lock(
+    _path: &Path,
+    _id: AgentRunId,
+) -> Result<Option<FlowExecutionDriverLock>> {
+    Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+}
+
+#[cfg(not(unix))]
+fn acquire_flow_execution_decision_lock(
+    _path: &Path,
+    _id: AgentRunId,
+) -> Result<Option<FlowExecutionDecisionLock>> {
+    Err(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+}
+
+const PROVIDER_REPOSITORY_LOCK_OPERATION: &str = "sql_provider_repository_lock";
+const PROVIDER_REPOSITORY_LOCK_PREFIX: &str = "-provider-repository-";
+const PROVIDER_REPOSITORY_LOCK_SUFFIX: &str = ".lock";
+#[cfg(not(unix))]
+const PROVIDER_REPOSITORY_LOCK_UNSUPPORTED: &str =
+    "cross-process provider repository locking requires unix";
+
+#[cfg(unix)]
+fn acquire_provider_repository_guard(
+    path: PathBuf,
+    provider_repository_id: RecordId,
+) -> Result<ProviderRepositoryGuard> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let suffix = format!(
+        "{PROVIDER_REPOSITORY_LOCK_PREFIX}{}{PROVIDER_REPOSITORY_LOCK_SUFFIX}",
+        provider_repository_id.as_str()
+    );
+    let lock_path = sidecar_path(&path, &suffix);
+    crate::secure_fs::create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
+    flock(&lock, FlockOperation::LockExclusive)
+        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
+    Ok(ProviderRepositoryGuard { _lock: lock })
+}
+
+#[cfg(not(unix))]
+fn acquire_provider_repository_guard(
+    _path: PathBuf,
+    _provider_repository_id: RecordId,
+) -> Result<ProviderRepositoryGuard> {
+    Err(sql_failure(
+        PROVIDER_REPOSITORY_LOCK_OPERATION,
+        STORE_SUBJECT,
+        PROVIDER_REPOSITORY_LOCK_UNSUPPORTED.to_owned(),
+    ))
+}
+
+#[cfg(unix)]
+fn run_flow_execution_lock_wait(
+    lock_path: PathBuf,
+    operation: &'static str,
+    coordinator: &'static FlowExecutionLockCoordinator,
+) {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    loop {
+        let acquired = (|| -> Result<std::os::fd::OwnedFd> {
+            crate::secure_fs::create_private_file(&lock_path)?;
+            let lock =
+                open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+                    .map_err(sql_err(operation, STORE_SUBJECT))?;
+            flock(&lock, FlockOperation::LockExclusive)
+                .map_err(sql_err(operation, STORE_SUBJECT))?;
+            Ok(lock)
+        })();
+        let mut state = match coordinator.state.lock() {
+            Ok(state) => state,
+            Err(_) => std::process::abort(),
+        };
+        let Some(wait) = state.waits.get_mut(&lock_path) else {
+            std::process::abort();
+        };
+        match acquired {
+            Ok(mut lock) => {
+                while let Some(waiter) = wait.waiters.pop_front() {
+                    match waiter.send(Ok(lock)) {
+                        Ok(()) => break,
+                        Err(Ok(returned)) => lock = returned,
+                        Err(Err(_)) => std::process::abort(),
+                    }
+                }
+                wait.waiters.retain(|waiter| !waiter.is_closed());
+                if !wait.waiters.is_empty() {
+                    continue;
+                }
+            }
+            Err(error) => {
+                let message = error.to_string();
+                for waiter in wait.waiters.drain(..) {
+                    let _cancelled = waiter.send(Err(message.clone()));
+                }
+            }
+        }
+        #[cfg(feature = "test-support")]
+        FLOW_EXECUTION_WAIT_THREADS.fetch_sub(1, Ordering::SeqCst);
+        state.waits.remove(&lock_path);
+        coordinator.changed.notify_all();
+        return;
+    }
+}
+
+#[cfg(unix)]
+async fn wait_for_flow_execution_lock<T: Send + 'static>(
+    path: PathBuf,
+    id: AgentRunId,
+    suffix: &str,
+    operation: &'static str,
+    acquire: fn(&Path, AgentRunId) -> Result<Option<T>>,
+    wrap: fn(FlowExecutionFileLock) -> T,
+) -> Result<T> {
+    let lock_path = flow_execution_lock_path(&path, id, suffix);
+    if let Some(lock) = acquire(&path, id)? {
+        return Ok(lock);
+    }
+    let coordinator = flow_execution_lock_coordinator();
+    let (sender, receiver) = oneshot::channel();
+    {
+        let mut state = coordinator.state.lock().map_err(sql_err(operation, STORE_SUBJECT))?;
+        let wait = state.waits.entry(lock_path.clone()).or_insert_with(|| {
+            FlowExecutionLockWaitState { running: false, waiters: VecDeque::new() }
+        });
+        wait.waiters.retain(|waiter| !waiter.is_closed());
+        wait.waiters.push_back(sender);
+        if !wait.running {
+            #[cfg(feature = "test-support")]
+            FLOW_EXECUTION_WAIT_THREADS.fetch_add(1, Ordering::SeqCst);
+            let thread_path = lock_path.clone();
+            let started = std::thread::Builder::new()
+                .name(FLOW_EXECUTION_WAIT_THREAD_NAME.to_owned())
+                .spawn(move || run_flow_execution_lock_wait(thread_path, operation, coordinator));
+            match started {
+                Ok(_worker) => wait.running = true,
+                Err(error) => {
+                    #[cfg(feature = "test-support")]
+                    FLOW_EXECUTION_WAIT_THREADS.fetch_sub(1, Ordering::SeqCst);
+                    wait.waiters.pop_back();
+                    if wait.waiters.is_empty() {
+                        state.waits.remove(&lock_path);
+                    }
+                    return Err(sql_err(operation, STORE_SUBJECT)(error));
+                }
+            }
+        }
+    }
+    let lock = receiver
+        .await
+        .map_err(sql_err(operation, STORE_SUBJECT))?
+        .map_err(|message| sql_failure(operation, STORE_SUBJECT, message))?;
+    Ok(wrap(FlowExecutionFileLock { lock: Some(lock) }))
+}
+
+#[cfg(not(unix))]
+async fn wait_for_flow_execution_lock<T: Send + 'static>(
+    path: PathBuf,
+    id: AgentRunId,
+    _suffix: &str,
+    _operation: &'static str,
+    acquire: fn(&Path, AgentRunId) -> Result<Option<T>>,
+    _wrap: fn(FlowExecutionFileLock) -> T,
+) -> Result<T> {
+    acquire(&path, id)?.ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+}
+
+impl SqlStore {
+    pub(crate) fn durable(&self) -> &DurableEngine {
+        &self.durable
+    }
+
+    pub(crate) fn durable_handle(&self) -> Arc<DurableEngine> {
+        Arc::clone(&self.durable)
+    }
+
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn active_flow_execution_wait_threads_for_test(&self) -> usize {
+        FLOW_EXECUTION_WAIT_THREADS.load(Ordering::SeqCst)
+    }
+
+    #[cfg(all(unix, feature = "test-support"))]
+    fn decision_wait_paths_for_test(&self, ids: &[String]) -> Result<Vec<PathBuf>> {
+        ids.iter()
+            .map(|id| {
+                let id = AgentRunId::try_from(id.clone())
+                    .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+                Ok(flow_execution_lock_path(&self.path, id, FLOW_EXECUTION_DECISION_LOCK_SUFFIX))
+            })
+            .collect()
+    }
+
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn pending_flow_execution_decision_wait_paths_for_test(
+        &self,
+        ids: &[String],
+    ) -> Result<usize> {
+        let paths = self.decision_wait_paths_for_test(ids)?;
+        let coordinator = flow_execution_lock_coordinator();
+        let state = coordinator
+            .state
+            .lock()
+            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
+        Ok(paths
+            .iter()
+            .filter(|path| state.waits.get(*path).is_some_and(|wait| wait.running))
+            .count())
+    }
+
+    #[cfg(all(unix, feature = "test-support"))]
+    pub fn wait_for_flow_execution_decision_wait_paths_idle_for_test(
+        &self,
+        ids: &[String],
+    ) -> Result<()> {
+        let paths = self.decision_wait_paths_for_test(ids)?;
+        let coordinator = flow_execution_lock_coordinator();
+        let mut state = coordinator
+            .state
+            .lock()
+            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
+        while paths.iter().any(|path| state.waits.contains_key(path)) {
+            state = coordinator
+                .changed
+                .wait(state)
+                .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
+        }
+        Ok(())
+    }
+
+    pub fn try_lock_flow_execution_decision(
+        &self,
+        id: &str,
+    ) -> Result<Option<FlowExecutionDecisionLock>> {
+        let id = AgentRunId::try_from(id.to_owned())
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        acquire_flow_execution_decision_lock(&self.path, id)
+    }
+
+    pub async fn wait_for_flow_execution_decision_lock(
+        &self,
+        id: String,
+    ) -> Result<FlowExecutionDecisionLock> {
+        let id = AgentRunId::try_from(id)
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        wait_for_flow_execution_lock(
+            self.path.clone(),
+            id,
+            FLOW_EXECUTION_DECISION_LOCK_SUFFIX,
+            FLOW_EXECUTION_DECISION_LOCK_OPERATION,
+            acquire_flow_execution_decision_lock,
+            |_file| FlowExecutionDecisionLock {
+                #[cfg(unix)]
+                _file,
+            },
+        )
+        .await
+    }
+
+    pub fn try_lock_flow_execution_driver(
+        &self,
+        id: &str,
+    ) -> Result<Option<FlowExecutionDriverLock>> {
+        let id = AgentRunId::try_from(id.to_owned())
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        acquire_flow_execution_driver_lock(&self.path, id)
+    }
+
+    pub async fn wait_for_flow_execution_driver_lock(
+        &self,
+        id: String,
+    ) -> Result<FlowExecutionDriverLock> {
+        let id = AgentRunId::try_from(id)
+            .map_err(|_| Error::Flow { reason: FlowRejection::Identity })?;
+        wait_for_flow_execution_lock(
+            self.path.clone(),
+            id,
+            FLOW_EXECUTION_DRIVER_LOCK_SUFFIX,
+            FLOW_EXECUTION_DRIVER_LOCK_OPERATION,
+            acquire_flow_execution_driver_lock,
+            |_file| FlowExecutionDriverLock {
+                #[cfg(unix)]
+                _file,
+            },
+        )
+        .await
+    }
+
+    pub async fn lock_provider_repository(
+        &self,
+        provider_repository_id: RecordId,
+    ) -> Result<ProviderRepositoryGuard> {
+        let path = self.path.clone();
+        tokio::task::spawn_blocking(move || {
+            acquire_provider_repository_guard(path, provider_repository_id)
+        })
+        .await
+        .map_err(|error| {
+            sql_failure(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT, error.to_string())
+        })?
+    }
+}
+
+pub struct GuiBusStore {
+    store: Arc<SqlStore>,
+    clock: Arc<dyn BusClock>,
 }
 
 pub fn contain_job_panic<T, F>(work: F) -> Result<T>
@@ -201,7 +720,7 @@ where
         Ok(outcome) => outcome,
         Err(payload) => Err(sql_failure(
             DISPATCH_OPERATION,
-            SQL_DATABASE_SUBJECT,
+            STORE_SUBJECT,
             format!("{JOB_PANICKED}: {}", panic_detail(payload)),
         )),
     }
@@ -217,141 +736,799 @@ fn panic_detail(payload: Box<dyn Any + Send>) -> String {
     UNRENDERABLE_PANIC.to_string()
 }
 
-fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
-    state.connection()?;
-    if matches!(state.schema_policy, SchemaPolicy::RequireCurrent) {
-        return Err(sql_failure(
-            RESTORE_OPERATION,
-            SQL_DATABASE_SUBJECT,
-            PEER_RESTORE_REFUSED.to_string(),
-        ));
-    }
-    let path = state.path.clone();
-    with_migration_lock(&path, || restore_database_locked(state, source))
-}
-
-fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()> {
-    let candidate = RestoreCandidate::stage(&state.path, source)?;
-    state.connection = None;
-    let applied = candidate.apply(&state.path);
-    let discarded = candidate.discard();
-    match state.reopen() {
-        Ok(()) => applied.and(discarded),
-        Err(error) => Err(sql_failure(
-            RESTORE_OPERATION,
-            SQL_DATABASE_SUBJECT,
-            format!("{STORE_NEEDS_REOPEN}: {error}"),
-        )),
-    }
-}
-
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
-    let (mut connection, path) = open_app_connection(app_data_dir)?;
+    create_private_directory(app_data_dir)?;
+    crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
+    let path = durable_engine_path(app_data_dir);
+    let gui_owner_lock = acquire_gui_owner_lock(&path)?;
+    let mut sql_store = start_store(path, Some(gui_owner_lock))?;
+    let deferred_recovery = match acquire_review_submission_lock(&sql_store.path, true) {
+        Ok(_submission_lock) => {
+            let durable = sql_store.durable_handle();
+            if store::has_interrupted_review_draft_submissions(&durable.snapshot()?)? {
+                store::recover_interrupted_review_draft_submissions(
+                    &durable,
+                    recovery_timestamp()?,
+                )?;
+            }
+            false
+        }
+        Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => true,
+        Err(error) => return Err(error),
+    };
+    if deferred_recovery {
+        sql_store.recovery_watcher = Some(start_recovery_watcher(&sql_store)?);
+    }
+    Ok(sql_store)
+}
+
+fn recovery_timestamp() -> Result<i64> {
     let swept_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
-    let swept_at = i64::try_from(swept_at.as_secs()).map_err(|_| {
+        .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, STORE_SUBJECT))?;
+    i64::try_from(swept_at.as_secs()).map_err(|_| {
         sql_failure(
             RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
-            SQL_DATABASE_SUBJECT,
+            STORE_SUBJECT,
             UNREPRESENTABLE_SWEEP_TIMESTAMP.to_string(),
         )
-    })?;
-    store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
-    start_store(connection, path, SchemaPolicy::Migrate)
+    })
 }
 
-// see NGG-471: peers must not sweep the GUI's in-flight drafts.
+fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
+    let writer_lanes = Arc::clone(&sql_store.writer_lanes);
+    let path = sql_store.path.clone();
+    let durable = sql_store.durable_handle();
+    let stopped = Arc::new(AtomicBool::new(false));
+    let watcher_stopped = Arc::clone(&stopped);
+    let (status_sender, _) = watch::channel(Ok(false));
+    let worker = std::thread::Builder::new()
+        .name(RECOVERY_WATCHER_THREAD_NAME.to_string())
+        .spawn(move || {
+            while !watcher_stopped.load(Ordering::SeqCst) {
+                match acquire_review_submission_lock(&path, true) {
+                    Ok(lock) => {
+                        let job_stopped = Arc::clone(&watcher_stopped);
+                        let job_durable = Arc::clone(&durable);
+                        let (responder, response) = std::sync::mpsc::sync_channel(1);
+                        let job: Job = Box::new(move |state| {
+                            let result = if !job_stopped.load(Ordering::SeqCst) && !state.closed {
+                                recovery_timestamp()
+                                    .and_then(|swept_at| {
+                                        store::recover_interrupted_review_draft_submissions(
+                                            &job_durable,
+                                            swept_at,
+                                        )
+                                    })
+                                    .map(|_| true)
+                            } else {
+                                Ok(false)
+                            };
+                            drop(responder.send(result));
+                            drop(lock);
+                        });
+                        match writer_lanes
+                            .push(WriterLane::Interactive as usize, WriterJob::exclusive(job))
+                        {
+                            Ok(()) => {}
+                            Err(LaneRefusal::Saturated { .. }) => {
+                                std::thread::sleep(RECOVERY_RETRY_INTERVAL);
+                                continue;
+                            }
+                            Err(LaneRefusal::Closed) => {
+                                drop(status_sender.send_replace(Err(sql_failure(
+                                    DISPATCH_OPERATION,
+                                    STORE_SUBJECT,
+                                    WORKER_STOPPED.to_string(),
+                                ))));
+                                return;
+                            }
+                        }
+                        match response.recv() {
+                            Ok(Ok(recovered)) => {
+                                drop(status_sender.send_replace(Ok(recovered)));
+                                return;
+                            }
+                            Ok(Err(error)) => {
+                                drop(status_sender.send_replace(Err(error)));
+                            }
+                            Err(error) => {
+                                drop(status_sender.send_replace(Err(sql_failure(
+                                    RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
+                                    STORE_SUBJECT,
+                                    error.to_string(),
+                                ))));
+                                return;
+                            }
+                        }
+                    }
+                    Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => {}
+                    Err(error) => {
+                        drop(status_sender.send_replace(Err(error)));
+                    }
+                }
+                std::thread::sleep(RECOVERY_RETRY_INTERVAL);
+            }
+        })
+        .map_err(sql_err(SPAWN_OPERATION, STORE_SUBJECT))?;
+    Ok(RecoveryWatcher { stopped, worker: Some(worker) })
+}
+
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
-    let path = sql_database_path(app_data_dir);
-    let connection = with_migration_lock(&path, || {
-        match std::fs::symlink_metadata(&path) {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return create_peer_database(&path);
-            }
-            Err(error) => {
-                return Err(sql_err(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT)(error));
-            }
-        }
-        restrict_existing_file(&path)?;
-        let mut connection = establish(&path)?;
-        restrict_sidecars(&path)?;
-        require_current_migrations(&mut connection)?;
-        restrict_sidecars(&path)?;
-        Ok(connection)
-    })?;
-    start_store(connection, path, SchemaPolicy::RequireCurrent)
+    crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
+    start_store(durable_engine_path(app_data_dir), None)
 }
 
-fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
-    let mut random = [0_u8; PEER_MIGRATION_RANDOM_BYTES];
-    getrandom::fill(&mut random).map_err(|error| {
-        sql_failure(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT, error.to_string())
-    })?;
-    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let stage_path = sidecar_path(path, &format!("{PEER_MIGRATION_STAGE_SUFFIX}{suffix}"));
-    let stage = create_private_staging_file(&stage_path)?;
-    let mut connection = establish(&stage_path)?;
-    apply_migrations(&mut connection)?;
-    checkpoint(&mut connection)?;
-    drop(connection);
-    restrict_sidecars(&stage_path)?;
-    stage.publish_as(path)?;
-    let mut connection = establish(path)?;
-    restrict_sidecars(path)?;
-    require_current_migrations(&mut connection)?;
-    Ok(connection)
+pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    let mut store = open_peer_sql_store(app_data_dir)?;
+    store.bus_enabled = true;
+    Ok(store)
 }
 
-fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {
-    create_private_directory(app_data_dir)?;
-    let path = sql_database_path(app_data_dir);
-    let connection = open_migrated(&path)?;
-    Ok((connection, path))
-}
-
-fn start_store(
-    connection: SqliteConnection,
-    path: PathBuf,
-    schema_policy: SchemaPolicy,
-) -> Result<SqlStore> {
-    let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
-    spawn_worker(
-        receiver,
-        WorkerState { connection: Some(connection), path, closed: false, schema_policy },
+fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<SqlStore> {
+    let durable = Arc::new(DurableEngine::open(&path)?);
+    let writer_lanes =
+        Arc::new(LaneQueue::new([WORKER_QUEUE_CAPACITY, MAINTENANCE_QUEUE_CAPACITY]));
+    let read_lane = Arc::new(LaneQueue::new([READ_QUEUE_CAPACITY]));
+    let lifecycle = Arc::new(PoolLifecycle::new());
+    let (bus_receipt_changes, _) = watch::channel(0);
+    let bus_enabled = gui_owner_lock.is_some();
+    let worker = spawn_worker(
+        Arc::clone(&writer_lanes),
+        WorkerState {
+            path: path.clone(),
+            gui_owner_lock,
+            closed: false,
+            lifecycle: Arc::clone(&lifecycle),
+        },
     )?;
-    Ok(SqlStore {
-        sender,
-        queued: Arc::new(AtomicU32::new(0)),
+    let readers = spawn_readers(&read_lane, &lifecycle)?;
+    let profile_changes = ProfileChangeWatcher::new(Arc::clone(&durable));
+    let mut store = SqlStore {
+        path,
+        durable,
+        writer_lanes,
+        read_lane,
+        worker: Some(worker),
+        readers,
+        #[cfg(feature = "test-support")]
+        lifecycle,
+        job_budget_log: Arc::new(JobBudgetLog::default()),
+        recovery_watcher: None,
+        bus_enabled,
         review_page_cache: Arc::new(Mutex::new(ReviewPageCache::default())),
+        bus_receipt_changes,
+        profile_changes,
+        run_state_observers: Mutex::new(Vec::new()),
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
         review_analysis_loads: AtomicU64::new(0),
-    })
+        #[cfg(feature = "test-support")]
+        recent_repository_writes_refused: AtomicBool::new(false),
+        settings_migration: SettingsMigrationReport::default(),
+    };
+    store.settings_migration = settings_file::migrate_records(&store);
+    Ok(store)
 }
 
-fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Result<()> {
+fn spawn_worker(
+    writer_lanes: Arc<WriterQueue>,
+    mut state: WorkerState,
+) -> Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
-        .name(SQL_WORKER_THREAD_NAME.to_string())
+        .name(WORKER_THREAD_NAME.to_string())
         .spawn(move || {
-            ON_SQL_WORKER.set(true);
-            while let Some(job) = receiver.blocking_recv() {
-                job(&mut state);
-            }
+            ON_STORE_WORKER.set(true);
+            writer_batch::run_writer_loop(&writer_lanes, &mut state);
         })
-        .map(drop)
-        .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+        .map_err(sql_err(SPAWN_OPERATION, STORE_SUBJECT))
+}
+
+fn spawn_readers(
+    read_lane: &Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
+    lifecycle: &Arc<PoolLifecycle>,
+) -> Result<Vec<std::thread::JoinHandle<()>>> {
+    (0..READER_POOL_SIZE)
+        .map(|_| {
+            let read_lane = Arc::clone(read_lane);
+            let state = ReaderState { lifecycle: Arc::clone(lifecycle) };
+            std::thread::Builder::new()
+                .name(READER_THREAD_NAME.to_string())
+                .spawn(move || {
+                    ON_STORE_WORKER.set(true);
+                    while let Some(job) = read_lane.pop() {
+                        job(&state);
+                    }
+                })
+                .map_err(sql_err(SPAWN_OPERATION, STORE_SUBJECT))
+        })
+        .collect()
+}
+
+impl Drop for SqlStore {
+    fn drop(&mut self) {
+        if let Some(watcher) = &mut self.recovery_watcher {
+            watcher.stop();
+            if let Some(worker) = watcher.worker.take()
+                && self.worker.as_ref().map(|worker| worker.thread().id())
+                    != Some(std::thread::current().id())
+            {
+                drop(worker.join());
+            }
+        }
+        drop(self.profile_changes.join());
+        drop(self.durable.close());
+        self.writer_lanes.close();
+        self.read_lane.close();
+        for reader in self.readers.drain(..) {
+            if reader.thread().id() != std::thread::current().id() {
+                drop(reader.join());
+            }
+        }
+        if let Some(worker) = self.worker.take()
+            && worker.thread().id() != std::thread::current().id()
+        {
+            drop(worker.join());
+        }
+    }
+}
+
+impl GuiBusStore {
+    pub fn receipt_changes(&self) -> watch::Sender<u64> {
+        self.store.bus_receipt_changes.clone()
+    }
+
+    pub fn profile_changes(&self) -> watch::Receiver<u64> {
+        self.store.profile_changes()
+    }
+
+    pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {
+        self.store.profile_changes.status()
+    }
+
+    pub fn activate_profile_changes(&self) {
+        self.store.profile_changes.activate();
+    }
+
+    pub fn deactivate_profile_changes(&self) {
+        self.store.profile_changes.deactivate();
+    }
+
+    pub fn ensure_profile_changes(&self) {
+        self.store.profile_changes.ensure_running();
+    }
+
+    pub fn profile_changes_open(&self) -> Result<bool> {
+        self.store.profile_changes.is_open()
+    }
+
+    pub async fn gui_receipt_states(&self, human_id: String) -> Result<Vec<StoredBusReceiptState>> {
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::gui_receipt_states(&durable, &human_id)).await
+    }
+
+    pub async fn register_gui_human(&self) -> Result<String> {
+        let now_ms = self.clock.now_ms()?;
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::register_gui_human(&durable, now_ms)).await
+    }
+
+    pub async fn review_bridge(
+        &self,
+        human_id: String,
+        review_ref: String,
+    ) -> Result<(String, String)> {
+        let now_ms = self.clock.now_ms()?;
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::review_bridge(&durable, &human_id, &review_ref, now_ms)
+            })
+            .await
+    }
+
+    pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::mailbox_mode(&durable, &human_id)).await
+    }
+
+    pub async fn run_mailboxes(
+        &self,
+        human_id: String,
+        run_id: String,
+    ) -> Result<Vec<StoredBusMailbox>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::run_mailboxes(&durable, &human_id, &run_id))
+            .await
+    }
+
+    pub async fn run_mailbox_revisions(
+        &self,
+        run_id: String,
+    ) -> Result<Vec<StoredBusMailboxRevision>> {
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::run_mailbox_revisions(&durable, &run_id)).await
+    }
+
+    pub async fn ack_gui_delivery(
+        &self,
+        human_id: String,
+        delivery_id: String,
+        claim_generation: u64,
+        now_ms: i64,
+    ) -> Result<()> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::ack_gui_delivery(&durable, &human_id, &delivery_id, claim_generation, now_ms)
+            })
+            .await
+    }
+
+    pub async fn read_bus_delivery(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<(StoredBusDelivery, Option<String>)> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::read_bus_delivery(&durable, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn sent_bus_message(
+        &self,
+        sender_id: String,
+        message_id: String,
+    ) -> Result<shared_types::agent_bus::BusMessage> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::sent_bus_message(&durable, &sender_id, &message_id))
+            .await
+    }
+
+    pub async fn bus_delivery_body_bytes(
+        &self,
+        recipient_id: String,
+        delivery_id: String,
+    ) -> Result<usize> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::bus_delivery_body_bytes(&durable, &recipient_id, &delivery_id)
+            })
+            .await
+    }
+
+    pub async fn bind_run_principal(
+        &self,
+        run_id: String,
+        fence: u64,
+    ) -> Result<StoredBusRunPrincipal> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::bind_run_principal(&durable, &run_id, fence))
+            .await
+    }
+
+    pub async fn run_bus_page(
+        &self,
+        run_id: String,
+        owner_instance: String,
+        fence: u64,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::run_bus_page(&durable, &run_id, &owner_instance, fence, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn run_inbox_delivery_recipient(
+        &self,
+        run_id: String,
+        owner_instance: String,
+        fence: u64,
+        delivery_id: String,
+    ) -> Result<String> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::run_inbox_delivery_recipient(
+                    &durable,
+                    &run_id,
+                    &owner_instance,
+                    fence,
+                    &delivery_id,
+                )
+            })
+            .await
+    }
+
+    pub async fn current_session_run_id(&self, recipient_id: String) -> Result<Option<String>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::current_session_run_id(&durable, &recipient_id))
+            .await
+    }
+
+    pub async fn close(&self) -> Result<()> {
+        self.store.close().await
+    }
+
+    pub async fn insert_bus_outbox(&self, send: StoredBusSend) -> Result<StoredBusSendOutcome> {
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::insert_bus_outbox(&durable, send)).await
+    }
+
+    pub async fn claim_bus_delivery(
+        &self,
+        claim: StoredBusClaim,
+    ) -> Result<Option<StoredBusDelivery>> {
+        let clock = Arc::clone(&self.clock);
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::claim_bus_delivery(&durable, claim, clock.as_ref()))
+            .await
+    }
+
+    pub async fn ack_bus_delivery(&self, ack: StoredBusAck) -> Result<()> {
+        let clock = Arc::clone(&self.clock);
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::ack_bus_delivery(&durable, ack, clock.as_ref()))
+            .await
+    }
+
+    pub async fn release_bus_delivery(&self, release: StoredBusAck) -> Result<()> {
+        let clock = Arc::clone(&self.clock);
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::release_bus_delivery(&durable, release, clock.as_ref())
+            })
+            .await
+    }
+
+    pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
+        let clock = Arc::clone(&self.clock);
+        let batch_limit = batch_limit.min(bus::BUS_CLAIM_EXPIRY_BATCH_SIZE);
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::expire_bus_leases(&durable, batch_limit, clock.as_ref())
+            })
+            .await
+    }
+
+    pub async fn send_validated<F>(
+        &self,
+        request: StoredBusSendRequest,
+        decide: F,
+    ) -> Result<StoredBusSendOutcome>
+    where
+        F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
+    {
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::send_validated(&durable, &request, decide)).await
+    }
+
+    pub async fn bus_page(
+        &self,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| bus::bus_page(&durable, &recipient_id, after_seq, limit))
+            .await
+    }
+
+    pub async fn gui_conversation_page(
+        &self,
+        human_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusConversationRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::gui_conversation_page(&durable, &human_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn gui_recent_conversation_page(
+        &self,
+        human_id: String,
+        limit: u32,
+    ) -> Result<Vec<StoredBusConversationRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::gui_recent_conversation_page(&durable, &human_id, limit)
+            })
+            .await
+    }
+
+    pub async fn gui_run_conversation_page(
+        &self,
+        human_id: String,
+        thread_id: String,
+        sender_ids: Vec<String>,
+        limit: u32,
+    ) -> Result<Vec<StoredBusConversationRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::gui_run_conversation_page(&durable, &human_id, &thread_id, &sender_ids, limit)
+            })
+            .await
+    }
+
+    pub async fn pending_bus_delivery_sequences(&self, recipient_id: String) -> Result<Vec<i64>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::pending_bus_delivery_sequences(&durable, &recipient_id)
+            })
+            .await
+    }
+
+    pub async fn held_bus_page(
+        &self,
+        human_id: String,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::held_bus_page(&durable, &human_id, &recipient_id, after_seq, limit)
+            })
+            .await
+    }
+
+    pub async fn held_run_bus_page(
+        &self,
+        human_id: String,
+        run_id: String,
+        recipient_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::held_run_bus_page(
+                    &durable,
+                    &human_id,
+                    &run_id,
+                    &recipient_id,
+                    after_seq,
+                    limit,
+                )
+            })
+            .await
+    }
+
+    pub async fn release_held_bus_delivery(
+        &self,
+        human_id: String,
+        delivery_id: String,
+        recipient_id: Option<String>,
+        run_id: Option<String>,
+    ) -> Result<Option<String>> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::release_held_bus_delivery(
+                    &durable,
+                    &human_id,
+                    &delivery_id,
+                    recipient_id.as_deref(),
+                    run_id.as_deref(),
+                )
+            })
+            .await
+    }
+
+    pub async fn sweep_bus_retention(&self, cutoff_ms: i64) -> Result<StoredBusRetentionOutcome> {
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::sweep_bus_retention(&durable, cutoff_ms)).await
+    }
+
+    pub async fn set_bus_mailbox_mode(
+        &self,
+        human_id: String,
+        principal_id: String,
+        mode: String,
+        pending_cap: u32,
+        changed_at_ms: i64,
+    ) -> Result<()> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::set_bus_mailbox_mode(
+                    &durable,
+                    &human_id,
+                    &principal_id,
+                    &mode,
+                    pending_cap,
+                    changed_at_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn set_run_mailbox_mode(
+        &self,
+        human_id: String,
+        run_id: String,
+        principal_id: String,
+        mode: String,
+        changed_at_ms: i64,
+    ) -> Result<()> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::set_run_mailbox_mode(
+                    &durable,
+                    &human_id,
+                    &run_id,
+                    &principal_id,
+                    &mode,
+                    changed_at_ms,
+                )
+            })
+            .await
+    }
+
+    pub async fn grant_bus_thread(
+        &self,
+        human_id: String,
+        sender_id: String,
+        recipient_id: String,
+        thread_id: String,
+        expires_at_ms: Option<i64>,
+    ) -> Result<()> {
+        let durable = self.store.durable_handle();
+        self.store
+            .with_writer_state(move |_| {
+                bus::grant_bus_thread(
+                    &durable,
+                    &human_id,
+                    &sender_id,
+                    &recipient_id,
+                    &thread_id,
+                    expires_at_ms,
+                )
+            })
+            .await
+    }
 }
 
 impl SqlStore {
+    pub fn database_path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn settings_migration_report(&self) -> &SettingsMigrationReport {
+        &self.settings_migration
+    }
+
+    pub fn provider_refresh_lock(&self) -> crate::ProviderRefreshLock {
+        crate::ProviderRefreshLock::new(self.path.clone())
+    }
+
+    pub fn pull_request_inbox_lock(&self) -> crate::PullRequestInboxLock {
+        crate::PullRequestInboxLock::new(self.path.clone())
+    }
+
+    pub fn profile_changes(&self) -> watch::Receiver<u64> {
+        self.profile_changes.changes()
+    }
+
+    pub fn profile_change_status(&self) -> watch::Receiver<Result<()>> {
+        self.profile_changes.status()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn refuse_recent_repository_writes_for_test(&self, refused: bool) {
+        self.recent_repository_writes_refused.store(refused, Ordering::SeqCst);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn recent_repository_writes_are_refused(&self) -> bool {
+        self.recent_repository_writes_refused.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_profile_change_polls_for_test(&self, count: u32) {
+        self.profile_changes.fail_next_polls_for_test(count);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn profile_change_polls_for_test(&self) -> watch::Receiver<u64> {
+        self.profile_changes.polls_for_test()
+    }
+
+    pub fn observe_run_states(
+        &self,
+        observer: impl Fn(AgentRunId, RunState) -> Result<()> + Send + Sync + 'static,
+    ) -> Result<()> {
+        self.run_state_observers()?.push(Box::new(observer));
+        Ok(())
+    }
+
+    pub(crate) fn publish_run_state(&self, run_id: AgentRunId, state: RunState) -> Result<()> {
+        self.run_state_observers()?.iter().try_for_each(|observer| observer(run_id, state))
+    }
+
+    fn run_state_observers(&self) -> Result<MutexGuard<'_, Vec<RunStateObserver>>> {
+        self.run_state_observers
+            .lock()
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })
+    }
+
+    pub(crate) fn notify_bus_receipt_changes(&self) -> Result<()> {
+        if self.bus_receipt_changes.send_if_modified(|revision| {
+            if let Some(next) = revision.checked_add(1) {
+                *revision = next;
+                true
+            } else {
+                false
+            }
+        }) {
+            Ok(())
+        } else {
+            Err(sql_failure(
+                DISPATCH_OPERATION,
+                STORE_SUBJECT,
+                "bus receipt revision exhausted".to_owned(),
+            ))
+        }
+    }
+
+    pub fn bus(self: &Arc<Self>) -> Result<GuiBusStore> {
+        self.bus_with_clock(Arc::new(SystemBusClock))
+    }
+
+    fn bus_with_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
+        if !self.bus_enabled {
+            return Err(Error::AgentBus {
+                reason: shared_errors::AgentBusRejection::StorageUnavailable,
+            });
+        }
+        Ok(GuiBusStore { store: Arc::clone(self), clock })
+    }
+
+    #[cfg(any(feature = "test-fixtures", feature = "test-support"))]
+    pub fn bus_with_test_clock(self: &Arc<Self>, clock: Arc<dyn BusClock>) -> Result<GuiBusStore> {
+        self.bus_with_clock(clock)
+    }
+
     pub async fn insert_dropped_entity_changes(
         &self,
         records: Vec<NewDroppedEntityChange>,
     ) -> Result<()> {
-        self.call(move |connection| dropped_entity_change::insert(connection, &records)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&records)?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).insert_dropped_entity_changes(&records)
+            })
+        })
+        .await
     }
 
     pub async fn commit_dropped_entity_changes_for_operation(
@@ -359,8 +1536,12 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.call(move |connection| {
-            dropped_entity_change::commit_operation(connection, &repository_identity, &operation_id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &operation_id))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine)
+                    .commit_dropped_entity_changes(&repository_identity, &operation_id)
+            })
         })
         .await
     }
@@ -370,8 +1551,15 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.call(move |connection| {
-            dropped_entity_change::delete_operation(connection, &repository_identity, &operation_id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &operation_id))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).delete_pending_dropped_entity_changes(
+                    &repository_identity,
+                    &operation_id,
+                    None,
+                )
+            })
         })
         .await
     }
@@ -382,14 +1570,19 @@ impl SqlStore {
         operation_id: String,
         branch_name: String,
     ) -> Result<()> {
-        self.call(move |connection| {
-            dropped_entity_change::delete_branch(
-                connection,
-                &repository_identity,
-                &operation_id,
-                &branch_name,
-            )
-        })
+        let durable = self.durable_handle();
+        self.write(
+            payload_bytes_of(&(&repository_identity, &operation_id, &branch_name))?,
+            move || {
+                durable.with_engine(|engine| {
+                    StackGroup::new(engine).delete_pending_dropped_entity_changes(
+                        &repository_identity,
+                        &operation_id,
+                        Some(&branch_name),
+                    )
+                })
+            },
+        )
         .await
     }
 
@@ -398,8 +1591,11 @@ impl SqlStore {
         repository_identity: String,
         stack_id: String,
     ) -> Result<Vec<DroppedEntityChange>> {
-        self.call(move |connection| {
-            dropped_entity_change::list(connection, &repository_identity, &stack_id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_dropped_entity_changes(&repository_identity, &stack_id)
+            })
         })
         .await
     }
@@ -411,54 +1607,16 @@ impl SqlStore {
         id: i64,
         reviewed_at_unix_ms: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
-            dropped_entity_change::mark_reviewed(
-                connection,
-                &repository_identity,
-                &stack_id,
-                id,
-                reviewed_at_unix_ms,
-            )
-        })
-        .await
-    }
-
-    pub async fn load_stack_resolution(
-        &self,
-        repository_identity: String,
-        ancestor_tree_oid: String,
-        ours_tree_oid: String,
-        theirs_tree_oid: String,
-    ) -> Result<Option<String>> {
-        self.call(move |connection| {
-            stack_resolution::load(
-                connection,
-                &repository_identity,
-                &ancestor_tree_oid,
-                &ours_tree_oid,
-                &theirs_tree_oid,
-            )
-        })
-        .await
-    }
-
-    pub async fn record_stack_resolution(
-        &self,
-        repository_identity: String,
-        ancestor_tree_oid: String,
-        ours_tree_oid: String,
-        theirs_tree_oid: String,
-        resolved_tree_oid: String,
-    ) -> Result<()> {
-        self.call(move |connection| {
-            stack_resolution::record(
-                connection,
-                &repository_identity,
-                &ancestor_tree_oid,
-                &ours_tree_oid,
-                &theirs_tree_oid,
-                &resolved_tree_oid,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &stack_id))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).mark_dropped_entity_change_reviewed(
+                    &repository_identity,
+                    &stack_id,
+                    id,
+                    reviewed_at_unix_ms,
+                )
+            })
         })
         .await
     }
@@ -468,12 +1626,41 @@ impl SqlStore {
         self.dispatched_round_trips.load(Ordering::SeqCst)
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn over_budget_jobs(&self) -> Vec<crate::sql::job_budget::OverBudgetJob> {
+        self.job_budget_log.snapshot()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn hold_interactive_lane(&self, hold: Duration) -> Result<u64> {
+        let lifecycle = Arc::clone(&self.lifecycle);
+        self.write(payload_bytes_of(&hold)?, move || {
+            std::thread::sleep(hold);
+            Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
+        })
+        .await
+    }
+
+    #[cfg(feature = "test-support")]
+    pub async fn hold_maintenance_lane(&self, hold: Duration) -> Result<u64> {
+        let lifecycle = Arc::clone(&self.lifecycle);
+        self.maintenance(payload_bytes_of(&hold)?, move || {
+            std::thread::sleep(hold);
+            Ok(lifecycle.completion_sequence.fetch_add(1, Ordering::SeqCst))
+        })
+        .await
+    }
+
     pub async fn list_local_check_definitions(
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<LocalCheckDefinition>> {
-        self.call(move |connection| {
-            local_checks::list_local_check_definitions(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move || {
+            local_checks::list_local_check_definitions(
+                durable.handle()?.as_ref(),
+                &repository_identity,
+            )
         })
         .await
     }
@@ -483,8 +1670,13 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         definition: LocalCheckDefinition,
     ) -> Result<()> {
-        self.call(move |connection| {
-            local_checks::put_local_check_definition(connection, &repository_identity, &definition)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&definition)?, move || {
+            local_checks::put_local_check_definition(
+                durable.handle()?.as_ref(),
+                &repository_identity,
+                &definition,
+            )
         })
         .await
     }
@@ -494,8 +1686,13 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         name: String,
     ) -> Result<bool> {
-        self.call(move |connection| {
-            local_checks::remove_local_check_definition(connection, &repository_identity, &name)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&name)?, move || {
+            local_checks::remove_local_check_definition(
+                durable.handle()?.as_ref(),
+                &repository_identity,
+                &name,
+            )
         })
         .await
     }
@@ -506,9 +1703,10 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         run: LocalCheckRun,
     ) -> Result<()> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&run)?, move || {
             local_checks::record_local_check_run(
-                connection,
+                durable.handle()?.as_ref(),
                 &repository_identity,
                 &pull_request_id,
                 &run,
@@ -523,9 +1721,10 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         head_oid: LocalCommitOid,
     ) -> Result<Option<LocalCheckRun>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             local_checks::latest_local_check_run(
-                connection,
+                durable.handle()?.as_ref(),
                 &repository_identity,
                 &pull_request_id,
                 &head_oid,
@@ -540,9 +1739,10 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         head_oid: LocalCommitOid,
     ) -> Result<LocalCheckVerdict> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             local_checks::latest_local_check_verdict(
-                connection,
+                durable.handle()?.as_ref(),
                 &repository_identity,
                 &pull_request_id,
                 &head_oid,
@@ -555,10 +1755,7 @@ impl SqlStore {
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::upsert_local_pull_request_projection(connection, &projection)
-        })
-        .await
+        local_pull_request_projection::upsert_local_pull_request_projection(self, &projection)
     }
 
     pub async fn upsert_local_pull_request_projection_if_unchanged(
@@ -566,14 +1763,11 @@ impl SqlStore {
         projection: LocalPullRequestProjectionRecord,
         expected: Option<LocalPullRequestProjectionRecord>,
     ) -> Result<bool> {
-        self.call(move |connection| {
-            store::upsert_local_pull_request_projection_if_unchanged(
-                connection,
-                &projection,
-                expected.as_ref(),
-            )
-        })
-        .await
+        local_pull_request_projection::upsert_local_pull_request_projection_if_unchanged(
+            self,
+            &projection,
+            expected.as_ref(),
+        )
     }
 
     pub async fn get_local_pull_request_projection(
@@ -581,20 +1775,21 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
     ) -> Result<Option<LocalPullRequestProjectionRecord>> {
-        self.call(move |connection| {
-            store::get_local_pull_request_projection(connection, &repository_identity, &id)
-        })
-        .await
+        local_pull_request_projection::get_local_pull_request_projection(
+            self,
+            &repository_identity,
+            &id,
+        )
     }
 
     pub async fn list_local_pull_request_projections(
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<LocalPullRequestProjectionRecord>> {
-        self.call(move |connection| {
-            store::list_local_pull_request_projections(connection, &repository_identity)
-        })
-        .await
+        local_pull_request_projection::list_local_pull_request_projections(
+            self,
+            &repository_identity,
+        )
     }
 
     pub async fn delete_local_pull_request_projection(
@@ -602,27 +1797,32 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
     ) -> Result<bool> {
-        self.call(move |connection| {
-            store::delete_local_pull_request_projection(connection, &repository_identity, &id)
-        })
-        .await
+        local_pull_request_projection::delete_local_pull_request_projection(
+            self,
+            &repository_identity,
+            &id,
+        )
     }
 
     pub async fn delete_local_pull_request_projection_if_unchanged(
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<bool> {
-        self.call(move |connection| {
-            store::delete_local_pull_request_projection_if_unchanged(connection, &projection)
-        })
-        .await
+        local_pull_request_projection::delete_local_pull_request_projection_if_unchanged(
+            self,
+            &projection,
+        )
     }
 
     pub async fn snapshot_review_publication(
         &self,
         selector: ReviewPublicationSelector,
     ) -> Result<ReviewPublicationBaseline> {
-        self.call(move |connection| store::snapshot_review_publication(connection, &selector)).await
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::snapshot_review_publication(&durable.snapshot()?, &selector)
+        })
+        .await
     }
 
     pub async fn publish_review_analysis(
@@ -633,9 +1833,10 @@ impl SqlStore {
         capture: ReviewComparisonCapture,
         saved_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::publish_review_analysis(
-                connection, &baseline, &analysis, &inventory, &capture, saved_at,
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&analysis, &inventory, &capture))?, move || {
+            review_analysis::publish_review_analysis(
+                &durable, &baseline, &analysis, &inventory, &capture, saved_at,
             )
         })
         .await
@@ -649,31 +1850,43 @@ impl SqlStore {
         capture: ReviewComparisonCapture,
         saved_at: i64,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
-        self.call(move |connection| {
-            store::begin_review_analysis_publication(
-                connection, &baseline, &analysis, &inventory, &capture, saved_at,
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&analysis, &inventory, &capture))?, move || {
+            review_analysis::begin_review_analysis_publication(
+                &durable, &baseline, &analysis, &inventory, &capture, saved_at,
             )
         })
         .await
     }
 
-    pub async fn publish_review_analysis_stack(
+    pub async fn publish_review_analysis_stacks(
         &self,
         scope: ReviewAnalysisScope,
-        page: ReviewAnalysisPage,
+        pages: Vec<ReviewAnalysisPage>,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
-        self.call(move |connection| store::publish_review_analysis_stack(connection, &scope, &page))
-            .await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&pages)?, move || {
+            review_analysis::publish_review_analysis_stacks(&durable, &scope, &pages)
+        })
+        .await
     }
 
     pub async fn complete_review_analysis_publication(
         &self,
         scope: ReviewAnalysisScope,
         generation: String,
-        capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
+        capture: ReviewComparisonCapture,
+        expected_link: Option<RepositoryProviderLinkRecord>,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::complete_review_analysis_publication(connection, &scope, &generation, &capture)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&capture, &expected_link))?, move || {
+            review_analysis::complete_review_analysis_publication(
+                &durable,
+                &scope,
+                &generation,
+                &capture,
+                expected_link.as_ref(),
+            )
         })
         .await
     }
@@ -687,15 +1900,20 @@ impl SqlStore {
         &self,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
-        self.call(move |connection| store::get_review_analysis_manifest(connection, &scope)).await
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::get_review_analysis_manifest(&durable.snapshot()?, &scope)
+        })
+        .await
     }
 
     pub async fn get_review_analysis_order_rule_digest(
         &self,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<String>> {
-        self.call(move |connection| {
-            store::get_review_analysis_order_rule_digest(connection, &scope)
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::get_review_analysis_order_rule_digest(&durable.snapshot()?, &scope)
         })
         .await
     }
@@ -705,8 +1923,11 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         ordinal: u32,
     ) -> Result<Option<shared_types::ReviewAnalysisPage>> {
-        self.call(move |connection| store::get_review_analysis_page(connection, &scope, ordinal))
-            .await
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::get_review_analysis_page(&durable.snapshot()?, &scope, ordinal)
+        })
+        .await
     }
 
     pub async fn get_review_analysis_file(
@@ -715,23 +1936,28 @@ impl SqlStore {
         file_id: String,
     ) -> Result<Option<shared_types::ReviewFile>> {
         let cache = Arc::clone(&self.review_page_cache);
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             let mut cache = cache.lock().map_err(|_| {
                 sql_failure(
                     REVIEW_ANALYSIS_DECODE_OPERATION,
-                    SQL_DATABASE_SUBJECT,
+                    STORE_SUBJECT,
                     "review analysis page cache lock is poisoned".to_owned(),
                 )
             })?;
-            crate::sql::repositories::review_analysis::get_review_analysis_file_cached(
-                connection, &scope, &file_id, &mut cache,
+            review_analysis::get_review_analysis_file_cached(
+                &durable.snapshot()?,
+                &scope,
+                &file_id,
+                &mut cache,
             )
         })
         .await
     }
 
     pub async fn has_review_analysis(&self, scope: ReviewAnalysisScope) -> Result<bool> {
-        self.call(move |connection| store::has_review_analysis(connection, &scope)).await
+        let durable = self.durable_handle();
+        self.read(move || review_analysis::has_review_analysis(&durable.snapshot()?, &scope)).await
     }
 
     #[cfg(feature = "test-fixtures")]
@@ -739,7 +1965,7 @@ impl SqlStore {
         self.review_page_cache.lock().map(|cache| cache.decode_count()).map_err(|_| {
             sql_failure(
                 REVIEW_ANALYSIS_DECODE_OPERATION,
-                SQL_DATABASE_SUBJECT,
+                STORE_SUBJECT,
                 "review analysis page cache lock is poisoned".to_owned(),
             )
         })
@@ -750,7 +1976,7 @@ impl SqlStore {
         self.review_page_cache.lock().map(|cache| cache.resident_bytes()).map_err(|_| {
             sql_failure(
                 REVIEW_ANALYSIS_DECODE_OPERATION,
-                SQL_DATABASE_SUBJECT,
+                STORE_SUBJECT,
                 "review analysis page cache lock is poisoned".to_owned(),
             )
         })
@@ -758,15 +1984,18 @@ impl SqlStore {
 
     #[cfg(feature = "test-fixtures")]
     pub fn review_analysis_page_cache_budget_bytes(&self) -> usize {
-        crate::sql::repositories::review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
+        review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
     }
 
     pub async fn current_review_analysis_scope(
         &self,
         selector: ReviewPublicationSelector,
     ) -> Result<Option<ReviewAnalysisScope>> {
-        self.call(move |connection| store::current_review_analysis_scope(connection, &selector))
-            .await
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::current_review_analysis_scope(&durable.snapshot()?, &selector)
+        })
+        .await
     }
 
     pub async fn load_review_node_expansions(
@@ -774,19 +2003,30 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
         ordinal: u32,
     ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
-        self.call(move |connection| store::load_review_node_expansions(connection, &scope, ordinal))
-            .await
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::load_review_node_expansions(&durable.snapshot()?, &scope, ordinal)
+        })
+        .await
     }
 
     pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {
-        self.call(move |connection| store::set_review_density(connection, &request)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&request)?, move || {
+            review_analysis::set_review_density(&durable, &request)
+        })
+        .await
     }
 
     pub async fn review_density(
         &self,
         provider_account_id: String,
     ) -> Result<Option<ReviewDensity>> {
-        self.call(move |connection| store::review_density(connection, &provider_account_id)).await
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::review_density(&durable.snapshot()?, &provider_account_id)
+        })
+        .await
     }
 
     pub async fn replace_configured_review_teammates(
@@ -794,8 +2034,13 @@ impl SqlStore {
         provider_account_id: String,
         logins: Vec<String>,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::replace_configured_review_teammates(connection, &provider_account_id, &logins)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&logins)?, move || {
+            review_analysis::replace_configured_review_teammates(
+                &durable,
+                &provider_account_id,
+                &logins,
+            )
         })
         .await
     }
@@ -804,8 +2049,12 @@ impl SqlStore {
         &self,
         provider_account_id: String,
     ) -> Result<Vec<String>> {
-        self.call(move |connection| {
-            store::list_configured_review_teammates(connection, &provider_account_id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            review_analysis::list_configured_review_teammates(
+                &durable.snapshot()?,
+                &provider_account_id,
+            )
         })
         .await
     }
@@ -814,64 +2063,87 @@ impl SqlStore {
         &self,
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
-        self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&request)?, move || {
+            review_analysis::set_review_node_expanded(&durable, &request)
+        })
+        .await
     }
 
     pub async fn set_review_nodes_expanded(
         &self,
         request: SetReviewNodesExpandedRequest,
     ) -> Result<()> {
-        self.call(move |connection| store::set_review_nodes_expanded(connection, &request)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&request)?, move || {
+            review_analysis::set_review_nodes_expanded(&durable, &request)
+        })
+        .await
     }
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_repository(connection, &record)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || store::upsert_repository(&durable, &record))
+            .await
     }
 
     pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
-        self.call(store::list_repositories).await
+        let durable = self.durable_handle();
+        self.read(move || store::list_repositories(&durable.snapshot()?)).await
     }
 
     pub async fn find_repository(&self, id: RecordId) -> Result<Option<RepositoryRecord>> {
-        self.call(move |connection| store::find_repository(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_repository(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_repository_by_canonical_git_dir(
         &self,
         canonical_git_dir: LocalDirectoryPath,
     ) -> Result<Option<RepositoryRecord>> {
-        self.call(move |connection| {
-            store::find_repository_by_canonical_git_dir(connection, &canonical_git_dir)
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::find_repository_by_canonical_git_dir(&durable.snapshot()?, &canonical_git_dir)
         })
         .await
     }
 
     pub async fn upsert_worktree(&self, record: WorktreeRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_worktree(connection, &record)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || store::upsert_worktree(&durable, &record))
+            .await
     }
 
     pub async fn list_worktrees(&self, repository_id: RecordId) -> Result<Vec<WorktreeRecord>> {
-        self.call(move |connection| store::list_worktrees(connection, &repository_id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::list_worktrees(&durable.snapshot()?, &repository_id)).await
     }
 
     pub async fn find_worktree(&self, id: RecordId) -> Result<Option<WorktreeRecord>> {
-        self.call(move |connection| store::find_worktree(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_worktree(&durable.snapshot()?, &id)).await
     }
 
     pub async fn upsert_provider_account(&self, record: ProviderAccountRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_provider_account(connection, &record)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            store::upsert_provider_account(&durable, &record)
+        })
+        .await
     }
 
     pub async fn list_provider_accounts(&self) -> Result<Vec<ProviderAccountRecord>> {
-        self.call(store::list_provider_accounts).await
+        let durable = self.durable_handle();
+        self.read(move || store::list_provider_accounts(&durable.snapshot()?)).await
     }
 
     pub async fn find_provider_account(
         &self,
         id: RecordId,
     ) -> Result<Option<ProviderAccountRecord>> {
-        self.call(move |connection| store::find_provider_account(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_provider_account(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_provider_account_by_natural_key(
@@ -881,9 +2153,10 @@ impl SqlStore {
         origin: String,
         remote_account_id: String,
     ) -> Result<Option<ProviderAccountRecord>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_provider_account_by_natural_key(
-                connection,
+                &durable.snapshot()?,
                 provider_kind,
                 &host,
                 &origin,
@@ -895,15 +2168,20 @@ impl SqlStore {
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_provider_repository(connection, &record)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            store::upsert_provider_repository(&durable, &record)
+        })
+        .await
     }
 
     pub async fn list_provider_repositories(
         &self,
         provider_account_id: RecordId,
     ) -> Result<ProviderRepositoryListing> {
-        self.call(move |connection| {
-            store::list_provider_repositories(connection, &provider_account_id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::list_provider_repositories(&durable.snapshot()?, &provider_account_id)
         })
         .await
     }
@@ -913,9 +2191,10 @@ impl SqlStore {
         provider_account_id: RecordId,
         full_path: String,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_provider_repository_by_full_path(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_id,
                 &full_path,
             )
@@ -928,9 +2207,10 @@ impl SqlStore {
         provider_account_ids: Vec<RecordId>,
         full_path: String,
     ) -> Result<Vec<ProviderRepositoryRecord>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_provider_repositories_by_accounts_and_full_path(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_ids,
                 &full_path,
             )
@@ -945,9 +2225,10 @@ impl SqlStore {
     ) -> Result<
         Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>,
     > {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_linked_repositories_by_accounts_and_full_path(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_ids,
                 &full_path,
             )
@@ -960,11 +2241,66 @@ impl SqlStore {
         provider_account_id: RecordId,
         remote_repository_id: String,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_provider_repository_by_remote_id(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_id,
                 &remote_repository_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn cache_provider_repository(
+        &self,
+        provider_account_id: RecordId,
+        remote_repository_id: String,
+        full_path: String,
+    ) -> Result<ProviderRepositoryRecord> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&remote_repository_id, &full_path))?, move || {
+            store::cache_provider_repository(
+                &durable,
+                &provider_account_id,
+                &remote_repository_id,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn rename_provider_repository(
+        &self,
+        provider_account_id: RecordId,
+        remote_repository_id: String,
+        full_path: String,
+    ) -> Result<ProviderRepositoryRecord> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&remote_repository_id, &full_path))?, move || {
+            store::rename_provider_repository(
+                &durable,
+                &provider_account_id,
+                &remote_repository_id,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn supersede_provider_repository_path(
+        &self,
+        cached: ProviderRepositoryRecord,
+        remote_repository_id: String,
+        full_path: String,
+    ) -> Result<ProviderRepositoryRecord> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&cached, &remote_repository_id, &full_path))?, move || {
+            store::supersede_provider_repository_path(
+                &durable,
+                &cached,
+                &remote_repository_id,
+                &full_path,
             )
         })
         .await
@@ -974,23 +2310,34 @@ impl SqlStore {
         &self,
         id: RecordId,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.call(move |connection| store::find_provider_repository(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_provider_repository(&durable.snapshot()?, &id)).await
+    }
+
+    pub async fn find_provider_repository_history(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<crate::sql::records::ProviderRepositoryHistoryRecord>> {
+        let durable = self.durable_handle();
+        self.read(move || store::find_provider_repository_history(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_provider_accounts_by_host(
         &self,
         host: ProviderHost,
     ) -> Result<Vec<ProviderAccountRecord>> {
-        self.call(move |connection| store::find_provider_accounts_by_host(connection, &host)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_provider_accounts_by_host(&durable.snapshot()?, &host)).await
     }
 
     pub async fn find_repository_provider_link_by_provider_repository(
         &self,
         provider_repository_id: RecordId,
     ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_repository_provider_link_by_provider_repository(
-                connection,
+                &durable.snapshot()?,
                 &provider_repository_id,
             )
         })
@@ -1001,9 +2348,10 @@ impl SqlStore {
         &self,
         local_repository_id: RecordId,
     ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_repository_provider_link_by_local_repository(
-                connection,
+                &durable.snapshot()?,
                 &local_repository_id,
             )
         })
@@ -1016,9 +2364,10 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move || {
             store::persist_repository_provider_link(
-                connection,
+                &durable,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -1033,9 +2382,10 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move || {
             store::relink_repository_provider_link(
-                connection,
+                &durable,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -1051,15 +2401,19 @@ impl SqlStore {
         updated_at: i64,
         expected_link: RepositoryProviderLinkRecord,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.call(move |connection| {
-            store::relink_repository_provider_link_if_current(
-                connection,
-                &repository,
-                &provider_repository,
-                updated_at,
-                &expected_link,
-            )
-        })
+        let durable = self.durable_handle();
+        self.write(
+            payload_bytes_of(&(&repository, &provider_repository, &expected_link))?,
+            move || {
+                store::relink_repository_provider_link_if_current(
+                    &durable,
+                    &repository,
+                    &provider_repository,
+                    updated_at,
+                    &expected_link,
+                )
+            },
+        )
         .await
     }
 
@@ -1069,14 +2423,18 @@ impl SqlStore {
         link_id: RecordId,
         local_repository_id: RecordId,
     ) -> Result<usize> {
-        self.call(move |connection| {
-            store::remove_repository_provider_link(
-                connection,
-                &provider_repository_id,
-                &link_id,
-                &local_repository_id,
-            )
-        })
+        let durable = self.durable_handle();
+        self.write(
+            payload_bytes_of(&(&link_id, &local_repository_id, &provider_repository_id))?,
+            move || {
+                store::remove_repository_provider_link(
+                    &durable,
+                    &provider_repository_id,
+                    &link_id,
+                    &local_repository_id,
+                )
+            },
+        )
         .await
     }
 
@@ -1085,8 +2443,9 @@ impl SqlStore {
         &self,
         local_repository_id: RecordId,
     ) -> Result<usize> {
-        self.call(move |connection| {
-            store::test_delete_repository_provider_link(connection, &local_repository_id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&local_repository_id)?, move || {
+            store::test_delete_repository_provider_link(&durable, &local_repository_id)
         })
         .await
     }
@@ -1095,15 +2454,20 @@ impl SqlStore {
         &self,
         record: PullRequestRecord,
     ) -> Result<HeadReconciliation> {
-        self.call(move |connection| store::upsert_pull_request(connection, &record)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            store::upsert_pull_request(&durable, &record)
+        })
+        .await
     }
 
     pub async fn insert_review_pull_request_if_missing(
         &self,
         record: PullRequestRecord,
     ) -> Result<RecordId> {
-        self.call(move |connection| {
-            store::insert_review_pull_request_if_missing(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            store::insert_review_pull_request_if_missing(&durable, &record)
         })
         .await
     }
@@ -1114,8 +2478,9 @@ impl SqlStore {
         head_oid: CommitOid,
         observed_at: i64,
     ) -> Result<HeadReconciliation> {
-        self.call(move |connection| {
-            store::advance_pull_request_head(connection, &pull_request_id, &head_oid, observed_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&head_oid, &observed_at, &pull_request_id))?, move || {
+            store::advance_pull_request_head(&durable, &pull_request_id, &head_oid, observed_at)
         })
         .await
     }
@@ -1124,7 +2489,8 @@ impl SqlStore {
         &self,
         provider_repository_id: RecordId,
     ) -> Result<Vec<PullRequestRecord>> {
-        self.call(move |connection| store::list_pull_requests(connection, &provider_repository_id))
+        let durable = self.durable_handle();
+        self.read(move || store::list_pull_requests(&durable.snapshot()?, &provider_repository_id))
             .await
     }
 
@@ -1132,7 +2498,8 @@ impl SqlStore {
         &self,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
-        self.call(move |connection| store::list_pull_requests_matching_filter(connection, &filter))
+        let durable = self.durable_handle();
+        self.read(move || store::list_pull_requests_matching_filter(&durable.snapshot()?, &filter))
             .await
     }
 
@@ -1141,9 +2508,10 @@ impl SqlStore {
         account_ids: Vec<RecordId>,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::list_pull_requests_matching_filter_for_accounts(
-                connection,
+                &durable.snapshot()?,
                 &account_ids,
                 &filter,
             )
@@ -1152,7 +2520,24 @@ impl SqlStore {
     }
 
     pub async fn find_pull_request(&self, id: RecordId) -> Result<Option<PullRequestRecord>> {
-        self.call(move |connection| store::find_pull_request(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_pull_request(&durable.snapshot()?, &id)).await
+    }
+
+    pub async fn find_pull_request_by_provider_repository_and_remote_id(
+        &self,
+        provider_repository_id: RecordId,
+        remote_pull_request_id: String,
+    ) -> Result<Option<PullRequestRecord>> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::find_pull_request_by_provider_repository_and_remote_id(
+                &durable.snapshot()?,
+                &provider_repository_id,
+                &remote_pull_request_id,
+            )
+        })
+        .await
     }
 
     pub async fn find_pull_request_by_provider_repository_and_number(
@@ -1160,9 +2545,10 @@ impl SqlStore {
         provider_repository_id: RecordId,
         number: i32,
     ) -> Result<Option<PullRequestRecord>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::find_pull_request_by_provider_repository_and_number(
-                connection,
+                &durable.snapshot()?,
                 &provider_repository_id,
                 number,
             )
@@ -1175,54 +2561,101 @@ impl SqlStore {
         draft: ReviewDraftRecord,
         comments: Vec<DraftCommentRecord>,
     ) -> Result<usize> {
-        self.call(move |connection| store::save_review_draft(connection, &draft, &comments)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&draft, &comments))?, move || {
+            store::save_review_draft(&durable, &draft, &comments)
+        })
+        .await
     }
 
     pub async fn find_review_draft(&self, id: RecordId) -> Result<Option<ReviewDraftRecord>> {
-        self.call(move |connection| store::find_review_draft(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_review_draft(&durable.snapshot()?, &id)).await
+    }
+
+    pub async fn find_review_draft_submission_started_at(
+        &self,
+        id: RecordId,
+    ) -> Result<Option<i64>> {
+        let durable = self.durable_handle();
+        self.read(move || store::find_review_draft_submission_started_at(&durable.snapshot()?, &id))
+            .await
     }
 
     pub async fn list_review_drafts_for_pull_request(
         &self,
         pull_request_id: RecordId,
     ) -> Result<Vec<ReviewDraftRecord>> {
-        self.call(move |connection| {
-            store::list_review_drafts_for_pull_request(connection, &pull_request_id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::list_review_drafts_for_pull_request(&durable.snapshot()?, &pull_request_id)
         })
         .await
     }
 
     pub async fn list_review_drafts_by_state(
         &self,
-        state: ReviewDraftState,
+        state: OutboxState,
     ) -> Result<Vec<ReviewDraftRecord>> {
-        self.call(move |connection| store::list_review_drafts_by_state(connection, state)).await
+        let durable = self.durable_handle();
+        self.read(move || store::list_review_drafts_by_state(&durable.snapshot()?, state)).await
     }
 
     pub async fn append_draft_comment(&self, comment: DraftCommentRecord) -> Result<AnchorState> {
-        self.call(move |connection| store::append_draft_comment(connection, &comment)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&comment)?, move || {
+            store::append_draft_comment(&durable, &comment)
+        })
+        .await
     }
 
     pub async fn list_draft_comments(
         &self,
         review_draft_id: RecordId,
     ) -> Result<Vec<StoredDraftComment>> {
-        self.call(move |connection| store::list_draft_comments(connection, &review_draft_id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::list_draft_comments(&durable.snapshot()?, &review_draft_id)).await
     }
 
     pub async fn count_draft_comments(&self, review_draft_id: RecordId) -> Result<i64> {
-        self.call(move |connection| store::count_draft_comments(connection, &review_draft_id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::count_draft_comments(&durable.snapshot()?, &review_draft_id)).await
     }
 
     pub async fn transition_review_draft_state(
         &self,
         id: RecordId,
-        expected: ReviewDraftState,
-        next: ReviewDraftState,
+        expected: OutboxState,
+        next: OutboxState,
         updated_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::transition_review_draft_state(connection, &id, expected, next, updated_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &updated_at))?, move || {
+            store::transition_review_draft_state(&durable, &id, expected, next, updated_at)
+        })
+        .await
+    }
+
+    pub async fn recover_interrupted_review_draft_submission(
+        &self,
+        id: RecordId,
+        recovered_at: i64,
+    ) -> Result<()> {
+        let durable = self.durable_handle();
+        self.with_writer_state(move |state| {
+            let _owner = if state.gui_owner_lock.is_some() {
+                None
+            } else {
+                Some(acquire_gui_owner_lock(&state.path)?)
+            };
+            let _submission = acquire_review_submission_lock(&state.path, true)?;
+            store::transition_review_draft_state(
+                &durable,
+                &id,
+                OutboxState::Sending,
+                OutboxState::Uncertain,
+                recovered_at,
+            )
         })
         .await
     }
@@ -1232,21 +2665,29 @@ impl SqlStore {
         id: RecordId,
         expected_pull_request_id: RecordId,
         updated_at: i64,
-    ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
-        self.call(move |connection| {
-            store::begin_review_draft_submission(
-                connection,
+        server_started_at: Option<i64>,
+    ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>, ReviewSubmissionGuard)> {
+        let durable = self.durable_handle();
+        self.with_writer_state(move |state| {
+            let lock = acquire_review_submission_lock(&state.path, false)?;
+            let result = store::begin_review_draft_submission(
+                &durable,
                 &id,
                 &expected_pull_request_id,
                 updated_at,
-            )
+                server_started_at,
+            )?;
+            Ok((result.0, result.1, ReviewSubmissionGuard { _lock: lock }))
         })
         .await
     }
 
     pub async fn discard_review_draft(&self, id: RecordId, discarded_at: i64) -> Result<()> {
-        self.call(move |connection| store::discard_review_draft(connection, &id, discarded_at))
-            .await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&discarded_at, &id))?, move || {
+            store::discard_review_draft(&durable, &id, discarded_at)
+        })
+        .await
     }
 
     pub async fn confirm_review_draft_submission(
@@ -1254,8 +2695,9 @@ impl SqlStore {
         id: RecordId,
         confirmed_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::confirm_review_draft_submission(connection, &id, confirmed_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &confirmed_at))?, move || {
+            store::confirm_review_draft_submission(&durable, &id, confirmed_at)
         })
         .await
     }
@@ -1265,14 +2707,19 @@ impl SqlStore {
         id: RecordId,
         reopened_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::reopen_unconfirmed_review_draft(connection, &id, reopened_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &reopened_at))?, move || {
+            store::reopen_unconfirmed_review_draft(&durable, &id, reopened_at)
         })
         .await
     }
 
     pub async fn delete_draft_comment(&self, comment_id: RecordId) -> Result<bool> {
-        self.call(move |connection| store::delete_draft_comment(connection, &comment_id)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&comment_id)?, move || {
+            store::delete_draft_comment(&durable, &comment_id)
+        })
+        .await
     }
 
     pub async fn relocate_draft_comment(
@@ -1283,16 +2730,26 @@ impl SqlStore {
         anchor_head_oid: CommitOid,
         relocated_at: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
-            store::relocate_draft_comment(
-                connection,
-                &comment_id,
-                line_start,
-                line_end,
+        let durable = self.durable_handle();
+        self.write(
+            payload_bytes_of(&(
                 &anchor_head_oid,
-                relocated_at,
-            )
-        })
+                &comment_id,
+                &line_end,
+                &line_start,
+                &relocated_at,
+            ))?,
+            move || {
+                store::relocate_draft_comment(
+                    &durable,
+                    &comment_id,
+                    line_start,
+                    line_end,
+                    &anchor_head_oid,
+                    relocated_at,
+                )
+            },
+        )
         .await
     }
 
@@ -1305,9 +2762,10 @@ impl SqlStore {
         anchor_head_oid: CommitOid,
         relocated_at: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected_draft, &expected_comment))?, move || {
             store::relocate_draft_comment_if_current(
-                connection,
+                &durable,
                 &expected_draft,
                 &expected_comment,
                 line_start,
@@ -1320,7 +2778,11 @@ impl SqlStore {
     }
 
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
-        self.call(move |connection| store::upsert_saved_pr_view(connection, &record)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            store::upsert_saved_pr_view(&durable, &record)
+        })
+        .await
     }
 
     pub async fn upsert_saved_pr_view_for_account(
@@ -1328,14 +2790,19 @@ impl SqlStore {
         account_id: RecordId,
         record: SavedPrViewRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::upsert_saved_pr_view_for_account(connection, &account_id, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            store::upsert_saved_pr_view_for_account(&durable, &account_id, &record)
         })
         .await
     }
 
     pub async fn delete_saved_pr_view(&self, account_id: RecordId, id: RecordId) -> Result<()> {
-        self.call(move |connection| store::delete_saved_pr_view(connection, &account_id, &id)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&account_id, &id))?, move || {
+            store::delete_saved_pr_view(&durable, &account_id, &id)
+        })
+        .await
     }
 
     pub async fn reorder_saved_pr_views(
@@ -1344,8 +2811,9 @@ impl SqlStore {
         ordered_ids: Vec<RecordId>,
         updated_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            store::reorder_saved_pr_views(connection, &account_id, &ordered_ids, updated_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&ordered_ids)?, move || {
+            store::reorder_saved_pr_views(&durable, &account_id, &ordered_ids, updated_at)
         })
         .await
     }
@@ -1354,8 +2822,9 @@ impl SqlStore {
         &self,
         account_id: RecordId,
     ) -> Result<SavedPrViewLoad> {
-        self.call(move |connection| {
-            store::load_saved_pr_views_owned_by_account(connection, &account_id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::load_saved_pr_views_owned_by_account(&durable.snapshot()?, &account_id)
         })
         .await
     }
@@ -1365,9 +2834,10 @@ impl SqlStore {
         account_ids: Vec<RecordId>,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatchCount> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             store::count_pull_requests_matching_filter_for_accounts(
-                connection,
+                &durable.snapshot()?,
                 &account_ids,
                 &filter,
             )
@@ -1376,19 +2846,22 @@ impl SqlStore {
     }
 
     pub async fn load_saved_pr_views(&self) -> Result<SavedPrViewLoad> {
-        self.call(store::load_saved_pr_views).await
+        let durable = self.durable_handle();
+        self.read(move || store::load_saved_pr_views(&durable.snapshot()?)).await
     }
 
     pub async fn load_saved_pr_views_for_account(
         &self,
         account_id: RecordId,
     ) -> Result<SavedPrViewLoad> {
-        self.call(move |connection| store::load_saved_pr_views_for_account(connection, &account_id))
+        let durable = self.durable_handle();
+        self.read(move || store::load_saved_pr_views_for_account(&durable.snapshot()?, &account_id))
             .await
     }
 
     pub async fn find_saved_pr_view(&self, id: RecordId) -> Result<Option<SavedPrViewRecord>> {
-        self.call(move |connection| store::find_saved_pr_view(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_saved_pr_view(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_saved_pr_view_for_account(
@@ -1396,8 +2869,9 @@ impl SqlStore {
         account_id: RecordId,
         id: RecordId,
     ) -> Result<Option<SavedPrViewRecord>> {
-        self.call(move |connection| {
-            store::find_saved_pr_view_for_account(connection, &account_id, &id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::find_saved_pr_view_for_account(&durable.snapshot()?, &account_id, &id)
         })
         .await
     }
@@ -1407,8 +2881,13 @@ impl SqlStore {
         scope: RecordId,
         saved_view_id: RecordId,
     ) -> Result<SavedPrViewMatches> {
-        self.call(move |connection| {
-            store::list_pull_requests_matching_saved_view(connection, &scope, &saved_view_id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::list_pull_requests_matching_saved_view(
+                &durable.snapshot()?,
+                &scope,
+                &saved_view_id,
+            )
         })
         .await
     }
@@ -1418,8 +2897,9 @@ impl SqlStore {
         account: ProviderAccountRecord,
         seeded_at: i64,
     ) -> Result<PresetSeedOutcome> {
-        self.call(move |connection| {
-            store::seed_default_presets_once(connection, &account, seeded_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&account)?, move || {
+            store::seed_default_presets_once(&durable, &account, seeded_at)
         })
         .await
     }
@@ -1429,8 +2909,9 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         started_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.call(move |connection| {
-            store::begin_pull_request_refresh(connection, &scope, started_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&scope, &started_at))?, move || {
+            store::begin_pull_request_refresh(&durable, &scope, started_at)
         })
         .await
     }
@@ -1440,8 +2921,9 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         started_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.call(move |connection| {
-            store::begin_pull_request_full_refresh(connection, &scope, started_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&scope, &started_at))?, move || {
+            store::begin_pull_request_full_refresh(&durable, &scope, started_at)
         })
         .await
     }
@@ -1450,7 +2932,11 @@ impl SqlStore {
         &self,
         page: PullRequestPage,
     ) -> Result<PullRequestPageOutcome> {
-        self.call(move |connection| store::ingest_pull_request_page(connection, &page)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&page)?, move || {
+            store::ingest_pull_request_page(&durable, &page)
+        })
+        .await
     }
 
     pub async fn fail_pull_request_refresh(
@@ -1461,9 +2947,10 @@ impl SqlStore {
         failure: PullRequestSyncFailure,
         failed_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&failure)?, move || {
             store::fail_pull_request_refresh(
-                connection,
+                &durable,
                 &scope,
                 generation,
                 expected_revision,
@@ -1478,15 +2965,17 @@ impl SqlStore {
         &self,
         scope: PullRequestSyncScope,
     ) -> Result<Option<PullRequestSyncState>> {
-        self.call(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
+        let durable = self.durable_handle();
+        self.read(move || store::find_pull_request_sync_state(&durable.snapshot()?, &scope)).await
     }
 
     pub async fn register_provider_account(
         &self,
         registration: ProviderAccountRegistration,
     ) -> Result<ProviderAccountRecord> {
-        self.call(move |connection| {
-            pull_request_cache::register_provider_account(connection, &registration)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&registration)?, move || {
+            pull_request_cache::register_provider_account(&durable, &registration)
         })
         .await
     }
@@ -1495,8 +2984,9 @@ impl SqlStore {
         &self,
         registration: PullRequestCacheRegistration,
     ) -> Result<RegisteredPullRequestCache> {
-        self.call(move |connection| {
-            pull_request_cache::register_pull_request_cache(connection, &registration)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&registration)?, move || {
+            pull_request_cache::register_pull_request_cache(&durable, &registration)
         })
         .await
     }
@@ -1506,12 +2996,9 @@ impl SqlStore {
         expected: ProviderAccountRecord,
         replacement: CredentialReference,
     ) -> Result<ProviderAccountRecord> {
-        self.call(move |connection| {
-            pull_request_cache::rebind_pull_request_cache_account(
-                connection,
-                &expected,
-                &replacement,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected, &replacement))?, move || {
+            pull_request_cache::rebind_pull_request_cache_account(&durable, &expected, &replacement)
         })
         .await
     }
@@ -1521,8 +3008,13 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         after: Option<PullRequestCacheCursor>,
     ) -> Result<PullRequestCacheSnapshot> {
-        self.call(move |connection| {
-            pull_request_cache::read_pull_request_cache(connection, &scope, after.as_ref())
+        let durable = self.durable_handle();
+        self.read(move || {
+            pull_request_cache::read_pull_request_cache(
+                &durable.snapshot()?,
+                &scope,
+                after.as_ref(),
+            )
         })
         .await
     }
@@ -1533,9 +3025,10 @@ impl SqlStore {
         state: Option<PullRequestState>,
         after: Option<PullRequestCacheCursor>,
     ) -> Result<PullRequestCacheSnapshot> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             pull_request_cache::read_pull_request_cache_filtered(
-                connection,
+                &durable.snapshot()?,
                 &scope,
                 state,
                 after.as_ref(),
@@ -1548,8 +3041,12 @@ impl SqlStore {
         &self,
         after: Option<PullRequestCacheTargetCursor>,
     ) -> Result<PullRequestCacheTargets> {
-        self.call(move |connection| {
-            pull_request_cache::list_pull_request_cache_targets(connection, after.as_ref())
+        let durable = self.durable_handle();
+        self.read(move || {
+            pull_request_cache::list_pull_request_cache_targets(
+                &durable.snapshot()?,
+                after.as_ref(),
+            )
         })
         .await
     }
@@ -1558,55 +3055,128 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
     ) -> Result<Option<i64>> {
-        self.call(move |connection| {
-            pull_request_cache::next_conflict_retry_after(connection, &provider_account_id)
+        let durable = self.durable_handle();
+        self.read(move || {
+            pull_request_cache::next_conflict_retry_after(
+                &durable.snapshot()?,
+                &provider_account_id,
+            )
         })
         .await
     }
 
-    pub async fn backup_to(&self, destination: PathBuf) -> Result<()> {
-        self.with_state(move |state| {
-            checkpoint(state.connection()?)?;
-            backup_to(&state.path, &destination)
-        })
-        .await
-    }
-
-    pub async fn restore_from(&self, source: PathBuf) -> Result<()> {
-        let cache = Arc::clone(&self.review_page_cache);
-        self.with_state(move |state| {
-            restore_database(state, &source)?;
-            cache
-                .lock()
-                .map_err(|_| {
-                    sql_failure(
-                        REVIEW_ANALYSIS_DECODE_OPERATION,
-                        SQL_DATABASE_SUBJECT,
-                        "review analysis page cache lock is poisoned".to_owned(),
-                    )
-                })?
-                .clear();
-            Ok(())
+    pub async fn list_repository_configurations(
+        &self,
+        repository_identity: &str,
+    ) -> Result<Vec<RepositoryConfiguration>> {
+        let identity = repository_identity.to_owned();
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable_blob::list_plain(
+                &durable.snapshot()?,
+                &REPOSITORY_CONFIGURATION,
+                &RecordKey::new().text(&identity),
+            )?
+            .into_iter()
+            .map(|row| crate::repository_configuration::decode(&identity, &row.key, &row.payload))
+            .collect()
         })
         .await
     }
 
     pub async fn close(&self) -> Result<()> {
-        self.with_state(WorkerState::close).await
+        if let Some(watcher) = &self.recovery_watcher {
+            watcher.stop();
+        }
+        let stopped = self.profile_changes.stop();
+        let engine_closed = self.durable.close();
+        self.with_writer_state(WorkerState::close).await.and(stopped).and(engine_closed)
+    }
+
+    pub async fn claim_pull_request_inbox_poll(
+        &self,
+        account: RecordId,
+        now: i64,
+        minimum_delay_seconds: u32,
+    ) -> Result<PullRequestInboxPollClaim> {
+        let durable = self.durable_handle();
+        let peek_durable = durable.clone();
+        let peek_account = account.clone();
+        let refused = self
+            .read(move || {
+                pull_request_inbox_poll::unclaimable_pull_request_inbox_poll(
+                    &peek_durable.snapshot()?,
+                    &peek_account,
+                    now,
+                )
+            })
+            .await?;
+        if let Some(claim) = refused {
+            return Ok(claim);
+        }
+        self.write(payload_bytes_of(&(&account, &minimum_delay_seconds, &now))?, move || {
+            pull_request_inbox_poll::claim_pull_request_inbox_poll(
+                &durable,
+                &account,
+                now,
+                minimum_delay_seconds,
+            )
+        })
+        .await
+    }
+
+    pub async fn extend_pull_request_inbox_poll(
+        &self,
+        account: RecordId,
+        next_poll_at: i64,
+    ) -> Result<i64> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&account, &next_poll_at))?, move || {
+            pull_request_inbox_poll::extend_pull_request_inbox_poll(
+                &durable,
+                &account,
+                next_poll_at,
+            )
+        })
+        .await
     }
 
     pub async fn begin_pull_request_inbox_sweep(
         &self,
         provider_account_id: RecordId,
         bucket: PullRequestInboxBucket,
+        scope: PrInboxStateScope,
         started_at: i64,
     ) -> Result<PullRequestInboxSweep> {
-        self.call(move |connection| {
-            pull_request_inbox::begin_pull_request_inbox_sweep(
-                connection,
+        let durable = self.durable_handle();
+        self.maintenance(
+            payload_bytes_of(&(&bucket, &scope, &provider_account_id, &started_at))?,
+            move || {
+                pull_request_inbox::begin_pull_request_inbox_sweep(
+                    &durable,
+                    &provider_account_id,
+                    bucket,
+                    scope,
+                    started_at,
+                )
+            },
+        )
+        .await
+    }
+
+    pub async fn pull_request_inbox_scope_state(
+        &self,
+        provider_account_id: RecordId,
+        bucket: PullRequestInboxBucket,
+        scope: PrInboxStateScope,
+    ) -> Result<Option<PullRequestInboxState>> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            pull_request_inbox::find_state(
+                &durable.snapshot()?,
                 &provider_account_id,
                 bucket,
-                started_at,
+                scope,
             )
         })
         .await
@@ -1618,13 +3188,9 @@ impl SqlStore {
         items: Vec<PullRequestInboxObservation>,
         observed_at: i64,
     ) -> Result<PullRequestInboxPageOutcome> {
-        self.call(move |connection| {
-            pull_request_inbox::apply_pull_request_inbox_page(
-                connection,
-                &sweep,
-                &items,
-                observed_at,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&sweep, &items))?, move || {
+            store::apply_pull_request_inbox_page(&durable, &sweep, &items, observed_at)
         })
         .await
     }
@@ -1635,9 +3201,10 @@ impl SqlStore {
         outcome: PullRequestInboxSweepOutcome,
         finished_at: i64,
     ) -> Result<PullRequestInboxSweepFinish> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.maintenance(payload_bytes_of(&(&sweep, &outcome))?, move || {
             pull_request_inbox::finish_pull_request_inbox_sweep(
-                connection,
+                &durable,
                 &sweep,
                 outcome,
                 finished_at,
@@ -1650,14 +3217,17 @@ impl SqlStore {
         &self,
         provider_account_ids: Vec<RecordId>,
         bucket: PullRequestInboxBucket,
+        state: PrQueryState,
         filter: PrInboxFilter,
         limit: u32,
     ) -> Result<PullRequestInboxListing> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             pull_request_inbox::list_pull_request_inbox(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_ids,
                 bucket,
+                &state,
                 &filter,
                 limit,
             )
@@ -1669,37 +3239,28 @@ impl SqlStore {
         &self,
         record: SavedPrInboxFilterRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
-            pull_request_inbox_filters::upsert_saved_pr_inbox_filter(connection, &record)
-        })
-        .await
+        pr_inbox_filters::upsert_saved_pr_inbox_filter(self, &record)
     }
 
     pub async fn load_saved_pr_inbox_filters(&self) -> Result<SavedPrInboxFilterLoad> {
-        self.call(pull_request_inbox_filters::load_saved_pr_inbox_filters).await
+        pr_inbox_filters::load_saved_pr_inbox_filters(self)
     }
 
     pub async fn delete_saved_pr_inbox_filter(&self, id: RecordId) -> Result<()> {
-        self.call(move |connection| {
-            pull_request_inbox_filters::delete_saved_pr_inbox_filter(connection, &id)
-        })
-        .await
+        pr_inbox_filters::delete_saved_pr_inbox_filter(self, &id)
     }
 
     pub async fn get_pr_inbox_last_used_filter(
         &self,
     ) -> Result<Option<PrInboxLastUsedFilterRecord>> {
-        self.call(pull_request_inbox_filters::get_pr_inbox_last_used_filter).await
+        pr_inbox_filters::get_pr_inbox_last_used_filter(self)
     }
 
     pub async fn set_pr_inbox_last_used_filter(
         &self,
         record: PrInboxLastUsedFilterRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
-            pull_request_inbox_filters::set_pr_inbox_last_used_filter(connection, &record)
-        })
-        .await
+        pr_inbox_filters::set_pr_inbox_last_used_filter(self, &record)
     }
 
     pub async fn replace_provider_account_teams(
@@ -1708,9 +3269,10 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&teams)?, move || {
             provider_account_teams::replace_provider_account_teams(
-                connection,
+                &durable,
                 &provider_account_id,
                 &teams,
                 refreshed_at,
@@ -1725,9 +3287,10 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<bool> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&teams)?, move || {
             provider_account_teams::replace_provider_account_teams_if_newer(
-                connection,
+                &durable,
                 &provider_account_id,
                 &teams,
                 refreshed_at,
@@ -1741,9 +3304,10 @@ impl SqlStore {
         provider_account_id: RecordId,
         refreshed_at: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&provider_account_id, &refreshed_at))?, move || {
             provider_account_teams::clear_provider_account_teams_if_refresh_matches(
-                connection,
+                &durable,
                 &provider_account_id,
                 refreshed_at,
             )
@@ -1755,10 +3319,25 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
     ) -> Result<Option<ProviderAccountTeamRefresh>> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move || {
             provider_account_teams::find_provider_account_team_refresh(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_id,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_provider_accounts_teams(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+    ) -> Result<Vec<Option<ViewerTeams>>> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            provider_account_teams::find_provider_accounts_teams(
+                &durable.snapshot()?,
+                &provider_account_ids,
             )
         })
         .await
@@ -1768,8 +3347,12 @@ impl SqlStore {
         &self,
         record: ConditionalValidatorRecord,
     ) -> Result<usize> {
-        self.call(move |connection| {
-            conditional_validators::upsert_conditional_validator(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            conditional_validators::upsert_conditional_validator(
+                durable.handle()?.as_ref(),
+                &record,
+            )
         })
         .await
     }
@@ -1778,8 +3361,12 @@ impl SqlStore {
         &self,
         account_scope: String,
     ) -> Result<Vec<ConditionalValidatorRecord>> {
-        self.call(move |connection| {
-            conditional_validators::load_conditional_validators(connection, &account_scope)
+        let durable = self.durable_handle();
+        self.read(move || {
+            conditional_validators::load_conditional_validators(
+                durable.handle()?.as_ref(),
+                &account_scope,
+            )
         })
         .await
     }
@@ -1789,9 +3376,10 @@ impl SqlStore {
         account_scope: String,
         request_key: String,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&account_scope, &request_key))?, move || {
             conditional_validators::delete_conditional_validator(
-                connection,
+                durable.handle()?.as_ref(),
                 &account_scope,
                 &request_key,
             )
@@ -1803,9 +3391,10 @@ impl SqlStore {
         &self,
         account_scope: String,
     ) -> Result<usize> {
-        self.call(move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&account_scope)?, move || {
             conditional_validators::delete_conditional_validators_for_scope(
-                connection,
+                durable.handle()?.as_ref(),
                 &account_scope,
             )
         })
@@ -1813,7 +3402,53 @@ impl SqlStore {
     }
 
     pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
-        self.call(move |connection| stack::write_stack(connection, &record)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            durable.with_engine(|engine| StackGroup::new(engine).write_stack(&record))
+        })
+        .await
+    }
+
+    pub async fn write_stack_at_revision(
+        &self,
+        record: StackRecord,
+        import: Option<StackImportRecord>,
+        expected_revision: i64,
+    ) -> Result<()> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&record, &import))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).write_stack_at_revision(
+                    &record,
+                    import.as_ref(),
+                    expected_revision,
+                )
+            })
+        })
+        .await
+    }
+
+    pub async fn record_submission_binding(
+        &self,
+        operation_id: RecordId,
+        repository_identity: String,
+        branch_name: String,
+        binding: crate::sql::stack_records::StackProviderBindingDetails,
+        updated_at: i64,
+    ) -> Result<()> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&branch_name, &binding))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).record_submission_binding(
+                    &operation_id,
+                    &repository_identity,
+                    &branch_name,
+                    &binding,
+                    updated_at,
+                )
+            })
+        })
+        .await
     }
 
     pub async fn create_stack(
@@ -1821,7 +3456,13 @@ impl SqlStore {
         record: StackRecord,
         import: Option<StackImportRecord>,
     ) -> Result<bool> {
-        self.call(move |connection| stack::create_stack(connection, &record, import.as_ref())).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&record, &import))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).create_stack(&record, import.as_ref())
+            })
+        })
+        .await
     }
 
     pub async fn import_stack(
@@ -1829,7 +3470,12 @@ impl SqlStore {
         stack_record: StackRecord,
         import: StackImportRecord,
     ) -> Result<()> {
-        self.call(move |connection| stack::import_stack(connection, &stack_record, &import)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&stack_record, &import))?, move || {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).import_stack(&stack_record, &import))
+        })
+        .await
     }
 
     pub async fn replace_stack_if_unchanged(
@@ -1837,14 +3483,44 @@ impl SqlStore {
         expected: StackWithImport,
         replacement: StackRecord,
     ) -> Result<()> {
-        self.call(move |connection| {
-            stack::replace_stack_if_unchanged(connection, &expected, &replacement)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected, &replacement))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).replace_stack_if_unchanged(&expected, &replacement)
+            })
+        })
+        .await
+    }
+
+    pub async fn rename_stack(
+        &self,
+        stack_id: String,
+        repository_identity: String,
+        expected_display_name: Option<String>,
+        display_name: String,
+        updated_at: i64,
+    ) -> Result<StackWithImport> {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected_display_name, &display_name))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).rename_stack(
+                    &stack_id,
+                    &repository_identity,
+                    expected_display_name.as_deref(),
+                    &display_name,
+                    updated_at,
+                )
+            })
         })
         .await
     }
 
     pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
-        self.call(move |connection| stack::apply_stack_import(connection, &application)).await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&application)?, move || {
+            durable.with_engine(|engine| StackGroup::new(engine).apply_stack_import(&application))
+        })
+        .await
     }
 
     pub async fn load_stack(
@@ -1852,7 +3528,12 @@ impl SqlStore {
         id: String,
         repository_identity: String,
     ) -> Result<Option<StackRecord>> {
-        self.call(move |connection| stack::load_stack(connection, &id, &repository_identity)).await
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).load_stack(&id, &repository_identity))
+        })
+        .await
     }
 
     pub async fn load_stack_with_import(
@@ -1860,8 +3541,11 @@ impl SqlStore {
         id: String,
         repository_identity: String,
     ) -> Result<Option<StackWithImport>> {
-        self.call(move |connection| {
-            stack::load_stack_with_import(connection, &id, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).load_stack_with_import(&id, &repository_identity)
+            })
         })
         .await
     }
@@ -1870,28 +3554,50 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackRecord>> {
-        self.call(move |connection| {
-            stack::list_stacks_for_repository(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_stacks_for_repository(&repository_identity)
+            })
+        })
+        .await
+    }
+
+    pub async fn stack_revision(&self, repository_identity: String) -> Result<i64> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).stack_revision(&repository_identity))
         })
         .await
     }
 
     pub async fn delete_stack(&self, id: String, repository_identity: String) -> Result<bool> {
-        self.call(move |connection| stack::delete_stack(connection, &id, &repository_identity))
-            .await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &repository_identity))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).delete_stack(&id, &repository_identity)
+            })
+        })
+        .await
     }
 
     pub async fn begin_stack_operation(&self, record: StackOperationRecord) -> Result<()> {
-        self.call(move |connection| stack_operation::begin_stack_operation(connection, &record))
-            .await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move || {
+            durable.with_engine(|engine| StackGroup::new(engine).begin_stack_operation(&record))
+        })
+        .await
     }
 
     pub async fn complete_stack_restack(
         &self,
         completion: StackRestackCompletion,
     ) -> Result<StackOperationRecord> {
-        self.call(move |connection| {
-            stack_operation::complete_stack_restack(connection, &completion)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&completion)?, move || {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).complete_stack_restack(&completion))
         })
         .await
     }
@@ -1901,12 +3607,12 @@ impl SqlStore {
         operation_id: RecordId,
         repository_identity: String,
     ) -> Result<Vec<StackEdgeRecord>> {
-        self.call(move |connection| {
-            stack_operation::load_stack_operation_restore_edges(
-                connection,
-                &operation_id,
-                &repository_identity,
-            )
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine)
+                    .stack_operation_restore_edges(&operation_id, &repository_identity)
+            })
         })
         .await
     }
@@ -1918,14 +3624,16 @@ impl SqlStore {
         next_state: StackOperationStateRecord,
         updated_at_unix_ms: i64,
     ) -> Result<StackOperationRecord> {
-        self.call(move |connection| {
-            stack_operation::transition_stack_operation_state(
-                connection,
-                &id,
-                &repository_identity,
-                &next_state,
-                updated_at_unix_ms,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &next_state))?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).transition_stack_operation_state(
+                    &id,
+                    &repository_identity,
+                    &next_state,
+                    updated_at_unix_ms,
+                )
+            })
         })
         .await
     }
@@ -1938,16 +3646,27 @@ impl SqlStore {
         state: StoredStackStepState,
         updated_at_unix_ms: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            stack_operation::set_stack_operation_step_state(
-                connection,
+        let durable = self.durable_handle();
+        self.write(
+            payload_bytes_of(&(
                 &operation_id,
+                &ordinal,
                 &repository_identity,
-                ordinal,
-                state,
-                updated_at_unix_ms,
-            )
-        })
+                &state,
+                &updated_at_unix_ms,
+            ))?,
+            move || {
+                durable.with_engine(|engine| {
+                    StackGroup::new(engine).set_stack_operation_step_state(
+                        &operation_id,
+                        &repository_identity,
+                        ordinal,
+                        state,
+                        updated_at_unix_ms,
+                    )
+                })
+            },
+        )
         .await
     }
 
@@ -1959,16 +3678,27 @@ impl SqlStore {
         state: StoredStackStepState,
         updated_at_unix_ms: i64,
     ) -> Result<StackOperationRecord> {
-        self.call(move |connection| {
-            stack_operation::resolve_uncertain_submission_step(
-                connection,
+        let durable = self.durable_handle();
+        self.write(
+            payload_bytes_of(&(
                 &operation_id,
+                &ordinal,
                 &repository_identity,
-                ordinal,
-                state,
-                updated_at_unix_ms,
-            )
-        })
+                &state,
+                &updated_at_unix_ms,
+            ))?,
+            move || {
+                durable.with_engine(|engine| {
+                    StackGroup::new(engine).resolve_uncertain_submission_step(
+                        &operation_id,
+                        &repository_identity,
+                        ordinal,
+                        state,
+                        updated_at_unix_ms,
+                    )
+                })
+            },
+        )
         .await
     }
 
@@ -1979,14 +3709,16 @@ impl SqlStore {
         steps: Vec<StackOperationStepRecord>,
         updated_at_unix_ms: i64,
     ) -> Result<()> {
-        self.call(move |connection| {
-            stack_operation::append_stack_operation_steps(
-                connection,
-                &operation_id,
-                &repository_identity,
-                &steps,
-                updated_at_unix_ms,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&steps)?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).append_stack_operation_steps(
+                    &operation_id,
+                    &repository_identity,
+                    &steps,
+                    updated_at_unix_ms,
+                )
+            })
         })
         .await
     }
@@ -1996,8 +3728,11 @@ impl SqlStore {
         id: RecordId,
         repository_identity: String,
     ) -> Result<Option<StackOperationRecord>> {
-        self.call(move |connection| {
-            stack_operation::find_stack_operation(connection, &id, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).find_stack_operation(&id, &repository_identity)
+            })
         })
         .await
     }
@@ -2006,8 +3741,11 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackOperationRecord>> {
-        self.call(move |connection| {
-            stack_operation::list_incomplete_stack_operations(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_incomplete_stack_operations(&repository_identity)
+            })
         })
         .await
     }
@@ -2017,8 +3755,11 @@ impl SqlStore {
         repository_identity: String,
         stack_id: String,
     ) -> Result<Option<String>> {
-        self.call(move |connection| {
-            stack_operation::stack_operation_in_flight(connection, &stack_id, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).stack_operation_in_flight(&stack_id, &repository_identity)
+            })
         })
         .await
     }
@@ -2027,8 +3768,11 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackOperationRecord>> {
-        self.call(move |connection| {
-            stack_operation::list_recoverable_stack_operations(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_recoverable_stack_operations(&repository_identity)
+            })
         })
         .await
     }
@@ -2038,12 +3782,12 @@ impl SqlStore {
         stack_id: String,
         repository_identity: String,
     ) -> Result<Vec<RecordId>> {
-        self.call(move |connection| {
-            stack_operation::list_stack_operation_ids_for_stack(
-                connection,
-                &stack_id,
-                &repository_identity,
-            )
+        let durable = self.durable_handle();
+        self.read(move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine)
+                    .list_stack_operation_ids_for_stack(&stack_id, &repository_identity)
+            })
         })
         .await
     }
@@ -2052,91 +3796,257 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<usize> {
-        self.call(move |connection| {
-            stack_operation::prune_stack_operation_retention(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.maintenance(payload_bytes_of(&repository_identity)?, move || {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).prune_stack_operation_retention(&repository_identity)
+            })
         })
         .await
     }
 
-    pub(crate) fn call_blocking<T, F>(&self, work: F) -> Result<T>
+    pub(crate) async fn read<T, F>(&self, work: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
     {
-        if ON_SQL_WORKER.get() {
-            return Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                "synchronous SQL worker reentry is forbidden".to_owned(),
-            ));
-        }
-        let (responder, response) = std::sync::mpsc::sync_channel(1);
-        let slot = QueueSlot::acquire(&self.queued);
-        self.dispatch(Box::new(move |state| {
-            let outcome = contain_job_panic(|| work(state.connection()?));
-            drop(slot);
+        let (responder, response) = oneshot::channel::<Result<T>>();
+        let budget_log = Arc::clone(&self.job_budget_log);
+        self.dispatch_read(Box::new(move |state| {
+            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+                contain_job_panic(|| {
+                    state.ensure_open()?;
+                    work()
+                })
+            });
             drop(responder.send(outcome));
         }))?;
-        response.recv().map_err(|_| {
-            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, RESPONSE_LOST.to_owned())
-        })?
+        Self::await_response(response).await
     }
 
-    pub(super) async fn call<T, F>(&self, work: F) -> Result<T>
+    pub(crate) async fn write<T, F>(&self, payload: PayloadBytes, work: F) -> Result<T>
     where
         T: Send + 'static,
-        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
     {
-        self.with_state(move |state| {
-            let connection = state.connection()?;
-            work(connection)
-        })
+        self.run_batched_writer(
+            WriterLane::Interactive,
+            std::any::type_name::<F>(),
+            payload.with_environment(&work),
+            work,
+        )
         .await
     }
 
-    async fn with_state<T, F>(&self, work: F) -> Result<T>
+    pub(crate) async fn maintenance<T, F>(&self, payload: PayloadBytes, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        self.run_batched_writer(
+            WriterLane::Maintenance,
+            std::any::type_name::<F>(),
+            payload.with_environment(&work),
+            work,
+        )
+        .await
+    }
+
+    pub(crate) fn read_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        forbid_worker_reentry()?;
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let budget_log = Arc::clone(&self.job_budget_log);
+        self.dispatch_read(Box::new(move |state| {
+            let outcome = budget_log.measure(JobKind::Read, std::any::type_name::<F>(), || {
+                contain_job_panic(|| {
+                    state.ensure_open()?;
+                    work()
+                })
+            });
+            drop(responder.send(outcome));
+        }))?;
+        Self::receive_blocking(&response)
+    }
+
+    pub(crate) fn write_blocking<T, F>(&self, payload: PayloadBytes, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        self.run_writer_blocking(WriterLane::Interactive, payload.with_environment(&work), work)
+    }
+
+    pub(crate) fn exclusive_write_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        forbid_worker_reentry()?;
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let budget_log = Arc::clone(&self.job_budget_log);
+        let lane = WriterLane::Interactive;
+        self.dispatch_write(
+            lane,
+            WriterJob::exclusive(Box::new(move |state| {
+                let outcome =
+                    budget_log.measure(lane.job_kind(), std::any::type_name::<F>(), || {
+                        contain_job_panic(|| {
+                            state.ensure_open()?;
+                            work()
+                        })
+                    });
+                drop(responder.send(outcome));
+            })),
+        )?;
+        Self::receive_blocking(&response)
+    }
+
+    pub(crate) fn maintenance_blocking<T, F>(&self, payload: PayloadBytes, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        self.run_writer_blocking(WriterLane::Maintenance, payload.with_environment(&work), work)
+    }
+
+    fn run_writer_blocking<T, F>(
+        &self,
+        lane: WriterLane,
+        payload_bytes: usize,
+        work: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        forbid_worker_reentry()?;
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        self.dispatch_write(
+            lane,
+            batched_job(
+                lane.job_kind(),
+                std::any::type_name::<F>(),
+                payload_bytes,
+                Arc::clone(&self.job_budget_log),
+                work,
+                move |outcome| drop(responder.send(outcome)),
+            ),
+        )?;
+        Self::receive_blocking(&response)
+    }
+
+    fn receive_blocking<T>(response: &std::sync::mpsc::Receiver<Result<T>>) -> Result<T> {
+        response
+            .recv()
+            .map_err(|_| sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, RESPONSE_LOST.to_owned()))?
+    }
+
+    async fn with_writer_state<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
+    {
+        self.run_writer(WriterLane::Interactive, std::any::type_name::<F>(), work).await
+    }
+
+    async fn run_batched_writer<T, F>(
+        &self,
+        lane: WriterLane,
+        operation: &'static str,
+        payload_bytes: usize,
+        work: F,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T> + Send + 'static,
+    {
+        let (responder, response) = oneshot::channel::<Result<T>>();
+        self.dispatch_write(
+            lane,
+            batched_job(
+                lane.job_kind(),
+                operation,
+                payload_bytes,
+                Arc::clone(&self.job_budget_log),
+                work,
+                move |outcome| drop(responder.send(outcome)),
+            ),
+        )?;
+        Self::await_response(response).await
+    }
+
+    async fn run_writer<T, F>(
+        &self,
+        lane: WriterLane,
+        operation: &'static str,
+        work: F,
+    ) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&mut WorkerState) -> Result<T> + Send + 'static,
     {
         let (responder, response) = oneshot::channel::<Result<T>>();
-        let slot = QueueSlot::acquire(&self.queued);
-        let job: Job = Box::new(move |state| {
-            let outcome = contain_job_panic(|| work(state));
-            drop(slot);
-            drop(responder.send(outcome));
-        });
-        self.dispatch(job)?;
-        match response.await {
-            Ok(outcome) => outcome,
-            Err(_) => Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                RESPONSE_LOST.to_string(),
-            )),
-        }
+        let budget_log = Arc::clone(&self.job_budget_log);
+        self.dispatch_write(
+            lane,
+            WriterJob::exclusive(Box::new(move |state| {
+                let outcome = budget_log
+                    .measure(lane.job_kind(), operation, || contain_job_panic(|| work(state)));
+                drop(responder.send(outcome));
+            })),
+        )?;
+        Self::await_response(response).await
     }
 
-    fn dispatch(&self, job: Job) -> Result<()> {
-        #[cfg(feature = "test-support")]
-        self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
-        match self.sender.try_send(job) {
-            Ok(()) => Ok(()),
-            Err(dispatch_error) => {
-                #[cfg(feature = "test-support")]
-                self.dispatched_round_trips.fetch_sub(1, Ordering::SeqCst);
-                match dispatch_error {
-                    mpsc::error::TrySendError::Full(_) => Err(Error::SchedulerSaturated {
-                        queued: self.queued.load(Ordering::SeqCst),
-                        capacity: SQL_WORKER_QUEUE_CAPACITY,
-                    }),
-                    mpsc::error::TrySendError::Closed(_) => Err(sql_failure(
-                        DISPATCH_OPERATION,
-                        SQL_DATABASE_SUBJECT,
-                        WORKER_STOPPED.to_string(),
-                    )),
-                }
+    async fn await_response<T>(response: oneshot::Receiver<Result<T>>) -> Result<T> {
+        match response.await {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                Err(sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, RESPONSE_LOST.to_string()))
             }
         }
     }
+
+    fn dispatch_write(&self, lane: WriterLane, job: WriterJob) -> Result<()> {
+        self.count_round_trip();
+        self.writer_lanes.push(lane as usize, job).map_err(|refusal| self.refused(refusal))
+    }
+
+    fn dispatch_read(&self, job: ReadJob) -> Result<()> {
+        self.count_round_trip();
+        self.read_lane.push(READER_LANE, job).map_err(|refusal| self.refused(refusal))
+    }
+
+    fn count_round_trip(&self) {
+        #[cfg(feature = "test-support")]
+        self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn refused(&self, refusal: LaneRefusal) -> Error {
+        #[cfg(feature = "test-support")]
+        self.dispatched_round_trips.fetch_sub(1, Ordering::SeqCst);
+        match refusal {
+            LaneRefusal::Saturated { queued, capacity } => {
+                Error::SchedulerSaturated { queued, capacity }
+            }
+            LaneRefusal::Closed => {
+                sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, WORKER_STOPPED.to_string())
+            }
+        }
+    }
+}
+
+fn forbid_worker_reentry() -> Result<()> {
+    if ON_STORE_WORKER.get() {
+        return Err(sql_failure(
+            DISPATCH_OPERATION,
+            STORE_SUBJECT,
+            "synchronous SQL worker reentry is forbidden".to_owned(),
+        ));
+    }
+    Ok(())
 }

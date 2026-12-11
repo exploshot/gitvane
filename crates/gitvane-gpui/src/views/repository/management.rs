@@ -1,0 +1,639 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{App, ClipboardItem, Context, Div, div};
+use shared_errors::{Error, Result};
+use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
+
+use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
+use crate::atoms::ActionHandler;
+use crate::copy;
+use crate::messages::{MessageKind, MessageSeverity};
+use crate::model::{
+    BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
+    ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
+    ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, SubtreeMode, SubtreePushPlan,
+    SubtreeSubmission, branch_busy_blocker,
+};
+use crate::organisms::{
+    ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
+    management_toolbar,
+};
+use crate::runtime::RuntimeFuture;
+use gpui_base::v_flex;
+
+impl RepositoryView {
+    pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
+        match action {
+            ManagementAction::Open(tab) => {
+                if let RepositoryState::Ready(data) = &self.state {
+                    self.management.set_remotes(data.remotes.clone());
+                }
+                self.show_subview(RepositorySubview::History, cx);
+                self.close_panels();
+                self.management.open(tab);
+                if tab == ManagementTab::Worktrees {
+                    self.worktrees_modal.open();
+                }
+                self.load_management(tab, cx);
+            }
+            ManagementAction::Close => {
+                self.management.close();
+                self.settings.close();
+            }
+            ManagementAction::CreateBranch => match self.management.branch_form_sha() {
+                Some(sha) => self.spawn_or_refuse(self.management.create_branch(sha), cx),
+                None => self.refuse_management(copy::BRANCH_TARGET_UNAVAILABLE, cx),
+            },
+            ManagementAction::DismissBranchForm => self.menu_action(MenuAction::Dismiss, cx),
+            ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
+            ManagementAction::RenameRemote(index) => {
+                self.spawn_or_refuse(self.management.rename_remote(index), cx)
+            }
+            ManagementAction::RemoveRemote(index) => self.management.request_remote_removal(index),
+            ManagementAction::SaveStash => {
+                let plan = self.management.save_stash();
+                self.spawn_management_plan(plan, cx);
+            }
+            ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
+            ManagementAction::ForceRemoveWorktree(index) => {
+                self.management.request_force_removal(index)
+            }
+            ManagementAction::RemoveWorktreeWithBranch(index) => {
+                if let Some(request) = self.management.request_removal_with_branch(index) {
+                    self.load_consequence(request, cx);
+                }
+            }
+            ManagementAction::PruneWorktrees => self.management.request_prune(),
+            ManagementAction::BreakLease(index) => self.management.request_lease_break(index),
+            ManagementAction::DropStash(index) => self.management.request_drop(index),
+            ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
+            ManagementAction::PopStash(index) => {
+                self.plan_stash(index, ManagementModel::pop_stash, cx)
+            }
+            ManagementAction::ToggleHealthSelection(index) => {
+                self.management.toggle_health_selection(index)
+            }
+            ManagementAction::RemoveSelected => self.management.request_selected_removal(),
+            ManagementAction::OpenHealthGraph(index) => match self.management.health_tip(index) {
+                Some(oid) => self.reveal_commit(&oid, cx),
+                None => self.refuse_management(copy::HEALTH_NO_TIP, cx),
+            },
+            ManagementAction::SetHealthBaseMenu(true) => match &self.state {
+                RepositoryState::Ready(data) => self.management.open_base_menu(&data.branches),
+                _ => self.refuse_management(copy::REPOSITORY_UNAVAILABLE, cx),
+            },
+            ManagementAction::SetHealthBaseMenu(false) => self.management.close_base_menu(),
+            ManagementAction::PickHealthBase(index) => {
+                if self.management.choose_base(index) {
+                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx)
+                } else {
+                    self.management.close_base_menu();
+                    self.refuse_management(copy::HEALTH_BASE_UNKNOWN, cx);
+                }
+            }
+            ManagementAction::SetStaleDays => match self.management.apply_stale_days() {
+                Ok(()) => {
+                    self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx)
+                }
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::ApplyStash(index) => {
+                self.plan_stash(index, ManagementModel::apply_stash, cx)
+            }
+            ManagementAction::InspectSubmodule(index) => {
+                if let Some(path) = self.management.submodule_path(index) {
+                    self.inspect_submodule(path, cx);
+                }
+            }
+            ManagementAction::InitSubmodule(_)
+            | ManagementAction::SyncSubmoduleUrl(_)
+            | ManagementAction::UpdateSubmodule(_) => {
+                if let Some(plan) = self.management.submodule_plan(action) {
+                    self.spawn_management_plan(plan, cx);
+                }
+            }
+            ManagementAction::RemoveSubmodule(index) => {
+                self.management.request_submodule_removal(index)
+            }
+            ManagementAction::CheckoutSubmoduleCommit(index) => {
+                self.management.request_submodule_checkout(index)
+            }
+            ManagementAction::OpenSubmodule(index) => {
+                if let Some(workdir) = self.management.submodule_workdir(index) {
+                    cx.emit(RepositoryEvent::OpenSubmodule(self.path.join(workdir)));
+                }
+            }
+            ManagementAction::CloseInspection => self.management.close_inspection(),
+            ManagementAction::CopyOid(field) => {
+                if let Some(oid) = self.management.inspector_copy(field) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(oid));
+                }
+            }
+            ManagementAction::PullSubtree(index) => {
+                self.act_on_subtree(SubtreeMode::Pull, index, cx)
+            }
+            ManagementAction::PushSubtree(index) => {
+                self.act_on_subtree(SubtreeMode::Push, index, cx)
+            }
+            ManagementAction::SubmitSubtree => {
+                self.spawn_subtree_or_refuse(self.management.submit_subtree(), cx)
+            }
+            ManagementAction::RefreshSubmodules => self.reload(cx),
+            ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
+            ManagementAction::ToggleSubtreeForm => self.management.toggle_subtree_form(),
+            ManagementAction::CopySubtreeSplit(index) => self.copy_subtree_oid(index, false, cx),
+            ManagementAction::CopySubtreeLastSync(index) => self.copy_subtree_oid(index, true, cx),
+            ManagementAction::Confirm => {
+                if self.management.pending_blocked() {
+                    let refusal = self.management.pending_refusal();
+                    self.management.cancel();
+                    self.refuse_management(refusal, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(lease_id) = self.management.take_lease_break() {
+                    self.spawn_lease_break(lease_id, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(selected) = self.management.confirm_selected_removal() {
+                    match selected {
+                        Ok(batch) => self.spawn_management_batch(batch, cx),
+                        Err(refusal) => self.refuse_management(refusal.line(), cx),
+                    }
+                } else {
+                    let plan = match &self.state {
+                        RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
+                        _ => None,
+                    };
+                    if let Some(plan) = plan {
+                        self.spawn_management_plan(plan, cx);
+                    }
+                }
+            }
+            ManagementAction::ToggleOption => self.management.toggle_option(),
+            ManagementAction::OpenWorktree(index) => {
+                match self.management.worktree_path(index).map(PathBuf::from) {
+                    Some(path) => cx.emit(RepositoryEvent::Open(path)),
+                    None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
+                }
+            }
+            ManagementAction::WorktreeMenu(index, position) => {
+                let target =
+                    self.management.worktree_target(index).ok_or(copy::REFUSAL_TARGET_CHANGED);
+                self.open_context_menu(target, position, cx);
+            }
+            ManagementAction::Cancel => self.management.cancel(),
+        }
+        cx.notify();
+    }
+
+    fn act_on_subtree(&mut self, mode: SubtreeMode, index: usize, cx: &mut Context<Self>) {
+        match self.management.draft_subtree(mode, index) {
+            Ok(true) => cx.notify(),
+            Ok(false) => self.spawn_subtree_or_refuse(self.management.submit_subtree(), cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
+    }
+
+    fn copy_subtree_oid(&mut self, index: usize, last_sync: bool, cx: &mut Context<Self>) {
+        match self.management.subtree_oid(index, last_sync) {
+            Ok(oid) => cx.write_to_clipboard(ClipboardItem::new_string(oid)),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
+    }
+
+    pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
+        match tab {
+            ManagementTab::Worktrees => self.load_leases(cx),
+            ManagementTab::Stashes
+            | ManagementTab::Submodules
+            | ManagementTab::Subtrees
+            | ManagementTab::Remotes => {}
+            ManagementTab::BranchHealth => {
+                let base = match &self.state {
+                    RepositoryState::Ready(data) => self
+                        .management
+                        .health_base()
+                        .filter(|base| data.branches.iter().any(|branch| branch.full_name == *base))
+                        .map(str::to_owned)
+                        .or_else(|| data.head_branch().map(|branch| branch.full_name.clone())),
+                    _ => None,
+                };
+                match base {
+                    Some(base_ref) => {
+                        let reading = self.runtime.branch_hygiene(
+                            self.path.clone(),
+                            base_ref,
+                            self.management.stale_after_days(),
+                        );
+                        self.spawn_management_read(
+                            copy::JOB_LOADING_BRANCH_HEALTH,
+                            copy::BRANCH_HEALTH_LOAD_FAILED,
+                            reading,
+                            ManagementModel::set_hygiene,
+                            cx,
+                        );
+                    }
+                    None => {
+                        self.management.close();
+                        self.refuse_management(copy::HEALTH_NO_BASE, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn plan_stash(
+        &mut self,
+        index: usize,
+        plan: fn(&[StashEntry], usize) -> Option<ManagementPlan>,
+        cx: &mut Context<Self>,
+    ) {
+        if let RepositoryState::Ready(data) = &self.state
+            && let Some(plan) = plan(&data.stashes, index)
+        {
+            self.spawn_management_plan(plan, cx);
+        }
+    }
+
+    pub(super) fn refuse_management(&mut self, line: &'static str, cx: &mut Context<Self>) {
+        self.warn(line, None, cx);
+    }
+
+    fn push_management_lines(
+        &mut self,
+        severity: MessageSeverity,
+        summary: &'static str,
+        lines: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        self.messages.update(cx, |messages, cx| messages.push_lines(severity, summary, lines, cx));
+    }
+
+    fn spawn_management_read<T: Send + 'static>(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        reading: RuntimeFuture<T>,
+        apply: fn(&mut ManagementModel, T),
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(job, reading, cx, move |view, outcome, cx| match outcome {
+            Ok(value) => apply(&mut view.management, value),
+            Err(error) => view.report_operation_error(failure, &error, cx),
+        });
+    }
+
+    fn inspect_submodule(&mut self, path: String, cx: &mut Context<Self>) {
+        let reading = self.runtime.inspect_submodule(self.path.clone(), path.clone());
+        self.spawn_tracked(
+            copy::JOB_INSPECTING_SUBMODULE,
+            reading,
+            cx,
+            move |this, outcome, cx| match outcome {
+                Ok(inspection) => {
+                    if this.management.set_inspection(inspection) {
+                        this.submodule_modal.open();
+                    }
+                    this.load_submodule_history(cx);
+                }
+                Err(error) => {
+                    let retry = this.retry_action(copy::RETRY, cx, move |view, cx| {
+                        view.inspect_submodule(path.clone(), cx)
+                    });
+                    this.report_operation_error_with_action(
+                        copy::SUBMODULE_INSPECT_FAILED,
+                        &error,
+                        Some(retry),
+                        cx,
+                    );
+                }
+            },
+        );
+    }
+
+    fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
+        let ConsequenceRequest { operation, worktree_path, generation } = request;
+        let reading = self.runtime.preview_destructive(self.path.clone(), operation);
+        self.spawn_tracked(copy::JOB_PREVIEWING_REMOVAL, reading, cx, move |view, outcome, cx| {
+            let read = match outcome {
+                Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
+                Err(error) => {
+                    view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
+                    ConsequenceRead::Failed
+                }
+            };
+            view.management.set_consequence(&worktree_path, generation, read);
+            cx.notify();
+        });
+    }
+
+    fn load_leases(&mut self, cx: &mut Context<Self>) {
+        let generation = self.lease_loads.begin();
+        self.management.begin_lease_read();
+        let reading = self.runtime.agent_leases(self.path.clone());
+        self.spawn_single_flight(
+            LoadKind::Leases,
+            copy::JOB_LOADING_LEASES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                if view.lease_loads.admits(generation) {
+                    view.apply_leases(outcome, cx);
+                }
+            },
+        );
+    }
+
+    fn apply_leases(&mut self, outcome: Result<Vec<AgentWorktreeLease>>, cx: &mut Context<Self>) {
+        let listing = Listing::from_read(outcome);
+        if !listing.superseded() {
+            let repository = Some(self.repository_label.clone());
+            self.messages.update(cx, |messages, cx| {
+                messages.report_listing(
+                    LEASES_MESSAGE_GROUP,
+                    MessageKind::RepositoryWorktreesFailed,
+                    repository,
+                    copy::LEASES_LOAD_FAILED,
+                    listing.failure(),
+                    cx,
+                )
+            });
+        }
+        self.management.set_leases(listing);
+    }
+
+    fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
+        let working = self.runtime.break_agent_lease(self.path.clone(), lease_id);
+        self.spawn_tracked(
+            copy::JOB_BREAKING_LEASE,
+            working,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(()) => {
+                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    view.load_management(ManagementTab::Worktrees, cx);
+                }
+                Err(error) => view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx),
+            },
+        );
+    }
+
+    pub(super) fn spawn_or_refuse(
+        &mut self,
+        planned: core::result::Result<ManagementPlan, ManagementRefusal>,
+        cx: &mut Context<Self>,
+    ) {
+        match planned {
+            Ok(plan) => self.spawn_management_plan(plan, cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
+    }
+
+    fn spawn_subtree_or_refuse(
+        &mut self,
+        planned: core::result::Result<SubtreeSubmission, ManagementRefusal>,
+        cx: &mut Context<Self>,
+    ) {
+        match planned {
+            Ok(SubtreeSubmission::Mutate(plan)) => self.spawn_management_plan(plan, cx),
+            Ok(SubtreeSubmission::Push(plan)) => self.spawn_subtree_push(plan, cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
+    }
+
+    fn spawn_subtree_push(&mut self, plan: SubtreePushPlan, cx: &mut Context<Self>) {
+        let SubtreePushPlan { request, job, failure } = plan;
+        let pushing = self.runtime.transport(
+            self.path.clone(),
+            TransportOperation::PushSubtree { request },
+            None,
+        );
+        let working = async move {
+            let settlement = pushing.await?;
+            let warning = settlement.warning;
+            match settlement.result? {
+                TransportResult::PushSubtree(outcome) => Ok((outcome, warning)),
+                _ => Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() }),
+            }
+        };
+        self.ref_mutations += 1;
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.ref_mutations = view.ref_mutations.saturating_sub(1);
+            match outcome {
+                Ok((outcome, warning)) => {
+                    view.announce(copy::MANAGEMENT_DONE, cx);
+                    let skipped = outcome.skipped.lines();
+                    if !skipped.is_empty() {
+                        view.push_management_lines(
+                            MessageSeverity::Warning,
+                            copy::SUBTREE_PUSH_SKIPPED,
+                            &skipped,
+                            cx,
+                        );
+                    }
+                    if let Some(warning) = warning {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(
+                                MessageSeverity::Warning,
+                                warning,
+                                None,
+                                None,
+                                cx,
+                            )
+                        });
+                    }
+                    view.management.clear_drafts();
+                }
+                Err(error) => view.report_operation_error(failure, &error, cx),
+            }
+            view.reload(cx);
+        });
+    }
+
+    fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
+        self.spawn_management_batch(plan.into(), cx);
+    }
+
+    fn spawn_management_batch(&mut self, batch: ManagementBatch, cx: &mut Context<Self>) {
+        let ManagementBatch { operations, skip_labels, job, failure } = batch;
+        self.release_shown_stash(&operations);
+        let reinspect = operations.iter().any(|operation| {
+            matches!(
+                operation,
+                MutationOperation::CheckoutSubmoduleCommit { .. }
+                    | MutationOperation::UpdateSubmoduleToRecordedCommit { .. }
+                    | MutationOperation::InitSubmodule { .. }
+            )
+        });
+        let removes_submodule = operations
+            .iter()
+            .any(|operation| matches!(operation, MutationOperation::RemoveSubmodule { .. }));
+        let working = self.runtime.mutate_each(self.path.clone(), operations);
+        self.ref_mutations += 1;
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.ref_mutations = view.ref_mutations.saturating_sub(1);
+            let results = match outcome {
+                Ok(results) => results,
+                Err(error) => vec![Err(error)],
+            };
+            let mut failed = false;
+            for (index, error) in results
+                .iter()
+                .enumerate()
+                .filter_map(|(i, result)| result.as_ref().err().map(|e| (i, e)))
+            {
+                match skip_labels.get(index).zip(branch_busy_blocker(error)) {
+                    Some((name, blocker)) => view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Warning,
+                            copy::health_skipped_busy(name, &blocker),
+                            None,
+                            None,
+                            cx,
+                        )
+                    }),
+                    None => {
+                        failed = true;
+                        view.report_operation_error(failure, error, cx);
+                    }
+                }
+            }
+            if !failed {
+                let attention =
+                    results.iter().flatten().flat_map(result_attention).collect::<Vec<_>>();
+                if attention.is_empty() {
+                    view.announce(copy::MANAGEMENT_DONE, cx);
+                } else {
+                    view.push_management_lines(
+                        MessageSeverity::Error,
+                        copy::MANAGEMENT_NEEDS_ATTENTION,
+                        &attention,
+                        cx,
+                    );
+                }
+                view.management.clear_drafts();
+                if removes_submodule {
+                    view.management.close_inspection();
+                }
+            }
+            view.reload(cx);
+            if let Some(path) =
+                view.management.inspected_path().map(str::to_owned).filter(|_| reinspect)
+            {
+                view.inspect_submodule(path, cx);
+            }
+            if let Some(tab) = view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
+            {
+                view.load_management(tab, cx);
+            }
+        });
+    }
+
+    pub(super) fn management_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let active = self.management.tab()?;
+        let enabled = matches!(self.state, RepositoryState::Ready(_));
+        Some(management_toolbar(Some(active), enabled, &self.management_handler(cx)))
+    }
+
+    pub(super) fn management_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let tab = self.management.tab()?;
+        let handler = self.management_handler(cx);
+        let picker = self
+            .management
+            .base_label()
+            .filter(|_| tab == ManagementTab::BranchHealth)
+            .map(|label| health_base_picker(label, self.management.base_choices(), &handler));
+        let form = self.management_form(cx);
+        let form = match picker {
+            Some(picker) => Some(v_flex().min_w_0().gap_2().child(picker).children(form)),
+            None => form,
+        };
+        Some(management_panel(
+            tab,
+            &self.management.body(&data.stashes),
+            form,
+            self.page_confirmation(&data.stashes),
+            &self.management.consequence_view(),
+            &handler,
+        ))
+    }
+
+    pub(super) fn page_confirmation(
+        &self,
+        stashes: &[StashEntry],
+    ) -> Option<ManagementConfirmation> {
+        self.management
+            .confirmation(stashes)
+            .filter(|_| !(self.submodule_modal_open() && self.management.submodule_confirming()))
+    }
+
+    fn form_spec(&self) -> Option<ManagementInput> {
+        if self.management.branch_form_open() {
+            return Some(BRANCH_INPUT);
+        }
+        match self.management.tab()? {
+            ManagementTab::Subtrees => self.management.subtree_input(),
+            other => other.input(),
+        }
+    }
+
+    pub(super) fn management_form(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let spec = self.form_spec()?;
+        let shell = div().track_focus(&self.management_focus);
+        let form = ManagementForm {
+            spec,
+            drafts: self.management.drafts(),
+            option_enabled: self.management.option_enabled(),
+        };
+        Some(management_form(
+            form,
+            shell,
+            &self.management_handler(cx),
+            &self.draft_edit_handler(cx),
+        ))
+    }
+
+    pub(super) fn draft_edit_handler(&self, cx: &mut Context<Self>) -> ActionHandler<DraftEdit> {
+        let entity = cx.entity();
+        Rc::new(move |edit: DraftEdit, cx: &mut App| {
+            entity.update(cx, |view, cx| {
+                view.management.focus_field(edit.index);
+                view.management.edit_focused(|_| Some(edit.text));
+                cx.notify();
+            })
+        })
+    }
+
+    pub(super) fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {
+        Self::bind(&cx.entity(), Self::management_action)
+    }
+}
+
+fn result_attention(result: &MutationResult) -> Vec<String> {
+    let staged = match result {
+        MutationResult::PruneWorktrees(pruned) => pruned.staged_path_outcomes.as_slice(),
+        _ => &[],
+    }
+    .iter()
+    .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
+    .map(|outcome| outcome.path.clone());
+    let cleanup = result
+        .cleanup_recovery()
+        .iter()
+        .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
+        .map(cleanup_line);
+    staged.chain(cleanup).collect()
+}
+
+fn cleanup_line(outcome: &MergeCleanupRecoveryOutcome) -> String {
+    copy::cleanup_recovery_line(&outcome.path, outcome.detail.as_deref(), &outcome.recovery_command)
+}

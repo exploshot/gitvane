@@ -10,6 +10,7 @@ const OLD_PREFIX: &str = "a/";
 const NEW_PREFIX: &str = "b/";
 const BINARY_NOTICE: &str = "Binary files differ\n";
 const STAT_BAR_LIMIT: usize = 70;
+const SCORE_WIDTH: usize = 3;
 const UNKNOWN_PATH: &str = "(unknown)";
 const HUNKS_TITLE: &str = "Hunks";
 const HUNKS_HEADERS: [&str; 2] = ["ID", "HEADER"];
@@ -81,20 +82,36 @@ fn render_line(line: &DiffLine) -> String {
     format!("{marker}{content}\n")
 }
 
-pub fn names(files: &[DiffFileSummary]) -> String {
+pub fn names(files: &[DiffFileSummary], with_status: bool) -> String {
     let mut output = String::new();
     for file in files {
-        output.push_str(&path_label(&file.old_path, &file.new_path));
+        if with_status {
+            output.push_str(status_letter(file.status));
+            if let Some(score) = file.similarity {
+                output.push_str(&format!("{score:0SCORE_WIDTH$}"));
+            }
+            output.push('\t');
+            if matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied)
+                && let Some(old) = &file.old_path
+            {
+                output.push_str(&sanitize(old));
+                output.push('\t');
+            }
+        }
+        output.push_str(&display_path(&file.new_path, &file.old_path));
         output.push('\n');
     }
     output
 }
 
-fn path_label(old_path: &Option<String>, new_path: &Option<String>) -> String {
-    match (old_path, new_path) {
-        (_, Some(new)) => sanitize(new),
-        (Some(old), None) => sanitize(old),
-        (None, None) => UNKNOWN_PATH.to_owned(),
+fn status_letter(status: DiffFileStatus) -> &'static str {
+    match status {
+        DiffFileStatus::Added => "A",
+        DiffFileStatus::Modified => "M",
+        DiffFileStatus::Deleted => "D",
+        DiffFileStatus::Renamed => "R",
+        DiffFileStatus::Copied => "C",
+        DiffFileStatus::TypeChanged => "T",
     }
 }
 

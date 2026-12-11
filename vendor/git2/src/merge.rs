@@ -543,14 +543,7 @@ mod tests {
         assert_eq!(merge_file_result.path(), Ok(Some("file")));
         assert_eq!(
             String::from_utf8_lossy(merge_file_result.content()).to_string(),
-            r"<<<<<<< ours
-foo
-||||||| ancestor
-base
-=======
-bar
->>>>>>> theirs
-",
+            "<<<<<<< ours\nfoo\n||||||| ancestor\nbase\n=======\nbar\n>>>>>>> theirs\n",
         );
     }
 }

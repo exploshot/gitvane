@@ -175,10 +175,9 @@ impl Fixture {
         let error = operation(self.path(), selection).expect_err("selection must be refused");
         assert!(matches!(
             error,
-            shared_errors::Error::Staging {
-                operation: "validate_selection" | "unsupported_partial",
-                ..
-            } | shared_errors::Error::Validation { .. }
+            shared_errors::Error::StaleHunkSelection
+                | shared_errors::Error::Staging { operation: "unsupported_partial", .. }
+                | shared_errors::Error::Validation { .. }
         ));
         assert_eq!(self.repository_files(), repository_files);
         assert_eq!(self.worktree(), files);
@@ -210,6 +209,31 @@ fn round_trip(name: &str, old: &[u8], new: &[u8]) {
     assert_eq!(std::fs::read(fixture.directory.path().join(name)).unwrap(), old);
     assert_eq!(std::fs::read(fixture.repo.path().join("index")).unwrap(), index);
     assert_eq!(fixture.unselected(), untouched);
+}
+
+#[test]
+fn single_file_diff_selection_round_trips_through_partial_staging() {
+    let fixture = Fixture::new("selected.txt", b"before\n", b"after\n");
+    let workdir = git_engine::get_diff_file(
+        fixture.path(),
+        &shared_types::DiffTarget::WorkdirToIndex,
+        "selected.txt",
+    )
+    .unwrap();
+    assert!(!workdir.hunks.is_empty());
+    let selection = workdir.hunks[0].selection.as_ref().unwrap();
+    git_engine::stage_hunk(fixture.path(), selection).unwrap();
+    assert_eq!(fixture.index_content("selected.txt"), b"after\n");
+    let staged = git_engine::get_diff_file(
+        fixture.path(),
+        &shared_types::DiffTarget::IndexToHead,
+        "selected.txt",
+    )
+    .unwrap();
+    assert!(!staged.hunks.is_empty());
+    let selection = staged.hunks[0].selection.as_ref().unwrap();
+    git_engine::unstage_hunk(fixture.path(), selection).unwrap();
+    assert_eq!(fixture.index_content("selected.txt"), b"before\n");
 }
 
 #[test]

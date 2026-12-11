@@ -1,0 +1,2089 @@
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use chrono::{DateTime, FixedOffset, Utc};
+use gitvane_core::ci_finished::{
+    CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
+};
+use gitvane_core::issue_references::ReferenceBinding;
+use gitvane_core::provider_adapter::ProviderCommentWrite;
+use gpui::SharedString;
+use providers::avatar::AvatarOrigin;
+use shared_errors::{Error, Result};
+use shared_types::provider::{
+    ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
+    ProviderCheck, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
+    ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
+    ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeRequest,
+    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview,
+    ProviderPullRequestTimeline, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
+    ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
+    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState,
+    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
+};
+use shared_types::review_marks::ReviewMarkSet;
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffLine, DiffSide, ReviewAnalysisScope, SuggestionApplyRequest,
+    TrackerIssuePreview, WorkspaceReview,
+};
+use unicode_segmentation::UnicodeSegmentation;
+use workspace_runtime::file_hotspots::FileHotspot;
+use workspace_runtime::review_inventory::LocalReviewFile;
+
+use crate::atoms::{AvatarSource, BadgeTone};
+use crate::copy;
+use crate::messages::escape_control;
+use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
+use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
+use crate::model::person_picture::login_picture;
+use crate::model::rebase::short_oid;
+use crate::model::release::natural;
+use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
+use crate::model::review_drafts::line_in;
+use crate::model::review_timeline::{
+    TimelineEntry, ci_finished_entry, timeline_entries, timeline_rows,
+};
+use crate::model::times::{epoch_seconds, local_label, relative_short};
+use crate::model::{
+    Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
+    LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
+    ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
+    ThreadWrite, TimelineRow, WriteKey, anchored_original, card_thread_block, is_image_path,
+    issue_key_texts, parse_hunk, place, state_pill, wrapping_step,
+};
+use crate::theme;
+
+fn thread_write_unavailable() -> Error {
+    Error::Validation { reason: copy::THREAD_WRITE_UNAVAILABLE.to_owned() }
+}
+
+const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
+const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
+const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
+const DIRECTORY_SEPARATOR: char = '/';
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ReviewSideTab {
+    #[default]
+    Overview,
+    Threads,
+    Checks,
+    Pending,
+    Analysis,
+}
+
+impl ReviewSideTab {
+    pub const ORDERED: [Self; 5] =
+        [Self::Overview, Self::Analysis, Self::Threads, Self::Checks, Self::Pending];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewThreadState {
+    Unresolved,
+    Resolved,
+    Outdated,
+    Conversation,
+}
+
+impl ReviewThreadState {
+    pub const ORDERED: [Self; 4] =
+        [Self::Unresolved, Self::Resolved, Self::Outdated, Self::Conversation];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReviewThreadsStatus {
+    #[default]
+    Loading,
+    Loaded,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewThreadComment {
+    pub node_id: Option<String>,
+    pub kind: Option<ProviderCommentKind>,
+    pub author: SharedString,
+    pub picture: Option<AvatarSource>,
+    pub bot: bool,
+    pub association: Option<ProviderAuthorAssociation>,
+    pub created_at: SharedString,
+    pub edited: bool,
+    pub body: SharedString,
+    pub segments: Vec<BodySegment>,
+    pub reactions: Vec<ProviderReactionGroup>,
+    pub minimized: Option<ProviderMinimizedReason>,
+    pub permissions: Option<ProviderCommentPermissions>,
+    pub review_state: Option<ProviderReviewState>,
+    pub viewer_can_dismiss: bool,
+}
+
+impl ReviewThreadComment {
+    fn permitted(&self, grant: impl Fn(&ProviderCommentPermissions) -> bool) -> bool {
+        self.node_id.is_some() && self.permissions.as_ref().is_some_and(grant)
+    }
+
+    pub fn can_react(&self) -> bool {
+        self.kind.is_some() && self.permitted(|permissions| permissions.react)
+    }
+
+    pub fn can_edit(&self) -> bool {
+        self.kind == Some(ProviderCommentKind::ReviewThreadComment)
+            && self.permitted(|permissions| permissions.update)
+    }
+
+    pub fn can_delete(&self) -> bool {
+        self.kind == Some(ProviderCommentKind::ReviewThreadComment)
+            && self.permitted(|permissions| permissions.delete)
+    }
+
+    pub fn can_dismiss(&self) -> bool {
+        self.kind == Some(ProviderCommentKind::ReviewSummary)
+            && self.node_id.is_some()
+            && self.viewer_can_dismiss
+            && matches!(
+                self.review_state,
+                Some(ProviderReviewState::Approved | ProviderReviewState::ChangesRequested)
+            )
+    }
+
+    pub fn can_minimize(&self) -> bool {
+        self.kind.is_some()
+            && self.minimized.is_none()
+            && self.permitted(|permissions| permissions.minimize)
+    }
+
+    pub fn is_minimized(&self) -> bool {
+        self.minimized.is_some()
+    }
+
+    pub fn shows_reactions(&self) -> bool {
+        !self.reactions.is_empty() || self.can_react()
+    }
+
+    pub fn shows_actions(&self) -> bool {
+        self.can_edit()
+            || self.can_delete()
+            || self.can_dismiss()
+            || self.can_minimize()
+            || self.is_minimized()
+    }
+
+    pub fn control_rows(&self) -> usize {
+        usize::from(self.shows_reactions()) + usize::from(self.shows_actions())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewThread {
+    pub id: Option<String>,
+    pub root_comment_id: Option<String>,
+    pub can_reply: Option<bool>,
+    pub can_resolve: Option<bool>,
+    pub state: ReviewThreadState,
+    pub location: SharedString,
+    pub path: Option<String>,
+    pub line: Option<u64>,
+    pub outdated: bool,
+    pub anchor: Option<ThreadAnchor>,
+    pub hunk: Option<Vec<HunkLine>>,
+    pub raw_original: Option<Vec<String>>,
+    pub comments: Vec<ReviewThreadComment>,
+}
+
+pub struct SuggestionRange<'a> {
+    pub first: u32,
+    pub last: u32,
+    pub original: &'a [String],
+    pub suggested: &'a [String],
+}
+
+impl ReviewThread {
+    pub fn started_by_bot(&self) -> bool {
+        self.comments.first().is_some_and(|comment| comment.bot)
+    }
+
+    pub fn last_preview(&self) -> Option<String> {
+        let comment = self.comments.iter().rev().find(|comment| !comment.is_minimized())?;
+        let mut text = String::new();
+        for word in comment.body.split_whitespace() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+            if text.graphemes(true).nth(theme::REVIEW_THREAD_PREVIEW_GRAPHEMES).is_some() {
+                break;
+            }
+        }
+        let text = escape_control(&text);
+        let mut graphemes = text.graphemes(true);
+        let head: String =
+            graphemes.by_ref().take(theme::REVIEW_THREAD_PREVIEW_GRAPHEMES).collect();
+        Some(match graphemes.next() {
+            Some(_) => copy::truncated_preview(&head),
+            None => head,
+        })
+    }
+
+    pub fn suggestion_range<'a>(
+        &'a self,
+        comment: &'a ReviewThreadComment,
+    ) -> Option<SuggestionRange<'a>> {
+        let ThreadSlot::Line { side: DiffSide::New, first, line } = self.anchor.as_ref()?.slot
+        else {
+            return None;
+        };
+        let mut suggestions = comment.segments.iter().filter_map(|segment| match segment {
+            BodySegment::Suggestion { original, suggested } => Some((original, suggested)),
+            BodySegment::Markdown(_) => None,
+        });
+        let (original, suggested) = suggestions.next().filter(|_| suggestions.next().is_none())?;
+        let anchored = usize::try_from(line.checked_sub(first)?.checked_add(1)?).ok()?;
+        let raw = self.raw_original.as_deref()?;
+        (original.len() == anchored && raw.len() == anchored).then_some(SuggestionRange {
+            first,
+            last: line,
+            original: raw,
+            suggested: suggested.as_slice(),
+        })
+    }
+
+    pub fn replyable(&self) -> bool {
+        self.can_reply == Some(true) && self.id.is_some() && self.root_comment_id.is_some()
+    }
+
+    pub fn resolvable(&self) -> bool {
+        self.can_resolve == Some(true) && self.id.is_some()
+    }
+
+    pub fn control_rows(&self) -> usize {
+        usize::from(self.replyable() || self.resolvable())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReviewCheckState {
+    Failed,
+    Running,
+    Passed,
+    Skipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewCheck {
+    pub job_id: Option<String>,
+    pub name: SharedString,
+    pub state: ReviewCheckState,
+    pub workflow: Option<SharedString>,
+    pub url: Option<String>,
+    pub outdated: bool,
+    pub duration: CheckDuration,
+    pub bar: Option<CheckBar>,
+    pub run_id: Option<String>,
+    pub run_number: Option<u64>,
+    pub attempt: Option<u32>,
+    pub failure_excerpt: Option<SharedString>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRun {
+    pub label: Option<String>,
+    pub started: Option<i64>,
+    pub attempt: Option<u32>,
+    pub total: Option<SharedString>,
+    pub rows: Range<usize>,
+}
+
+struct CheckRows {
+    rows: Vec<ReviewCheck>,
+    runs: Vec<CheckRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckBar {
+    pub percent: u8,
+    pub hint: SharedString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckDuration {
+    NotFinished,
+    Elapsed { label: SharedString, span: Duration },
+    Unavailable,
+}
+
+impl CheckDuration {
+    pub fn label(&self) -> Option<SharedString> {
+        match self {
+            Self::NotFinished => None,
+            Self::Elapsed { label, .. } => Some(label.clone()),
+            Self::Unavailable => Some(SharedString::from(copy::REVIEW_CHECK_DURATION_UNAVAILABLE)),
+        }
+    }
+
+    fn span(&self) -> Option<Duration> {
+        match self {
+            Self::Elapsed { span, .. } => Some(*span),
+            Self::NotFinished | Self::Unavailable => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct IssueOption {
+    key: SharedString,
+    summary: SharedString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueMenuEntry {
+    pub key: SharedString,
+    pub label: SharedString,
+    pub linked: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewTarget {
+    pub connection_id: String,
+    pub remote_id: String,
+    pub full_path: String,
+    pub web_url: Option<String>,
+    pub avatar_origin: AvatarOrigin,
+    pub can_write: Option<bool>,
+    pub number: u64,
+    pub title: String,
+    pub state: Option<PillView>,
+    pub summary: Option<Arc<ReviewSummary>>,
+    pub stack_designation: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ReviewKey {
+    connection_id: String,
+    remote_id: String,
+    number: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewAvailability {
+    Loading,
+    Ready,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ReviewLookup {
+    #[default]
+    Absent,
+    Unavailable,
+    Open(Box<ReviewTarget>),
+}
+
+impl ReviewTarget {
+    pub fn from_row(row: &PullRequestRowView) -> Self {
+        Self {
+            connection_id: row.connection_id.clone(),
+            remote_id: row.repository_remote_id.clone(),
+            full_path: row.repository.clone(),
+            web_url: row.repository_web_url.clone(),
+            avatar_origin: row.avatar_origin.clone(),
+            can_write: row.repository_can_write,
+            number: row.number,
+            title: row.title.clone(),
+            state: row.detail.state.as_ref().map(state_pill),
+            summary: row.detail.summary.clone(),
+            stack_designation: row.detail.stack_designation.clone(),
+        }
+    }
+
+    pub fn repository(&self) -> Result<ProviderRepository> {
+        let web_url = self.web_url.clone().ok_or_else(|| Error::Validation {
+            reason: copy::REVIEW_REPOSITORY_UNRESOLVED.to_owned(),
+        })?;
+        Ok(ProviderRepository {
+            connection_id: self.connection_id.clone(),
+            remote_id: self.remote_id.clone(),
+            full_path: self.full_path.clone(),
+            web_url,
+            can_write: self.can_write == Some(true),
+        })
+    }
+
+    pub fn key(&self) -> ReviewKey {
+        ReviewKey {
+            connection_id: self.connection_id.clone(),
+            remote_id: self.remote_id.clone(),
+            number: self.number,
+        }
+    }
+
+    pub fn footer_label(&self) -> String {
+        copy::review_footer_label(&self.full_path, self.number)
+    }
+
+    pub fn workspace_review(&self) -> WorkspaceReview {
+        WorkspaceReview {
+            connection_id: self.connection_id.clone(),
+            remote_id: self.remote_id.clone(),
+            full_path: self.full_path.clone(),
+            number: self.number,
+        }
+    }
+
+    pub fn tab_title(&self) -> String {
+        copy::review_heading(self.number, &self.title)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupFile<'a> {
+    Loaded(usize, &'a FileEntry),
+    Unloaded(&'a str),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewRow {
+    File {
+        index: usize,
+        depth: usize,
+        label: SharedString,
+        entry: FileEntry,
+        reviewed: bool,
+        hotspot: Option<u32>,
+        unresolved: Option<usize>,
+    },
+    Directory {
+        path: String,
+        label: SharedString,
+        depth: usize,
+        files: usize,
+        reviewed: usize,
+        collapsed: bool,
+    },
+}
+
+pub struct ProviderReviewModel {
+    target: ReviewTarget,
+    gate: LoadGate,
+    failed: bool,
+    files_unavailable: bool,
+    request: Option<ProviderChangeRequest>,
+    parsed_issue_keys: Vec<SharedString>,
+    stored_issue_keys: Vec<SharedString>,
+    issue_options: Vec<IssueOption>,
+    issue_options_loaded: bool,
+    offered: Vec<ProviderReviewAction>,
+    form: ReviewForm,
+    files: Vec<ProviderChangedFile>,
+    files_cursor: Option<String>,
+    files_capped: bool,
+    local_from: Option<usize>,
+    marks: ReviewMarks,
+    hotspots: HashMap<String, u32>,
+    selected: Option<usize>,
+    collapsed: HashSet<String>,
+    entries: Vec<FileEntry>,
+    rows: Vec<ReviewRow>,
+    diff: DiffModel,
+    side_tab: ReviewSideTab,
+    threads: Vec<Arc<ReviewThread>>,
+    pending_review: Option<ProviderPendingReview>,
+    unresolved: HashMap<String, usize>,
+    thread_cursor: Option<(String, Option<u64>, Option<String>)>,
+    threads_status: ReviewThreadsStatus,
+    timeline: Vec<TimelineEntry>,
+    ci_finished: Option<TimelineEntry>,
+    ci_failure: Option<Error>,
+    timeline_commit_count: Option<u32>,
+    checks: Vec<ReviewCheck>,
+    check_runs: Vec<CheckRun>,
+    rerunning_jobs: HashSet<String>,
+    confirming_rerun: Option<String>,
+    copied_branch: Option<CopiedBranch>,
+    branch_copies: u64,
+    description_expanded: bool,
+    description_overflows: bool,
+    fetched_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchSide {
+    Source,
+    Target,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CopiedBranch {
+    side: BranchSide,
+    generation: u64,
+}
+
+impl ProviderReviewModel {
+    pub fn new(target: ReviewTarget) -> Self {
+        let mut diff = DiffModel::default();
+        diff.set_anchoring(Anchoring::Commenting);
+        Self {
+            target,
+            gate: LoadGate::default(),
+            failed: false,
+            files_unavailable: false,
+            request: None,
+            parsed_issue_keys: Vec::new(),
+            stored_issue_keys: Vec::new(),
+            issue_options: Vec::new(),
+            issue_options_loaded: false,
+            offered: Vec::new(),
+            form: ReviewForm::default(),
+            files: Vec::new(),
+            files_cursor: None,
+            files_capped: false,
+            local_from: None,
+            marks: ReviewMarks::default(),
+            hotspots: HashMap::new(),
+            selected: None,
+            collapsed: HashSet::new(),
+            entries: Vec::new(),
+            rows: Vec::new(),
+            diff,
+            side_tab: ReviewSideTab::default(),
+            threads: Vec::new(),
+            pending_review: None,
+            unresolved: HashMap::new(),
+            thread_cursor: None,
+            threads_status: ReviewThreadsStatus::default(),
+            timeline: Vec::new(),
+            ci_finished: None,
+            ci_failure: None,
+            timeline_commit_count: None,
+            checks: Vec::new(),
+            check_runs: Vec::new(),
+            rerunning_jobs: HashSet::new(),
+            confirming_rerun: None,
+            copied_branch: None,
+            branch_copies: 0,
+            description_expanded: false,
+            description_overflows: false,
+            fetched_at: Utc::now(),
+        }
+    }
+
+    pub fn branch_name(&self, side: BranchSide) -> Result<&str> {
+        let request = self.request.as_ref().ok_or_else(|| Error::Validation {
+            reason: copy::REVIEW_BRANCH_UNAVAILABLE.to_owned(),
+        })?;
+        Ok(match side {
+            BranchSide::Source => &request.source_branch,
+            BranchSide::Target => &request.target_branch,
+        })
+    }
+
+    pub fn mark_branch_copied(&mut self, side: BranchSide) -> u64 {
+        self.branch_copies += 1;
+        self.copied_branch = Some(CopiedBranch { side, generation: self.branch_copies });
+        self.branch_copies
+    }
+
+    pub fn clear_branch_copied(&mut self, generation: u64) -> bool {
+        let expired = self.copied_branch.is_some_and(|copied| copied.generation == generation);
+        if expired {
+            self.copied_branch = None;
+        }
+        expired
+    }
+
+    pub fn side_tab(&self) -> ReviewSideTab {
+        self.side_tab
+    }
+
+    pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
+        self.side_tab = tab;
+    }
+
+    pub fn set_description_overflow(&mut self, overflows: bool) {
+        self.description_overflows = overflows;
+    }
+
+    pub fn toggle_description(&mut self) {
+        self.description_expanded = !self.description_expanded;
+    }
+
+    fn thread_at(&self, index: usize) -> Result<&Arc<ReviewThread>> {
+        self.threads.get(index).ok_or_else(thread_write_unavailable)
+    }
+
+    pub fn write_key(&self, write: &ThreadWrite) -> Result<Option<WriteKey>> {
+        let thread_key = |index: usize| {
+            self.thread_at(index)?
+                .id
+                .clone()
+                .map(|id| Some(WriteKey::Thread(id)))
+                .ok_or_else(thread_write_unavailable)
+        };
+        match write {
+            ThreadWrite::Reply { thread_id, .. } => Ok(Some(WriteKey::Thread(thread_id.clone()))),
+            ThreadWrite::Resolve { thread } => thread_key(*thread),
+            ThreadWrite::Delete(at) | ThreadWrite::React(at, _) | ThreadWrite::Minimize(at, _) => {
+                thread_key(at.thread)
+            }
+            ThreadWrite::SubmitPending(_)
+            | ThreadWrite::DeletePending
+            | ThreadWrite::EditPending { .. } => Ok(Some(WriteKey::Pending)),
+            _ => Ok(None),
+        }
+    }
+
+    fn thread_by_id(&self, id: &str) -> Result<&Arc<ReviewThread>> {
+        self.threads
+            .iter()
+            .find(|thread| thread.id.as_deref() == Some(id))
+            .ok_or_else(thread_write_unavailable)
+    }
+
+    fn comment_by_id(&self, id: &str) -> Result<&ReviewThreadComment> {
+        self.threads
+            .iter()
+            .flat_map(|thread| thread.comments.iter())
+            .find(|comment| comment.node_id.as_deref() == Some(id))
+            .ok_or_else(thread_write_unavailable)
+    }
+
+    fn comment_at(
+        &self,
+        at: CommentRef,
+    ) -> Result<(String, ProviderCommentKind, &ReviewThreadComment)> {
+        let comment = self
+            .thread_at(at.thread)?
+            .comments
+            .get(at.comment)
+            .ok_or_else(thread_write_unavailable)?;
+        let id = comment.node_id.clone().ok_or_else(thread_write_unavailable)?;
+        let kind = comment.kind.ok_or_else(thread_write_unavailable)?;
+        Ok((id, kind, comment))
+    }
+
+    pub fn suggestion_request(
+        &self,
+        at: CommentRef,
+        head: Option<String>,
+    ) -> Result<SuggestionApplyRequest> {
+        let thread = self.thread_at(at.thread)?;
+        let comment = thread.comments.get(at.comment).ok_or_else(thread_write_unavailable)?;
+        let range = thread.suggestion_range(comment).ok_or_else(thread_write_unavailable)?;
+        let path = thread.anchor.as_ref().ok_or_else(thread_write_unavailable)?.path.clone();
+        Ok(SuggestionApplyRequest {
+            path,
+            line_start: range.first,
+            line_end: range.last,
+            expected_head: head.ok_or_else(thread_write_unavailable)?,
+            expected_lines: range.original.to_vec(),
+            replacement: range.suggested.to_vec(),
+        })
+    }
+
+    pub fn reply_target(&self, thread: usize) -> Result<ThreadComposeKind> {
+        let thread = self.thread_at(thread)?;
+        Ok(ThreadComposeKind::Reply {
+            thread_id: thread.id.clone().ok_or_else(thread_write_unavailable)?,
+            root_comment_id: thread.root_comment_id.clone().ok_or_else(thread_write_unavailable)?,
+        })
+    }
+
+    pub fn edit_target(&self, at: CommentRef) -> Result<(ThreadComposeKind, String)> {
+        let (comment_id, kind, comment) = self.comment_at(at)?;
+        Ok((ThreadComposeKind::Edit { comment_id, kind }, comment.body.to_string()))
+    }
+
+    pub fn dismiss_target(&self, at: CommentRef) -> Result<ThreadComposeKind> {
+        let (review_id, _, comment) = self.comment_at(at)?;
+        if !comment.can_dismiss() {
+            return Err(thread_write_unavailable());
+        }
+        Ok(ThreadComposeKind::DismissReview { review_id })
+    }
+
+    pub fn pending_edit_target(&self) -> Result<(ThreadComposeKind, String)> {
+        let pending = self.pending_review.as_ref().ok_or_else(thread_write_unavailable)?;
+        Ok((ThreadComposeKind::EditPending, pending.body.clone()))
+    }
+
+    fn pending_id(&self) -> Result<String> {
+        self.pending_review
+            .as_ref()
+            .map(|pending| pending.review_id.clone())
+            .ok_or_else(thread_write_unavailable)
+    }
+
+    pub fn comment_write(
+        &self,
+        write: &ThreadWrite,
+        repository: ProviderRepository,
+        head: Option<String>,
+    ) -> Result<ProviderCommentWrite> {
+        let number = self.target().number;
+        match write {
+            ThreadWrite::Reply { thread_id, root_comment_id, body } => {
+                self.thread_by_id(thread_id)?;
+                Ok(ProviderCommentWrite::Reply(ProviderReplyRequest {
+                    repository,
+                    number,
+                    thread_id: thread_id.clone(),
+                    root_comment_id: root_comment_id.clone(),
+                    body: body.clone(),
+                    expected_head: head.ok_or_else(thread_write_unavailable)?,
+                }))
+            }
+            ThreadWrite::Resolve { thread } => {
+                let thread = self.thread_at(*thread)?;
+                Ok(ProviderCommentWrite::Resolve(ProviderResolveThreadRequest {
+                    repository,
+                    number,
+                    thread_id: thread.id.clone().ok_or_else(thread_write_unavailable)?,
+                    resolved: thread.state != ReviewThreadState::Resolved,
+                }))
+            }
+            ThreadWrite::Edit { comment_id, kind, body } => {
+                self.comment_by_id(comment_id)?;
+                Ok(ProviderCommentWrite::Edit(ProviderEditCommentRequest {
+                    repository,
+                    number,
+                    kind: *kind,
+                    comment_id: comment_id.clone(),
+                    body: body.clone(),
+                }))
+            }
+            ThreadWrite::Delete(at) => {
+                let (comment_id, kind, _) = self.comment_at(*at)?;
+                Ok(ProviderCommentWrite::Delete(ProviderDeleteCommentRequest {
+                    repository,
+                    number,
+                    kind,
+                    comment_id,
+                }))
+            }
+            ThreadWrite::React(at, content) => {
+                let (comment_id, kind, comment) = self.comment_at(*at)?;
+                let reacted = comment
+                    .reactions
+                    .iter()
+                    .any(|group| group.content == *content && group.viewer_reacted);
+                Ok(ProviderCommentWrite::React(ProviderReactRequest {
+                    repository,
+                    number,
+                    kind,
+                    comment_id,
+                    content: *content,
+                    add: !reacted,
+                }))
+            }
+            ThreadWrite::NewThread { path, anchor, body } => {
+                Ok(ProviderCommentWrite::NewThread(ProviderNewThreadRequest {
+                    repository,
+                    number,
+                    expected_head: head.ok_or_else(thread_write_unavailable)?,
+                    path: path.clone(),
+                    anchor: *anchor,
+                    body: body.clone(),
+                }))
+            }
+            ThreadWrite::Conversation { body } => {
+                Ok(ProviderCommentWrite::IssueComment(ProviderIssueCommentRequest {
+                    repository,
+                    number,
+                    body: body.clone(),
+                }))
+            }
+            ThreadWrite::SubmitPending(action) => {
+                let pending = self.pending_review.as_ref().ok_or_else(thread_write_unavailable)?;
+                Ok(ProviderCommentWrite::SubmitPending(ProviderSubmitPendingRequest {
+                    repository,
+                    number,
+                    review_id: pending.review_id.clone(),
+                    expected_head: head.ok_or_else(thread_write_unavailable)?,
+                    action: *action,
+                    body: Some(pending.body.clone()).filter(|body| !body.trim().is_empty()),
+                }))
+            }
+            ThreadWrite::DeletePending => {
+                Ok(ProviderCommentWrite::Delete(ProviderDeleteCommentRequest {
+                    repository,
+                    number,
+                    kind: ProviderCommentKind::ReviewSummary,
+                    comment_id: self.pending_id()?,
+                }))
+            }
+            ThreadWrite::EditPending { body } => {
+                Ok(ProviderCommentWrite::Edit(ProviderEditCommentRequest {
+                    repository,
+                    number,
+                    kind: ProviderCommentKind::ReviewSummary,
+                    comment_id: self.pending_id()?,
+                    body: body.clone(),
+                }))
+            }
+            ThreadWrite::DismissReview { review_id, message } => {
+                Ok(ProviderCommentWrite::DismissReview(ProviderDismissReviewRequest {
+                    repository,
+                    number,
+                    review_id: review_id.clone(),
+                    message: message.clone(),
+                }))
+            }
+            ThreadWrite::Minimize(at, classifier) => {
+                let (comment_id, kind, _) = self.comment_at(*at)?;
+                Ok(ProviderCommentWrite::Minimize(ProviderMinimizeRequest {
+                    repository,
+                    number,
+                    kind,
+                    comment_id,
+                    change: ProviderMinimizeChange::Minimize { classifier: *classifier },
+                }))
+            }
+        }
+    }
+
+    pub fn pending_review(&self) -> Option<&ProviderPendingReview> {
+        self.pending_review.as_ref()
+    }
+
+    pub fn threads(&self) -> &[Arc<ReviewThread>] {
+        &self.threads
+    }
+
+    pub fn threads_status(&self) -> ReviewThreadsStatus {
+        self.threads_status
+    }
+
+    pub fn threads_on(&self, path: &str, range: (u32, u32)) -> Vec<CardThread> {
+        self.threads
+            .iter()
+            .enumerate()
+            .filter(|(_, thread)| thread.path.as_deref() == Some(path))
+            .filter(|(_, thread)| !thread.outdated)
+            .filter_map(|(id, thread)| {
+                let line = i64::try_from(thread.line?).ok().filter(|line| line_in(range, *line))?;
+                let block = card_thread_block(id, thread, self.diff.thread_ui());
+                Some(CardThread { line, block })
+            })
+            .collect()
+    }
+
+    pub fn checks(&self) -> &[ReviewCheck] {
+        &self.checks
+    }
+
+    pub fn check_runs(&self) -> &[CheckRun] {
+        &self.check_runs
+    }
+
+    pub fn rerun_in_flight(&self, job_id: &str) -> bool {
+        self.rerunning_jobs.contains(job_id)
+    }
+
+    pub fn rerun_confirming(&self) -> Option<&str> {
+        self.confirming_rerun.as_deref()
+    }
+
+    pub fn ask_rerun(&mut self, job_id: String) {
+        if !self.rerunning_jobs.contains(&job_id) {
+            self.confirming_rerun = Some(job_id);
+        }
+    }
+
+    pub fn cancel_rerun_confirm(&mut self) -> bool {
+        self.confirming_rerun.take().is_some()
+    }
+
+    pub fn start_rerun(&mut self, job_id: &str) {
+        self.confirming_rerun = None;
+        self.rerunning_jobs.insert(job_id.to_owned());
+        self.checks
+            .iter_mut()
+            .filter(|check| check.job_id.as_deref() == Some(job_id))
+            .for_each(|check| check.state = ReviewCheckState::Running);
+    }
+
+    pub fn end_rerun(&mut self, job_id: &str, delivered: bool) {
+        if !self.rerunning_jobs.remove(job_id) {
+            return;
+        }
+        if !delivered {
+            self.checks
+                .iter_mut()
+                .filter(|check| check.job_id.as_deref() == Some(job_id))
+                .filter(|check| check.state == ReviewCheckState::Running)
+                .for_each(|check| check.state = ReviewCheckState::Failed);
+        }
+    }
+
+    pub fn check_running(&self, job_id: &str) -> bool {
+        self.checks.iter().any(|check| {
+            check.job_id.as_deref() == Some(job_id) && check.state == ReviewCheckState::Running
+        })
+    }
+
+    pub fn check_by_job(&self, job_id: &str) -> Option<&ReviewCheck> {
+        self.checks.iter().find(|check| check.job_id.as_deref() == Some(job_id))
+    }
+
+    pub fn adjacent_unresolved(&self, forward: bool) -> Option<usize> {
+        let (unresolved, _) = self
+            .threads
+            .split_at(self.threads.partition_point(|t| t.state == ReviewThreadState::Unresolved));
+        let order = |thread: &Arc<ReviewThread>| {
+            self.thread_cursor.as_ref().map(|(path, line, id)| {
+                compare_paths(thread.path.as_deref(), Some(path))
+                    .then_with(|| thread.line.cmp(line))
+                    .then_with(|| thread.id.cmp(id))
+            })
+        };
+        let current = if forward {
+            unresolved.iter().rposition(|thread| order(thread).is_some_and(Ordering::is_le))
+        } else {
+            unresolved.iter().position(|thread| order(thread).is_some_and(Ordering::is_ge))
+        };
+        wrapping_step(current, unresolved.len(), forward)
+    }
+
+    pub fn reveal_thread(&mut self, index: usize) -> Result<Option<usize>> {
+        self.diff.set_revealed(None);
+        let Some(thread) = self.threads.get(index) else {
+            return Ok(None);
+        };
+        let Some(path) = thread.path.clone() else {
+            return Ok(None);
+        };
+        self.thread_cursor = Some((path.clone(), thread.line, thread.id.clone()));
+        let anchor = thread.anchor.clone();
+        let file = self
+            .file_index(&path)
+            .ok_or_else(|| Error::Validation { reason: copy::review_thread_file_missing(&path) })?;
+        self.select(file)?;
+        self.diff.expand_thread(index);
+        self.diff.set_revealed(anchor);
+        Ok(self.diff.thread_row(index))
+    }
+
+    pub fn apply_stored_issues(&mut self, keys: Vec<String>) {
+        self.stored_issue_keys = keys.into_iter().map(SharedString::from).collect();
+    }
+
+    pub fn apply_issue_options(&mut self, issues: Vec<TrackerIssuePreview>) {
+        self.issue_options = issues
+            .into_iter()
+            .map(|issue| IssueOption {
+                key: SharedString::from(issue.issue_id),
+                summary: SharedString::from(escape_control(&issue.summary)),
+            })
+            .collect();
+        self.issue_options_loaded = true;
+    }
+
+    pub fn issue_options_loaded(&self) -> bool {
+        self.issue_options_loaded
+    }
+
+    pub fn issue_keys(&self) -> Vec<SharedString> {
+        let mut keys = self.stored_issue_keys.clone();
+        for key in &self.parsed_issue_keys {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        keys.truncate(REVIEW_ISSUE_KEY_LIMIT);
+        keys
+    }
+
+    pub fn issue_menu_entries(&self) -> Vec<IssueMenuEntry> {
+        let summary_of = |key: &SharedString| {
+            self.issue_options
+                .iter()
+                .find(|option| option.key == *key)
+                .map(|option| &option.summary)
+        };
+        let label = |key: &SharedString| match summary_of(key) {
+            Some(summary) => SharedString::from(format!("{key} {summary}")),
+            None => key.clone(),
+        };
+        let linked = self.stored_issue_keys.iter().map(|key| IssueMenuEntry {
+            key: key.clone(),
+            label: label(key),
+            linked: true,
+        });
+        let offered = self
+            .issue_options
+            .iter()
+            .filter(|option| !self.stored_issue_keys.contains(&option.key))
+            .map(|option| IssueMenuEntry {
+                key: option.key.clone(),
+                label: label(&option.key),
+                linked: false,
+            });
+        linked.chain(offered).take(REVIEW_ISSUE_MENU_LIMIT).collect()
+    }
+
+    fn collect_issue_keys(&self, body: &str) -> Vec<SharedString> {
+        let binding =
+            ReferenceBinding { prefixes: &[], provider_path: Some(self.target.full_path.as_str()) };
+        let mut keys: Vec<SharedString> = Vec::new();
+        for text in [self.target.title.as_str(), body] {
+            for key in issue_key_texts(text, binding) {
+                if !keys.iter().any(|known| known.as_str() == key) {
+                    keys.push(SharedString::from(key.to_owned()));
+                }
+            }
+        }
+        keys
+    }
+
+    pub fn target(&self) -> &ReviewTarget {
+        &self.target
+    }
+
+    pub fn request(&self) -> Option<&ProviderChangeRequest> {
+        self.request.as_ref()
+    }
+
+    pub fn form(&self) -> &ReviewForm {
+        &self.form
+    }
+
+    pub fn form_mut(&mut self) -> &mut ReviewForm {
+        &mut self.form
+    }
+
+    pub fn verdict_block(&self, verdict: ReviewVerdict) -> Option<&'static str> {
+        match &self.request {
+            None => Some(copy::REVIEW_VERDICT_LOADING),
+            Some(request) => verdict_block(
+                verdict,
+                request.state == ProviderRequestState::Open,
+                Some(&self.offered),
+            ),
+        }
+    }
+
+    pub fn begin_submit(&mut self, repository: ProviderRepository) -> Result<ProviderReviewSubmit> {
+        let verdict = self.form.verdict().ok_or_else(|| refused(copy::REVIEW_VERDICT_REQUIRED))?;
+        if let Some(reason) = self.verdict_block(verdict) {
+            return Err(refused(reason));
+        }
+        let expected_head = self
+            .request
+            .as_ref()
+            .ok_or_else(|| refused(copy::REVIEW_VERDICT_LOADING))?
+            .head_oid
+            .clone();
+        let body = self.form.begin_submit()?;
+        Ok(ProviderReviewSubmit {
+            repository,
+            number: self.target.number,
+            expected_head,
+            action: verdict.action(),
+            body,
+        })
+    }
+
+    pub fn marks_available(&self) -> bool {
+        self.marks.available()
+    }
+
+    pub fn selected_reviewed(&self) -> Option<bool> {
+        let file = self.selected_file()?;
+        self.marks.file_id(&file.path)?;
+        Some(self.marks.is_reviewed(&file.path))
+    }
+
+    pub fn marks(&self) -> &ReviewMarks {
+        &self.marks
+    }
+
+    pub fn selected_mark_request(&self) -> Option<(ReviewAnalysisScope, Vec<MarkChange>)> {
+        let file = self.selected_file()?;
+        let file_id = self.marks.file_id(&file.path)?;
+        let scope = self.marks.scope()?.clone();
+        Some((scope, self.marks.file_changes(file_id)))
+    }
+
+    pub fn apply_marks_snapshot(&mut self, snapshot: Option<ReviewMarksSnapshot>) -> Result<()> {
+        match snapshot {
+            Some(snapshot) => self.marks.apply_snapshot(snapshot),
+            None => self.marks.clear(),
+        }
+        self.rebuild_rows()
+    }
+
+    pub fn apply_hotspots(&mut self, hotspots: Vec<FileHotspot>) -> Result<()> {
+        self.hotspots = hotspots.into_iter().map(|file| (file.path, file.commit_count)).collect();
+        self.rebuild_rows()
+    }
+
+    pub fn apply_mark_set(&mut self, marks: &ReviewMarkSet) -> Result<()> {
+        self.marks.apply_set(marks);
+        self.rebuild_rows()
+    }
+
+    pub fn pending_files_cursor(&self) -> Option<String> {
+        self.files_cursor.clone()
+    }
+
+    pub fn append_files(
+        &mut self,
+        generation: u64,
+        files: Vec<ProviderChangedFile>,
+    ) -> Result<bool> {
+        if !self.gate.admits(generation) {
+            return Ok(false);
+        }
+        let mut seen: HashSet<String> = self.files.iter().map(|file| file.path.clone()).collect();
+        let files: Vec<ProviderChangedFile> =
+            files.into_iter().filter(|file| seen.insert(file.path.clone())).collect();
+        self.entries.extend(build_entries(&files)?);
+        self.files.extend(files);
+        self.files_cursor = None;
+        self.rebuild_rows()?;
+        Ok(true)
+    }
+
+    pub fn mark_files_capped(&mut self) {
+        self.files_capped = true;
+    }
+
+    pub fn files_capped(&self) -> bool {
+        self.files_capped
+    }
+
+    pub fn take_local_inventory(&mut self) -> Option<(String, String)> {
+        let request = self.request.as_ref()?;
+        let range = (request.base_oid.clone()?, request.head_oid.clone());
+        std::mem::take(&mut self.files_capped).then_some(range)
+    }
+
+    pub fn append_local_files(
+        &mut self,
+        generation: u64,
+        local: Vec<LocalReviewFile>,
+    ) -> Result<bool> {
+        if !self.gate.admits(generation) {
+            return Ok(false);
+        }
+        let known: HashSet<&str> = self
+            .files
+            .iter()
+            .flat_map(|file| {
+                let renamed_source = (file.kind == DiffFileStatus::Renamed)
+                    .then_some(file.previous_path.as_deref())
+                    .flatten();
+                [Some(file.path.as_str()), renamed_source]
+            })
+            .flatten()
+            .collect();
+        let files = local
+            .into_iter()
+            .filter(|file| !known.contains(file.path.as_str()))
+            .map(provider_file_of)
+            .collect::<Result<Vec<_>>>()?;
+        self.local_from = Some(self.files.len());
+        self.entries.extend(build_entries(&files)?);
+        self.files.extend(files);
+        self.rebuild_rows()?;
+        Ok(true)
+    }
+
+    pub fn line_totals(&self) -> LineCounts {
+        self.entries.iter().fold(LineCounts { additions: 0, deletions: 0 }, |total, entry| {
+            match entry.stats {
+                FileStats::Ready(counts) => LineCounts {
+                    additions: total.additions.saturating_add(counts.additions),
+                    deletions: total.deletions.saturating_add(counts.deletions),
+                },
+                _ => total,
+            }
+        })
+    }
+
+    pub fn diff(&self) -> &DiffModel {
+        &self.diff
+    }
+
+    pub fn diff_mut(&mut self) -> &mut DiffModel {
+        &mut self.diff
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn hunk_lines(&self, path: &str, range: Option<(u32, u32)>) -> Option<Vec<DiffLine>> {
+        let file = self.files.iter().find(|file| file.path == path)?;
+        diff_file(file).ok().map(|converted| overlapping_lines(&converted, range))
+    }
+
+    pub fn hunk_readability(&self, from: usize) -> (HashSet<String>, Vec<Error>) {
+        let mut drawable = HashSet::new();
+        let mut errors = Vec::new();
+        for file in self.files.iter().skip(from) {
+            match diff_file(file) {
+                Ok(converted) if !converted.hunks.is_empty() => {
+                    drawable.insert(file.path.clone());
+                }
+                Ok(_) => {}
+                Err(error) => errors.push(error),
+            }
+        }
+        (drawable, errors)
+    }
+
+    pub fn selected_file(&self) -> Option<&ProviderChangedFile> {
+        self.files.get(self.selected?)
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn file_paths(&self) -> Vec<String> {
+        self.files.iter().map(|file| file.path.clone()).collect()
+    }
+
+    pub fn changed_file_total(&self) -> Option<u64> {
+        self.request.as_ref()?.changed_files
+    }
+
+    fn files_complete(&self) -> bool {
+        self.unloaded_file_total().is_none()
+            && self
+                .entries
+                .iter()
+                .all(|entry| matches!(entry.stats, FileStats::Ready(_) | FileStats::Binary))
+    }
+
+    fn unloaded_file_total(&self) -> Option<u64> {
+        let loaded = self.files.len() as u64;
+        self.changed_file_total().filter(|total| *total > loaded)
+    }
+
+    pub fn files_progress(&self) -> Result<(u32, Option<u32>)> {
+        let count = |value: u64| {
+            u32::try_from(value).map_err(|_| Error::Validation {
+                reason: copy::REVIEW_FILE_COUNT_INVALID.to_owned(),
+            })
+        };
+        Ok((count(self.files.len() as u64)?, self.changed_file_total().map(count).transpose()?))
+    }
+
+    pub fn begin(&mut self) -> u64 {
+        self.failed = false;
+        self.assign_threads(Vec::new(), ReviewThreadsStatus::Loading);
+        self.gate.begin()
+    }
+
+    pub fn fail(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        self.failed = self.failed || admitted;
+        if admitted {
+            self.threads_status = ReviewThreadsStatus::Failed;
+        }
+        admitted
+    }
+
+    pub fn apply_comments(
+        &mut self,
+        generation: u64,
+        outcome: Result<ProviderCommentPage>,
+    ) -> Result<Vec<ThreadRefusal>> {
+        let page = match outcome {
+            Ok(page) => page,
+            Err(error) if self.fail_comments(generation)? => return Err(error),
+            Err(_) => return Ok(Vec::new()),
+        };
+        let Some(request) = self.request.as_ref().filter(|_| self.gate.admits(generation)) else {
+            return Ok(Vec::new());
+        };
+        let (threads, refusals) = thread_rows(
+            &page.items,
+            &request.head_oid,
+            self.target.can_write == Some(true),
+            &self.target.avatar_origin,
+        );
+        self.pending_review = page.pending_review;
+        self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
+        Ok(refusals)
+    }
+
+    fn set_threads(
+        &mut self,
+        threads: Vec<Arc<ReviewThread>>,
+        status: ReviewThreadsStatus,
+    ) -> Result<()> {
+        self.unresolved = unresolved_by_path(&threads);
+        self.assign_threads(threads, status);
+        self.rebuild_rows()
+    }
+
+    fn assign_threads(&mut self, threads: Vec<Arc<ReviewThread>>, status: ReviewThreadsStatus) {
+        self.diff.set_threads(threads.clone());
+        self.threads = threads;
+        self.threads_status = status;
+    }
+
+    pub fn apply_events(
+        &mut self,
+        generation: u64,
+        timeline: &ProviderPullRequestTimeline,
+    ) -> Result<()> {
+        if self.gate.admits(generation) {
+            self.timeline = timeline_entries(&timeline.events)?;
+            self.timeline_commit_count = timeline.commit_count;
+        }
+        Ok(())
+    }
+
+    pub fn fail_comments(&mut self, generation: u64) -> Result<bool> {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            self.set_threads(Vec::new(), ReviewThreadsStatus::Failed)?;
+            self.pending_review = None;
+        }
+        Ok(admitted)
+    }
+
+    pub fn availability(&self) -> ReviewAvailability {
+        match (&self.request, self.failed) {
+            (Some(_), _) => ReviewAvailability::Ready,
+            (None, true) => ReviewAvailability::Unavailable,
+            (None, false) => ReviewAvailability::Loading,
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
+    pub fn admits(&self, generation: u64) -> bool {
+        self.gate.admits(generation)
+    }
+
+    pub fn files_empty(&self) -> bool {
+        self.files.is_empty() && !self.files_unavailable
+    }
+
+    pub fn take_ci_failure(&mut self) -> Option<Error> {
+        self.ci_failure.take()
+    }
+
+    fn set_ci_finished(&mut self, detail: &ProviderReviewDetail) {
+        match ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid) {
+            Ok(entry) => {
+                self.ci_finished = entry;
+                self.ci_failure = None;
+            }
+            Err(error) => {
+                self.ci_finished = None;
+                self.ci_failure = Some(error);
+            }
+        }
+    }
+
+    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
+        let CheckRows { rows, runs } = check_rows(
+            detail.checks.items.iter().chain(&detail.statuses.items),
+            &detail.request.head_oid,
+        );
+        self.set_ci_finished(detail);
+        self.checks = rows;
+        self.check_runs = runs;
+        let surviving = self
+            .confirming_rerun
+            .as_deref()
+            .is_some_and(|job_id| self.check_by_job(job_id).is_some());
+        if !surviving {
+            self.confirming_rerun = None;
+        }
+    }
+
+    pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
+        if !self.gate.admits(generation) {
+            return Ok(false);
+        }
+        let collapsed = HashSet::new();
+        let entries = build_entries(&detail.files.items)?;
+        let rows = review_rows(
+            &detail.files.items,
+            &entries,
+            &collapsed,
+            &ReviewMarks::default(),
+            &HashMap::new(),
+            &self.unresolved,
+        )?;
+        let CheckRows { rows: checks, runs: check_runs } = check_rows(
+            detail.checks.items.iter().chain(&detail.statuses.items),
+            &detail.request.head_oid,
+        );
+        self.set_ci_finished(&detail);
+        self.checks = checks;
+        self.check_runs = check_runs;
+        self.confirming_rerun = None;
+        self.files_unavailable = detail
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == ProviderReviewDiagnosticKind::Files);
+        self.files_cursor = detail.files.next_cursor.clone();
+        self.files_capped = false;
+        self.local_from = None;
+        self.files = detail.files.items;
+        self.offered = detail.actions;
+        self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
+        self.request = Some(detail.request);
+        self.timeline.clear();
+        self.timeline_commit_count = None;
+        self.fetched_at = Utc::now();
+        self.collapsed = collapsed;
+        self.marks.clear();
+        self.hotspots.clear();
+        self.entries = entries;
+        self.rows = rows;
+        self.selected = None;
+        self.diff.reset();
+        Ok(true)
+    }
+
+    pub fn select(&mut self, index: usize) -> Result<Option<DiffEffect>> {
+        let Some(file) = self.files.get(index) else {
+            return Ok(None);
+        };
+        self.selected = Some(index);
+        let converted = match diff_file(file) {
+            Ok(converted) => converted,
+            Err(error) => {
+                self.diff.reset();
+                return Err(error);
+            }
+        };
+        let generation = self.diff.begin(&file.path);
+        Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
+    }
+
+    pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
+        let file = self.selected_file()?;
+        let request = self.request.as_ref()?;
+        let past_cap = self.local_from.zip(self.selected).is_some_and(|(from, at)| at >= from);
+        let image = [Some(&file.path), file.previous_path.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|path| is_image_path(path));
+        (past_cap || image).then_some(())?;
+        Some((
+            request.base_oid.clone()?,
+            request.head_oid.clone(),
+            file.path.clone(),
+            file.previous_path.clone(),
+        ))
+    }
+
+    pub fn apply_local_diff(
+        &mut self,
+        generation: u64,
+        outcome: Result<Option<DiffFile>>,
+    ) -> Result<DiffEffect> {
+        if self.diff.generation() != generation {
+            return Ok(DiffEffect::Stale);
+        }
+        let file = outcome?.ok_or_else(|| Error::Validation {
+            reason: copy::REVIEW_LOCAL_DIFF_MISSING.to_owned(),
+        })?;
+        Ok(self.diff.apply(generation, Ok(vec![file])))
+    }
+
+    pub fn next_unreviewed_file(&self) -> Option<usize> {
+        let after = self.selected?;
+        self.files.iter().enumerate().skip(after + 1).find_map(|(index, file)| {
+            let markable = self.marks.file_id(&file.path).is_some();
+            (markable && !self.marks.is_reviewed(&file.path)).then_some(index)
+        })
+    }
+
+    pub fn step_target(&self, delta: isize) -> Option<usize> {
+        self.selected?.checked_add_signed(delta).filter(|index| *index < self.files.len())
+    }
+
+    pub fn toggle_directory(&mut self, path: &str) -> Result<()> {
+        if !self.collapsed.remove(path) {
+            self.collapsed.insert(path.to_owned());
+        }
+        self.rebuild_rows()
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+        self.diff.reset();
+    }
+
+    pub fn rows(&self) -> &[ReviewRow] {
+        &self.rows
+    }
+
+    fn file_index(&self, path: &str) -> Option<usize> {
+        self.files.iter().position(|file| file.path == path)
+    }
+
+    pub fn group_file<'a>(&'a self, path: &'a str) -> GroupFile<'a> {
+        match self.file_index(path).and_then(|index| Some((index, self.entries.get(index)?))) {
+            Some((index, entry)) => GroupFile::Loaded(index, entry),
+            None => GroupFile::Unloaded(path),
+        }
+    }
+
+    fn rebuild_rows(&mut self) -> Result<()> {
+        self.rows = review_rows(
+            &self.files,
+            &self.entries,
+            &self.collapsed,
+            &self.marks,
+            &self.hotspots,
+            &self.unresolved,
+        )?;
+        Ok(())
+    }
+
+    pub fn file_notice(&self, linked: bool) -> Option<SharedString> {
+        let file = self.selected_file()?;
+        if file.binary == Some(true) || (linked && self.local_diff_request().is_some()) {
+            return None;
+        }
+        let metadata = metadata_change(file);
+        match (file.patch.as_deref(), metadata) {
+            (Some(""), Some(change)) => Some(change),
+            (None, Some(change)) if file.additions.zip(file.deletions) == Some((0, 0)) => {
+                Some(change)
+            }
+            (None, _) => Some(SharedString::from(copy::REVIEW_PATCH_UNAVAILABLE)),
+            _ => None,
+        }
+    }
+
+    pub fn patch_block(&self) -> Option<&'static str> {
+        match self.selected_file() {
+            None => Some(copy::REVIEW_PATCH_NO_FILE),
+            Some(file) if file.patch.is_none() => Some(copy::REVIEW_PATCH_UNAVAILABLE),
+            Some(_) => None,
+        }
+    }
+
+    pub fn header(&self) -> Option<ReviewHeader> {
+        let request = self.request.as_ref()?;
+        Some(ReviewHeader {
+            number: request.number,
+            author: request.author.clone(),
+            source_branch: escape_control(&request.source_branch),
+            target_branch: escape_control(&request.target_branch),
+            head_oid: request.head_oid.clone(),
+            head_short: short_oid(&request.head_oid),
+            state: state_label(request.state),
+            draft: request.draft,
+            from_fork: request.from_fork,
+            description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
+            web_url: request.web_url.clone(),
+            changed_files: request.changed_files,
+            commit_count: request.commit_count.or(self.timeline_commit_count),
+            timeline: timeline_rows(
+                self.timeline.iter().chain(&self.ci_finished),
+                epoch_seconds(SystemTime::now()),
+            ),
+            base_short: request.base_oid.as_deref().map(short_oid),
+            fetched: relative_short(self.fetched_at.timestamp(), epoch_seconds(SystemTime::now())),
+            description_overflows: self.description_overflows,
+            fetched_absolute: local_label(self.fetched_at),
+            files_complete: self.files_complete(),
+            description_expanded: self.description_expanded,
+            copied_branch: self.copied_branch.map(|copied| copied.side),
+            summary: self.target.summary.clone(),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ReviewHeader {
+    pub number: u64,
+    pub author: String,
+    pub source_branch: String,
+    pub target_branch: String,
+    pub head_oid: String,
+    pub head_short: String,
+    pub state: &'static str,
+    pub draft: bool,
+    pub from_fork: bool,
+    pub description: Option<String>,
+    pub web_url: String,
+    pub changed_files: Option<u64>,
+    pub commit_count: Option<u32>,
+    pub timeline: Vec<TimelineRow>,
+    pub base_short: Option<String>,
+    pub fetched: String,
+    pub description_overflows: bool,
+    pub fetched_absolute: String,
+    pub files_complete: bool,
+    pub description_expanded: bool,
+    pub copied_branch: Option<BranchSide>,
+    pub summary: Option<Arc<ReviewSummary>>,
+}
+
+fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
+    files
+        .iter()
+        .map(|file| {
+            Ok(FileEntry {
+                title: SharedString::from(file.path.clone()),
+                path: SharedString::from(file.path.clone()),
+                status: StatusCode::from(file.kind),
+                stats: stats_of(file)?,
+                stats_reason: stats_reason_of(file),
+            })
+        })
+        .collect()
+}
+
+type ThreadRefusal = (&'static str, Error);
+
+fn thread_comment(
+    comment: &ProviderReviewComment,
+    original: Option<&[String]>,
+    viewer_can_dismiss: bool,
+    origin: &AvatarOrigin,
+) -> ReviewThreadComment {
+    ReviewThreadComment {
+        node_id: comment.node_id.clone(),
+        kind: comment.kind,
+        author: SharedString::from(comment.author.login.clone()),
+        picture: login_picture(origin, &comment.author.login),
+        bot: comment.author.kind == Some(ProviderActorKind::Bot),
+        association: comment.author_association,
+        created_at: SharedString::from(comment.created_at.clone()),
+        edited: comment.last_edited_at.is_some(),
+        body: SharedString::from(comment.body.clone()),
+        segments: anchor_segments(body_segments(&comment.body), original),
+        reactions: comment.reactions.clone(),
+        minimized: comment.minimized.clone(),
+        permissions: comment.permissions,
+        review_state: comment.review_state,
+        viewer_can_dismiss,
+    }
+}
+
+fn compare_paths(left: Option<&str>, right: Option<&str>) -> Ordering {
+    match (left, right) {
+        (Some(left), Some(right)) => natural(left, right),
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+    }
+}
+
+fn refuse<T>(
+    result: Result<Option<T>>,
+    summary: &'static str,
+    refusals: &mut Vec<ThreadRefusal>,
+) -> Option<T> {
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            refusals.push((summary, error));
+            None
+        }
+    }
+}
+
+fn thread_rows(
+    comments: &[ProviderReviewComment],
+    head_oid: &str,
+    viewer_can_dismiss: bool,
+    origin: &AvatarOrigin,
+) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
+    let mut refusals = Vec::new();
+    let mut threads: Vec<ReviewThread> = Vec::new();
+    for group in ProviderReviewThread::group(comments) {
+        let [head, ..] = group.comments.as_slice() else {
+            continue;
+        };
+        let resolved = group.comments.iter().any(|comment| comment.resolved == Some(true));
+        let outdated = head.outdated == Some(true)
+            || head.head_oid.as_deref().is_some_and(|oid| oid != head_oid);
+        let state = if head.path.is_none() {
+            ReviewThreadState::Conversation
+        } else if resolved {
+            ReviewThreadState::Resolved
+        } else if outdated {
+            ReviewThreadState::Outdated
+        } else {
+            ReviewThreadState::Unresolved
+        };
+        let location = match &head.path {
+            Some(path) => copy::review_thread_location(path, head.line),
+            None => copy::REVIEW_THREAD_GENERAL.to_owned(),
+        };
+        let anchor =
+            refuse(place(head, outdated), copy::REVIEW_THREAD_ANCHOR_REFUSED, &mut refusals)
+                .or_else(|| {
+                    head.path.clone().map(|path| ThreadAnchor { path, slot: ThreadSlot::Outdated })
+                });
+        let hunk = refuse(
+            head.diff_hunk.as_deref().map(parse_hunk).transpose().map(Option::flatten),
+            copy::REVIEW_THREAD_HUNK_REFUSED,
+            &mut refusals,
+        );
+        let anchored = match (anchor.as_ref(), hunk.as_deref(), outdated) {
+            (Some(anchor), Some(hunk), false) => refuse(
+                anchored_original(anchor, hunk, head.original_line),
+                copy::REVIEW_THREAD_ORIGINAL_REFUSED,
+                &mut refusals,
+            ),
+            _ => None,
+        };
+        let original: Option<Vec<String>> =
+            anchored.as_ref().map(|lines| lines.iter().map(|line| line.text.to_string()).collect());
+        let raw_original: Option<Vec<String>> =
+            anchored.map(|lines| lines.iter().map(|line| line.raw.to_string()).collect());
+        threads.push(ReviewThread {
+            id: head.thread_id.clone(),
+            root_comment_id: head.node_id.clone(),
+            can_reply: head.viewer_can_reply,
+            can_resolve: head.viewer_can_resolve,
+            state,
+            location: SharedString::from(location),
+            path: head.path.clone(),
+            line: head.line,
+            outdated,
+            anchor,
+            hunk,
+            raw_original,
+            comments: group
+                .comments
+                .iter()
+                .map(|comment| {
+                    thread_comment(comment, original.as_deref(), viewer_can_dismiss, origin)
+                })
+                .collect(),
+        });
+    }
+    threads.sort_by(|left, right| {
+        left.state
+            .cmp(&right.state)
+            .then_with(|| compare_paths(left.path.as_deref(), right.path.as_deref()))
+            .then_with(|| left.line.cmp(&right.line))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    (threads.into_iter().map(Arc::new).collect(), refusals)
+}
+
+fn unresolved_by_path(threads: &[Arc<ReviewThread>]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for path in threads
+        .iter()
+        .filter(|thread| thread.state == ReviewThreadState::Unresolved)
+        .filter_map(|thread| thread.path.as_deref())
+    {
+        *counts.entry(path.to_owned()).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn check_state_of(check: &ProviderCheck) -> ReviewCheckState {
+    let state = check_state(check);
+    if CHECK_FAILURE_STATES.contains(&state) {
+        ReviewCheckState::Failed
+    } else if CHECK_SUCCESS_STATES.contains(&state) {
+        ReviewCheckState::Passed
+    } else if CHECK_NEUTRAL_STATES.contains(&state) {
+        ReviewCheckState::Skipped
+    } else {
+        ReviewCheckState::Running
+    }
+}
+
+fn check_duration(check: &ProviderCheck) -> CheckDuration {
+    let (started, completed) = match (check.started_at.as_deref(), check.completed_at.as_deref()) {
+        (Some(started), Some(completed)) => (started, completed),
+        (_, None) => return CheckDuration::NotFinished,
+        (None, Some(_)) => return CheckDuration::Unavailable,
+    };
+    let elapsed = instant(Some(started))
+        .zip(instant(Some(completed)))
+        .and_then(|(started, completed)| completed.signed_duration_since(started).to_std().ok());
+    match elapsed {
+        Some(span) => {
+            CheckDuration::Elapsed { label: SharedString::from(copy::elapsed_label(span)), span }
+        }
+        None => CheckDuration::Unavailable,
+    }
+}
+
+fn check_rows<'a>(checks: impl Iterator<Item = &'a ProviderCheck>, head_oid: &str) -> CheckRows {
+    let mut pairs: Vec<(ReviewCheck, &ProviderCheck)> = checks
+        .map(|check| {
+            let row = ReviewCheck {
+                job_id: check.job_id.clone(),
+                name: SharedString::from(escape_control(&check.name)),
+                state: check_state_of(check),
+                workflow: check.workflow.clone().map(SharedString::from),
+                url: check.web_url.clone(),
+                outdated: !check.head_oid.is_empty() && check.head_oid != head_oid,
+                duration: check_duration(check),
+                bar: None,
+                run_id: check.run_id.as_deref().map(escape_control),
+                run_number: check.run_number,
+                attempt: check.attempt,
+                failure_excerpt: check
+                    .failure_excerpt
+                    .as_deref()
+                    .filter(|excerpt| !excerpt.trim().is_empty())
+                    .map(|excerpt| SharedString::from(escape_control(excerpt))),
+            };
+            (row, check)
+        })
+        .collect();
+    pairs.sort_by(|(left, _), (right, _)| {
+        left.run_id
+            .is_none()
+            .cmp(&right.run_id.is_none())
+            .then_with(|| right.run_number.cmp(&left.run_number))
+            .then_with(|| left.run_id.cmp(&right.run_id))
+            .then_with(|| left.state.cmp(&right.state))
+            .then_with(|| natural(&left.name, &right.name))
+    });
+    let longest = pairs.iter().filter_map(|(row, _)| row.duration.span()).max();
+    for (row, _) in &mut pairs {
+        row.bar = longest
+            .zip(row.duration.span())
+            .and_then(|(longest, span)| check_bar(row.duration.label()?, span, longest));
+    }
+    let mut runs = Vec::new();
+    let mut start = 0;
+    for chunk in pairs.chunk_by(|(left, _), (right, _)| left.run_id == right.run_id) {
+        let end = start + chunk.len();
+        runs.push(check_run(chunk, start..end));
+        start = end;
+    }
+    CheckRows { rows: pairs.into_iter().map(|(row, _)| row).collect(), runs }
+}
+
+fn instant(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(value?).ok()
+}
+
+fn check_run(chunk: &[(ReviewCheck, &ProviderCheck)], rows: Range<usize>) -> CheckRun {
+    let first = chunk.first().map(|(row, _)| row);
+    let label = first.and_then(|row| match (row.run_number, &row.run_id) {
+        (Some(number), Some(_)) => Some(number.to_string()),
+        (None, Some(run_id)) => Some(run_id.clone()),
+        (_, None) => None,
+    });
+    let earliest = chunk.iter().filter_map(|(_, check)| instant(check.started_at.as_deref())).min();
+    let total = chunk
+        .iter()
+        .map(|(_, check)| instant(check.completed_at.as_deref()))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|ends| ends.into_iter().max())
+        .zip(earliest)
+        .and_then(|(end, start)| end.signed_duration_since(start).to_std().ok())
+        .map(|span| SharedString::from(copy::elapsed_label(span)));
+    CheckRun {
+        label,
+        started: earliest.map(|started| started.timestamp()),
+        attempt: chunk.iter().filter_map(|(row, _)| row.attempt).max(),
+        total,
+        rows,
+    }
+}
+
+fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<CheckBar> {
+    (!longest.is_zero()).then(|| {
+        let percent = (span.div_duration_f32(longest) * theme::PROGRESS_FULL_PERCENT)
+            .clamp(CHECK_BAR_MIN_PERCENT, theme::PROGRESS_FULL_PERCENT);
+        CheckBar {
+            percent: percent as u8,
+            hint: SharedString::from(copy::review_check_bar_hint(
+                &label,
+                &copy::elapsed_label(longest),
+            )),
+        }
+    })
+}
+
+fn review_rows(
+    files: &[ProviderChangedFile],
+    entries: &[FileEntry],
+    collapsed: &HashSet<String>,
+    marks: &ReviewMarks,
+    hotspots: &HashMap<String, u32>,
+    unresolved: &HashMap<String, usize>,
+) -> Result<Vec<ReviewRow>> {
+    let paths = files.iter().map(|file| TreePath::parse(&file.path)).collect::<Result<Vec<_>>>()?;
+    tree_rows(&paths, collapsed)
+        .into_iter()
+        .map(|row| match row {
+            DetailRow::File { index, depth, label } => {
+                let entry = entries.get(index).cloned().ok_or_else(|| Error::Validation {
+                    reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
+                })?;
+                let file = files.get(index);
+                let reviewed = file.is_some_and(|file| marks.is_reviewed(&file.path));
+                let hotspot = file.and_then(|file| hotspots.get(&file.path)).copied();
+                let unresolved = file.and_then(|file| unresolved.get(&file.path)).copied();
+                Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
+            }
+            DetailRow::Directory { path, label, depth, files: total, collapsed } => {
+                let reviewed = reviewed_in_directory(files, marks, &path);
+                Ok(ReviewRow::Directory { path, label, depth, files: total, reviewed, collapsed })
+            }
+        })
+        .collect()
+}
+
+fn reviewed_in_directory(
+    files: &[ProviderChangedFile],
+    marks: &ReviewMarks,
+    directory: &str,
+) -> usize {
+    files
+        .iter()
+        .filter(|file| {
+            file.path
+                .strip_prefix(directory)
+                .is_some_and(|rest| rest.starts_with(DIRECTORY_SEPARATOR))
+                && marks.is_reviewed(&file.path)
+        })
+        .count()
+}
+
+pub(super) fn state_label(state: ProviderRequestState) -> &'static str {
+    match state {
+        ProviderRequestState::Open => copy::REVIEW_STATE_OPEN,
+        ProviderRequestState::Closed => copy::REVIEW_STATE_CLOSED,
+        ProviderRequestState::Merged => copy::REVIEW_STATE_MERGED,
+        ProviderRequestState::Locked => copy::REVIEW_STATE_LOCKED,
+    }
+}
+
+pub(super) fn state_tone(state: ProviderRequestState) -> BadgeTone {
+    match state {
+        ProviderRequestState::Open => BadgeTone::Success,
+        ProviderRequestState::Closed => BadgeTone::Danger,
+        ProviderRequestState::Merged => BadgeTone::Accent,
+        ProviderRequestState::Locked => BadgeTone::Neutral,
+    }
+}
+
+fn provider_file_of(file: LocalReviewFile) -> Result<ProviderChangedFile> {
+    let count = |value: usize| {
+        u64::try_from(value)
+            .map_err(|_| Error::Validation { reason: copy::REVIEW_COUNT_INVALID.to_owned() })
+    };
+    Ok(ProviderChangedFile {
+        additions: Some(count(file.additions)?),
+        deletions: Some(count(file.deletions)?),
+        kind: file.status,
+        path: file.path,
+        previous_path: file.previous_path,
+        mode_change: None,
+        binary: None,
+        patch: None,
+    })
+}
+
+fn metadata_change(file: &ProviderChangedFile) -> Option<SharedString> {
+    let renamed =
+        file.previous_path.as_ref().filter(|previous| **previous != file.path).map(|previous| {
+            format!("{previous}{}{}", copy::REVIEW_PATH_CHANGE_SEPARATOR, file.path)
+        });
+    let mode = file.mode_change.as_ref().map(|change| {
+        format!(
+            "{}{}{}{}",
+            copy::REVIEW_MODE_LABEL,
+            change.old,
+            copy::REVIEW_PATH_CHANGE_SEPARATOR,
+            change.new
+        )
+    });
+    let parts: Vec<String> = renamed.into_iter().chain(mode).collect();
+    (!parts.is_empty()).then(|| SharedString::from(parts.join(copy::REVIEW_NOTICE_SEPARATOR)))
+}
+
+fn stats_of(file: &ProviderChangedFile) -> Result<FileStats> {
+    if file.binary == Some(true) {
+        return Ok(FileStats::Binary);
+    }
+    match file.additions.zip(file.deletions) {
+        Some((additions, deletions)) => {
+            let count = |value: u64| {
+                u32::try_from(value).map_err(|_| Error::Validation {
+                    reason: copy::REVIEW_COUNT_INVALID.to_owned(),
+                })
+            };
+            Ok(FileStats::Ready(LineCounts {
+                additions: count(additions)?,
+                deletions: count(deletions)?,
+            }))
+        }
+        None => Ok(FileStats::Unavailable),
+    }
+}
+
+fn stats_reason_of(file: &ProviderChangedFile) -> Option<SharedString> {
+    (file.binary != Some(true) && file.additions.zip(file.deletions).is_none())
+        .then_some(SharedString::from(copy::STATS_UNAVAILABLE_PROVIDER))
+}
+
+fn overlapping_lines(file: &DiffFile, range: Option<(u32, u32)>) -> Vec<DiffLine> {
+    let overlaps = |hunk: &shared_types::DiffHunk| {
+        range.is_none_or(|(start, end)| {
+            hunk.new_start <= end && start < hunk.new_start.saturating_add(hunk.new_lines.max(1))
+        })
+    };
+    let any_overlap = file.hunks.iter().any(overlaps);
+    file.hunks
+        .iter()
+        .filter(|hunk| !any_overlap || overlaps(hunk))
+        .flat_map(|hunk| hunk.lines.iter().cloned())
+        .collect()
+}
+
+fn diff_file(file: &ProviderChangedFile) -> Result<DiffFile> {
+    let status = file.kind;
+    let binary = file.binary == Some(true);
+    let hunks = if binary {
+        Vec::new()
+    } else {
+        gitvane_core::provider_patch::parse_provider_patch(file.patch.as_deref())?
+    };
+    let old_path = match status {
+        DiffFileStatus::Added => None,
+        _ => file.previous_path.clone().or_else(|| Some(file.path.clone())),
+    };
+    let new_path = match status {
+        DiffFileStatus::Deleted => None,
+        _ => Some(file.path.clone()),
+    };
+    Ok(DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path,
+        new_path,
+        status,
+        binary,
+        old_blob: None,
+        new_blob: None,
+        encoding: None,
+        hunks,
+    })
+}
+
+pub fn patch_download_name(path: &str) -> String {
+    let last = path.rsplit_once(['/', '\\']).map_or(path, |(_, tail)| tail);
+    let base: String = last.chars().filter(|character| !character.is_control()).collect();
+    let base = base.trim();
+    match base {
+        "" | "." | ".." => copy::REVIEW_PATCH_FALLBACK_NAME.to_owned(),
+        base => format!("{base}{}", copy::REVIEW_PATCH_SUFFIX),
+    }
+}

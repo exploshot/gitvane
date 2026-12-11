@@ -8,7 +8,7 @@ use shared_types::{
     ReviewScoreComponent, ReviewSignal, ReviewSignalValue,
 };
 
-use crate::graph::RelationGraph;
+use crate::graph::{Edge, RelationGraph};
 use crate::titles::branch_explanation;
 
 const CHANGED_LINE_BUCKET: u64 = 25;
@@ -134,6 +134,7 @@ pub(crate) fn priority_for(score: i64, table: &ReviewOrderRuleTable) -> ReviewPr
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct OrderKey {
+    hotspot: Reverse<Option<u32>>,
     role_rank: u32,
     score: Reverse<i64>,
     weighted_out: Reverse<i64>,
@@ -142,7 +143,12 @@ struct OrderKey {
     node_id: ReviewNodeId,
 }
 
-fn order_key(graph: &RelationGraph, index: usize, score: i64) -> Result<OrderKey> {
+fn order_key(
+    graph: &RelationGraph,
+    index: usize,
+    score: i64,
+    hotspot_scores: &BTreeMap<String, u32>,
+) -> Result<OrderKey> {
     let node =
         graph.nodes.get(index).ok_or_else(|| invalid("review ordering node is unavailable"))?;
     let role =
@@ -155,6 +161,7 @@ fn order_key(graph: &RelationGraph, index: usize, score: i64) -> Result<OrderKey
         total.checked_add(edge.weight).ok_or_else(|| invalid("review ordering degree overflowed"))
     })?;
     Ok(OrderKey {
+        hotspot: Reverse(hotspot_scores.get(&node.path).copied()),
         role_rank: role.rank(),
         score: Reverse(score),
         weighted_out: Reverse(weighted_out),
@@ -171,199 +178,274 @@ pub(crate) struct OrderedNode {
     pub parent_kind: Option<ReviewRelationKind>,
 }
 
-fn cyclic_nodes(graph: &RelationGraph, remaining: &BTreeSet<usize>) -> Result<BTreeSet<usize>> {
-    let mut visited = BTreeSet::new();
-    let mut finished = Vec::with_capacity(remaining.len());
-    for start in remaining.iter().copied() {
-        if visited.contains(&start) {
-            continue;
-        }
-        let mut pending = vec![(start, false)];
-        while let Some((index, expanded)) = pending.pop() {
-            if expanded {
-                finished.push(index);
-                continue;
-            }
-            if !visited.insert(index) {
-                continue;
-            }
-            pending.push((index, true));
-            let edges = graph
-                .out_edges
-                .get(index)
-                .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
-            for edge in edges.iter().rev() {
-                if remaining.contains(&edge.target) && !visited.contains(&edge.target) {
-                    pending.push((edge.target, false));
-                }
-            }
-        }
-    }
-    visited.clear();
-    let mut cyclic = BTreeSet::new();
-    for start in finished.into_iter().rev() {
-        if !visited.insert(start) {
-            continue;
-        }
-        let mut component = vec![start];
-        let mut pending = vec![start];
-        while let Some(index) = pending.pop() {
-            let edges = graph
-                .in_edges
-                .get(index)
-                .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
-            for edge in edges {
-                if remaining.contains(&edge.target) && visited.insert(edge.target) {
-                    component.push(edge.target);
-                    pending.push(edge.target);
-                }
-            }
-        }
-        let self_loop = component.len() == 1
-            && graph
-                .out_edges
-                .get(start)
-                .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?
-                .iter()
-                .any(|edge| edge.target == start);
-        if component.len() > 1 || self_loop {
-            cyclic.extend(component);
-        }
-    }
-    Ok(cyclic)
+#[derive(Debug, Clone, Copy)]
+struct LocalEdge {
+    node: usize,
+    kind: ReviewRelationKind,
+    weight: i64,
 }
 
-fn dependency_reason(
-    graph: &RelationGraph,
-    index: usize,
-    placed_rank: &BTreeMap<usize, usize>,
-) -> Result<Option<(ReviewRelationKind, ReviewNodeId, usize, i64)>> {
-    let in_edges = graph
-        .in_edges
-        .get(index)
-        .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
-    let mut best: Option<(ReviewRelationKind, ReviewNodeId, usize, i64)> = None;
-    for edge in in_edges {
-        if !placed_rank.contains_key(&edge.target) {
-            continue;
+struct LocalGraph {
+    nodes: Vec<usize>,
+    incoming: Vec<Vec<LocalEdge>>,
+    outgoing: Vec<Vec<LocalEdge>>,
+}
+
+fn at<T>(items: &[T], position: usize) -> Result<&T> {
+    items.get(position).ok_or_else(|| invalid("review ordering node is unavailable"))
+}
+
+fn at_mut<T>(items: &mut [T], position: usize) -> Result<&mut T> {
+    items.get_mut(position).ok_or_else(|| invalid("review ordering node is unavailable"))
+}
+
+impl LocalGraph {
+    fn restrict(graph: &RelationGraph, members: &[usize]) -> Result<Self> {
+        let mut nodes = members.to_vec();
+        nodes.sort_unstable();
+        nodes.dedup();
+        if nodes.len() != members.len() {
+            return Err(invalid("review ordering group repeats a node"));
         }
-        let source = graph
-            .nodes
-            .get(edge.target)
-            .ok_or_else(|| invalid("review ordering node is unavailable"))?;
-        let candidate = (edge.kind, source.node_id.clone(), edge.target, edge.weight);
-        best = Some(match best {
-            Some(current) if current.3 >= candidate.3 => current,
-            Some(_) | None => candidate,
-        });
+        let incoming = Self::edges(&graph.in_edges, &nodes)?;
+        let outgoing = Self::edges(&graph.out_edges, &nodes)?;
+        Ok(Self { nodes, incoming, outgoing })
     }
-    Ok(best)
+
+    fn edges(adjacency: &[BTreeSet<Edge>], nodes: &[usize]) -> Result<Vec<Vec<LocalEdge>>> {
+        nodes
+            .iter()
+            .map(|index| -> Result<Vec<LocalEdge>> {
+                let edges = adjacency
+                    .get(*index)
+                    .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
+                Ok(edges
+                    .iter()
+                    .filter_map(|edge| {
+                        let node = nodes.binary_search(&edge.target).ok()?;
+                        Some(LocalEdge { node, kind: edge.kind, weight: edge.weight })
+                    })
+                    .collect())
+            })
+            .collect()
+    }
+
+    fn node_id(&self, graph: &RelationGraph, node: usize) -> Result<ReviewNodeId> {
+        Ok(graph.facts(*at(&self.nodes, node)?)?.node_id.clone())
+    }
+
+    fn blocking(&self, placed: &[bool], node: usize) -> Result<LocalEdge> {
+        let mut best: Option<LocalEdge> = None;
+        for edge in at(&self.incoming, node)? {
+            if !*at(placed, edge.node)?
+                && best
+                    .is_none_or(|current| (edge.weight, edge.node) < (current.weight, current.node))
+            {
+                best = Some(*edge);
+            }
+        }
+        best.ok_or_else(|| invalid("review ordering cycle has no blocking relation"))
+    }
+
+    fn dependency(&self, placed: &[bool], node: usize) -> Result<Option<LocalEdge>> {
+        let mut best: Option<LocalEdge> = None;
+        for edge in at(&self.incoming, node)? {
+            if *at(placed, edge.node)? && best.is_none_or(|current| edge.weight > current.weight) {
+                best = Some(*edge);
+            }
+        }
+        Ok(best)
+    }
+
+    fn strong_components(
+        &self,
+        roots: &[usize],
+        in_scope: impl Fn(usize) -> bool,
+    ) -> Result<Vec<Vec<usize>>> {
+        let mut visited = vec![false; self.nodes.len()];
+        let mut finished = Vec::with_capacity(roots.len());
+        for start in roots.iter().copied().filter(|node| in_scope(*node)) {
+            let mut pending = vec![(start, false)];
+            while let Some((node, expanded)) = pending.pop() {
+                if expanded {
+                    finished.push(node);
+                    continue;
+                }
+                let seen = at_mut(&mut visited, node)?;
+                if *seen {
+                    continue;
+                }
+                *seen = true;
+                pending.push((node, true));
+                for edge in at(&self.outgoing, node)?.iter().rev() {
+                    if in_scope(edge.node) && !*at(&visited, edge.node)? {
+                        pending.push((edge.node, false));
+                    }
+                }
+            }
+        }
+        visited.fill(false);
+        let mut components = Vec::new();
+        for start in finished.into_iter().rev() {
+            let seen = at_mut(&mut visited, start)?;
+            if *seen {
+                continue;
+            }
+            *seen = true;
+            let mut component = vec![start];
+            let mut pending = vec![start];
+            while let Some(node) = pending.pop() {
+                for edge in at(&self.incoming, node)? {
+                    let seen = at_mut(&mut visited, edge.node)?;
+                    if in_scope(edge.node) && !*seen {
+                        *seen = true;
+                        component.push(edge.node);
+                        pending.push(edge.node);
+                    }
+                }
+            }
+            let looped = at(&self.outgoing, start)?.iter().any(|edge| edge.node == start);
+            if component.len() > 1 || looped {
+                components.push(component);
+            }
+        }
+        Ok(components)
+    }
+}
+
+struct Cycles<'k> {
+    component: Vec<Option<usize>>,
+    members: Vec<Vec<usize>>,
+    weight: Vec<i64>,
+    candidates: BTreeSet<(i64, &'k OrderKey, usize)>,
+}
+
+impl<'k> Cycles<'k> {
+    fn detect(local: &LocalGraph, keys: &'k [OrderKey]) -> Result<Self> {
+        let count = local.nodes.len();
+        let mut cycles = Self {
+            component: vec![None; count],
+            members: Vec::new(),
+            weight: vec![0; count],
+            candidates: BTreeSet::new(),
+        };
+        let placed = vec![false; count];
+        let roots = (0..count).collect::<Vec<_>>();
+        for component in local.strong_components(&roots, |_| true)? {
+            cycles.register(local, keys, &placed, component)?;
+        }
+        Ok(cycles)
+    }
+
+    fn register(
+        &mut self,
+        local: &LocalGraph,
+        keys: &'k [OrderKey],
+        placed: &[bool],
+        nodes: Vec<usize>,
+    ) -> Result<()> {
+        let id = self.members.len();
+        for node in &nodes {
+            let weight = local.blocking(placed, *node)?.weight;
+            *at_mut(&mut self.component, *node)? = Some(id);
+            *at_mut(&mut self.weight, *node)? = weight;
+            self.candidates.insert((weight, at(keys, *node)?, *node));
+        }
+        self.members.push(nodes);
+        Ok(())
+    }
+
+    fn first(&self) -> Result<usize> {
+        self.candidates
+            .first()
+            .map(|(_, _, node)| *node)
+            .ok_or_else(|| invalid("review ordering group is empty"))
+    }
+
+    fn place(
+        &mut self,
+        local: &LocalGraph,
+        keys: &'k [OrderKey],
+        placed: &[bool],
+        node: usize,
+    ) -> Result<()> {
+        if let Some(id) = *at(&self.component, node)? {
+            let nodes = std::mem::take(at_mut(&mut self.members, id)?);
+            for member in &nodes {
+                self.candidates.remove(&(*at(&self.weight, *member)?, at(keys, *member)?, *member));
+            }
+            let split = local.strong_components(&nodes, |member| {
+                member != node && self.component.get(member) == Some(&Some(id))
+            })?;
+            for member in &nodes {
+                *at_mut(&mut self.component, *member)? = None;
+            }
+            for component in split {
+                self.register(local, keys, placed, component)?;
+            }
+        }
+        for edge in at(&local.outgoing, node)? {
+            if at(&self.component, edge.node)?.is_none() {
+                continue;
+            }
+            let previous = *at(&self.weight, edge.node)?;
+            let weight = local.blocking(placed, edge.node)?.weight;
+            if weight != previous {
+                let key = at(keys, edge.node)?;
+                self.candidates.remove(&(previous, key, edge.node));
+                self.candidates.insert((weight, key, edge.node));
+                *at_mut(&mut self.weight, edge.node)? = weight;
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn order_group(
     graph: &RelationGraph,
     members: &[usize],
     scores: &BTreeMap<usize, i64>,
+    hotspot_scores: &BTreeMap<String, u32>,
 ) -> Result<Vec<OrderedNode>> {
-    let group = members.iter().copied().collect::<BTreeSet<_>>();
-    if group.len() != members.len() {
-        return Err(invalid("review ordering group repeats a node"));
-    }
-    let mut keys = BTreeMap::new();
-    for index in &group {
+    let local = LocalGraph::restrict(graph, members)?;
+    let mut keys = Vec::with_capacity(local.nodes.len());
+    for index in &local.nodes {
         let score =
             *scores.get(index).ok_or_else(|| invalid("review ordering score is unavailable"))?;
-        keys.insert(*index, order_key(graph, *index, score)?);
+        keys.push(order_key(graph, *index, score, hotspot_scores)?);
     }
-    let mut indegree = BTreeMap::new();
-    for index in &group {
-        let in_edges = graph
-            .in_edges
-            .get(*index)
-            .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
-        let pending = in_edges.iter().filter(|edge| group.contains(&edge.target)).count();
-        indegree.insert(*index, pending);
-    }
-    let mut remaining = group.clone();
-    let mut ready: BTreeSet<(OrderKey, usize)> = BTreeSet::new();
-    for index in &group {
-        if indegree.get(index).copied() == Some(0) {
-            let key =
-                keys.get(index).ok_or_else(|| invalid("review ordering key is unavailable"))?;
-            ready.insert((key.clone(), *index));
+    let mut indegree = local.incoming.iter().map(Vec::len).collect::<Vec<_>>();
+    let mut placed = vec![false; local.nodes.len()];
+    let mut ready = BTreeSet::new();
+    for (node, key) in keys.iter().enumerate() {
+        if *at(&indegree, node)? == 0 {
+            ready.insert((key, node));
         }
     }
-    let mut placed_rank: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut ordered = Vec::with_capacity(group.len());
-    while !remaining.is_empty() {
-        let (next, broken) = match ready.iter().next().cloned() {
-            Some(picked) => {
-                ready.remove(&picked);
-                (picked.1, false)
-            }
-            None => {
-                let cycle_nodes = cyclic_nodes(graph, &remaining)?;
-                let mut blocked = Vec::with_capacity(cycle_nodes.len());
-                for index in cycle_nodes {
-                    let in_edges = graph
-                        .in_edges
-                        .get(index)
-                        .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
-                    let weight = in_edges
-                        .iter()
-                        .filter(|edge| remaining.contains(&edge.target))
-                        .map(|edge| edge.weight)
-                        .min()
-                        .ok_or_else(|| invalid("review ordering cycle has no blocking relation"))?;
-                    let key = keys
-                        .get(&index)
-                        .ok_or_else(|| invalid("review ordering key is unavailable"))?;
-                    blocked.push((weight, key.clone(), index));
-                }
-                blocked.sort();
-                let index = blocked
-                    .first()
-                    .map(|(_, _, index)| *index)
-                    .ok_or_else(|| invalid("review ordering group is empty"))?;
-                (index, true)
-            }
+    let mut cycles = Cycles::detect(&local, &keys)?;
+    let mut ordered = Vec::with_capacity(local.nodes.len());
+    while ordered.len() < local.nodes.len() {
+        let (next, broken) = match ready.pop_first() {
+            Some((_, node)) => (node, false),
+            None => (cycles.first()?, true),
         };
-        let dependency = dependency_reason(graph, next, &placed_rank)?;
-        let reason = match (&dependency, broken) {
-            (Some((kind, node_id, _, _)), false) => ReviewOrderReason::FollowsDependency {
-                relation_kind: *kind,
-                node_id: node_id.clone(),
+        let index = *at(&local.nodes, next)?;
+        let dependency = local.dependency(&placed, next)?;
+        let reason = match (dependency, broken) {
+            (Some(edge), false) => ReviewOrderReason::FollowsDependency {
+                relation_kind: edge.kind,
+                node_id: local.node_id(graph, edge.node)?,
             },
             (_, true) => {
-                let blocking = graph
-                    .in_edges
-                    .get(next)
-                    .and_then(|edges| {
-                        edges
-                            .iter()
-                            .filter(|edge| remaining.contains(&edge.target))
-                            .min_by_key(|edge| (edge.weight, edge.target))
-                            .copied()
-                    })
-                    .ok_or_else(|| invalid("review ordering cycle has no blocking relation"))?;
-                let source = graph
-                    .nodes
-                    .get(blocking.target)
-                    .ok_or_else(|| invalid("review ordering node is unavailable"))?;
+                let blocking = local.blocking(&placed, next)?;
                 ReviewOrderReason::CycleBroken {
                     relation_kind: blocking.kind,
-                    node_id: source.node_id.clone(),
+                    node_id: local.node_id(graph, blocking.node)?,
                 }
             }
             (None, false) => {
-                let shared = graph
-                    .shared_symbols
-                    .get(next)
-                    .ok_or_else(|| invalid("review ordering symbol evidence is unavailable"))?;
-                let role = *graph
-                    .roles
-                    .get(next)
-                    .ok_or_else(|| invalid("review ordering role is unavailable"))?;
+                let shared = graph.symbols(index)?;
+                let role = graph.role(index)?;
                 match shared.iter().next() {
                     Some((symbol, dependent_count)) if *dependent_count > 0 => {
                         ReviewOrderReason::DefinesSharedSymbol {
@@ -376,27 +458,19 @@ pub(crate) fn order_group(
                 }
             }
         };
-        let parent = dependency.as_ref().map(|(_, _, index, _)| *index);
-        let parent_kind = dependency.as_ref().map(|(kind, _, _, _)| *kind);
-        placed_rank.insert(next, ordered.len());
-        ordered.push(OrderedNode { index: next, reason, parent, parent_kind });
-        remaining.remove(&next);
-        let out_edges = graph
-            .out_edges
-            .get(next)
-            .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
-        for edge in out_edges {
-            if let Some(pending) = indegree.get_mut(&edge.target) {
-                let reaches_zero = *pending == 1;
-                *pending = pending.saturating_sub(1);
-                if reaches_zero && remaining.contains(&edge.target) {
-                    let key = keys
-                        .get(&edge.target)
-                        .ok_or_else(|| invalid("review ordering key is unavailable"))?;
-                    ready.insert((key.clone(), edge.target));
-                }
+        let parent = dependency.map(|edge| at(&local.nodes, edge.node).copied()).transpose()?;
+        let parent_kind = dependency.map(|edge| edge.kind);
+        *at_mut(&mut placed, next)? = true;
+        ordered.push(OrderedNode { index, reason, parent, parent_kind });
+        for edge in at(&local.outgoing, next)? {
+            let pending = at_mut(&mut indegree, edge.node)?;
+            let reaches_zero = *pending == 1;
+            *pending = pending.saturating_sub(1);
+            if reaches_zero && !*at(&placed, edge.node)? {
+                ready.insert((at(&keys, edge.node)?, edge.node));
             }
         }
+        cycles.place(&local, &keys, &placed, next)?;
     }
     Ok(ordered)
 }

@@ -1,0 +1,195 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, div};
+use gpui_base::{h_flex, v_flex};
+use shared_types::agent_tooling::{
+    McpServerActivation, McpServerStatus, ToolCallRecord, ToolDecision, ToolGrantPreviewDecision,
+};
+
+use super::consequence_confirmation;
+use crate::atoms::{
+    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, muted_text,
+    press_if, skeleton_block, toggle,
+};
+use crate::copy;
+use crate::element_ids::{
+    AGENT_TOOLING_APPROVE_ID, AGENT_TOOLING_CONFIRMATION, AGENT_TOOLING_PANEL_SELECTOR,
+    AGENT_TOOLING_PREVIEW_ID, agent_tooling_scope_id, agent_tooling_server_id,
+    agent_tooling_tool_id,
+};
+use crate::messages::escape_control;
+use crate::model::{APPROVAL_SCOPES, AgentChannelsModel, ChannelAction};
+use crate::molecules::{
+    Segment, inspector_field_row, option_row, segmented_control, selectable_tab, titled_section,
+};
+use crate::theme::{self, ThemeStyle};
+
+type Handler = ActionHandler<ChannelAction>;
+
+fn scope_row(model: &AgentChannelsModel, on_action: &Handler) -> Div {
+    let segments = APPROVAL_SCOPES
+        .into_iter()
+        .map(|scope| Segment {
+            id: agent_tooling_scope_id(&format!("{scope:?}")),
+            label: copy::tooling_scope(scope).into(),
+            active: model.scope() == Some(scope),
+            focus: None,
+            on_click: press_if(
+                model.scope().is_some(),
+                action_click(on_action, ChannelAction::SetScope(scope)),
+            ),
+        })
+        .collect();
+    option_row(copy::AGENT_TOOLING_SCOPE, segmented_control(segments))
+}
+
+fn tool_row(
+    model: &AgentChannelsModel,
+    row: &ToolGrantPreviewDecision,
+    on_action: &Handler,
+) -> Div {
+    let decision = copy::tooling_decision(row.decision);
+    let control = if row.decision == ToolDecision::Allowed {
+        selectable_tab(
+            agent_tooling_tool_id(&format!("{:?}", row.tool)),
+            decision,
+            model.selected_tools().contains(&row.tool),
+            action_click(on_action, ChannelAction::ToggleTool(row.tool)),
+        )
+        .into_any_element()
+    } else {
+        badge(decision, BadgeTone::Neutral).into_any_element()
+    };
+    option_row(copy::tooling_tool(row.tool), control)
+}
+
+fn server_row(server: &McpServerStatus, on_action: &Handler) -> Div {
+    let activation = server.activation.as_ref();
+    let active = activation.is_some_and(McpServerActivation::active);
+    let (state, tone) = match (&server.definition, activation) {
+        (_, None) => (copy::AGENT_TOOLING_UNKNOWN, BadgeTone::Neutral),
+        (None, Some(_)) => (copy::AGENT_TOOLING_ORPHANED, BadgeTone::Warning),
+        (Some(_), Some(activation))
+            if activation.definition_digest() != server.effective_digest =>
+        {
+            (copy::AGENT_TOOLING_STALE, BadgeTone::Warning)
+        }
+        (Some(_), Some(_)) if active => (copy::AGENT_TOOLING_ACTIVE, BadgeTone::Success),
+        (Some(_), Some(_)) => (copy::AGENT_TOOLING_INACTIVE, BadgeTone::Neutral),
+    };
+    let digest = activation
+        .filter(|_| active)
+        .map_or(server.effective_digest.as_str(), McpServerActivation::definition_digest);
+    let action = ChannelAction::SetActivation {
+        server_id: server.server_id.clone(),
+        digest: digest.to_owned(),
+        active: !active,
+    };
+    h_flex()
+        .gap_2()
+        .child(div().flex_1().min_w_0().truncate().child(escape_control(&server.server_id)))
+        .child(badge(state, tone))
+        .child(toggle(
+            agent_tooling_server_id(&server.server_id),
+            active,
+            press_if(server.definition.is_some() || active, action_click(on_action, action)),
+        ))
+}
+
+fn call_row(call: &ToolCallRecord) -> Div {
+    let (sep, unit) = (copy::AGENT_CHANNELS_SEPARATOR, copy::AGENT_TOOLING_MS_UNIT);
+    let (server, tool) = (escape_control(call.server()), escape_control(call.tool()));
+    let decision = copy::tooling_decision(call.decision());
+    let headline = format!("{}{sep}{server}{sep}{tool}{sep}{decision}", call.sequence());
+    let result = if call.result_sha256().is_some() {
+        copy::AGENT_TOOLING_RESULT_RECORDED
+    } else {
+        copy::AGENT_TOOLING_NO_RESULT
+    };
+    let detail =
+        format!("{result}{}{}{unit}", copy::AGENT_CHANNELS_DETAIL_SEPARATOR, call.elapsed_ms());
+    v_flex().child(div().type_primary().truncate().child(headline)).child(meta_text(detail))
+}
+
+fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
+    let rows = model.preview().into_iter().flat_map(|preview| {
+        [
+            (
+                copy::AGENT_TOOLING_ROLE,
+                copy::tooling_role(preview.role_template().role()).to_owned(),
+            ),
+            (copy::AGENT_TOOLING_SERVER, escape_control(preview.server())),
+            (copy::AGENT_TOOLING_FENCE, preview.fence().to_string()),
+            (copy::AGENT_TOOLING_DIGEST, escape_control(preview.configuration_digest())),
+        ]
+        .map(|(label, value)| inspector_field_row(label, value, None))
+        .into_iter()
+        .chain(preview.policy_decisions().iter().map(move |row| tool_row(model, row, on_action)))
+    });
+    let empty =
+        if model.live() { copy::AGENT_TOOLING_NO_PREVIEW } else { copy::AGENT_TOOLING_NOT_LIVE };
+    titled_section(copy::AGENT_TOOLING_GRANT, [], rows, empty)
+        .child(muted_text(copy::AGENT_TOOLING_NEXT_LAUNCH))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(button(
+                    ButtonKind::Secondary,
+                    AGENT_TOOLING_PREVIEW_ID,
+                    copy::AGENT_TOOLING_PREVIEW,
+                    press_if(model.live(), action_click(on_action, ChannelAction::PreviewGrant)),
+                ))
+                .child(button(
+                    ButtonKind::Primary,
+                    AGENT_TOOLING_APPROVE_ID,
+                    copy::AGENT_TOOLING_APPROVE,
+                    press_if(
+                        model.live() && !model.selected_tools().is_empty(),
+                        action_click(on_action, ChannelAction::ApproveGrant),
+                    ),
+                )),
+        )
+}
+
+pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> AnyElement {
+    let panel = v_flex()
+        .id(AGENT_TOOLING_PANEL_SELECTOR)
+        .debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned())
+        .size_full()
+        .overflow_y_scroll()
+        .p_3()
+        .gap_3();
+    let tooling = model.tooling.ready();
+    if tooling.is_none() && !model.tooling.failed() {
+        return panel.child(skeleton_block(&theme::PR_SKELETON_ROW_WIDTHS)).into_any_element();
+    }
+    let confirmation = model.confirmation().map(|(text, consequence)| {
+        consequence_confirmation(
+            AGENT_TOOLING_CONFIRMATION,
+            &text,
+            &consequence,
+            Box::new(action_click(on_action, ChannelAction::ConfirmPending)),
+            Box::new(action_click(on_action, ChannelAction::DismissPending)),
+        )
+    });
+    panel
+        .children(confirmation)
+        .child(scope_row(model, on_action))
+        .child(grant_section(model, on_action))
+        .child(titled_section(
+            copy::AGENT_TOOLING_SERVERS,
+            [],
+            tooling
+                .into_iter()
+                .flat_map(|snapshot| &snapshot.status.servers)
+                .map(|server| server_row(server, on_action)),
+            copy::AGENT_TOOLING_SERVERS_EMPTY,
+        ))
+        .child(titled_section(
+            copy::AGENT_TOOLING_CALLS,
+            [],
+            tooling.into_iter().flat_map(|snapshot| &snapshot.calls).map(call_row),
+            copy::AGENT_TOOLING_CALLS_EMPTY,
+        ))
+        .into_any_element()
+}

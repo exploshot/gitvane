@@ -1,14 +1,13 @@
-use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderOAuthGrant,
     ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
 };
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, PROVIDER_PROFILES, RecordKey, WriteSet};
 use store::{
     PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
-    PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, get_provider_profile,
-    list_provider_profiles, open_app_sql_store, put_provider_profile, remove_provider_profile,
-    validate_provider_profile,
+    PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, StoredProviderProfile,
+    durable_engine_path, get_provider_profile, list_provider_profiles, open_app_sql_store,
+    open_peer_sql_store, put_provider_profile, remove_provider_profile, validate_provider_profile,
 };
 
 fn profile(id: u64) -> ProviderProfile {
@@ -54,19 +53,29 @@ fn assert_profiles_eq(actual: &[ProviderProfile], expected: &[ProviderProfile]) 
         assert_profile_eq(actual, expected);
     }
 }
-fn insert_raw(root: &std::path::Path, key: &str, payload: &[u8]) {
-    let mut sql = store::open_migrated(&store::sql_database_path(root)).unwrap();
-    diesel::sql_query("INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2) ON CONFLICT(record_key) DO UPDATE SET payload = excluded.payload").bind::<Text, _>(key).bind::<Binary, _>(payload).execute(&mut sql).unwrap();
+fn open_engine(root: &std::path::Path) -> Engine {
+    Engine::open(&durable_engine_path(root), DEFAULT_COMMIT_LIMITS).unwrap()
 }
+
+fn insert_raw(root: &std::path::Path, key: &str, payload: &[u8]) {
+    let engine = open_engine(root);
+    let mut writes = WriteSet::new();
+    let stored = StoredProviderProfile { connection_id: key.to_owned(), encoded: payload.to_vec() };
+    writes.put(&PROVIDER_PROFILES, &RecordKey::new().text(key), &stored).unwrap();
+    engine.submit(writes).unwrap().wait().unwrap();
+    engine.close().unwrap();
+}
+
 fn raw(root: &std::path::Path, key: &str) -> Vec<u8> {
-    rusqlite::Connection::open(store::sql_database_path(root))
+    let engine = open_engine(root);
+    let record = engine
+        .snapshot()
         .unwrap()
-        .query_row(
-            "SELECT payload FROM durable_provider_profiles WHERE record_key = ?1",
-            [key],
-            |row| row.get(0),
-        )
+        .get(&PROVIDER_PROFILES, &RecordKey::new().text(key))
         .unwrap()
+        .unwrap();
+    engine.close().unwrap();
+    record.value.encoded
 }
 
 #[test]
@@ -224,4 +233,41 @@ fn oauth_profile_pairing_is_validated_without_breaking_issued_token_profiles() {
             .oauth,
         valid.oauth
     );
+}
+
+#[test]
+fn concurrent_profile_inserts_from_peer_stores_never_exceed_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let stores = [
+        std::sync::Arc::new(store(root.path())),
+        std::sync::Arc::new(open_peer_sql_store(root.path()).unwrap()),
+    ];
+    let contenders = PROVIDER_PROFILE_LIMIT * 2;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(contenders as usize));
+    let writers: Vec<_> = (0..contenders)
+        .map(|id| {
+            let sql = std::sync::Arc::clone(&stores[id as usize % stores.len()]);
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                put_provider_profile(&sql, &profile(id))
+            })
+        })
+        .collect();
+    let outcomes: Vec<_> = writers.into_iter().map(|writer| writer.join().unwrap()).collect();
+    assert_eq!(outcomes.len() as u64, contenders);
+    assert!(contenders > PROVIDER_PROFILE_LIMIT);
+    let accepted = outcomes.iter().filter(|outcome| outcome.is_ok()).count() as u64;
+    assert_eq!(accepted, PROVIDER_PROFILE_LIMIT);
+    assert!(
+        outcomes
+            .iter()
+            .filter_map(|outcome| outcome.as_ref().err())
+            .all(|error| { error.to_string().contains("provider profile limit reached") })
+    );
+    for sql in &stores {
+        let loaded = list_provider_profiles(sql).unwrap();
+        assert_eq!(loaded.profiles.len() as u64, PROVIDER_PROFILE_LIMIT);
+        assert!(loaded.unavailable.is_empty());
+    }
 }

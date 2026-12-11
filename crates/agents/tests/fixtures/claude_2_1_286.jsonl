@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","model":"claude-sonnet-5","claude_code_version":"2.1.286","session_id":"550e8400-e29b-41d4-a716-446655440000"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Checking."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__gitvane__repository_status","input":{}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
+{"type":"system","subtype":"api_retry","attempt":1,"max_retries":3,"retry_delay_ms":1000,"error_status":429}
+{"type":"result","subtype":"success","is_error":false,"session_id":"550e8400-e29b-41d4-a716-446655440000"}

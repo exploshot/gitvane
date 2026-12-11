@@ -1,4 +1,3 @@
-use std::io::Read;
 use std::process::{Command, Output, Stdio};
 
 use git2::{ErrorCode, Object, Oid, Repository, Tag};
@@ -6,8 +5,9 @@ use shared_errors::Error;
 use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 
 use crate::commit::signature_fields_are_valid;
-use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
+use crate::git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error};
 use crate::repository::{git_err, open_repository};
+use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
 
 const MAX_TAG_MESSAGE_BYTES: usize = 16 * 1024;
@@ -33,7 +33,7 @@ const LIST_TAGS: &str = "list_tags";
 const DELETE_TAG: &str = "delete_tag";
 const CREATE_TAG: &str = "create_tag";
 const SIGNED_TAG_REQUIRES_MESSAGE: &str = "signed tags require an annotation message";
-const SIGNED_TAG_REFERENCE_MISSING: &str = "Git did not create a direct tag reference";
+const TAG_REFERENCE_MISSING: &str = "Git did not create a direct tag reference";
 const TAG_GPG_SIGN: &str = "tag.gpgSign";
 const GIT_CONFIG_MISSING_EXIT_CODE: i32 = 1;
 const GIT_CONFIG_TRUE: &[u8] = b"true\n";
@@ -41,95 +41,44 @@ const GIT_CONFIG_FALSE: &[u8] = b"false\n";
 const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
 const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit code";
-const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
+const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
+const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
+const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
 const MAX_LIST_TAG_COUNT: usize = 100_000;
-const TAG_READ_CHUNK_BYTES: usize = 8192;
-const LIST_TAGS_STDOUT_MISSING: &str = "git tag stdout was not piped";
+const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 
-pub fn list_tags(repo_path: &str, environment: GitEnvironmentPolicy) -> Result<Vec<String>, Error> {
+pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let mut child = git_command(repo_path, &repo, environment)?
-        .arg(GIT_TAG)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
-    let stdout = child.stdout.take().ok_or_else(|| Error::Git {
-        operation: LIST_TAGS,
-        detail: LIST_TAGS_STDOUT_MISSING.to_owned(),
-    })?;
-    let names = read_tag_names(stdout);
-    if names.is_err() {
-        let kill = child.kill();
-        let waited = child.wait();
-        if let Err(error) = kill
-            && error.kind() != std::io::ErrorKind::InvalidInput
-        {
-            return Err(Error::Git { operation: LIST_TAGS, detail: error.to_string() });
-        }
-        waited.map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
-        return names;
-    }
-    let status = child
-        .wait()
-        .map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
-    if !status.success() {
-        return Err(Error::Git {
-            operation: LIST_TAGS,
-            detail: format!("git tag exited with status {status}"),
-        });
-    }
-    names
-}
-
-fn read_tag_names(mut stdout: impl Read) -> Result<Vec<String>, Error> {
-    let mut names = Vec::new();
-    let mut line = Vec::new();
+    let references =
+        repo.references_glob(TAG_REFERENCE_GLOB).map_err(|err| git_err(LIST_TAGS, err))?;
+    let mut tags = Vec::new();
     let mut total_bytes = 0usize;
-    let mut chunk = [0u8; TAG_READ_CHUNK_BYTES];
-    loop {
-        let count = stdout
-            .read(&mut chunk)
-            .map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
-        if count == 0 {
-            break;
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(LIST_TAGS, err))?;
+        let full_name = std::str::from_utf8(reference.name_bytes())
+            .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
+        let name = full_name.strip_prefix(TAG_REFERENCE_PREFIX).ok_or_else(|| Error::Git {
+            operation: LIST_TAGS,
+            detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
+        })?;
+        if tags.len() == MAX_LIST_TAG_COUNT {
+            return Err(Error::TagCountLimitExceeded {
+                operation: LIST_TAGS,
+                limit: MAX_LIST_TAG_COUNT,
+            });
         }
-        total_bytes += count;
+        total_bytes += name.len();
         if total_bytes > MAX_LIST_TAG_BYTES {
             return Err(Error::OutputLimitExceeded {
                 operation: LIST_TAGS,
                 limit: MAX_LIST_TAG_BYTES,
             });
         }
-        for &byte in &chunk[..count] {
-            if byte == b'\n' {
-                if names.len() >= MAX_LIST_TAG_COUNT {
-                    return Err(Error::TagCountLimitExceeded {
-                        operation: LIST_TAGS,
-                        limit: MAX_LIST_TAG_COUNT,
-                    });
-                }
-                let name = String::from_utf8(std::mem::take(&mut line)).map_err(|error| {
-                    Error::Git { operation: LIST_TAGS, detail: error.to_string() }
-                })?;
-                names.push(name);
-            } else {
-                line.push(byte);
-            }
-        }
+        tags.push(name.to_owned());
     }
-    if !line.is_empty() {
-        if names.len() >= MAX_LIST_TAG_COUNT {
-            return Err(Error::TagCountLimitExceeded {
-                operation: LIST_TAGS,
-                limit: MAX_LIST_TAG_COUNT,
-            });
-        }
-        let name = String::from_utf8(line)
-            .map_err(|error| Error::Git { operation: LIST_TAGS, detail: error.to_string() })?;
-        names.push(name);
-    }
-    Ok(names)
+    let config = repo.config().map_err(|err| git_err(LIST_TAGS, err))?;
+    TagSort::configured(&config)?.sort(&mut tags);
+    Ok(tags)
 }
 
 pub fn delete_tag(
@@ -142,7 +91,7 @@ pub fn delete_tag(
     let output = git_command(repo_path, &repo, environment)?
         .args([GIT_TAG, GIT_DELETE, tag_name])
         .output()
-        .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(DELETE_TAG, &err))?;
     let status = output.status.code().ok_or_else(|| Error::Git {
         operation: DELETE_TAG,
         detail: DELETE_EXIT_UNAVAILABLE.to_owned(),
@@ -150,12 +99,16 @@ pub fn delete_tag(
     let exit_code = u8::try_from(status)
         .map_err(|err| Error::Git { operation: DELETE_TAG, detail: err.to_string() })?;
     if !output.status.success() {
-        return Err(Error::GitExit {
-            operation: DELETE_TAG,
-            exit_code,
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        });
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        return Err(crate::command_failure::classify_git_failure(
+            &stderr,
+            Error::GitExit {
+                operation: DELETE_TAG,
+                exit_code,
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: stderr.clone(),
+            },
+        ));
     }
     Ok(())
 }
@@ -198,13 +151,13 @@ pub fn create_tag(
     match &request.annotation {
         None => {
             if configured_tag_signing(repo_path, &repo, environment)? {
-                return create_signed_tag(
+                return create_tag_with_git(
                     repo_path,
                     &repo,
                     environment,
                     &request.tag_name,
                     &target_object,
-                    None,
+                    &[],
                 );
             }
             let oid = repo
@@ -220,23 +173,23 @@ pub fn create_tag(
         Some(annotation) => {
             let message = validated_tag_message(&annotation.message)?;
             if request.sign || configured_tag_signing(repo_path, &repo, environment)? {
-                return create_signed_tag(
+                return create_tag_with_git(
                     repo_path,
                     &repo,
                     environment,
                     &request.tag_name,
                     &target_object,
-                    Some(message),
+                    &[GIT_SIGN, GIT_MESSAGE, message],
                 );
             }
             if environment == GitEnvironmentPolicy::HonourCaller {
-                return create_annotated_tag(
+                return create_tag_with_git(
                     repo_path,
                     &repo,
                     environment,
                     &request.tag_name,
                     &target_object,
-                    message,
+                    &[GIT_ANNOTATE, GIT_MESSAGE, message],
                 );
             }
             let tagger = repository_tag_signature(&repo)?;
@@ -261,7 +214,7 @@ fn configured_tag_signing(
     let output = git_command(repo_path, repo, environment)?
         .args([GIT_CONFIG, GIT_GET, GIT_BOOL, TAG_GPG_SIGN])
         .output()
-        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(CREATE_TAG, &err))?;
     if output.status.code() == Some(GIT_CONFIG_MISSING_EXIT_CODE)
         && output.stdout.is_empty()
         && output.stderr.is_empty()
@@ -279,58 +232,22 @@ fn configured_tag_signing(
     }
 }
 
-fn create_signed_tag(
+fn create_tag_with_git(
     repo_path: &str,
     repo: &Repository,
     environment: GitEnvironmentPolicy,
     tag_name: &str,
     target_object: &Object<'_>,
-    message: Option<&str>,
-) -> Result<TagCreateOutcome, Error> {
-    ensure_tag_absent(repo, tag_name)?;
-    let mut command = git_command(repo_path, repo, environment)?;
-    command.arg(GIT_TAG);
-    if let Some(message) = message {
-        command.args([GIT_SIGN, GIT_MESSAGE, message]);
-    }
-    let output = command
-        .args([GIT_END_OPTIONS, tag_name])
-        .arg(target_object.id().to_string())
-        .output()
-        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
-    if !output.status.success() {
-        ensure_tag_absent(repo, tag_name)?;
-    }
-    successful_output(&output, CREATE_TAG)?;
-    let reference = repo
-        .find_reference(&format!("refs/tags/{tag_name}"))
-        .map_err(|err| git_err(CREATE_TAG, err))?;
-    let oid = reference.target().ok_or_else(|| Error::Git {
-        operation: CREATE_TAG,
-        detail: SIGNED_TAG_REFERENCE_MISSING.to_string(),
-    })?;
-    Ok(TagCreateOutcome {
-        tag_name: tag_name.to_string(),
-        tag_oid: oid.to_string(),
-        target_oid: target_object.id().to_string(),
-        annotated: true,
-    })
-}
-
-fn create_annotated_tag(
-    repo_path: &str,
-    repo: &Repository,
-    environment: GitEnvironmentPolicy,
-    tag_name: &str,
-    target_object: &Object<'_>,
-    message: &str,
+    arguments: &[&str],
 ) -> Result<TagCreateOutcome, Error> {
     ensure_tag_absent(repo, tag_name)?;
     let output = git_command(repo_path, repo, environment)?
-        .args([GIT_TAG, GIT_ANNOTATE, GIT_MESSAGE, message, GIT_END_OPTIONS, tag_name])
+        .arg(GIT_TAG)
+        .args(arguments)
+        .args([GIT_END_OPTIONS, tag_name])
         .arg(target_object.id().to_string())
         .output()
-        .map_err(|err| Error::Git { operation: CREATE_TAG, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(CREATE_TAG, &err))?;
     if !output.status.success() {
         ensure_tag_absent(repo, tag_name)?;
     }
@@ -340,7 +257,7 @@ fn create_annotated_tag(
         .map_err(|err| git_err(CREATE_TAG, err))?;
     let oid = reference.target().ok_or_else(|| Error::Git {
         operation: CREATE_TAG,
-        detail: SIGNED_TAG_REFERENCE_MISSING.to_string(),
+        detail: TAG_REFERENCE_MISSING.to_string(),
     })?;
     Ok(TagCreateOutcome {
         tag_name: tag_name.to_string(),

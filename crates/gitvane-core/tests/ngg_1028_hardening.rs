@@ -1,5 +1,5 @@
 use std::fs::{File, create_dir_all, remove_file};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -19,11 +19,11 @@ use shared_types::provider::{
 };
 use shared_types::{AnchorResolution, DiffSide, STACK_SCHEMA_VERSION};
 use store::{
-    CommitOid, CredentialReference, DraftCommentRecord, LocalDirectoryPath, ProviderAccountRecord,
-    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    RepoRelativePath, RepositoryRecord, ReviewDraftRecord, ReviewDraftState, ReviewDraftVerdict,
-    StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord, StackRecord,
-    StoredDeployment, StoredProviderKind, StoredStackOperationKind,
+    CommitOid, CredentialReference, DraftCommentRecord, LocalDirectoryPath, OutboxState,
+    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestState, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
+    ReviewDraftVerdict, StackOperationRecord, StackOperationStateRecord, StackProvenanceRecord,
+    StackRecord, StoredDeployment, StoredProviderKind, StoredStackOperationKind,
 };
 
 const HOST: &str = "git.example.test";
@@ -46,7 +46,7 @@ const FORGED_LINE_END: u32 = 100;
 const DRAFT_ANCHOR_PATH: &str = "src/lib.rs";
 
 struct SavingClock {
-    database_path: PathBuf,
+    store: Arc<store::SqlStore>,
     draft: ReviewDraftRecord,
     comment: DraftCommentRecord,
     saved: AtomicBool,
@@ -55,12 +55,21 @@ struct SavingClock {
 impl Clock for SavingClock {
     fn unix_seconds(&self) -> shared_errors::Result<i64> {
         if !self.saved.swap(true, Ordering::SeqCst) {
-            let mut connection = store::open_migrated(&self.database_path)?;
-            store::save_review_draft(
-                &mut connection,
-                &self.draft,
-                std::slice::from_ref(&self.comment),
-            )?;
+            let store = Arc::clone(&self.store);
+            let draft = self.draft.clone();
+            let comment = self.comment.clone();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("clock runtime")
+                            .block_on(store.save_review_draft(draft, vec![comment]))
+                    })
+                    .join()
+                    .expect("clock thread")
+            })?;
         }
         Ok(INITIAL_TIMESTAMP + 1)
     }
@@ -130,6 +139,7 @@ async fn assert_profile_selected(
     let discovery = RepositoryLinkDiscovery {
         canonical_git_dir: root.path().join("repo/.git").to_str().expect("git path").to_owned(),
         identities: vec![RemoteRepositoryIdentitySnapshot {
+            remote_name: "origin".to_owned(),
             host: HOST.to_owned(),
             port: remote_port,
             is_ssh: false,
@@ -214,6 +224,8 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -227,7 +239,7 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
             worktree_id: None,
             base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
             head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-            state: ReviewDraftState::Drafting,
+            state: OutboxState::Queued,
             verdict: ReviewDraftVerdict::Pending,
             body: "Review body".to_owned(),
             updated_at: INITIAL_TIMESTAMP,
@@ -259,14 +271,14 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
     assert!(matches!(
         result,
         Err(Error::RecordNotFound { table, detail })
-            if table == store::DRAFT_COMMENT_TABLE && detail.contains(comment_id.as_str())
+            if table == store::engine::DRAFT_COMMENTS.name() && detail.contains(comment_id.as_str())
     ));
 }
 
 #[tokio::test]
 async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     let root = tempfile::tempdir().expect("fixture root");
-    let sql = store::open_app_sql_store(root.path()).expect("fixture store");
+    let sql = Arc::new(store::open_app_sql_store(root.path()).expect("fixture store"));
     let local_id = RecordId::generate().expect("local repository id");
     sql.upsert_repository(RepositoryRecord {
         id: local_id.clone(),
@@ -308,6 +320,8 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -320,7 +334,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
         worktree_id: None,
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid: CommitOid::parse(HEAD_OID).expect("head oid"),
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Pending,
         body: "Review body".to_owned(),
         updated_at: INITIAL_TIMESTAMP,
@@ -353,7 +367,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     replacement_comment.anchor_head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
     replacement_comment.updated_at = INITIAL_TIMESTAMP + 1;
     let clock = SavingClock {
-        database_path: store::sql_database_path(root.path()),
+        store: Arc::clone(&sql),
         draft: replacement_draft,
         comment: replacement_comment,
         saved: AtomicBool::new(false),
@@ -435,6 +449,8 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -448,7 +464,7 @@ async fn forged_relocated_resolution_is_refused_without_persisting() {
             worktree_id: None,
             base_oid: CommitOid::parse(&previous_head.to_string()).expect("base oid"),
             head_oid: CommitOid::parse(&target_head.to_string()).expect("target oid"),
-            state: ReviewDraftState::Drafting,
+            state: OutboxState::Queued,
             verdict: ReviewDraftVerdict::Pending,
             body: "Review body".to_owned(),
             updated_at: INITIAL_TIMESTAMP,
@@ -605,6 +621,7 @@ async fn refused_stack_deletion_preserves_restore_ref() {
         id: STACK_ID.to_owned(),
         repository_identity: repository_identity.clone(),
         trunk_branch: "main".to_owned(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION as i32,
         provenance: StackProvenanceRecord::Native,
         nodes: Vec::new(),
@@ -691,6 +708,7 @@ async fn failed_restore_ref_deletion_keeps_stack_available_for_retry() {
         id: STACK_ID.to_owned(),
         repository_identity: repository_identity.clone(),
         trunk_branch: "main".to_owned(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION as i32,
         provenance: StackProvenanceRecord::Native,
         nodes: Vec::new(),

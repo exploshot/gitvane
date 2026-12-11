@@ -6,7 +6,7 @@ use rustix::fs::{
 use shared_errors::DaemonBootstrapError as Error;
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use tokio::task::JoinSet;
 
 const ROOT_UID: u32 = 0;
@@ -17,6 +17,14 @@ const STICKY_BIT: u32 = 0o1000;
 const OWNED_FILE_NAMES: [&str; 2] = [config::CONFIG_NAME, config::TOKEN_NAME];
 const PRIVATE_FILE: Mode = Mode::from_raw_mode(0o600);
 const PRIVATE_DIRECTORY: Mode = Mode::RWXU;
+const ROOT_OWNER_REASON: &str = "root directory has an unexpected owner";
+const ROOT_MODE_REASON: &str = "root directory is group or world writable";
+const OWNER_REASON: &str = "directory has an unexpected owner";
+const PRIVATE_CHILD_REASON: &str = "directory below a writable ancestor is not private";
+const WRITABLE_REASON: &str = "writable ancestor is not root owned and sticky";
+const PARENT_WRITABLE_REASON: &str = "private parent is group or world writable";
+const PARENT_MODE_REASON: &str = "private parent mode is not 0700";
+pub const CONNECTION_FAILED: &str = "GitVane daemon connection failed";
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -27,6 +35,7 @@ pub struct Runtime {
     socket: Option<Stat>,
     owned: bool,
     drained: bool,
+    data: Option<store::OwnedRemoteData>,
 }
 impl Runtime {
     pub fn claim(path: &Path, owned: bool) -> Result<Self> {
@@ -55,7 +64,29 @@ impl Runtime {
         if owned {
             verify_population(&config.directory, false)?;
         }
-        Ok(Self { config, parent, name, socket: None, owned, drained: true })
+        Ok(Self { config, parent, name, socket: None, owned, drained: true, data: None })
+    }
+    pub fn claim_data(&mut self) -> Result<()> {
+        if self.owned {
+            let base = self.config.path.parent().ok_or(Error::InvalidPath)?;
+            self.data = Some(store::OwnedRemoteData::claim(base).map_err(claim_failure)?);
+        }
+        Ok(())
+    }
+    pub fn inherit_data_lock_into_runtime_children(&self) -> Result<()> {
+        match &self.data {
+            Some(data) => agents::microvm::inherited_lock::inherit_into_runtime_children(
+                data.runtime_child_lock().map_err(lifecycle)?,
+            )
+            .map_err(lifecycle),
+            None => Ok(()),
+        }
+    }
+    pub fn published(&mut self) -> Result<()> {
+        match &mut self.data {
+            Some(data) => data.publish().map_err(lifecycle),
+            None => Ok(()),
+        }
     }
     pub fn work_started(&mut self) {
         self.drained = false;
@@ -76,14 +107,18 @@ impl Runtime {
         self.socket = Some(metadata);
         Ok(())
     }
-    pub fn finish(self, primary: Result<()>) -> Result<()> {
+    pub fn finish(mut self, primary: Result<()>) -> Result<()> {
         if !self.drained {
             return combine(
                 primary,
                 Err(io("runtime_not_drained", std::io::ErrorKind::Interrupted.into())),
             );
         }
-        combine(primary, self.cleanup())
+        let released = match self.data.take() {
+            Some(data) => data.release().map_err(lifecycle),
+            None => Ok(()),
+        };
+        combine(primary, combine(released, self.cleanup()))
     }
     fn cleanup(&self) -> Result<()> {
         config::verify_directory(&self.config).map_err(lifecycle)?;
@@ -127,45 +162,78 @@ pub(crate) fn private_parent(path: &Path) -> Result<File> {
         open("/", flags, Mode::empty()).map_err(|error| io("open_owner_root", error.into()))?,
     );
     let root = directory.metadata().map_err(|error| io("owner_root", error))?;
-    if root.uid() != ROOT_UID || root.mode() & UNTRUSTED_WRITE != 0 {
-        return Err(Error::UnsafeResource);
+    if root.uid() != ROOT_UID {
+        return Err(unsafe_ancestry(Path::new("/"), &root, ROOT_OWNER_REASON));
+    }
+    if root.mode() & UNTRUSTED_WRITE != 0 {
+        return Err(unsafe_ancestry(Path::new("/"), &root, ROOT_MODE_REASON));
     }
     let mut private_child = false;
+    let mut current = PathBuf::from("/");
     for part in path.components() {
         match part {
             Component::RootDir => {}
             Component::Normal(name) => {
+                current.push(name);
                 directory = File::from(
                     openat(&directory, name, flags, Mode::empty())
                         .map_err(|error| io("open_owner_parent", error.into()))?,
                 );
                 let metadata = directory.metadata().map_err(|error| io("owner_ancestry", error))?;
-                if (metadata.uid() != ROOT_UID
-                    && metadata.uid() != rustix::process::geteuid().as_raw())
-                    || (private_child
-                        && (metadata.uid() != rustix::process::geteuid().as_raw()
-                            || metadata.mode() & MODE_BITS != OWNER_MODE))
+                if metadata.uid() != ROOT_UID
+                    && metadata.uid() != rustix::process::geteuid().as_raw()
                 {
-                    return Err(Error::UnsafeResource);
+                    return Err(unsafe_ancestry(&current, &metadata, OWNER_REASON));
+                }
+                if private_child
+                    && (metadata.uid() != rustix::process::geteuid().as_raw()
+                        || metadata.mode() & MODE_BITS != OWNER_MODE)
+                {
+                    return Err(unsafe_ancestry(&current, &metadata, PRIVATE_CHILD_REASON));
                 }
                 private_child = metadata.mode() & UNTRUSTED_WRITE != 0;
                 if private_child
                     && (metadata.uid() != ROOT_UID || metadata.mode() & STICKY_BIT == 0)
                 {
-                    return Err(Error::UnsafeResource);
+                    return Err(unsafe_ancestry(&current, &metadata, WRITABLE_REASON));
                 }
             }
             _ => return Err(Error::InvalidPath),
         }
     }
     let metadata = directory.metadata().map_err(|error| io("owner_parent", error))?;
-    if private_child
-        || metadata.uid() != rustix::process::geteuid().as_raw()
-        || metadata.mode() & MODE_BITS != OWNER_MODE
-    {
-        return Err(Error::UnsafeResource);
+    if private_child {
+        return Err(unsafe_ancestry(path, &metadata, PARENT_WRITABLE_REASON));
+    }
+    if metadata.uid() != rustix::process::geteuid().as_raw() {
+        return Err(unsafe_ancestry(path, &metadata, OWNER_REASON));
+    }
+    if metadata.mode() & MODE_BITS != OWNER_MODE {
+        return Err(unsafe_ancestry(path, &metadata, PARENT_MODE_REASON));
     }
     Ok(directory)
+}
+fn unsafe_ancestry(path: &Path, metadata: &std::fs::Metadata, reason: &'static str) -> Error {
+    Error::UnsafeAncestry {
+        path: path.to_path_buf(),
+        reason,
+        uid: metadata.uid(),
+        mode: metadata.mode() & MODE_BITS,
+    }
+}
+pub(crate) fn optional_config_present(
+    directory: &Path,
+    name: &str,
+    operation: &'static str,
+) -> Result<bool> {
+    for path in [directory.to_path_buf(), directory.join(name)] {
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io(operation, error)),
+        }
+    }
+    Ok(true)
 }
 fn verify_population(directory: &File, socket: bool) -> Result<()> {
     let entries = Dir::read_from(directory).map_err(|error| io("read_runtime", error.into()))?;
@@ -221,6 +289,12 @@ fn same_inode(left: &Stat, right: &Stat) -> bool {
 fn sync(file: &File) -> Result<()> {
     file.sync_all().map_err(|error| io("sync_runtime", error))
 }
+fn claim_failure(source: shared_errors::Error) -> Error {
+    match source {
+        shared_errors::Error::OwnedRemoteDataBusy => Error::OwnedRemoteDataBusy,
+        other => lifecycle(other),
+    }
+}
 pub fn lifecycle(source: shared_errors::Error) -> Error {
     io("serve", std::io::Error::other(source))
 }
@@ -243,7 +317,11 @@ pub async fn abort_and_join_connections(
     while let Some(joined) = connections.join_next().await {
         let joined = match joined {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(error)) => Err(Error::ConnectionTaskFailed { reason: error.to_string() }),
+            Ok(Err(shared_errors::Error::RemotePeerClosed)) => Ok(()),
+            Ok(Err(error)) => {
+                eprintln!("{CONNECTION_FAILED}: {error}");
+                Err(lifecycle(error))
+            }
             Err(error) if error.is_cancelled() => Ok(()),
             Err(error) => Err(Error::ConnectionTaskFailed { reason: error.to_string() }),
         };

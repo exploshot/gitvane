@@ -1,9 +1,0 @@
-{
-  "name": "gitvane-tauri-mcp",
-  "private": true,
-  "type": "module",
-  "packageManager": "pnpm@11.25.0",
-  "dependencies": {
-    "@hypothesi/tauri-mcp-server": "0.13.0"
-  }
-}

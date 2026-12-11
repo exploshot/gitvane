@@ -15,7 +15,8 @@ use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
-    MutationAdmission, MutationGuard, MutationPublicationOperation,
+    HeldPublication, MutationAdmission, MutationGuard, MutationOperation,
+    MutationPublicationOperation, execute_guarded_mutation,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
@@ -83,7 +84,7 @@ impl Fixture {
                 GrantSource::UserDialog,
             )
             .unwrap();
-        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
         let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
         Self {
             _root: root,
@@ -96,7 +97,7 @@ impl Fixture {
             leases,
             gate,
             credentials: Arc::new(Credentials::default()),
-            scheduler: GitScheduler::default(),
+            scheduler: GitScheduler::new(Default::default()).unwrap(),
         }
     }
     fn fetch() -> TransportOperation {
@@ -125,7 +126,6 @@ impl Fixture {
         assert_eq!(self.local.head().unwrap().target(), Some(self.initial));
         assert_eq!(self.local.refname_to_id("refs/remotes/origin/main").unwrap(), self.initial);
         assert_eq!(self.remote.refname_to_id("refs/heads/main").unwrap(), self.advanced);
-        assert!(self.local.find_commit(self.advanced).is_err());
         assert_eq!(std::fs::read(self.path.join("file.txt")).unwrap(), b"initial\n");
     }
 }
@@ -139,17 +139,20 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     let worker = fixture.leases.acquire(&owner, &worktree, "task", TTL).unwrap();
     let permit = worker.begin_mutation().unwrap();
     let mut failures = Vec::new();
-    for operation in [Fixture::fetch(), Fixture::pull(), Fixture::push()] {
+    for operation in [Fixture::fetch(), Fixture::pull()] {
         failures.push(
             execute_guarded_transport(
                 fixture.scope.clone(),
                 &fixture.scheduler,
-                fixture.path.clone(),
-                operation,
                 fixture.credentials.clone(),
-                None,
                 fixture.gate.clone(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                workspace_runtime::transport::TransportRequest {
+                    path: fixture.path.clone(),
+                    operation,
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+                },
             )
             .await
             .unwrap_err(),
@@ -158,24 +161,27 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     }
     fixture.leases.break_lease(worker.id()).unwrap();
     drop(worker);
-    for operation in [Fixture::fetch(), Fixture::pull(), Fixture::push()] {
+    for operation in [Fixture::fetch(), Fixture::pull()] {
         failures.push(
             execute_guarded_transport(
                 fixture.scope.clone(),
                 &fixture.scheduler,
-                fixture.path.clone(),
-                operation,
                 fixture.credentials.clone(),
-                None,
                 fixture.gate.clone(),
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                workspace_runtime::transport::TransportRequest {
+                    path: fixture.path.clone(),
+                    operation,
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+                },
             )
             .await
             .unwrap_err(),
         );
         fixture.unchanged();
     }
-    assert_eq!(failures.len(), 6);
+    assert_eq!(failures.len(), 4);
     for error in failures {
         assert!(matches!(error, Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }
             if worktree_path == fixture.path.to_str().unwrap() && owner == "worker" && task_id == "task"));
@@ -185,12 +191,15 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     let fetched = execute_guarded_transport(
         fixture.scope.clone(),
         &fixture.scheduler,
-        fixture.path.clone(),
-        Fixture::fetch(),
         fixture.credentials.clone(),
-        None,
         fixture.gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::fetch(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap()
@@ -201,12 +210,15 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     let pulled = execute_guarded_transport(
         fixture.scope.clone(),
         &fixture.scheduler,
-        fixture.path.clone(),
-        Fixture::pull(),
         fixture.credentials.clone(),
-        None,
         fixture.gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::pull(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap()
@@ -219,17 +231,69 @@ async fn occupied_and_broken_lease_refuse_all_transports_until_real_permit_drain
     execute_guarded_transport(
         fixture.scope.clone(),
         &fixture.scheduler,
-        fixture.path.clone(),
-        Fixture::push(),
         fixture.credentials.clone(),
-        None,
         fixture.gate.clone(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        workspace_runtime::transport::TransportRequest {
+            path: fixture.path.clone(),
+            operation: Fixture::push(),
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
     )
     .await
     .unwrap();
     assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), next);
     assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn worker_held_and_broken_lease_refuse_a_fast_forwardable_push_at_pre_upload() {
+    let fixture = Fixture::new();
+    fixture.local.find_remote("origin").unwrap().fetch(&[REMOTE_MAIN_REFSPEC], None, None).unwrap();
+    assert!(fixture.local.find_commit(fixture.advanced).is_ok());
+    fixture
+        .local
+        .reference("refs/heads/main", fixture.advanced, true, "test: fast-forward to advanced")
+        .unwrap();
+    let local = commit(&fixture.local, Some(fixture.advanced), "local push\n");
+    assert!(fixture.local.graph_descendant_of(local, fixture.advanced).unwrap());
+    let worktree =
+        fixture.gate.admit_worktree(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap();
+    let owner = fixture.leases.open_session("worker").unwrap();
+    let worker = fixture.leases.acquire(&owner, &worktree, "task", TTL).unwrap();
+    let permit = worker.begin_mutation().unwrap();
+    let mut failures = Vec::new();
+    for broken in [false, true] {
+        if broken {
+            fixture.leases.break_lease(worker.id()).unwrap();
+        }
+        failures.push(
+            execute_guarded_transport(
+                fixture.scope.clone(),
+                &fixture.scheduler,
+                fixture.credentials.clone(),
+                fixture.gate.clone(),
+                workspace_runtime::transport::TransportRequest {
+                    path: fixture.path.clone(),
+                    operation: Fixture::push(),
+                    job: None,
+                    environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                    data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+                },
+            )
+            .await
+            .unwrap_err(),
+        );
+        assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), fixture.advanced);
+    }
+    assert_eq!(failures.len(), 2);
+    for error in failures {
+        assert!(matches!(error, Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }
+            if worktree_path == fixture.path.to_str().unwrap() && owner == "worker" && task_id == "task"));
+    }
+    assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 0);
+    drop(permit);
 }
 
 #[derive(Clone, Copy)]
@@ -253,26 +317,55 @@ struct ObservedGuard {
     inner: Box<dyn MutationGuard>,
     hold: Arc<Hold>,
 }
+fn observe(hold: &Hold) -> Result<(), Error> {
+    let repo = git2::Repository::open(&hold.path).unwrap();
+    if repo.refname_to_id("refs/remotes/origin/main").unwrap() == hold.fetched
+        && let Some(entered) = hold.entered.lock().unwrap().take()
+    {
+        entered.send(()).unwrap();
+        hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
+        if matches!(hold.action, Action::Refuse) {
+            return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
+        }
+    }
+    Ok(())
+}
+struct ObservedHeld {
+    inner: Box<dyn HeldPublication>,
+    hold: Arc<Hold>,
+}
+impl HeldPublication for ObservedHeld {
+    fn checkpoint(&self) -> Result<(), Error> {
+        self.inner.checkpoint()?;
+        observe(&self.hold)
+    }
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        let ObservedHeld { inner, hold } = *self;
+        let result = inner.release();
+        hold.dropped.fetch_add(1, Ordering::SeqCst);
+        result
+    }
+}
 impl MutationGuard for ObservedGuard {
     fn checkpoint(&self) -> Result<(), Error> {
         self.inner.checkpoint()?;
-        let repo = git2::Repository::open(&self.hold.path).unwrap();
-        if repo.refname_to_id("refs/remotes/origin/main").unwrap() == self.hold.fetched
-            && let Some(entered) = self.hold.entered.lock().unwrap().take()
-        {
-            entered.send(()).unwrap();
-            self.hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
-            if matches!(self.hold.action, Action::Refuse) {
-                return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
-            }
-        }
-        Ok(())
+        observe(&self.hold)
     }
     fn release(self: Box<Self>) -> Result<(), Error> {
         let ObservedGuard { inner, hold } = *self;
         let result = inner.release();
         hold.dropped.fetch_add(1, Ordering::SeqCst);
         result
+    }
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error> {
+        let ObservedGuard { inner, hold } = *self;
+        match inner.enter_publication() {
+            Ok(inner) => Ok(Box::new(ObservedHeld { inner, hold })),
+            Err(error) => {
+                hold.dropped.fetch_add(1, Ordering::SeqCst);
+                Err(error)
+            }
+        }
     }
     fn execute_with_publication(
         self: Box<Self>,
@@ -282,17 +375,7 @@ impl MutationGuard for ObservedGuard {
         let result = inner.execute_with_publication(&mut |checkpoint| {
             operation(&|| {
                 checkpoint()?;
-                let repo = git2::Repository::open(&hold.path).unwrap();
-                if repo.refname_to_id("refs/remotes/origin/main").unwrap() == hold.fetched
-                    && let Some(entered) = hold.entered.lock().unwrap().take()
-                {
-                    entered.send(()).unwrap();
-                    hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
-                    if matches!(hold.action, Action::Refuse) {
-                        return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
-                    }
-                }
-                Ok(())
+                observe(&hold)
             })
         });
         hold.dropped.fetch_add(1, Ordering::SeqCst);
@@ -347,12 +430,15 @@ fn start_held(fixture: &Fixture, action: Action) -> HeldPull {
         execute_guarded_transport(
             scope,
             &scheduler,
-            path,
-            Fixture::pull(),
             credentials,
-            Some(requested_job),
             gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            workspace_runtime::transport::TransportRequest {
+                path,
+                operation: Fixture::pull(),
+                job: Some(requested_job),
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
         )
         .await
     });
@@ -471,13 +557,14 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
             fixture.scope.clone(),
             admission.clone(),
             fixture.credentials.clone(),
+            workspace_runtime::app_data::app_data_dir().unwrap(),
         )
     };
     let worktree = fixture.gate.admit_worktree(admission.clone()).unwrap();
     let owner = fixture.leases.open_session("remote-worker").unwrap();
     let worker = fixture.leases.acquire(&owner, &worktree, "owned-task", TTL).unwrap();
     let mut rejected = 0;
-    for operation in [Fixture::fetch(), Fixture::pull(), Fixture::push()] {
+    for operation in [Fixture::fetch(), Fixture::pull()] {
         let error = execute_admitted_guarded_transport(
             authority(),
             &fixture.scheduler,
@@ -494,7 +581,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
         rejected += 1;
     }
     assert!(rejected > 0);
-    assert_eq!(rejected, 3);
+    assert_eq!(rejected, 2);
     drop(worker);
     let mut revoked = 0;
     for operation in [Fixture::fetch(), Fixture::pull(), Fixture::push()] {
@@ -575,7 +662,12 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
     let task_wait = wait.clone();
     let task = tokio::spawn(async move {
         execute_admitted_guarded_transport(
-            TransportAuthority::new(task_scope, task_admission, task_credentials),
+            TransportAuthority::new(
+                task_scope,
+                task_admission,
+                task_credentials,
+                workspace_runtime::app_data::app_data_dir().unwrap(),
+            ),
             &task_scheduler,
             Fixture::fetch(),
             None,
@@ -642,7 +734,12 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
     let task_wait = wait.clone();
     let task = tokio::spawn(async move {
         execute_admitted_guarded_transport(
-            TransportAuthority::new(task_scope, task_admission, task_credentials),
+            TransportAuthority::new(
+                task_scope,
+                task_admission,
+                task_credentials,
+                workspace_runtime::app_data::app_data_dir().unwrap(),
+            ),
             &task_scheduler,
             Fixture::push(),
             None,
@@ -681,4 +778,86 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
         .grant_repository_identity(identity, &fixture.path, GrantSource::UserDialog)
         .unwrap();
     drop(fixture.gate.acquire(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap());
+}
+
+const IGNORED_WHILE_BLOCKED: &str = "ignored-while-credentials-block.txt";
+const INDEPENDENT_MUTATION_BUDGET: Duration = Duration::from_secs(2);
+
+#[tokio::test]
+async fn blocked_credential_phase_does_not_hold_the_lease_against_an_independent_gate() {
+    let fixture = Fixture::new();
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).unwrap());
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let entered = Arc::new(Mutex::new(Some(entered)));
+    let wait = Arc::new(Mutex::new(wait));
+    let task_scope = fixture.scope.clone();
+    let task_admission = admission.clone();
+    let task_credentials = fixture.credentials.clone();
+    let task_gate = fixture.gate.clone();
+    let task_scheduler = fixture.scheduler.clone();
+    let task = tokio::spawn(async move {
+        execute_admitted_guarded_transport(
+            TransportAuthority::new(
+                task_scope,
+                task_admission,
+                task_credentials,
+                workspace_runtime::app_data::app_data_dir().unwrap(),
+            ),
+            &task_scheduler,
+            Fixture::fetch(),
+            None,
+            task_gate,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            move |phase| {
+                if phase == TransportCheckpointPhase::BeforeDispatch
+                    && let Some(entered) = entered.lock().unwrap().take()
+                {
+                    entered.send(()).unwrap();
+                    wait.lock().unwrap().recv_timeout(WAIT).unwrap();
+                }
+                Ok(())
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
+    let independent_scope = Arc::new(RepositoryScope::default());
+    independent_scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&fixture.path).unwrap(),
+            &fixture.path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let independent_scheduler = GitScheduler::new(Default::default()).unwrap();
+    let independent_gate = Arc::new(LeaseMutationAdmission::new(
+        independent_scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    ));
+    let began = std::time::Instant::now();
+    execute_guarded_mutation(
+        independent_scope,
+        &independent_scheduler,
+        fixture.path.clone(),
+        MutationOperation::IgnoreFile { file: IGNORED_WHILE_BLOCKED.to_owned() },
+        None,
+        independent_gate,
+        workspace_runtime::mutations::GuardedMutationSettings {
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(began.elapsed() < INDEPENDENT_MUTATION_BUDGET);
+    assert!(
+        std::fs::read_to_string(fixture.path.join(".gitignore"))
+            .unwrap()
+            .contains(IGNORED_WHILE_BLOCKED)
+    );
+    assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.initial);
+    release.send(()).unwrap();
+    tokio::time::timeout(WAIT, task).await.unwrap().unwrap().unwrap();
+    assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.advanced);
 }

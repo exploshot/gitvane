@@ -19,7 +19,7 @@ const CONTROL_TEXT: &str = "pull request query text must not contain control cha
 const ENCODE_FAILURE: &str = "pull request query could not be encoded";
 const DECODE_FAILURE: &str = "pull request query could not be decoded";
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum PrQueryState {
     Open,
@@ -28,7 +28,7 @@ pub enum PrQueryState {
     Locked,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum PrQuery {
     And(Vec<PrQuery>),

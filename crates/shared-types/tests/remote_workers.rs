@@ -135,7 +135,6 @@ fn handshake() -> (ClientHello, ServerWelcome) {
 
 #[test]
 fn worker_control_is_one_grant_scoped_method_and_launch_acknowledgement_matches_exactly() {
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 13);
     assert_eq!(
         serde_json::to_value(RpcMethod::RepositoryWorkerControl).unwrap(),
         json!("repository.workerControl")
@@ -344,12 +343,13 @@ fn output_frames_round_trip_every_update_through_the_bounded_codec() {
                 .unwrap(),
         },
         WorkerOutputUpdate::Truncated { dropped_bytes: WorkerDroppedBytes::new(4096).unwrap() },
+        WorkerOutputUpdate::FrameLimitExceeded {},
         finished(WorkerOutcome::Exited { code: 0 }),
         finished(WorkerOutcome::Signaled { signal: WorkerSignal::try_from(9u8).unwrap() }),
         finished(WorkerOutcome::Fenced {}),
         finished(WorkerOutcome::LaunchFailed {}),
     ];
-    assert_eq!(updates.len(), 7);
+    assert_eq!(updates.len(), 8);
     for (index, update) in updates.into_iter().enumerate() {
         let sequence = u64::try_from(index).unwrap() + 1;
         let frame = frame(lease(1), sequence, update);
@@ -582,8 +582,7 @@ fn registration_requires_the_exact_launch_acknowledgement_and_no_live_duplicate(
 
     assert_eq!(order.register(&request, &valid).unwrap(), lease(1));
     let second = launch_request(2, other_grant());
-    let duplicates =
-        [(request.clone(), valid.clone()), (second.clone(), acknowledge(&second, lease(1)))];
+    let duplicates = [(request, valid), (second.clone(), acknowledge(&second, lease(1)))];
     assert_eq!(duplicates.len(), 2);
     for (duplicate_request, duplicate) in &duplicates {
         let refusal = order.register(duplicate_request, duplicate).unwrap_err();

@@ -1,0 +1,411 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gitvane_core::feedback;
+use gpui::prelude::*;
+use gpui::{
+    App, AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, MouseDownEvent, Render, ScrollEvent,
+    ScrollHandle, WeakEntity, Window, deferred, div,
+};
+use shared_errors::Error;
+use shared_types::{FeedbackAttachment, FeedbackKind, FeedbackLogPreview, FeedbackReceipt};
+use tokio::runtime::Handle;
+
+use crate::atoms::{ActionHandler, FocusRing};
+use crate::copy;
+use crate::jobs::{BackgroundJobs, track};
+use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
+use crate::model::{FeedbackAction, FeedbackForm, FeedbackPending};
+use crate::organisms::{FeedbackDialogProps, FocusTrap, dismissable_overlay, feedback_dialog};
+use crate::picker::{file_options, picked_paths};
+use crate::runtime::run_on;
+use crate::theme;
+
+struct ViewCapture {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    scale_factor: f32,
+}
+
+pub struct FeedbackView {
+    form: FeedbackForm,
+    open: bool,
+    focus: FocusHandle,
+    focus_pending: bool,
+    capture_pending: bool,
+    focus_ring: FocusRing,
+    log_scroll: ScrollHandle,
+    messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+    handle: Handle,
+}
+
+impl FeedbackView {
+    pub fn new(
+        messages: Entity<MessageCentre>,
+        jobs: Entity<BackgroundJobs>,
+        handle: Handle,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            form: FeedbackForm::default(),
+            open: false,
+            focus: cx.focus_handle(),
+            focus_pending: false,
+            capture_pending: false,
+            focus_ring: FocusRing::default(),
+            log_scroll: ScrollHandle::new(),
+            messages,
+            jobs,
+            handle,
+        }
+    }
+
+    pub fn show(&mut self, cx: &mut Context<Self>) {
+        let capture =
+            !self.open && self.form.pending() == FeedbackPending::Idle && !self.form.has_view();
+        self.open = true;
+        self.focus_pending = true;
+        self.capture_pending = capture;
+        if !capture && self.form.kinds().is_empty() {
+            self.load_kinds(cx);
+        }
+        cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.form.locked() {
+            return;
+        }
+        self.open = false;
+        self.capture_pending = false;
+        self.form.remove_view();
+        cx.notify();
+    }
+
+    fn load_kinds(&mut self, cx: &mut Context<Self>) {
+        if self.form.pending() != FeedbackPending::Idle {
+            return;
+        }
+        self.form.set_pending(FeedbackPending::Loading);
+        let work = run_on(&self.handle, feedback::kinds());
+        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::FEEDBACK_JOB_LOAD, work, cx).await;
+            if let Err(error) = &outcome {
+                deliver_from_task(
+                    &messages,
+                    copy::FEEDBACK_LOAD_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.kinds_loaded(outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn attach_view(&mut self, capture: Result<ViewCapture, Error>, cx: &mut Context<Self>) {
+        self.form.set_pending(FeedbackPending::Attaching);
+        let (messages, jobs, handle) =
+            (self.messages.clone(), self.jobs.clone(), self.handle.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let loaded = match capture {
+                Ok(capture) => {
+                    let work = run_on(&handle, async move {
+                        feedback::view_from_rgba(
+                            capture.width,
+                            capture.height,
+                            capture.pixels,
+                            capture.scale_factor,
+                        )
+                        .await
+                    });
+                    track(&jobs, &messages, copy::FEEDBACK_JOB_VIEW, work, cx).await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = &loaded {
+                deliver_from_task(
+                    &messages,
+                    copy::FEEDBACK_VIEW_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.view_attached(loaded, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn view_attached(&mut self, loaded: Result<FeedbackAttachment, Error>, cx: &mut Context<Self>) {
+        self.form.set_pending(FeedbackPending::Idle);
+        if let Ok(attachment) = loaded
+            && let Err(error) = self.form.add_attachment(attachment)
+        {
+            self.push(
+                MessageSeverity::Error,
+                copy::FEEDBACK_VIEW_FAILED,
+                Some(error.to_string()),
+                cx,
+            );
+        }
+        if self.form.kinds().is_empty() {
+            self.load_kinds(cx);
+        }
+        cx.notify();
+    }
+
+    fn kinds_loaded(&mut self, outcome: Result<Vec<FeedbackKind>, Error>, cx: &mut Context<Self>) {
+        self.form.set_pending(FeedbackPending::Idle);
+        if let Ok(kinds) = outcome {
+            self.form.set_kinds(kinds);
+        }
+        cx.notify();
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if !self.form.can_send() {
+            return;
+        }
+        let Some(draft) = self.form.draft() else {
+            return;
+        };
+        self.form.set_pending(FeedbackPending::Sending);
+        let work = run_on(&self.handle, feedback::submit(draft));
+        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::FEEDBACK_JOB_SUBMIT, work, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.submitted(outcome, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn submitted(&mut self, outcome: Result<FeedbackReceipt, Error>, cx: &mut Context<Self>) {
+        self.form.set_pending(FeedbackPending::Idle);
+        match outcome {
+            Ok(receipt) => {
+                self.form.clear_draft();
+                self.open = false;
+                let summary = format!("{} {}", copy::FEEDBACK_RECEIVED_WITH_ID, receipt.issue_id);
+                self.push(MessageSeverity::Info, summary, None, cx);
+            }
+            Err(error) => {
+                let detail = error.to_string();
+                if detail.contains(copy::FEEDBACK_UNCERTAIN_MARKER) {
+                    self.form.mark_uncertain(true);
+                    self.push(MessageSeverity::Warning, copy::FEEDBACK_UNCERTAIN, Some(detail), cx);
+                } else {
+                    self.push(
+                        MessageSeverity::Error,
+                        copy::FEEDBACK_SUBMIT_FAILED,
+                        Some(detail),
+                        cx,
+                    );
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn push(
+        &self,
+        severity: MessageSeverity,
+        summary: impl Into<gpui::SharedString>,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.messages
+            .update(cx, |messages, cx| messages.push_severity(severity, summary, detail, None, cx));
+    }
+
+    fn add_images(&mut self, cx: &mut Context<Self>) {
+        if self.form.pending() != FeedbackPending::Idle || self.form.attachment_slots() == 0 {
+            return;
+        }
+        let picked = cx.prompt_for_paths(file_options(copy::FEEDBACK_IMAGE_PROMPT, true));
+        let slots = self.form.attachment_slots();
+        let (messages, jobs, handle) =
+            (self.messages.clone(), self.jobs.clone(), self.handle.clone());
+        self.form.set_pending(FeedbackPending::Attaching);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let paths: Vec<PathBuf> =
+                picked_paths(picked, &messages, cx).await.into_iter().take(slots).collect();
+            let loaded = if paths.is_empty() {
+                Ok(Vec::new())
+            } else {
+                let work = run_on(&handle, async move {
+                    paths
+                        .iter()
+                        .map(|path| feedback::image_from_file(path))
+                        .collect::<shared_errors::Result<Vec<_>>>()
+                });
+                track(&jobs, &messages, copy::FEEDBACK_JOB_IMAGES, work, cx).await
+            };
+            if let Err(error) = &loaded {
+                deliver_from_task(
+                    &messages,
+                    copy::FEEDBACK_IMAGES_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.images_loaded(loaded, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn images_loaded(
+        &mut self,
+        loaded: Result<Vec<FeedbackAttachment>, Error>,
+        cx: &mut Context<Self>,
+    ) {
+        self.form.set_pending(FeedbackPending::Idle);
+        for attachment in loaded.into_iter().flatten() {
+            if let Err(error) = self.form.add_attachment(attachment) {
+                self.push(
+                    MessageSeverity::Error,
+                    copy::FEEDBACK_IMAGES_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_logs(&mut self, cx: &mut Context<Self>) {
+        if self.form.has_logs() {
+            self.form.remove_logs();
+            cx.notify();
+            return;
+        }
+        if self.form.pending() != FeedbackPending::Idle {
+            return;
+        }
+        self.form.set_pending(FeedbackPending::Attaching);
+        let work = run_on(&self.handle, async { feedback::log_preview() });
+        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let loaded = track(&jobs, &messages, copy::FEEDBACK_JOB_LOGS, work, cx).await;
+            if let Err(error) = &loaded {
+                deliver_from_task(
+                    &messages,
+                    copy::FEEDBACK_LOGS_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.logs_loaded(loaded, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn logs_loaded(&mut self, loaded: Result<FeedbackLogPreview, Error>, cx: &mut Context<Self>) {
+        self.form.set_pending(FeedbackPending::Idle);
+        if let Ok(preview) = loaded
+            && let Err(error) = self.form.add_logs(preview.text, preview.attachment)
+        {
+            self.push(
+                MessageSeverity::Error,
+                copy::FEEDBACK_LOGS_FAILED,
+                Some(error.to_string()),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    fn action(&mut self, action: FeedbackAction, cx: &mut Context<Self>) {
+        match action {
+            FeedbackAction::Close => self.close(cx),
+            FeedbackAction::Submit => self.submit(cx),
+            FeedbackAction::Reload => self.load_kinds(cx),
+            FeedbackAction::AddImages => self.add_images(cx),
+            FeedbackAction::ToggleLogs => self.toggle_logs(cx),
+            FeedbackAction::ToggleAnonymous if !self.form.locked() => self.form.toggle_anonymous(),
+            FeedbackAction::Edit(field, text) if !self.form.locked() => {
+                self.form.set_text(field, text)
+            }
+            FeedbackAction::SelectKind(index) if !self.form.locked() => {
+                self.form.select_kind(index)
+            }
+            FeedbackAction::Remove(index) if !self.form.locked() => {
+                self.form.remove_attachment(index)
+            }
+            FeedbackAction::ToggleAnonymous
+            | FeedbackAction::Edit(..)
+            | FeedbackAction::SelectKind(_)
+            | FeedbackAction::Remove(_) => {}
+        }
+        cx.notify();
+    }
+}
+
+impl Render for FeedbackView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.open {
+            return div().into_any_element();
+        }
+        if std::mem::take(&mut self.focus_pending) {
+            window.focus(&self.focus, cx);
+        }
+        if std::mem::take(&mut self.capture_pending) {
+            if window.supports_view_capture() {
+                let capture = window
+                    .render_to_image()
+                    .map(|image| ViewCapture {
+                        width: image.width(),
+                        height: image.height(),
+                        pixels: image.into_raw(),
+                        scale_factor: window.scale_factor(),
+                    })
+                    .map_err(|error| {
+                        tracing::warn!(%error, "{}", copy::FEEDBACK_VIEW_CAPTURE_LOG);
+                        Error::FeedbackSnapshotFailed { reason: copy::FEEDBACK_VIEW_CAPTURE_REASON }
+                    });
+                self.attach_view(capture, cx);
+            } else {
+                self.load_kinds(cx);
+            }
+        }
+        let view = cx.entity();
+        let on_action: ActionHandler<FeedbackAction> = Rc::new(move |action, cx: &mut App| {
+            view.update(cx, |view, cx| view.action(action, cx))
+        });
+        let dialog = feedback_dialog(
+            FeedbackDialogProps {
+                form: &self.form,
+                log_scroll: &self.log_scroll,
+                focus: &self.focus_ring,
+                on_action: &on_action,
+            },
+            cx,
+        );
+        deferred(
+            dismissable_overlay(
+                dialog,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.close(cx)),
+            )
+            .bg(theme::MODAL_SCRIM.rgba())
+            .trap_focus(&self.focus)
+            .on_escape(cx.listener(|this, _: &KeyDownEvent, _, cx| this.close(cx)))
+            .on_scroll(cx.listener(|_, _: &ScrollEvent, _, cx| cx.notify())),
+        )
+        .into_any_element()
+    }
+}

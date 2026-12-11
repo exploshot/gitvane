@@ -3,11 +3,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use serde::de::DeserializeOwned;
-use shared_errors::Error;
-use shared_types::review_draft_ipc::{SaveReviewDraftRequest, SubmitReviewDraftRequest};
+use shared_errors::{Error, ErrorClass};
+use shared_types::review_draft_ipc::{
+    SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
+};
 use workspace_runtime::jobs::MutationInterruption;
 
+use crate::GlobalArgs;
 use crate::commands::pr::linked_account;
+use crate::commands::review_analysis::{self, AnalysisCommand};
+use crate::commands::review_lifecycle::{self, DraftLifecycleCommand};
+use crate::commands::review_mark::{self, ReviewMarkCommand};
+use crate::commands::review_provider::{self, ProviderReviewCommand};
 use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -19,9 +26,13 @@ const SUBMIT_COMMAND: &str = "review.submit";
 const DRAFT_ABOUT: &str = "Save a review draft from a JSON payload";
 const SUBMIT_ABOUT: &str = "Submit a saved review draft from a JSON payload";
 const INVALID_DRAFT: &str = "review draft payload is invalid";
+const DRAFT_INPUT_REQUIRED: &str = "review draft requires --payload or a lifecycle command";
+const DRAFT_INPUT_CONFLICT: &str =
+    "review draft payload cannot be combined with a lifecycle command";
 const INVALID_SUBMISSION: &str = "review submission payload is invalid";
 const DRAFT_SAVED: &str = "review draft saved";
 const REVIEW_SUBMITTED: &str = "review submission completed";
+const REVIEW_UNCONFIRMED: &str = "review submission is unconfirmed; reconcile or discard the draft";
 const CREATE_COMMAND: &str = "review.create";
 const LIST_COMMAND: &str = "review.list";
 const SHOW_COMMAND: &str = "review.show";
@@ -49,8 +60,18 @@ const BODY_HELP: &str = "Text of the comment";
 const FILE_HELP: &str = "File to anchor a new thread to; requires --line";
 const LINE_HELP: &str = "Line to anchor a new thread to; requires --file";
 const OLD_HELP: &str = "Anchor the new thread to the old side of the diff";
+const LOCAL_ABOUT: &str = "Manage local review quality gates";
 
-#[derive(serde::Serialize)]
+pub fn submit_review_output(result: SubmitReviewDraftReceipt) -> Result<Output, Failure> {
+    if result.confirmed {
+        Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
+    } else {
+        Ok(Output::new(SUBMIT_COMMAND, &result, REVIEW_UNCONFIRMED.to_owned())?
+            .with_exit_class(ErrorClass::Conflict))
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalReviewRecord {
     id: String,
@@ -79,7 +100,7 @@ impl From<git_engine::LocalPullRequest> for LocalReviewRecord {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalReviewDetail {
     #[serde(flatten)]
@@ -100,7 +121,7 @@ fn review_path(path: &std::path::Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REVIEW_PATH_INVALID.to_owned() })
 }
 
-fn read_refusal(reason: git_engine::LocalPullRequestReadRefusal) -> Error {
+fn read_refusal(reason: impl std::fmt::Debug) -> Error {
     Error::LocalReviewRefused { reason: format!("{reason:?}") }
 }
 
@@ -123,7 +144,7 @@ fn open_review(
     let threads = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
         git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } => threads,
         git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
-            return Err(Error::LocalReviewRefused { reason: format!("{reason:?}") });
+            return Err(read_refusal(reason));
         }
     };
     Ok(LocalReviewDetail { record, threads })
@@ -153,18 +174,17 @@ fn detail_text(detail: &LocalReviewDetail) -> String {
     lines.join("\n")
 }
 
-fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Error> {
-    let mut deserializer = serde_json::Deserializer::from_str(payload);
-    let request = serde_path_to_error::deserialize(&mut deserializer)
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    deserializer
-        .end()
-        .map_err(|error| Error::Validation { reason: format!("{label}: {error}") })?;
-    Ok(request)
+pub(super) fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Error> {
+    crate::commands::json_payload::parse(payload, label, None)
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ReviewCommand {
+    #[command(about = LOCAL_ABOUT)]
+    Local {
+        #[command(subcommand)]
+        command: super::review_local::LocalCommand,
+    },
     #[command(about = CREATE_ABOUT)]
     Create {
         #[arg(help = ID_HELP, value_parser = crate::parse_text)]
@@ -205,7 +225,9 @@ pub enum ReviewCommand {
     #[command(about = DRAFT_ABOUT)]
     Draft {
         #[arg(help = "JSON review draft request", long, value_name = "JSON", value_parser = crate::parse_text)]
-        payload: String,
+        payload: Option<String>,
+        #[command(subcommand)]
+        command: Option<DraftLifecycleCommand>,
     },
     #[command(about = SUBMIT_ABOUT)]
     Submit {
@@ -214,11 +236,63 @@ pub enum ReviewCommand {
         #[command(flatten)]
         token: TokenArgs,
     },
+    #[command(about = "Read and submit provider reviews")]
+    Provider {
+        #[command(subcommand)]
+        command: ProviderReviewCommand,
+    },
+    #[command(about = "Manage review marks")]
+    Mark {
+        #[command(subcommand)]
+        command: ReviewMarkCommand,
+    },
+    #[command(about = "Analyze and inspect provider pull requests")]
+    Analysis {
+        #[command(subcommand)]
+        command: AnalysisCommand,
+    },
 }
 
-pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Failure> {
+impl ReviewCommand {
+    pub fn detached(&self) -> bool {
+        match self {
+            Self::Mark { .. } => true,
+            Self::Analysis { command } => command.detached(),
+            Self::Provider { command } => command.detached(),
+            _ => false,
+        }
+    }
+}
+
+pub async fn run_global(command: ReviewCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    match command {
+        ReviewCommand::Mark { command } => review_mark::run(command).await,
+        ReviewCommand::Analysis { command } => review_analysis::run_global(command, global).await,
+        ReviewCommand::Provider { command } if command.detached() => {
+            review_provider::run_global(command).await
+        }
+        _ => Err(Error::Validation { reason: REVIEW_MISSING.to_owned() }.into()),
+    }
+}
+
+pub async fn run(
+    command: ReviewCommand,
+    target: &Target,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    let command = match command {
+        ReviewCommand::Mark { command } => return review_mark::run(command).await,
+        ReviewCommand::Analysis { command } if command.detached() => {
+            return review_analysis::run_global(command, global).await;
+        }
+        ReviewCommand::Provider { command } if command.detached() => {
+            return review_provider::run_global(command).await;
+        }
+        other => other,
+    };
     let local = target.local()?;
     match command {
+        ReviewCommand::Local { command } => super::review_local::run(command, target).await,
         ReviewCommand::Create { id, title, base, head } => {
             let request = git_engine::CreateLocalPullRequestRequest {
                 id: git_engine::LocalPullRequestId::parse(&id)?,
@@ -238,7 +312,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                             Ok(LocalReviewRecord::from(value))
                         }
                         git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
-                            Err(Error::LocalReviewRefused { reason: format!("{reason:?}") })
+                            Err(read_refusal(reason))
                         }
                     }
                 })
@@ -251,14 +325,10 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
         }
         ReviewCommand::List => {
             let path = review_path(local.path())?;
-            let records = match git_engine::list_local_pull_requests(path)? {
-                git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
-                    values.into_iter().map(LocalReviewRecord::from).collect::<Vec<_>>()
-                }
-                git_engine::ListLocalPullRequestsOutcome::Refused(reason) => {
-                    return Err(read_refusal(reason).into());
-                }
-            };
+            let records = gitvane_core::repository_pull_requests::local_pull_request_records(path)?
+                .into_iter()
+                .map(LocalReviewRecord::from)
+                .collect::<Vec<_>>();
             let text = records
                 .iter()
                 .map(|record| {
@@ -336,7 +406,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                             open_review(path, &id)
                         }
                         git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
-                            Err(Error::LocalReviewRefused { reason: format!("{reason:?}") })
+                            Err(read_refusal(reason))
                         }
                     }
                 })
@@ -344,7 +414,7 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
             let text = format!("{COMMENT_COMPLETE}\n{}", detail_text(&detail));
             Output::new(COMMENT_COMMAND, &LocalReviewResult::Comment(detail), text)
         }
-        ReviewCommand::Draft { payload } => {
+        ReviewCommand::Draft { payload: Some(payload), command: None } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let request: SaveReviewDraftRequest = parse_payload(&payload, INVALID_DRAFT)?;
             linked_account(&sql, local).await?;
@@ -361,6 +431,15 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                 })
                 .await?;
             Output::new(DRAFT_COMMAND, &result, DRAFT_SAVED.to_owned())
+        }
+        ReviewCommand::Draft { payload: None, command: Some(command) } => {
+            review_lifecycle::run(command, target).await
+        }
+        ReviewCommand::Draft { payload: None, command: None } => {
+            Err(Error::Validation { reason: DRAFT_INPUT_REQUIRED.to_owned() }.into())
+        }
+        ReviewCommand::Draft { payload: Some(_), command: Some(_) } => {
+            Err(Error::Validation { reason: DRAFT_INPUT_CONFLICT.to_owned() }.into())
         }
         ReviewCommand::Submit { payload, token } => {
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
@@ -380,7 +459,10 @@ pub async fn run(command: ReviewCommand, target: &Target) -> Result<Output, Fail
                     ))
                 })
                 .await?;
-            Output::new(SUBMIT_COMMAND, &result, REVIEW_SUBMITTED.to_owned())
+            submit_review_output(result)
         }
+        ReviewCommand::Provider { command } => review_provider::run(command, target).await,
+        ReviewCommand::Mark { command } => review_mark::run(command).await,
+        ReviewCommand::Analysis { command } => review_analysis::run_global(command, global).await,
     }
 }

@@ -1,84 +1,97 @@
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::sync::Mutex;
 
-use diesel::prelude::*;
 use shared_errors::Result;
+use shared_errors::{AgentBusRejection, Error};
 
-use crate::secure_fs::{create_private_file, restrict_existing_file, restrict_optional_file};
-use crate::sql::connection::establish;
+use crate::durable_engine::DURABLE_ENGINE_FILE_NAME;
+#[cfg(unix)]
+use crate::secure_fs::create_private_file;
 #[cfg(unix)]
 use crate::sql::error::sql_err;
-use crate::sql::error::sql_failure;
-use crate::sql::migrate::apply_migrations;
-use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::STORE_SUBJECT;
 
-pub const SQL_DATABASE_FILE_NAME: &str = "state.sqlite3";
-pub const WAL_SIDECAR_SUFFIX: &str = "-wal";
-pub const SHM_SIDECAR_SUFFIX: &str = "-shm";
+pub const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+const GUI_OWNER_LOCK_OPERATION: &str = "sql_gui_owner_lock";
+pub const REVIEW_SUBMISSION_LOCK_SUFFIX: &str = "-review-submission.lock";
+const REVIEW_SUBMISSION_LOCK_OPERATION: &str = "sql_review_submission_lock";
+
 #[cfg(unix)]
-const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
-const MIGRATION_LOCK_OPERATION: &str = "sql_migration_lock";
+pub(crate) struct GuiOwnerLock {
+    descriptor: std::os::fd::OwnedFd,
+    process_id: u32,
+}
+
 #[cfg(unix)]
-const MIGRATION_LOCK_POISONED: &str = "in-process migration lock is poisoned";
+impl Drop for GuiOwnerLock {
+    fn drop(&mut self) {
+        if self.process_id == std::process::id()
+            && rustix::fs::flock(&self.descriptor, rustix::fs::FlockOperation::Unlock).is_err()
+        {
+            std::process::abort();
+        }
+    }
+}
 #[cfg(not(unix))]
-const MIGRATION_LOCK_UNSUPPORTED: &str = "cross-process migration locking requires unix";
+pub(crate) type GuiOwnerLock = ();
 #[cfg(unix)]
-static MIGRATION_MUTEX: Mutex<()> = Mutex::new(());
-
-pub fn sql_database_path(app_data_dir: &Path) -> PathBuf {
-    app_data_dir.join(SQL_DATABASE_FILE_NAME)
-}
-
-pub fn open_migrated(path: &Path) -> Result<SqliteConnection> {
-    with_migration_lock(path, || open_migrated_unlocked(path))
-}
-
-pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
-    create_private_file(path)?;
-    let mut connection = establish(path)?;
-    restrict_existing_file(path)?;
-    restrict_sidecars(path)?;
-    apply_migrations(&mut connection)?;
-    restrict_sidecars(path)?;
-    Ok(connection)
-}
+pub(crate) type ReviewSubmissionLock = std::os::fd::OwnedFd;
+#[cfg(not(unix))]
+pub(crate) type ReviewSubmissionLock = ();
 
 #[cfg(unix)]
-pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn acquire_gui_owner_lock(path: &Path) -> Result<GuiOwnerLock> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
-    let guard = MIGRATION_MUTEX.lock().map_err(|_| {
-        sql_failure(
-            MIGRATION_LOCK_OPERATION,
-            SQL_DATABASE_SUBJECT,
-            MIGRATION_LOCK_POISONED.to_string(),
-        )
-    })?;
-    let lock_path = sidecar_path(path, MIGRATION_LOCK_SUFFIX);
+    let lock_path = sidecar_path(path, GUI_OWNER_LOCK_SUFFIX);
     create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    flock(&lock, FlockOperation::LockExclusive)
-        .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    let result = work();
-    drop(lock);
-    drop(guard);
-    result
+        .map_err(sql_err(GUI_OWNER_LOCK_OPERATION, STORE_SUBJECT))?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(GuiOwnerLock { descriptor: lock, process_id: std::process::id() }),
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+        }
+        Err(error) => Err(sql_err(GUI_OWNER_LOCK_OPERATION, STORE_SUBJECT)(error)),
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn acquire_review_submission_lock(
+    path: &Path,
+    exclusive: bool,
+) -> Result<ReviewSubmissionLock> {
+    use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+
+    let lock_path = sidecar_path(path, REVIEW_SUBMISSION_LOCK_SUFFIX);
+    create_private_file(&lock_path)?;
+    let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, STORE_SUBJECT))?;
+    let operation = if exclusive {
+        FlockOperation::NonBlockingLockExclusive
+    } else {
+        FlockOperation::NonBlockingLockShared
+    };
+    match flock(&lock, operation) {
+        Ok(()) => Ok(lock),
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
+        }
+        Err(error) => Err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, STORE_SUBJECT)(error)),
+    }
 }
 
 #[cfg(not(unix))]
-pub(crate) fn with_migration_lock<T>(_: &Path, _work: impl FnOnce() -> Result<T>) -> Result<T> {
-    Err(sql_failure(
-        MIGRATION_LOCK_OPERATION,
-        SQL_DATABASE_SUBJECT,
-        MIGRATION_LOCK_UNSUPPORTED.to_string(),
-    ))
+pub(crate) fn acquire_review_submission_lock(_: &Path, _: bool) -> Result<ReviewSubmissionLock> {
+    Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
 }
 
-pub(crate) fn restrict_sidecars(path: &Path) -> Result<()> {
-    restrict_optional_file(&sidecar_path(path, WAL_SIDECAR_SUFFIX))?;
-    restrict_optional_file(&sidecar_path(path, SHM_SIDECAR_SUFFIX))
+#[cfg(not(unix))]
+pub(crate) fn acquire_gui_owner_lock(_: &Path) -> Result<GuiOwnerLock> {
+    Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
+}
+
+pub fn durable_engine_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(DURABLE_ENGINE_FILE_NAME)
 }
 
 pub fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {

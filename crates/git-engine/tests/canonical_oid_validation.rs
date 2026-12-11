@@ -1,6 +1,4 @@
-#[allow(dead_code)]
-#[path = "../src/validation.rs"]
-mod validation;
+use crate::validation;
 
 #[test]
 fn canonical_oid_hex_accepts_only_full_lowercase_ascii_hex() {

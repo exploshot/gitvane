@@ -10,14 +10,15 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    ISSUE_PAGE_SIZE, TrackerAssets, TrackerClient, TrackerIssueFetch, TrackerTrustRoots,
-    ValidatedTrackerConnection,
+    ISSUE_PAGE_SIZE, PreviewCache, PreviewFetcher, TrackerAssets, TrackerClient, TrackerIssueFetch,
+    TrackerTrustRoots, ValidatedTrackerConnection,
 };
 use providers::youtrack::IssueClient as YoutrackIssueClient;
 use serde_json::json;
 use shared_errors::Error;
 use shared_types::{
-    TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerUnavailableReason,
+    TrackerColor, TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome,
+    TrackerUnavailableReason,
 };
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -30,13 +31,20 @@ use std::thread;
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 262_144;
-const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(text,created,author(login,fullName))";
+const ISSUE_COMMENT_FIELDS: &str = "text,created,author(login,fullName)";
+const PAGINATED_COMMENT_COUNT: usize = 43;
+const ISSUE_COMMENT_PAGE_SIZE: usize = 42;
+const WARM_DETAIL_REQUEST_COUNT: usize = 4;
 
 const TOKEN: &str = "fixture-youtrack-token-never-live";
 const TEST_TIMEOUT: Duration = Duration::from_secs(3);
 const RATE_LIMIT_RETRY_SECONDS: u64 = 17;
 const PROJECT_TEST_PAGE_SIZE: usize = 1_000;
 const PROJECT_TEST_TOTAL_CAP: usize = 10_000;
+const EXPECTED_COLOR_ACCEPT_CASES: usize = 5;
+const EXPECTED_COLOR_REJECT_CASES: usize = 5;
+const COLOR_FIELD_PATH: &str = "customFields[0].value.color.background";
 
 struct Tls {
     acceptor: Arc<SslAcceptor>,
@@ -206,6 +214,7 @@ impl Server {
             connection_id: "test-tracker".into(),
             base_url: format!("https://{host}:{}/youtrack/", self.address.port()),
             label: "Test".into(),
+            source: Default::default(),
         })
         .unwrap();
         let token = ApiToken::new(raw_token).unwrap();
@@ -317,6 +326,82 @@ fn issue() -> serde_json::Value {
     json!({"idReadable": "NGG-303", "summary": "Preview", "resolved": null,
         "project": {"shortName": "NGG", "name": "Project"}, "customFields": []})
 }
+
+fn issue_with_state_color(background: &str) -> serde_json::Value {
+    let mut issue = issue();
+    issue["customFields"] = json!([{
+        "name": "State",
+        "value": {"name": "Open", "color": {"background": background}}
+    }]);
+    issue
+}
+
+#[tokio::test]
+async fn issue_preview_accepts_short_and_long_hex_colors() {
+    let accept_cases = [
+        ("#fff", TrackerColor { red: 255, green: 255, blue: 255 }),
+        ("#FFF", TrackerColor { red: 255, green: 255, blue: 255 }),
+        ("#ffffff", TrackerColor { red: 255, green: 255, blue: 255 }),
+        ("#a1b2c3", TrackerColor { red: 161, green: 178, blue: 195 }),
+        ("#A1B2C3", TrackerColor { red: 161, green: 178, blue: 195 }),
+    ];
+    assert_eq!(accept_cases.len(), EXPECTED_COLOR_ACCEPT_CASES);
+    let replies = accept_cases
+        .iter()
+        .map(|(background, _)| Reply::json(200, issue_with_state_color(background)))
+        .collect();
+    let server = Server::new(replies);
+    let client = server.client(true);
+    for (_, expected) in accept_cases {
+        let result = client.issue_preview("NGG-303").await.unwrap();
+        assert!(matches!(result, TrackerIssueOutcome::Found { issue }
+            if issue.state.as_ref().and_then(|state| state.color) == Some(expected)));
+    }
+}
+
+#[tokio::test]
+async fn issue_preview_rejects_malformed_hex_colors_with_field_path() {
+    let reject_cases = ["fff", "#ffff", "#ggg", "#12345", "#"];
+    assert_eq!(reject_cases.len(), EXPECTED_COLOR_REJECT_CASES);
+    let replies = reject_cases
+        .iter()
+        .map(|background| Reply::json(200, issue_with_state_color(background)))
+        .collect();
+    let server = Server::new(replies);
+    let client = server.client(true);
+    for _ in reject_cases {
+        assert!(matches!(
+            client.issue_preview("NGG-303").await.unwrap(),
+            TrackerIssueOutcome::Unavailable {
+                reason: TrackerUnavailableReason::InvalidResponseField { field_path }, ..
+            } if field_path == COLOR_FIELD_PATH
+        ));
+    }
+}
+
+#[tokio::test]
+async fn issue_list_page_parses_short_hex_state_color() {
+    let server = Server::new(vec![Reply::json(200, json!([issue_with_state_color("#fff")]))]);
+    assert!(matches!(
+        server.client(true).open_issues("NGG", 0).await.unwrap(),
+        TrackerIssueFetch::Page { issues, has_more: false }
+            if issues.len() == 1
+                && issues[0].state.as_ref().and_then(|state| state.color)
+                    == Some(TrackerColor { red: 255, green: 255, blue: 255 })
+    ));
+}
+
+#[tokio::test]
+async fn single_issue_preview_parses_short_hex_state_color() {
+    let server = Server::new(vec![Reply::json(200, issue_with_state_color("#fff"))]);
+    assert!(matches!(
+        server.client(true).issue_preview("NGG-303").await.unwrap(),
+        TrackerIssueOutcome::Found { issue }
+            if issue.state.as_ref().and_then(|state| state.color)
+                == Some(TrackerColor { red: 255, green: 255, blue: 255 })
+    ));
+}
+
 fn assert_request(request: &str, path: &str, fields: &str) {
     let line = request.lines().next().unwrap();
     let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();
@@ -340,7 +425,125 @@ async fn actual_client_sends_bound_bearer_query_and_parses_https_issue() {
     ));
     let requests = server.captured();
     assert_eq!(requests.len(), 1);
-    assert_request(&requests[0], "/youtrack/api/issues/NGG-303", ISSUE_FIELDS);
+    assert_request(&requests[0], "/youtrack/api/issues/NGG-303", ISSUE_PREVIEW_FIELDS);
+}
+
+#[tokio::test]
+async fn issue_preview_fetches_all_paginated_comment_bodies() {
+    let rows = (0..PAGINATED_COMMENT_COUNT)
+        .map(|index| json!({"text":format!("Reply {index}"),"created":1_800_000_000_000_i64 + index as i64,"author":{"login":"reviewer"}}))
+        .collect::<Vec<_>>();
+    let mut payload = issue();
+    payload["commentsCount"] = json!(PAGINATED_COMMENT_COUNT);
+    payload["comments"] = json!([rows[0].clone()]);
+    let server = Server::new(vec![
+        Reply::json(200, payload),
+        Reply::json(200, json!(&rows[..ISSUE_COMMENT_PAGE_SIZE])),
+        Reply::json(200, json!(&rows[ISSUE_COMMENT_PAGE_SIZE..])),
+    ]);
+    let TrackerIssueOutcome::Found { issue } =
+        server.client(true).issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("issue detail unavailable");
+    };
+    let comments = issue.details.as_ref().unwrap().comments.as_ref().unwrap();
+    assert_eq!(comments.len(), PAGINATED_COMMENT_COUNT);
+    assert_eq!(comments[ISSUE_COMMENT_PAGE_SIZE].body, "Reply 42");
+    let requests = server.captured();
+    assert_eq!(requests.len(), 3);
+    for (index, (skip, top)) in
+        [(0, ISSUE_COMMENT_PAGE_SIZE), (ISSUE_COMMENT_PAGE_SIZE, 1)].into_iter().enumerate()
+    {
+        let line = requests[index + 1].lines().next().unwrap();
+        let target = line.strip_prefix("GET ").unwrap().strip_suffix(" HTTP/1.1").unwrap();
+        let url = reqwest::Url::parse(&format!("https://localhost{target}")).unwrap();
+        assert_eq!(url.path(), "/youtrack/api/issues/NGG-303/comments");
+        let query: Vec<_> = url.query_pairs().collect();
+        assert_eq!(query.len(), 3);
+        assert!(query.contains(&("fields".into(), ISSUE_COMMENT_FIELDS.into())));
+        assert!(query.contains(&("$top".into(), top.to_string().into())));
+        assert!(query.contains(&("$skip".into(), skip.to_string().into())));
+        assert!(
+            requests[index + 1]
+                .to_ascii_lowercase()
+                .contains(&format!("authorization: bearer {TOKEN}"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn warm_then_select_paginates_youtrack_comments_and_reuses_full_detail()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    let rows = (0..PAGINATED_COMMENT_COUNT)
+        .map(|index| json!({"text":format!("Reply {index}"),"created":1_800_000_000_000_i64 + index as i64,"author":{"login":"reviewer"}}))
+        .collect::<Vec<_>>();
+    let mut payload = issue();
+    payload["commentsCount"] = json!(PAGINATED_COMMENT_COUNT);
+    payload["comments"] = json!([rows[0].clone()]);
+    let server = Server::new(vec![
+        Reply::json(200, json!([payload.clone()])),
+        Reply::json(200, payload),
+        Reply::json(200, json!(&rows[..ISSUE_COMMENT_PAGE_SIZE])),
+        Reply::json(200, json!(&rows[ISSUE_COMMENT_PAGE_SIZE..])),
+    ]);
+    let cache = PreviewCache::default();
+    let client = Arc::new(server.client(true));
+    let generation = cache.snapshot("test-tracker")?;
+    let warmed =
+        cache.warm_outcomes(client.clone(), &["NGG-303".into()], generation.clone()).await?;
+    assert!(!warmed.is_empty());
+    assert_eq!(warmed.len(), 1);
+    let TrackerIssueOutcome::Found { issue } = &warmed[0] else {
+        return Err("bulk preview missing".into());
+    };
+    assert!(issue.details.as_ref().ok_or("bulk details missing")?.partial);
+    assert_eq!(cache.lookup(client.clone(), "NGG-303", generation.clone()).await?, warmed[0]);
+    assert_eq!(cache.lookup_detail_fresh(client.connection(), "NGG-303", &generation)?, None);
+    let warmed_requests = server.captured();
+    assert!(!warmed_requests.is_empty());
+    assert_eq!(warmed_requests.len(), 1);
+    let detail = cache.lookup_detail(client.clone(), "NGG-303", generation.clone()).await?;
+    let TrackerIssueOutcome::Found { issue } = &detail else {
+        return Err("selected issue missing".into());
+    };
+    let details = issue.details.as_ref().ok_or("details missing")?;
+    let comments = details.comments.as_ref().ok_or("complete comments missing")?;
+    assert!(comments.len() > ISSUE_COMMENT_PAGE_SIZE);
+    assert_eq!(comments.len(), PAGINATED_COMMENT_COUNT);
+    for (index, comment) in comments.iter().enumerate() {
+        assert_eq!(comment.body, format!("Reply {index}"));
+    }
+    assert!(!details.partial);
+    assert_eq!(
+        cache.lookup_detail_fresh(client.connection(), "NGG-303", &generation)?,
+        Some(detail.clone())
+    );
+    assert_eq!(cache.lookup_detail(client.clone(), "NGG-303", generation.clone()).await?, detail);
+    assert_eq!(cache.lookup(client, "NGG-303", generation).await?, detail);
+    let requests = server.captured();
+    assert!(requests.len() >= WARM_DETAIL_REQUEST_COUNT);
+    assert_eq!(requests.len(), WARM_DETAIL_REQUEST_COUNT);
+    assert!(requests[0].starts_with("GET /youtrack/api/issues?"));
+    assert!(requests[1].starts_with("GET /youtrack/api/issues/NGG-303?"));
+    for (page, request) in requests[2..].iter().enumerate() {
+        let line = request.lines().next().ok_or("request line missing")?;
+        let target = line
+            .strip_prefix("GET ")
+            .ok_or("method missing")?
+            .strip_suffix(" HTTP/1.1")
+            .ok_or("version missing")?;
+        let url = reqwest::Url::parse(&format!("https://localhost{target}"))?;
+        assert_eq!(url.path(), "/youtrack/api/issues/NGG-303/comments");
+        let offset = page * ISSUE_COMMENT_PAGE_SIZE;
+        let size = (PAGINATED_COMMENT_COUNT - offset).min(ISSUE_COMMENT_PAGE_SIZE);
+        let query: Vec<_> = url.query_pairs().collect();
+        assert!(query.len() >= 3);
+        assert_eq!(query.len(), 3);
+        assert!(query.contains(&("fields".into(), ISSUE_COMMENT_FIELDS.into())));
+        assert!(query.contains(&("$top".into(), size.to_string().into())));
+        assert!(query.contains(&("$skip".into(), offset.to_string().into())));
+    }
+    Ok(())
 }
 
 #[tokio::test]
@@ -543,8 +746,41 @@ async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
     );
     assert_eq!(parameters.get("$top").map(|value| value.as_ref()), Some("21"));
     assert_eq!(parameters.get("$skip").map(|value| value.as_ref()), Some("20"));
+    assert!(parameters.get("fields").is_some_and(|fields| {
+        fields.contains("projectCustomField(defaultValues(id))")
+            && fields.contains("summary,updated,resolved")
+            && fields.contains("value(id,isResolved")
+    }));
     assert!(server.client(true).assigned_open_issues("NGG OR project: OTHER", 0).await.is_err());
     assert!(server.client(true).assigned_open_issues("NGG", 1).await.is_err());
+    assert_eq!(server.captured().len(), 1);
+}
+
+#[tokio::test]
+async fn open_issue_list_accepts_optional_fields_and_all_fixture_value_shapes() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/youtrack/issue-list-shapes.json")).unwrap();
+    let shapes = ["singleEnum", "user", "state", "period", "multiValue", "null"];
+    assert_eq!(fixture.as_object().unwrap().len(), shapes.len());
+    let rows: Vec<_> = shapes
+        .iter()
+        .enumerate()
+        .map(|(index, shape)| {
+            let mut row = issue();
+            row["idReadable"] = json!(format!("NGG-{}", index + 1));
+            row.as_object_mut().unwrap().remove("resolved");
+            row["tags"] = serde_json::Value::Null;
+            row["customFields"] = json!([fixture.get(*shape).unwrap()]);
+            row
+        })
+        .collect();
+    assert!(!rows.is_empty());
+    let server = Server::new(vec![Reply::json(200, json!(rows))]);
+    let result = server.client(true).open_issues("NGG", 0).await.unwrap();
+    assert!(matches!(
+        result,
+        TrackerIssueFetch::Page { issues, has_more: false } if issues.len() == shapes.len()
+    ));
     assert_eq!(server.captured().len(), 1);
 }
 
@@ -615,6 +851,40 @@ fn raster_png() -> Vec<u8> {
         .write_image(image.as_raw(), 2, 2, image::ExtendedColorType::Rgba8)
         .unwrap();
     bytes
+}
+
+#[tokio::test]
+async fn asset_identity_survives_a_new_registry_preview() {
+    let server = Server::new(vec![
+        Reply::json(200, metadata_with_icon()),
+        Reply::json(200, metadata_with_icon()),
+        Reply {
+            status: 200,
+            body: raster_png(),
+            chunked: false,
+            redirect_host: None,
+            content_type: Some("image/png"),
+        },
+    ]);
+    let first = server.client(true).with_assets(Arc::new(TrackerAssets::default())).unwrap();
+    let second = server.client(true).with_assets(Arc::new(TrackerAssets::default())).unwrap();
+    let TrackerIssueOutcome::Found { issue: first_issue } =
+        first.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("first issue missing")
+    };
+    let TrackerIssueOutcome::Found { issue: second_issue } =
+        second.issue_preview("NGG-303").await.unwrap()
+    else {
+        panic!("second issue missing")
+    };
+    let id = first_issue.project.icon.unwrap().asset_id;
+    assert_eq!(id, second_issue.project.icon.unwrap().asset_id);
+    assert_eq!(
+        image::guess_format(&second.asset("NGG-303", &id).await.unwrap()).unwrap(),
+        image::ImageFormat::Png
+    );
+    assert_eq!(server.captured().len(), 3);
 }
 
 #[tokio::test]
@@ -1017,6 +1287,7 @@ async fn opaque_ids_are_issue_and_connection_scoped_and_registry_is_bounded() {
         connection_id: "another-tracker".into(),
         base_url: format!("https://localhost:{}/youtrack/", server.address.port()),
         label: "Test".into(),
+        source: Default::default(),
     })
     .unwrap();
     let other = TrackerClient::new(other_connection, ApiToken::new(TOKEN).unwrap())

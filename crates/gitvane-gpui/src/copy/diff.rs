@@ -1,0 +1,100 @@
+use shared_types::settings_schema::group_digits;
+
+pub const JOB_LOADING_DIFF: &str = "Loading diff";
+pub const JOB_LOADING_IMAGE: &str = "Loading image";
+pub const DIFF_LOAD_FAILED: &str = "Could not load the diff";
+pub const IMAGE_LOAD_FAILED: &str = "Could not load the image";
+pub const DIFF_IDLE: &str = "Select a commit to see its changes";
+pub const DIFF_TOO_LARGE: &str = "This diff is too large to display";
+pub const DIFF_NO_CHANGES: &str = "This commit has no file changes";
+pub const DIFF_LAYOUT_UNIFIED: &str = "Inline";
+pub const DIFF_LAYOUT_SPLIT: &str = "Split";
+pub const DIFF_MODE_FILE: &str = "File";
+pub const DIFF_WRAP: &str = "Wrap";
+pub const DIFF_IGNORE_WHITESPACE: &str = "Ignore whitespace";
+pub const JOB_LOADING_FILE_VIEW: &str = "Loading file";
+pub const FILE_VIEW_UNAVAILABLE: &str = "No text preview for this file in this revision";
+pub const FILE_VIEW_FAILED: &str = "Could not load the file";
+pub const DIFF_EDIT_IN_WORKING_DIRECTORY: &str = "Edit in Working Directory";
+pub const DIFF_RENAMED_FROM: &str = "renamed from";
+pub const HUNK_STAGE: &str = "Stage hunk";
+pub const HUNK_UNSTAGE: &str = "Unstage hunk";
+pub const HUNK_DISCARD: &str = "Discard hunk";
+pub const HUNK_REVERT: &str = "Revert hunk";
+pub const DIFF_FOCUS: &str = "Expand diff";
+pub const DIFF_CLOSE: &str = "Close diff";
+pub const HUNK_PREVIOUS: &str = "Previous change";
+pub const HUNK_NEXT: &str = "Next change";
+pub const ENCODING_UTF8: &str = "UTF-8";
+pub const ENCODING_UTF8_BOM: &str = "UTF-8 BOM";
+pub const ENCODING_UTF16_LE: &str = "UTF-16 LE";
+pub const ENCODING_UTF16_BE: &str = "UTF-16 BE";
+pub const ENCODING_UNKNOWN: &str = "Unknown encoding";
+
+pub fn diff_change_position(position: usize, total: usize) -> String {
+    format!("Change {position} of {total}")
+}
+pub const PANE_LAYOUT_LOAD_FAILED: &str = "Could not restore the saved diff pane layout";
+pub const PANE_LAYOUT_SAVE_FAILED: &str = "Could not save the diff pane layout";
+pub const DIFF_RESTORE: &str = "Restore graph";
+pub const DIFF_BINARY: &str = "Binary file not shown";
+pub const DIFF_AGENT_MARKER: &str = "\u{25cf}";
+pub const DIFF_AGENT_MARKER_LABEL: &str = "Agent suggestion on this line";
+pub const IMAGE_BEFORE: &str = "Before";
+pub const IMAGE_AFTER: &str = "After";
+pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
+pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
+pub const IMAGE_KEY_SEPARATOR: &str = ":";
+pub const IMAGE_SWIPE_LABEL: &str = "Reveal after image";
+pub const IMAGE_ABSENT: &str = "No image";
+pub const STATUS_ADDED: &str = "Added";
+pub const STATUS_MODIFIED: &str = "Modified";
+pub const STATUS_DELETED: &str = "Deleted";
+pub const STATUS_RENAMED: &str = "Renamed";
+pub const STATUS_LETTER_ADDED: &str = "A";
+pub const STATUS_LETTER_MODIFIED: &str = "M";
+pub const STATUS_LETTER_DELETED: &str = "D";
+pub const STATUS_LETTER_RENAMED: &str = "R";
+pub const STATUS_LETTER_COPIED: &str = "C";
+pub const STATUS_LETTER_UNTRACKED: &str = "U";
+pub const STATUS_LETTER_CONFLICTED: &str = "!";
+pub const DIFF_MARKER_ADDITION: &str = "+";
+pub const DIFF_MARKER_DELETION: &str = "−";
+pub const DIFF_MARKER_CONTEXT: &str = " ";
+
+pub const DIFF_CONTEXT_ABOVE: &str = "Show context above";
+pub const DIFF_CONTEXT_BELOW: &str = "Show context below";
+pub const DIFF_CONTEXT_UNCHANGED: &str = "unchanged lines";
+pub const DIFF_CONTEXT_ALL_SHOWN: &str = "All context shown";
+pub const DIFF_CONTEXT_LESS: &str = "Show less context";
+pub const DIFF_CONTEXT_INVALID: &str =
+    "The context response does not match the requested source lines.";
+pub const DIFF_CONTEXT_REFUSED: &str = "That context cannot be expanded or reduced here.";
+pub const DIFF_CONTEXT_FAILED: &str = "Could not load context. Try again.";
+pub const JOB_LOADING_CONTEXT: &str = "Loading context";
+
+pub fn diff_context_count(count: u32) -> String {
+    format!("{count} {DIFF_CONTEXT_UNCHANGED}")
+}
+pub const IMAGE_MISSING: &str = "\u{2014}";
+
+pub fn image_dimensions(width: u32, height: u32) -> String {
+    format!("{width} \u{d7} {height} px")
+}
+
+pub fn image_bytes(bytes: u64) -> String {
+    format!("{} B", group_digits(bytes))
+}
+
+fn signed(value: i64) -> String {
+    let sign = if value >= 0 { '+' } else { '\u{2212}' };
+    format!("{sign}{}", group_digits(value.unsigned_abs()))
+}
+
+pub fn image_size_change(bytes: i64) -> String {
+    format!("Size \u{394} {} B", signed(bytes))
+}
+
+pub fn image_dimension_change(width: i64, height: i64) -> String {
+    format!("Dimensions \u{394} {} \u{d7} {} px", signed(width), signed(height))
+}

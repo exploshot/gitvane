@@ -16,6 +16,14 @@ fn ignored_hook_warning_has_a_typed_push_wire_shape() {
 }
 
 #[test]
+fn stale_tracking_ref_warning_has_a_typed_push_wire_shape() {
+    let warning = PushWarning::TrackingRefStale;
+    let value = serde_json::to_value(&warning).unwrap();
+    assert_eq!(value, serde_json::json!("trackingRefStale"));
+    assert_eq!(serde_json::from_value::<PushWarning>(value).unwrap(), warning);
+}
+
+#[test]
 fn tag_annotation_accepts_only_the_message_and_rejects_client_signatures() {
     let message = serde_json::json!({ "message": "Release 1.0" });
     assert!(serde_json::from_value::<TagAnnotation>(message.clone()).is_ok());
@@ -319,6 +327,129 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             checked.insert(stringify!($ty));
         }};
     }
+    check!(DiffBlob, DiffBlob { oid: Some("a".repeat(40)), bytes: 8 }, ["bytes", "oid"]);
+    check!(
+        ImageBlobRead,
+        ImageBlobRead::Ready { mime_type: "image/png".into(), bytes: vec![1, 2], size: 2 },
+        ["bytes", "kind", "mimeType", "size"]
+    );
+    check!(ImageBlobRead, ImageBlobRead::TooLarge { size: 9 }, ["kind", "size"]);
+    check!(ImageBlobRead, ImageBlobRead::Unsupported { size: 9 }, ["kind", "size"]);
+    check!(ImageBlobRead, ImageBlobRead::Unavailable, ["kind"]);
+    check!(HistorySearchMode, HistorySearchMode::Occurrences, []);
+    check!(
+        HistorySearchRequest,
+        HistorySearchRequest {
+            mode: HistorySearchMode::ChangedLines,
+            pattern: "needle".into(),
+            path: Some("code.txt".into())
+        },
+        ["mode", "path", "pattern"]
+    );
+    check!(
+        HistorySearchHit,
+        HistorySearchHit { sha: "a".repeat(40), summary: "add needle".into() },
+        ["sha", "summary"]
+    );
+    check!(
+        HistorySearchOutcome,
+        HistorySearchOutcome {
+            hits: vec![HistorySearchHit { sha: "a".repeat(40), summary: "add needle".into() }],
+            examined: 1,
+            truncated: false
+        },
+        ["examined", "hits", "truncated"]
+    );
+    check!(
+        ContextTargetState,
+        ContextTargetState {
+            rewrite_reachable: true,
+            interactive_rebase_range: false,
+            replay_blocked: false,
+            has_parent: true,
+            has_older_neighbor: false,
+            branch_merged: Some(true),
+            branch_merge_target: Some("HEAD".into()),
+            branch_checked_out: Some(false),
+        },
+        [
+            "branchCheckedOut",
+            "branchMergeTarget",
+            "branchMerged",
+            "hasOlderNeighbor",
+            "hasParent",
+            "interactiveRebaseRange",
+            "replayBlocked",
+            "rewriteReachable"
+        ]
+    );
+    check!(
+        FileHistoryEntry,
+        FileHistoryEntry {
+            sha: "a".repeat(40),
+            path: "new.txt".into(),
+            previous_path: Some("old.txt".into()),
+            parent_sha: Some("b".repeat(40)),
+            summary: "rename".into(),
+            author: "Ada".into(),
+            timestamp: 1,
+            offset_minutes: 60,
+        },
+        [
+            "author",
+            "offsetMinutes",
+            "parentSha",
+            "path",
+            "previousPath",
+            "sha",
+            "summary",
+            "timestamp"
+        ]
+    );
+    let blame_line = FileBlameLine {
+        number: 1,
+        content: "line".into(),
+        sha: "a".repeat(40),
+        original_path: "old.txt".into(),
+        original_line: 2,
+        author: "Ada".into(),
+        author_email: "ada@example.test".into(),
+        timestamp: 1,
+        offset_minutes: 60,
+        summary: "rename".into(),
+        parent_sha: Some("b".repeat(40)),
+        parent_path: Some("old.txt".into()),
+    };
+    check!(
+        FileBlameLine,
+        blame_line.clone(),
+        [
+            "author",
+            "authorEmail",
+            "content",
+            "number",
+            "offsetMinutes",
+            "originalLine",
+            "originalPath",
+            "parentPath",
+            "parentSha",
+            "sha",
+            "summary",
+            "timestamp"
+        ]
+    );
+    check!(
+        FileBlame,
+        FileBlame { revision: "a".repeat(40), path: "new.txt".into(), lines: vec![blame_line] },
+        ["lines", "path", "revision"]
+    );
+    check!(MergeState, MergeState { source_ref: None }, ["sourceRef"]);
+    check!(RebaseAvailability, RebaseAvailability::Available, ["kind"]);
+    check!(
+        RebaseAvailability,
+        RebaseAvailability::BlockedByMergeCommit { merge_oid: "a".repeat(40) },
+        ["kind", "mergeOid"]
+    );
     check!(
         CommitRequest,
         CommitRequest {
@@ -345,13 +476,59 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["commitOid"]
     );
     check!(
+        CherryPickOutcome,
+        CherryPickOutcome {
+            commit: CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
+            conflict: Some("a.txt".into())
+        },
+        ["commit", "conflict"]
+    );
+    let cleanup_recovery = MergeCleanupRecoveryOutcome {
+        path: "/tmp/attention".into(),
+        status: StagedPathStatus::RequiresAttention,
+        error_code: Some("merge_cleanup_recovery".into()),
+        detail: Some("cleanup journal has an unsupported version".into()),
+        recovery_command: vec![
+            "gv".into(),
+            "--repo".into(),
+            "/tmp/repository".into(),
+            "worktree".into(),
+            "prune".into(),
+        ],
+    };
+    check!(
+        MergeCleanupRecoveryOutcome,
+        cleanup_recovery.clone(),
+        ["detail", "errorCode", "path", "recoveryCommand", "status"]
+    );
+    check!(
+        MergeCleanupRecoveryOutcome,
+        MergeCleanupRecoveryOutcome {
+            path: "/tmp/recovered".into(),
+            status: StagedPathStatus::Completed,
+            error_code: None,
+            detail: None,
+            recovery_command: vec![],
+        },
+        ["detail", "errorCode", "path", "recoveryCommand", "status"]
+    );
+    check!(
         MergeCleanup,
         MergeCleanup {
             branch_deleted: true,
             worktree_removed: Some("/tmp/worktree".into()),
             skipped_reason: None,
+            cleanup_recovery: Vec::new(),
         },
         ["branchDeleted", "skippedReason", "worktreeRemoved"]
+    );
+    check!(
+        MergeCleanup,
+        MergeCleanup {
+            cleanup_recovery: vec![cleanup_recovery.clone()],
+            ..MergeCleanup::default()
+        },
+        ["branchDeleted", "cleanupRecovery", "skippedReason", "worktreeRemoved"]
     );
     check!(
         PushRefspecRequest,
@@ -360,8 +537,9 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             source_branch: "topic".into(),
             destination_branch: "main".into(),
             expected_remote_oid: Some("a".repeat(40)),
+            no_verify: false,
         },
-        ["destinationBranch", "expectedRemoteOid", "remoteName", "sourceBranch"]
+        ["destinationBranch", "expectedRemoteOid", "noVerify", "remoteName", "sourceBranch"]
     );
     for status in [
         MergeStatus::Merged,
@@ -377,7 +555,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
                 status,
                 head_oid: "b".repeat(40),
                 structurally_resolved_paths: Vec::new(),
-                cleanup: shared_types::MergeCleanup::default()
+                cleanup: shared_types::MergeCleanup::default(),
+                discard_backup: None
             },
             ["cleanup", "headOid", "status", "structurallyResolvedPaths"]
         );
@@ -544,9 +723,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
             advertised_remote_oid: Some("b".repeat(40)),
+            remote_oid: "a".repeat(40),
             warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "remoteOid", "warnings"]
     );
     checked.insert("PushWarning");
     let patch = WorktreeViewPatch {
@@ -570,9 +750,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
             advertised_remote_oid: None,
+            remote_oid: "a".repeat(40),
             warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "remoteOid", "warnings"]
     );
     check!(
         BranchCreateRequest,
@@ -581,8 +762,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(
         BranchDeleteRequest,
-        BranchDeleteRequest { branch_name: "topic".into(), force: false },
-        ["branchName", "force"]
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None },
+        ["branchName", "expectedTipOid", "force"]
     );
     check!(
         DiffFileSummary,
@@ -590,6 +771,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             old_path: None,
             new_path: Some("vendor/source.rs".into()),
             status: DiffFileStatus::Added,
+            similarity: None,
             identity: Some("content-id".into()),
         },
         ["identity", "newPath", "oldPath", "status"]
@@ -679,6 +861,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
                 target_oid: "a".repeat(40),
                 target_expression: None,
                 mode,
+                expected_oid: None,
             },
             ["branchName", "mode", "targetExpression", "targetOid"]
         );
@@ -695,6 +878,26 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             upstream_ref: "refs/remotes/origin/topic".into()
         },
         ["branchName", "upstreamRef"]
+    );
+    check!(
+        BranchFastForwardRequest,
+        BranchFastForwardRequest {
+            branch_name: "topic".into(),
+            target: Some("main".into()),
+            expected_tip_oid: Some("a".repeat(40)),
+        },
+        ["branchName", "expectedTipOid", "target"]
+    );
+    check!(
+        BranchFastForwardOutcome,
+        BranchFastForwardOutcome {
+            branch_name: "topic".into(),
+            previous_oid: "a".repeat(40),
+            target_oid: "b".repeat(40),
+            up_to_date: false,
+            unreadable_worktrees: vec!["/work/gone".into()],
+        },
+        ["branchName", "previousOid", "targetOid", "unreadableWorktrees", "upToDate"]
     );
     for direction in [CommitMoveDirection::Older, CommitMoveDirection::Newer] {
         check!(CommitMoveDirection, direction, []);
@@ -775,6 +978,34 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["locked", "reason", "worktreePath"]
     );
     check!(
+        RefSetRequest,
+        RefSetRequest {
+            ref_name: "refs/heads/topic".into(),
+            new_oid: "e".repeat(40),
+            expected_old_oid: Some("f".repeat(40)),
+            allow_protected: true
+        },
+        ["allowProtected", "expectedOldOid", "newOid", "refName"]
+    );
+    check!(
+        RefDeleteRequest,
+        RefDeleteRequest {
+            ref_name: "refs/heads/topic".into(),
+            expected_old_oid: None,
+            allow_protected: false
+        },
+        ["allowProtected", "expectedOldOid", "refName"]
+    );
+    check!(
+        RefWriteOutcome,
+        RefWriteOutcome {
+            ref_name: "refs/heads/topic".into(),
+            old_oid: None,
+            new_oid: Some("e".repeat(40))
+        },
+        ["newOid", "oldOid", "refName"]
+    );
+    check!(
         WorktreeRemoveWithBranchRequest,
         WorktreeRemoveWithBranchRequest {
             worktree_path: "/tmp/worktree".into(),
@@ -814,8 +1045,11 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check!(ConsequenceBlocker, ConsequenceBlocker::WorktreeLocked, ["kind"]);
     check!(
         ConsequenceBlocker,
-        ConsequenceBlocker::BranchUnmerged { branch_name: "topic".into() },
-        ["branchName", "kind"]
+        ConsequenceBlocker::BranchUnmerged {
+            branch_name: "topic".into(),
+            checked_ref: "HEAD".into(),
+        },
+        ["branchName", "checkedRef", "kind"]
     );
     check!(ConsequenceBlocker, ConsequenceBlocker::DirtyWorktree, ["kind"]);
     check!(
@@ -863,14 +1097,101 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         WorktreeStateRead {
             path: "/tmp/worktree".into(),
             state: None,
-            error: Some("worktree is missing".into())
+            error: Some("worktree is missing".into()),
+            unavailable_reason: Some(WorktreeUnavailableReason::Missing),
         },
-        ["error", "path", "state"]
+        ["error", "path", "state", "unavailableReason"]
     );
     check!(WorktreeUnavailableReason, WorktreeUnavailableReason::PermissionDenied, []);
+    check!(
+        WorktreePruneResult,
+        WorktreePruneResult {
+            cleanup_recovery: Vec::new(),
+            pruned_registrations: vec![],
+            recovered_staged_paths: vec!["/tmp/recovered".into()],
+            unrecovered_staged_paths: vec!["/tmp/attention".into()],
+            staged_path_outcomes: vec![StagedPathOutcome {
+                path: "/tmp/recovered".into(),
+                status: StagedPathStatus::Completed,
+                reason: None,
+            }],
+        },
+        [
+            "prunedRegistrations",
+            "recoveredStagedPaths",
+            "stagedPathOutcomes",
+            "unrecoveredStagedPaths"
+        ]
+    );
+    check!(
+        WorktreePruneResult,
+        WorktreePruneResult {
+            cleanup_recovery: vec![cleanup_recovery],
+            pruned_registrations: vec![],
+            recovered_staged_paths: vec![],
+            unrecovered_staged_paths: vec![],
+            staged_path_outcomes: vec![],
+        },
+        [
+            "cleanupRecovery",
+            "prunedRegistrations",
+            "recoveredStagedPaths",
+            "stagedPathOutcomes",
+            "unrecoveredStagedPaths"
+        ]
+    );
+    check!(
+        StagedPathOutcome,
+        StagedPathOutcome {
+            path: "/tmp/attention".into(),
+            status: StagedPathStatus::RequiresAttention,
+            reason: Some(StagedPathReason::StagedTreeDepth),
+        },
+        ["path", "reason", "status"]
+    );
+    check!(StagedPathReason, StagedPathReason::StagedTreeDepth, []);
+    check!(StagedPathStatus, StagedPathStatus::Completed, []);
+    check!(
+        ConflictEditorHunk,
+        ConflictEditorHunk { start_line: 0, end_line: 1 },
+        ["endLine", "startLine"]
+    );
+    check!(
+        ConflictEditor,
+        ConflictEditor {
+            content: vec![],
+            hunks: vec![],
+            ours_provenance: vec![],
+            theirs_provenance: vec![],
+        },
+        ["content", "hunks", "oursProvenance", "theirsProvenance"]
+    );
+    check!(ConflictOutsideLine, ConflictOutsideLine::Common, []);
+    check!(
+        GraphPageRef,
+        GraphPageRef {
+            full_name: "refs/heads/main".into(),
+            target_sha: "abc".into(),
+            is_head: true
+        },
+        ["fullName", "isHead", "targetSha"]
+    );
+    check!(
+        HistoryScrollAnchor,
+        HistoryScrollAnchor { sha: "abc".into(), offset: 4 },
+        ["offset", "sha"]
+    );
     assert_eq!(
         WorktreeUnavailableReason::PermissionDenied.serialize(WireSerializer).unwrap(),
         WireValue::String("permissionDenied".into())
+    );
+    assert_eq!(
+        WorktreeUnavailableReason::Missing.serialize(WireSerializer).unwrap(),
+        WireValue::String("missing".into())
+    );
+    assert_eq!(
+        WorktreeUnavailableReason::InvalidRepository.serialize(WireSerializer).unwrap(),
+        WireValue::String("invalidRepository".into())
     );
     let baseline: BTreeSet<_> = [
         "Signature",
@@ -921,6 +1242,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         "JobCancelRequest",
         "GraphCursor",
         "GraphPageRequest",
+        "GraphRefsPageRequest",
+        "GraphRefsPage",
         "GraphTruncation",
         "GraphPage",
         "HunkLineSelection",
@@ -952,6 +1275,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             inputs_checked.insert(stringify!($ty));
         }};
     }
+    check_input!(
+        HistorySearchRequest,
+        HistorySearchRequest {
+            mode: HistorySearchMode::Occurrences,
+            pattern: "needle".into(),
+            path: None
+        }
+    );
     check_input!(
         FetchRequest,
         FetchRequest {
@@ -1001,6 +1332,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             source_branch: "topic".into(),
             destination_branch: "main".into(),
             expected_remote_oid: None,
+            no_verify: false,
         }
     );
     check_input!(
@@ -1009,7 +1341,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check_input!(
         BranchDeleteRequest,
-        BranchDeleteRequest { branch_name: "topic".into(), force: false }
+        BranchDeleteRequest { branch_name: "topic".into(), force: false, expected_tip_oid: None }
     );
     check_input!(
         DiffContextRequest,
@@ -1033,7 +1365,8 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_name: "topic".into(),
             target_oid: "a".repeat(40),
             target_expression: None,
-            mode: ResetMode::Hard
+            mode: ResetMode::Hard,
+            expected_oid: None,
         }
     );
     check_input!(
@@ -1045,6 +1378,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         BranchUpstreamRequest {
             branch_name: "topic".into(),
             upstream_ref: "refs/remotes/origin/topic".into()
+        }
+    );
+    check_input!(
+        BranchFastForwardRequest,
+        BranchFastForwardRequest {
+            branch_name: "topic".into(),
+            target: Some("main".into()),
+            expected_tip_oid: Some("a".repeat(40)),
         }
     );
     check_input!(
@@ -1069,6 +1410,23 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         WorktreeLockRequest { worktree_path: "/tmp/worktree".into(), locked: true, reason: None }
     );
     check_input!(
+        RefSetRequest,
+        RefSetRequest {
+            ref_name: "refs/heads/topic".into(),
+            new_oid: "e".repeat(40),
+            expected_old_oid: None,
+            allow_protected: false
+        }
+    );
+    check_input!(
+        RefDeleteRequest,
+        RefDeleteRequest {
+            ref_name: "refs/heads/topic".into(),
+            expected_old_oid: None,
+            allow_protected: false
+        }
+    );
+    check_input!(
         WorktreeRemoveWithBranchRequest,
         WorktreeRemoveWithBranchRequest {
             worktree_path: "/tmp/worktree".into(),
@@ -1080,4 +1438,13 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     assert!(!declared_inputs.is_empty());
     assert!(inputs_checked.len() >= declared_inputs.len());
     assert_eq!(inputs_checked, declared_inputs);
+}
+
+#[test]
+fn push_refspec_request_without_no_verify_defaults_to_false() {
+    let request: PushRefspecRequest = serde_json::from_str(
+        r#"{"remoteName":"origin","sourceBranch":"topic","destinationBranch":"main","expectedRemoteOid":null}"#,
+    )
+    .unwrap();
+    assert!(!request.no_verify);
 }

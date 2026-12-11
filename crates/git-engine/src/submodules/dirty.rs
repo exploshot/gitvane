@@ -3,21 +3,20 @@ use std::fs::Metadata;
 use std::path::Path;
 use std::time::Instant;
 
-use git2::{Index, IndexEntry, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
+use git2::{Index, IndexEntry, ObjectType, Oid, Repository, Tree, TreeWalkResult};
 use shared_errors::Error;
 use shared_types::{SubmoduleDirty, SubmoduleDirtyUnknown};
 
 use crate::repository::git_err;
-use crate::submodules::SUBMODULE_HEAD_TREE_OPERATION;
 use crate::submodules::limits::{
     CANCEL_CHECK_INTERVAL, DIRTY_TIME_BUDGET, EXECUTABLE_FILE_MODE, GITLINK_MODE,
     MAX_CHILD_HEAD_TREE_ENTRIES, MAX_CHILD_INDEX_ENTRIES, MAX_CHILD_WALK_DEPTH,
     MAX_CHILD_WALK_ENTRIES, MAX_CONTENT_CHECK_FILES, MAX_CONTENT_FILE_BYTES,
-    MAX_CONTENT_TOTAL_BYTES, MAX_DIRTY_FINDINGS, MAX_HEAD_TREE_DEPTH, MAX_IGNORE_QUERIES,
-    MAX_LINK_TARGET_BYTES, OWNER_EXECUTE_BIT, REGULAR_FILE_MODE, SYMLINK_MODE,
+    MAX_CONTENT_TOTAL_BYTES, MAX_DIRTY_FINDINGS, MAX_IGNORE_QUERIES, MAX_LINK_TARGET_BYTES,
+    OWNER_EXECUTE_BIT, REGULAR_FILE_MODE, SYMLINK_MODE,
 };
 use crate::submodules::metadata::{
-    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
+    Head, IndexRead, TreeDepthPolicy, read_head, read_index, walk_bounded_tree,
 };
 use crate::submodules::safe_read::{
     BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded,
@@ -30,6 +29,7 @@ const EOL_KEY: &str = "core.eol";
 const FILEMODE_KEY: &str = "core.filemode";
 const AUTOCRLF_DISABLED: &str = "false";
 const CONTENT_FILTER_CONFIG_OPERATION: &str = "submodule_content_filter_config";
+const CARRIAGE_RETURN: u8 = b'\r';
 const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
 
@@ -42,6 +42,7 @@ enum FilemodePolicy {
 struct WorktreePolicy {
     index_seconds: Option<i64>,
     filtered: bool,
+    line_endings: bool,
     filemode: FilemodePolicy,
 }
 
@@ -135,7 +136,8 @@ pub(super) fn scan_child_dirty(
     let mut scan = Scan::new();
     let policy = WorktreePolicy {
         index_seconds: modified_seconds,
-        filtered: content_filters_possible(child, &index)?,
+        filtered: content_filters_possible(&index),
+        line_endings: line_ending_config(child)?,
         filemode: filemode_policy(child),
     };
 
@@ -144,7 +146,7 @@ pub(super) fn scan_child_dirty(
     let mut candidates = Vec::new();
     let mut resolver = Resolver::new(workdir);
     compare_worktree(&mut resolver, &index, &policy, &mut scan, &mut candidates, checkpoint)?;
-    resolve_candidates(candidates, &mut scan, checkpoint)?;
+    resolve_candidates(candidates, policy.line_endings, &mut scan, checkpoint)?;
     walk_untracked(child, workdir, &index, &mut scan, checkpoint)?;
 
     Ok(scan.finish())
@@ -229,57 +231,24 @@ fn collect_tree(
     tracked: &mut BTreeMap<Vec<u8>, (Oid, i32)>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    let mut overflowed = false;
-    let mut visited = 0usize;
-    let mut bytes = 0usize;
-    let mut aborted_for_budget = false;
-    let mut failure = None;
-    let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-        visited += 1;
-        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
-            && let Err(error) = checkpoint()
-        {
-            failure = Some(error);
-            return TreeWalkResult::Abort;
-        }
-        if visited > MAX_CHILD_HEAD_TREE_ENTRIES
-            || root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH
-        {
-            overflowed = true;
-            aborted_for_budget = true;
-            return TreeWalkResult::Abort;
-        }
-        if entry.kind() == Some(ObjectType::Tree) {
-            match tree_size(repository, entry.id()) {
-                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
-                    bytes += size;
-                }
-                Ok(Some(_)) | Ok(None) => {
-                    overflowed = true;
-                    return TreeWalkResult::Skip;
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    return TreeWalkResult::Abort;
-                }
+    let complete = walk_bounded_tree(
+        repository,
+        tree,
+        MAX_CHILD_HEAD_TREE_ENTRIES,
+        TreeDepthPolicy::Abort,
+        checkpoint,
+        || false,
+        |root, entry| {
+            let filemode = entry.filemode();
+            if filemode == GITLINK_MODE || entry.kind() == Some(ObjectType::Blob) {
+                let mut path = root.as_bytes().to_vec();
+                path.extend_from_slice(entry.name_bytes());
+                tracked.insert(path, (entry.id(), filemode));
             }
-        }
-        let filemode = entry.filemode();
-        if filemode == GITLINK_MODE || entry.kind() == Some(ObjectType::Blob) {
-            let mut path = root.as_bytes().to_vec();
-            path.extend_from_slice(entry.name_bytes());
-            tracked.insert(path, (entry.id(), filemode));
-        }
-        TreeWalkResult::Ok
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if aborted_for_budget {
-        return Ok(false);
-    }
-    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
-    Ok(!overflowed)
+            Ok(TreeWalkResult::Ok)
+        },
+    )?;
+    Ok(complete)
 }
 
 fn compare_worktree(
@@ -403,15 +372,12 @@ fn compare_file(
             FilemodePolicy::Unknown => scan.note(SubmoduleDirtyUnknown::FilemodeUnsupported),
         }
     }
-    if metadata.len() != u64::from(entry.file_size) {
-        if policy.filtered {
-            scan.note(SubmoduleDirtyUnknown::ContentFiltersUnsupported);
-            return;
-        }
+    let size_differs = metadata.len() != u64::from(entry.file_size);
+    if size_differs && entry.file_size != 0 {
         scan.modified += 1;
         return;
     }
-    if !racy(entry, policy.index_seconds) && stat_cache_matches(entry, &metadata) {
+    if !size_differs && !racy(entry, policy.index_seconds) && stat_cache_matches(entry, &metadata) {
         return;
     }
     if policy.filtered {
@@ -427,6 +393,7 @@ fn compare_file(
 
 fn resolve_candidates(
     candidates: Vec<Candidate>,
+    line_endings: bool,
     scan: &mut Scan,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
@@ -449,6 +416,10 @@ fn resolve_candidates(
         match read_bounded(&candidate.file, read_limit, checkpoint)? {
             BoundedRead::Complete(bytes) => {
                 scan.content_budget = scan.content_budget.saturating_sub(bytes.len() as u64);
+                if line_endings && bytes.contains(&CARRIAGE_RETURN) {
+                    scan.note(SubmoduleDirtyUnknown::ContentFiltersUnsupported);
+                    continue;
+                }
                 match Oid::hash_object(ObjectType::Blob, &bytes) {
                     Ok(oid) if oid != candidate.oid => scan.modified += 1,
                     Ok(_) => {}
@@ -716,15 +687,11 @@ fn index_has_prefix(index: &Index, directory: &str) -> bool {
     }
 }
 
-fn content_filters_possible(child: &Repository, index: &Index) -> Result<bool, Error> {
-    for position in 0..index.len() {
-        let Some(entry) = index.get(position) else {
-            return Ok(true);
-        };
-        if is_gitattributes(&entry.path) {
-            return Ok(true);
-        }
-    }
+fn content_filters_possible(index: &Index) -> bool {
+    index.iter().any(|entry| is_gitattributes(&entry.path))
+}
+
+fn line_ending_config(child: &Repository) -> Result<bool, Error> {
     let config = child.config().map_err(|error| git_err(CONTENT_FILTER_CONFIG_OPERATION, error))?;
     let autocrlf = match config.get_string(AUTOCRLF_KEY) {
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,

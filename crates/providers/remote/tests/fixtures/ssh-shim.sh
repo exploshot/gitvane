@@ -7,6 +7,7 @@ forwarding_flag='-L'
 cleanup_command_pattern='rmdir -- '
 config_query_flag='-G'
 default_port=22
+concurrency_hold_seconds=0.2
 
 previous=
 remote=
@@ -53,6 +54,15 @@ printf '%s\0' "$@" >"$root/argv"
 printf '%s\n' "$remote" >>"$root/commands"
 printf 'call\n' >>"$root/calls"
 
+if [ -f "$root/shim-startup-ready" ]; then
+	case "$remote" in
+	*--serve-owned*)
+		cat "$root/shim-startup-ready"
+		printf ready >"$root/startup-ready-emitted"
+		;;
+	esac
+fi
+
 if [ -f "$root/shim-host-key-changed" ]; then
 	printf '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n' >&2
 	exit 255
@@ -93,10 +103,46 @@ if [ -f "$root/shim-cleanup-gate" ]; then
 	esac
 fi
 
+if [ -f "$root/shim-apparmor-fixture" ]; then
+	GITVANE_FIXTURE_ROOT=$root
+	export GITVANE_FIXTURE_ROOT
+	remote=$(printf '%s' "$remote" | sed \
+		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
+		-e "s@/sys/kernel/security/apparmor/profiles@$root/apparmor-profiles@g" \
+		-e "s@/usr/bin/aa-exec@$root/bin/aa-exec@g" \
+		-e "s@/usr/lib/GitVane@$root/trusted-resources@g" \
+		-e "s@/run/current-system/sw/bin:/usr/bin:/bin@$root/bin:/usr/bin:/bin@g")
+	PATH="$root/bin:$PATH"
+	export PATH
+fi
+
+if [ -f "$root/shim-sidecar-fixture" ]; then
+	remote=$(printf '%s' "$remote" | sed \
+		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
+		-e "s@/usr/lib/GitVane@$root/trusted-resources@g" \
+		-e "s@root_uid=0@root_uid=$(id -u)@g")
+fi
+
 if [ -f "$root/shim-short-upload" ]; then
 	cat >/dev/null
 	printf '%s' "$short_upload_payload" | HOME="$root/home" /bin/sh -c "$remote"
 	exit "$?"
+fi
+
+if [ -f "$root/shim-apparmor-refusal-padding" ]; then
+	HOME="$root/home" /bin/sh -c "$remote"
+	status=$?
+	cat "$root/shim-apparmor-refusal-padding" >&2
+	exit "$status"
+fi
+
+if [ -f "$root/shim-concurrency-log" ]; then
+	printf 'start\n' >>"$root/concurrency"
+	sleep "$concurrency_hold_seconds"
+	HOME="$root/home" /bin/sh -c "$remote"
+	status=$?
+	printf 'end\n' >>"$root/concurrency"
+	exit "$status"
 fi
 
 HOME="$root/home" exec /bin/sh -c "$remote"

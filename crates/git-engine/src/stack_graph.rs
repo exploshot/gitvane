@@ -57,6 +57,16 @@ impl ValidatedStack {
     pub fn ordered_nodes(&self) -> &[StackNode] {
         &self.ordered_nodes
     }
+
+    pub(crate) fn with_edges(mut self, edges: Vec<StackEdge>) -> Self {
+        self.stack.edges = edges;
+        self
+    }
+
+    pub(crate) fn with_ordered_nodes(mut self) -> Self {
+        self.stack.nodes = self.ordered_nodes.clone();
+        self
+    }
 }
 
 pub fn stack_subtree_branches(
@@ -489,7 +499,7 @@ fn acyclic_order(parents_by_child: &ParentsByChild<'_>) -> Result<Vec<StackNode>
     Ok(ordered)
 }
 
-pub(crate) fn validated_branch_name(name: &str) -> Result<(), Error> {
+pub fn validated_branch_name(name: &str) -> Result<(), Error> {
     match local_branch_name_is_valid(name) {
         Ok(true) => Ok(()),
         Ok(false) => Err(Error::Validation { reason: format!("branch name '{name}' is invalid") }),

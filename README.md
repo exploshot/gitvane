@@ -1,83 +1,102 @@
 # GitVane
 
-<picture>
-  <source srcset="docs/brand/assets/gitvane-lockup-on-dark.svg" media="(prefers-color-scheme: dark)" />
-  <img src="docs/brand/assets/gitvane-lockup-on-light.svg" alt="GitVane" width="265" height="88" />
-</picture>
+GitVane is a desktop Git client and pull request review suite, with workspace tools and a standalone command-line client. Its three pillars are local Git workflows, integrated pull request review, and multi-agent development. The Git client, review surfaces, workspace runtime, daemon, and `gv` CLI are implemented. Phase 4 is in progress: the agent runtime, MCP tool execution for agents, and multi-agent orchestration remain planned; the existing `gv mcp` command does not provide that runtime.
 
-GitVane is a desktop Git client with built-in pull request review and a path toward multi-agent development. The repository is named **NGG**. It brings local Git work, review, and workspace management into one macOS or Linux app, with a standalone `gv` command-line interface.
+## Features
 
-## What works today
+- **Git client:** browse commit history, inspect repository status and diffs, stage files and hunks, manage branches, tags, remotes and stashes, and perform commits, merges, rebases, conflict recovery, and worktree operations. The graph uses a fixed-row virtualizer drawn natively in GPUI.
+- **Pull request review:** browse pull requests and review workspaces, inspect diffs, save review drafts, and submit reviews through GitHub and GitLab provider integrations. Provider access requires configured credentials.
+- **Stacks:** create and inspect branch stacks, preview and apply restacks, and manage stack submission, import, recovery, and restore points.
+- Structural merge resolution is enabled by default for merge and restack conflicts. The repository setting is saved in GitVane's SQLite store and appears in the repository settings panel. Use `gv --repo PATH repo settings show` to see application and repository settings, or `gv --repo PATH repo settings set repository.structuralMergeEnabled false` to disable it for one repository.
+- **Worktrees and remote repositories:** manage local worktrees and connect to remote repositories using the SSH transport. Desktop commands include remote worker and routing operations.
+- **Daemon and CLI:** `gitvane-daemon` serves authenticated repository operations over a same-user Unix socket. The standalone `gv` CLI provides Git, stack, PR, review, lease, schema, and MCP commands; see [`gv --help`](crates/cli/README.md).
+- **Agent foundation:** worker and lease isolation primitives exist. Agent lifecycle, model adapters, the agent MCP runtime, and the observability panel are planned as part of Phase 4.
 
-- **Git client:** Browse a virtualized commit graph; inspect status and diffs; stage files and hunks; create and amend commits; manage branches, tags, stashes, remotes, and worktrees; and run merge, rebase, conflict-resolution, and recovery workflows. The graph uses Canvas 2D.
-- **Review:** View a pull request inbox and review workspace, inspect file diffs, save review drafts, and submit reviews through the GitHub and GitLab provider adapters. Local pull requests and review threads are also implemented. Provider sign-in and live cloud access require configured credentials; see the [OAuth guide](docs/provider-oauth-onboarding.md).
-- **Workspaces and automation:** Manage local worktrees, connect to remote repositories over SSH, and use `gv` for repository operations. `gv mcp` serves CLI commands as MCP tools over stdio. The desktop Agents view currently shows an unavailable dispatch card; autonomous agent dispatch and the full MCP agent runtime are **planned**.
+## Architecture
 
-Also **planned**: a `gix` Git backend, WebGL graph rendering, and cloud-hosted agents. The current Git engine uses `git2`. GitVane targets **macOS and Linux**; there is **no Windows release**.
+The Rust workspace contains these 16 members, listed from the workspace manifest:
+
+| Workspace member | Role |
+| --- | --- |
+| `crates/gitvane-gpui` | Native desktop application built on GPUI |
+| `crates/shared-errors` | Shared typed errors |
+| `crates/shared-types` | Shared data transfer types |
+| `crates/git-engine` | Git graph, repository operations, diffs, stacks, and worktrees |
+| `crates/gitvane-core` | Shared provider, pull request, review, stack, and branch workflows |
+| `crates/review-analysis` | Review graph analysis and stack reconciliation |
+| `crates/dependency-insights` | Dependency manifest and version analysis |
+| `crates/store` | Local caches and durable application data |
+| `crates/workspace-runtime` | Shared repository operations, jobs, leases, and watches |
+| `crates/agents` | Worker and lease isolation primitives |
+| `crates/agent-mcp` | MCP tool server, broker, relay and run host for agent runs |
+| `crates/providers` | Provider APIs, credentials, and OAuth sessions |
+| `crates/providers/remote` | SSH remote transport |
+| `crates/daemon-binding` | Client binding for daemon operations and watch streams |
+| `crates/daemon` | Headless repository daemon executable |
+| `crates/cli` | Standalone `gv` command-line executable |
+
+The desktop app is native Rust on GPUI with no webview. It calls `workspace-runtime` and `gitvane-core` directly; there is no IPC layer.
 
 ## Getting started
 
-### Desktop app
+Testers: build the GPUI app with [`docs/install-testers.md`](docs/install-testers.md). The rest of this section is the developer path.
 
-Use a macOS or Linux desktop bundle from the [desktop bundle workflow](.github/workflows/desktop-bundles.yml), or build one from a clean checkout with `make tauri-bundle TAURI_BUNDLE_TARGET=<target>`. The [desktop bundles guide](tools/ci/desktop-bundles.md) lists supported targets, output paths, macOS SDK requirements, signing, and CI artifacts. On launch, open a local repository from the app.
+Enter the Nix development shell with `nix develop`, or enable direnv with `direnv allow` in a checkout with direnv installed. The flake provides the pinned Rust, Dagger, and desktop development dependencies for macOS and Linux.
 
-### `gv` CLI
+Build the desktop app through Dagger with one of these Make targets:
 
-From the repository root, build the standalone executable with Dagger:
+```sh
+make gpui-macos-binary
+make gpui-linux-binary
+```
+
+Output goes to `dist/gpui-macos/` and `dist/gpui-linux/`. Signed, installable bundles are tracked in NGG-3645.
+
+Build the remote daemon bundle with `make build-daemon`; it goes to `dist/daemon-bundles/<target>/`.
+
+Build the standalone `gv` executable and its structural merge helper with the Make target, which runs the build through Dagger and exports both to `dist/cli/<target>/`:
 
 ```sh
 make build-cli
-./dist/cli/$(make --no-print-directory -s print-cli-target)/gv --help
 ```
 
-`gv` includes status, log and graph, diff, staging, commit, branch, worktree, stash, merge, rebase, PR, review, and MCP commands. Run `gv --help` for the command list and `gv <command> --help` for its options. The [CLI guide](crates/cli/README.md) covers output formats, exit codes and repository scope. The build exports to `dist/cli/<target>/gv`; `CLI_TARGET` selects `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. It defaults to `aarch64-apple-darwin` on every macOS host, including Intel Macs, and to the matching architecture on supported Linux hosts. Commands print human-readable output by default; add `--json` for versioned machine-readable output.
+Run `make install-cli` to install both executables into `../ngg-tools` for development. Set `CLI_INSTALL_DIR` to select another tool directory.
 
-## Development
+`CLI_TARGET` can select `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, or `aarch64-unknown-linux-gnu`. GitVane targets macOS and Linux; Windows is not a supported platform.
 
-Enter the [Nix development shell](flake.nix) with `nix develop`, or enable [direnv](.envrc). From the repository root:
+## Verification
 
-| Command | Purpose |
-| --- | --- |
-| `TE_GATE_LOCK_WAIT=90 make verify-fast` | Rust formatting, Clippy and `tools/ci/tests` Python tests |
-| `make verify` | Full verification gate |
-| `make generate-types` | Generate local TypeScript IPC bindings |
-| `make build-cli` | Build and export `gv` |
-| `make tauri-bundle TAURI_BUNDLE_TARGET=<target>` | Build a desktop bundle for a supported target |
-| `pnpm dev` | Start the Vite development server for UI work |
+Both verification targets run through the configured Dagger engine; Rust build and test steps are not run directly on the host.
 
-Make routes builds and tests through the configured Dagger engine; do not run Cargo or pnpm build/test/check commands on the host. `pnpm dev` is the permitted local development server. The [desktop bundles guide](tools/ci/desktop-bundles.md) covers target-specific prerequisites.
+```sh
+make verify-fast
+make verify
+```
 
-### IPC bindings
+`verify-fast` runs the fast verification lanes without the full test suite. `verify` runs the full verification gate, including tests.
 
-Rust commands registered in [src-tauri/src/lib.rs](src-tauri/src/lib.rs) are the source of truth. `src/types/generated/` is ignored; never edit generated bindings. Run `make generate-types` for editor bindings. Dagger generates them for frontend checks and builds. The full `make verify` gate runs `src/tests/bindings-coverage.spec.ts` to compare registered commands and generated signatures; `verify-fast` checks only Rust formatting and Clippy.
+`make verify-fast LANE_PACKAGE=<package> LANE_TESTS="<target> ..."` also runs the named test targets of one workspace package. Before any build the lane resolves both from `cargo metadata` and the consolidated `main.rs` module lists, and an unknown package or target fails the Rust lane before fmt, clippy and any build, naming the valid ones. A target is addressed as one of:
 
-### Repository layout
+- a `[[test]]` or `tests/*.rs` target name (`gitvane-core` + `issue_tracker_origin`);
+- a module of a consolidated integration binary, by module name (`ngg` + `agent_leases`);
+- a module pulled in with `#[path] mod`, by the test file that includes it: `gitvane-core` `live_guest_layers` runs under `issue_tracker_origin`;
+- `lib`, the unit tests of the package library: the `gitvane-cli` unit tests in `crates/cli/tests/unit` (`review_local`) run as `LANE_PACKAGE=gitvane-cli LANE_TESTS=lib`.
 
-The Rust rows match the workspace members in [Cargo.toml](Cargo.toml).
+## Repository layout and guides
 
-| Path | Role |
-| --- | --- |
-| `src/` | Vue desktop interface, stores, composables, and views |
-| `src-tauri/` | Tauri app shell and typed IPC commands |
-| `crates/shared-errors/` | Shared typed errors |
-| `crates/shared-types/` | Shared DTOs and IPC types |
-| `crates/git-engine/` | Git operations, graph, diffs, staging, and worktrees |
-| `crates/gitvane-core/` | Shared application operations |
-| `crates/review-analysis/` | Pull request review analysis |
-| `crates/dependency-insights/` | Dependency analysis |
-| `crates/store/` | Local cache and durable storage |
-| `crates/workspace-runtime/` | Repository operations, jobs, and leases |
-| `crates/agents/` | Worker process and lease primitives |
-| `crates/providers/` | Provider APIs, OAuth, and credentials |
-| `crates/providers/remote/` | Remote provider transport |
-| `crates/daemon-binding/` | Daemon transport binding |
-| `crates/daemon/` | Standalone daemon process |
-| `crates/cli/` | Standalone `gv` command-line interface |
-
-## Guides
-
-- [Provider OAuth onboarding](docs/provider-oauth-onboarding.md)
-- [Remote host transport](docs/remote-host-transport.md)
-- [Rebase recovery](docs/rebase-recovery.md)
-- [Worktree WIP comparison](docs/worktree-wip-diff.md)
-- [Proposed architecture and roadmap](docs/architecture-plan.md)
+- [`crates/gitvane-gpui/`](crates/gitvane-gpui/) — GPUI desktop app
+- [`crates/`](crates/) — Rust workspace crates
+- [`ci/`](ci/) — Dagger CI module
+- [`docs/install-testers.md`](docs/install-testers.md) — build and install the GPUI app for testing
+- [`crates/cli/README.md`](crates/cli/README.md) — CLI usage and output
+- [`crates/daemon/README.md`](crates/daemon/README.md) — daemon setup and transport
+- [`docs/provider-oauth-onboarding.md`](docs/provider-oauth-onboarding.md) — provider authentication
+- [`docs/remote-host-transport.md`](docs/remote-host-transport.md) — remote host transport
+- [`docs/rebase-recovery.md`](docs/rebase-recovery.md) — rebase recovery
+- [`docs/worktree-wip-diff.md`](docs/worktree-wip-diff.md) — worktree WIP comparison
+- [`docs/architecture-plan.md`](docs/architecture-plan.md) — proposed architecture
+- NGG-A-1 master plan
+- [`docs/plans/phase4-implementation.md`](docs/plans/phase4-implementation.md) — Phase 4 status and plan
+- [`docs/plans/phase4/`](docs/plans/phase4/) — Phase 4 design notes and specifications
+- [`docs/plans/phase4.5-native-ui.md`](docs/plans/phase4.5-native-ui.md) — Phase 4.5 plan: native GPUI frontend (Tauri and Vue are removed)
+- [`docs/plans/storage-engine.md`](docs/plans/storage-engine.md) — storage engine plan: one GitVane store on redb 4.5 `MultiWriter`, replacing SQLite

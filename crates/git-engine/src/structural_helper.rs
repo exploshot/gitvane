@@ -17,7 +17,7 @@ use crate::structural_match::{StructuralMatchOutcome, match_structural_triplet};
 use crate::structural_merge::{StructuralMergeOutcome, merge_structural_triplet};
 use crate::structural_parse::{
     MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES, StructuralDeclineReason,
-    StructuralParseOutcome, parse_structural_triplet,
+    StructuralParseOutcome, language_for_path, parse_structural_triplet,
 };
 use crate::structural_print::{PrintOutcome, print_merge_plan};
 
@@ -94,6 +94,9 @@ struct Request {
 }
 
 pub fn resolve_structurally(blobs: &StructuralBlobs<'_>) -> Result<StructuralResolution> {
+    if language_for_path(blobs.path).is_none() {
+        return Ok(declined(StructuralAttemptDecline::Unsupported));
+    }
     let program = helper_path()?;
     resolve_with_program(blobs, &program, HELPER_TIMEOUT)
 }
@@ -251,7 +254,10 @@ pub fn cleanup_helper(
 }
 
 pub fn configure_helper_executable(executable: PathBuf) -> Result<()> {
-    HELPER_EXECUTABLE.set(executable).map_err(|path| Error::StructuralHelperUnavailable {
+    let resolved = std::fs::canonicalize(&executable).map_err(|_| {
+        Error::StructuralHelperUnavailable { path: executable, reason: HELPER_EXECUTABLE_UNKNOWN }
+    })?;
+    HELPER_EXECUTABLE.set(resolved).map_err(|path| Error::StructuralHelperUnavailable {
         path,
         reason: HELPER_ALREADY_CONFIGURED,
     })
@@ -275,6 +281,11 @@ pub fn resolve_helper_path_for_executable(executable: &Path) -> Result<PathBuf> 
             reason: HELPER_EXECUTABLE_UNKNOWN,
         });
     }
+    let executable =
+        std::fs::canonicalize(executable).map_err(|_| Error::StructuralHelperUnavailable {
+            path: executable.to_path_buf(),
+            reason: HELPER_EXECUTABLE_UNKNOWN,
+        })?;
     let parent = executable.parent().ok_or_else(|| Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: HELPER_EXECUTABLE_UNKNOWN,

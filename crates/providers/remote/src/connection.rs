@@ -11,12 +11,14 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, timeout};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::error::{Error as WebSocketError, ProtocolError};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 pub(crate) const ENDPOINT: &str = "/gitvane";
 pub(crate) const CLIENT_URL: &str = "ws://localhost/gitvane";
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const TICK: Duration = Duration::from_millis(50);
+pub(crate) const REQUEST_BUFFER_COPIES: usize = 2;
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const PONG_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -122,6 +124,10 @@ impl Cancellation {
         self.0.notify.notify_waiters();
     }
 
+    pub fn reset(&self) {
+        self.0.requested.store(false, Ordering::Release);
+    }
+
     pub async fn cancelled(&self) {
         loop {
             let notified = self.0.notify.notified();
@@ -135,6 +141,11 @@ impl Cancellation {
     }
 }
 
+pub(crate) enum HeartbeatTick {
+    Alive,
+    PongTimedOut,
+}
+
 pub(crate) struct Heartbeat {
     next: Instant,
     awaiting: Option<(Vec<u8>, Instant)>,
@@ -146,11 +157,11 @@ impl Heartbeat {
         Self { next: Instant::now() + HEARTBEAT_INTERVAL, awaiting: None, sequence: 0 }
     }
 
-    pub(crate) async fn tick(&mut self, socket: &mut Socket) -> Result<()> {
+    pub(crate) async fn tick(&mut self, socket: &mut Socket) -> Result<HeartbeatTick> {
         let now = Instant::now();
         if self.awaiting.as_ref().is_some_and(|(_, sent)| now.duration_since(*sent) >= PONG_TIMEOUT)
         {
-            return Err(transport("heartbeat timed out"));
+            return Ok(HeartbeatTick::PongTimedOut);
         }
         if now >= self.next && self.awaiting.is_none() {
             self.sequence = self
@@ -162,7 +173,7 @@ impl Heartbeat {
             self.awaiting = Some((payload, now));
             self.next = now + HEARTBEAT_INTERVAL;
         }
-        Ok(())
+        Ok(HeartbeatTick::Alive)
     }
 
     pub(crate) fn pong(&mut self, payload: &[u8]) -> Result<()> {
@@ -195,14 +206,39 @@ pub(crate) fn config(maximum: usize) -> WebSocketConfig {
 pub(crate) async fn send(socket: &mut Socket, message: Message) -> Result<()> {
     timeout(HANDSHAKE_TIMEOUT, socket.send(message))
         .await
-        .map_err(|_| transport("socket write timed out"))?
-        .map_err(|_| transport("socket closed during write"))
+        .map_err(|_| Error::RemotePeerClosed)?
+        .map_err(|error| socket_failure(error, "socket write failed"))
 }
 
 pub(crate) async fn text(socket: &mut Socket) -> Result<Vec<u8>> {
     match timeout(HANDSHAKE_TIMEOUT, socket.next()).await {
         Ok(Some(Ok(Message::Text(text)))) => Ok(text.as_bytes().to_vec()),
+        Ok(Some(Ok(Message::Close(_))) | None) => Err(Error::RemotePeerClosed),
+        Ok(Some(Err(error))) => {
+            Err(socket_failure(error, "expected a bounded handshake text frame"))
+        }
         _ => Err(transport("expected a bounded handshake text frame")),
+    }
+}
+
+pub(crate) fn socket_failure(error: WebSocketError, reason: &'static str) -> Error {
+    match error {
+        WebSocketError::ConnectionClosed
+        | WebSocketError::Protocol(
+            ProtocolError::HandshakeIncomplete | ProtocolError::ResetWithoutClosingHandshake,
+        ) => Error::RemotePeerClosed,
+        WebSocketError::Io(source)
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            Error::RemotePeerClosed
+        }
+        _ => transport(reason),
     }
 }
 

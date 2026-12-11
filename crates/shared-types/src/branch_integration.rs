@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchIntegrationOperation {
     FastForward,
@@ -6,7 +6,7 @@ pub enum BranchIntegrationOperation {
     Rebase,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum BranchIntegrationBlockReason {
     InvalidPair,
@@ -17,16 +17,18 @@ pub enum BranchIntegrationBlockReason {
         path: String,
     },
     DirtyTarget {
-        path: String,
+        paths: Vec<String>,
+        omitted: usize,
     },
     DirtySource {
-        path: String,
+        paths: Vec<String>,
+        omitted: usize,
     },
     MergeCommitReplay,
     RebaseCommitLimit,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchIntegrationCandidate {
     pub target_ref: String,
@@ -39,7 +41,7 @@ pub struct BranchIntegrationCandidate {
     pub moved_commit_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchIntegrationPreview {
     pub source_ref: String,
@@ -47,7 +49,7 @@ pub struct BranchIntegrationPreview {
     pub candidates: Vec<BranchIntegrationCandidate>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchIntegrationRequest {
     pub source_ref: String,
@@ -57,16 +59,18 @@ pub struct BranchIntegrationRequest {
     pub operation: BranchIntegrationOperation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchIntegrationSession {
     pub request: BranchIntegrationRequest,
     pub worktree_path: String,
     pub source_worktree_path: Option<String>,
     pub pause: Option<crate::RebasePause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<crate::WorktreeUnavailableReason>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum BranchIntegrationOutcome {
     Applied {

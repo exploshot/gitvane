@@ -43,7 +43,7 @@ impl Fixture {
         let identity = repository_identity_from_directory(&path).unwrap();
         let recorded = identity.as_str().to_owned();
         scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
         let gate = Arc::new(LeaseMutationAdmission::new(scope.clone(), leases.clone()));
         Self {
             _root: root,
@@ -52,7 +52,7 @@ impl Fixture {
             scope,
             leases,
             gate,
-            scheduler: GitScheduler::default(),
+            scheduler: GitScheduler::new(Default::default()).unwrap(),
             calls: Arc::new(AtomicUsize::new(0)),
         }
     }

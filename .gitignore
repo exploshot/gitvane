@@ -6,20 +6,18 @@ __pycache__/
 node_modules
 .env.dagger
 .env.dagger.local
-src/types/generated
+.env.guest-registry
 .gate.log
+.vf.log
 .gate.sha
+.gate.fast.log
+.gate.fast.sha
 .gate.yt-poll/
+.yt-poll/
 dist
 .direnv
 ci/node_modules
 ci/dist
-src-tauri/target
-src-tauri/gen
-src-tauri/tauri.macos.conf.json
-
-
-/qa/output/
 
 .pnpm-store/
 .DS_Store
@@ -27,4 +25,5 @@ src-tauri/tauri.macos.conf.json
 .claude/worktrees/
 
 .scratch/
-src-tauri/binaries/gitvane-structural-helper-*
+.scratch-yt-poll/
+.git-run.log

@@ -567,7 +567,7 @@ fn stash_apply_rejects_an_unreadable_stash_path_before_mutation() {
 
     std::fs::set_permissions(&tracked, std::fs::Permissions::from_mode(0o644)).unwrap();
     assert_ne!(exit, 0);
-    assert_failure(&reply, "git", "internal");
+    assert_failure(&reply, "repo", "internal");
     assert_eq!(std::fs::read(&tracked).unwrap(), CLEAN_CONTENT.as_bytes());
     assert_eq!(stash_count(&fixture), 1);
 }

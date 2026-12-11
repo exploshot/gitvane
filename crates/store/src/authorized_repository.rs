@@ -4,10 +4,12 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
 use crate::SqlStore;
+use crate::durable_blob::{self, grantee_key, grantee_prefix};
+use crate::engine::{AUTHORIZED_REPOSITORIES, RecordVersion, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::sql::durable_records;
-use crate::sql::error::write_transaction;
-use crate::sql::tables::DURABLE_AUTHORIZED_REPOSITORIES_TABLE;
+use crate::sql::payload_bytes_of;
+
+const SUBJECT: &str = AUTHORIZED_REPOSITORIES.name();
 
 pub const AUTHORIZED_REPOSITORY_ENCODING_VERSION: u8 = 1;
 pub const AUTHORIZED_REPOSITORY_MAX_PATH_BYTES: usize = 4096;
@@ -53,43 +55,125 @@ pub fn record_authorized_repository(
         canonical_path: canonical_path.to_owned(),
         granted_at_unix_seconds,
     };
+    write_grant(store, grantee, grant)
+}
+
+pub fn restore_authorized_repository(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    grant: &AuthorizedRepositoryGrant,
+) -> Result<()> {
+    validate_identity(&grant.identity)?;
+    validate_path(&grant.canonical_path)?;
+    write_grant(store, grantee, grant.clone())
+}
+
+fn write_grant(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    grant: AuthorizedRepositoryGrant,
+) -> Result<()> {
     let value = encode_grant(&grant)?;
-    let identity = identity.to_owned();
-    store.call_blocking(move |connection| {
-        write_transaction(
-            connection,
+    let identity = grant.identity.clone();
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&grant, &grantee, &identity, &value))?, move || {
+        let key = grantee_key(grantee.as_str(), &identity);
+        durable.commit_optimistic(|snapshot| {
+            let existing = snapshot.version(&AUTHORIZED_REPOSITORIES, &key)?;
+            if existing == RecordVersion::ABSENT
+                && durable_blob::count(
+                    snapshot,
+                    &AUTHORIZED_REPOSITORIES,
+                    &grantee_prefix(grantee.as_str()),
+                )? >= AUTHORIZED_REPOSITORY_LIST_LIMIT.cast_unsigned()
+            {
+                return Err(store_failure(
+                    VALIDATION_OPERATION,
+                    SUBJECT,
+                    "authorized repository grant limit reached",
+                ));
+            }
+            let mut writes = WriteSet::new();
+            durable_blob::put_versioned(
+                &mut writes,
+                &AUTHORIZED_REPOSITORIES,
+                &key,
+                &identity,
+                &value,
+                AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
+                existing,
+            )?;
+            Ok((writes, ()))
+        })
+    })
+}
+
+pub fn rekey_authorized_repository(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    recorded_identity: &str,
+    identity: &str,
+    canonical_path: &str,
+) -> Result<()> {
+    validate_identity(recorded_identity)?;
+    validate_identity(identity)?;
+    validate_path(canonical_path)?;
+    if recorded_identity == identity {
+        return Err(store_failure(
             VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-            |connection| {
-                let existing = durable_records::security_exists(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
-                    &identity,
-                )?;
-                if !existing
-                    && durable_records::security_count(
-                        connection,
-                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        grantee.as_str(),
-                    )? >= AUTHORIZED_REPOSITORY_LIST_LIMIT
-                {
+            SUBJECT,
+            "authorized repository rekey requires a new identity",
+        ));
+    }
+    let recorded_identity = recorded_identity.to_owned();
+    let identity = identity.to_owned();
+    let canonical_path = canonical_path.to_owned();
+    let durable = store.durable_handle();
+    store.write_blocking(
+        payload_bytes_of(&(&canonical_path, &grantee, &identity, &recorded_identity))?,
+        move || {
+            let old_key = grantee_key(grantee.as_str(), &recorded_identity);
+            let new_key = grantee_key(grantee.as_str(), &identity);
+            durable.commit_optimistic(|snapshot| {
+                let old = snapshot.get(&AUTHORIZED_REPOSITORIES, &old_key)?.ok_or_else(|| {
+                    store_failure(
+                        VALIDATION_OPERATION,
+                        SUBJECT,
+                        "recorded repository grant disappeared during restore",
+                    )
+                })?;
+                let mut grant = decode_grant(&recorded_identity, &old.value.payload)?;
+                if grant.canonical_path != canonical_path {
                     return Err(store_failure(
                         VALIDATION_OPERATION,
-                        DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                        "authorized repository grant limit reached",
+                        SUBJECT,
+                        "recorded repository grant path changed during restore",
                     ));
                 }
-                durable_records::security_put(
-                    connection,
-                    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-                    grantee.as_str(),
+                if snapshot.version(&AUTHORIZED_REPOSITORIES, &new_key)? != RecordVersion::ABSENT {
+                    return Err(store_failure(
+                        VALIDATION_OPERATION,
+                        SUBJECT,
+                        "new repository grant identity already exists",
+                    ));
+                }
+                grant.identity = identity.clone();
+                let value = encode_grant(&grant)?;
+                let mut writes = WriteSet::new();
+                writes.delete_if(&AUTHORIZED_REPOSITORIES, &old_key, old.version)?;
+                durable_blob::put_versioned(
+                    &mut writes,
+                    &AUTHORIZED_REPOSITORIES,
+                    &new_key,
                     &identity,
                     &value,
-                )
-            },
-        )
-    })
+                    AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
+                    RecordVersion::ABSENT,
+                )?;
+                Ok((writes, ()))
+            })
+        },
+    )
 }
 
 #[derive(Debug)]
@@ -102,24 +186,23 @@ pub fn load_authorized_repositories(
     store: &SqlStore,
     grantee: DurableGrantee,
 ) -> Result<AuthorizedRepositoryLoad> {
-    store.call_blocking(move |connection| {
-        let rows = durable_records::security_list(
-            connection,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-            grantee.as_str(),
-            AUTHORIZED_REPOSITORY_LIST_LIMIT,
-            AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES,
-            AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
-        )?;
-        let mut load = AuthorizedRepositoryLoad { grants: Vec::new(), recoveries: Vec::new() };
-        for row in rows {
-            match decode_grant(&row.record_key, &row.payload) {
-                Ok(grant) => load.grants.push(grant),
-                Err(recovery) => load.recoveries.push(recovery),
-            }
+    let snapshot = store.durable_handle().snapshot()?;
+    let rows = durable_blob::list(
+        &snapshot,
+        &AUTHORIZED_REPOSITORIES,
+        &grantee_prefix(grantee.as_str()),
+        AUTHORIZED_REPOSITORY_LIST_LIMIT,
+        AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES,
+        AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
+    )?;
+    let mut load = AuthorizedRepositoryLoad { grants: Vec::new(), recoveries: Vec::new() };
+    for row in rows {
+        match decode_grant(&row.key, &row.payload) {
+            Ok(grant) => load.grants.push(grant),
+            Err(recovery) => load.recoveries.push(recovery),
         }
-        Ok(load)
-    })
+    }
+    Ok(load)
 }
 
 pub fn remove_authorized_repository(
@@ -129,23 +212,19 @@ pub fn remove_authorized_repository(
 ) -> Result<bool> {
     validate_identity(identity)?;
     let identity = identity.to_owned();
-    store.call_blocking(move |connection| {
-        durable_records::security_remove(
-            connection,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-            grantee.as_str(),
-            &identity,
-        )
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&grantee, &identity))?, move || {
+        durable
+            .delete_if_present(&AUTHORIZED_REPOSITORIES, &grantee_key(grantee.as_str(), &identity))
     })
 }
 
 fn encode_grant(grant: &AuthorizedRepositoryGrant) -> Result<Vec<u8>> {
-    let body = serde_json::to_vec(grant)
-        .map_err(store_err("encode", DURABLE_AUTHORIZED_REPOSITORIES_TABLE))?;
+    let body = serde_json::to_vec(grant).map_err(store_err("encode", SUBJECT))?;
     if body.len() + 1 > AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES {
         return Err(store_failure(
             VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            SUBJECT,
             "authorized repository grant exceeds its size limit",
         ));
     }
@@ -161,21 +240,21 @@ pub(crate) fn decode_grant(identity: &str, value: &[u8]) -> Result<AuthorizedRep
     {
         return Err(store_failure(
             VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            SUBJECT,
             "authorized repository grant has an unsupported encoding or size",
         ));
     }
     let grant: AuthorizedRepositoryGrant = serde_json::from_slice(&value[1..]).map_err(|_| {
         store_failure(
             VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            SUBJECT,
             "authorized repository grant record is corrupt",
         )
     })?;
     if grant.identity != identity {
         return Err(store_failure(
             VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            SUBJECT,
             "authorized repository grant key does not match its identity",
         ));
     }
@@ -190,7 +269,7 @@ fn validate_identity(identity: &str) -> Result<()> {
     {
         return Err(store_failure(
             VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            SUBJECT,
             "authorized repository identity is invalid",
         ));
     }
@@ -204,7 +283,7 @@ fn validate_path(path: &str) -> Result<()> {
     {
         return Err(store_failure(
             VALIDATION_OPERATION,
-            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            SUBJECT,
             "authorized repository path is invalid",
         ));
     }
@@ -216,13 +295,13 @@ fn current_unix_seconds() -> Result<i64> {
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::Store {
             operation: "current_unix_seconds",
-            table: DURABLE_AUTHORIZED_REPOSITORIES_TABLE.to_owned(),
+            table: SUBJECT.to_owned(),
             detail: error.to_string(),
         })?
         .as_secs();
     i64::try_from(elapsed).map_err(|error| Error::Store {
         operation: "current_unix_seconds",
-        table: DURABLE_AUTHORIZED_REPOSITORIES_TABLE.to_owned(),
+        table: SUBJECT.to_owned(),
         detail: error.to_string(),
     })
 }

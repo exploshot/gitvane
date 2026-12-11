@@ -1,0 +1,203 @@
+use std::rc::Rc;
+
+use gpui::{Context, Window};
+use shared_types::{AgentRunId, RunState};
+
+use super::AgentsView;
+use super::reload_state::RunsJob;
+use crate::atoms::{ActionHandler, SearchInput};
+use crate::copy;
+use crate::model::{AgentChannelsModel, Begin, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING};
+use crate::organisms::{DetailPanel, agent_bus_panel, agent_tooling_panel};
+use crate::runtime::RuntimeFuture;
+
+#[derive(Default)]
+pub(super) struct ChannelsState {
+    pub(super) model: AgentChannelsModel,
+    steer: Option<SearchInput>,
+}
+
+fn act_job(label: &'static str) -> RunsJob {
+    RunsJob::new(Some(label), copy::AGENT_CHANNELS_ACT_FAILED, copy::AGENT_CHANNELS_ACT_GROUP)
+}
+
+fn load_job(label: Option<&'static str>) -> RunsJob {
+    RunsJob::new(label, copy::AGENT_CHANNELS_LOAD_FAILED, copy::AGENT_CHANNELS_LOAD_GROUP)
+}
+
+impl AgentsView {
+    pub(super) fn channel_panels(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<DetailPanel> {
+        let steer = self.channels.steer.get_or_insert_with(|| {
+            SearchInput::new(copy::AGENT_BUS_STEER_PLACEHOLDER, window, cx, |view, text, _, cx| {
+                view.channels.model.set_draft(text);
+                cx.notify();
+            })
+        });
+        steer.sync(self.channels.model.draft(), window, cx);
+        let steer = steer.state().clone();
+        let entity = cx.entity();
+        let on_action: ActionHandler<ChannelAction> = Rc::new(move |action, cx| {
+            entity.update(cx, |view, cx| view.channel_action(action, cx))
+        });
+        let model = &self.channels.model;
+        vec![
+            (
+                DETAIL_TAB_BUS,
+                copy::AGENT_CHANNEL_TAB_BUS,
+                agent_bus_panel(model, &steer, &on_action),
+            ),
+            (
+                DETAIL_TAB_TOOLING,
+                copy::AGENT_CHANNEL_TAB_TOOLING,
+                agent_tooling_panel(model, &on_action),
+            ),
+        ]
+    }
+
+    pub(super) fn channel_tab_opened(&mut self, cx: &mut Context<Self>) {
+        let Some(run) = self.selected_run_id() else {
+            return;
+        };
+        let load = match self.runs.detail_tab() {
+            DETAIL_TAB_BUS => Self::load_bus,
+            DETAIL_TAB_TOOLING => Self::load_tooling,
+            _ => return,
+        };
+        self.channels.model.open(run);
+        load(self, run, cx);
+    }
+
+    fn load_bus(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+        let label = match self.channels.model.bus.begin(run) {
+            Begin::Deferred => return,
+            Begin::First => Some(copy::JOB_LOADING_AGENT_BUS),
+            Begin::Refresh => None,
+        };
+        let work = self.runs_backend.bus_snapshot(run);
+        self.runs_job(
+            load_job(label).failing(|view| view.channels.model.bus.fail(view.selected_run_id())),
+            work,
+            move |view, snapshot, cx| {
+                if view.channels.model.bus.apply(view.channels.model.run, run, snapshot) {
+                    view.channel_tab_opened(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn load_tooling(&mut self, run: AgentRunId, cx: &mut Context<Self>) {
+        let Some(path) = self.repository_key() else {
+            return;
+        };
+        let live =
+            self.runs.selected_run().is_some_and(|selected| selected.state == RunState::Running);
+        let label = match self.channels.model.tooling.begin(run) {
+            Begin::Deferred => return,
+            Begin::First => Some(copy::JOB_LOADING_AGENT_TOOLING),
+            Begin::Refresh => None,
+        };
+        let work = self.runs_backend.tooling_snapshot(path, run, live);
+        self.runs_job(
+            load_job(label)
+                .failing(|view| view.channels.model.tooling.fail(view.selected_run_id())),
+            work,
+            move |view, snapshot, cx| {
+                if view.channels.model.tooling.apply(view.channels.model.run, run, snapshot) {
+                    view.channel_tab_opened(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn channel_mutation(
+        &mut self,
+        label: &'static str,
+        work: RuntimeFuture<()>,
+        cx: &mut Context<Self>,
+    ) {
+        self.runs_job(act_job(label), work, |view, (), cx| view.channel_tab_opened(cx), cx);
+    }
+
+    fn channel_action(&mut self, action: ChannelAction, cx: &mut Context<Self>) {
+        let action = match action {
+            ChannelAction::ConfirmPending => match self.channels.model.confirm() {
+                Some(confirmed) => confirmed,
+                None => return,
+            },
+            ChannelAction::DismissPending => {
+                self.channels.model.dismiss();
+                cx.notify();
+                return;
+            }
+            requested => match self.channels.model.request(requested) {
+                Some(immediate) => immediate,
+                None => {
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+        let (Some(run), Some(path)) = (self.selected_run_id(), self.repository_key()) else {
+            return;
+        };
+        match action {
+            ChannelAction::SendSteer => {
+                if let Some((recipients, body, key)) = self.channels.model.begin_steer() {
+                    let work = self.runs_backend.steer(run, recipients, body, key);
+                    self.runs_job(
+                        act_job(copy::JOB_SENDING_AGENT_STEER)
+                            .failing(|view| view.channels.model.steer_failed()),
+                        work,
+                        move |view, (), cx| {
+                            view.channels.model.steer_sent(run);
+                            view.channel_tab_opened(cx);
+                        },
+                        cx,
+                    );
+                    cx.notify();
+                }
+            }
+            ChannelAction::SetMode(principal, mode) => {
+                let work = self.runs_backend.set_mailbox_mode(run, principal, mode);
+                self.channel_mutation(copy::JOB_SETTING_AGENT_MAILBOX, work, cx);
+            }
+            ChannelAction::Release(principal, delivery) => {
+                let work = self.runs_backend.release_held(run, principal, delivery);
+                self.channel_mutation(copy::JOB_RELEASING_AGENT_DELIVERY, work, cx);
+            }
+            ChannelAction::PreviewGrant => {
+                let work = self.runs_backend.tool_preview(path, run);
+                self.runs_job(
+                    act_job(copy::JOB_PREVIEWING_AGENT_GRANT),
+                    work,
+                    move |view, preview, _| view.channels.model.apply_preview(run, preview),
+                    cx,
+                );
+            }
+            ChannelAction::ToggleTool(tool) => {
+                self.channels.model.toggle_tool(tool);
+                cx.notify();
+            }
+            ChannelAction::ApproveGrant => {
+                let tools = self.channels.model.selected_tools().to_vec();
+                let work = self.runs_backend.tool_approve(path, run, tools);
+                self.channel_mutation(copy::JOB_APPROVING_AGENT_GRANT, work, cx);
+            }
+            ChannelAction::SetScope(scope) => {
+                let work = self.runs_backend.tool_scope(scope);
+                self.channel_mutation(copy::JOB_SETTING_AGENT_SCOPE, work, cx);
+            }
+            ChannelAction::SetActivation { server_id, digest, active } => {
+                let work = self.runs_backend.tool_activation(path, server_id, digest, active);
+                self.channel_mutation(copy::JOB_SETTING_AGENT_ACTIVATION, work, cx);
+            }
+            ChannelAction::ConfirmPending | ChannelAction::DismissPending => {}
+        }
+    }
+}

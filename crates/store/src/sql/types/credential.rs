@@ -1,5 +1,3 @@
-use diesel::deserialize::FromSqlRow;
-use diesel::expression::AsExpression;
 use shared_errors::{Error, Result};
 
 use crate::sql::types::text_column;
@@ -18,8 +16,7 @@ const EMPTY_HANDLE: &str = "credential reference handle must not be empty";
 const UNSUPPORTED_HANDLE_CHARACTER: &str =
     "credential reference handle may only contain unreserved identifier characters";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, AsExpression, FromSqlRow)]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CredentialReference(String);
 
 impl CredentialReference {

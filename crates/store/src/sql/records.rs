@@ -5,13 +5,14 @@ use crate::sql::limits::{
     MAX_SERIALIZED_LABELS_JSON_BYTES,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
-    RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict, StoredDeployment,
+    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, OutboxState,
+    ProviderHost, PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState,
+    PullRequestState, RecordId, RepoRelativePath, ReviewDraftVerdict, StoredDeployment,
     StoredProviderKind, WorktreePresence,
 };
 
 use shared_types::LocalPullRequestRecord;
+use shared_types::PullRequestDisplay;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
@@ -41,6 +42,108 @@ const HTTPS_SCHEME: &str = "https";
 const MAX_PROVIDER_ORIGIN_BYTES: usize = 512;
 const MAX_PROVIDER_BASE_PATH_SEGMENTS: usize = 8;
 const INVALID_PROVIDER_ORIGIN: &str = "provider account origin is not canonical for its host";
+const MAX_PULL_REQUEST_DISPLAY_BYTES: usize = 524_288;
+const MAX_AVATAR_URL_BYTES: usize = 2_048;
+const LABEL_COLOR_BYTES: usize = 7;
+const INVALID_PULL_REQUEST_DISPLAY: &str = "pull request display payload is invalid";
+
+pub(crate) fn serialize_pull_request_display(display: &PullRequestDisplay) -> Result<String> {
+    validate_pull_request_display(display)?;
+    let raw = serde_json::to_string(display).map_err(|error| Error::Validation {
+        reason: format!("{INVALID_PULL_REQUEST_DISPLAY}: {error}"),
+    })?;
+    if raw.len() > MAX_PULL_REQUEST_DISPLAY_BYTES {
+        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+    }
+    Ok(raw)
+}
+
+pub(crate) fn deserialize_pull_request_display(raw: &str) -> Result<PullRequestDisplay> {
+    if raw.len() > MAX_PULL_REQUEST_DISPLAY_BYTES {
+        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+    }
+    let display = serde_json::from_str(raw).map_err(|error| Error::Validation {
+        reason: format!("{INVALID_PULL_REQUEST_DISPLAY}: {error}"),
+    })?;
+    validate_pull_request_display(&display)?;
+    Ok(display)
+}
+
+fn validate_pull_request_display(display: &PullRequestDisplay) -> Result<()> {
+    for text in [
+        display.head_branch.as_deref(),
+        display.base_branch.as_deref(),
+        display.ci_rollup.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        validate_text_field(text, MAX_TEXT_FIELD_BYTES)?;
+    }
+    if let Some(description) = &display.description {
+        validate_body_field(description)?;
+    }
+    for count in [
+        display.ci_success_count,
+        display.ci_failure_count,
+        display.ci_pending_count,
+        display.comment_count,
+        display.additions,
+        display.deletions,
+        display.changed_file_count,
+        display.stack_position,
+        display.stack_size,
+        display.created_at,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if count < 0 {
+            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        }
+    }
+    for actors in [&display.reviewers, &display.assignees].into_iter().flatten() {
+        validate_actor_displays(actors)?;
+    }
+    if let Some(stack_name) = &display.stack_name {
+        validate_text_field(stack_name, MAX_TEXT_FIELD_BYTES)?;
+    }
+    if let Some(labels) = &display.labels {
+        if labels.len() > MAX_PULL_REQUEST_LABELS {
+            return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+        }
+        for label in labels {
+            validate_text_field(&label.name, MAX_LABEL_BYTES)?;
+            if let Some(color) = &label.color
+                && (color.len() != LABEL_COLOR_BYTES
+                    || !color.starts_with('#')
+                    || !color[1..].bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_actor_displays(actors: &[shared_types::PullRequestReviewerDisplay]) -> Result<()> {
+    if actors.len() > MAX_PULL_REQUEST_REVIEWERS {
+        return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+    }
+    for actor in actors {
+        validate_login(&actor.login)?;
+        if let Some(avatar_url) = &actor.avatar_url {
+            validate_text_field(avatar_url, MAX_AVATAR_URL_BYTES)?;
+            let parsed = url::Url::parse(avatar_url).map_err(|_| Error::Validation {
+                reason: INVALID_PULL_REQUEST_DISPLAY.to_owned(),
+            })?;
+            if parsed.scheme() != "https" && parsed.scheme() != "http" {
+                return Err(Error::Validation { reason: INVALID_PULL_REQUEST_DISPLAY.to_owned() });
+            }
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Result<()> {
     validate_text_field(origin, MAX_PROVIDER_ORIGIN_BYTES)?;
@@ -71,7 +174,7 @@ pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Res
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepositoryRecord {
     pub id: RecordId,
     pub canonical_git_dir: LocalDirectoryPath,
@@ -87,7 +190,7 @@ pub struct LocalPullRequestProjectionRecord {
     pub generation: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorktreeRecord {
     pub id: RecordId,
     pub repository_id: RecordId,
@@ -96,7 +199,7 @@ pub struct WorktreeRecord {
     pub presence: WorktreePresence,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProviderAccountRecord {
     pub id: RecordId,
     pub provider_kind: StoredProviderKind,
@@ -108,7 +211,7 @@ pub struct ProviderAccountRecord {
     pub login: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProviderRepositoryRecord {
     pub id: RecordId,
     pub provider_account_id: RecordId,
@@ -117,13 +220,19 @@ pub struct ProviderRepositoryRecord {
     pub full_path: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProviderRepositoryHistoryRecord {
+    pub repository: ProviderRepositoryRecord,
+    pub superseded: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRepositoryListing {
     pub repositories: Vec<ProviderRepositoryRecord>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepositoryProviderLinkRecord {
     pub id: RecordId,
     pub local_repository_id: RecordId,
@@ -154,10 +263,15 @@ pub struct PullRequestRecord {
     pub review_decision: Option<PullRequestReviewDecision>,
     pub provider_updated_at: Option<i64>,
     pub facts: PullRequestFacts,
+    pub display: shared_types::PullRequestDisplay,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestFacts {
+    pub created_at: Option<i64>,
+    pub closed_at: Option<i64>,
+    pub first_review_at: Option<i64>,
+    pub review_rounds: Option<i64>,
     pub presence: shared_types::pull_request_fact_presence::PullRequestFactPresence,
     pub assignees: Option<Vec<String>>,
     pub ci_status: Option<String>,
@@ -165,6 +279,7 @@ pub struct PullRequestFacts {
     pub conflict_target_oid: Option<CommitOid>,
     pub conflict_attempt_head_oid: Option<CommitOid>,
     pub conflict_retry_after: Option<i64>,
+    pub conflict_attempts: u32,
     pub is_stacked: Option<bool>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
@@ -174,6 +289,25 @@ pub struct PullRequestFacts {
     pub changes_count: Option<i64>,
     pub head_ref_name: Option<String>,
     pub base_ref_name: Option<String>,
+}
+
+impl PullRequestRecord {
+    pub fn shared_review_decision(&self) -> Option<shared_types::PrReviewDecision> {
+        self.review_decision.map(|decision| match decision {
+            PullRequestReviewDecision::Approved => shared_types::PrReviewDecision::Approved,
+            PullRequestReviewDecision::ChangesRequested => {
+                shared_types::PrReviewDecision::ChangesRequested
+            }
+            PullRequestReviewDecision::ReviewRequired => {
+                shared_types::PrReviewDecision::ReviewRequired
+            }
+        })
+    }
+
+    pub fn mergeability(&self) -> Option<shared_types::PullRequestMergeability> {
+        shared_types::PullRequestMergeability::from_conflict(self.facts.has_conflict)
+            .or(self.display.mergeability)
+    }
 }
 
 impl PullRequestFacts {
@@ -208,6 +342,21 @@ impl PullRequestFacts {
     }
 
     pub fn validated(&self) -> Result<()> {
+        if [self.created_at, self.closed_at, self.first_review_at]
+            .into_iter()
+            .flatten()
+            .any(|timestamp| timestamp < 0)
+            || self.review_rounds.is_some_and(|rounds| rounds < 0)
+            || self.created_at.zip(self.closed_at).is_some_and(|(created, closed)| closed < created)
+            || self
+                .created_at
+                .zip(self.first_review_at)
+                .is_some_and(|(created, reviewed)| reviewed < created)
+        {
+            return Err(Error::Validation {
+                reason: "pull request flow facts are inconsistent".to_owned(),
+            });
+        }
         if let Some(assignees) = &self.assignees {
             validate_labels(assignees)?;
             for login in assignees {
@@ -252,14 +401,14 @@ impl PullRequestFacts {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestReviewer {
     pub login: String,
     pub kind: PullRequestReviewerKind,
     pub state: PullRequestReviewerState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReviewDraftRecord {
     pub id: RecordId,
     pub pull_request_id: RecordId,
@@ -267,13 +416,14 @@ pub struct ReviewDraftRecord {
     pub worktree_id: Option<RecordId>,
     pub base_oid: CommitOid,
     pub head_oid: CommitOid,
-    pub state: ReviewDraftState,
+    #[serde(with = "crate::sql::types::outbox_label")]
+    pub state: OutboxState,
     pub verdict: ReviewDraftVerdict,
     pub body: String,
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DraftCommentRecord {
     pub id: RecordId,
     pub review_draft_id: RecordId,
@@ -287,7 +437,7 @@ pub struct DraftCommentRecord {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredDraftComment {
     pub comment: DraftCommentRecord,
     pub anchor_state: AnchorState,
@@ -325,12 +475,26 @@ impl RepositoryRecord {
 
 impl ProviderAccountRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_provider_origin(&self.host, &self.origin)?;
-        validate_text_field(&self.remote_account_id, MAX_TEXT_FIELD_BYTES)?;
-        match &self.login {
-            Some(login) => validate_login(login),
-            None => Ok(()),
-        }
+        validate_provider_account_fields(
+            &self.host,
+            &self.origin,
+            &self.remote_account_id,
+            self.login.as_deref(),
+        )
+    }
+}
+
+pub(crate) fn validate_provider_account_fields(
+    host: &ProviderHost,
+    origin: &str,
+    remote_account_id: &str,
+    login: Option<&str>,
+) -> Result<()> {
+    validate_provider_origin(host, origin)?;
+    validate_text_field(remote_account_id, MAX_TEXT_FIELD_BYTES)?;
+    match login {
+        Some(login) => validate_login(login),
+        None => Ok(()),
     }
 }
 
@@ -438,7 +602,8 @@ impl PullRequestRecord {
         validate_text_field(&self.remote_pull_request_id, MAX_TEXT_FIELD_BYTES)?;
         validate_text_field(&self.title, MAX_TEXT_FIELD_BYTES)?;
         validate_rich_pr_fields(&self.author, &self.labels, self.provider_updated_at)?;
-        self.facts.validated()
+        self.facts.validated()?;
+        validate_pull_request_display(&self.display)
     }
 }
 

@@ -1,0 +1,110 @@
+use shared_types::account_registry::AccountRegistry;
+use workspace_runtime::agent_environment::{AgentEnvironmentStatus, AgentHostApprovalStatus};
+
+use super::load_gate::PanelGate;
+use super::managed::row;
+use super::{ConsequenceView, ManagedRow, ManagementConfirmation};
+use crate::copy;
+use crate::messages::escape_control;
+
+pub const DETAIL_TAB_ENVIRONMENT: &str = "environment";
+pub const DETAIL_TAB_POOL: &str = "pool";
+const AGENT_POOL_ROW_PREFIX: &str = "agent-pool-row-";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvironmentAction {
+    Refresh,
+    Rebuild,
+    Prune,
+    RequestApproval,
+    ConfirmApproval,
+    DismissApproval,
+}
+
+#[derive(Debug, Default)]
+pub struct AgentEnvironmentModel {
+    pub environment: PanelGate<(AgentEnvironmentStatus, AgentHostApprovalStatus), ()>,
+    pub pool: PanelGate<(usize, Vec<ManagedRow>), ()>,
+    busy: bool,
+    approving: bool,
+}
+
+pub fn host_rows(approval: &AgentHostApprovalStatus) -> Vec<(&'static str, String)> {
+    let rows = |label, hosts: &[String]| {
+        hosts.iter().map(|host| (label, escape_control(host))).collect::<Vec<_>>()
+    };
+    let mut all = rows(copy::AGENT_ENV_HOST_SETUP, &approval.setup_hosts);
+    all.extend(rows(copy::AGENT_ENV_HOST_AGENT, &approval.hosts));
+    all
+}
+
+impl AgentEnvironmentModel {
+    pub fn environment_idle(&self) -> bool {
+        self.environment.ready().is_none() && !self.busy()
+    }
+
+    pub fn apply_pool(&mut self, registry: &AccountRegistry, concurrency: usize) {
+        let rows = registry
+            .accounts()
+            .iter()
+            .enumerate()
+            .map(|(index, profile)| {
+                row(
+                    format!("{AGENT_POOL_ROW_PREFIX}{index}"),
+                    escape_control(&profile.label),
+                    copy::agent_pool_row_meta(
+                        copy::tool_name(profile.tool),
+                        profile.concurrency_cap,
+                        profile.enabled,
+                    ),
+                    Vec::new(),
+                )
+            })
+            .collect();
+        self.pool.finish((concurrency, rows));
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy || self.environment.loading()
+    }
+
+    pub fn set_busy(&mut self, busy: bool) {
+        self.busy = busy;
+    }
+
+    pub fn enabled(&self, action: EnvironmentAction) -> bool {
+        let configured = matches!(self.environment.ready(), Some((status, _)) if status.configured);
+        !self.busy() && (action != EnvironmentAction::Rebuild || configured)
+    }
+
+    pub fn request_approval(&mut self) {
+        self.approving = self.approval_digest().is_some();
+    }
+
+    pub fn dismiss_approval(&mut self) {
+        self.approving = false;
+    }
+
+    pub fn approval_digest(&self) -> Option<String> {
+        match self.environment.ready() {
+            Some((_, approval)) if !approval.approved => approval.host_set_digest.clone(),
+            _ => None,
+        }
+    }
+
+    pub fn pending_approval(&self) -> Option<(ManagementConfirmation, ConsequenceView)> {
+        let subject = self.approval_digest().filter(|_| self.approving)?;
+        let (_, approval) = self.environment.ready()?;
+        let lines = host_rows(approval)
+            .iter()
+            .map(|(label, host)| copy::agent_env_host_line(label, host).into())
+            .collect();
+        let text = ManagementConfirmation {
+            title: copy::AGENT_ENV_APPROVE_TITLE,
+            warning: copy::AGENT_ENV_APPROVE_WARNING,
+            confirm: copy::CONSENT_APPROVE,
+            subject,
+        };
+        Some((text, ConsequenceView { lines, ..ConsequenceView::none() }))
+    }
+}

@@ -1,36 +1,31 @@
 // see NGG-329
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use diesel::dsl::sql;
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Text};
 use shared_errors::{Error, Result};
-use shared_types::{MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PrInboxBucket, PrInboxFilter};
+use shared_types::{
+    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT, PR_INBOX_STATE_SCOPES, PrInboxBucket,
+    PrInboxFilter, PrInboxStateCounts, PrInboxStateScope, PrQueryState,
+};
 
-use crate::sql::db_models::{
-    DbNewPullRequestInboxEntry, DbPullRequest, DbPullRequestInboxState, failure_columns,
-    failure_from_columns,
+use crate::durable_engine::DurableEngine;
+use crate::engine::{
+    PULL_REQUEST_INBOX_ENTRIES, PULL_REQUEST_INBOX_STATES, RecordKey, Snapshot, WriteSet,
 };
-use crate::sql::error::{
-    SqlTransactionError, bounded_value, map_backend_error, unwrap_transaction,
-};
+use crate::sql::db_models::{PullRequestFilterView, StoredPullRequestInboxEntry};
+use crate::sql::error::bounded_value;
+use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::{MAX_PR_INBOX_ACCOUNTS, MAX_PULL_REQUEST_PAGE_SIZE};
-use crate::sql::pull_request_cache::register_account_repository;
-use crate::sql::pull_request_sync::PullRequestObservation;
-use crate::sql::records::{MAX_TEXT_FIELD_BYTES, PullRequestRecord, validate_text_field};
-use crate::sql::repositories::pr_query::{FilterPredicate, translate};
-use crate::sql::repositories::pull_request::PullRequestRepository;
-use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
-use crate::sql::repositories::review_analysis;
-use crate::sql::schema::provider_account::dsl as account_dsl;
-use crate::sql::schema::provider_repository::dsl as repository_dsl;
-use crate::sql::schema::pull_request::dsl as pull_request_dsl;
-use crate::sql::schema::pull_request_inbox_entry::dsl as entry_dsl;
-use crate::sql::schema::pull_request_inbox_state::dsl as state_dsl;
-use crate::sql::tables::{
-    PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE,
-    PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_TABLE,
+use crate::sql::pull_request_sync::{PullRequestObservation, ReviewAnalysisEffect};
+use crate::sql::records::{
+    MAX_TEXT_FIELD_BYTES, ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer,
+    validate_text_field,
 };
+use crate::sql::repositories::pr_query::QueryEvaluator;
+use crate::sql::repositories::pull_request::{
+    self, StagedPullRequests, stage_page_metadata, stage_recompute_stack_membership,
+};
+use crate::sql::repositories::review_analysis::stage_review_effects;
+use crate::sql::repositories::{provider_account, provider_repository, pull_request_reviewer};
 use crate::sql::types::{
     ProviderHost, PullRequestInboxBucket, PullRequestInboxStatus, PullRequestState,
     PullRequestSyncFailure, RecordId, StoredProviderKind,
@@ -54,12 +49,10 @@ const LIMIT_OUT_OF_RANGE: &str = "inbox list limit is out of range";
 const TOO_MANY_ACCOUNTS: &str = "inbox account scope exceeds limit";
 const ENTRY_MISSING: &str = "inbox row has no membership entry for its account";
 const ACCOUNT_MISSING: &str = "inbox row has no provider account";
-const COUNT_UNREPRESENTABLE: &str = "inbox count is unrepresentable as u32";
 const LIMIT_UNREPRESENTABLE: &str = "inbox list limit is unrepresentable as usize";
-const DISTINCT_IDENTITY_COUNT_SQL: &str = "COUNT(DISTINCT json_array(\
-    (SELECT provider_kind FROM provider_account WHERE id = provider_repository.provider_account_id), \
-    (SELECT host FROM provider_account WHERE id = provider_repository.provider_account_id), \
-    provider_repository.remote_repository_id, provider_repository.full_path, pull_request.number))";
+const RECENT_SCOPE_KEY_SUFFIX: &str = "/recent";
+const BUCKETS: [PullRequestInboxBucket; 2] =
+    [PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested];
 
 impl From<PrInboxBucket> for PullRequestInboxBucket {
     fn from(bucket: PrInboxBucket) -> Self {
@@ -83,6 +76,7 @@ impl From<PullRequestInboxBucket> for PrInboxBucket {
 pub struct PullRequestInboxSweep {
     pub provider_account_id: RecordId,
     pub bucket: PullRequestInboxBucket,
+    pub scope: PrInboxStateScope,
     pub generation: i64,
     pub previous_status: Option<PullRequestInboxStatus>,
     pub previous_failure: Option<PullRequestSyncFailure>,
@@ -96,17 +90,12 @@ pub struct PullRequestInboxObservation {
     pub pull_request: PullRequestObservation,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestInboxPageOutcome {
     pub applied: usize,
     pub skipped_stale: usize,
     pub skipped_path_conflict: usize,
-}
-
-enum ItemDisposition {
-    Applied(RecordId),
-    SkippedStale,
-    SkippedPathConflict,
+    pub changed_remote_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +105,7 @@ pub enum PullRequestInboxSweepOutcome {
     Failed(PullRequestSyncFailure),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestInboxState {
     pub provider_account_id: RecordId,
     pub bucket: PullRequestInboxBucket,
@@ -131,6 +120,7 @@ pub struct PullRequestInboxState {
 pub struct PullRequestInboxSweepFinish {
     pub state: PullRequestInboxState,
     pub evicted: usize,
+    pub changed_remote_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,9 +138,10 @@ pub struct PullRequestInboxRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestInboxListing {
     pub rows: Vec<PullRequestInboxRow>,
-    pub authored_count: u32,
-    pub review_requested_count: u32,
-    pub all_count: u32,
+    pub authored_count: usize,
+    pub review_requested_count: usize,
+    pub all_count: usize,
+    pub state_counts: PrInboxStateCounts,
     pub truncated: bool,
     pub states: Vec<PullRequestInboxState>,
 }
@@ -163,162 +154,93 @@ impl PullRequestInboxObservation {
     }
 }
 
-impl DbPullRequestInboxState {
-    fn into_record(self) -> Result<PullRequestInboxState> {
-        let failure = failure_from_columns(
-            self.failure,
-            self.failure_code,
-            self.failure_status,
-            self.failure_message,
-        )?;
-        Ok(PullRequestInboxState {
-            provider_account_id: self.provider_account_id,
-            bucket: self.bucket,
-            sweep_generation: self.sweep_generation,
-            status: self.status,
-            failure,
-            last_attempt_at: self.last_attempt_at,
-            last_complete_at: self.last_complete_at,
-        })
-    }
-
-    fn from_record(state: &PullRequestInboxState) -> Self {
-        let (failure_code, failure_status, failure_message) = failure_columns(&state.failure);
-        Self {
-            provider_account_id: state.provider_account_id.clone(),
-            bucket: state.bucket,
-            sweep_generation: state.sweep_generation,
-            status: state.status,
-            failure: state.failure.clone(),
-            failure_code,
-            failure_status,
-            failure_message,
-            last_attempt_at: state.last_attempt_at,
-            last_complete_at: state.last_complete_at,
+fn scope_of(state: PullRequestState) -> PrInboxStateScope {
+    match state {
+        PullRequestState::Open => PrInboxStateScope::Open,
+        PullRequestState::Merged | PullRequestState::Closed | PullRequestState::Locked => {
+            PrInboxStateScope::Recent
         }
     }
 }
 
-pub fn begin_pull_request_inbox_sweep(
-    connection: &mut SqliteConnection,
+fn state_key(
     provider_account_id: &RecordId,
     bucket: PullRequestInboxBucket,
-    started_at: i64,
-) -> Result<PullRequestInboxSweep> {
-    require_non_negative(started_at)?;
-    unwrap_transaction(
-        BEGIN_INBOX_SWEEP_OPERATION,
-        PULL_REQUEST_INBOX_STATE_TABLE,
-        connection.transaction::<PullRequestInboxSweep, SqlTransactionError, _>(|conn| {
-            let sweep = begin_sweep(conn, provider_account_id, bucket, started_at)?;
-            Ok(sweep)
-        }),
-    )
+    scope: PrInboxStateScope,
+) -> RecordKey {
+    let segment = match scope {
+        PrInboxStateScope::Open => bucket.as_str().to_owned(),
+        PrInboxStateScope::Recent => format!("{}{RECENT_SCOPE_KEY_SUFFIX}", bucket.as_str()),
+    };
+    RecordKey::new().text(provider_account_id.as_str()).text(&segment)
 }
 
-pub fn apply_pull_request_inbox_page(
-    connection: &mut SqliteConnection,
-    sweep: &PullRequestInboxSweep,
-    items: &[PullRequestInboxObservation],
-    observed_at: i64,
-) -> Result<PullRequestInboxPageOutcome> {
-    require_non_negative(observed_at)?;
-    require_positive_generation(sweep.generation)?;
-    validate_page(items)?;
-    unwrap_transaction(
-        APPLY_INBOX_PAGE_OPERATION,
-        PULL_REQUEST_INBOX_ENTRY_TABLE,
-        connection.immediate_transaction::<PullRequestInboxPageOutcome, SqlTransactionError, _>(
-            |conn| {
-                fence(conn, APPLY_INBOX_PAGE_OPERATION, sweep)?;
-                let mut outcome = PullRequestInboxPageOutcome {
-                    applied: 0,
-                    skipped_stale: 0,
-                    skipped_path_conflict: 0,
-                };
-                let mut changed_repositories = BTreeSet::new();
-                for item in items {
-                    match apply_item(conn, sweep, item, observed_at)? {
-                        ItemDisposition::Applied(repository_id) => {
-                            outcome.applied += 1;
-                            changed_repositories.insert(repository_id);
-                        }
-                        ItemDisposition::SkippedStale => outcome.skipped_stale += 1,
-                        ItemDisposition::SkippedPathConflict => outcome.skipped_path_conflict += 1,
-                    }
-                }
-                for repository_id in changed_repositories {
-                    PullRequestRepository::recompute_stack_membership(conn, &repository_id)?;
-                }
-                Ok(outcome)
-            },
-        ),
-    )
-}
-
-pub fn finish_pull_request_inbox_sweep(
-    connection: &mut SqliteConnection,
-    sweep: &PullRequestInboxSweep,
-    outcome: PullRequestInboxSweepOutcome,
-    finished_at: i64,
-) -> Result<PullRequestInboxSweepFinish> {
-    require_non_negative(finished_at)?;
-    require_positive_generation(sweep.generation)?;
-    unwrap_transaction(
-        FINISH_INBOX_SWEEP_OPERATION,
-        PULL_REQUEST_INBOX_STATE_TABLE,
-        connection.transaction::<PullRequestInboxSweepFinish, SqlTransactionError, _>(|conn| {
-            let finished = finish_sweep(conn, sweep, outcome, finished_at)?;
-            Ok(finished)
-        }),
-    )
-}
-
-pub fn list_pull_request_inbox(
-    connection: &mut SqliteConnection,
-    provider_account_ids: &[RecordId],
+fn entry_key(
+    provider_account_id: &RecordId,
     bucket: PullRequestInboxBucket,
-    filter: &PrInboxFilter,
-    limit: u32,
-) -> Result<PullRequestInboxListing> {
-    if !(MIN_PR_INBOX_LIST_LIMIT..=PR_INBOX_LIST_LIMIT).contains(&limit) {
-        return Err(Error::Validation { reason: format!("{LIMIT_OUT_OF_RANGE}: {limit}") });
+    scope: PrInboxStateScope,
+    pull_request_id: &RecordId,
+) -> RecordKey {
+    state_key(provider_account_id, bucket, scope).text(pull_request_id.as_str())
+}
+
+pub(crate) fn find_state(
+    snapshot: &Snapshot,
+    provider_account_id: &RecordId,
+    bucket: PullRequestInboxBucket,
+    scope: PrInboxStateScope,
+) -> Result<Option<PullRequestInboxState>> {
+    Ok(snapshot
+        .get(&PULL_REQUEST_INBOX_STATES, &state_key(provider_account_id, bucket, scope))?
+        .map(|record| record.value))
+}
+
+const SEVERITY_SETTLED: u8 = 0;
+const SEVERITY_PARTIAL: u8 = 1;
+const SEVERITY_FAILED: u8 = 2;
+
+fn status_severity(status: PullRequestInboxStatus) -> u8 {
+    match status {
+        PullRequestInboxStatus::Complete | PullRequestInboxStatus::Truncated => SEVERITY_SETTLED,
+        PullRequestInboxStatus::Partial => SEVERITY_PARTIAL,
+        PullRequestInboxStatus::Failed => SEVERITY_FAILED,
     }
-    let accounts: Vec<String> = provider_account_ids
-        .iter()
-        .map(|account| account.as_str().to_string())
-        .collect::<BTreeSet<String>>()
-        .into_iter()
-        .collect();
-    if accounts.len() > MAX_PR_INBOX_ACCOUNTS {
-        return Err(Error::Validation {
-            reason: format!(
-                "{TOO_MANY_ACCOUNTS}: {} exceeds {MAX_PR_INBOX_ACCOUNTS}",
-                accounts.len()
-            ),
-        });
+}
+
+fn worse_state(
+    open: Option<PullRequestInboxState>,
+    recent: Option<PullRequestInboxState>,
+) -> Option<PullRequestInboxState> {
+    let Some(open) = open else {
+        return recent;
+    };
+    let recent = match recent {
+        Some(recent) => recent,
+        None => PullRequestInboxState {
+            status: PullRequestInboxStatus::Partial,
+            failure: None,
+            last_complete_at: None,
+            ..open.clone()
+        },
+    };
+    if status_severity(recent.status) > status_severity(open.status) {
+        Some(recent)
+    } else {
+        Some(open)
     }
-    if let Some(query) = &filter.query {
-        query.validated()?;
-    }
-    if accounts.is_empty() {
-        return Ok(PullRequestInboxListing {
-            rows: Vec::new(),
-            authored_count: 0,
-            review_requested_count: 0,
-            all_count: 0,
-            truncated: false,
-            states: Vec::new(),
-        });
-    }
-    unwrap_transaction(
-        LIST_INBOX_OPERATION,
-        PULL_REQUEST_INBOX_ENTRY_TABLE,
-        connection.transaction::<PullRequestInboxListing, SqlTransactionError, _>(|conn| {
-            let listing = list_inbox(conn, &accounts, bucket, filter, limit)?;
-            Ok(listing)
-        }),
-    )
+}
+
+fn stage_state(
+    writes: &mut WriteSet,
+    state: &PullRequestInboxState,
+    scope: PrInboxStateScope,
+) -> Result<()> {
+    writes.put(
+        &PULL_REQUEST_INBOX_STATES,
+        &state_key(&state.provider_account_id, state.bucket, scope),
+        state,
+    )?;
+    Ok(())
 }
 
 fn require_non_negative(timestamp: i64) -> Result<()> {
@@ -363,102 +285,8 @@ fn validate_page(items: &[PullRequestInboxObservation]) -> Result<()> {
     Ok(())
 }
 
-fn find_state(
-    conn: &mut SqliteConnection,
-    operation: &'static str,
-    provider_account_id: &RecordId,
-    bucket: PullRequestInboxBucket,
-) -> Result<Option<DbPullRequestInboxState>> {
-    state_dsl::pull_request_inbox_state
-        .filter(state_dsl::provider_account_id.eq(provider_account_id))
-        .filter(state_dsl::bucket.eq(bucket))
-        .select(DbPullRequestInboxState::as_select())
-        .first(conn)
-        .optional()
-        .map_err(|error| map_backend_error(operation, PULL_REQUEST_INBOX_STATE_TABLE, error))
-}
-
-fn write_state(
-    conn: &mut SqliteConnection,
-    operation: &'static str,
-    state: &PullRequestInboxState,
-) -> Result<()> {
-    let (failure_code, failure_status, failure_message) = failure_columns(&state.failure);
-    let updated = diesel::update(
-        state_dsl::pull_request_inbox_state
-            .filter(state_dsl::provider_account_id.eq(&state.provider_account_id))
-            .filter(state_dsl::bucket.eq(state.bucket)),
-    )
-    .set((
-        state_dsl::sweep_generation.eq(state.sweep_generation),
-        state_dsl::status.eq(state.status),
-        state_dsl::failure.eq(state.failure.clone()),
-        state_dsl::failure_code.eq(failure_code),
-        state_dsl::failure_status.eq(failure_status),
-        state_dsl::failure_message.eq(failure_message),
-        state_dsl::last_attempt_at.eq(state.last_attempt_at),
-        state_dsl::last_complete_at.eq(state.last_complete_at),
-    ))
-    .execute(conn)
-    .map_err(|error| map_backend_error(operation, PULL_REQUEST_INBOX_STATE_TABLE, error))?;
-    if updated == 0 {
-        diesel::insert_into(state_dsl::pull_request_inbox_state)
-            .values(DbPullRequestInboxState::from_record(state))
-            .execute(conn)
-            .map_err(|error| map_backend_error(operation, PULL_REQUEST_INBOX_STATE_TABLE, error))?;
-    }
-    Ok(())
-}
-
-fn begin_sweep(
-    conn: &mut SqliteConnection,
-    provider_account_id: &RecordId,
-    bucket: PullRequestInboxBucket,
-    started_at: i64,
-) -> Result<PullRequestInboxSweep> {
-    let existing = find_state(conn, BEGIN_INBOX_SWEEP_OPERATION, provider_account_id, bucket)?;
-    let (generation, last_complete_at, previous_status, previous_failure) = match existing {
-        Some(current) => (
-            current
-                .sweep_generation
-                .checked_add(1)
-                .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?,
-            current.last_complete_at,
-            Some(current.status),
-            failure_from_columns(
-                current.failure,
-                current.failure_code,
-                current.failure_status,
-                current.failure_message,
-            )?,
-        ),
-        None => (FIRST_INBOX_SWEEP_GENERATION, None, None, None),
-    };
-    let state = PullRequestInboxState {
-        provider_account_id: provider_account_id.clone(),
-        bucket,
-        sweep_generation: generation,
-        status: PullRequestInboxStatus::Partial,
-        failure: None,
-        last_attempt_at: started_at,
-        last_complete_at,
-    };
-    write_state(conn, BEGIN_INBOX_SWEEP_OPERATION, &state)?;
-    Ok(PullRequestInboxSweep {
-        provider_account_id: provider_account_id.clone(),
-        bucket,
-        generation,
-        previous_status,
-        previous_failure,
-    })
-}
-
-fn fence(
-    conn: &mut SqliteConnection,
-    operation: &'static str,
-    sweep: &PullRequestInboxSweep,
-) -> Result<DbPullRequestInboxState> {
-    let current = find_state(conn, operation, &sweep.provider_account_id, sweep.bucket)?
+fn fence(snapshot: &Snapshot, sweep: &PullRequestInboxSweep) -> Result<PullRequestInboxState> {
+    let current = find_state(snapshot, &sweep.provider_account_id, sweep.bucket, sweep.scope)?
         .ok_or_else(|| Error::Validation { reason: SWEEP_NOT_BEGUN.to_string() })?;
     if current.sweep_generation != sweep.generation {
         return Err(Error::Validation {
@@ -476,54 +304,6 @@ fn fence(
     Ok(current)
 }
 
-fn path_owned_by_other_remote(
-    conn: &mut SqliteConnection,
-    provider_account_id: &RecordId,
-    item: &PullRequestInboxObservation,
-) -> std::result::Result<bool, SqlTransactionError> {
-    let owners: i64 = repository_dsl::provider_repository
-        .filter(repository_dsl::provider_account_id.eq(provider_account_id))
-        .filter(
-            sql::<Bool>("provider_repository.full_path COLLATE NOCASE = ")
-                .bind::<Text, _>(&item.repository_full_path),
-        )
-        .filter(repository_dsl::remote_repository_id.ne(&item.repository_remote_id))
-        .count()
-        .get_result(conn)
-        .map_err(|error| {
-            map_backend_error(APPLY_INBOX_PAGE_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
-        })?;
-    Ok(owners > 0)
-}
-
-fn inbox_repository_id(
-    conn: &mut SqliteConnection,
-    provider_account_id: &RecordId,
-    item: &PullRequestInboxObservation,
-) -> std::result::Result<RecordId, SqlTransactionError> {
-    let recorded_display_name: Option<String> = repository_dsl::provider_repository
-        .filter(repository_dsl::provider_account_id.eq(provider_account_id))
-        .filter(repository_dsl::remote_repository_id.eq(&item.repository_remote_id))
-        .select(repository_dsl::display_name)
-        .first(conn)
-        .optional()
-        .map_err(|error| {
-            map_backend_error(APPLY_INBOX_PAGE_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
-        })?;
-    let display_name = match recorded_display_name {
-        Some(recorded) => recorded,
-        None => item.repository_full_path.clone(),
-    };
-    let repository = register_account_repository(
-        conn,
-        provider_account_id,
-        &item.repository_remote_id,
-        &display_name,
-        &item.repository_full_path,
-    )?;
-    Ok(repository.id)
-}
-
 fn is_not_older(recorded: Option<i64>, incoming: Option<i64>) -> bool {
     match (recorded, incoming) {
         (None, _) => true,
@@ -532,325 +312,540 @@ fn is_not_older(recorded: Option<i64>, incoming: Option<i64>) -> bool {
     }
 }
 
-fn apply_item(
-    conn: &mut SqliteConnection,
-    sweep: &PullRequestInboxSweep,
-    item: &PullRequestInboxObservation,
-    observed_at: i64,
-) -> std::result::Result<ItemDisposition, SqlTransactionError> {
-    if path_owned_by_other_remote(conn, &sweep.provider_account_id, item)? {
-        return Ok(ItemDisposition::SkippedPathConflict);
-    }
-    let repository_id = inbox_repository_id(conn, &sweep.provider_account_id, item)?;
-    let observation = &item.pull_request;
-    let stored: Option<(RecordId, Option<i64>)> = pull_request_dsl::pull_request
-        .filter(pull_request_dsl::provider_repository_id.eq(&repository_id))
-        .filter(pull_request_dsl::remote_pull_request_id.eq(&observation.remote_pull_request_id))
-        .select((pull_request_dsl::id, pull_request_dsl::provider_updated_at))
-        .first(conn)
-        .optional()
-        .map_err(|error| {
-            map_backend_error(APPLY_INBOX_PAGE_OPERATION, PULL_REQUEST_TABLE, error)
-        })?;
-
-    let (pull_request_id, fresh) = match stored {
-        Some((recorded_id, recorded_at)) => {
-            (recorded_id, is_not_older(recorded_at, observation.provider_updated_at))
-        }
-        None => (RecordId::generate()?, true),
-    };
-
-    if fresh {
-        let record = PullRequestRecord {
-            id: pull_request_id.clone(),
-            provider_repository_id: repository_id.clone(),
-            remote_pull_request_id: observation.remote_pull_request_id.clone(),
-            number: observation.number,
-            title: observation.title.clone(),
-            state: observation.state,
-            head_oid: observation.head_oid.clone(),
-            fetched_at: observed_at,
-            base_oid: observation.base_oid.clone(),
-            author: observation.author.clone(),
-            labels: observation.labels.clone(),
-            review_decision: observation.review_decision,
-            provider_updated_at: observation.provider_updated_at,
-            facts: observation.facts.clone(),
+pub(crate) fn begin_pull_request_inbox_sweep(
+    engine: &DurableEngine,
+    provider_account_id: &RecordId,
+    bucket: PullRequestInboxBucket,
+    scope: PrInboxStateScope,
+    started_at: i64,
+) -> Result<PullRequestInboxSweep> {
+    require_non_negative(started_at)?;
+    engine.commit_optimistic(|snapshot| {
+        let existing = find_state(snapshot, provider_account_id, bucket, scope)?;
+        let (generation, last_complete_at, previous_status, previous_failure) = match existing {
+            Some(current) => (
+                current
+                    .sweep_generation
+                    .checked_add(1)
+                    .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?,
+                current.last_complete_at,
+                Some(current.status),
+                current.failure,
+            ),
+            None => (FIRST_INBOX_SWEEP_GENERATION, None, None, None),
         };
-        let metadata_change = PullRequestRepository::upsert_metadata(conn, &record, true)?;
-        review_analysis::register_review_publication_for_pull_request(
-            conn,
-            &record.id,
-            metadata_change.inserted,
-        )?;
-        let reconciliation =
-            PullRequestRepository::reconcile_head(conn, &record.id, &record.head_oid, observed_at)?;
-        review_analysis::invalidate_review_comparison_for_head_change(
-            conn,
-            &record.id,
-            reconciliation.head_changed || metadata_change.base_changed,
-            observed_at,
-        )?;
-        review_analysis::invalidate_review_comparison_for_closed_pull_request(
-            conn,
-            &record.id,
-            metadata_change.closed_changed,
-            observed_at,
-        )?;
-        if let Some(reviewers) = &observation.reviewers {
-            PullRequestReviewerRepository::replace_for_pull_request(conn, &record.id, reviewers)?;
-        }
-    }
-
-    record_entry(conn, sweep, &pull_request_id, item.is_draft, fresh)?;
-    if fresh {
-        Ok(ItemDisposition::Applied(repository_id))
-    } else {
-        Ok(ItemDisposition::SkippedStale)
-    }
+        let state = PullRequestInboxState {
+            provider_account_id: provider_account_id.clone(),
+            bucket,
+            sweep_generation: generation,
+            status: PullRequestInboxStatus::Partial,
+            failure: None,
+            last_attempt_at: started_at,
+            last_complete_at,
+        };
+        let mut writes = WriteSet::new();
+        stage_state(&mut writes, &state, scope)?;
+        Ok((
+            writes,
+            PullRequestInboxSweep {
+                provider_account_id: provider_account_id.clone(),
+                bucket,
+                scope,
+                generation,
+                previous_status,
+                previous_failure,
+            },
+        ))
+    })
 }
 
-fn record_entry(
-    conn: &mut SqliteConnection,
-    sweep: &PullRequestInboxSweep,
-    pull_request_id: &RecordId,
-    is_draft: bool,
-    refresh_draft: bool,
-) -> Result<()> {
-    let target = entry_dsl::pull_request_inbox_entry
-        .filter(entry_dsl::provider_account_id.eq(&sweep.provider_account_id))
-        .filter(entry_dsl::bucket.eq(sweep.bucket))
-        .filter(entry_dsl::pull_request_id.eq(pull_request_id));
-    let written: QueryResult<usize> = if refresh_draft {
-        diesel::update(target)
-            .set((
-                entry_dsl::sweep_generation.eq(sweep.generation),
-                entry_dsl::is_draft.eq(is_draft),
-            ))
-            .execute(conn)
-    } else {
-        diesel::update(target).set(entry_dsl::sweep_generation.eq(sweep.generation)).execute(conn)
+struct StagedInboxPage {
+    outcome: PullRequestInboxPageOutcome,
+    changed_repositories: BTreeSet<RecordId>,
+}
+
+struct PageRepositories {
+    by_remote_id: BTreeMap<String, RecordId>,
+    claimed_paths: BTreeMap<String, String>,
+}
+
+fn path_owned_by_other_remote(
+    snapshot: &Snapshot,
+    provider_account_id: &RecordId,
+    claims: &PageRepositories,
+    item: &PullRequestInboxObservation,
+) -> Result<bool> {
+    if let Some(owner) = claims.claimed_paths.get(&item.repository_full_path.to_ascii_lowercase()) {
+        return Ok(*owner != item.repository_remote_id);
+    }
+    Ok(provider_repository::find_by_account_and_full_path(
+        snapshot,
+        provider_account_id,
+        &item.repository_full_path,
+    )?
+    .is_some_and(|owner| owner.remote_repository_id != item.repository_remote_id))
+}
+
+fn inbox_repository(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    provider_account_id: &RecordId,
+    claims: &mut PageRepositories,
+    item: &PullRequestInboxObservation,
+) -> Result<RecordId> {
+    if let Some(registered) = claims.by_remote_id.get(&item.repository_remote_id) {
+        return Ok(registered.clone());
+    }
+    let display_name = match provider_repository::find_by_account_and_remote_repository_id(
+        snapshot,
+        provider_account_id,
+        &item.repository_remote_id,
+    )? {
+        Some(recorded) => recorded.display_name,
+        None => item.repository_full_path.clone(),
     };
-    let updated = written.map_err(|error| {
-        map_backend_error(APPLY_INBOX_PAGE_OPERATION, PULL_REQUEST_INBOX_ENTRY_TABLE, error)
-    })?;
-    if updated == 0 {
-        diesel::insert_into(entry_dsl::pull_request_inbox_entry)
-            .values(DbNewPullRequestInboxEntry {
-                provider_account_id: sweep.provider_account_id.clone(),
-                bucket: sweep.bucket,
+    let repository: ProviderRepositoryRecord = provider_repository::stage_register(
+        snapshot,
+        writes,
+        provider_account_id,
+        &item.repository_remote_id,
+        &display_name,
+        &item.repository_full_path,
+        None,
+    )?;
+    claims.by_remote_id.insert(item.repository_remote_id.clone(), repository.id.clone());
+    claims
+        .claimed_paths
+        .insert(item.repository_full_path.to_ascii_lowercase(), item.repository_remote_id.clone());
+    Ok(repository.id)
+}
+
+fn sorted_reviewers(reviewers: &[PullRequestReviewer]) -> Vec<PullRequestReviewer> {
+    let mut sorted = reviewers.to_vec();
+    sorted.sort_by_cached_key(|reviewer| (reviewer.kind.to_string(), reviewer.login.clone()));
+    sorted
+}
+
+fn stage_page(
+    snapshot: &Snapshot,
+    sweep: &PullRequestInboxSweep,
+    items: &[PullRequestInboxObservation],
+    observed_at: i64,
+) -> Result<(WriteSet, StagedInboxPage)> {
+    fence(snapshot, sweep)?;
+    let mut writes = WriteSet::new();
+    let mut revisions = StagedPullRequests::new();
+    let mut effects = Vec::with_capacity(items.len());
+    let mut claims =
+        PageRepositories { by_remote_id: BTreeMap::new(), claimed_paths: BTreeMap::new() };
+    let mut staged = StagedInboxPage {
+        outcome: PullRequestInboxPageOutcome {
+            applied: 0,
+            skipped_stale: 0,
+            skipped_path_conflict: 0,
+            changed_remote_ids: Vec::new(),
+        },
+        changed_repositories: BTreeSet::new(),
+    };
+    let mut changed_remote_ids = BTreeSet::new();
+    for item in items {
+        if path_owned_by_other_remote(snapshot, &sweep.provider_account_id, &claims, item)? {
+            staged.outcome.skipped_path_conflict += 1;
+            continue;
+        }
+        let repository_id =
+            inbox_repository(snapshot, &mut writes, &sweep.provider_account_id, &mut claims, item)?;
+        let observation = &item.pull_request;
+        let stored = pull_request::find_stored_by_remote_id(
+            snapshot,
+            &repository_id,
+            &observation.remote_pull_request_id,
+        )?;
+        let (pull_request_id, fresh) = match &stored {
+            Some(record) => (
+                record.id.clone(),
+                is_not_older(record.provider_updated_at, observation.provider_updated_at),
+            ),
+            None => (RecordId::generate()?, true),
+        };
+        let mut data_changed = stored.is_none() && fresh;
+        if fresh {
+            let previous_reviewers = match (&stored, &observation.reviewers) {
+                (Some(_), Some(_)) => {
+                    Some(pull_request_reviewer::list_for_pull_request(snapshot, &pull_request_id)?)
+                }
+                _ => None,
+            };
+            let record = PullRequestRecord {
+                id: pull_request_id.clone(),
+                provider_repository_id: repository_id.clone(),
+                remote_pull_request_id: observation.remote_pull_request_id.clone(),
+                number: observation.number,
+                title: observation.title.clone(),
+                state: observation.state,
+                head_oid: observation.head_oid.clone(),
+                fetched_at: observed_at,
+                base_oid: observation.base_oid.clone(),
+                author: observation.author.clone(),
+                labels: observation.labels.clone(),
+                review_decision: observation.review_decision,
+                provider_updated_at: observation.provider_updated_at,
+                facts: observation.facts.clone(),
+                display: observation.display.clone(),
+            };
+            let change =
+                stage_page_metadata(snapshot, &mut writes, &mut revisions, &record, stored)?;
+            effects.push(ReviewAnalysisEffect {
+                pull_request_id: record.id.clone(),
+                inserted: change.inserted,
+                invalidates_comparison: change.head_changed || change.base_changed,
+            });
+            data_changed |= change.data_changed;
+            if let Some(reviewers) = &observation.reviewers {
+                pull_request_reviewer::stage_replace_for_pull_request(
+                    snapshot,
+                    &mut writes,
+                    &record.id,
+                    reviewers,
+                )?;
+                if let Some(previous) = previous_reviewers {
+                    data_changed |= previous != sorted_reviewers(reviewers);
+                }
+            }
+        }
+        let previous_entry = snapshot.get(
+            &PULL_REQUEST_INBOX_ENTRIES,
+            &entry_key(&sweep.provider_account_id, sweep.bucket, sweep.scope, &pull_request_id),
+        )?;
+        let membership_changed = previous_entry
+            .as_ref()
+            .is_none_or(|entry| fresh && entry.value.is_draft != item.is_draft);
+        let is_draft = match (&previous_entry, fresh) {
+            (Some(entry), false) => entry.value.is_draft,
+            _ => item.is_draft,
+        };
+        writes.put(
+            &PULL_REQUEST_INBOX_ENTRIES,
+            &entry_key(&sweep.provider_account_id, sweep.bucket, sweep.scope, &pull_request_id),
+            &StoredPullRequestInboxEntry {
                 pull_request_id: pull_request_id.clone(),
                 is_draft,
                 sweep_generation: sweep.generation,
-            })
-            .execute(conn)
-            .map_err(|error| {
-                map_backend_error(APPLY_INBOX_PAGE_OPERATION, PULL_REQUEST_INBOX_ENTRY_TABLE, error)
-            })?;
+            },
+        )?;
+        if fresh {
+            staged.outcome.applied += 1;
+            staged.changed_repositories.insert(repository_id);
+            if data_changed || membership_changed {
+                changed_remote_ids.insert(item.repository_remote_id.clone());
+            }
+        } else {
+            staged.outcome.skipped_stale += 1;
+            if membership_changed {
+                changed_remote_ids.insert(item.repository_remote_id.clone());
+            }
+        }
     }
-    Ok(())
+    staged.outcome.changed_remote_ids = changed_remote_ids.into_iter().collect();
+    for repository_id in &staged.changed_repositories {
+        stage_recompute_stack_membership(snapshot, &mut writes, &mut revisions, repository_id)?;
+    }
+    stage_review_effects(snapshot, &mut writes, &effects, observed_at)?;
+    Ok((writes, staged))
 }
 
-fn finish_sweep(
-    conn: &mut SqliteConnection,
+pub(crate) fn apply_pull_request_inbox_page(
+    engine: &DurableEngine,
+    sweep: &PullRequestInboxSweep,
+    items: &[PullRequestInboxObservation],
+    observed_at: i64,
+) -> Result<PullRequestInboxPageOutcome> {
+    require_non_negative(observed_at)?;
+    require_positive_generation(sweep.generation)?;
+    validate_page(items)?;
+    let staged =
+        engine.commit_optimistic(|snapshot| stage_page(snapshot, sweep, items, observed_at))?;
+    Ok(staged.outcome)
+}
+
+pub(crate) fn finish_pull_request_inbox_sweep(
+    engine: &DurableEngine,
     sweep: &PullRequestInboxSweep,
     outcome: PullRequestInboxSweepOutcome,
     finished_at: i64,
 ) -> Result<PullRequestInboxSweepFinish> {
-    let current = fence(conn, FINISH_INBOX_SWEEP_OPERATION, sweep)?;
-    let (status, failure, last_complete_at) = match &outcome {
-        PullRequestInboxSweepOutcome::Complete => {
-            (PullRequestInboxStatus::Complete, None, Some(finished_at))
+    require_non_negative(finished_at)?;
+    require_positive_generation(sweep.generation)?;
+    engine.commit_optimistic(|snapshot| {
+        let current = fence(snapshot, sweep)?;
+        let (status, failure, last_complete_at) = match &outcome {
+            PullRequestInboxSweepOutcome::Complete => {
+                (PullRequestInboxStatus::Complete, None, Some(finished_at))
+            }
+            PullRequestInboxSweepOutcome::Truncated => {
+                (PullRequestInboxStatus::Truncated, None, current.last_complete_at)
+            }
+            PullRequestInboxSweepOutcome::Failed(reason) => {
+                (PullRequestInboxStatus::Failed, Some(reason.clone()), current.last_complete_at)
+            }
+        };
+        let mut writes = WriteSet::new();
+        let mut changed_remote_ids = BTreeSet::new();
+        let mut evicted = 0;
+        if matches!(&outcome, PullRequestInboxSweepOutcome::Complete) {
+            let prefix = state_key(&sweep.provider_account_id, sweep.bucket, sweep.scope);
+            for (key, entry) in snapshot.scan_prefix(&PULL_REQUEST_INBOX_ENTRIES, &prefix)? {
+                if entry.value.sweep_generation >= sweep.generation {
+                    continue;
+                }
+                if let Some(stored) =
+                    pull_request::find_view(snapshot, &entry.value.pull_request_id)?
+                    && let Some(repository) =
+                        provider_repository::find(snapshot, &stored.provider_repository_id)?
+                {
+                    changed_remote_ids.insert(repository.remote_repository_id);
+                }
+                writes.delete(&PULL_REQUEST_INBOX_ENTRIES, &key)?;
+                evicted += 1;
+            }
         }
-        PullRequestInboxSweepOutcome::Truncated => {
-            (PullRequestInboxStatus::Truncated, None, current.last_complete_at)
-        }
-        PullRequestInboxSweepOutcome::Failed(reason) => {
-            (PullRequestInboxStatus::Failed, Some(reason.clone()), current.last_complete_at)
-        }
-    };
-
-    let evicted = match outcome {
-        PullRequestInboxSweepOutcome::Complete => diesel::delete(
-            entry_dsl::pull_request_inbox_entry
-                .filter(entry_dsl::provider_account_id.eq(&sweep.provider_account_id))
-                .filter(entry_dsl::bucket.eq(sweep.bucket))
-                .filter(entry_dsl::sweep_generation.lt(sweep.generation)),
-        )
-        .execute(conn)
-        .map_err(|error| {
-            map_backend_error(FINISH_INBOX_SWEEP_OPERATION, PULL_REQUEST_INBOX_ENTRY_TABLE, error)
-        })?,
-        PullRequestInboxSweepOutcome::Truncated | PullRequestInboxSweepOutcome::Failed(_) => 0,
-    };
-
-    let state = PullRequestInboxState {
-        provider_account_id: sweep.provider_account_id.clone(),
-        bucket: sweep.bucket,
-        sweep_generation: sweep.generation,
-        status,
-        failure,
-        last_attempt_at: finished_at,
-        last_complete_at,
-    };
-    write_state(conn, FINISH_INBOX_SWEEP_OPERATION, &state)?;
-    Ok(PullRequestInboxSweepFinish { state, evicted })
+        let state = PullRequestInboxState {
+            provider_account_id: sweep.provider_account_id.clone(),
+            bucket: sweep.bucket,
+            sweep_generation: sweep.generation,
+            status,
+            failure,
+            last_attempt_at: finished_at,
+            last_complete_at,
+        };
+        stage_state(&mut writes, &state, sweep.scope)?;
+        Ok((
+            writes,
+            PullRequestInboxSweepFinish {
+                state,
+                evicted,
+                changed_remote_ids: changed_remote_ids.into_iter().collect(),
+            },
+        ))
+    })
 }
 
-fn inbox_predicate(
-    accounts: &[String],
-    bucket: Option<PullRequestInboxBucket>,
+struct InboxMatch {
+    stored: PullRequestFilterView,
+    repository: ProviderRepositoryRecord,
+    buckets: BTreeSet<PullRequestInboxBucket>,
+    scope: PrInboxStateScope,
+}
+
+fn matching_members(
+    snapshot: &Snapshot,
+    evaluator: &QueryEvaluator<'_>,
+    accounts: &BTreeSet<RecordId>,
     filter: &PrInboxFilter,
-) -> Result<FilterPredicate> {
-    let buckets = match bucket {
-        Some(bucket) => vec![bucket],
-        None => vec![PullRequestInboxBucket::Authored, PullRequestInboxBucket::ReviewRequested],
-    };
-    let members = entry_dsl::pull_request_inbox_entry
-        .filter(entry_dsl::provider_account_id.eq_any(accounts.to_vec()))
-        .filter(entry_dsl::bucket.eq_any(buckets))
-        .filter(entry_dsl::is_draft.eq(false).or(entry_dsl::is_draft.eq(filter.include_drafts)))
-        .select(entry_dsl::pull_request_id);
-    let scoped = pull_request_dsl::state
-        .eq(PullRequestState::Open)
-        .and(repository_dsl::provider_account_id.eq_any(accounts.to_vec()))
-        .and(pull_request_dsl::id.eq_any(members));
-    match &filter.query {
-        Some(query) => Ok(Box::new(translate(query)?.and(scoped))),
-        None => Ok(Box::new(scoped)),
+) -> Result<Vec<InboxMatch>> {
+    let mut memberships: BTreeMap<RecordId, BTreeSet<(PullRequestInboxBucket, PrInboxStateScope)>> =
+        BTreeMap::new();
+    for account in accounts {
+        for bucket in BUCKETS {
+            for scope in PR_INBOX_STATE_SCOPES {
+                for (_, entry) in snapshot
+                    .scan_prefix(&PULL_REQUEST_INBOX_ENTRIES, &state_key(account, bucket, scope))?
+                {
+                    if !entry.value.is_draft || filter.include_drafts {
+                        memberships
+                            .entry(entry.value.pull_request_id)
+                            .or_default()
+                            .insert((bucket, scope));
+                    }
+                }
+            }
+        }
     }
+    let mut matched = Vec::new();
+    for (pull_request_id, held) in memberships {
+        let Some(stored) = pull_request::find_view(snapshot, &pull_request_id)? else {
+            continue;
+        };
+        let scope = scope_of(stored.state);
+        let buckets: BTreeSet<PullRequestInboxBucket> = held
+            .into_iter()
+            .filter(|(_, held_scope)| *held_scope == scope)
+            .map(|(bucket, _)| bucket)
+            .collect();
+        if buckets.is_empty() {
+            continue;
+        }
+        let Some(repository) = provider_repository::find(snapshot, &stored.provider_repository_id)?
+        else {
+            continue;
+        };
+        if !accounts.contains(&repository.provider_account_id) {
+            continue;
+        }
+        let query_matches = match &filter.query {
+            Some(query) => evaluator.matches(&repository, &stored, query)?,
+            None => true,
+        };
+        if query_matches {
+            matched.push(InboxMatch { stored, repository, buckets, scope });
+        }
+    }
+    Ok(matched)
 }
 
-type AccountIdentities = BTreeMap<RecordId, (StoredProviderKind, ProviderHost)>;
+type AccountIdentity = (StoredProviderKind, ProviderHost);
+type CountIdentity = (Option<AccountIdentity>, String, String, i32);
 
-fn load_account_identities(
-    conn: &mut SqliteConnection,
-    accounts: &[String],
-) -> Result<AccountIdentities> {
-    let rows: Vec<(RecordId, StoredProviderKind, ProviderHost)> = account_dsl::provider_account
-        .filter(account_dsl::id.eq_any(accounts.to_vec()))
-        .select((account_dsl::id, account_dsl::provider_kind, account_dsl::host))
-        .load(conn)
-        .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
-    Ok(rows.into_iter().map(|(id, kind, host)| (id, (kind, host))).collect())
+fn count_identities<'a>(
+    matched: impl Iterator<Item = &'a InboxMatch>,
+    identities: &BTreeMap<RecordId, AccountIdentity>,
+) -> usize {
+    let distinct: BTreeSet<CountIdentity> = matched
+        .map(|member| {
+            (
+                identities.get(&member.repository.provider_account_id).cloned(),
+                member.repository.remote_repository_id.clone(),
+                member.repository.full_path.clone(),
+                member.stored.number,
+            )
+        })
+        .collect();
+    distinct.len()
 }
 
-fn count_bucket_identities(
-    conn: &mut SqliteConnection,
-    accounts: &[String],
-    bucket: Option<PullRequestInboxBucket>,
-    filter: &PrInboxFilter,
-) -> Result<u32> {
-    let predicate = inbox_predicate(accounts, bucket, filter)?;
-    let count: i64 = pull_request_dsl::pull_request
-        .inner_join(repository_dsl::provider_repository)
-        .filter(predicate)
-        .select(sql::<BigInt>(DISTINCT_IDENTITY_COUNT_SQL))
-        .first(conn)
-        .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
-    u32::try_from(count)
-        .map_err(|_| Error::Validation { reason: COUNT_UNREPRESENTABLE.to_string() })
+fn count_in_state(
+    matched: &[InboxMatch],
+    identities: &BTreeMap<RecordId, AccountIdentity>,
+    state: PullRequestState,
+) -> usize {
+    count_identities(matched.iter().filter(|member| member.stored.state == state), identities)
 }
 
-fn list_inbox(
-    conn: &mut SqliteConnection,
-    accounts: &[String],
+pub fn list_pull_request_inbox(
+    snapshot: &Snapshot,
+    provider_account_ids: &[RecordId],
     bucket: PullRequestInboxBucket,
+    state: &PrQueryState,
     filter: &PrInboxFilter,
     limit: u32,
 ) -> Result<PullRequestInboxListing> {
+    if !(MIN_PR_INBOX_LIST_LIMIT..=PR_INBOX_LIST_LIMIT).contains(&limit) {
+        return Err(Error::Validation { reason: format!("{LIMIT_OUT_OF_RANGE}: {limit}") });
+    }
+    let accounts: BTreeSet<RecordId> = provider_account_ids.iter().cloned().collect();
+    if accounts.len() > MAX_PR_INBOX_ACCOUNTS {
+        return Err(Error::Validation {
+            reason: format!(
+                "{TOO_MANY_ACCOUNTS}: {} exceeds {MAX_PR_INBOX_ACCOUNTS}",
+                accounts.len()
+            ),
+        });
+    }
+    if let Some(query) = &filter.query {
+        query.validated()?;
+    }
+    if accounts.is_empty() {
+        return Ok(PullRequestInboxListing {
+            rows: Vec::new(),
+            authored_count: 0,
+            review_requested_count: 0,
+            all_count: 0,
+            state_counts: PrInboxStateCounts::default(),
+            truncated: false,
+            states: Vec::new(),
+        });
+    }
     let page = usize::try_from(limit)
         .map_err(|_| Error::Validation { reason: LIMIT_UNREPRESENTABLE.to_string() })?;
-    let account_identities = load_account_identities(conn, accounts)?;
-    let predicate = inbox_predicate(accounts, Some(bucket), filter)?;
-    let mut matched: Vec<(DbPullRequest, RecordId, String, String)> =
-        pull_request_dsl::pull_request
-            .inner_join(repository_dsl::provider_repository)
-            .filter(predicate)
-            .select((
-                DbPullRequest::as_select(),
-                repository_dsl::provider_account_id,
-                repository_dsl::remote_repository_id,
-                repository_dsl::full_path,
-            ))
-            .order(pull_request_dsl::provider_updated_at.desc())
-            .then_order_by(pull_request_dsl::id.desc())
-            .limit(i64::from(limit) + 1)
-            .load(conn)
-            .map_err(|error| map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_TABLE, error))?;
-
-    let truncated = matched.len() > page;
-    if truncated {
-        matched.truncate(page);
+    let mut identities: BTreeMap<RecordId, AccountIdentity> = BTreeMap::new();
+    for account in &accounts {
+        if let Some(record) = provider_account::find(snapshot, account)? {
+            identities.insert(account.clone(), (record.provider_kind, record.host));
+        }
     }
+    let evaluator = QueryEvaluator::new(snapshot)?;
+    let mut matched = matching_members(snapshot, &evaluator, &accounts, filter)?;
 
-    let pull_request_ids: Vec<String> =
-        matched.iter().map(|(row, _, _, _)| row.id.as_str().to_string()).collect();
-    let entries: Vec<(RecordId, RecordId, bool)> = entry_dsl::pull_request_inbox_entry
-        .filter(entry_dsl::pull_request_id.eq_any(pull_request_ids))
-        .filter(entry_dsl::bucket.eq(bucket))
-        .filter(entry_dsl::provider_account_id.eq_any(accounts.to_vec()))
-        .select((entry_dsl::pull_request_id, entry_dsl::provider_account_id, entry_dsl::is_draft))
-        .load(conn)
-        .map_err(|error| {
-            map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_INBOX_ENTRY_TABLE, error)
-        })?;
-    let drafts: BTreeMap<(RecordId, RecordId), bool> = entries
-        .into_iter()
-        .map(|(pull_request_id, account_id, is_draft)| ((pull_request_id, account_id), is_draft))
-        .collect();
+    let state_counts = PrInboxStateCounts {
+        open: count_in_state(&matched, &identities, PullRequestState::Open),
+        closed: count_in_state(&matched, &identities, PullRequestState::Closed),
+        merged: count_in_state(&matched, &identities, PullRequestState::Merged),
+    };
+    let requested_state = stored_pull_request_state(state);
+    matched.retain(|member| member.stored.state == requested_state);
+
+    let authored_count = count_identities(
+        matched.iter().filter(|member| member.buckets.contains(&PullRequestInboxBucket::Authored)),
+        &identities,
+    );
+    let review_requested_count = count_identities(
+        matched
+            .iter()
+            .filter(|member| member.buckets.contains(&PullRequestInboxBucket::ReviewRequested)),
+        &identities,
+    );
+    let all_count = count_identities(matched.iter(), &identities);
+
+    matched.retain(|member| member.buckets.contains(&bucket));
+    matched.sort_by(|left, right| {
+        right
+            .stored
+            .provider_updated_at
+            .cmp(&left.stored.provider_updated_at)
+            .then_with(|| right.stored.id.cmp(&left.stored.id))
+    });
+    let truncated = matched.len() > page;
+    matched.truncate(page);
 
     let mut rows = Vec::with_capacity(matched.len());
-    for (row, provider_account_id, repository_remote_id, repository_full_path) in matched {
+    for member in matched {
+        let account_id = member.repository.provider_account_id;
         let (provider_kind, provider_host) =
-            account_identities.get(&provider_account_id).ok_or_else(|| Error::Validation {
-                reason: format!("{ACCOUNT_MISSING}: {provider_account_id}"),
+            identities.get(&account_id).cloned().ok_or_else(|| Error::Validation {
+                reason: format!("{ACCOUNT_MISSING}: {account_id}"),
             })?;
-        let key = (row.id.clone(), provider_account_id.clone());
-        let is_draft = *drafts
-            .get(&key)
-            .ok_or_else(|| Error::Validation { reason: format!("{ENTRY_MISSING}: {}", row.id) })?;
+        let entry = snapshot
+            .get(
+                &PULL_REQUEST_INBOX_ENTRIES,
+                &entry_key(&account_id, bucket, member.scope, &member.stored.id),
+            )?
+            .ok_or_else(|| Error::Validation {
+                reason: format!("{ENTRY_MISSING}: {}", member.stored.id),
+            })?;
         rows.push(PullRequestInboxRow {
-            provider_account_id,
-            provider_kind: *provider_kind,
-            provider_host: provider_host.clone(),
+            provider_account_id: account_id,
+            provider_kind,
+            provider_host,
             bucket,
-            is_draft,
-            repository_remote_id,
-            repository_full_path,
-            pull_request: row.into_record()?,
+            is_draft: entry.value.is_draft,
+            repository_remote_id: member.repository.remote_repository_id,
+            repository_full_path: member.repository.full_path,
+            pull_request: pull_request::indexed(snapshot, &member.stored.id)?.into_record()?,
         });
     }
 
-    let authored_count =
-        count_bucket_identities(conn, accounts, Some(PullRequestInboxBucket::Authored), filter)?;
-    let review_requested_count = count_bucket_identities(
-        conn,
-        accounts,
-        Some(PullRequestInboxBucket::ReviewRequested),
-        filter,
-    )?;
-    let all_count = count_bucket_identities(conn, accounts, None, filter)?;
-
-    let states: Vec<DbPullRequestInboxState> = state_dsl::pull_request_inbox_state
-        .filter(state_dsl::provider_account_id.eq_any(accounts.to_vec()))
-        .select(DbPullRequestInboxState::as_select())
-        .order(state_dsl::provider_account_id.asc())
-        .then_order_by(state_dsl::bucket.asc())
-        .load(conn)
-        .map_err(|error| {
-            map_backend_error(LIST_INBOX_OPERATION, PULL_REQUEST_INBOX_STATE_TABLE, error)
-        })?;
+    let mut states = Vec::new();
+    for account in &accounts {
+        for state_bucket in BUCKETS {
+            let open = find_state(snapshot, account, state_bucket, PrInboxStateScope::Open)?;
+            let reported = if *state == PrQueryState::Open {
+                open
+            } else {
+                let recent =
+                    find_state(snapshot, account, state_bucket, PrInboxStateScope::Recent)?;
+                worse_state(open, recent)
+            };
+            states.extend(reported);
+        }
+    }
 
     Ok(PullRequestInboxListing {
         rows,
         authored_count,
         review_requested_count,
         all_count,
+        state_counts,
         truncated,
-        states: states
-            .into_iter()
-            .map(DbPullRequestInboxState::into_record)
-            .collect::<Result<Vec<_>>>()?,
+        states,
     })
 }

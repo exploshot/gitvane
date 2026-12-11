@@ -5,11 +5,11 @@ use shared_types::{
 };
 
 use crate::sql::limits::{
-    STACK_COLLAPSES_MAX_JSON_BYTES, STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS,
-    STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
-    STACK_MAX_STEPS_PER_OPERATION, STACK_PAUSES_MAX_JSON_BYTES, STACK_STEP_ACTION_MAX_JSON_BYTES,
+    STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
+    STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES, STACK_MAX_STEPS_PER_OPERATION,
+    STACK_STEP_ACTION_MAX_JSON_BYTES,
 };
-use crate::sql::records::MAX_TEXT_FIELD_BYTES;
+use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
 use crate::sql::types::{
     CommitOid, RecordId, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
     StoredStackOperationKind, StoredStackOperationStateTag, StoredStackResolutionProvenance,
@@ -18,7 +18,6 @@ use crate::sql::types::{
 
 const EMPTY_FIELD: &str = "field must not be empty";
 const OVERSIZED_FIELD: &str = "field exceeds its stored budget";
-const CONTROL_CHARACTER_FIELD: &str = "field must not contain control characters";
 const TOO_MANY_NODES: &str = "stack node count exceeds limit";
 const TOO_MANY_EDGES: &str = "stack edge count exceeds limit";
 const TOO_MANY_BINDINGS: &str = "stack provider binding count exceeds limit";
@@ -50,37 +49,19 @@ const STEP_ACTION_VERSION_MISMATCH: &str =
 const STEP_ACTION_KIND_MISMATCH: &str = "stack operation kind does not support the step action";
 const STEP_ACTION_BRANCH_MISMATCH: &str =
     "stack operation step branch does not match the action payload";
-const MALFORMED_PAUSES_JSON: &str = "serialized stack pause json is invalid";
-const OVERSIZED_PAUSES_JSON: &str = "serialized stack pause json exceeds byte limit";
-const MALFORMED_COLLAPSE_JSON: &str = "serialized stack merge base collapse json is invalid";
-const OVERSIZED_COLLAPSE_JSON: &str =
-    "serialized stack merge base collapse json exceeds byte limit";
 const TOO_MANY_COLLAPSES: &str = "stack merge base collapse count exceeds limit";
 const DUPLICATE_COLLAPSE_BRANCH: &str = "stack merge base collapse branch name is duplicated";
 const RESOLUTION_DETAIL_TIER_MISMATCH: &str =
     "stack step resolution detail must be recorded exactly for the structural tier";
-const PARTIAL_RESOLUTION_DETAIL: &str =
-    "stored stack step resolution detail is missing its engine version or provenance";
-const OUT_OF_RANGE_RESOLUTION_ENGINE_VERSION: &str =
-    "stored stack step resolution engine version is out of range";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum StackProvenanceRecord {
     Native,
     Discovered { provider: StoredProviderKind },
     Imported,
 }
 
-impl StackProvenanceRecord {
-    pub fn discovered_provider(&self) -> Option<StoredProviderKind> {
-        match self {
-            Self::Discovered { provider } => Some(*provider),
-            Self::Native | Self::Imported => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackProviderBindingDetails {
     pub provider: StoredProviderKind,
     pub account_id: String,
@@ -94,12 +75,12 @@ pub struct StackProviderBindingDetails {
 
 impl StackProviderBindingDetails {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.account_id)?;
-        validate_text_field(&self.remote_repository_id)?;
+        validate_text_field(&self.account_id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.remote_repository_id, MAX_TEXT_FIELD_BYTES)?;
         if let Some(source_repository_id) = &self.source_repository_id {
-            validate_text_field(source_repository_id)?;
+            validate_text_field(source_repository_id, MAX_TEXT_FIELD_BYTES)?;
         }
-        validate_text_field(&self.target_branch)?;
+        validate_text_field(&self.target_branch, MAX_TEXT_FIELD_BYTES)?;
         if self.change_request_number <= 0 {
             return Err(Error::Validation {
                 reason: format!("{NON_POSITIVE_CHANGE_REQUEST}: {}", self.change_request_number),
@@ -109,14 +90,14 @@ impl StackProviderBindingDetails {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackNodeRecord {
     pub branch_name: String,
     pub tip_oid: CommitOid,
     pub provider_binding: Option<StackProviderBindingDetails>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackEdgeRecord {
     pub child_branch: String,
     pub parent_branch: String,
@@ -124,13 +105,13 @@ pub struct StackEdgeRecord {
     pub primary: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackNativeChainOverrideRecord {
     pub fork_branch: String,
     pub native_child_branch: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackImportRecord {
     pub tool: StoredForeignStackTool,
     pub location: String,
@@ -142,19 +123,20 @@ pub struct StackImportRecord {
 
 impl StackImportRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.location)?;
-        validate_text_field(&self.detected_format)?;
-        validate_text_field(&self.detected_version)?;
-        validate_text_field(&self.digest)?;
+        validate_text_field(&self.location, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.detected_format, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.detected_version, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.digest, MAX_TEXT_FIELD_BYTES)?;
         validate_non_negative_timestamp(self.imported_at_unix_ms)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackRecord {
     pub id: String,
     pub repository_identity: String,
     pub trunk_branch: String,
+    pub display_name: Option<String>,
     pub schema_version: i32,
     pub provenance: StackProvenanceRecord,
     pub nodes: Vec<StackNodeRecord>,
@@ -171,21 +153,6 @@ pub struct StackWithImport {
     pub import: Option<StackImportRecord>,
 }
 
-fn validate_text_field(value: &str) -> Result<()> {
-    if value.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
-    }
-    if value.len() > MAX_TEXT_FIELD_BYTES {
-        return Err(Error::Validation {
-            reason: format!("{OVERSIZED_FIELD}: {} exceeds {MAX_TEXT_FIELD_BYTES}", value.len()),
-        });
-    }
-    if value.chars().any(char::is_control) {
-        return Err(Error::Validation { reason: CONTROL_CHARACTER_FIELD.to_string() });
-    }
-    Ok(())
-}
-
 fn validate_non_negative_timestamp(value: i64) -> Result<()> {
     if value < 0 {
         return Err(Error::Validation { reason: format!("{NEGATIVE_TIMESTAMP}: {value}") });
@@ -195,9 +162,15 @@ fn validate_non_negative_timestamp(value: i64) -> Result<()> {
 
 impl StackRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.id)?;
-        validate_text_field(&self.repository_identity)?;
-        validate_text_field(&self.trunk_branch)?;
+        validate_text_field(&self.id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.repository_identity, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.trunk_branch, MAX_TEXT_FIELD_BYTES)?;
+        if let Some(display_name) = &self.display_name {
+            if display_name.trim().is_empty() {
+                return Err(Error::Validation { reason: EMPTY_FIELD.to_string() });
+            }
+            validate_text_field(display_name, MAX_TEXT_FIELD_BYTES)?;
+        }
         if self.schema_version <= 0 {
             return Err(Error::Validation {
                 reason: format!("{NON_POSITIVE_SCHEMA_VERSION}: {}", self.schema_version),
@@ -219,7 +192,7 @@ impl StackRecord {
         let mut seen_branches = std::collections::HashSet::with_capacity(self.nodes.len());
         let mut binding_count = 0usize;
         for node in &self.nodes {
-            validate_text_field(&node.branch_name)?;
+            validate_text_field(&node.branch_name, MAX_TEXT_FIELD_BYTES)?;
             if !seen_branches.insert(node.branch_name.as_str()) {
                 return Err(Error::Validation {
                     reason: format!("{DUPLICATE_BRANCH}: {}", node.branch_name),
@@ -240,7 +213,7 @@ impl StackRecord {
 
         let mut frozen_branches = std::collections::HashSet::new();
         for branch_name in &self.frozen_branches {
-            validate_text_field(branch_name)?;
+            validate_text_field(branch_name, MAX_TEXT_FIELD_BYTES)?;
             if !seen_branches.contains(branch_name.as_str()) {
                 return Err(Error::Validation {
                     reason: format!("{UNKNOWN_FROZEN_BRANCH}: {branch_name}"),
@@ -256,7 +229,7 @@ impl StackRecord {
         let mut primary_parent_seen = std::collections::HashSet::with_capacity(self.edges.len());
         let mut children_with_edges = std::collections::HashSet::with_capacity(self.edges.len());
         for edge in &self.edges {
-            validate_text_field(&edge.parent_branch)?;
+            validate_text_field(&edge.parent_branch, MAX_TEXT_FIELD_BYTES)?;
             if edge.child_branch == edge.parent_branch {
                 return Err(Error::Validation { reason: SELF_REFERENTIAL_EDGE.to_string() });
             }
@@ -299,8 +272,8 @@ impl StackRecord {
         let mut seen_forks =
             std::collections::HashSet::with_capacity(self.native_chain_overrides.len());
         for override_record in &self.native_chain_overrides {
-            validate_text_field(&override_record.fork_branch)?;
-            validate_text_field(&override_record.native_child_branch)?;
+            validate_text_field(&override_record.fork_branch, MAX_TEXT_FIELD_BYTES)?;
+            validate_text_field(&override_record.native_child_branch, MAX_TEXT_FIELD_BYTES)?;
             if override_record.fork_branch == override_record.native_child_branch {
                 return Err(Error::Validation {
                     reason: SELF_REFERENTIAL_NATIVE_CHAIN_OVERRIDE.to_string(),
@@ -331,6 +304,7 @@ impl StackRecord {
 
 pub const LEGACY_STACK_STEP_ACTION_VERSION: i32 = 1;
 pub const SUBMISSION_STACK_STEP_ACTION_VERSION: i32 = 2;
+pub const CHANGE_REQUEST_STACK_STEP_ACTION_VERSION: i32 = 3;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -357,6 +331,12 @@ pub enum StoredStackStepAction {
         remote_name: String,
         layer: StackSubmissionLayer,
         lease_fence: StackSubmissionRemoteTip,
+    },
+    CreateChangeRequest {
+        branch_name: String,
+        target_branch: String,
+        account_id: String,
+        repository: shared_types::ProviderRepositoryKey,
     },
     SubmissionRetargetBase {
         branch_name: String,
@@ -391,6 +371,7 @@ impl StoredStackStepAction {
             | Self::UnstackPullRequest { .. }
             | Self::AddToNativeStack { .. }
             | Self::CreateNativeStack { .. } => SUBMISSION_STACK_STEP_ACTION_VERSION,
+            Self::CreateChangeRequest { .. } => CHANGE_REQUEST_STACK_STEP_ACTION_VERSION,
         }
     }
 
@@ -411,6 +392,7 @@ impl StoredStackStepAction {
                         | Self::UnstackPullRequest { .. }
                         | Self::AddToNativeStack { .. }
                         | Self::CreateNativeStack { .. }
+                        | Self::CreateChangeRequest { .. }
                 )
         );
         if !kind_matches {
@@ -418,6 +400,7 @@ impl StoredStackStepAction {
         }
         let branch_matches = match self {
             Self::LeasePush { layer, .. } => step_branch == layer.branch_name.as_str(),
+            Self::CreateChangeRequest { branch_name, .. } => step_branch == branch_name.as_str(),
             Self::SubmissionRetargetBase { branch_name, projected_base, .. } => {
                 step_branch == branch_name.as_str() && branch_name == &projected_base.branch_name
             }
@@ -468,6 +451,7 @@ pub(crate) fn deserialize_step_action(
     }
     if action_version != LEGACY_STACK_STEP_ACTION_VERSION
         && action_version != SUBMISSION_STACK_STEP_ACTION_VERSION
+        && action_version != CHANGE_REQUEST_STACK_STEP_ACTION_VERSION
     {
         return Err(Error::Validation {
             reason: format!("{UNKNOWN_STEP_ACTION_VERSION}: {action_version}"),
@@ -503,34 +487,6 @@ pub struct StoredStackPause {
     pub reason: StoredStackPauseReason,
 }
 
-pub(crate) fn serialize_pauses(pauses: &[StoredStackPause]) -> Result<String> {
-    let serialized = serde_json::to_string(pauses).map_err(|error| Error::Validation {
-        reason: format!("{MALFORMED_PAUSES_JSON}: {error}"),
-    })?;
-    if serialized.len() > STACK_PAUSES_MAX_JSON_BYTES {
-        return Err(Error::Validation {
-            reason: format!(
-                "{OVERSIZED_PAUSES_JSON}: {} exceeds {STACK_PAUSES_MAX_JSON_BYTES}",
-                serialized.len()
-            ),
-        });
-    }
-    Ok(serialized)
-}
-
-pub(crate) fn deserialize_pauses(raw: &str) -> Result<Vec<StoredStackPause>> {
-    if raw.len() > STACK_PAUSES_MAX_JSON_BYTES {
-        return Err(Error::Validation {
-            reason: format!(
-                "{OVERSIZED_PAUSES_JSON}: {} exceeds {STACK_PAUSES_MAX_JSON_BYTES}",
-                raw.len()
-            ),
-        });
-    }
-    serde_json::from_str(raw)
-        .map_err(|error| Error::Validation { reason: format!("{MALFORMED_PAUSES_JSON}: {error}") })
-}
-
 // see NGG-427: rows journalled before the anchor verdict existed carry no
 // verdict, so they read back as Unrecorded rather than as a fabricated one.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
@@ -554,43 +510,6 @@ pub struct StoredStackMergeBaseCollapse {
     pub anchor_verdict: StoredStackSyntheticAnchorVerdict,
 }
 
-pub(crate) fn serialize_merge_base_collapses(
-    collapses: &[StoredStackMergeBaseCollapse],
-) -> Result<Option<String>> {
-    if collapses.is_empty() {
-        return Ok(None);
-    }
-    let serialized = serde_json::to_string(collapses).map_err(|error| Error::Validation {
-        reason: format!("{MALFORMED_COLLAPSE_JSON}: {error}"),
-    })?;
-    if serialized.len() > STACK_COLLAPSES_MAX_JSON_BYTES {
-        return Err(oversized_collapse_json(serialized.len()));
-    }
-    Ok(Some(serialized))
-}
-
-pub(crate) fn deserialize_merge_base_collapses(
-    raw: Option<&str>,
-) -> Result<Vec<StoredStackMergeBaseCollapse>> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    if raw.len() > STACK_COLLAPSES_MAX_JSON_BYTES {
-        return Err(oversized_collapse_json(raw.len()));
-    }
-    serde_json::from_str(raw).map_err(|error| Error::Validation {
-        reason: format!("{MALFORMED_COLLAPSE_JSON}: {error}"),
-    })
-}
-
-fn oversized_collapse_json(len: usize) -> Error {
-    Error::Validation {
-        reason: format!(
-            "{OVERSIZED_COLLAPSE_JSON}: {len} exceeds {STACK_COLLAPSES_MAX_JSON_BYTES}"
-        ),
-    }
-}
-
 fn validate_merge_base_collapses(collapses: &[StoredStackMergeBaseCollapse]) -> Result<()> {
     if collapses.len() > STACK_MAX_NODES {
         return Err(Error::Validation {
@@ -599,11 +518,11 @@ fn validate_merge_base_collapses(collapses: &[StoredStackMergeBaseCollapse]) -> 
     }
     let mut seen = std::collections::HashSet::with_capacity(collapses.len());
     for collapse in collapses {
-        validate_text_field(&collapse.branch_name)?;
-        validate_text_field(&collapse.fork_oid)?;
-        validate_text_field(&collapse.graph_merge_base_oid)?;
+        validate_text_field(&collapse.branch_name, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&collapse.fork_oid, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&collapse.graph_merge_base_oid, MAX_TEXT_FIELD_BYTES)?;
         if let Some(anchor) = &collapse.recovered_anchor_oid {
-            validate_text_field(anchor)?;
+            validate_text_field(anchor, MAX_TEXT_FIELD_BYTES)?;
         }
         if !seen.insert(collapse.branch_name.as_str()) {
             return Err(Error::Validation {
@@ -614,7 +533,7 @@ fn validate_merge_base_collapses(collapses: &[StoredStackMergeBaseCollapse]) -> 
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum StackOperationStateRecord {
     Planned,
     Running,
@@ -654,17 +573,18 @@ impl StackOperationStateRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackOperationStepRecord {
     pub ordinal: i32,
     pub branch_name: String,
+    #[serde(with = "step_action_codec")]
     pub action: StoredStackStepAction,
     pub state: StoredStackStepState,
     pub resolution: Option<StoredStackResolutionTier>,
     pub resolution_detail: Option<StoredStackResolutionDetail>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StoredStackResolutionDetail {
     pub engine_version: u32,
     pub provenance: StoredStackResolutionProvenance,
@@ -681,25 +601,7 @@ pub(crate) fn validate_resolution_detail(
     Ok(())
 }
 
-pub(crate) fn resolution_detail_from_columns(
-    engine_version: Option<i64>,
-    provenance: Option<StoredStackResolutionProvenance>,
-) -> Result<Option<StoredStackResolutionDetail>> {
-    match (engine_version, provenance) {
-        (None, None) => Ok(None),
-        (Some(engine_version), Some(provenance)) => {
-            let engine_version = u32::try_from(engine_version).map_err(|_| Error::Validation {
-                reason: format!("{OUT_OF_RANGE_RESOLUTION_ENGINE_VERSION}: {engine_version}"),
-            })?;
-            Ok(Some(StoredStackResolutionDetail { engine_version, provenance }))
-        }
-        (Some(_), None) | (None, Some(_)) => {
-            Err(Error::Validation { reason: PARTIAL_RESOLUTION_DETAIL.to_string() })
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackOperationRecord {
     pub id: RecordId,
     pub stack_id: String,
@@ -714,8 +616,8 @@ pub struct StackOperationRecord {
 
 impl StackOperationRecord {
     pub fn validated(&self) -> Result<()> {
-        validate_text_field(&self.stack_id)?;
-        validate_text_field(&self.repository_identity)?;
+        validate_text_field(&self.stack_id, MAX_TEXT_FIELD_BYTES)?;
+        validate_text_field(&self.repository_identity, MAX_TEXT_FIELD_BYTES)?;
         validate_non_negative_timestamp(self.created_at_unix_ms)?;
         validate_non_negative_timestamp(self.updated_at_unix_ms)?;
         self.state.validated()?;
@@ -738,7 +640,7 @@ pub(crate) fn validate_steps_from(
         });
     }
     for (offset, step) in steps.iter().enumerate() {
-        validate_text_field(&step.branch_name)?;
+        validate_text_field(&step.branch_name, MAX_TEXT_FIELD_BYTES)?;
         step.action.validated_for(operation_kind, &step.branch_name)?;
         validate_resolution_detail(step.resolution, step.resolution_detail)?;
         let expected = existing_steps
@@ -754,4 +656,52 @@ pub(crate) fn validate_steps_from(
 
 pub(crate) fn validate_step_timestamp(value: i64) -> Result<()> {
     validate_non_negative_timestamp(value)
+}
+
+mod step_action_codec {
+    use serde::de::Error as _;
+    use serde::ser::Error as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{StoredStackStepAction, deserialize_step_action, serialize_step_action};
+
+    pub fn serialize<S: Serializer>(
+        action: &StoredStackStepAction,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serialize_step_action(action).map_err(S::Error::custom)?.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<StoredStackStepAction, D::Error> {
+        let (version, raw) = <(i32, String)>::deserialize(deserializer)?;
+        deserialize_step_action(version, &raw).map_err(D::Error::custom)
+    }
+}
+
+pub const STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX: &str = "stack submission recovery observed ";
+
+#[derive(Debug)]
+pub struct StackRestackCompletion {
+    pub operation_id: RecordId,
+    pub repository_identity: String,
+    pub updated_at_unix_ms: i64,
+    pub stack: StackRecord,
+    pub import: Option<StackImportRecord>,
+}
+
+#[derive(Debug)]
+pub struct StackImportWrite {
+    pub stack: StackRecord,
+    pub import: StackImportRecord,
+}
+
+#[derive(Debug)]
+pub struct StackImportApplication {
+    pub repository_identity: String,
+    pub expected_revision: i64,
+    pub imported: Vec<StackImportWrite>,
+    pub rewritten: Vec<StackRecord>,
+    pub removed_stack_ids: Vec<String>,
 }

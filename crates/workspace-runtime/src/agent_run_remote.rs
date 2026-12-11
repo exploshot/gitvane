@@ -1,0 +1,296 @@
+use crate::agent_author::{AuthorArtifact, AuthorPublishOutcome, author_run_request};
+use crate::agent_run_credential::InjectedCredential;
+use crate::agent_run_ownership::{
+    MAX_AGENT_RUN_RESULT_BYTES, OwnershipField, OwnershipFieldResult, OwnershipPage,
+    ownership_field, ownership_page,
+};
+use crate::agent_runs::RunServices;
+use crate::repository_scope::RepositoryAdmission;
+use serde::{Deserialize, Serialize};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
+use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
+};
+use shared_types::microvm::SessionDescription;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use std::path::Path;
+use std::sync::Arc;
+
+pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
+const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AgentRunOperation {
+    Start(Box<AgentRunRequest>),
+    StartInjected {
+        request: Box<AgentRunRequest>,
+        credential: InjectedCredential,
+    },
+    StartAuthor {
+        head: String,
+        title: String,
+        instructions: String,
+    },
+    Show {
+        run_id: AgentRunId,
+    },
+    Detail {
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+        after_artifact_id: Option<String>,
+        limit: u32,
+    },
+    ReadOutput {
+        run_id: AgentRunId,
+    },
+    List {
+        cursor: Option<String>,
+        limit: u32,
+    },
+    Stats,
+    Replay {
+        since_sequence: u64,
+    },
+    Artifact {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+        #[serde(rename = "artifactId")]
+        artifact_id: String,
+        offset: u64,
+        #[serde(rename = "maxBytes")]
+        max_bytes: u32,
+    },
+    Author {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+    },
+    Publish {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+    },
+    Session {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+    },
+    Owners {
+        cursor: Option<String>,
+    },
+    OwnerField {
+        cursor: String,
+        field: OwnershipField,
+        offset: usize,
+        revision: Option<String>,
+    },
+    Pause {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
+    Resume {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
+    Cancel {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
+pub enum AgentRunResult {
+    Run(AgentRun),
+    Detail(Box<AgentRunDetail>),
+    Output(AgentRunOutput),
+    List(AgentRunPage),
+    Stats(RepositoryAgentRunStatsOutcome),
+    Replay(AgentRunReplay),
+    Artifact(AgentArtifactChunk),
+    Author(AuthorArtifact),
+    Publish(AuthorPublishOutcome),
+    Session(SessionDescription),
+    Owners(OwnershipPage),
+    OwnerField(OwnershipFieldResult),
+}
+
+impl AgentRunResult {
+    pub fn matches(&self, operation: &AgentRunOperation) -> bool {
+        matches!(
+            (self, operation),
+            (Self::Run(_), AgentRunOperation::Start(_))
+                | (Self::Run(_), AgentRunOperation::StartInjected { .. })
+                | (Self::Run(_), AgentRunOperation::StartAuthor { .. })
+                | (Self::Run(_), AgentRunOperation::Show { .. })
+                | (Self::Run(_), AgentRunOperation::Pause { .. })
+                | (Self::Run(_), AgentRunOperation::Resume { .. })
+                | (Self::Run(_), AgentRunOperation::Cancel { .. })
+                | (Self::Detail(_), AgentRunOperation::Detail { .. })
+                | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
+                | (Self::List(_), AgentRunOperation::List { .. })
+                | (Self::Stats(_), AgentRunOperation::Stats)
+                | (Self::Replay(_), AgentRunOperation::Replay { .. })
+                | (Self::Artifact(_), AgentRunOperation::Artifact { .. })
+                | (Self::Author(_), AgentRunOperation::Author { .. })
+                | (Self::Publish(_), AgentRunOperation::Publish { .. })
+                | (Self::Session(_), AgentRunOperation::Session { .. })
+                | (Self::Owners(_), AgentRunOperation::Owners { .. })
+                | (Self::OwnerField(_), AgentRunOperation::OwnerField { .. })
+        )
+    }
+}
+
+fn refused() -> Error {
+    Error::RepositoryNotInSession { path: None }
+}
+
+fn bounded_read(result: AgentRunResult) -> Result<AgentRunResult> {
+    let bytes = serde_json::to_vec(&result)
+        .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    if bytes.len() > MAX_AGENT_RUN_RESULT_BYTES {
+        return Err(Error::Validation { reason: RESULT_TOO_LARGE.to_owned() });
+    }
+    Ok(result)
+}
+
+fn repository_path(admission: &RepositoryAdmission) -> Result<String> {
+    admission
+        .canonical()
+        .to_str()
+        .map(str::to_owned)
+        .ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))
+}
+
+async fn admitted_run(
+    services: &RunServices,
+    admission: &RepositoryAdmission,
+    run_id: AgentRunId,
+) -> Result<AgentRun> {
+    let run = services.get(run_id).await?;
+    if Path::new(&run.repository_id) != admission.common() {
+        return Err(refused());
+    }
+    Ok(run)
+}
+
+pub async fn execute(
+    services: &RunServices,
+    admission: &Arc<RepositoryAdmission>,
+    operation: AgentRunOperation,
+) -> Result<AgentRunResult> {
+    match operation {
+        AgentRunOperation::Start(request) => {
+            if Path::new(&request.repository_path) != admission.canonical() {
+                return Err(refused());
+            }
+            services.submit_external_admitted(*request).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::StartInjected { request, credential } => {
+            if Path::new(&request.repository_path) != admission.canonical() {
+                return Err(refused());
+            }
+            services
+                .submit_external_admitted_with_credential(
+                    *request,
+                    Some(credential.into_profile()?),
+                )
+                .await
+                .map(AgentRunResult::Run)
+        }
+        AgentRunOperation::StartAuthor { head, title, instructions } => {
+            let request = author_run_request(
+                services,
+                &repository_path(admission)?,
+                &head,
+                &title,
+                &instructions,
+            )?;
+            services.submit_external_admitted(request).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Show { run_id } => {
+            admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
+            let detail =
+                services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
+            if Path::new(&detail.run.repository_id) != admission.common() {
+                return Err(refused());
+            }
+            Ok(AgentRunResult::Detail(Box::new(detail)))
+        }
+        AgentRunOperation::ReadOutput { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            Box::pin(services.read_validated_output(run_id)).await.map(AgentRunResult::Output)
+        }
+        AgentRunOperation::List { cursor, limit } => services
+            .list(repository_path(admission)?, cursor, limit)
+            .await
+            .map(AgentRunResult::List),
+        AgentRunOperation::Stats => crate::agent_stats::repository_agent_run_stats(
+            services,
+            repository_path(admission)?,
+            None,
+        )
+        .await
+        .map(AgentRunResult::Stats),
+        AgentRunOperation::Replay { since_sequence } => services
+            .replay_events_since(repository_path(admission)?, since_sequence)
+            .await
+            .map(AgentRunResult::Replay),
+        AgentRunOperation::Artifact { run_id, artifact_id, offset, max_bytes } => {
+            admitted_run(services, admission, run_id).await?;
+            let chunk =
+                services.read_artifact_chunk(run_id, artifact_id, offset, max_bytes).await?;
+            bounded_read(AgentRunResult::Artifact(chunk))
+        }
+        AgentRunOperation::Author { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            let artifact = services.get_author_artifact(run_id).await?;
+            bounded_read(AgentRunResult::Author(artifact))
+        }
+        AgentRunOperation::Publish { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            let outcome = services.publish_author(Arc::clone(admission), run_id).await?;
+            bounded_read(AgentRunResult::Publish(outcome))
+        }
+        AgentRunOperation::Session { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            let session = services.get_session_description(run_id).await?;
+            bounded_read(AgentRunResult::Session(session))
+        }
+        AgentRunOperation::Owners { cursor } => {
+            let snapshot = services.list_worktree_ownership(repository_path(admission)?).await?;
+            Ok(AgentRunResult::Owners(ownership_page(snapshot, cursor)?))
+        }
+        AgentRunOperation::OwnerField { cursor, field, offset, revision } => {
+            let snapshot = services.list_worktree_ownership(repository_path(admission)?).await?;
+            bounded_read(AgentRunResult::OwnerField(ownership_field(
+                snapshot, cursor, field, offset, revision,
+            )?))
+        }
+        AgentRunOperation::Pause { run_id, revision, expected_fence } => {
+            admitted_run(services, admission, run_id).await?;
+            if let Some(fence) = expected_fence {
+                services.verify_fence(run_id, fence).await?;
+            }
+            services.pause(run_id, revision).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Resume { run_id, revision, expected_fence } => {
+            admitted_run(services, admission, run_id).await?;
+            if let Some(fence) = expected_fence {
+                services.verify_fence(run_id, fence).await?;
+            }
+            services.resume(run_id, revision).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Cancel { run_id, revision, expected_fence } => {
+            admitted_run(services, admission, run_id).await?;
+            if let Some(fence) = expected_fence {
+                services.verify_fence(run_id, fence).await?;
+            }
+            services.cancel(run_id, revision).await.map(AgentRunResult::Run)
+        }
+    }
+}

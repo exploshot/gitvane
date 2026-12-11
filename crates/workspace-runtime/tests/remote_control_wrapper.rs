@@ -1,4 +1,7 @@
 use serde_json::{Value, json};
+use shared_types::agent_history::AgentArtifactChunk;
+use shared_types::agent_runtime::{AgentRunId, IsolationClass};
+use shared_types::microvm::{GuestArchitecture, SessionDescription};
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, MAX_REMOTE_LEASES, RemoteLeaseId, RemoteLeaseList,
 };
@@ -13,6 +16,9 @@ use shared_types::remote_workers::{
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease, HistoryIndexStatus};
 use std::collections::BTreeSet;
+use workspace_runtime::agent_author::{AuthorArtifact, AuthorArtifactUnavailableReason};
+use workspace_runtime::agent_run_ownership::{OwnershipField, OwnershipFieldResult, OwnershipPage};
+use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -31,6 +37,110 @@ const REMAINING_MS: u64 = 1_000;
 const EXCESS_REMAINING_MS: u64 = 3_600_001;
 const LEASE_KINDS: [&str; 2] = ["list", "break"];
 const WORKER_KINDS: [&str; 2] = ["listProfiles", "launch"];
+
+#[test]
+fn agent_run_and_conflict_dispatch_keep_distinct_remote_methods() {
+    let operations = [
+        (
+            RepositoryOperation::AgentRun(AgentRunOperation::List { cursor: None, limit: 1 }),
+            RpcMethod::RepositoryAgentRun,
+            json!({"kind":"agentRun","request":{"kind":"list","request":{"cursor":null,"limit":1}}}),
+        ),
+        (
+            RepositoryOperation::ConflictDispatch {
+                operation_id: "paused".to_owned(),
+                branch_name: "feature".to_owned(),
+                account_id: "account".to_owned(),
+                model_id: "model".to_owned(),
+            },
+            RpcMethod::RepositoryConflictDispatch,
+            json!({"kind":"conflictDispatch","request":{"operationId":"paused","branchName":"feature","accountId":"account","modelId":"model"}}),
+        ),
+    ];
+    for (operation, method, expected) in operations {
+        assert_eq!(operation.method(), method);
+        assert_eq!(wire(&operation), expected);
+        let decoded: RepositoryOperation = serde_json::from_value(expected).unwrap();
+        assert_eq!(decoded.method(), method);
+    }
+}
+
+#[test]
+fn agent_inspection_reads_have_exact_remote_shapes_and_matching_results() {
+    let run_id = AgentRunId::from_bytes([7; 16]);
+    let operations = [
+        (
+            AgentRunOperation::Artifact {
+                run_id,
+                artifact_id: "artifact-1".to_owned(),
+                offset: 2,
+                max_bytes: 8,
+            },
+            json!({"kind":"artifact","request":{"runId":run_id.to_hex(),"artifactId":"artifact-1","offset":2,"maxBytes":8}}),
+        ),
+        (
+            AgentRunOperation::Author { run_id },
+            json!({"kind":"author","request":{"runId":run_id.to_hex()}}),
+        ),
+        (
+            AgentRunOperation::Session { run_id },
+            json!({"kind":"session","request":{"runId":run_id.to_hex()}}),
+        ),
+        (
+            AgentRunOperation::Owners { cursor: None },
+            json!({"kind":"owners","request":{"cursor":null}}),
+        ),
+        (
+            AgentRunOperation::OwnerField {
+                cursor: "v2:cursor".to_owned(),
+                field: OwnershipField::LockReason,
+                offset: 2,
+                revision: Some("v1:revision".to_owned()),
+            },
+            json!({"kind":"ownerField","request":{"cursor":"v2:cursor","field":"lock-reason","offset":2,"revision":"v1:revision"}}),
+        ),
+    ];
+    let results = [
+        AgentRunResult::Artifact(AgentArtifactChunk {
+            artifact_id: "artifact-1".to_owned(),
+            offset: 2,
+            bytes: vec![1, 2],
+            eof: true,
+        }),
+        AgentRunResult::Author(AuthorArtifact::Unavailable {
+            reason: AuthorArtifactUnavailableReason::RepositoryUnavailable,
+        }),
+        AgentRunResult::Session(
+            SessionDescription::new(
+                run_id,
+                IsolationClass::MicroVm,
+                GuestArchitecture::X86_64,
+                "0".repeat(64),
+            )
+            .unwrap(),
+        ),
+        AgentRunResult::Owners(OwnershipPage::CursorChanged),
+        AgentRunResult::OwnerField(OwnershipFieldResult::Changed {
+            field: OwnershipField::LockReason,
+        }),
+    ];
+    assert!(!operations.is_empty());
+    assert_eq!(operations.len(), results.len());
+    assert_eq!(operations.len(), 5);
+    for (index, (operation, expected)) in operations.iter().enumerate() {
+        let request = RepositoryOperation::AgentRun(operation.clone());
+        assert_eq!(request.method(), RpcMethod::RepositoryAgentRun);
+        assert_eq!(&wire(operation), expected);
+        let decoded: AgentRunOperation = serde_json::from_value(expected.clone()).unwrap();
+        assert_eq!(&wire(&decoded), expected);
+        for (result_index, result) in results.iter().enumerate() {
+            assert_eq!(result.matches(operation), index == result_index);
+        }
+        let encoded = wire(&results[index]);
+        let decoded: AgentRunResult = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(wire(&decoded), encoded);
+    }
+}
 
 fn lease_id(value: &str) -> RemoteLeaseId {
     RemoteLeaseId::try_from(value.to_owned()).unwrap()
@@ -85,6 +195,7 @@ fn profiles() -> WorkerControlResult {
 }
 fn read() -> (ReadOperation, ReadResult) {
     let status = HistoryIndexStatus {
+        refs: Vec::new(),
         snapshot: "snapshot".into(),
         indexed_count: 0,
         is_complete: true,

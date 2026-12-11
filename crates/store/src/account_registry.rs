@@ -2,7 +2,7 @@ use shared_errors::{AccountRegistryRejection as Rejection, Error, Result};
 use shared_types::account_registry::{AccountRegistry, MAX_ENCODED_REGISTRY_BYTES};
 
 use crate::error::store_failure;
-use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
+use crate::sql::subjects::DURABLE_ACCOUNT_REGISTRY_TABLE;
 
 const ACCOUNT_REGISTRY_ENCODING_VERSION: u8 = 1;
 const ACCOUNT_REGISTRY_ENVELOPE_BYTES: usize = 1;

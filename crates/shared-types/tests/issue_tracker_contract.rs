@@ -12,6 +12,7 @@ fn issue_wire() -> Value {
         "project": { "key": "PROJECT_KEY", "name": "Project", "icon": null },
         "issueType": null,
         "state": { "name": "In Progress", "color": { "red": 12, "green": 34, "blue": 56 } },
+        "stateCategory": "inProgress",
         "priority": null,
         "assignees": [
             { "login": "alice", "name": "Alice", "avatar": { "assetId": "asset-1" } },
@@ -19,8 +20,73 @@ fn issue_wire() -> Value {
         ],
         "labels": ["triage"],
         "dueDateMillis": 1_800_000_000_000_i64,
-        "resolvedAtMillis": null
+        "resolvedAtMillis": null,
+        "descriptionExcerpt": "First **line**",
+        "reporter": { "login": "reporter", "name": "Reporter", "avatar": null },
+        "createdAtMillis": 1_800_000_000_000_i64,
+        "updatedAtMillis": 1_800_000_123_456_i64,
+        "linkedIssues": [{ "issueId": "PROJECT_KEY-240", "summary": "Dependency", "linkType": "Depend", "state": null, "resolvedAtMillis": null }],
+        "subtaskProgress": { "resolved": 1, "total": 2 },
+        "estimateMinutes": 150,
+        "spentMinutes": 90,
+        "commentCount": 1,
+        "latestComment": { "author": { "login": "reviewer", "name": null, "avatar": null }, "createdAtMillis": 1_800_000_123_456_i64 }
     })
+}
+
+#[test]
+fn hovercard_preview_contract_round_trips_additive_fields_and_nullable_values() {
+    let wire = issue_wire();
+    let preview: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(preview.linked_issues.len(), 1);
+    assert_eq!(preview.subtask_progress.as_ref().unwrap().resolved, 1);
+    assert_eq!(preview.latest_comment.as_ref().unwrap().author.as_ref().unwrap().login, "reviewer");
+    assert_eq!(serde_json::to_value(preview).unwrap(), wire);
+    let mut absent = issue_wire();
+    for field in [
+        "descriptionExcerpt",
+        "reporter",
+        "createdAtMillis",
+        "updatedAtMillis",
+        "subtaskProgress",
+        "estimateMinutes",
+        "spentMinutes",
+        "commentCount",
+        "latestComment",
+    ] {
+        absent[field] = Value::Null;
+    }
+    absent["linkedIssues"] = json!([]);
+    let preview: TrackerIssuePreview = serde_json::from_value(absent.clone()).unwrap();
+    assert_eq!(serde_json::to_value(preview).unwrap(), absent);
+}
+
+#[test]
+fn latest_comment_contract_accepts_null_author() {
+    let mut wire = issue_wire();
+    wire["latestComment"]["author"] = Value::Null;
+    let preview: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(preview.latest_comment.as_ref().unwrap().author, None);
+    assert_eq!(serde_json::to_value(preview).unwrap(), wire);
+}
+
+#[test]
+fn tracker_issue_details_round_trip_nullable_provider_fields() {
+    let mut wire = issue_wire();
+    wire["details"] = json!({
+        "description": "Full description\nFourth line",
+        "comments": [{"body":"Reply","author":"alice","createdAtMillis":1_800_000_000_000_i64}],
+        "linkedIssues": [{"source":"youTrack","id":"PROJECT_KEY-240","title":"Dependency","relationship":"blocks","webUrl":null}],
+        "linkedPullRequests": null
+    });
+    let issue: TrackerIssuePreview = serde_json::from_value(wire.clone()).unwrap();
+    let details = issue.details.as_ref().unwrap();
+    assert_eq!(details.comments.as_ref().unwrap().len(), 1);
+    assert_eq!(
+        details.linked_issues.as_ref().unwrap()[0].source,
+        shared_types::IssueSource::YouTrack
+    );
+    assert_eq!(serde_json::to_value(issue).unwrap(), wire);
 }
 
 #[test]
@@ -78,7 +144,7 @@ fn list_rate_limit_round_trips_with_retry_seconds() {
 #[test]
 fn nonsecret_connection_and_repository_bindings_round_trip_and_reject_tokens() {
     let connection = json!({
-        "connectionId": "tracker-1", "baseUrl": "https://tracker.example/youtrack/", "label": "Work"
+        "connectionId": "tracker-1", "baseUrl": "https://tracker.example/youtrack/", "label": "Work", "source": "youTrack"
     });
     let decoded: TrackerConnection = serde_json::from_value(connection.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), connection);

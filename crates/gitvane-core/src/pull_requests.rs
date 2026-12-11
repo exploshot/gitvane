@@ -3,8 +3,8 @@ use shared_errors::Error;
 use shared_types::PrTeamMembershipStatus;
 use shared_types::pr_query::PrQueryState;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrStaleReason,
-    PrSyncStatus, PrSyncSummary,
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
+    PrSyncSummary,
 };
 use store::PULL_REQUEST_SYNC_STATE_TABLE;
 
@@ -14,6 +14,23 @@ const _: () =
     assert!(shared_types::MAX_PULL_REQUEST_PAGE_SIZE as usize == store::MAX_PULL_REQUEST_PAGE_SIZE);
 
 const WINDOW_ARITHMETIC_OVERFLOW: &str = "page window calculation overflowed";
+
+pub fn stack_designation(
+    name: Option<&str>,
+    position: Option<i64>,
+    size: Option<i64>,
+) -> Option<String> {
+    let place = position.map(|position| match size {
+        Some(size) => format!("#{position} of {size}"),
+        None => format!("#{position}"),
+    });
+    match (name, place) {
+        (Some(name), Some(place)) => Some(format!("{name} · {place}")),
+        (None, Some(place)) => Some(place),
+        (Some(name), None) => Some(name.to_owned()),
+        (None, None) => None,
+    }
+}
 
 fn invalid_page_limit_message() -> String {
     format!(
@@ -48,6 +65,8 @@ pub fn map_sync_status(status: store::PullRequestSyncStatus) -> PrSyncStatus {
 }
 
 pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPullRequest {
+    let mergeability = record.mergeability();
+    let review_decision = record.shared_review_decision();
     NormalizedPullRequest {
         id: record.id.as_str().to_string(),
         provider_repository_id: record.provider_repository_id.as_str().to_string(),
@@ -60,14 +79,19 @@ pub fn normalize_pull_request(record: store::PullRequestRecord) -> NormalizedPul
         base_oid: record.base_oid.map(|oid| oid.as_str().to_string()),
         author: record.author,
         labels: record.labels,
-        review_decision: record.review_decision.map(|decision| match decision {
-            store::PullRequestReviewDecision::Approved => PrReviewDecision::Approved,
-            store::PullRequestReviewDecision::ChangesRequested => {
-                PrReviewDecision::ChangesRequested
-            }
-            store::PullRequestReviewDecision::ReviewRequired => PrReviewDecision::ReviewRequired,
-        }),
+        review_decision,
         provider_updated_at: record.provider_updated_at,
+        display: shared_types::PullRequestDisplay {
+            head_branch: record.facts.head_ref_name.or(record.display.head_branch.clone()),
+            base_branch: record.facts.base_ref_name.or(record.display.base_branch.clone()),
+            ci_rollup: record.facts.ci_status.or(record.display.ci_rollup.clone()),
+            additions: record.facts.additions.or(record.display.additions),
+            deletions: record.facts.deletions.or(record.display.deletions),
+            changed_file_count: record.facts.changes_count.or(record.display.changed_file_count),
+            created_at: record.facts.created_at.or(record.display.created_at),
+            mergeability,
+            ..record.display
+        },
     }
 }
 
@@ -104,10 +128,12 @@ pub fn derive_freshness(
                 fetched_at: state.last_complete_at,
                 reason: PrStaleReason::Authentication,
             }),
-            Some(store::PullRequestSyncFailure::RateLimited) => Ok(PrCacheFreshness::Stale {
-                fetched_at: state.last_complete_at,
-                reason: PrStaleReason::RateLimited,
-            }),
+            Some(store::PullRequestSyncFailure::RateLimited { .. }) => {
+                Ok(PrCacheFreshness::Stale {
+                    fetched_at: state.last_complete_at,
+                    reason: PrStaleReason::RateLimited,
+                })
+            }
             Some(store::PullRequestSyncFailure::Provider(_)) => Ok(PrCacheFreshness::Stale {
                 fetched_at: state.last_complete_at,
                 reason: PrStaleReason::Provider,
@@ -234,6 +260,7 @@ pub fn sync_pull_requests_impl(
     scope: &store::PullRequestSyncScope,
     state: &store::PullRequestSyncState,
     pages_walked: usize,
+    skipped: usize,
     team_membership: PrTeamMembershipStatus,
 ) -> PrSyncSummary {
     PrSyncSummary::Synced {
@@ -241,6 +268,7 @@ pub fn sync_pull_requests_impl(
         status: map_sync_status(state.status),
         provider_account_id: scope.provider_account_id.as_str().to_string(),
         team_membership,
+        skipped,
     }
 }
 

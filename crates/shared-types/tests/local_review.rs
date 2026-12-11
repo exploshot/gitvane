@@ -1,6 +1,13 @@
 use serde_json::{Value, json};
-use shared_types::local_review::*;
+use shared_errors::microvm::ResidueKind;
+use shared_errors::{MicroVmSessionId, TeardownResidue};
+use shared_types::LocalCheckStatus;
+use shared_types::local_review::{LocalReviewUnreadableCause as Cause, *};
 use shared_types::{DiffContext, DiffFile, DiffFileStatus, DiffTarget};
+
+const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const CHECK_SUCCESS_EXIT: i32 = 0;
+const CHECK_RESIDUE_FLOOR: usize = 1;
 
 fn oid(value: &str) -> LocalCommitOid {
     LocalCommitOid::new(value)
@@ -82,7 +89,7 @@ fn every_projection_outcome_and_refusal_variant_round_trips() {
         LocalPullRequestOpenOutcome::Found { record: record(LocalPullRequestState::Closed) },
         LocalPullRequestOpenOutcome::Missing,
         LocalPullRequestOpenOutcome::Refused {
-            reason: LocalPullRequestReadRefusal::Corrupt { cause: "bad".into() },
+            reason: LocalPullRequestReadRefusal::Corrupt { cause: Cause::Manifest },
         },
     ] {
         round_trip(value);
@@ -109,7 +116,7 @@ fn every_projection_outcome_and_refusal_variant_round_trips() {
         LocalPullRequestAdvanceOutcome::Refused { reason: LocalPullRequestAdvanceRefusal::Busy },
         LocalPullRequestAdvanceOutcome::Refused { reason: LocalPullRequestAdvanceRefusal::Missing },
         LocalPullRequestAdvanceOutcome::Refused {
-            reason: LocalPullRequestAdvanceRefusal::Corrupt { cause: "bad".into() },
+            reason: LocalPullRequestAdvanceRefusal::Corrupt { cause: Cause::Manifest },
         },
     ] {
         round_trip(value);
@@ -164,7 +171,7 @@ fn tagged_variants_reject_unknown_tags_and_payload_fields() {
             "advance",
             json!({"kind":"Changed","data":{"expected_revision_oid":"x","observed_revision_oid":null}}),
         ),
-        ("read", json!({"kind":"Corrupt","data":{"cause":"x"}})),
+        ("read", json!({"kind":"Corrupt","data":{"cause":"manifest"}})),
     ];
     assert!(!cases.is_empty());
     for (name, value) in cases {
@@ -276,6 +283,9 @@ fn diff_outcomes_round_trip_and_preserve_authoritative_record() {
             new_path: Some("file.txt".into()),
             status: DiffFileStatus::Modified,
             binary: false,
+            old_blob: None,
+            new_blob: None,
+            encoding: None,
             hunks: vec![],
         }],
     };
@@ -289,7 +299,7 @@ fn diff_outcomes_round_trip_and_preserve_authoritative_record() {
         },
         ReadLocalPullRequestDiffOutcome::Refused { reason: LocalPullRequestDiffRefusal::Missing },
         ReadLocalPullRequestDiffOutcome::Refused {
-            reason: LocalPullRequestDiffRefusal::Corrupt { cause: "bad".into() },
+            reason: LocalPullRequestDiffRefusal::Corrupt { cause: Cause::Manifest },
         },
     ] {
         let json = serde_json::to_value(&value).expect("serialize diff outcome");
@@ -324,7 +334,7 @@ fn diff_wire_variants_reject_unknown_tags_and_fields() {
     let refusals = [
         json!({"kind":"Changed","data":{"expected_revision_oid":"expected","observed_revision_oid":"observed"}}),
         json!({"kind":"Missing"}),
-        json!({"kind":"Corrupt","data":{"cause":"bad"}}),
+        json!({"kind":"Corrupt","data":{"cause":"manifest"}}),
     ];
     assert!(!refusals.is_empty());
     for refusal in refusals {
@@ -346,29 +356,34 @@ fn diff_wire_variants_reject_unknown_tags_and_fields() {
 }
 
 #[test]
-fn local_review_ipc_graph_is_exported() {
-    fn exported<T: specta::Type>() {}
-    exported::<LocalRepositoryIdentity>();
-    exported::<LocalPullRequestId>();
-    exported::<LocalCommitOid>();
-    exported::<LocalPullRequestRevisionOid>();
-    exported::<LocalPullRequestRecord>();
-    exported::<LocalPullRequestState>();
-    exported::<LocalPullRequestSource>();
-    exported::<CreateLocalPullRequestRequest>();
-    exported::<AdvanceLocalPullRequestHeadRequest>();
-    exported::<OpenLocalPullRequestRequest>();
-    exported::<ListLocalPullRequestsRequest>();
-    exported::<ReadLocalPullRequestDiffRequest>();
-    exported::<LocalPullRequestProjection>();
-    exported::<LocalPullRequestCreateOutcome>();
-    exported::<LocalPullRequestOpenOutcome>();
-    exported::<LocalPullRequestListOutcome>();
-    exported::<LocalPullRequestAdvanceOutcome>();
-    exported::<LocalPullRequestCreateRefusal>();
-    exported::<LocalPullRequestAdvanceRefusal>();
-    exported::<LocalPullRequestReadRefusal>();
-    exported::<LocalPullRequestDiff>();
-    exported::<ReadLocalPullRequestDiffOutcome>();
-    exported::<LocalPullRequestDiffRefusal>();
+fn unavailable_local_check_status_has_a_typed_wire_payload() {
+    let status = LocalCheckStatus::Unavailable { reason: "manifest missing".to_owned() };
+    let value = round_trip(status);
+    assert_eq!(value, json!({"kind":"Unavailable","data":{"reason":"manifest missing"}}));
+}
+
+#[test]
+fn teardown_failed_local_check_preserves_success_and_typed_residue_on_wire() {
+    let status = LocalCheckStatus::TeardownFailed {
+        exit_code: CHECK_SUCCESS_EXIT,
+        session_id: MicroVmSessionId::try_from(CHECK_SESSION_ID.to_owned()).expect("session id"),
+        residue: vec![TeardownResidue {
+            kind: ResidueKind::VmProcess,
+            identifier: CHECK_SESSION_ID.to_owned(),
+        }],
+    };
+    let value = round_trip(status);
+    let residue = value["data"]["residue"].as_array().expect("typed residue array");
+    assert!(residue.len() >= CHECK_RESIDUE_FLOOR);
+    assert_eq!(
+        value,
+        json!({
+            "kind": "TeardownFailed",
+            "data": {
+                "exitCode": CHECK_SUCCESS_EXIT,
+                "sessionId": CHECK_SESSION_ID,
+                "residue": [{ "kind": "vmProcess", "identifier": CHECK_SESSION_ID }],
+            },
+        })
+    );
 }

@@ -128,7 +128,16 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
         },
         ["kind", "point", "reason"]
     );
-    check!(JobPhase, JobPhase::Failed { detail: "revwalk".into() }, ["detail", "kind"]);
+    check!(
+        JobPhase,
+        JobPhase::Failed { detail: "revwalk".into(), code: None },
+        ["code", "detail", "kind"]
+    );
+    check!(
+        JobPhase,
+        JobPhase::Failed { detail: "workers busy".into(), code: Some("index_busy".into()) },
+        ["code", "detail", "kind"]
+    );
     check!(
         JobProgress,
         JobProgress {
@@ -156,6 +165,25 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
     );
     check!(GraphCursor, cursor(), ["position", "snapshotId"]);
     check!(
+        GraphRefsPageRequest,
+        GraphRefsPageRequest { snapshot_id: "snapshot-1".into(), offset: 25 },
+        ["offset", "snapshotId"]
+    );
+    check!(
+        GraphRefsPage,
+        GraphRefsPage {
+            snapshot_id: "snapshot-1".into(),
+            refs: vec![GraphPageRef {
+                full_name: "refs/heads/main".into(),
+                target_sha: "a1b2c3".into(),
+                is_head: true,
+            }],
+            total_refs: 1,
+            next_offset: Some(1),
+        },
+        ["nextOffset", "refs", "snapshotId", "totalRefs"]
+    );
+    check!(
         GraphSeedFilter,
         GraphSeedFilter { hidden_refs: vec!["refs/heads/topic".into()], solo_ref: None },
         ["hiddenRefs", "soloRef"]
@@ -179,28 +207,52 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
     check!(
         GraphPage,
         GraphPage {
+            refs: Vec::new(),
             snapshot_id: "snapshot-1".into(),
             nodes: vec![commit_node()],
             layout: Vec::new(),
             opening_rails: Vec::new(),
+            open_lanes: Default::default(),
             next_cursor: Some(cursor()),
             has_more: true,
             truncation: Some(GraphTruncation::ResponseSizeBudgetExhausted),
         },
-        ["hasMore", "layout", "nextCursor", "nodes", "openingRails", "snapshotId", "truncation"]
+        [
+            "hasMore",
+            "layout",
+            "nextCursor",
+            "nodes",
+            "openLanes",
+            "openingRails",
+            "refs",
+            "snapshotId",
+            "truncation"
+        ]
     );
     check!(
         GraphPage,
         GraphPage {
+            refs: Vec::new(),
             snapshot_id: "snapshot-2".into(),
             nodes: Vec::new(),
             layout: Vec::new(),
             opening_rails: Vec::new(),
+            open_lanes: Default::default(),
             next_cursor: None,
             has_more: false,
             truncation: None,
         },
-        ["hasMore", "layout", "nextCursor", "nodes", "openingRails", "snapshotId", "truncation"]
+        [
+            "hasMore",
+            "layout",
+            "nextCursor",
+            "nodes",
+            "openLanes",
+            "openingRails",
+            "refs",
+            "snapshotId",
+            "truncation"
+        ]
     );
     check!(HunkLineSelection, HunkLineSelection::WholeHunk, ["kind"]);
     check!(
@@ -247,7 +299,10 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
         WorktreeViewState {
             graph_seed_filter: None,
             working_comparison: WorktreeInspectionComparison::WorkdirToIndex,
-            graph_scroll_top: 840,
+            graph_scroll_anchor: Some(shared_types::HistoryScrollAnchor {
+                sha: "a1b2c3".into(),
+                offset: 11
+            }),
             diff_scroll_top: 128,
             diff_scroll_left: 0,
             worktree_path: "/repo/tree".into(),
@@ -273,7 +328,7 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
             "explorerQuery",
             "explorerSections",
             "graphReveal",
-            "graphScrollTop",
+            "graphScrollAnchor",
             "graphSeedFilter",
             "inspection",
             "layout",

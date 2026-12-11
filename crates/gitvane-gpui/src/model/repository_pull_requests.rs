@@ -1,0 +1,1300 @@
+use std::collections::HashMap;
+use std::ops::Range;
+
+use git_engine::{LocalPullRequest, LocalPullRequestState};
+use gitvane_core::pull_request_teams::ConnectionViewerTeams;
+use gitvane_core::repository_pull_requests::{
+    LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
+};
+use providers::avatar::{AvatarOrigin, AvatarUnavailable};
+use shared_errors::{Error, Result};
+use shared_types::durable::SurfaceDensity;
+use shared_types::pr_query::PrQueryState;
+use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
+use shared_types::pull_request_ipc::{
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrStaleReason, PrSyncStatus,
+    PrSyncSummary,
+};
+use shared_types::saved_pr_view_ipc::SavedPrViewInput;
+use shared_types::{PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
+
+use super::ci_insights::CiInsightsBody;
+use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
+use super::menu_highlight::HighlightStep;
+use super::pr_list_query::{
+    FacetKey, FacetOption, FacetRefusal, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey,
+    splice_token, suggestions,
+};
+use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView, ViewScope};
+use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
+use super::provider_review::{ReviewLookup, ReviewTarget};
+use super::pull_request_actions::PullRequestBarState;
+use super::pull_request_preview::{
+    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
+};
+use super::pull_requests::{
+    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture,
+    author_text, change_pill, row_detail, row_head, updated_ago,
+};
+use super::repository::LoadGate;
+use crate::atoms::BadgeTone;
+use crate::copy;
+use crate::element_ids::REPO_PR_ROW_PREFIX;
+use crate::theme;
+
+pub const SEARCH_WALK_MAX_PAGES: u32 = 8;
+
+fn search_budget(query: &PrListQuery) -> u32 {
+    if query.narrows_beyond_state() { SEARCH_WALK_MAX_PAGES } else { 0 }
+}
+
+pub(super) fn count_text(count: usize, partial: bool) -> String {
+    if partial {
+        format!("{count}{}", copy::REPO_PR_COUNT_PARTIAL_SUFFIX)
+    } else {
+        count.to_string()
+    }
+}
+
+pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
+    match reason {
+        NotLinkedReason::Unavailable => copy::REPO_PR_NOT_LINKED_UNAVAILABLE,
+        NotLinkedReason::Superseded => copy::REPO_PR_NOT_LINKED_SUPERSEDED,
+        NotLinkedReason::RemoteSession => copy::REPO_PR_NOT_LINKED_REMOTE_SESSION,
+        NotLinkedReason::UnrecognizedRemotes => copy::REPO_PR_NOT_LINKED_UNRECOGNIZED,
+        NotLinkedReason::UnconnectedHost => copy::REPO_PR_NOT_LINKED_HOST,
+        NotLinkedReason::UnconnectedAccount => copy::REPO_PR_NOT_LINKED_ACCOUNT,
+        NotLinkedReason::UnverifiedCandidate => copy::REPO_PR_NOT_LINKED_UNVERIFIED,
+        NotLinkedReason::SignInRequired => copy::REPO_PR_NOT_LINKED_SIGN_IN,
+    }
+}
+
+fn stale_remote_line(stale: &StaleRemoteUrl) -> String {
+    format!(
+        "{}{}{}{}{}",
+        copy::REPO_PR_STALE_REMOTE_PREFIX,
+        stale.remote_full_path,
+        copy::REPO_PR_STALE_REMOTE_TO,
+        stale.current_full_path,
+        copy::REPO_PR_STALE_REMOTE_SUFFIX
+    )
+}
+
+fn loaded_state_views<'a>(
+    body: &'a Option<RepositoryPullRequestsBody>,
+    state_views: &'a HashMap<PullRequestStateFilter, LinkedView>,
+    active: PullRequestStateFilter,
+) -> Vec<(PullRequestStateFilter, &'a LinkedView)> {
+    let Some(RepositoryPullRequestsBody::Linked(view)) = body else {
+        return Vec::new();
+    };
+    PullRequestStateFilter::ORDERED
+        .iter()
+        .filter_map(|option| {
+            let source = if *option == active { Some(view) } else { state_views.get(option) };
+            source.filter(|source| !source.loading).map(|source| (*option, source))
+        })
+        .collect()
+}
+
+fn segment_counts(
+    loaded: &[(PullRequestStateFilter, &LinkedView)],
+    query: &PrListQuery,
+) -> StateCounts {
+    let segment_query = query.without_state();
+    PullRequestStateFilter::ORDERED.map(|option| {
+        loaded.iter().find(|(state, _)| *state == option).map(|(_, source)| {
+            let count = source.rows.iter().filter(|row| segment_query.admits(row)).count();
+            count_text(count, source.has_more)
+        })
+    })
+}
+
+fn team_scope<'a>(
+    stored: &'a HashMap<String, ViewerTeams>,
+    repository: &ProviderRepository,
+) -> TeamScope<'a> {
+    TeamScope::of(stored.get(&repository.connection_id), &repository.full_path)
+}
+
+fn linked_row(
+    pull_request: &NormalizedPullRequest,
+    repository: &ProviderRepository,
+    viewer: Option<&str>,
+    scope: &TeamScope<'_>,
+    origin: &AvatarOrigin,
+    now_seconds: i64,
+) -> Result<PullRequestRowView> {
+    let number = u64::try_from(pull_request.number)
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
+    let signals = ViewerSignals::of(pull_request, viewer, scope);
+    let requested = signals
+        .review_requested
+        .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
+    let detail = row_detail(pull_request, origin, now_seconds);
+    let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
+    let decision = detail.decision.clone();
+    let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
+    let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
+    Ok(PullRequestRowView {
+        key: format!("{REPO_PR_ROW_PREFIX}{number}"),
+        connection_id: repository.connection_id.clone(),
+        repository_remote_id: repository.remote_id.clone(),
+        title: pull_request.title.clone(),
+        repository: repository.full_path.clone(),
+        number,
+        reference: format!("{} #{number}", repository.full_path),
+        pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
+        author: Some(author_text(pull_request.author.as_deref())),
+        author_picture: author_picture(pull_request, origin),
+        avatar_origin: origin.clone(),
+        account: None,
+        account_unavailable: false,
+        updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
+        web_url: None,
+        repository_web_url: Some(repository.web_url.clone()),
+        repository_can_write: Some(repository.can_write),
+        head: row_head(pull_request),
+        detail,
+        viewer: signals,
+        facts: RowFacts::of(pull_request),
+    })
+}
+
+pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
+    let state = match record.state {
+        LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
+        LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,
+    };
+    LocalRowView {
+        id: record.id.as_str().to_owned(),
+        title: record.title.clone(),
+        reference: format!("{}{}{}", record.id.as_str(), copy::REPO_PR_LOCAL_SEPARATOR, state),
+        revision: record.revision,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalRowView {
+    pub id: String,
+    pub title: String,
+    pub reference: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrDensity {
+    Comfortable,
+    Compact,
+}
+
+impl PrDensity {
+    pub fn current() -> Self {
+        match theme::palette().density {
+            SurfaceDensity::Compact => Self::Compact,
+            SurfaceDensity::Comfortable | SurfaceDensity::Spacious => Self::Comfortable,
+        }
+    }
+
+    pub fn row_height_px(self) -> f32 {
+        match self {
+            Self::Comfortable => theme::ROW_H_THREE_PX,
+            Self::Compact => theme::ROW_H_PX,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum PullRequestStateFilter {
+    #[default]
+    Open,
+    Closed,
+    Merged,
+}
+
+pub const STATE_FILTER_COUNT: usize = 3;
+
+pub type StateCounts = [Option<String>; STATE_FILTER_COUNT];
+
+const NO_COUNT: Option<String> = None;
+
+pub const NO_COUNTS: StateCounts = [NO_COUNT; STATE_FILTER_COUNT];
+
+impl PullRequestStateFilter {
+    pub const ORDERED: [Self; STATE_FILTER_COUNT] = [Self::Open, Self::Closed, Self::Merged];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Open => copy::REPO_PR_STATE_OPEN,
+            Self::Closed => copy::REPO_PR_STATE_CLOSED,
+            Self::Merged => copy::REPO_PR_STATE_MERGED,
+        }
+    }
+
+    pub fn empty_detail(self) -> String {
+        copy::repo_pr_empty(self.label())
+    }
+
+    pub fn query_state(self) -> PrQueryState {
+        match self {
+            Self::Open => PrQueryState::Open,
+            Self::Closed => PrQueryState::Closed,
+            Self::Merged => PrQueryState::Merged,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestFilter {
+    pub query: String,
+    pub parsed: PrListQuery,
+    pub state: PullRequestStateFilter,
+}
+
+impl PullRequestFilter {
+    fn matches(&self, row: &PullRequestRowView) -> bool {
+        self.parsed.admits(row)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncIndicator {
+    Stale,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreshnessView {
+    pub indicator: Option<SyncIndicator>,
+    pub fetched_at: Option<i64>,
+}
+
+fn freshness_view(freshness: &PrCacheFreshness) -> FreshnessView {
+    let (indicator, fetched_at) = match freshness {
+        PrCacheFreshness::Fresh { fetched_at } => (None, Some(*fetched_at)),
+        PrCacheFreshness::Stale {
+            fetched_at,
+            reason: PrStaleReason::RefreshInProgress | PrStaleReason::RefreshStalled,
+        } => (Some(SyncIndicator::Stale), *fetched_at),
+        PrCacheFreshness::Stale { fetched_at, .. } => (Some(SyncIndicator::Failed), *fetched_at),
+        PrCacheFreshness::Offline => (Some(SyncIndicator::Failed), None),
+    };
+    FreshnessView { indicator, fetched_at }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedView {
+    pub rows: Vec<PullRequestRowView>,
+    pub freshness: FreshnessView,
+    pub stale_remote: Option<String>,
+    pub truncated: bool,
+    pub loading: bool,
+    pub page: u32,
+    pub has_more: bool,
+    pub paging: bool,
+    pub counts: StateCounts,
+}
+
+impl LinkedView {
+    pub fn row(&self, number: u64) -> Option<&PullRequestRowView> {
+        self.rows.iter().find(|row| row.number == number)
+    }
+
+    pub fn visible(&self, filter: &PullRequestFilter) -> Vec<&PullRequestRowView> {
+        let mut rows: Vec<&PullRequestRowView> =
+            self.rows.iter().filter(|row| filter.matches(row)).collect();
+        filter.parsed.sort(&mut rows);
+        rows
+    }
+
+    pub fn visible_count(&self, filter: &PullRequestFilter) -> usize {
+        self.rows.iter().filter(|row| filter.matches(row)).count()
+    }
+}
+
+fn has_more(page: &PrPageResponse) -> bool {
+    u32::try_from(page.returned) == Ok(page.limit)
+        && u64::from(page.page + 1) * u64::from(page.limit) < u64::from(PULL_REQUEST_LIST_LIMIT)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryPullRequestsBody {
+    Notice { line: &'static str, detail: Option<String> },
+    Local(Vec<LocalRowView>),
+    Linked(LinkedView),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryPullRequestsAction {
+    Sync,
+    Select(u64),
+    PlanStack,
+    RefreshCi,
+    EditLocal(LocalPullRequestField, String),
+    SetStateFilter(PullRequestStateFilter),
+    StartViewNaming,
+    EditViewName(String),
+    SubmitViewName,
+    CancelViewName,
+    RemoveView(String),
+    CreateLocal,
+    CancelLocal,
+    SetLocalMenu(Option<LocalPullRequestField>),
+    PickLocal(LocalPullRequestField, String),
+    OpenLocal(String),
+    Bar(PullRequestBarAction),
+    PickSuggestion(String),
+    CloseSuggestions,
+    ReplaceToken { span: Range<usize>, original: String, fix: String },
+    SetQuery(String),
+    SelectView(String, ViewScope),
+    SetFacetMenu(Option<PrFacet>),
+    ToggleFacet(FacetKey, String),
+    Preview(PreviewSide, PreviewAction),
+    Comparison(ComparisonAction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncOutcome {
+    pub notice: Option<&'static str>,
+    pub reload: bool,
+    pub failed: bool,
+    pub skipped: usize,
+}
+
+pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
+    let (notice, reload, failed) = match summary {
+        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => (None, true, false),
+        PrSyncSummary::Synced { status: PrSyncStatus::Partial, .. } => {
+            (Some(copy::REPO_PR_SYNC_PARTIAL), true, false)
+        }
+        PrSyncSummary::Synced { status: PrSyncStatus::Failed, .. } => {
+            (Some(copy::REPO_PR_SYNC_FAILED_STATUS), true, true)
+        }
+        PrSyncSummary::Unsupported => (Some(copy::REPO_PR_SYNC_UNSUPPORTED), false, false),
+    };
+    let skipped = match summary {
+        PrSyncSummary::Synced { skipped, .. } => *skipped,
+        PrSyncSummary::Unsupported => 0,
+    };
+    SyncOutcome { notice, reload, failed, skipped }
+}
+
+pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
+    match freshness {
+        PrCacheFreshness::Fresh { .. } => false,
+        PrCacheFreshness::Offline => true,
+        PrCacheFreshness::Stale { fetched_at, reason } => {
+            fetched_at.is_none() && *reason != PrStaleReason::RefreshInProgress
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenCount {
+    Loading,
+    Known(String),
+    Unknown,
+}
+
+#[derive(Default)]
+pub struct RepositoryPullRequestsModel {
+    gate: LoadGate,
+    loading: bool,
+    body: Option<RepositoryPullRequestsBody>,
+    repository: Option<ProviderRepository>,
+    syncing: bool,
+    sync_refresh_failed: bool,
+    sync_wanted: bool,
+    sync_backoff: bool,
+    search_pages_left: u32,
+    scroll_offset: f32,
+    page_failed: bool,
+    resync: bool,
+    selected: Option<u64>,
+    ci: Option<CiInsightsBody>,
+    bar: PullRequestBarState,
+    local_form: LocalPullRequestForm,
+    preview: PreviewModel,
+    comparison: PreviewComparison,
+    filter: PullRequestFilter,
+    matched_count: usize,
+    suggestions: Vec<Suggestion>,
+    suggestions_open: bool,
+    highlighted: Option<String>,
+    query_cursor: usize,
+    caret_request: Option<usize>,
+    facet_open: Option<PrFacet>,
+    facet_filter: String,
+    facet_options: Vec<FacetOption>,
+    state_views: HashMap<PullRequestStateFilter, LinkedView>,
+    open_backfill: bool,
+    views: PrSavedViews,
+    viewers: HashMap<String, String>,
+    viewer_teams: HashMap<String, ViewerTeams>,
+    viewer_teams_loaded: bool,
+    provider_kinds: HashMap<String, ProviderKind>,
+}
+
+impl RepositoryPullRequestsModel {
+    pub fn local_form(&self) -> &LocalPullRequestForm {
+        &self.local_form
+    }
+
+    pub fn local_form_mut(&mut self) -> &mut LocalPullRequestForm {
+        &mut self.local_form
+    }
+
+    pub fn filter(&self) -> &PullRequestFilter {
+        &self.filter
+    }
+
+    pub fn matched_count(&self) -> usize {
+        self.matched_count
+    }
+
+    fn refresh_matched_count(&mut self) {
+        self.matched_count = self.visible_count();
+    }
+
+    pub fn set_query(&mut self, query: String) {
+        self.query_cursor = query.len();
+        self.apply_query(query);
+        self.close_suggestions();
+    }
+
+    fn apply_query(&mut self, query: String) {
+        self.filter.parsed = PrListQuery::parse(&query);
+        self.search_pages_left = search_budget(&self.filter.parsed);
+        self.page_failed = false;
+        self.filter.query = query;
+        self.refresh_matched_count();
+        self.retain_selection();
+        self.recount_segments();
+        self.refresh_facet();
+    }
+
+    pub fn select_view(&mut self, query: String, scope: ViewScope) -> bool {
+        self.set_query(query);
+        match scope {
+            ViewScope::KeepSegment => false,
+            ViewScope::Set(state) => self.set_state_filter(state),
+        }
+    }
+
+    pub fn edit_query(&mut self, query: String, cursor: Option<usize>) {
+        self.apply_query(query);
+        match cursor {
+            Some(cursor) => {
+                self.query_cursor = cursor;
+                self.suggestions_open = true;
+                self.refresh_suggestions();
+            }
+            None => self.close_suggestions(),
+        }
+    }
+
+    pub fn suggestions(&self) -> &[Suggestion] {
+        &self.suggestions
+    }
+
+    pub fn suggestions_open(&self) -> bool {
+        self.suggestions_open && !self.suggestions.is_empty()
+    }
+
+    pub fn highlighted_suggestion(&self) -> Option<usize> {
+        let first = (!self.suggestions.is_empty()).then_some(0);
+        self.highlighted
+            .as_ref()
+            .and_then(|label| self.suggestions.iter().position(|item| item.label == *label))
+            .or(first)
+    }
+
+    pub fn close_suggestions(&mut self) {
+        self.suggestions_open = false;
+        self.suggestions.clear();
+        self.highlighted = None;
+    }
+
+    pub fn step_suggestion(&mut self, step: HighlightStep) {
+        let count = self.suggestions.len();
+        let Some(current) = self.highlighted_suggestion() else {
+            return;
+        };
+        let target = match step {
+            HighlightStep::First => 0,
+            HighlightStep::Last => count - 1,
+            HighlightStep::Next => (current + 1) % count,
+            HighlightStep::Previous => (current + count - 1) % count,
+        };
+        self.highlighted = self.suggestions.get(target).map(|item| item.label.clone());
+    }
+
+    pub fn replace_token(&mut self, span: Range<usize>, original: &str, fix: &str) -> Result<()> {
+        let query = &self.filter.query;
+        let stale = || Error::Validation { reason: copy::PR_QUERY_EDIT_STALE.to_owned() };
+        if query.get(span.clone()) != Some(original) {
+            return Err(stale());
+        }
+        let edit = splice_token(query, span, fix).ok_or_else(stale)?;
+        self.edit_query(edit.query, None);
+        self.caret_request = Some(edit.caret);
+        Ok(())
+    }
+
+    pub fn accept_suggestion(&mut self, label: &str) -> bool {
+        let Some(item) = self.suggestions.iter().find(|item| item.label == label) else {
+            return false;
+        };
+        let (applied, caret, completes_term) =
+            (item.applied.clone(), item.caret, item.completes_term);
+        self.edit_query(applied, Some(caret));
+        self.caret_request = Some(caret);
+        if completes_term {
+            self.close_suggestions();
+        }
+        true
+    }
+
+    pub fn accept_highlighted_suggestion(&mut self) -> bool {
+        let label = self
+            .highlighted_suggestion()
+            .and_then(|index| self.suggestions.get(index))
+            .map(|item| item.label.clone());
+        label.is_some_and(|label| self.accept_suggestion(&label))
+    }
+
+    pub fn take_caret_request(&mut self) -> Option<usize> {
+        self.caret_request.take()
+    }
+
+    fn refresh_suggestions(&mut self) {
+        if !self.suggestions_open {
+            return;
+        }
+        let rows = loaded_rows(self.body.as_ref());
+        match suggestions(&self.filter.query, self.query_cursor, &rows) {
+            Some(items) if !items.is_empty() => self.suggestions = items,
+            _ => self.close_suggestions(),
+        }
+    }
+
+    pub fn facet_open(&self) -> Option<PrFacet> {
+        self.facet_open
+    }
+
+    pub fn facet_filter(&self) -> &str {
+        &self.facet_filter
+    }
+
+    pub fn facet_options(&self) -> &[FacetOption] {
+        &self.facet_options
+    }
+
+    pub fn set_facet_menu(&mut self, facet: Option<PrFacet>) {
+        self.facet_open = facet;
+        self.facet_filter.clear();
+        self.refresh_facet();
+    }
+
+    pub fn edit_facet_filter(&mut self, text: String) {
+        self.facet_filter = text;
+        self.refresh_facet();
+    }
+
+    pub fn toggle_facet(
+        &mut self,
+        option: FacetKey,
+        value: &str,
+    ) -> std::result::Result<(), FacetRefusal> {
+        let applied = self.filter.parsed.toggled(&self.filter.query, option, value)?;
+        self.set_query(applied);
+        if option.key == TermKey::Sort {
+            self.set_facet_menu(None);
+        }
+        Ok(())
+    }
+
+    fn refresh_facet(&mut self) {
+        self.facet_options = match self.facet_open {
+            Some(facet) => {
+                let rows = loaded_rows(self.body.as_ref());
+                self.filter.parsed.facet_options(facet, &self.facet_filter, &rows)
+            }
+            None => Vec::new(),
+        };
+    }
+
+    pub fn set_state_filter(&mut self, state: PullRequestStateFilter) -> bool {
+        let previous_state = self.filter.state;
+        let changed = previous_state != state;
+        self.filter.state = state;
+        if let (true, Some(RepositoryPullRequestsBody::Linked(view))) = (changed, &mut self.body) {
+            let mut next = match self.state_views.remove(&state) {
+                Some(cached) => cached,
+                None => LinkedView {
+                    rows: Vec::new(),
+                    freshness: view.freshness.clone(),
+                    stale_remote: view.stale_remote.clone(),
+                    truncated: false,
+                    loading: true,
+                    page: 0,
+                    has_more: false,
+                    paging: false,
+                    counts: NO_COUNTS,
+                },
+            };
+            next.loading = true;
+            next.paging = false;
+            let previous = std::mem::replace(view, next);
+            self.state_views.insert(previous_state, previous);
+            self.selected = None;
+            self.ci = None;
+            self.page_failed = false;
+        }
+        self.search_pages_left = search_budget(&self.filter.parsed);
+        self.page_failed = false;
+        self.refresh_counts();
+        self.refresh_matched_count();
+        if !changed {
+            self.retain_selection();
+        }
+        changed
+    }
+
+    fn refresh_counts(&mut self) {
+        let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
+        self.views.recount(self.filter.state, &loaded);
+        self.recount_segments();
+        self.refresh_suggestions();
+        self.refresh_facet();
+    }
+
+    fn recount_segments(&mut self) {
+        let loaded = loaded_state_views(&self.body, &self.state_views, self.filter.state);
+        let counts = segment_counts(&loaded, &self.filter.parsed);
+        if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
+            view.counts = counts;
+        }
+    }
+
+    fn viewer_login(&self) -> Option<&str> {
+        let repository = self.repository.as_ref()?;
+        self.viewers.get(&repository.connection_id).map(String::as_str)
+    }
+
+    pub fn open_count(&self) -> OpenCount {
+        if self.loading {
+            return OpenCount::Loading;
+        }
+        let Some(RepositoryPullRequestsBody::Linked(active)) = &self.body else {
+            return OpenCount::Unknown;
+        };
+        let source = match self.filter.state {
+            PullRequestStateFilter::Open => Some(active),
+            _ => self.state_views.get(&PullRequestStateFilter::Open),
+        };
+        match source {
+            Some(source) if source.loading => OpenCount::Loading,
+            Some(source) => {
+                let open = |row: &&PullRequestRowView| row.detail.state == Some(PrQueryState::Open);
+                OpenCount::Known(count_text(
+                    source.rows.iter().filter(open).count(),
+                    source.has_more,
+                ))
+            }
+            None if self.open_backfill => OpenCount::Loading,
+            None => OpenCount::Unknown,
+        }
+    }
+
+    pub fn view_chips(&self) -> Vec<ViewChipView> {
+        self.views.chips(&self.filter.query, self.filter.state, self.teams_unknown())
+    }
+
+    fn teams_unknown(&self) -> bool {
+        self.viewer_teams_loaded
+            && self.repository.as_ref().is_some_and(|repository| {
+                self.provider_kinds.get(&repository.connection_id) == Some(&ProviderKind::GitHub)
+                    && !self.viewer_teams.contains_key(&repository.connection_id)
+            })
+    }
+
+    pub fn view_naming(&self) -> Option<&str> {
+        self.views.naming()
+    }
+
+    pub fn begin_view_naming(&mut self) -> Result<()> {
+        let login = self.viewer_login().map(str::to_owned);
+        self.views.begin_naming(&self.filter.parsed, login.as_deref())
+    }
+
+    pub fn edit_view_name(&mut self, text: String) {
+        self.views.edit_name(text);
+    }
+
+    pub fn cancel_view_naming(&mut self) {
+        self.views.cancel_naming();
+    }
+
+    pub fn prepare_view_save(&self) -> Result<(String, SavedPrViewInput)> {
+        self.views.prepare_save(&self.filter.parsed, self.viewer_login())
+    }
+
+    pub fn view_account(&self) -> Result<String> {
+        self.views.account()
+    }
+
+    pub fn views_request(&self) -> Option<(u64, String)> {
+        let repository = self.repository.as_ref()?;
+        Some((self.gate.current(), repository.connection_id.clone()))
+    }
+
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
+        let skipped = self.views.apply(loaded);
+        self.refresh_counts();
+        skipped
+    }
+
+    pub fn admits(&self, generation: u64) -> bool {
+        self.gate.admits(generation)
+    }
+
+    pub fn set_viewer_teams(&mut self, stored: Vec<ConnectionViewerTeams>) {
+        self.viewer_teams =
+            stored.into_iter().map(|record| (record.connection_id, record.teams)).collect();
+        self.viewer_teams_loaded = true;
+    }
+
+    pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
+        self.viewers = accounts
+            .iter()
+            .map(|account| (account.connection_id.clone(), account.login.clone()))
+            .collect();
+        self.provider_kinds =
+            accounts.iter().map(|account| (account.connection_id.clone(), account.kind)).collect();
+    }
+
+    fn avatar_origin(
+        provider_kinds: &HashMap<String, ProviderKind>,
+        repository: &ProviderRepository,
+    ) -> AvatarOrigin {
+        match provider_kinds.get(&repository.connection_id) {
+            Some(kind) => AvatarOrigin::for_connection(*kind, &repository.web_url),
+            None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+        }
+    }
+
+    pub fn deselect(&mut self) {
+        self.selected = None;
+        self.ci = None;
+        self.bar.reset();
+    }
+
+    pub fn bar(&self) -> &PullRequestBarState {
+        &self.bar
+    }
+
+    pub fn bar_mut(&mut self) -> &mut PullRequestBarState {
+        &mut self.bar
+    }
+
+    pub fn preview_mut(&mut self) -> &mut PreviewModel {
+        &mut self.preview
+    }
+
+    pub fn preview_side(&self, side: PreviewSide) -> &PreviewModel {
+        match side {
+            PreviewSide::Head => &self.preview,
+            PreviewSide::Base => &self.comparison.base,
+        }
+    }
+
+    pub fn preview_side_mut(&mut self, side: PreviewSide) -> &mut PreviewModel {
+        match side {
+            PreviewSide::Head => &mut self.preview,
+            PreviewSide::Base => &mut self.comparison.base,
+        }
+    }
+
+    pub fn comparison_mut(&mut self) -> &mut PreviewComparison {
+        &mut self.comparison
+    }
+
+    pub fn preview_panel(&self) -> Option<PreviewPanelView> {
+        self.preview.panel(self.selected)
+    }
+
+    pub fn comparison_view(&self) -> Option<ComparisonView> {
+        self.comparison_view_for(self.selected?)
+    }
+
+    pub fn comparison_view_for(&self, number: u64) -> Option<ComparisonView> {
+        self.comparison.view(number, self.preview.target(number)?)
+    }
+
+    fn clear_preview(&mut self) {
+        self.preview.set_targets(HashMap::new());
+        self.comparison.close();
+        self.comparison.bases.clear();
+    }
+
+    pub fn close(&mut self) {
+        self.gate.begin();
+        self.loading = false;
+    }
+
+    pub fn body(&self) -> Option<&RepositoryPullRequestsBody> {
+        self.body.as_ref()
+    }
+
+    pub fn ci(&self) -> Option<&CiInsightsBody> {
+        self.ci.as_ref()
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.loading
+    }
+
+    pub fn review_for(&self, head_branch: &str, head_oid: &str) -> ReviewLookup {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return ReviewLookup::Unavailable;
+        };
+        view.rows
+            .iter()
+            .find(|row| {
+                row.detail.state == Some(PrQueryState::Open)
+                    && row
+                        .head
+                        .as_ref()
+                        .is_some_and(|head| head.branch == head_branch && head.oid == head_oid)
+            })
+            .map_or(ReviewLookup::Absent, |row| {
+                ReviewLookup::Open(Box::new(ReviewTarget::from_row(row)))
+            })
+    }
+
+    pub fn selected_row(&self) -> Option<&PullRequestRowView> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        view.row(self.selected?)
+    }
+
+    pub fn selected_review_target(&self) -> Option<ReviewTarget> {
+        self.selected_row().map(ReviewTarget::from_row)
+    }
+
+    pub fn syncing(&self) -> bool {
+        self.syncing
+    }
+
+    pub fn begin_load(&mut self) -> u64 {
+        self.repository = None;
+        self.sync_wanted = false;
+        self.state_views.clear();
+        self.open_backfill = false;
+        self.deselect();
+        self.loading = true;
+        self.gate.begin()
+    }
+
+    pub fn begin_reload(&mut self) -> u64 {
+        self.open_backfill = false;
+        self.sync_wanted = false;
+        self.loading = true;
+        self.gate.begin()
+    }
+
+    pub fn sync_refresh_target(&self) -> Option<(u64, ProviderRepository)> {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(_)) if !self.loading => {
+                Some((self.gate.current(), self.repository.clone()?))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn first_sync_refresh_failure(&mut self, generation: u64) -> bool {
+        self.gate.admits(generation) && !std::mem::replace(&mut self.sync_refresh_failed, true)
+    }
+
+    pub fn apply_sync_refresh(
+        &mut self,
+        generation: u64,
+        page: &PrPageResponse,
+        now_seconds: i64,
+    ) -> Result<()> {
+        let (true, false, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), self.loading, &self.repository, &mut self.body)
+        else {
+            return Ok(());
+        };
+        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
+        let scope = team_scope(&self.viewer_teams, repository);
+        let origin = Self::avatar_origin(&self.provider_kinds, repository);
+        let rows = page
+            .items
+            .iter()
+            .map(|item| linked_row(item, repository, viewer, &scope, &origin, now_seconds))
+            .collect::<Result<Vec<_>>>()?;
+        let (targets, bases) = preview_inputs(&page.items)?;
+        let mut fresh = Vec::new();
+        for (item, row) in page.items.iter().zip(rows) {
+            match view.rows.iter().position(|held| i32::try_from(held.number) == Ok(item.number)) {
+                Some(index) => view.rows[index] = row,
+                None => fresh.push(row),
+            }
+        }
+        view.rows.splice(0..0, fresh);
+        view.freshness = freshness_view(&page.freshness);
+        self.preview.extend_targets(targets);
+        self.comparison.bases.extend(bases);
+        self.refresh_counts();
+        self.refresh_matched_count();
+        Ok(())
+    }
+
+    pub fn begin_focus_reload(&mut self) -> Option<(u64, bool)> {
+        if self.loading
+            || !matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))
+            || self.selected.is_some()
+        {
+            return None;
+        }
+        let auto_sync = !self.sync_backoff;
+        Some((self.begin_reload(), auto_sync))
+    }
+
+    pub fn is_linked_to(&self, repository: &ProviderRepository) -> bool {
+        self.repository.as_ref().is_some_and(|linked| {
+            linked.connection_id == repository.connection_id
+                && linked.remote_id == repository.remote_id
+        })
+    }
+
+    pub fn record_sync(&mut self, failed: bool) {
+        self.sync_backoff = failed;
+    }
+
+    pub fn begin_sync(&mut self) -> Option<ProviderRepository> {
+        if self.syncing {
+            return None;
+        }
+        let repository = self.repository.clone()?;
+        self.syncing = true;
+        Some(repository)
+    }
+
+    pub fn begin_auto_sync(&mut self) -> Option<ProviderRepository> {
+        if !std::mem::take(&mut self.sync_wanted) {
+            return None;
+        }
+        if self.syncing {
+            self.resync = true;
+            return None;
+        }
+        self.begin_sync()
+    }
+
+    pub fn finish_sync(&mut self) -> Option<ProviderRepository> {
+        self.syncing = false;
+        self.sync_refresh_failed = false;
+        if !std::mem::take(&mut self.resync) {
+            return None;
+        }
+        self.begin_sync()
+    }
+
+    pub fn fail_load(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            self.loading = false;
+            if let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body {
+                view.loading = false;
+            }
+            self.refresh_counts();
+            self.retain_selection();
+        }
+        admitted
+    }
+
+    pub fn apply_loaded(
+        &mut self,
+        generation: u64,
+        loaded: &RepositoryPullRequests,
+        now_seconds: i64,
+    ) -> Result<()> {
+        if !self.gate.admits(generation) {
+            return Ok(());
+        }
+        self.loading = false;
+        self.page_failed = false;
+        self.repository = None;
+        self.sync_wanted = false;
+        if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
+            self.state_views.clear();
+            self.clear_preview();
+            self.views.apply(None);
+        }
+        self.body = Some(match loaded {
+            RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
+                line: copy::REPO_PR_NOT_LINKED,
+                detail: Some(not_linked_line(*reason).to_owned()),
+            },
+            RepositoryPullRequests::Ambiguous(candidates) => RepositoryPullRequestsBody::Notice {
+                line: copy::REPO_PR_AMBIGUOUS,
+                detail: Some(format!(
+                    "{}{}",
+                    copy::REPO_PR_AMBIGUOUS_PREFIX,
+                    candidates.join(copy::REPO_PR_AMBIGUOUS_SEPARATOR)
+                )),
+            },
+            RepositoryPullRequests::Local(records) => {
+                RepositoryPullRequestsBody::Local(records.iter().map(local_row).collect())
+            }
+            RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
+        });
+        self.search_pages_left = search_budget(&self.filter.parsed);
+        self.refresh_counts();
+        self.refresh_matched_count();
+        self.retain_selection();
+        Ok(())
+    }
+
+    fn retain_selection(&mut self) {
+        let present = match (&self.body, self.selected) {
+            (Some(RepositoryPullRequestsBody::Linked(view)), Some(number)) => {
+                view.visible(&self.filter).iter().any(|row| row.number == number)
+            }
+            _ => false,
+        };
+        if !present {
+            self.deselect();
+        }
+    }
+
+    fn apply_linked(
+        &mut self,
+        linked: &LinkedPullRequests,
+        now_seconds: i64,
+    ) -> Result<RepositoryPullRequestsBody> {
+        let view = self.linked_view(linked, now_seconds)?;
+        let (targets, bases) = preview_inputs(&linked.page.items)?;
+        self.preview.set_targets(targets);
+        self.comparison.bases = bases;
+        self.repository = Some(linked.repository.clone());
+        self.sync_wanted = needs_sync(&linked.page.freshness);
+        Ok(RepositoryPullRequestsBody::Linked(view))
+    }
+
+    fn linked_view(&self, linked: &LinkedPullRequests, now_seconds: i64) -> Result<LinkedView> {
+        let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
+        let scope = team_scope(&self.viewer_teams, &linked.repository);
+        let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
+        let rows = linked
+            .page
+            .items
+            .iter()
+            .map(|item| linked_row(item, &linked.repository, viewer, &scope, &origin, now_seconds))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(LinkedView {
+            rows,
+            freshness: freshness_view(&linked.page.freshness),
+            stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
+            truncated: linked.page.truncated,
+            loading: false,
+            page: linked.page.page,
+            has_more: has_more(&linked.page),
+            paging: false,
+            counts: NO_COUNTS,
+        })
+    }
+
+    pub fn begin_open_backfill(&mut self) -> Option<u64> {
+        let backfill = matches!(self.body, Some(RepositoryPullRequestsBody::Linked(_)))
+            && self.filter.state != PullRequestStateFilter::Open
+            && !self.state_views.contains_key(&PullRequestStateFilter::Open)
+            && !self.open_backfill;
+        if backfill {
+            self.open_backfill = true;
+            return Some(self.gate.current());
+        }
+        None
+    }
+
+    pub fn apply_open_backfill(
+        &mut self,
+        generation: u64,
+        loaded: &RepositoryPullRequests,
+        now_seconds: i64,
+    ) -> Result<()> {
+        if !self.gate.admits(generation) {
+            return Ok(());
+        }
+        self.open_backfill = false;
+        if let RepositoryPullRequests::Linked(linked) = loaded {
+            let view = self.linked_view(linked, now_seconds)?;
+            self.state_views.insert(PullRequestStateFilter::Open, view);
+            self.refresh_counts();
+        }
+        Ok(())
+    }
+
+    pub fn fail_open_backfill(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
+            self.open_backfill = false;
+        }
+        admitted
+    }
+
+    pub fn begin_load_more(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &mut self.body else {
+            return None;
+        };
+        if !view.has_more || view.paging || view.loading || self.page_failed {
+            return None;
+        }
+        view.paging = true;
+        Some((self.gate.current(), self.repository.clone()?, view.page + 1))
+    }
+
+    pub fn begin_search_walk(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        let matched = view.visible_count(&self.filter);
+        if self.search_pages_left == 0 || matched >= REPOSITORY_PULL_REQUEST_PAGE_SIZE as usize {
+            return None;
+        }
+        self.begin_scroll_page()
+    }
+
+    pub fn fail_page(&mut self, generation: u64) {
+        if let (true, Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), &mut self.body)
+        {
+            view.paging = false;
+            self.page_failed = true;
+        }
+    }
+
+    pub fn visible_count(&self) -> usize {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => view.visible_count(&self.filter),
+            _ => 0,
+        }
+    }
+
+    pub fn begin_scroll_page(&mut self) -> Option<(u64, ProviderRepository, u32)> {
+        if self.filter.parsed.narrows_beyond_state() && self.search_pages_left == 0 {
+            return None;
+        }
+        let next = self.begin_load_more()?;
+        self.search_pages_left = self.search_pages_left.saturating_sub(1);
+        Some(next)
+    }
+
+    pub fn rearm_search_on_scroll(&mut self, offset: f32) {
+        if offset != self.scroll_offset {
+            self.scroll_offset = offset;
+            self.search_pages_left = search_budget(&self.filter.parsed);
+        }
+    }
+
+    pub fn apply_page(
+        &mut self,
+        generation: u64,
+        page: &PrPageResponse,
+        now_seconds: i64,
+    ) -> Result<()> {
+        let (true, Some(repository), Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), &self.repository, &mut self.body)
+        else {
+            return Ok(());
+        };
+        view.paging = false;
+        if page.page != view.page + 1 {
+            return Ok(());
+        }
+        let fresh: Vec<&NormalizedPullRequest> = page
+            .items
+            .iter()
+            .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
+            .collect();
+        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
+        let scope = team_scope(&self.viewer_teams, repository);
+        let origin = Self::avatar_origin(&self.provider_kinds, repository);
+        let rows = fresh
+            .iter()
+            .map(|item| linked_row(item, repository, viewer, &scope, &origin, now_seconds))
+            .collect::<Result<Vec<_>>>()?;
+        let (targets, bases) = preview_inputs(&page.items)?;
+        self.preview.extend_targets(targets);
+        self.comparison.bases.extend(bases);
+        view.rows.extend(rows);
+        view.page = page.page;
+        view.has_more = has_more(page);
+        view.truncated |= page.truncated;
+        self.refresh_counts();
+        self.refresh_matched_count();
+        Ok(())
+    }
+
+    pub fn select(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {
+        let repository = self.repository.clone()?;
+        self.selected = Some(number);
+        self.bar.reset();
+        self.ci = Some(CiInsightsBody::Loading);
+        Some((repository, number))
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = None;
+        self.ci = None;
+    }
+
+    pub fn select_adjacent(&mut self, forward: bool) -> Option<(ProviderRepository, u64)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        let numbers: Vec<u64> = view.visible(&self.filter).iter().map(|row| row.number).collect();
+        let last = numbers.len().checked_sub(1)?;
+        let current =
+            self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
+        let next = match (current, forward) {
+            (Some(index), true) => index.saturating_add(1).min(last),
+            (Some(index), false) => index.saturating_sub(1),
+            (None, true) => 0,
+            (None, false) => last,
+        };
+        self.select(numbers.get(next).copied()?)
+    }
+
+    pub fn refresh_ci(&mut self) -> Option<(ProviderRepository, u64)> {
+        let number = self.selected?;
+        self.select(number)
+    }
+
+    pub fn apply_ci(&mut self, number: u64, body: CiInsightsBody) {
+        if self.selected == Some(number) {
+            self.ci = Some(body);
+        }
+    }
+
+    pub fn fail_ci(&mut self, number: u64) {
+        if self.selected == Some(number) {
+            self.ci = None;
+        }
+    }
+}
+
+fn loaded_rows(body: Option<&RepositoryPullRequestsBody>) -> Vec<&PullRequestRowView> {
+    match body {
+        Some(RepositoryPullRequestsBody::Linked(view)) => view.rows.iter().collect(),
+        _ => Vec::new(),
+    }
+}

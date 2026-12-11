@@ -1,13 +1,16 @@
 use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
+use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
-use shared_errors::{Error, ErrorClass};
-use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
+use shared_errors::{Error, ErrorClass, MicroVmRefusal, RemoteCloneRefusal};
+use shared_types::ipc_refusal::{IpcRefusal, refusal};
+use shared_types::remote_clone::CloneFailure;
+use shared_types::remote_protocol::{RpcErrorResponse, RpcFailure, RpcFailureCode};
 use std::error::Error as StdError;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const EXIT_SUCCESS: u8 = 0;
-pub const EXIT_INTERNAL: u8 = 1;
+pub const EXIT_INTERNAL: u8 = 11;
 pub const EXIT_INVALID_INPUT: u8 = 2;
 pub const EXIT_NOT_FOUND: u8 = 3;
 pub const EXIT_REFUSED: u8 = 4;
@@ -15,17 +18,43 @@ pub const EXIT_CONFLICT: u8 = 5;
 pub const EXIT_BUSY: u8 = 6;
 pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
+pub const EXIT_UNAVAILABLE: u8 = 9;
+pub const EXIT_PARTIAL_BUSY: u8 = 10;
 pub const EXIT_GIT_PATHSPEC_UNMATCHED: u8 = 128;
 pub const EXIT_GIT_MAINLINE_REQUIRED: u8 = 128;
+pub const EXIT_GIT_NOT_ANCESTOR: u8 = 1;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
 const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
 const CLAP_ERROR_PREFIX: &str = "error: ";
+const MISSING_REQUIRED_ARGUMENTS: &str = "missing required arguments";
+const MISSING_REQUIRED_ARGUMENT_CONTEXT: &str = "missing required arguments have no names";
 const REMOTE_GIT_OPERATION: &str = "remote_git";
 const TRUNCATED_GIT_STDOUT_MARKER: &str = "[git stdout truncated: bytes omitted]";
 const TRUNCATED_GIT_STDERR_MARKER: &str = "[git stderr truncated: bytes omitted]";
 pub(crate) const INCOMPLETE_CODE: &str = "incomplete_outcome";
 const INCOMPLETE_MESSAGE: &str = "command did not complete";
+const LIVE_CLEANUP_FAILED: &str = "live controller cleanup failed";
+const REVISION_FILE_NOT_FOUND_CODE: &str = "revision_file_not_found";
+const CLONE_FAILURE_CODE: &str = "remote_clone";
+const CLONE_CANCELLED_MESSAGE: &str = "local clone was cancelled";
+
+pub fn settle_live<T>(
+    outcome: Result<T, Failure>,
+    cleanup: Result<(), Failure>,
+) -> Result<(T, Option<String>), Failure> {
+    match (outcome, cleanup) {
+        (Ok(value), Ok(())) => Ok((value, None)),
+        (Ok(value), Err(cleanup)) => {
+            Ok((value, Some(format!("{LIVE_CLEANUP_FAILED}: {}", cleanup.message()))))
+        }
+        (Err(primary), Ok(())) => Err(primary),
+        (Err(primary), Err(cleanup)) => Err(Failure::Settlement {
+            primary: Box::new(primary),
+            cleanup: Box::new(Error::Ipc { detail: cleanup.message() }),
+        }),
+    }
+}
 
 pub fn exit_code(class: ErrorClass) -> u8 {
     match class {
@@ -37,6 +66,7 @@ pub fn exit_code(class: ErrorClass) -> u8 {
         ErrorClass::Busy => EXIT_BUSY,
         ErrorClass::Credential => EXIT_CREDENTIAL,
         ErrorClass::Transport => EXIT_TRANSPORT,
+        ErrorClass::Unavailable => EXIT_UNAVAILABLE,
     }
 }
 
@@ -46,9 +76,13 @@ pub enum Failure {
     LocalWithWarning { error: Box<Error>, warning: String },
     GitProcess { error: Box<Error>, exit_code: u8, stdout: String, stderr: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
-    Settlement { primary: Box<Failure>, cleanup: Error },
+    Host { code: String, class: ErrorClass, message: String },
+    Settlement { primary: Box<Failure>, cleanup: Box<Error> },
     PushUpstream { source: Box<Failure> },
     PartialActions { source: Box<Failure>, actions: String },
+    MicroVmRefused { source: Box<Failure>, refusal: MicroVmRefusal },
+    Clone { failure: CloneFailure, detail: Option<String> },
+    CloneCancelled,
 }
 
 impl From<Error> for Failure {
@@ -62,6 +96,12 @@ impl From<Error> for Failure {
             },
             _ => Self::Local(error),
         }
+    }
+}
+
+impl From<&Error> for Failure {
+    fn from(error: &Error) -> Self {
+        Self::Remote { code: error.code(), class: error.class(), message: error.to_string() }
     }
 }
 
@@ -85,6 +125,22 @@ impl Failure {
                 _ => source.to_string(),
             };
             format!("{argument}: {}", message.split_whitespace().collect::<Vec<_>>().join(" "))
+        } else if error.kind() == ErrorKind::MissingRequiredArgument {
+            let Some(ContextValue::Strings(arguments)) = error.get(ContextKind::InvalidArg) else {
+                return Err(Error::Repo {
+                    operation: CLAP_CONTEXT_OPERATION,
+                    path: None,
+                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
+                });
+            };
+            if arguments.is_empty() {
+                return Err(Error::Repo {
+                    operation: CLAP_CONTEXT_OPERATION,
+                    path: None,
+                    detail: MISSING_REQUIRED_ARGUMENT_CONTEXT.to_owned(),
+                });
+            }
+            format!("{MISSING_REQUIRED_ARGUMENTS}: {}", arguments.join(", "))
         } else {
             let rendered = error.to_string();
             let first_line = rendered.lines().next().ok_or_else(|| Error::Repo {
@@ -97,15 +153,21 @@ impl Failure {
         Ok(Self::Local(Error::Validation { reason }))
     }
 
-    pub fn code(&self) -> &'static str {
+    pub fn code(&self) -> &str {
         match self {
             Self::Local(error) => error.code(),
             Self::LocalWithWarning { error, .. } => error.code(),
             Self::GitProcess { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
+            Self::Host { code, .. } => code,
             Self::Settlement { primary, .. } => primary.code(),
             Self::PushUpstream { source } => source.code(),
             Self::PartialActions { source, .. } => source.code(),
+            Self::MicroVmRefused { source, .. } => source.code(),
+            Self::Clone { failure: CloneFailure::DestinationRefused, .. } => {
+                Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }.code()
+            }
+            Self::Clone { .. } | Self::CloneCancelled => CLONE_FAILURE_CODE,
         }
     }
 
@@ -115,9 +177,21 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.class(),
             Self::GitProcess { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
+            Self::Host { class, .. } => *class,
             Self::Settlement { primary, .. } => primary.class(),
             Self::PushUpstream { source } => source.class(),
             Self::PartialActions { source, .. } => source.class(),
+            Self::MicroVmRefused { source, .. } => source.class(),
+            Self::Clone { failure, .. } => match failure {
+                CloneFailure::DestinationRefused | CloneFailure::DaemonRefused => {
+                    ErrorClass::Refused
+                }
+                CloneFailure::DestinationConflict => ErrorClass::Conflict,
+                CloneFailure::AuthenticationRejected => ErrorClass::Credential,
+                CloneFailure::HostUnreachable => ErrorClass::Transport,
+                CloneFailure::GitFailed => ErrorClass::Internal,
+            },
+            Self::CloneCancelled => ErrorClass::Refused,
         }
     }
 
@@ -127,6 +201,7 @@ impl Failure {
             Self::LocalWithWarning { error, .. } => error.to_string(),
             Self::GitProcess { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
+            Self::Host { message, .. } => message.clone(),
             Self::Settlement { primary, cleanup } => {
                 format!("{}; cleanup failed: {cleanup}", primary.message())
             }
@@ -136,11 +211,20 @@ impl Failure {
             Self::PartialActions { source, actions } => {
                 format!("{}; applied actions:\n{actions}", source.message())
             }
+            Self::MicroVmRefused { source, .. } => source.message(),
+            Self::Clone { failure, detail } => match detail {
+                Some(detail) => format!("local clone {failure:?}: {detail}"),
+                None => format!("local clone {failure:?}"),
+            },
+            Self::CloneCancelled => CLONE_CANCELLED_MESSAGE.to_owned(),
         }
     }
 
     pub fn exit_code(&self) -> u8 {
         match self {
+            Self::Local(Error::RevisionFileNotFound { .. }) => EXIT_REFUSED,
+            Self::Remote { code: REVISION_FILE_NOT_FOUND_CODE, .. } => EXIT_REFUSED,
+            Self::Host { code, .. } if code == REVISION_FILE_NOT_FOUND_CODE => EXIT_REFUSED,
             Self::Local(Error::StagePathspecUnmatched { .. }) => EXIT_GIT_PATHSPEC_UNMATCHED,
             Self::LocalWithWarning { error, .. }
                 if matches!(error.as_ref(), Error::StagePathspecUnmatched { .. }) =>
@@ -151,6 +235,8 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.exit_code(),
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
+            Self::MicroVmRefused { source, .. } => source.exit_code(),
+            Self::Clone { .. } | Self::CloneCancelled => exit_code(self.class()),
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
             )
@@ -165,10 +251,12 @@ impl Failure {
         match self {
             Self::LocalWithWarning { warning, .. } => Some(warning),
             Self::GitProcess { .. } => None,
-            Self::Local(_) | Self::Remote { .. } => None,
+            Self::Local(_) | Self::Remote { .. } | Self::Host { .. } => None,
             Self::Settlement { primary, .. } => primary.warning(),
             Self::PushUpstream { source } => source.warning(),
             Self::PartialActions { source, .. } => source.warning(),
+            Self::MicroVmRefused { source, .. } => source.warning(),
+            Self::Clone { .. } | Self::CloneCancelled => None,
         }
     }
 
@@ -178,12 +266,41 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.git_output(),
             Self::PushUpstream { source } => source.git_output(),
             Self::PartialActions { source, .. } => source.git_output(),
+            Self::MicroVmRefused { source, .. } => source.git_output(),
+            Self::Clone { .. } | Self::CloneCancelled => None,
             _ => None,
+        }
+    }
+
+    pub fn micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
+        match self {
+            Self::Local(error) => micro_vm_refusal_of(error),
+            Self::LocalWithWarning { error, .. } | Self::GitProcess { error, .. } => {
+                micro_vm_refusal_of(error)
+            }
+            Self::MicroVmRefused { refusal, .. } => Some(*refusal),
+            Self::Settlement { primary, .. } => primary.micro_vm_refusal(),
+            Self::PushUpstream { source } | Self::PartialActions { source, .. } => {
+                source.micro_vm_refusal()
+            }
+            Self::Remote { .. } | Self::Host { .. } | Self::Clone { .. } | Self::CloneCancelled => {
+                None
+            }
         }
     }
 
     pub fn from_rpc(failure: RpcErrorResponse) -> Self {
         let error = failure.error;
+        let micro_vm_refusal =
+            error.typed.as_deref().and_then(|typed| micro_vm_refusal_in(typed.refusal()));
+        let remote = Self::from_rpc_failure(error);
+        match micro_vm_refusal {
+            Some(refusal) => Self::MicroVmRefused { source: Box::new(remote), refusal },
+            None => remote,
+        }
+    }
+
+    fn from_rpc_failure(error: RpcFailure) -> Self {
         if let (RpcFailureCode::GitExit, Some(git_exit)) = (error.code, &error.git_exit) {
             return Self::from(Error::GitExit {
                 operation: REMOTE_GIT_OPERATION,
@@ -231,9 +348,23 @@ impl Failure {
             (Err(primary), Ok(())) => Err(primary),
             (Ok(_), Err(cleanup)) => Err(cleanup.into()),
             (Err(primary), Err(cleanup)) => {
-                Err(Self::Settlement { primary: Box::new(primary), cleanup })
+                Err(Self::Settlement { primary: Box::new(primary), cleanup: Box::new(cleanup) })
             }
         }
+    }
+}
+
+fn micro_vm_refusal_of(error: &Error) -> Option<MicroVmRefusal> {
+    micro_vm_refusal_in(refusal(error).as_ref())
+}
+
+fn micro_vm_refusal_in(refusal: Option<&IpcRefusal>) -> Option<MicroVmRefusal> {
+    match refusal {
+        Some(IpcRefusal::AgentRun {
+            reason: shared_types::ipc_refusal::IpcAgentRunRefusal::IsolationUnavailable,
+            micro_vm_refusal,
+        }) => *micro_vm_refusal,
+        _ => None,
     }
 }
 
@@ -246,30 +377,6 @@ fn mark_truncated_git_output(mut output: String, truncated: bool, marker: &str) 
     output
 }
 
-fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
-    match code {
-        RpcFailureCode::InvalidRequest => ("remote_invalid_request", ErrorClass::InvalidInput),
-        RpcFailureCode::MethodNotFound => ("remote_method_not_found", ErrorClass::InvalidInput),
-        RpcFailureCode::InvalidParameters => {
-            ("remote_invalid_parameters", ErrorClass::InvalidInput)
-        }
-        RpcFailureCode::ExecutionFailed => ("remote_execution_failed", ErrorClass::Internal),
-        RpcFailureCode::Unauthorized => ("remote_unauthorized", ErrorClass::Refused),
-        RpcFailureCode::OutcomeUnknown => ("remote_outcome_unknown", ErrorClass::Transport),
-        RpcFailureCode::WorktreeOccupiedByAgent => {
-            ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
-        }
-        RpcFailureCode::RevertMainlineInvalid => {
-            ("revert_mainline_invalid", ErrorClass::InvalidInput)
-        }
-        RpcFailureCode::RevertMainlineRequired => ("revert_mainline_required", ErrorClass::Refused),
-        RpcFailureCode::HostCredentialUnavailable => {
-            ("remote_host_credential_unavailable", ErrorClass::Credential)
-        }
-        RpcFailureCode::GitExit => ("git_exit", ErrorClass::Internal),
-    }
-}
-
 pub fn result_mismatch(command: &'static str) -> Failure {
     Failure::Local(Error::Repo {
         operation: RESULT_MISMATCH_OPERATION,
@@ -278,16 +385,50 @@ pub fn result_mismatch(command: &'static str) -> Failure {
     })
 }
 
+macro_rules! expect_read {
+    ($result:expr, $variant:ident($binding:pat), $command:expr) => {
+        let workspace_runtime::reads::ReadResult::$variant($binding) = $result else {
+            return Err($crate::reply::result_mismatch($command));
+        };
+    };
+}
+
+macro_rules! expect_mutation {
+    ($result:expr, $variant:ident($binding:pat), $command:expr) => {
+        let workspace_runtime::mutations::MutationResult::$variant($binding) = $result else {
+            return Err($crate::reply::result_mismatch($command));
+        };
+    };
+}
+
+macro_rules! expect_variant {
+    ($result:expr, $pattern:pat, $command:expr) => {
+        let $pattern = $result else {
+            return Err($crate::reply::result_mismatch($command));
+        };
+    };
+}
+
+pub(crate) use {expect_mutation, expect_read, expect_variant};
+
+#[derive(Serialize)]
+pub struct OperationResult<T> {
+    pub operation: &'static str,
+    pub data: T,
+}
+
 #[derive(Debug)]
 pub struct Output {
     pub command: &'static str,
     pub result: serde_json::Value,
     pub text: String,
+    pub(crate) content_digest: Option<String>,
     pub(crate) warning: Option<String>,
     stderr: Option<String>,
     exit_class: Option<ErrorClass>,
     exit_status: Option<u8>,
     failure: Option<Failure>,
+    pub raw_text: bool,
 }
 
 impl Output {
@@ -300,16 +441,23 @@ impl Output {
             command,
             result: to_value(result)?,
             text,
+            content_digest: None,
             warning: None,
             stderr: None,
             exit_class: None,
             exit_status: None,
             failure: None,
+            raw_text: false,
         })
     }
 
     pub fn with_exit_class(mut self, class: ErrorClass) -> Self {
         self.exit_class = Some(class);
+        self
+    }
+
+    pub(crate) fn with_content_digest(mut self, digest: String) -> Self {
+        self.content_digest = Some(digest);
         self
     }
 
@@ -400,18 +548,22 @@ pub enum Reply {
     },
     Failure {
         schema_version: u32,
-        code: &'static str,
+        code: String,
         class: &'static str,
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        micro_vm_refusal: Option<MicroVmRefusal>,
         #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
     #[serde(rename = "failure")]
     PartialFailure {
         schema_version: u32,
-        code: &'static str,
+        code: String,
         class: &'static str,
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        micro_vm_refusal: Option<MicroVmRefusal>,
         command: &'static str,
         result: serde_json::Value,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -424,9 +576,10 @@ impl Reply {
         if let Some(failure) = &output.failure {
             return Self::PartialFailure {
                 schema_version: SCHEMA_VERSION,
-                code: failure.code(),
+                code: failure.code().to_owned(),
                 class: failure.class().as_str(),
                 message: failure.message(),
+                micro_vm_refusal: failure.micro_vm_refusal(),
                 command: output.command,
                 result: output.result.clone(),
                 warning: output.warning.clone(),
@@ -454,9 +607,10 @@ impl Reply {
     pub fn failure(failure: &Failure) -> Self {
         Self::Failure {
             schema_version: SCHEMA_VERSION,
-            code: failure.code(),
+            code: failure.code().to_owned(),
             class: failure.class().as_str(),
             message: failure.message(),
+            micro_vm_refusal: failure.micro_vm_refusal(),
             warning: failure.warning().map(str::to_owned),
         }
     }

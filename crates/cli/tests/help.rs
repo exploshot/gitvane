@@ -5,8 +5,6 @@ use common::gv;
 use gitvane_cli::Cli;
 
 const MINIMUM_HELP_ENTRIES: usize = 70;
-const HELP_SECTIONS: [&str; 3] = ["Arguments:", "Options:", "Commands:"];
-const ENTRY_INDENTS: [usize; 2] = [2, 6];
 const START_ENTRY: &str = "[START]";
 
 fn command_paths(command: &clap::Command, path: Vec<String>, paths: &mut Vec<Vec<String>>) {
@@ -20,8 +18,9 @@ fn command_paths(command: &clap::Command, path: Vec<String>, paths: &mut Vec<Vec
 
 #[test]
 fn every_help_entry_has_a_description() {
+    let command = Cli::command();
     let mut paths = Vec::new();
-    command_paths(&Cli::command(), Vec::new(), &mut paths);
+    command_paths(&command, Vec::new(), &mut paths);
     assert!(paths.len() >= 70, "only {} help pages were found", paths.len());
 
     let mut population = 0;
@@ -35,33 +34,42 @@ fn every_help_entry_has_a_description() {
             "{arguments:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let help = String::from_utf8(output.stdout).unwrap();
-        let mut in_section = false;
-        for line in help.lines() {
-            if HELP_SECTIONS.contains(&line) {
-                in_section = true;
-                continue;
-            }
-            if line.is_empty() {
-                in_section = false;
-                continue;
-            }
-            let indent = line.len() - line.trim_start().len();
-            if !in_section || !ENTRY_INDENTS.contains(&indent) {
-                continue;
-            }
+        assert!(!output.stdout.is_empty(), "{arguments:?} printed no help");
+        let page = path.iter().fold(&command, |page, name| {
+            page.find_subcommand(name).expect("listed help subcommand")
+        });
+        for argument in page.get_arguments() {
             population += 1;
-            let entry = line.trim_start();
-            let has_description = entry
-                .split_once("  ")
-                .is_some_and(|(_, description)| !description.trim().is_empty());
-            if !has_description {
-                missing.push(format!("gv {}: {entry}", path.join(" ")));
+            if argument.get_help().or_else(|| argument.get_long_help()).is_none() {
+                missing.push(format!("gv {}: {}", path.join(" "), argument.get_id()));
+            }
+        }
+        for child in page.get_subcommands() {
+            population += 1;
+            if child.get_about().or_else(|| child.get_long_about()).is_none() {
+                missing.push(format!("gv {}: {}", path.join(" "), child.get_name()));
             }
         }
     }
     assert!(population >= MINIMUM_HELP_ENTRIES, "only {population} help entries were found");
     assert!(missing.is_empty(), "help entries without descriptions:\n{}", missing.join("\n"));
+}
+
+#[test]
+fn jira_read_help_describes_routes_and_arguments() {
+    let command = Cli::command();
+    let issue = command.find_subcommand("issue").expect("issue command");
+    let jira = issue.find_subcommand("jira").expect("Jira command");
+    for (name, argument) in [("list", "project_key"), ("show", "issue_id"), ("search", "jql")] {
+        let route = jira.find_subcommand(name).expect("Jira read command");
+        assert!(route.get_about().is_some(), "{name} has no description");
+        assert!(
+            route
+                .get_arguments()
+                .any(|entry| { entry.get_id().as_str() == argument && entry.get_help().is_some() }),
+            "{name} has no {argument} description"
+        );
+    }
 }
 
 #[test]

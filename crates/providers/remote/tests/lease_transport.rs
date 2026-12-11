@@ -24,7 +24,6 @@ type Fallible<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(5);
 const GRANT: &str = "fixture-grant-one";
 const LEASE: &str = "0123456789abcdef0123456789abcdef";
-const CLOSED: &str = "remote connection closed";
 
 #[derive(Default)]
 struct State {
@@ -61,9 +60,11 @@ impl ReadHandler for Fixture {
         self.0.executed.fetch_add(1, Ordering::SeqCst);
         self.0.release.notified().await;
         let result = match request.params {
-            LeaseControlOperation::List {} => Ok(LeaseControlResult::Listed {
-                leases: RemoteLeaseList::try_from(Vec::<AgentWorktreeLease>::new())?,
-            }),
+            LeaseControlOperation::List {} | LeaseControlOperation::ListRepository {} => {
+                Ok(LeaseControlResult::Listed {
+                    leases: RemoteLeaseList::try_from(Vec::<AgentWorktreeLease>::new())?,
+                })
+            }
             LeaseControlOperation::Break { lease_id } => {
                 Ok(LeaseControlResult::BreakRequested { lease_id })
             }
@@ -156,10 +157,10 @@ async fn break_with_a_lost_response_is_outcome_unknown() -> TestResult {
 }
 
 #[tokio::test]
-async fn list_with_a_lost_response_stays_a_retryable_transport_failure() -> TestResult {
+async fn list_with_a_lost_response_reports_a_closed_peer() -> TestResult {
     let response = interrupted(LeaseControlOperation::List {}).await?;
     assert!(
-        matches!(&response, Err(Error::RemoteTransport { reason }) if *reason == CLOSED),
+        matches!(&response, Err(Error::RemotePeerClosed)),
         "a read-only list must stay retryable, got {response:?}"
     );
     Ok(())

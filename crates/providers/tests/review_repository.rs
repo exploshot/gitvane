@@ -1,3 +1,4 @@
+use providers::transport::SpendCaller;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -91,7 +92,7 @@ fn client(account: &AccountScope) -> (ApiClient, Arc<NoNetwork>) {
         ApiToken::new(TOKEN).unwrap(),
     )
     .unwrap();
-    (ApiClient::new(credential, transport.clone()).unwrap(), transport)
+    (ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh).unwrap(), transport)
 }
 
 #[test]
@@ -221,7 +222,8 @@ async fn credential_secret_never_enters_url_argv_log_or_error() {
     )
     .unwrap();
     let transport = Arc::new(NoNetwork(AtomicUsize::new(0)));
-    let oauth_client = ApiClient::new(credential, transport.clone()).unwrap();
+    let oauth_client =
+        ApiClient::new(credential, transport.clone(), SpendCaller::ManualRefresh).unwrap();
     let oauth =
         oauth_client.review_repository_credentials(&identity, "account-login").await.unwrap();
     let remote = RemoteIdentity::parse(identity.remote().url()).unwrap();

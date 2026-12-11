@@ -1,0 +1,305 @@
+use std::cmp::Ordering;
+use std::ops::Range;
+
+use gitvane_core::dependency_policy::{
+    RiskGroup, UpdateKind, change_update_kind, compare_versions,
+};
+use shared_types::{
+    AdvisoryIdentifier, DependencyDelta, DependencyIdentity, DependencyInventoryDiff,
+};
+
+use super::dependency_facets::{
+    DELTA_FACET_GROUPS, FacetGroupView, FacetSelection, FacetSubject, FacetValue, PackageId,
+    RelationFacet, StatusFacet,
+};
+use super::dependency_insights::{DependencyInventoryBody, ecosystem_tag};
+use crate::atoms::BadgeTone;
+use crate::copy;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefSide {
+    Base,
+    Head,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeltaKind {
+    Added,
+    Removed,
+    Upgraded,
+    Downgraded,
+    Changed,
+}
+
+impl DeltaKind {
+    pub const ALL: [Self; 5] =
+        [Self::Added, Self::Removed, Self::Upgraded, Self::Downgraded, Self::Changed];
+
+    fn of(delta: &DependencyDelta) -> Self {
+        match (delta.from.as_deref(), delta.to.as_deref()) {
+            (None, _) => Self::Added,
+            (_, None) => Self::Removed,
+            (Some(from), Some(to)) => match compare_versions(from, to) {
+                Ordering::Less => Self::Upgraded,
+                Ordering::Greater => Self::Downgraded,
+                Ordering::Equal => Self::Changed,
+            },
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Added => copy::DEPENDENCY_DELTA_ADDED,
+            Self::Removed => copy::DEPENDENCY_DELTA_REMOVED,
+            Self::Upgraded => copy::DEPENDENCY_DELTA_UPGRADED,
+            Self::Downgraded => copy::DEPENDENCY_DELTA_DOWNGRADED,
+            Self::Changed => copy::DEPENDENCY_DELTA_CHANGED,
+        }
+    }
+
+    pub fn tone(self) -> BadgeTone {
+        match self {
+            Self::Added => BadgeTone::Success,
+            Self::Removed => BadgeTone::Danger,
+            Self::Upgraded => BadgeTone::Info,
+            Self::Downgraded => BadgeTone::Warning,
+            Self::Changed => BadgeTone::Neutral,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DeltaProfile {
+    pub risk: RiskGroup,
+    pub status: StatusFacet,
+    pub relation: RelationFacet,
+}
+
+#[derive(Debug)]
+pub struct ClassifiedDelta {
+    pub kind: DeltaKind,
+    pub update: Option<UpdateKind>,
+    pub delta: DependencyDelta,
+}
+
+#[derive(Debug)]
+pub struct CompareResult {
+    pub partial: bool,
+    pub deltas: Vec<ClassifiedDelta>,
+}
+
+impl CompareResult {
+    pub fn new(
+        diff: DependencyInventoryDiff,
+        grouped: bool,
+        profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    ) -> Self {
+        let mut result = Self {
+            partial: diff.comparison.incomplete.is_some(),
+            deltas: diff
+                .changed
+                .into_iter()
+                .map(|delta| ClassifiedDelta {
+                    kind: DeltaKind::of(&delta),
+                    update: delta
+                        .from
+                        .as_deref()
+                        .zip(delta.to.as_deref())
+                        .and_then(|(from, to)| change_update_kind(from, to)),
+                    delta,
+                })
+                .collect(),
+        };
+        result.order(grouped, profile);
+        result
+    }
+
+    pub fn manifests(&self) -> Vec<String> {
+        let mut manifests: Vec<String> =
+            self.deltas.iter().map(|entry| entry.delta.identity.manifest_path.clone()).collect();
+        manifests.sort();
+        manifests.dedup();
+        manifests
+    }
+
+    pub fn order(
+        &mut self,
+        grouped: bool,
+        profile: &impl Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    ) {
+        self.deltas.sort_by_cached_key(|entry| {
+            let identity = &entry.delta.identity;
+            let risk = profile(identity).map(|profile| profile.risk);
+            (grouped.then_some((risk.is_none(), risk)), identity.name.clone())
+        });
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDeltaRowView {
+    pub key: PackageId,
+    pub name: String,
+    pub ecosystem: &'static str,
+    pub manifest: String,
+    pub kind: DeltaKind,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub introduced: Vec<String>,
+    pub fixed: Vec<String>,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyCompareSummary {
+    pub kinds: Vec<(DeltaKind, usize)>,
+    pub introduced: usize,
+    pub fixed: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDeltaDetailView {
+    pub name: String,
+    pub version: Option<String>,
+    pub kind: DeltaKind,
+    pub blocks: Vec<(&'static str, Vec<String>)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyRefsView {
+    pub base: Option<String>,
+    pub head: String,
+    pub menu: Option<RefSide>,
+    pub choices: Vec<(usize, String)>,
+}
+
+pub struct DeltaFilter<'a> {
+    pub profile: &'a dyn Fn(&DependencyIdentity) -> Option<DeltaProfile>,
+    pub selected: &'a [FacetValue],
+    pub query: &'a str,
+    pub manifests: &'a [String],
+}
+
+impl DeltaFilter<'_> {
+    fn selection(&self) -> FacetSelection<'_> {
+        FacetSelection {
+            selected: self.selected,
+            manifests: self.manifests,
+            groups: DELTA_FACET_GROUPS,
+        }
+    }
+
+    fn subject<'a>(&self, entry: &'a ClassifiedDelta) -> FacetSubject<'a> {
+        let identity = &entry.delta.identity;
+        let profile = (self.profile)(identity);
+        FacetSubject {
+            ecosystem: identity.ecosystem,
+            manifest: &identity.manifest_path,
+            status: profile.map_or(StatusFacet::Unassessed, |profile| profile.status),
+            update: entry.update,
+            relation: profile.map(|profile| profile.relation),
+            change: Some(entry.kind),
+            in_query: self.query.is_empty() || identity.name.to_lowercase().contains(self.query),
+        }
+    }
+
+    fn visible<'a>(
+        &'a self,
+        result: &'a CompareResult,
+    ) -> impl Iterator<Item = (usize, &'a ClassifiedDelta)> + 'a {
+        let selection = self.selection();
+        result
+            .deltas
+            .iter()
+            .enumerate()
+            .filter(move |(_, entry)| selection.passes(&self.subject(entry), None))
+    }
+
+    pub fn keys(&self, result: &CompareResult) -> Vec<usize> {
+        self.visible(result).map(|(key, _)| key).collect()
+    }
+
+    pub fn groups(&self, deltas: &[ClassifiedDelta]) -> Vec<FacetGroupView> {
+        let subjects: Vec<FacetSubject> = deltas.iter().map(|entry| self.subject(entry)).collect();
+        self.selection().views(&subjects)
+    }
+}
+
+fn advisory_lines(advisories: &[AdvisoryIdentifier]) -> Vec<String> {
+    advisories.iter().map(|advisory| advisory.primary.clone()).collect()
+}
+
+fn version_lines(version: Option<&str>) -> Vec<String> {
+    vec![version.map_or_else(|| copy::DEPENDENCY_CELL_EMPTY.to_owned(), str::to_owned)]
+}
+
+pub fn delta_detail(entry: &ClassifiedDelta) -> DependencyDeltaDetailView {
+    let delta = &entry.delta;
+    let mut blocks = vec![
+        (copy::DEPENDENCY_REF_BASE_LABEL, version_lines(delta.from.as_deref())),
+        (copy::DEPENDENCY_REF_HEAD_LABEL, version_lines(delta.to.as_deref())),
+    ];
+    if !delta.introduced.is_empty() {
+        blocks.push((copy::DEPENDENCY_DELTA_INTRODUCED_TITLE, advisory_lines(&delta.introduced)));
+    }
+    if !delta.fixed.is_empty() {
+        blocks.push((copy::DEPENDENCY_DELTA_FIXED_TITLE, advisory_lines(&delta.fixed)));
+    }
+    let changelog = match (entry.kind, delta.from.as_deref()) {
+        (DeltaKind::Added, _) => copy::DEPENDENCY_DELTA_NO_BASE.to_owned(),
+        (DeltaKind::Removed, Some(from)) => copy::dependency_delta_base_had(from),
+        _ => copy::DEPENDENCY_CHANGELOG_UNAVAILABLE.to_owned(),
+    };
+    blocks.push((copy::DEPENDENCY_DELTA_CHANGELOG_TITLE, vec![changelog]));
+    let version = delta.to.clone().or_else(|| delta.from.clone());
+    DependencyDeltaDetailView {
+        name: delta.identity.name.clone(),
+        version,
+        kind: entry.kind,
+        blocks,
+    }
+}
+
+pub fn delta_body(
+    result: &CompareResult,
+    filter: &DeltaFilter,
+    selected: Option<usize>,
+    window: impl FnOnce(usize) -> Range<usize>,
+) -> (DependencyInventoryBody, Option<DependencyCompareSummary>) {
+    if result.deltas.is_empty() {
+        return (DependencyInventoryBody::Identical, None);
+    }
+    let summary = DependencyCompareSummary {
+        kinds: DeltaKind::ALL
+            .into_iter()
+            .map(|kind| (kind, result.deltas.iter().filter(|entry| entry.kind == kind).count()))
+            .filter(|(_, count)| *count > 0)
+            .collect(),
+        introduced: result.deltas.iter().map(|entry| entry.delta.introduced.len()).sum(),
+        fixed: result.deltas.iter().map(|entry| entry.delta.fixed.len()).sum(),
+    };
+    let visible: Vec<(usize, &ClassifiedDelta)> = filter.visible(result).collect();
+    if visible.is_empty() {
+        return (DependencyInventoryBody::NoMatches, Some(summary));
+    }
+    let total = visible.len();
+    let range = window(total);
+    let first = range.start;
+    let rows = visible
+        .iter()
+        .skip(range.start)
+        .take(range.len())
+        .map(|&(key, entry)| DependencyDeltaRowView {
+            key: PackageId::of(&entry.delta.identity),
+            name: entry.delta.identity.name.clone(),
+            ecosystem: ecosystem_tag(entry.delta.identity.ecosystem),
+            manifest: entry.delta.identity.manifest_path.clone(),
+            kind: entry.kind,
+            from: entry.delta.from.clone(),
+            to: entry.delta.to.clone(),
+            introduced: advisory_lines(&entry.delta.introduced),
+            fixed: advisory_lines(&entry.delta.fixed),
+            selected: selected == Some(key),
+        })
+        .collect();
+    (DependencyInventoryBody::Delta { rows, total, first }, Some(summary))
+}

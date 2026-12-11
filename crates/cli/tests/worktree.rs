@@ -158,7 +158,7 @@ fn worktree_add_creates_a_linked_worktree_with_a_derived_branch() {
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.add", "addWorktree");
     let data = &reply["result"]["data"];
-    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["isCurrent"], false);
     assert_eq!(data["worktree"]["branchName"], "wt-add");
     assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
 
@@ -225,7 +225,7 @@ fn worktree_add_bare_start_point_at_a_commit_detaches_head_like_stock_git() {
     let data = &reply["result"]["data"];
     assert!(data["worktree"]["branchName"].is_null());
     assert_eq!(data["worktree"]["headOid"], commit);
-    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["isCurrent"], false);
 
     let worktree_path = data["worktree"]["path"].as_str().unwrap();
     let worktree_repo = git2::Repository::open(worktree_path).unwrap();
@@ -240,6 +240,145 @@ fn worktree_add_bare_start_point_at_a_commit_detaches_head_like_stock_git() {
         let (branch, _) = entry.unwrap();
         !branch.name().unwrap().unwrap().starts_with("gv-worktree-detach/")
     }));
+}
+
+#[test]
+fn worktree_add_detached_uses_the_commit_oid_and_repository_root() {
+    let fixture = common::repository();
+    let original = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = original.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let later =
+        fixture.repo.commit(None, &signature, &signature, "later", &tree, &[&original]).unwrap();
+    let oid = fixture.head.to_string();
+    fixture.repo.branch(&oid, &fixture.repo.find_commit(later).unwrap(), false).unwrap();
+    let nested = fixture.path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+
+    let (exit, reply) = json_in(
+        &nested,
+        ["worktree", "add-detached", "detached-checkout", &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add-detached", "addDetachedWorktree");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["path"], fixture.path.join("detached-checkout").to_str().unwrap());
+    assert_eq!(data["worktree"]["headOid"], oid);
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["worktree"]["isCurrent"], false);
+    let linked = git2::Repository::open(fixture.path.join("detached-checkout")).unwrap();
+    assert!(linked.head_detached().unwrap());
+    assert_eq!(linked.head().unwrap().target(), Some(fixture.head));
+    assert!(fixture.repo.find_worktree("detached-admin").is_ok());
+    let oid_branch = fixture.repo.find_branch(&oid, git2::BranchType::Local).unwrap();
+    assert_eq!(oid_branch.get().target(), Some(later));
+}
+
+#[test]
+fn worktree_add_detached_refuses_revisions_that_are_not_full_commit_oids() {
+    const ABBREVIATION_LENGTH: usize = 8;
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    for revision in ["HEAD", &oid[..ABBREVIATION_LENGTH]] {
+        let (exit, reply) = json_in(
+            &fixture.path,
+            ["worktree", "add-detached", "refused-revision", revision, "--name", "refused"],
+        );
+        assert_eq!(exit, 2, "{reply}");
+        assert_failure(&reply, "validation", "invalid_input");
+        assert!(reply["message"].as_str().unwrap().contains("commit OID"));
+        assert!(!fixture.path.join("refused-revision").exists());
+    }
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+}
+
+#[test]
+fn worktree_add_detached_accepts_an_absolute_path_outside_the_repository() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let outside = fixture.temp.path().canonicalize().unwrap().join("outside-detached");
+    assert!(outside.is_absolute());
+    assert!(!outside.starts_with(&fixture.path));
+    assert!(!outside.exists());
+
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", outside.to_str().unwrap(), &oid, "--name", "outside-admin"],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.add-detached", "addDetachedWorktree");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["worktree"]["path"], outside.to_str().unwrap());
+    assert_eq!(data["worktree"]["headOid"], oid);
+    assert!(data["worktree"]["branchName"].is_null());
+    assert_eq!(data["worktree"]["isCurrent"], false);
+    let linked = git2::Repository::open(&outside).unwrap();
+    assert!(linked.head_detached().unwrap());
+    assert_eq!(linked.head().unwrap().target(), Some(fixture.head));
+    assert_eq!(
+        std::fs::read(outside.join(common::TRACKED)).unwrap(),
+        std::fs::read(fixture.path.join(common::TRACKED)).unwrap()
+    );
+    assert_eq!(fixture.repo.find_worktree("outside-admin").unwrap().path(), outside);
+}
+
+#[test]
+fn worktree_add_detached_refuses_paths_inside_repository_metadata() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let gitdir_target = fixture.repo.path().join("metadata-target");
+    let refs = fixture.repo.path().join("refs");
+    let before = file_states(&refs);
+    assert!(!before.is_empty());
+    for path in [
+        gitdir_target.to_str().unwrap(),
+        "../repository/.git/metadata-target",
+        ".git/metadata-target",
+    ] {
+        let (exit, reply) =
+            json_in(&fixture.path, ["worktree", "add-detached", path, &oid, "--name", "refused"]);
+        assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
+        assert_failure(&reply, "worktree", "internal");
+        assert!(reply["message"].as_str().unwrap().contains("repository metadata"), "{reply}");
+        assert!(!gitdir_target.exists());
+        assert_eq!(file_states(&refs), before);
+        assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+        assert!(!fixture.repo.path().join("worktrees").join("refused").exists());
+    }
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+}
+
+#[test]
+fn worktree_add_detached_refuses_an_occupied_path_and_duplicate_name() {
+    let fixture = common::repository();
+    let oid = fixture.head.to_string();
+    let occupied = fixture.temp.path().canonicalize().unwrap().join("occupied");
+    std::fs::create_dir(&occupied).unwrap();
+    std::fs::write(occupied.join("existing"), "keep").unwrap();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", occupied.to_str().unwrap(), &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
+    assert_failure(&reply, "worktree", "internal");
+    assert!(reply["message"].as_str().unwrap().contains("not an empty directory"));
+    assert_eq!(std::fs::read_to_string(occupied.join("existing")).unwrap(), "keep");
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+
+    let (exit, added) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", "first-detached", &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, 0, "{added}");
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add-detached", "second-detached", &oid, "--name", "detached-admin"],
+    );
+    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
+    assert_failure(&reply, "worktree", "internal");
+    assert!(reply["message"].as_str().unwrap().contains("worktree name already exists"));
+    assert!(!fixture.path.join("second-detached").exists());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
 }
 
 #[test]
@@ -571,13 +710,219 @@ fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
     let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
-    let pruned = reply["result"]["data"].as_array().unwrap();
+    let pruned = reply["result"]["data"]["prunedRegistrations"].as_array().unwrap();
     let expected_population = 1;
     assert_eq!(pruned.len(), expected_population);
     assert_eq!(pruned[0]["path"], path);
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([]));
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert!(repo.find_worktree("wt-prune").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_recovers_recorded_contents_and_reports_unrecorded_staging() {
+    const STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+    const STAGED_FILE: &str = "artifact";
+
+    let fixture = common::repository();
+    let staging_dir = staged_recorded_cli_removal(&fixture, "wt-recorded-contents");
+    let staged_contents = staging_dir.join(STAGED_FILE);
+    std::fs::create_dir(&staged_contents).unwrap();
+    std::fs::write(staged_contents.join(STAGED_FILE), b"fixture").unwrap();
+    let legacy = fixture.temp.path().join(format!("{STAGING_PREFIX}legacy"));
+    std::fs::create_dir(&legacy).unwrap();
+    std::fs::write(legacy.join(STAGED_FILE), b"legacy").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["prunedRegistrations"], serde_json::json!([]));
+    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staging_dir]));
+    assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([legacy]));
+    let outcomes = data["stagedPathOutcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 2);
+    assert!(outcomes.contains(&serde_json::json!({
+        "path": legacy,
+        "status": "requiresAttention"
+    })));
+    assert!(outcomes.contains(&serde_json::json!({
+        "path": staging_dir,
+        "status": "completed"
+    })));
+    assert!(legacy.join(STAGED_FILE).exists());
+    assert!(!staging_dir.exists());
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Staging path requires attention {}", legacy.display())));
+    assert!(!human.contains(&format!("Staging path requires attention {}", staging_dir.display())));
+    assert!(legacy.join(STAGED_FILE).exists());
+    assert!(!staging_dir.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_reports_unreadable_record_path_in_json_and_human_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+    const RECORD_PREFIX: &str = "gitvane-worktree-removal-";
+    const UNREADABLE_MODE: u32 = 0o000;
+
+    let fixture = common::repository();
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let recovery = repo.commondir().join(RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(format!("{RECORD_PREFIX}unreadable"));
+    std::fs::write(&marker, b"unreadable record").unwrap();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(UNREADABLE_MODE)).unwrap();
+    assert!(std::fs::File::open(&marker).is_err());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([marker]));
+    assert!(marker.exists());
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Staging path requires attention {}", marker.display())));
+    assert!(marker.exists());
+}
+
+#[cfg(unix)]
+fn staged_recorded_cli_removal(fixture: &common::Fixture, name: &str) -> std::path::PathBuf {
+    use std::os::unix::fs::MetadataExt;
+
+    const CHECKOUT_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
+    const ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
+    const RECOVERY_ROOT: &str = "gitvane-worktree-removal-recovery";
+    const RECORD_VERSION: u8 = 1;
+
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", name]);
+    let checkout =
+        std::path::PathBuf::from(added["result"]["data"]["worktree"]["path"].as_str().unwrap());
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let common = repo.commondir().canonicalize().unwrap();
+    let admin = common.join("worktrees").join(name);
+    let root = checkout.parent().unwrap();
+    let staging =
+        tempfile::Builder::new().prefix(CHECKOUT_STAGING_PREFIX).tempdir_in(root).unwrap().keep();
+    let admin_temp =
+        tempfile::Builder::new().prefix(ADMIN_STAGING_PREFIX).tempdir_in(&common).unwrap();
+    let staged_admin = admin_temp.path().to_path_buf();
+    admin_temp.close().unwrap();
+    let identity = |path: &Path| {
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        serde_json::json!({"device": metadata.dev(), "inode": metadata.ino()})
+    };
+    let record = serde_json::json!({
+        "version": RECORD_VERSION,
+        "checkout": checkout,
+        "staging": staging,
+        "admin": admin,
+        "staged_admin": staged_admin,
+        "checkout_identity": identity(&checkout),
+        "staging_identity": identity(&staging),
+        "admin_identity": identity(&admin),
+    });
+    let recovery = common.join(RECOVERY_ROOT);
+    std::fs::create_dir_all(&recovery).unwrap();
+    std::fs::write(
+        recovery.join(staging.file_name().unwrap()),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    std::fs::rename(&checkout, staging.join("checkout")).unwrap();
+    std::fs::write(staging.join(".DS_Store"), b"finder").unwrap();
+    std::fs::rename(&admin, &staged_admin).unwrap();
+    staging
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_json_reports_repository_recorded_recovery() {
+    let fixture = common::repository();
+    let staging = staged_recorded_cli_removal(&fixture, "wt-recorded-json");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["recoveredStagedPaths"], serde_json::json!([staging]));
+    assert_eq!(data["unrecoveredStagedPaths"], serde_json::json!([]));
+    assert_eq!(
+        data["stagedPathOutcomes"],
+        serde_json::json!([{"path": staging, "status": "completed"}])
+    );
+    assert!(!staging.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_prune_human_output_names_repository_recorded_recovery() {
+    let fixture = common::repository();
+    let staging = staged_recorded_cli_removal(&fixture, "wt-recorded-human");
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let human = String::from_utf8(output.stdout).unwrap();
+    assert!(human.contains(&format!("Completed staged removal {}", staging.display())));
+    assert!(!staging.exists());
+}
+
+#[test]
+fn worktree_prune_reports_untrusted_marker_outside_known_checkout_parents() {
+    const RECOVERY_DIRECTORY: &str = "gitvane-worktree-removal-recovery";
+    const STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
+    const MARKER_NAME: &str = "gitvane-worktree-removal-foreign";
+    const PROVENANCE_FILE: &str = "provenance";
+
+    let fixture = common::repository();
+    let outside = tempfile::tempdir().unwrap();
+    let stage = outside.path().join(STAGING_DIRECTORY).join(MARKER_NAME);
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(stage.join(PROVENANCE_FILE), MARKER_NAME).unwrap();
+    let recovery = fixture.repo.commondir().join(RECOVERY_DIRECTORY);
+    std::fs::create_dir(&recovery).unwrap();
+    let marker = recovery.join(MARKER_NAME);
+    std::fs::write(
+        &marker,
+        serde_json::to_vec(&serde_json::json!({
+            "repository_identity": outside.path(),
+            "original_checkout": outside.path().join("checkout"),
+            "admin": fixture.repo.commondir().join("worktrees").join("missing"),
+            "staging_directory": stage,
+            "token": MARKER_NAME,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    assert_eq!(reply["result"]["data"]["unrecoveredStagedPaths"], serde_json::json!([marker]));
+    assert!(stage.is_dir());
+    assert!(marker.is_file());
+
+    let output = gv_in(&fixture.path, ["worktree", "prune"]);
+    assert_eq!(output.status.code(), Some(0));
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains(&format!("Staging path requires attention {}", marker.display()))
+    );
 }
 
 #[test]
@@ -667,8 +1012,14 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
     assert_eq!(exit, 4, "{reply}");
     assert_failure(&reply, "worktree_remove_dirty", "refused");
     let expected_message =
-        format!("'{path}' contains modified or untracked files, use --force to delete it");
+        format!("'{path}' contains 0 modified and 1 untracked paths, use --force to delete it");
+    // see NGG-1968
     assert_eq!(reply["message"], expected_message);
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove-registration", &path]);
+    assert_ne!(exit, 0);
+    assert_failure(&reply, "worktree", "internal");
     assert!(Path::new(&path).exists());
 
     let stock = Command::new("git")
@@ -679,13 +1030,52 @@ fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
         .unwrap();
     assert!(!stock.status.success());
     let stock_message = String::from_utf8(stock.stderr).unwrap();
-    assert!(stock_message.contains(&expected_message), "{stock_message}");
+    let stock_expected_message =
+        format!("'{path}' contains modified or untracked files, use --force to delete it");
+    assert!(stock_message.contains(&stock_expected_message), "{stock_message}");
     assert!(Path::new(&path).exists());
 
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.remove", "removeWorktree");
     assert!(!Path::new(&path).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn worktree_remove_registration_preserves_a_permission_denied_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const INACCESSIBLE_DIRECTORY_MODE: u32 = 0o000;
+    const READABLE_DIRECTORY_MODE: u32 = 0o755;
+
+    let fixture = common::repository();
+    let parent = fixture.temp.path().join("denied-parent");
+    std::fs::create_dir(&parent).unwrap();
+    let checkout = parent.join("denied-linked");
+    let path = checkout.to_str().unwrap();
+    let (exit, added) = json_in(&fixture.path, ["worktree", "add", path]);
+    assert_eq!(exit, 0, "{added}");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let expected_population = repo.worktrees().unwrap().len() + 1;
+    assert!(expected_population > 1);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(INACCESSIBLE_DIRECTORY_MODE))
+        .unwrap();
+
+    let (exit, listed) = json_in(&fixture.path, ["worktree", "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    let rows = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected_population);
+    let denied = rows.iter().find(|row| row["path"] == path).unwrap();
+    assert_eq!(denied["unavailableReason"], "permissionDenied");
+
+    let (exit, removed) = json_in(&fixture.path, ["worktree", "remove-registration", path]);
+    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(READABLE_DIRECTORY_MODE))
+        .unwrap();
+    assert_eq!(exit, 0, "{removed}");
+    assert_success(&removed, "worktree.remove-registration", "removeWorktree");
+    assert!(checkout.is_dir());
+    assert_eq!(repo.worktrees().unwrap().len() + 1, expected_population - 1);
 }
 
 #[test]
@@ -753,7 +1143,7 @@ fn worktree_remove_force_with_branch_removes_a_dirty_worktree() {
     std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
 
     let (exit, refused) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
-    assert_eq!(exit, 1, "{refused}");
+    assert_eq!(exit, 4, "{refused}");
     assert!(Path::new(&path).exists());
 
     let (exit, reply) =

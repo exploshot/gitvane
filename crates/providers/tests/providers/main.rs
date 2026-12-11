@@ -6,24 +6,42 @@ mod comment_hygiene;
 mod contract_time;
 #[path = "../credential_owner.rs"]
 mod credential_owner;
+#[path = "../credential_store.rs"]
+mod credential_store;
 #[path = "../credentials.rs"]
 mod credentials;
+#[path = "../egress.rs"]
+mod egress;
 #[path = "../feedback.rs"]
 mod feedback;
+#[path = "../ghes_graphql_credential_scope.rs"]
+mod ghes_graphql_credential_scope;
 #[path = "../git_config_credentials.rs"]
 mod git_config_credentials;
 #[path = "../gitlab_self_managed.rs"]
 mod gitlab_self_managed;
+#[path = "../gitlab_token_diagnostics.rs"]
+mod gitlab_token_diagnostics;
+#[path = "../guest_layers.rs"]
+mod guest_layers;
 #[path = "../issue_preview_cache.rs"]
 mod issue_preview_cache;
-#[path = "../issue_retry_after.rs"]
-mod issue_retry_after;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
 #[path = "../issue_tracker_https.rs"]
 mod issue_tracker_https;
 #[path = "../issue_tracker_test_support.rs"]
 mod issue_tracker_test_support;
+#[path = "../jira.rs"]
+mod jira;
+#[path = "../json_bounds.rs"]
+mod json_bounds;
+#[path = "../model_lanes.rs"]
+mod model_lanes;
+#[path = "../model_provider_status.rs"]
+mod model_provider_status;
+#[path = "../model_tooling.rs"]
+mod model_tooling;
 #[path = "../oauth_sessions.rs"]
 mod oauth_sessions;
 #[path = "../oauth_sign_in.rs"]
@@ -32,10 +50,16 @@ mod oauth_sign_in;
 mod oauth_units;
 #[path = "../os_keychain.rs"]
 mod os_keychain;
+#[path = "../per_pr_conditional.rs"]
+mod per_pr_conditional;
+#[path = "../preview_route.rs"]
+mod preview_route;
 #[path = "../provider_connectivity.rs"]
 mod provider_connectivity;
 #[path = "../provider_contracts.rs"]
 mod provider_contracts;
+#[path = "../provider_cursor_history.rs"]
+mod provider_cursor_history;
 #[path = "../provider_identity_structure.rs"]
 mod provider_identity_structure;
 #[path = "../provider_inbox_contract.rs"]
@@ -60,14 +84,20 @@ mod providers_stack_retarget;
 mod providers_viewer_teams;
 #[path = "../pull_request_start.rs"]
 mod pull_request_start;
+#[path = "../rate_limit_reset.rs"]
+mod rate_limit_reset;
 #[path = "../release_backoff.rs"]
 mod release_backoff;
 #[path = "../release_metadata.rs"]
 mod release_metadata;
+#[path = "../retry_after.rs"]
+mod retry_after;
 #[path = "../review_capture.rs"]
 mod review_capture;
 #[path = "../review_repository.rs"]
 mod review_repository;
+#[path = "../subscription_auth.rs"]
+mod subscription_auth;
 #[path = "../token_credentials.rs"]
 mod token_credentials;
 #[path = "../transport_backoff.rs"]

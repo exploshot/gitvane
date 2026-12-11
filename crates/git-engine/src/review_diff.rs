@@ -1,8 +1,8 @@
 use std::{cell::RefCell, mem::size_of};
 
 use git2::{
-    Diff, DiffBinary, DiffDelta, DiffFile as GitDiffFile, DiffFindOptions, DiffHunk, DiffLine,
-    DiffLineType, DiffOptions, FileMode, Repository,
+    Delta, Diff, DiffBinary, DiffDelta, DiffFile as GitDiffFile, DiffFindOptions, DiffHunk,
+    DiffLine, DiffLineType, DiffOptions, FileMode, Repository,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -117,9 +117,9 @@ impl ReviewDiffFileEvidence {
     pub fn compatible_review_diff_file(&self) -> Result<ReviewDiffCompatibleFile, Error> {
         let hunks = match &self.patch {
             ReviewDiffPatchEvidence::Available { hunks } => hunks,
-            ReviewDiffPatchEvidence::Unavailable { reason } => {
+            ReviewDiffPatchEvidence::Unavailable { .. } => {
                 return Err(Error::Diff {
-                    detail: format!("review diff patch is unavailable: {reason:?}"),
+                    detail: "review diff patch exceeds the byte budget".to_owned(),
                 });
             }
         };
@@ -137,6 +137,9 @@ impl ReviewDiffFileEvidence {
                 new_path,
                 status: self.status,
                 binary: self.binary,
+                old_blob: None,
+                new_blob: None,
+                encoding: None,
                 hunks,
                 context: None,
                 context_unavailable_reason: None,
@@ -165,9 +168,9 @@ pub fn checked_review_file_diff(
         checkpoint,
     )?;
     let target = path.as_bytes();
-    if !single_delta_matches_current_path(&diff, target)? {
+    let Some(delta_index) = selected_delta_index(&diff, target, expected_previous_path)? else {
         return Ok(None);
-    }
+    };
     let (evidence, _) =
         collect_review_diff_files(&diff, ReviewDiffRetention::CurrentPath(target), checkpoint)?;
     let evidence = evidence
@@ -178,14 +181,33 @@ pub fn checked_review_file_diff(
         return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
     }
     checkpoint()?;
-    let projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
+    let mut projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
+    let delta = diff
+        .get_delta(delta_index)
+        .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
+    if projected.status != shared_types::DiffFileStatus::Added {
+        projected.old_blob = Some(shared_types::DiffBlob {
+            oid: Some(delta.old_file().id().to_string()),
+            bytes: delta.old_file().size(),
+        });
+    }
+    if projected.status != shared_types::DiffFileStatus::Deleted {
+        projected.new_blob = Some(shared_types::DiffBlob {
+            oid: Some(delta.new_file().id().to_string()),
+            bytes: delta.new_file().size(),
+        });
+    }
     checkpoint()?;
     Ok(Some(projected))
 }
 
-fn single_delta_matches_current_path(diff: &Diff<'_>, target: &[u8]) -> Result<bool, Error> {
-    let mut matched = false;
-    for delta in diff.deltas() {
+fn selected_delta_index(
+    diff: &Diff<'_>,
+    target: &[u8],
+    expected_previous_path: Option<&str>,
+) -> Result<Option<usize>, Error> {
+    let mut matched = None;
+    for (index, delta) in diff.deltas().enumerate() {
         let current = match file_status(delta.status()) {
             DiffFileStatus::Deleted => delta.old_file().path_bytes(),
             _ => match delta.new_file().path_bytes() {
@@ -196,12 +218,29 @@ fn single_delta_matches_current_path(diff: &Diff<'_>, target: &[u8]) -> Result<b
         if current != Some(target) {
             continue;
         }
-        if matched {
+        if matched.is_some() {
             return Err(Error::Validation { reason: DUPLICATE_CURRENT_PATH_REASON.to_string() });
         }
-        matched = true;
+        matched = Some(index);
     }
-    Ok(matched)
+    let Some(index) = matched else {
+        return Ok(None);
+    };
+    let delta = diff
+        .get_delta(index)
+        .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
+    let previous = match (delta.old_file().path_bytes(), delta.new_file().path_bytes()) {
+        (Some(old), Some(new))
+            if old != new && file_status(delta.status()) != DiffFileStatus::Added =>
+        {
+            Some(old)
+        }
+        _ => None,
+    };
+    if previous != expected_previous_path.map(str::as_bytes) {
+        return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
+    }
+    Ok(Some(index))
 }
 
 fn textual_blob_side(side: &GitDiffFile<'_>) -> bool {
@@ -332,6 +371,17 @@ pub fn review_commit_pair_present(
     Ok(true)
 }
 
+pub fn review_head_commit_present(repo_path: &str, head_oid: &str) -> Result<bool, Error> {
+    shared_types::validate_oid(head_oid, "review head oid")?;
+    let repository = open_repository(repo_path)?;
+    let oid = git2::Oid::from_str(head_oid).map_err(|error| git_err("review_oid", error))?;
+    match repository.find_commit(oid) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
+        Err(error) => Err(git_err("review_commit", error)),
+    }
+}
+
 impl ReviewDiffFileEvidence {
     pub fn exact_tree_to_tree_review_inventory(
         repo_path: &str,
@@ -342,6 +392,31 @@ impl ReviewDiffFileEvidence {
         let diff = review_tree_to_tree_diff(&repository, old_sha, new_sha)?;
         collect_review_diff_files(&diff, ReviewDiffRetention::InventoryOnly, &|| Ok(()))
             .map(|result| result.1)
+    }
+
+    pub fn tree_to_tree_changed_paths(
+        repo_path: &str,
+        old_sha: &str,
+        new_sha: &str,
+    ) -> Result<Vec<ReviewDiffInventoryFile>, Error> {
+        let repository = open_repository(repo_path)?;
+        let diff = review_unmatched_tree_to_tree_diff(&repository, old_sha, new_sha)?;
+        Ok(diff
+            .deltas()
+            .map(|delta| {
+                let status = file_status(delta.status());
+                ReviewDiffInventoryFile {
+                    old_path: match status {
+                        DiffFileStatus::Added => None,
+                        _ => delta.old_file().path_bytes().map(ToOwned::to_owned),
+                    },
+                    new_path: delta.new_file().path_bytes().map(ToOwned::to_owned),
+                    status,
+                    added_lines: 0,
+                    deleted_lines: 0,
+                }
+            })
+            .collect())
     }
 }
 
@@ -369,7 +444,9 @@ fn review_file_tree_to_tree_diff<'repository>(
         .map_err(|error| git_err("review_file_diff_tree_to_tree", error))?;
     checkpoint()?;
     if previous_path.is_some() {
-        let mut find = review_similarity_options();
+        let whole = review_unmatched_tree_to_tree_diff(repository, old_sha, new_sha)?;
+        checkpoint()?;
+        let mut find = review_similarity_options(review_exceeds_pair_budget(&whole));
         diff.find_similar(Some(&mut find))
             .map_err(|error| git_err("review_file_diff_find_similar", error))?;
         checkpoint()?;
@@ -377,7 +454,7 @@ fn review_file_tree_to_tree_diff<'repository>(
     Ok(diff)
 }
 
-fn review_tree_to_tree_diff<'repository>(
+fn review_unmatched_tree_to_tree_diff<'repository>(
     repository: &'repository Repository,
     old_sha: &str,
     new_sha: &str,
@@ -386,19 +463,42 @@ fn review_tree_to_tree_diff<'repository>(
     let new_tree = resolve_tree(repository, new_sha)?;
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true).show_binary(true);
-    let mut diff = repository
+    repository
         .diff_tree_to_tree(Some(&old_tree), Some(&new_tree), Some(&mut options))
-        .map_err(|error| git_err("review_diff_tree_to_tree", error))?;
-    let mut find = review_similarity_options();
+        .map_err(|error| git_err("review_diff_tree_to_tree", error))
+}
+
+fn review_tree_to_tree_diff<'repository>(
+    repository: &'repository Repository,
+    old_sha: &str,
+    new_sha: &str,
+) -> Result<Diff<'repository>, Error> {
+    let mut diff = review_unmatched_tree_to_tree_diff(repository, old_sha, new_sha)?;
+    let mut find = review_similarity_options(review_exceeds_pair_budget(&diff));
     diff.find_similar(Some(&mut find))
         .map_err(|error| git_err("review_diff_find_similar", error))?;
     Ok(diff)
 }
 
-fn review_similarity_options() -> DiffFindOptions {
+fn review_exceeds_pair_budget(diff: &Diff<'_>) -> bool {
+    let policy = REVIEW_DIFF_SIMILARITY_POLICY;
+    let (targets, sources) =
+        diff.deltas().fold((0_usize, 0_usize), |(targets, sources), delta| match delta.status() {
+            Delta::Added => (targets.saturating_add(1), sources),
+            Delta::Deleted => (targets, sources.saturating_add(1)),
+            Delta::Modified if policy.copies => (targets, sources.saturating_add(1)),
+            _ => (targets, sources),
+        });
+    let pair_budget =
+        policy.similarity_sources_per_target.saturating_mul(policy.similarity_sources_per_target);
+    targets.saturating_mul(sources) > pair_budget
+}
+
+fn review_similarity_options(exact_only: bool) -> DiffFindOptions {
     let policy = REVIEW_DIFF_SIMILARITY_POLICY;
     let mut options = DiffFindOptions::new();
     options
+        .exact_match_only(exact_only)
         .renames(policy.renames)
         .copies(policy.copies)
         .copies_from_unmodified(policy.copies_from_unmodified)

@@ -1,0 +1,621 @@
+use gpui::SharedString;
+use shared_errors::{Error, Result};
+use shared_types::DiffSide;
+use shared_types::outbox::OutboxState;
+use shared_types::provider::{ProviderRepository, ProviderReviewSubmit};
+use shared_types::review_draft_ipc::{
+    AnchorStateDto, DraftCommentDto, ReviewDraftDto, ReviewDraftVerdictDto,
+};
+
+use crate::copy;
+use crate::model::review_actions::{MAX_REVIEW_BODY_BYTES, refused};
+use crate::model::{
+    CardNote, CommentTarget, ReviewVerdict, ThreadAnchor, ThreadComposeKind, draft_anchor,
+    draft_lines, suggestion_block,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftBinding {
+    pub pull_request_id: String,
+    pub local_repository_id: String,
+    pub repo_path: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DraftSnapshot {
+    pub binding: Option<DraftBinding>,
+    pub draft: Option<ReviewDraftDto>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DraftPhase {
+    #[default]
+    Loading,
+    Ready,
+    Unlinked,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingRow {
+    pub location: String,
+    pub body: String,
+    pub stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftCommentEdit {
+    Add(CommentTarget, String),
+    Replace { id: String, body: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct DraftSave {
+    pub binding: DraftBinding,
+    pub base_oid: Option<String>,
+    pub head_oid: String,
+    pub edit: DraftCommentEdit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftRecovery {
+    Unconfirmed,
+    Interrupted,
+    HeadMoved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftRecoveryAction {
+    Reconcile,
+    Confirm,
+    Reopen,
+    Discard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingControls {
+    pub recovery: Option<DraftRecovery>,
+    pub discard_armed: bool,
+    pub busy: bool,
+    pub discardable: bool,
+}
+
+impl PendingControls {
+    pub fn discard_label(&self) -> &'static str {
+        match self.discard_armed {
+            true => copy::REVIEW_PENDING_DISCARD_CONFIRM,
+            false => copy::REVIEW_PENDING_DISCARD,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DraftRecoveryRequest {
+    pub binding: DraftBinding,
+    pub review_draft_id: String,
+    pub action: DraftRecoveryAction,
+    pub repository: ProviderRepository,
+    pub number: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum SubmitRoute {
+    Plain,
+    Draft(Box<DraftSubmit>),
+    Refused(&'static str),
+}
+
+#[derive(Debug, Clone)]
+pub struct DraftSubmit {
+    pub binding: DraftBinding,
+    pub draft: ReviewDraftDto,
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub verdict: ReviewDraftVerdictDto,
+    pub body: String,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerSurface {
+    Dialog,
+    Diff,
+}
+
+#[derive(Debug, Default)]
+pub struct DraftMarks {
+    pub anchors: Vec<ThreadAnchor>,
+    pub rejected: Vec<Error>,
+}
+
+#[derive(Debug)]
+pub struct DraftComposer {
+    surface: ComposerSurface,
+    title: String,
+    target: CommentTarget,
+    body: String,
+    saving: bool,
+}
+
+#[derive(Debug)]
+struct InlineEdit {
+    id: String,
+    buffer: String,
+}
+
+fn body_refusal(body: &str) -> Option<&'static str> {
+    if body.len() > MAX_REVIEW_BODY_BYTES {
+        Some(copy::REVIEW_BODY_TOO_LONG)
+    } else if body.trim().is_empty() {
+        Some(copy::REVIEW_DRAFT_BODY_REQUIRED)
+    } else {
+        None
+    }
+}
+
+impl DraftComposer {
+    pub fn anchor(&self) -> ThreadAnchor {
+        self.target.anchor()
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn thread_kind(&self) -> ThreadComposeKind {
+        self.target.thread_kind()
+    }
+
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+
+    pub fn set_body(&mut self, body: String) {
+        self.body = body;
+    }
+
+    pub fn target(&self) -> &CommentTarget {
+        &self.target
+    }
+
+    pub fn append_suggestion(&mut self, lines: &[String]) {
+        if self.saving {
+            return;
+        }
+        if !self.body.is_empty() && !self.body.ends_with('\n') {
+            self.body.push('\n');
+        }
+        self.body.push_str(&suggestion_block(lines));
+    }
+
+    pub fn saving(&self) -> bool {
+        self.saving
+    }
+
+    pub fn block(&self) -> Option<&'static str> {
+        body_refusal(&self.body)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ReviewDrafts {
+    phase: DraftPhase,
+    generation: u64,
+    binding: Option<DraftBinding>,
+    draft: Option<ReviewDraftDto>,
+    composer: Option<DraftComposer>,
+    inline: Option<InlineEdit>,
+    busy: bool,
+    loading: bool,
+    reload_pending: bool,
+    discard_armed: bool,
+}
+
+impl ReviewDrafts {
+    pub fn begin_load(&mut self) -> Option<u64> {
+        if self.busy {
+            self.reload_pending = true;
+            return None;
+        }
+        self.reload_pending = false;
+        self.discard_armed = false;
+        self.generation += 1;
+        self.loading = true;
+        if self.phase != DraftPhase::Ready {
+            self.phase = DraftPhase::Loading;
+        }
+        Some(self.generation)
+    }
+
+    pub fn admits(&self, generation: u64) -> bool {
+        generation == self.generation
+    }
+
+    pub fn apply(&mut self, generation: u64, snapshot: DraftSnapshot) {
+        if !self.admits(generation) {
+            return;
+        }
+        self.loading = false;
+        self.discard_armed = false;
+        self.phase =
+            if snapshot.binding.is_some() { DraftPhase::Ready } else { DraftPhase::Unlinked };
+        self.binding = snapshot.binding;
+        self.draft = snapshot.draft;
+        let draft = self.draft.as_ref();
+        self.inline.take_if(|edit| {
+            !draft.is_some_and(|draft| draft.comments.iter().any(|comment| comment.id == edit.id))
+        });
+    }
+
+    pub fn fail(&mut self, generation: u64) -> bool {
+        let admitted = self.admits(generation);
+        if admitted {
+            self.loading = false;
+            self.phase = DraftPhase::Failed;
+        }
+        admitted
+    }
+
+    pub fn checkout_path(&self) -> Option<&str> {
+        self.binding.as_ref().map(|binding| binding.repo_path.as_str())
+    }
+
+    pub fn phase(&self) -> DraftPhase {
+        self.phase
+    }
+
+    pub fn count(&self) -> usize {
+        self.draft.as_ref().map_or(0, |draft| draft.comments.len())
+    }
+
+    pub fn notes_on(&self, path: &str, range: (u32, u32)) -> Vec<CardNote> {
+        self.draft
+            .iter()
+            .flat_map(|draft| draft.comments.iter())
+            .filter(|comment| comment.path == path && comment.side == DiffSide::New)
+            .filter_map(|comment| match comment_lines(comment) {
+                Ok((_, line)) => Some((comment, line)),
+                Err(_) => None,
+            })
+            .filter(|(_, line)| line_in(range, i64::from(*line)))
+            .map(|(comment, line)| CardNote {
+                line: i64::from(line),
+                author: SharedString::from(copy::CONSTELLATION_NOTE_PENDING),
+                body: SharedString::from(comment.body.clone()),
+            })
+            .collect()
+    }
+
+    pub fn rows(&self) -> Vec<PendingRow> {
+        self.draft
+            .iter()
+            .flat_map(|draft| draft.comments.iter())
+            .map(|comment| PendingRow {
+                location: match comment_lines(comment) {
+                    Ok((first, last)) => copy::review_pending_location(&comment.path, first, last),
+                    Err(_) => comment.path.clone(),
+                },
+                body: comment.body.clone(),
+                stale: comment.anchor_state == AnchorStateDto::Stale,
+            })
+            .collect()
+    }
+
+    pub fn can_comment(&self) -> bool {
+        self.phase == DraftPhase::Ready
+            && !self.busy
+            && self.draft.as_ref().is_none_or(|draft| draft.state == OutboxState::Queued)
+    }
+
+    fn start_mutation(&mut self) {
+        self.busy = true;
+        self.discard_armed = false;
+        if self.loading {
+            self.loading = false;
+            self.reload_pending = true;
+        }
+        self.generation += 1;
+    }
+
+    pub fn take_reload(&mut self) -> bool {
+        !self.busy && std::mem::take(&mut self.reload_pending)
+    }
+
+    pub fn finish_operation(&mut self) {
+        self.busy = false;
+        self.reload_pending = true;
+    }
+
+    pub fn recovery(&self, head: Option<&str>) -> Option<DraftRecovery> {
+        if self.phase != DraftPhase::Ready {
+            return None;
+        }
+        let draft = self.draft.as_ref()?;
+        match draft.state {
+            OutboxState::Uncertain => Some(DraftRecovery::Unconfirmed),
+            OutboxState::Sending if !self.busy => Some(DraftRecovery::Interrupted),
+            OutboxState::Queued if head.is_some_and(|head| head != draft.head_oid) => {
+                Some(DraftRecovery::HeadMoved)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn controls(&self, head: Option<&str>) -> PendingControls {
+        PendingControls {
+            recovery: self.recovery(head),
+            discard_armed: self.discard_armed,
+            busy: self.busy,
+            discardable: self.recovery_refusal().is_none(),
+        }
+    }
+
+    pub fn recovery_refusal(&self) -> Option<&'static str> {
+        if self.busy {
+            Some(copy::REVIEW_DRAFT_BUSY)
+        } else if self.phase != DraftPhase::Ready {
+            Some(copy::REVIEW_DRAFT_NOT_READY)
+        } else if self.composer.is_some() || self.inline.is_some() {
+            Some(copy::REVIEW_DRAFT_COMPOSER_OPEN)
+        } else {
+            None
+        }
+    }
+
+    pub fn save_refusal(&self) -> Option<&'static str> {
+        let body = match (&self.composer, &self.inline) {
+            (Some(composer), _) => composer.body.as_str(),
+            (None, edit) => edit.as_ref()?.buffer.as_str(),
+        };
+        match self.edit_refusal() {
+            Some(reason) => Some(reason),
+            None => body_refusal(body),
+        }
+    }
+
+    fn edit_refusal(&self) -> Option<&'static str> {
+        if self.busy {
+            Some(copy::REVIEW_DRAFT_BUSY)
+        } else if self.phase != DraftPhase::Ready {
+            Some(copy::REVIEW_DRAFT_NOT_READY)
+        } else if !self.can_comment() {
+            Some(copy::REVIEW_DRAFT_LOCKED)
+        } else {
+            None
+        }
+    }
+
+    pub fn begin_recovery(
+        &mut self,
+        action: DraftRecoveryAction,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> Result<Option<DraftRecoveryRequest>> {
+        if let Some(reason) = self.recovery_refusal() {
+            return Err(refused(reason));
+        }
+        if action == DraftRecoveryAction::Discard && !self.discard_armed {
+            self.discard_armed = true;
+            return Ok(None);
+        }
+        let review_draft_id =
+            self.draft.as_ref().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?.id.clone();
+        let binding = self.binding.clone().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?;
+        self.start_mutation();
+        Ok(Some(DraftRecoveryRequest { binding, review_draft_id, action, repository, number }))
+    }
+
+    pub fn compose(&mut self, target: CommentTarget, surface: ComposerSurface) {
+        if self.can_comment() && self.composer.is_none() && self.inline.is_none() {
+            self.composer = Some(DraftComposer {
+                surface,
+                title: copy::review_draft_composer_title(
+                    copy::REVIEW_DRAFT_COMPOSER_NEW,
+                    &copy::review_pending_location(&target.path, target.first, target.line),
+                ),
+                target,
+                body: String::new(),
+                saving: false,
+            });
+        }
+    }
+
+    pub fn begin_inline_edit(&mut self, index: usize) {
+        if !self.can_comment() || self.composer.is_some() || self.inline.is_some() {
+            return;
+        }
+        let Some(comment) = self.draft.as_ref().and_then(|draft| draft.comments.get(index)) else {
+            return;
+        };
+        self.inline = Some(InlineEdit { id: comment.id.clone(), buffer: comment.body.clone() });
+    }
+
+    pub fn inline_edit(&self) -> Option<(usize, &str, Option<&'static str>)> {
+        let edit = self.inline.as_ref()?;
+        let index =
+            self.draft.as_ref()?.comments.iter().position(|comment| comment.id == edit.id)?;
+        Some((index, edit.buffer.as_str(), body_refusal(&edit.buffer)))
+    }
+
+    pub fn set_inline_buffer(&mut self, buffer: String) {
+        if let Some(edit) = self.inline.as_mut() {
+            edit.buffer = buffer;
+        }
+    }
+
+    pub fn cancel_inline_edit(&mut self) {
+        if !self.busy {
+            self.inline = None;
+        }
+    }
+
+    pub fn inline_open(&self) -> bool {
+        self.inline.is_some()
+    }
+
+    pub fn editing(&self) -> bool {
+        self.composer.is_some() || self.inline.is_some()
+    }
+
+    pub fn composer(&self) -> Option<&DraftComposer> {
+        self.composer.as_ref()
+    }
+
+    pub fn dialog_composer(&self) -> Option<&DraftComposer> {
+        self.composer().filter(|composer| composer.surface == ComposerSurface::Dialog)
+    }
+
+    pub fn diff_composer(&self) -> Option<&DraftComposer> {
+        self.composer().filter(|composer| composer.surface == ComposerSurface::Diff)
+    }
+
+    pub fn draft_marks(&self) -> DraftMarks {
+        let mut marks = DraftMarks::default();
+        for comment in self.draft.iter().flat_map(|draft| draft.comments.iter()) {
+            match draft_anchor(&comment.path, comment.side, comment.line_start, comment.line_end) {
+                Ok(anchor) => {
+                    if comment.line_start != comment.line_end
+                        && comment.anchor_state != AnchorStateDto::Stale
+                    {
+                        marks.anchors.push(anchor);
+                    }
+                }
+                Err(error) => marks.rejected.push(error),
+            }
+        }
+        marks
+    }
+
+    pub fn composer_mut(&mut self) -> Option<&mut DraftComposer> {
+        self.composer.as_mut()
+    }
+
+    pub fn close_composer(&mut self) {
+        if self.composer.as_ref().is_some_and(|composer| !composer.saving) {
+            self.composer = None;
+        }
+    }
+
+    pub fn begin_save(&mut self, base_oid: Option<String>, head_oid: String) -> Result<DraftSave> {
+        if let Some(reason) = self.save_refusal() {
+            return Err(refused(reason));
+        }
+        let binding = self.binding.clone().ok_or_else(|| refused(copy::REVIEW_DRAFT_NOT_READY))?;
+        let edit = match (self.composer.as_mut(), self.inline.as_ref()) {
+            (Some(composer), _) => {
+                if composer.saving {
+                    return Err(refused(copy::REVIEW_DRAFT_BUSY));
+                }
+                composer.saving = true;
+                DraftCommentEdit::Add(composer.target.clone(), composer.body.clone())
+            }
+            (None, Some(edit)) => {
+                DraftCommentEdit::Replace { id: edit.id.clone(), body: edit.buffer.clone() }
+            }
+            (None, None) => return Err(refused(copy::REVIEW_DRAFT_NOTHING_TO_SAVE)),
+        };
+        self.start_mutation();
+        Ok(DraftSave { binding, base_oid, head_oid, edit })
+    }
+
+    pub fn finish_save(&mut self, outcome: Result<ReviewDraftDto>) -> Result<()> {
+        self.busy = false;
+        if let Some(composer) = self.composer.as_mut() {
+            composer.saving = false;
+        }
+        let draft = outcome?;
+        self.composer = None;
+        self.inline.take_if(|edit| {
+            !draft
+                .comments
+                .iter()
+                .any(|comment| comment.id == edit.id && comment.body != edit.buffer)
+        });
+        self.draft = Some(draft);
+        Ok(())
+    }
+
+    pub fn begin_delete(&mut self, index: usize) -> Result<String> {
+        if let Some(reason) = self.edit_refusal() {
+            return Err(refused(reason));
+        }
+        if self.editing() {
+            return Err(refused(copy::REVIEW_DRAFT_COMPOSER_OPEN));
+        }
+        let id = self
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.comments.get(index))
+            .ok_or_else(|| refused(copy::REVIEW_DRAFT_COMMENT_MISSING))?
+            .id
+            .clone();
+        self.start_mutation();
+        Ok(id)
+    }
+
+    pub fn finish_delete(&mut self, id: &str, outcome: Result<bool>) -> Result<()> {
+        self.busy = false;
+        outcome?;
+        if let Some(draft) = self.draft.as_mut() {
+            draft.comments.retain(|comment| comment.id != id);
+        }
+        Ok(())
+    }
+
+    pub fn begin_submit(
+        &mut self,
+        request: &ProviderReviewSubmit,
+        verdict: ReviewVerdict,
+    ) -> SubmitRoute {
+        if self.busy {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_BUSY);
+        }
+        let route = self.submit_route(request, verdict);
+        if !matches!(route, SubmitRoute::Refused(_)) {
+            self.start_mutation();
+        }
+        route
+    }
+
+    fn submit_route(&self, request: &ProviderReviewSubmit, verdict: ReviewVerdict) -> SubmitRoute {
+        match self.phase {
+            DraftPhase::Loading | DraftPhase::Failed => {
+                return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
+            }
+            DraftPhase::Unlinked => return SubmitRoute::Plain,
+            DraftPhase::Ready => {}
+        }
+        let Some(draft) = self.draft.as_ref() else {
+            return SubmitRoute::Plain;
+        };
+        if draft.state != OutboxState::Queued {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_LOCKED);
+        }
+        if draft.comments.is_empty() {
+            return SubmitRoute::Plain;
+        }
+        if draft.head_oid != request.expected_head {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_HEAD_MOVED);
+        }
+        let Some(binding) = self.binding.clone() else {
+            return SubmitRoute::Refused(copy::REVIEW_DRAFT_NOT_READY);
+        };
+        SubmitRoute::Draft(Box::new(DraftSubmit {
+            binding,
+            draft: draft.clone(),
+            repository: request.repository.clone(),
+            number: request.number,
+            verdict: verdict.draft_verdict(),
+            body: request.body.clone(),
+            head_oid: request.expected_head.clone(),
+        }))
+    }
+}
+
+pub fn line_in((start, end): (u32, u32), line: i64) -> bool {
+    (i64::from(start)..=i64::from(end)).contains(&line)
+}
+
+fn comment_lines(comment: &DraftCommentDto) -> Result<(u32, u32)> {
+    draft_lines(comment.line_start, comment.line_end)
+}

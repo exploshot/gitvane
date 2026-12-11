@@ -33,62 +33,59 @@ const REAL_GIT: &str = "GITVANE_SIGNED_TAG_REAL_GIT";
 const POISON_DATE: &str = "2009-02-13T23:31:30 +0000";
 #[cfg(unix)]
 const SIGNED_CONFIG_ENTRY_COUNT: &str = "2";
-const LIST_TAGS_LIMIT_CASE: &str = "GITVANE_LIST_TAGS_LIMIT_CASE";
-const TAG_COUNT_OUTPUT: &str = "count";
-const TAG_BYTE_OUTPUT: &str = "bytes";
-const LIST_TAGS_LIMIT_CASES: [&str; 2] = [TAG_COUNT_OUTPUT, TAG_BYTE_OUTPUT];
 const EXCESS_TAG_COUNT: usize = 100_001;
-const EXCESS_TAG_BYTES: usize = 4 * 1024 * 1024 + 1;
+const LONG_TAG_NAME_BYTES: usize = 255;
+const LONG_TAG_COUNT: usize = 16_500;
+const PACKED_REFS: &str = "packed-refs";
+const PACKED_REFS_HEADER: &str = "# pack-refs with: peeled fully-peeled sorted\n";
 
 #[test]
-fn list_tags_refuses_excessive_output_and_tag_count() {
-    let directory = tempfile::tempdir().expect("shim directory");
-    let shim = directory.path().join("git");
-    common::script_fixture::write_executable(
-        &shim,
-        &format!(
-            "#!/bin/sh\ncase \"$GITVANE_LIST_TAGS_LIMIT_CASE\" in count) awk 'BEGIN {{ for (i = 0; i < {EXCESS_TAG_COUNT}; i++) print \"tag\" }}' ;; bytes) head -c {EXCESS_TAG_BYTES} /dev/zero ;; esac\n"
-        ),
-    );
-    let original_path = std::env::var_os("PATH").expect("PATH");
-    let mut paths = vec![directory.path().to_path_buf()];
-    paths.extend(std::env::split_paths(&original_path));
-    let path = std::env::join_paths(paths).expect("shim PATH");
-
-    let mut completed = 0;
-    for case in LIST_TAGS_LIMIT_CASES {
-        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .args(["--ignored", "--exact", "tags::list_tags_limit_child", "--nocapture"])
-            .env(LIST_TAGS_LIMIT_CASE, case)
-            .env("PATH", &path)
-            .output()
-            .expect("tag limit child");
-        assert!(
-            output.status.success(),
-            "{case}: {}{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        completed += 1;
+fn list_tags_refuses_excessive_tag_count() {
+    let fixture = Fixture::new("tag-list-limit");
+    let mut packed = String::from(PACKED_REFS_HEADER);
+    for index in 0..EXCESS_TAG_COUNT {
+        packed.push_str(&format!("{} refs/tags/t{index}\n", fixture.head_oid));
     }
-    assert!(completed >= 2, "expected both tag limits to be exercised");
+    std::fs::write(fixture.repo.path().join(PACKED_REFS), packed).unwrap();
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), EXCESS_TAG_COUNT);
+    let error = list_tags(fixture.path()).unwrap_err();
+    assert!(matches!(error, Error::TagCountLimitExceeded { .. }), "{error:?}");
 }
 
 #[test]
-#[ignore = "isolated child uses a git output shim"]
-fn list_tags_limit_child() {
-    let case = std::env::var(LIST_TAGS_LIMIT_CASE).expect("tag limit case");
-    let fixture = Fixture::new("tag-list-limit");
-    let error = list_tags(fixture.path(), GitEnvironmentPolicy::HonourCaller).unwrap_err();
-    match case.as_str() {
-        TAG_COUNT_OUTPUT => {
-            assert!(matches!(error, Error::TagCountLimitExceeded { .. }), "{error:?}");
-        }
-        TAG_BYTE_OUTPUT => {
-            assert!(matches!(error, Error::OutputLimitExceeded { .. }), "{error:?}");
-        }
-        other => panic!("unexpected tag limit case {other}"),
+fn list_tags_refuses_excessive_tag_name_bytes() {
+    let fixture = Fixture::new("tag-list-bytes");
+    let mut packed = String::from(PACKED_REFS_HEADER);
+    for index in 0..LONG_TAG_COUNT {
+        packed.push_str(&format!(
+            "{} refs/tags/{index:a>width$}\n",
+            fixture.head_oid,
+            width = LONG_TAG_NAME_BYTES
+        ));
     }
+    std::fs::write(fixture.repo.path().join(PACKED_REFS), packed).unwrap();
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), LONG_TAG_COUNT);
+    let error = list_tags(fixture.path()).unwrap_err();
+    assert!(matches!(error, Error::OutputLimitExceeded { .. }), "{error:?}");
+}
+
+#[test]
+fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_not_creation_order() {
+    let fixture = Fixture::new("tag-list-git2");
+    assert_eq!(list_tags(fixture.path()).unwrap().len(), NO_TAG_POPULATION);
+    let head = fixture.repo.find_object(fixture.head_oid, None).unwrap();
+    let tagger = git2::Signature::now(TAGGER_NAME, TAGGER_EMAIL).unwrap();
+    let lightweight_oid = fixture.repo.tag_lightweight(LIGHTWEIGHT_TAG, &head, false).unwrap();
+    assert_eq!(lightweight_oid, fixture.head_oid);
+    let annotated_oid =
+        fixture.repo.tag(ANNOTATED_TAG, &head, &tagger, ANNOTATION_MESSAGE, false).unwrap();
+    assert_eq!(
+        fixture.repo.find_object(annotated_oid, None).unwrap().kind(),
+        Some(ObjectType::Tag)
+    );
+    let listed = list_tags(fixture.path()).unwrap();
+    assert_eq!(listed.len(), fixture.repo.tag_names(None).unwrap().len());
+    assert_eq!(listed, [ANNOTATED_TAG, LIGHTWEIGHT_TAG]);
 }
 
 #[cfg(unix)]

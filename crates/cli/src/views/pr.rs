@@ -1,10 +1,30 @@
+use gitvane_core::ci_finished::CiFinished;
+use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
+use shared_errors::Error;
+use shared_types::provider::{
+    ProviderPullRequestEventKind, ProviderPullRequestTimeline, ProviderReviewDetail,
+};
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxFilterPage};
 use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrReviewDecision};
+use shared_types::saved_pr_view_ipc::{SavedPrViewPage, SavedPrViewResults};
+use shared_types::{
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, PullRequestReviewerDisplayKind,
+    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, StaleRemoteUrl,
+};
 
-use crate::views::{render_table, sanitize};
+use crate::views::{provider_comment_lines, render_table, sanitize};
+
+const STALE_REMOTE_URL_HINT: &str = "remote URL is stale";
+const SYNC_SKIPPED_HINT: &str =
+    "pull requests skipped because the provider sent data GitVane cannot store";
+const SUPERSEDED_IDENTITY: &str = "repository identity superseded";
+const SUPERSEDED_BY_PROJECT: &str = "repository identity superseded by project";
 
 const LIST_TITLE: &str = "Pull requests";
-const LIST_HEADERS: [&str; 9] =
-    ["NUMBER", "TITLE", "STATE", "AUTHOR", "LABELS", "BASE", "HEAD", "REVIEW", "UPDATED"];
+const LIST_HEADERS: [&str; 11] = [
+    "NUMBER", "TITLE", "STATE", "DRAFT", "AUTHOR", "LABELS", "BASE", "HEAD", "REVIEW", "COMMENTS",
+    "UPDATED",
+];
 const SHOW_FIELDS: [&str; 13] = [
     "Id",
     "Repository",
@@ -20,6 +40,259 @@ const SHOW_FIELDS: [&str; 13] = [
     "Fetched at",
     "Updated at",
 ];
+const DISPLAY_FIELDS: [&str; 16] = [
+    "Draft",
+    "Head branch",
+    "Base branch",
+    "CI rollup",
+    "CI success",
+    "CI failure",
+    "CI pending",
+    "Reviewers",
+    "Comments",
+    "Additions",
+    "Deletions",
+    "Changed files",
+    "Label colors",
+    "Description",
+    "Assignees",
+    "Stack",
+];
+const UNAVAILABLE: &str = "unavailable";
+const NO_VALUES: &str = "none";
+const REVIEWER_USER: &str = "user";
+const REVIEWER_TEAM: &str = "team";
+const INBOX_TITLE: &str = "Pull request inbox";
+const INBOX_HEADERS: [&str; 5] = ["NUMBER", "TITLE", "REPOSITORY", "ACCOUNT", "STATE"];
+const FILTER_TITLE: &str = "Saved inbox filters";
+const FILTER_HEADERS: [&str; 3] = ["ORDER", "NAME", "ID"];
+const VIEW_TITLE: &str = "Saved pull request views";
+const VIEW_HEADERS: [&str; 4] = ["ORDER", "NAME", "ID", "ORIGIN"];
+const MATCH_TITLE: &str = "Saved view matches";
+const MATCH_HEADERS: [&str; 3] = ["NUMBER", "TITLE", "REPOSITORY"];
+const REVIEW_FILES_LABEL: &str = "files";
+const REVIEW_COMMENTS_LABEL: &str = "comments";
+const REVIEW_CHECKS_LABEL: &str = "checks";
+const REVIEW_STATUSES_LABEL: &str = "statuses";
+const REVIEW_MORE_LABEL: &str = "more";
+const REVIEW_WARNING_LABEL: &str = "warning";
+const TIMELINE_COMMITS_LABEL: &str = "commits";
+const TIMELINE_CI_LABEL: &str = "ci-finished";
+const TIMELINE_CI_ERROR_LABEL: &str = "ci-finished-error";
+const TIMELINE_CI_FAILED: &str = "failed";
+const TIMELINE_CI_PASSED: &str = "passed";
+const REVIEW_TAB_PATH_LABEL: &str = "Repository";
+const REVIEW_TAB_ID_LABEL: &str = "Local id";
+const REVIEW_TAB_RECOVERIES_LABEL: &str = "Grant recoveries";
+
+pub fn review_tab(result: &shared_types::ReviewTabRepositoryResolution) -> String {
+    format!(
+        "{REVIEW_TAB_PATH_LABEL}\t{}\n{REVIEW_TAB_ID_LABEL}\t{}\n{REVIEW_TAB_RECOVERIES_LABEL}\t{}\n",
+        sanitize(&result.repo_path),
+        sanitize(&result.local_repository_id),
+        result.grant_recovery_count,
+    )
+}
+
+pub fn provider_review(detail: &ProviderReviewDetail) -> Result<String, Error> {
+    let mut lines = vec![
+        format!("#{}\t{}", detail.request.number, sanitize(&detail.request.title)),
+        format!("{REVIEW_FILES_LABEL}\t{}", detail.files.items.len()),
+        format!("{REVIEW_CHECKS_LABEL}\t{}", detail.checks.items.len()),
+        format!("{REVIEW_STATUSES_LABEL}\t{}", detail.statuses.items.len()),
+    ];
+    lines.extend(provider_comment_lines(&detail.comments.items)?);
+    for (label, has_more) in [
+        (REVIEW_FILES_LABEL, detail.files.next_cursor.is_some()),
+        (REVIEW_COMMENTS_LABEL, detail.comments.next_cursor.is_some()),
+        (REVIEW_CHECKS_LABEL, detail.checks.next_cursor.is_some()),
+        (REVIEW_STATUSES_LABEL, detail.statuses.next_cursor.is_some()),
+    ] {
+        if has_more {
+            lines.push(format!("{REVIEW_MORE_LABEL}\t{label}"));
+        }
+    }
+    for diagnostic in &detail.diagnostics {
+        lines.push(format!("{REVIEW_WARNING_LABEL}\t{}", sanitize(&diagnostic.message)));
+    }
+    Ok(format!("{}\n", lines.join("\n")))
+}
+
+pub fn provider_timeline(
+    timeline: &ProviderPullRequestTimeline,
+    ci_finished: Option<&CiFinished>,
+    ci_error: Option<&str>,
+) -> String {
+    let mut lines = Vec::new();
+    if let Some(count) = timeline.commit_count {
+        lines.push(format!("{TIMELINE_COMMITS_LABEL}\t{count}"));
+    }
+    for event in &timeline.events {
+        let kind = match event.kind {
+            ProviderPullRequestEventKind::Opened => "opened",
+            ProviderPullRequestEventKind::CommitsPushed => "commits-pushed",
+            ProviderPullRequestEventKind::ReviewRequested => "review-requested",
+            ProviderPullRequestEventKind::Reviewed => "reviewed",
+            ProviderPullRequestEventKind::Labeled => "labeled",
+        };
+        lines.push(format!("{}\t{kind}\t{}", sanitize(&event.at), sanitize(&event.actor.login)));
+    }
+    if let Some(finished) = ci_finished {
+        let outcome = if finished.failed { TIMELINE_CI_FAILED } else { TIMELINE_CI_PASSED };
+        lines.push(format!("{TIMELINE_CI_LABEL}\t{}\t{outcome}", sanitize(&finished.at)));
+    }
+    if let Some(error) = ci_error {
+        lines.push(format!("{TIMELINE_CI_ERROR_LABEL}\t{}", sanitize(error)));
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+pub fn inbox(page: &PrInboxPage) -> String {
+    let total = match page.bucket {
+        PrInboxBucket::Authored => page.authored_count,
+        PrInboxBucket::ReviewRequested => page.review_requested_count,
+    };
+    let title = format!("{INBOX_TITLE} ({} of {total})", page.items.len());
+    let rows = page
+        .items
+        .iter()
+        .map(|row| {
+            [
+                row.pull_request.number.to_string(),
+                sanitize(&row.pull_request.title),
+                sanitize(&row.repository_full_path),
+                sanitize(&row.connection_id),
+                state(&row.pull_request.state),
+            ]
+        })
+        .collect();
+    render_table(&title, INBOX_HEADERS, rows)
+}
+
+pub fn inbox_filters(page: &SavedPrInboxFilterPage) -> String {
+    let rows = page
+        .filters
+        .iter()
+        .map(|filter| [filter.sort_order.to_string(), sanitize(&filter.name), sanitize(&filter.id)])
+        .collect();
+    render_table(FILTER_TITLE, FILTER_HEADERS, rows)
+}
+
+pub fn saved_views(page: &SavedPrViewPage) -> String {
+    let rows = page
+        .views
+        .iter()
+        .map(|view| {
+            [
+                view.sort_order.to_string(),
+                sanitize(&view.name),
+                sanitize(&view.id),
+                format!("{:?}", view.origin),
+            ]
+        })
+        .collect();
+    render_table(VIEW_TITLE, VIEW_HEADERS, rows)
+}
+
+pub fn saved_view_matches(matches: &SavedPrViewResults) -> String {
+    let rows = matches
+        .rows
+        .iter()
+        .map(|row| {
+            [
+                row.pull_request.number.to_string(),
+                sanitize(&row.pull_request.title),
+                sanitize(&row.repository_full_path),
+            ]
+        })
+        .collect();
+    render_table(MATCH_TITLE, MATCH_HEADERS, rows)
+}
+
+pub fn link(outcome: &ForwardRepositoryLinkOutcome) -> String {
+    let verdict = match &outcome.resolution {
+        ForwardRepositoryLinkResolution::Unavailable => "repository unavailable".to_owned(),
+        ForwardRepositoryLinkResolution::Superseded { replacement_remote_id, .. } => {
+            match replacement_remote_id {
+                Some(remote_id) => format!("{SUPERSEDED_BY_PROJECT} {}", sanitize(remote_id)),
+                None => SUPERSEDED_IDENTITY.to_owned(),
+            }
+        }
+        ForwardRepositoryLinkResolution::NoRemote => "no remotes".to_owned(),
+        ForwardRepositoryLinkResolution::UnrecognizedRemotes => "remotes unrecognized".to_owned(),
+        ForwardRepositoryLinkResolution::UnconnectedHost => "provider host unconnected".to_owned(),
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
+            format!("ambiguous: {} candidates", candidates.len())
+        }
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            format!("linked: {}", sanitize(&repository.full_path))
+        }
+        ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { repository } => {
+            format!("linked elsewhere: {}", sanitize(&repository.full_path))
+        }
+        ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
+            format!("provider repository linked elsewhere: {}", sanitize(&repository.full_path))
+        }
+        ForwardRepositoryLinkResolution::Unverified { repository, .. } => {
+            format!("unverified: {}", sanitize(&repository.full_path))
+        }
+    };
+    format!("{verdict}\n")
+}
+
+pub fn sync_skipped(count: usize) -> String {
+    format!("{SYNC_SKIPPED_HINT}: {count}\n")
+}
+
+pub fn stale_remote_url(stale: &StaleRemoteUrl) -> String {
+    format!(
+        "{STALE_REMOTE_URL_HINT}: the git remote names {} but the project is now {}; update the remote\n",
+        sanitize(&stale.remote_full_path),
+        sanitize(&stale.current_full_path),
+    )
+}
+
+pub fn reverse_link(resolution: &ReverseRepositoryLinkResolution) -> String {
+    let verdict = match resolution {
+        ReverseRepositoryLinkResolution::UnconnectedHost { host } => {
+            format!("provider host unconnected: {}", sanitize(host))
+        }
+        ReverseRepositoryLinkResolution::Ambiguous { candidates } => {
+            format!("ambiguous: {} candidates", candidates.len())
+        }
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            format!("local repository: {}", sanitize(local_repository_id))
+        }
+        ReverseRepositoryLinkResolution::NotLocal => "no local repository".to_owned(),
+    };
+    format!("{verdict}\n")
+}
+
+pub fn local_repository(resolution: &LocalRepositoryIdResolution) -> String {
+    match resolution {
+        LocalRepositoryIdResolution::Resolved { repo_path } => {
+            format!("local repository: {}\n", sanitize(repo_path))
+        }
+        LocalRepositoryIdResolution::Unavailable { reason } => {
+            format!("repository unavailable: {}\n", sanitize(reason))
+        }
+        LocalRepositoryIdResolution::NotAdmitted => format!(
+            "repository unavailable: {}\n",
+            gitvane_core::repository_provider_links::LOCAL_REPOSITORY_NOT_ADMITTED
+        ),
+    }
+}
+
+pub fn branch_review(resolution: &ResolveRemoteBranchReviewResolution) -> String {
+    match resolution {
+        ResolveRemoteBranchReviewResolution::Resolved { review } => {
+            format!("pull request #{}: {}\n", review.number, sanitize(&review.full_path))
+        }
+        ResolveRemoteBranchReviewResolution::Unavailable { reason } => {
+            format!("review unavailable: {reason:?}\n")
+        }
+    }
+}
 
 pub fn pull_request_list(result: &PrPageResponse) -> String {
     let rows = result
@@ -30,11 +303,13 @@ pub fn pull_request_list(result: &PrPageResponse) -> String {
                 item.number.to_string(),
                 sanitize(&item.title),
                 state(&item.state),
+                optional_flag(item.display.draft),
                 optional(item.author.as_deref()),
                 labels(item.labels.as_deref()),
-                optional(item.base_oid.as_deref()),
-                sanitize(&item.head_oid),
+                optional(item.display.base_branch.as_deref().or(item.base_oid.as_deref())),
+                optional(item.display.head_branch.as_deref().or(Some(item.head_oid.as_str()))),
                 review_decision(item.review_decision),
+                optional_count(item.display.comment_count),
                 match item.provider_updated_at {
                     Some(value) => value.to_string(),
                     None => String::new(),
@@ -64,7 +339,88 @@ pub fn pull_request_show(result: &NormalizedPullRequest) -> String {
             None => String::new(),
         },
     ];
-    SHOW_FIELDS.iter().zip(values).map(|(field, value)| format!("{field}: {value}\n")).collect()
+    let display = &result.display;
+    let display_values = [
+        optional_flag(display.draft),
+        available(display.head_branch.as_deref()),
+        available(display.base_branch.as_deref()),
+        available(display.ci_rollup.as_deref()),
+        optional_count(display.ci_success_count),
+        optional_count(display.ci_failure_count),
+        optional_count(display.ci_pending_count),
+        listed(display.reviewers.as_deref(), |reviewer| {
+            let kind = match reviewer.kind {
+                Some(PullRequestReviewerDisplayKind::User) => REVIEWER_USER,
+                Some(PullRequestReviewerDisplayKind::Team) => REVIEWER_TEAM,
+                None => UNAVAILABLE,
+            };
+            with_detail(
+                format!("{kind}: {}", sanitize(&reviewer.login)),
+                reviewer.avatar_url.as_deref(),
+            )
+        }),
+        optional_count(display.comment_count),
+        optional_count(display.additions),
+        optional_count(display.deletions),
+        optional_count(display.changed_file_count),
+        listed(display.labels.as_deref(), |label| {
+            with_detail(sanitize(&label.name), label.color.as_deref())
+        }),
+        available(display.description.as_deref()),
+        listed(display.assignees.as_deref(), |assignee| {
+            with_detail(sanitize(&assignee.login), assignee.avatar_url.as_deref())
+        }),
+        available(
+            gitvane_core::pull_requests::stack_designation(
+                display.stack_name.as_deref(),
+                display.stack_position,
+                display.stack_size,
+            )
+            .as_deref(),
+        ),
+    ];
+    SHOW_FIELDS
+        .iter()
+        .zip(values)
+        .chain(DISPLAY_FIELDS.iter().zip(display_values))
+        .map(|(field, value)| format!("{field}: {value}\n"))
+        .collect()
+}
+
+fn with_detail(name: String, detail: Option<&str>) -> String {
+    match detail {
+        Some(detail) => format!("{name} ({})", sanitize(detail)),
+        None => name,
+    }
+}
+
+fn listed<T>(items: Option<&[T]>, render: impl Fn(&T) -> String) -> String {
+    match items {
+        Some([]) => NO_VALUES.to_owned(),
+        Some(items) => items.iter().map(render).collect::<Vec<_>>().join(", "),
+        None => UNAVAILABLE.to_owned(),
+    }
+}
+
+fn available(value: Option<&str>) -> String {
+    match value {
+        Some(value) => sanitize(value),
+        None => UNAVAILABLE.to_owned(),
+    }
+}
+
+fn optional_count(value: Option<i64>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => UNAVAILABLE.to_owned(),
+    }
+}
+
+fn optional_flag(value: Option<bool>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => UNAVAILABLE.to_owned(),
+    }
 }
 
 fn state(value: &shared_types::pr_query::PrQueryState) -> String {

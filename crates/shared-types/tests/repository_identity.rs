@@ -54,3 +54,25 @@ fn missing_path_errors_rather_than_falling_back() {
         other => panic!("expected a metadata error for a missing path, got {other:?}"),
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn volume_identity_is_typed_and_legacy_identity_stays_distinct() {
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let inode = root.path().metadata().unwrap().ino();
+    let current = RepositoryIdentity::from_directory(root.path()).unwrap();
+    assert!(current.as_str().starts_with("volume:"));
+    assert_eq!(RepositoryIdentity::parse_recorded(current.as_str()).unwrap(), current);
+    let recorded =
+        RepositoryIdentity::parse_recorded(&format!("directory:{}:{inode}", u64::MAX)).unwrap();
+    assert_ne!(recorded, current);
+    assert!(recorded.is_legacy_identity_for(&current));
+    let other =
+        RepositoryIdentity::parse_recorded(&format!("directory:{}:{}", u64::MAX, inode + 1))
+            .unwrap();
+    assert!(!other.is_legacy_identity_for(&current));
+    assert!(!current.is_legacy_identity_for(&recorded));
+    assert_eq!(RepositoryIdentity::parse_recorded(recorded.as_str()).unwrap(), recorded);
+}

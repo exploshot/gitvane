@@ -1,33 +1,43 @@
 use std::collections::BTreeSet;
 
-use serde_json::Value;
 use shared_errors::{Error, Result};
-use shared_types::PrInboxBucket;
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome},
-    identity::{AccountScope, Deployment, ProviderKind},
+    identity::AccountScope,
     inbox::{
         InboxRepositoryRef, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage,
+        recent_since,
     },
-    sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncState},
+    sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestReviewerKind, PullRequestSyncState},
 };
 use crate::github::GithubAdapter;
-use crate::github_sync::{parse_item, required, required_nullable};
-use crate::transport::{GitHubGraphQlRequest, GitHubInboxRequest, is_cloud_github_api};
+use crate::github_graphql::{PullRequestInboxProbe, pull_request_inbox_page};
+use crate::github_sync::{
+    Ci, Label, Latest, Page, Person, PullRequestFields, Requested, RequestedKind, Stack,
+    fold_unknown_reviewer_kinds, inbox_scalars, parse_item, unknown_reviewer,
+};
+use crate::probe_cache::change_marker;
+use crate::transport::{GitHubGraphQlRequest, GitHubInboxRequest};
 use crate::wire;
 
-const PULL_REQUEST_TYPENAME: &str = "PullRequest";
+use pull_request_inbox_page::{
+    PullRequestInboxPageSearchNodes as SearchNode,
+    PullRequestInboxPageSearchNodesOnPullRequest as InboxNode,
+    PullRequestInboxPageSearchNodesOnPullRequestRepository as InboxRepository,
+    PullRequestInboxPageSearchNodesOnPullRequestReviewRequestsNodesRequestedReviewer as InboxReviewer,
+};
+
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for the inbox";
 const DUPLICATE_PULL_REQUEST: &str = "pull request inbox page contained a duplicate pull request";
 const SEARCH_NODES: &str = "search.nodes";
 const SEARCH_TYPENAME: &str = "search.nodes.__typename";
+const SEARCH_PULL_REQUESTS: &str = "/data/search/nodes";
+const SEARCH_CONNECTION: &str = "/data/search";
 const SEARCH_END_CURSOR: &str = "search.pageInfo.endCursor";
-const TEAM_TYPENAME: &str = "Team";
-const USER_TYPENAME: &str = "User";
 const VIEWER_MISMATCH: &str = "pull request inbox viewer does not match the authenticated account";
 const BUCKET_MISMATCH: &str = "pull request inbox item does not match the requested bucket";
-const TEAM_MEMBERS_INCOMPLETE: &str = "pull request inbox team membership page is incomplete";
 
 impl GithubAdapter {
     // see NGG-329: cloud-only cross-repository inbox page via fixed search.
@@ -36,50 +46,70 @@ impl GithubAdapter {
         bucket: PrInboxBucket,
         cursor: PullRequestInboxCursor,
     ) -> Result<CapabilityOutcome<PullRequestInboxPage>> {
-        if self.scope().instance().kind() != ProviderKind::GitHub {
-            return Err(wire::rejected("provider kind"));
-        }
-        if self.scope().instance().deployment() != Deployment::Cloud {
+        if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
             return Ok(CapabilityOutcome::unavailable(Capability::ChangeRequestSync));
         }
-        if !is_cloud_github_api(self.scope().instance().origin()) {
-            return Err(Error::Validation { reason: UNSUPPORTED_CLOUD_ORIGIN.to_owned() });
+        let state = cursor.state();
+        cursor.verify(self.scope(), bucket, state)?;
+        let since = recent_since(self.client().clock.as_ref())?;
+        let request = GitHubInboxRequest::new(bucket, state, since, cursor.checkpoint())?;
+        let key = (bucket, state, cursor.checkpoint().map(str::to_owned));
+        let probe = async {
+            self.client()
+                .execute_github_response::<PullRequestInboxProbe>(request.probe_variables()?)
+                .await
+        };
+        let unchanged = self
+            .inbox_pages
+            .unchanged_or_refetch(&key, SEARCH_CONNECTION, probe, |page, response| {
+                let (items, next, _) = page.into_parts();
+                PullRequestInboxPage::new(items, next, response.rate_limit)
+            })
+            .await?;
+        if let Some(unchanged) = unchanged {
+            return Ok(CapabilityOutcome::Available(unchanged));
         }
-        cursor.verify(self.scope(), bucket)?;
-        let request = GitHubInboxRequest::new(bucket, cursor.checkpoint())?;
-        let response =
+        let mut response =
             self.client().execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await?;
-        let data = required(&response.value, "data")?;
-        let viewer = required_nullable(data, "viewer")?.ok_or_else(|| wire::rejected("viewer"))?;
-        if wire::count(viewer, "databaseId")?.to_string() != self.scope().account().as_str() {
+        fold_unknown_reviewer_kinds(response.value.pointer_mut(SEARCH_PULL_REQUESTS));
+        let marker = change_marker(&response.value, SEARCH_CONNECTION);
+        let bytes = response.value.to_string().len();
+        let (data, rate_limit) = response.into_data::<pull_request_inbox_page::ResponseData>()?;
+        let viewer_id = data.viewer.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
+        if u64::try_from(viewer_id).map_err(|_| wire::rejected("databaseId"))?.to_string()
+            != self.scope().account().as_str()
+        {
             return Err(Error::Validation { reason: VIEWER_MISMATCH.to_owned() });
         }
-        let viewer_login = wire::text(viewer, "login")?;
-        let search = required_nullable(data, "search")?.ok_or_else(|| wire::rejected("search"))?;
-        let items = parse_search_nodes(search, bucket, &viewer_login)?;
-        let next = parse_next_cursor(self.scope(), search, bucket, &cursor)?;
-        Ok(CapabilityOutcome::Available(PullRequestInboxPage::new(
-            items,
-            next,
-            response.rate_limit,
-        )?))
+        let items = parse_search_nodes(data.search.nodes, bucket, state, &data.viewer.login)?;
+        let next = parse_next_cursor(
+            self.scope(),
+            data.search.page_info.has_next_page,
+            data.search.page_info.end_cursor,
+            bucket,
+            &cursor,
+        )?;
+        let page = PullRequestInboxPage::new(items, next, rate_limit)?;
+        self.inbox_pages.store(key, marker, bytes, page.clone()).await?;
+        Ok(CapabilityOutcome::Available(page))
     }
 }
 
 fn parse_search_nodes(
-    search: &Value,
+    nodes: Option<Vec<Option<SearchNode>>>,
     bucket: PrInboxBucket,
+    state: PrInboxStateScope,
     viewer_login: &str,
 ) -> Result<Vec<PullRequestInboxItem>> {
-    let nodes =
-        required(search, "nodes")?.as_array().ok_or_else(|| wire::rejected(SEARCH_NODES))?;
+    let nodes = nodes.ok_or_else(|| wire::rejected(SEARCH_NODES))?;
     if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
         return Err(wire::rejected(SEARCH_NODES));
     }
     let mut seen = BTreeSet::new();
     let mut items = Vec::with_capacity(nodes.len());
     for node in nodes {
-        let (inbox, listed) = parse_search_node(node, bucket, viewer_login)?;
+        let node = node.ok_or_else(|| wire::rejected(SEARCH_NODES))?;
+        let (inbox, listed) = parse_search_node(node, bucket, state, viewer_login)?;
         if !seen.insert(inbox.item.full_database_id.as_i64()) {
             return Err(Error::Validation { reason: DUPLICATE_PULL_REQUEST.to_owned() });
         }
@@ -92,91 +122,166 @@ fn parse_search_nodes(
 
 // see NGG-329: search lag can return archived or closed PRs; D6 lists neither.
 fn parse_search_node(
-    node: &Value,
+    node: SearchNode,
     bucket: PrInboxBucket,
+    state: PrInboxStateScope,
     viewer_login: &str,
 ) -> Result<(PullRequestInboxItem, bool)> {
-    if !node.is_object() {
-        return Err(wire::rejected(SEARCH_NODES));
-    }
-    if wire::text(node, "__typename")? != PULL_REQUEST_TYPENAME {
-        return Err(wire::rejected(SEARCH_TYPENAME));
-    }
-    let item = parse_item(node)?;
+    let node = match node {
+        SearchNode::PullRequest(node) => node,
+        SearchNode::App
+        | SearchNode::Discussion
+        | SearchNode::Issue
+        | SearchNode::MarketplaceListing
+        | SearchNode::Organization
+        | SearchNode::Repository
+        | SearchNode::User => return Err(wire::rejected(SEARCH_TYPENAME)),
+    };
+    let requested_for_viewer = match bucket {
+        PrInboxBucket::Authored => false,
+        PrInboxBucket::ReviewRequested => review_requested_for_viewer(&node, viewer_login)?,
+    };
+    let is_draft = node.is_draft;
+    let (fields, remote) = inbox_fields(node)?;
+    let item = parse_item(fields)?;
     let belongs = match bucket {
         PrInboxBucket::Authored => {
             item.author.as_deref().is_some_and(|author| author.eq_ignore_ascii_case(viewer_login))
         }
-        PrInboxBucket::ReviewRequested => review_requested_for_viewer(node, viewer_login)?,
+        PrInboxBucket::ReviewRequested => requested_for_viewer,
     };
     if !belongs {
         return Err(Error::Validation { reason: BUCKET_MISMATCH.to_owned() });
     }
-    let is_draft = wire::flag(node, "isDraft")?;
-    let repository_value =
-        required_nullable(node, "repository")?.ok_or_else(|| wire::rejected("repository"))?;
+    let repository_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
     let repository = InboxRepositoryRef::parse(
-        wire::count(repository_value, "databaseId")?,
-        &wire::text(repository_value, "nameWithOwner")?,
+        u64::try_from(repository_id).map_err(|_| wire::rejected("databaseId"))?,
+        &remote.name_with_owner,
     )?;
     repository.locator().require_flat()?;
-    let listed =
-        !wire::flag(repository_value, "isArchived")? && item.state == PullRequestSyncState::Open;
+    let listed = !remote.is_archived && state_in_scope(item.state, state);
     Ok((PullRequestInboxItem { repository, item, is_draft }, listed))
 }
 
-fn review_requested_for_viewer(node: &Value, viewer_login: &str) -> Result<bool> {
-    let requests = required(node, "reviewRequests")?;
-    let nodes = required(requests, "nodes")?
-        .as_array()
-        .ok_or_else(|| wire::rejected("reviewRequests.nodes"))?;
-    let mut incomplete_team_members = false;
-    for request in nodes {
-        let reviewer = required_nullable(request, "requestedReviewer")?
-            .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
-        let typename = wire::text(reviewer, "__typename")?;
-        if typename == USER_TYPENAME {
-            if wire::text(reviewer, "login")?.eq_ignore_ascii_case(viewer_login) {
-                return Ok(true);
-            }
-            continue;
-        }
-        if typename != TEAM_TYPENAME {
-            continue;
-        }
-        let members = required(reviewer, "members")?;
-        let member_nodes = required(members, "nodes")?
-            .as_array()
-            .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer.members.nodes"))?;
-        if member_nodes.len() > crate::contract::sync::MAX_SYNC_REVIEWERS {
-            return Err(wire::rejected("reviewRequests.requestedReviewer.members.nodes"));
-        }
-        let page_info = required(members, "pageInfo")?;
-        incomplete_team_members |= wire::flag(page_info, "hasNextPage")?;
-        for member in member_nodes {
-            if wire::text(member, "login")?.eq_ignore_ascii_case(viewer_login) {
-                return Ok(true);
-            }
-        }
+pub(crate) fn state_in_scope(state: PullRequestSyncState, scope: PrInboxStateScope) -> bool {
+    match scope {
+        PrInboxStateScope::Open => state == PullRequestSyncState::Open,
+        PrInboxStateScope::Recent => state != PullRequestSyncState::Open,
     }
-    if incomplete_team_members {
-        return Err(Error::Validation { reason: TEAM_MEMBERS_INCOMPLETE.to_owned() });
+}
+
+fn inbox_requested(reviewer: Option<InboxReviewer>) -> Option<Requested> {
+    let user = |login: String| {
+        Some(Requested {
+            kind: RequestedKind::Known(PullRequestReviewerKind::User),
+            login,
+            avatar_url: None,
+        })
+    };
+    match reviewer? {
+        InboxReviewer::User(reviewer) => user(reviewer.login),
+        InboxReviewer::Bot(reviewer) => user(reviewer.login),
+        InboxReviewer::Mannequin(reviewer) => user(reviewer.login),
+        InboxReviewer::Team(team) => Some(Requested {
+            kind: RequestedKind::Known(PullRequestReviewerKind::Team),
+            login: team.slug,
+            avatar_url: None,
+        }),
+        InboxReviewer::EnterpriseTeam => unknown_reviewer(),
+    }
+}
+
+fn inbox_fields(node: InboxNode) -> Result<(PullRequestFields, InboxRepository)> {
+    let fields = PullRequestFields {
+        full_database_id: node.full_database_id,
+        number: node.number,
+        title: node.title,
+        state: inbox_scalars::state(node.state)?,
+        is_draft: node.is_draft,
+        head_oid: node.head_ref_oid,
+        base_oid: node.base_ref_oid,
+        head_ref_name: node.head_ref_name,
+        base_ref_name: node.base_ref_name,
+        author: node.author.map(|author| author.login),
+        assignees: Some(Page::new(
+            node.assignees.page_info.has_next_page,
+            node.assignees.nodes,
+            |assignee| Some(Person { login: assignee.login, avatar_url: None }),
+        )),
+        additions: node.additions,
+        deletions: node.deletions,
+        has_conflict: inbox_scalars::has_conflict(node.mergeable)?,
+        ci: node
+            .status_check_rollup
+            .map(|rollup| inbox_scalars::rollup(rollup.state).map(Ci::state_only))
+            .transpose()?,
+        stack: node.stack_entry.map(|_| Stack { position: None, number: None, size: None }),
+        review_decision: node.review_decision.map(inbox_scalars::review_decision).transpose()?,
+        updated_at: node.updated_at,
+        created_at: None,
+        closed_at: None,
+        merged_at: None,
+        reviews: None,
+        labels: node.labels.map(|page| {
+            Page::new(page.page_info.has_next_page, page.nodes, |label| {
+                Some(Label { name: label.name, color: None })
+            })
+        }),
+        review_requests: node.review_requests.map(|page| {
+            Page::new(page.page_info.has_next_page, page.nodes, |request| {
+                inbox_requested(request.requested_reviewer)
+            })
+        }),
+        latest_reviews: node.latest_reviews.map(|page| {
+            Page::new(page.page_info.has_next_page, page.nodes, |review| {
+                Some(Latest {
+                    state: inbox_scalars::review_state(review.state),
+                    author: review
+                        .author
+                        .map(|author| Person { login: author.login, avatar_url: None }),
+                })
+            })
+        }),
+        body: None,
+        changed_files: None,
+        comment_count: None,
+    };
+    Ok((fields, node.repository))
+}
+
+fn review_requested_for_viewer(node: &InboxNode, viewer_login: &str) -> Result<bool> {
+    let requests = node.review_requests.as_ref().ok_or_else(|| wire::rejected("reviewRequests"))?;
+    let nodes = requests.nodes.as_ref().ok_or_else(|| wire::rejected("reviewRequests.nodes"))?;
+    for request in nodes {
+        let request = request.as_ref().ok_or_else(|| wire::rejected("reviewRequests.nodes"))?;
+        let reviewer = request
+            .requested_reviewer
+            .as_ref()
+            .ok_or_else(|| wire::rejected("reviewRequests.requestedReviewer"))?;
+        match reviewer {
+            InboxReviewer::User(user) if user.login.eq_ignore_ascii_case(viewer_login) => {
+                return Ok(true);
+            }
+            InboxReviewer::Team(_) => return Ok(true),
+            InboxReviewer::User(_)
+            | InboxReviewer::Bot(_)
+            | InboxReviewer::Mannequin(_)
+            | InboxReviewer::EnterpriseTeam => {}
+        }
     }
     Ok(false)
 }
 
 fn parse_next_cursor(
     scope: &AccountScope,
-    search: &Value,
+    has_next_page: bool,
+    end_cursor: Option<String>,
     bucket: PrInboxBucket,
     cursor: &PullRequestInboxCursor,
 ) -> Result<Option<PullRequestInboxCursor>> {
-    let page_info = required(search, "pageInfo")?;
-    if !wire::flag(page_info, "hasNextPage")? {
+    if !has_next_page {
         return Ok(None);
     }
-    let end_cursor = required_nullable(page_info, "endCursor")?
-        .and_then(Value::as_str)
-        .ok_or_else(|| wire::rejected(SEARCH_END_CURSOR))?;
-    cursor.next_page(scope, bucket, end_cursor).map(Some)
+    let end_cursor = end_cursor.ok_or_else(|| wire::rejected(SEARCH_END_CURSOR))?;
+    cursor.next_page(scope, bucket, &end_cursor).map(Some)
 }

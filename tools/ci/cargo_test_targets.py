@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
+import os
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 PACKAGES = {
+    'agent-mcp': ('crates/agent-mcp', 'agent-mcp', 'agent_mcp_integration'),
     'git-engine': ('crates/git-engine', 'git-engine', 'git_engine_integration'),
     'store': ('crates/store', 'store', 'store_integration'),
-    'ngg': ('src-tauri', 'ngg', 'ngg_integration'),
     'providers': ('crates/providers', 'providers', 'providers_integration'),
     'shared-types': ('crates/shared-types', 'shared-types', 'shared_types_integration'),
     'workspace-runtime': ('crates/workspace-runtime', 'workspace-runtime', 'workspace_runtime_integration'),
@@ -51,11 +54,56 @@ def selected_targets(arguments):
     return package, before, selected, after
 
 
-def module_exists(package, module):
+def declared_test_targets(package):
+    root, _, _ = PACKAGES[package]
+    manifest = tomllib.loads((Path(root) / 'Cargo.toml').read_text())
+    return {entry['name']: entry.get('required-features', [])
+            for entry in manifest.get('test', [])}
+
+
+CONSOLIDATED_MODULE = re.compile(r'^mod (\w+);$')
+PATH_ATTRIBUTE = re.compile(r'^#\[path = "([^"]+)"\]$')
+TEST_ATTRIBUTE = re.compile(r'#\[(?:\w+::)*test\b')
+CHILD_MODULE = re.compile(r'^\s*(?:pub )?mod \w+;', re.MULTILINE)
+
+
+def consolidated_source(package):
     root, directory, _ = PACKAGES[package]
-    source = Path(root) / 'tests' / directory / 'main.rs'
-    declaration = f'#[path = "../{module}.rs"]\nmod {module};'
-    if declaration not in source.read_text():
+    return Path(root) / 'tests' / directory / 'main.rs'
+
+
+def module_source(main, name, attributes):
+    for attribute in attributes:
+        declared = PATH_ATTRIBUTE.match(attribute)
+        if declared:
+            return Path(os.path.normpath(main.parent / declared.group(1)))
+    flat = main.parent / f'{name}.rs'
+    return flat if flat.exists() else main.parent / name / 'mod.rs'
+
+
+def declares_tests(source):
+    text = source.read_text()
+    return bool(TEST_ATTRIBUTE.search(text) or CHILD_MODULE.search(text))
+
+
+def consolidated_modules(package):
+    main = consolidated_source(package)
+    modules = []
+    attributes = []
+    for line in main.read_text().splitlines():
+        if line.startswith('#['):
+            attributes.append(line)
+            continue
+        declared = CONSOLIDATED_MODULE.match(line)
+        if declared and declares_tests(module_source(main, declared.group(1), attributes)):
+            modules.append(declared.group(1))
+        attributes = []
+    return modules
+
+
+def module_exists(package, module):
+    if module not in consolidated_modules(package):
+        source = consolidated_source(package)
         raise ValueError(f'{package}: selected test module {module} is absent from {source}')
 
 
@@ -80,13 +128,14 @@ def commands(arguments):
             commands.append(['test', *before, '--lib',
                              *([positional] if positional else []),
                              *(['--', *after] if after else [])])
-        elif target == consolidated:
+        elif target in declared_test_targets(package):
+            features = declared_test_targets(package)[target]
             commands.append(['test', *before, '--test', target,
+                             *(['--features', ','.join(features)] if features else []),
                              *([positional] if positional else []),
                              *(['--', *after] if after else [])])
         else:
-            if not (package == 'ngg' and target == 'mcp_authentication'):
-                module_exists(package, target)
+            module_exists(package, target)
             filters = list(after)
             if positional is not None:
                 before_filter = f'{target}::{positional}'

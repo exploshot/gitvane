@@ -1,6 +1,12 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use shared_types::{AnchorResolution, ConsequenceBlocker, DestructiveOperation, HistoryEdit};
+use shared_types::multiplan::MultiplanBuildState;
+use shared_types::repository_insights::CouplingReport;
+use shared_types::repository_insights::RepositoryActivity;
+use shared_types::{
+    AnchorResolution, ConsequenceBlocker, DestructiveOperation, ForwardRepositoryLinkResolution,
+    HistoryEdit, LinkedProviderRepository, RebaseAvailability,
+};
 use std::collections::BTreeSet;
 use std::path::Path;
 use syn::punctuated::Punctuated;
@@ -10,6 +16,66 @@ use syn::{Attribute, Expr, ItemEnum, Lit, Meta, Token};
 fn round_trip<T: DeserializeOwned + Serialize>(value: Value) {
     let decoded: T = serde_json::from_value(value.clone()).unwrap();
     assert_eq!(serde_json::to_value(decoded).unwrap(), value);
+}
+
+#[test]
+fn multiplan_build_queue_uses_camel_case_waiting_details() {
+    round_trip::<MultiplanBuildState>(json!({
+        "kind": "queued",
+        "waitingOnPrIds": ["pr-1"],
+        "waitingOnChecks": true
+    }));
+    assert!(
+        serde_json::from_value::<MultiplanBuildState>(json!({
+            "kind": "queued",
+            "waiting_on_pr_ids": ["pr-1"],
+            "waiting_on_checks": true
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn repository_activity_ready_uses_camel_case_fields_and_repository_scope() {
+    let wire = json!({
+        "state": "ready", "snapshot": "snapshot", "indexedCount": 1,
+        "isComplete": true, "countsComplete": true, "lineIndexedCount": 1,
+        "linesComplete": true, "calendar": [], "punchCard": [], "volume": [],
+        "largest": [], "matches": null
+    });
+    round_trip::<RepositoryActivity>(wire.clone());
+    let fields = wire.as_object().unwrap();
+    assert!(fields.len() >= 8);
+    assert!(!fields.contains_key("contributors"));
+    assert!(!fields.contains_key("indexed_count"));
+}
+
+#[test]
+fn repository_activity_building_is_distinct_from_unavailable_and_ready() {
+    let wires =
+        [json!({ "state": "building" }), json!({ "state": "unavailable", "reason": "cache" })];
+    assert_eq!(wires.len(), 2);
+    for wire in wires {
+        round_trip::<RepositoryActivity>(wire);
+    }
+}
+
+#[test]
+fn coupling_report_ready_uses_camel_case_field_names() {
+    let value = json!({
+        "status": "ready",
+        "windowCommits": 3,
+        "eligibleCommits": 2,
+        "observedPaths": ["src/main.rs"],
+        "unobservedPaths": ["src/lib.rs"],
+        "relations": [],
+        "missing": []
+    });
+    let report: CouplingReport = serde_json::from_value(value.clone()).expect("coupling report");
+    let encoded = serde_json::to_value(report).expect("coupling report serialization");
+    let fields = encoded.as_object().expect("coupling report object");
+    assert!(fields.len() >= 7);
+    round_trip::<CouplingReport>(value);
 }
 
 #[test]
@@ -53,7 +119,7 @@ fn destructive_operations_use_camel_case_for_all_variant_fields() {
 fn consequence_blockers_keep_camel_case_details() {
     let values = [
         json!({"kind": "branchCheckedOutElsewhere", "worktreePath": "/repo/work"}),
-        json!({"kind": "branchUnmerged", "branchName": "topic"}),
+        json!({"kind": "branchUnmerged", "branchName": "topic", "checkedRef": "HEAD"}),
         json!({"kind": "commitOutsideRewritableRange", "commitOid": "abc"}),
         json!({"kind": "mergeCommitUnsupported", "commitOid": "abc"}),
     ];
@@ -71,6 +137,42 @@ fn relocated_anchor_uses_camel_case_line_shift() {
             "baseOid": "abc", "headOid": "def", "contextHash": "context", "targetHash": "target"},
         "confidence": "contextExact", "lineShift": -2
     }));
+}
+
+#[test]
+fn rebase_availability_exports_camel_case_merge_oid() {
+    round_trip::<RebaseAvailability>(json!({
+        "kind": "blockedByMergeCommit", "mergeOid": "abc"
+    }));
+    assert!(
+        serde_json::from_value::<RebaseAvailability>(json!({
+            "kind": "blockedByMergeCommit", "merge_oid": "abc"
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn unverified_repository_link_exports_camel_case_remote_id() {
+    let value = ForwardRepositoryLinkResolution::Unverified {
+        repository: LinkedProviderRepository {
+            provider_account_id: "account".into(),
+            host: "git.example.test".into(),
+            full_path: "group/project".into(),
+        },
+        linked_remote_id: Some("42".into()),
+    };
+    let wire = json!({
+        "kind": "unverified",
+        "repository": {
+            "providerAccountId": "account",
+            "host": "git.example.test",
+            "fullPath": "group/project"
+        },
+        "linkedRemoteId": "42"
+    });
+    assert_eq!(serde_json::to_value(&value).unwrap(), wire);
+    round_trip::<ForwardRepositoryLinkResolution>(wire);
 }
 
 #[derive(Default)]

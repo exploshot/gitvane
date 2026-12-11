@@ -12,7 +12,6 @@ use workspace_runtime::review_inventory::{
 };
 
 const INVENTORY_FILE_COUNT: usize = 3_145;
-const MINIMUM_LOCAL_FILE_POPULATION: usize = 3_001;
 
 struct DenyCredentials;
 
@@ -73,11 +72,7 @@ fn linked_repository_completes_a_github_ceiling_inventory() {
     let (directory, fence) = fixture(INVENTORY_FILE_COUNT);
     let path = directory.path().to_str().expect("path is UTF-8");
     let selected = select_review_inventory(&fence, Some(path)).expect("local inventory");
-    let ReviewInventorySelection::Local { file_count } = selected else {
-        panic!("linked comparison must select local inventory")
-    };
-    assert!(file_count >= MINIMUM_LOCAL_FILE_POPULATION);
-    assert_eq!(file_count, INVENTORY_FILE_COUNT);
+    assert_eq!(selected, ReviewInventorySelection::Local);
 }
 
 #[test]
@@ -96,6 +91,33 @@ fn complete_provider_inventory_survives_an_unavailable_linked_repository() {
     assert_eq!(
         select_review_inventory(&fence, Some("/missing-linked-repository"))
             .expect("complete provider inventory"),
+        ReviewInventorySelection::Provider
+    );
+    crate::pr_flow_insights::assert_merged_closed_and_open_prs_have_distinct_duration_and_size_samples();
+    crate::pr_flow_insights::assert_missing_review_and_size_facts_do_not_become_zero_measurements();
+    crate::pr_flow_insights::assert_oversized_diff_is_counted_as_large_without_line_totals();
+}
+
+#[test]
+fn unreadable_linked_base_requests_complete_provider_inventory() {
+    let (directory, mut fence) = fixture(1);
+    let path = directory.path().to_str().expect("linked path");
+    let (prefix, suffix) = fence.base_oid.split_at(2);
+    let object = directory.path().join(".git/objects").join(prefix).join(suffix);
+    assert!(object.is_file());
+    fs::remove_file(&object).expect("remove linked base object");
+    fs::write(object, b"invalid commit object").expect("corrupt linked base");
+    assert!(
+        git_engine::review_head_commit_present(path, &fence.before.head_oid)
+            .expect("linked head remains readable")
+    );
+    assert!(matches!(
+        select_review_inventory(&fence, Some(path)),
+        Err(Error::ReviewCapture { reason: ReviewCaptureRejection::LocalComparisonUnavailable })
+    ));
+    fence.provider_complete = true;
+    assert_eq!(
+        select_review_inventory(&fence, Some(path)).expect("complete provider inventory"),
         ReviewInventorySelection::Provider
     );
 }
@@ -168,6 +190,6 @@ fn missing_linked_head_can_be_fetched_before_local_inventory_selection() {
     assert!(outstanding.is_empty());
     assert_eq!(
         select_review_inventory(&fence, Some(path)).expect("complete local inventory"),
-        ReviewInventorySelection::Local { file_count: 1 }
+        ReviewInventorySelection::Local
     );
 }

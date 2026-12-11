@@ -15,8 +15,8 @@ use providers::contract::{
 };
 use providers::gitlab::{GitlabAdapter, parse_change_request};
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult, jitter::Jitter,
-    origin::InstanceOrigin, rate_limit::RateLimitLedger,
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, SpendCaller, TransportResult,
+    jitter::Jitter, origin::InstanceOrigin, rate_limit::RateLimitLedger,
 };
 use reqwest::{
     Request, StatusCode,
@@ -24,7 +24,7 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket};
+use shared_types::{MAX_PR_INBOX_PAGES_PER_BUCKET, PrInboxBucket, PrInboxStateScope};
 
 const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -126,12 +126,14 @@ fn adapter(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> GitlabAda
     .unwrap();
     let clock = Arc::new(TestClock(AtomicI64::new(NOW_SECONDS)));
     let sleeper = Arc::new(AdvancingSleeper { clock: clock.clone() });
-    let client = ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        clock,
-        sleeper,
-        Arc::new(TestJitter),
-    );
+    let client = ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            clock,
+            sleeper,
+            Arc::new(TestJitter),
+        );
     GitlabAdapter::new(client).unwrap()
 }
 
@@ -194,7 +196,12 @@ async fn fetch_first(
     adapter: &GitlabAdapter,
     bucket: PrInboxBucket,
 ) -> Result<PullRequestInboxPage> {
-    fetch(adapter, bucket, PullRequestInboxCursor::first(adapter.scope(), bucket)).await
+    fetch(
+        adapter,
+        bucket,
+        PullRequestInboxCursor::first(adapter.scope(), bucket, PrInboxStateScope::Open),
+    )
+    .await
 }
 
 fn assert_validation(result: Result<PullRequestInboxPage>) {
@@ -334,9 +341,13 @@ async fn a_cursor_beyond_the_page_cap_is_refused_without_a_request() {
     let cursors = ["1", "0", "02", beyond.as_str(), "x"];
 
     for checkpoint in cursors {
-        let cursor =
-            PullRequestInboxCursor::next(adapter.scope(), PrInboxBucket::Authored, checkpoint)
-                .unwrap();
+        let cursor = PullRequestInboxCursor::next(
+            adapter.scope(),
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            checkpoint,
+        )
+        .unwrap();
         assert_validation(fetch(&adapter, PrInboxBucket::Authored, cursor).await);
     }
 
@@ -369,6 +380,7 @@ async fn the_page_after_the_cap_is_emitted_as_a_truncation_cursor() {
     let cursor = PullRequestInboxCursor::next(
         adapter.scope(),
         PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
         &MAX_PR_INBOX_PAGES_PER_BUCKET.to_string(),
     )
     .unwrap();
@@ -389,7 +401,11 @@ async fn a_cursor_for_another_bucket_is_refused_without_a_request() {
     let scope = cloud_scope();
     let transport = ScriptedTransport::new(vec![]);
     let adapter = adapter(&scope, transport.clone());
-    let cursor = PullRequestInboxCursor::first(adapter.scope(), PrInboxBucket::Authored);
+    let cursor = PullRequestInboxCursor::first(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+    );
 
     assert_validation(fetch(&adapter, PrInboxBucket::ReviewRequested, cursor).await);
     transport.assert_zero_requests();
@@ -404,8 +420,13 @@ async fn a_link_header_repeating_the_current_page_is_rejected() {
         &repeated,
     )]);
     let adapter = adapter(&scope, transport.clone());
-    let cursor =
-        PullRequestInboxCursor::next(adapter.scope(), PrInboxBucket::Authored, "2").unwrap();
+    let cursor = PullRequestInboxCursor::next(
+        adapter.scope(),
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        "2",
+    )
+    .unwrap();
 
     assert_validation(fetch(&adapter, PrInboxBucket::Authored, cursor).await);
     transport.assert_exhausted(1);

@@ -2,15 +2,19 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use shared_errors::Result;
-use shared_types::PrInboxBucket;
+use shared_types::{PrInboxBucket, PrInboxStateScope};
 
+use crate::contract::time::Clock;
 use crate::contract::{
+    cursor_history::advance_cursor_history,
     identity::{AccountScope, RemoteRepositoryId, RepositoryLocator},
     sync::{MAX_PULL_REQUESTS_PER_PAGE, PullRequestSyncItem},
 };
 use crate::transport::pagination::RateLimit;
 use crate::wire::invalid;
-use shared_types::pull_request_inbox::MAX_PR_INBOX_PAGES_PER_BUCKET;
+use shared_types::pull_request_inbox::{
+    DASHBOARD_RECENT_PR_MAX_PAGES, DASHBOARD_RECENT_PR_WINDOW_DAYS, MAX_PR_INBOX_PAGES_PER_BUCKET,
+};
 
 pub const MAX_INBOX_CURSOR_BYTES: usize = 512;
 
@@ -24,6 +28,11 @@ const INBOX_CURSOR_SCOPE_MISMATCH: &str =
     "pull request inbox cursor does not match the current account";
 const INBOX_CURSOR_BUCKET_MISMATCH: &str =
     "pull request inbox cursor does not match the requested bucket";
+const INBOX_CURSOR_STATE_MISMATCH: &str =
+    "pull request inbox cursor does not match the requested state scope";
+const INVALID_RECENT_WINDOW: &str = "pull request inbox recent window is out of range";
+const SECONDS_PER_DAY: i64 = 86_400;
+const RECENT_SINCE_FORMAT: &str = "%Y-%m-%d";
 const INBOX_PAGE_TOO_LARGE: &str = "pull request inbox page exceeds the item bound";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -64,14 +73,29 @@ pub struct PullRequestInboxItem {
 pub struct PullRequestInboxToken {
     scope: AccountScope,
     bucket: PrInboxBucket,
+    state: PrInboxStateScope,
     end_cursor: String,
     seen_cursors: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestInboxCursor {
-    First { scope: AccountScope, bucket: PrInboxBucket },
+    First { scope: AccountScope, bucket: PrInboxBucket, state: PrInboxStateScope },
     Next(PullRequestInboxToken),
+}
+
+pub fn inbox_page_bound(state: PrInboxStateScope) -> u32 {
+    match state {
+        PrInboxStateScope::Open => MAX_PR_INBOX_PAGES_PER_BUCKET,
+        PrInboxStateScope::Recent => DASHBOARD_RECENT_PR_MAX_PAGES,
+    }
+}
+
+pub fn recent_since(clock: &dyn Clock) -> Result<String> {
+    let since = clock.unix_seconds()? - DASHBOARD_RECENT_PR_WINDOW_DAYS * SECONDS_PER_DAY;
+    let stamp =
+        chrono::DateTime::from_timestamp(since, 0).ok_or_else(|| invalid(INVALID_RECENT_WINDOW))?;
+    Ok(stamp.format(RECENT_SINCE_FORMAT).to_string())
 }
 
 pub fn checked_inbox_cursor(raw: &str) -> Result<&str> {
@@ -85,14 +109,20 @@ pub fn checked_inbox_cursor(raw: &str) -> Result<&str> {
 }
 
 impl PullRequestInboxCursor {
-    pub fn first(scope: &AccountScope, bucket: PrInboxBucket) -> Self {
-        Self::First { scope: scope.clone(), bucket }
+    pub fn first(scope: &AccountScope, bucket: PrInboxBucket, state: PrInboxStateScope) -> Self {
+        Self::First { scope: scope.clone(), bucket, state }
     }
 
-    pub fn next(scope: &AccountScope, bucket: PrInboxBucket, end_cursor: &str) -> Result<Self> {
+    pub fn next(
+        scope: &AccountScope,
+        bucket: PrInboxBucket,
+        state: PrInboxStateScope,
+        end_cursor: &str,
+    ) -> Result<Self> {
         Ok(Self::Next(PullRequestInboxToken {
             scope: scope.clone(),
             bucket,
+            state,
             end_cursor: checked_inbox_cursor(end_cursor)?.to_owned(),
             seen_cursors: BTreeSet::from([end_cursor.to_owned()]),
         }))
@@ -104,20 +134,22 @@ impl PullRequestInboxCursor {
         bucket: PrInboxBucket,
         end_cursor: &str,
     ) -> Result<Self> {
-        let mut next = Self::next(scope, bucket, end_cursor)?;
+        let state = self.state();
+        let mut next = Self::next(scope, bucket, state, end_cursor)?;
         let next_token = match &mut next {
             Self::Next(token) => token,
             Self::First { .. } => return Err(invalid(INVALID_INBOX_CURSOR)),
         };
-        if let Self::Next(token) = self {
-            if token.seen_cursors.contains(end_cursor) {
-                return Err(invalid(REPEATED_INBOX_CURSOR));
-            }
-            if token.seen_cursors.len() >= MAX_PR_INBOX_PAGES_PER_BUCKET as usize {
-                return Err(invalid(INBOX_CURSOR_HISTORY_LIMIT));
-            }
-            next_token.seen_cursors.extend(token.seen_cursors.iter().cloned());
-        }
+        next_token.seen_cursors = match self {
+            Self::First { .. } => next_token.seen_cursors.clone(),
+            Self::Next(token) => advance_cursor_history(
+                &token.seen_cursors,
+                end_cursor,
+                inbox_page_bound(state) as usize,
+                REPEATED_INBOX_CURSOR,
+                INBOX_CURSOR_HISTORY_LIMIT,
+            )?,
+        };
         Ok(next)
     }
 
@@ -135,11 +167,26 @@ impl PullRequestInboxCursor {
         }
     }
 
-    pub fn verify(&self, scope: &AccountScope, bucket: PrInboxBucket) -> Result<()> {
+    pub fn state(&self) -> PrInboxStateScope {
+        match self {
+            Self::First { state, .. } => *state,
+            Self::Next(token) => token.state,
+        }
+    }
+
+    pub fn verify(
+        &self,
+        scope: &AccountScope,
+        bucket: PrInboxBucket,
+        state: PrInboxStateScope,
+    ) -> Result<()> {
         let (bound_scope, bound_bucket) = match self {
-            Self::First { scope, bucket } => (scope, *bucket),
+            Self::First { scope, bucket, .. } => (scope, *bucket),
             Self::Next(token) => (&token.scope, token.bucket),
         };
+        if self.state() != state {
+            return Err(invalid(INBOX_CURSOR_STATE_MISMATCH));
+        }
         if bound_scope != scope {
             return Err(invalid(INBOX_CURSOR_SCOPE_MISMATCH));
         }
@@ -167,6 +214,10 @@ impl PullRequestInboxPage {
             return Err(invalid(INBOX_PAGE_TOO_LARGE));
         }
         Ok(Self { items, next, rate_limit })
+    }
+
+    pub fn without_rate_limit(self) -> Self {
+        Self { rate_limit: RateLimit::default(), ..self }
     }
 
     pub fn items(&self) -> &[PullRequestInboxItem] {

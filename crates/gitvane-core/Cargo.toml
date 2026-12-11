@@ -5,23 +5,39 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+agent-mcp = { workspace = true }
+dependency-insights = { workspace = true }
+agents = { workspace = true }
+futures-util = { workspace = true }
 git-engine = { workspace = true }
+getrandom = { workspace = true }
+open = { workspace = true }
+libc = { workspace = true }
+review-analysis = { workspace = true }
+semver = { workspace = true }
 providers = { workspace = true }
+tracing = { workspace = true }
 providers-remote = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time", "net", "io-util", "process", "rt", "macros"] }
 url = { workspace = true }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+providers-remote = { workspace = true, features = ["test-support"] }
+workspace-runtime = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }
 git2 = { workspace = true }
 keyring = { workspace = true }
 openssl = { workspace = true }
 reqwest = { workspace = true }
-rusqlite = { workspace = true }
+sha2 = { workspace = true }
+syn = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
+store = { workspace = true, features = ["test-fixtures"] }

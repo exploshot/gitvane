@@ -1,0 +1,112 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+
+use crate::atoms::{ClickHandler, pressable};
+use crate::copy;
+use crate::element_ids::{
+    FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR, FOOTER_REVIEW_SELECTOR, FOOTER_SHORTCUTS_ID,
+    FOOTER_SHORTCUTS_SELECTOR, FOOTER_UNAVAILABLE_SELECTOR, STATUS_BAR_SELECTOR,
+};
+use crate::model::{FooterBranch, FooterHead};
+use crate::molecules::{ahead_behind, branch_chip};
+use crate::theme;
+
+pub struct StatusBarState {
+    pub repository: SharedString,
+    pub review: Option<SharedString>,
+    pub branch: Option<FooterBranch>,
+    pub unavailable: bool,
+    pub messages: AnyElement,
+}
+
+pub struct FooterWidgets {
+    pub jobs: Option<Div>,
+    pub profile_writer: Option<Stateful<Div>>,
+    pub engine_metrics: Option<Stateful<Div>>,
+    pub shortcuts_label: Option<SharedString>,
+    pub open_shortcuts: ClickHandler,
+}
+
+pub fn repository_label(current: Option<&str>) -> SharedString {
+    match current {
+        Some(label) => SharedString::from(label.to_owned()),
+        None => SharedString::from(copy::NO_REPOSITORY),
+    }
+}
+
+fn branch_location(branch: &FooterBranch) -> Div {
+    let head = match &branch.head {
+        FooterHead::Branch(name) => Some(branch_chip(name.clone()).into_any_element()),
+        FooterHead::Detached => Some(
+            div()
+                .debug_selector(|| FOOTER_DETACHED_SELECTOR.to_owned())
+                .child(copy::DETACHED_HEAD)
+                .into_any_element(),
+        ),
+    };
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .gap(px(theme::SPACE_14_PX))
+        .children(head)
+        .child(ahead_behind(branch))
+        .children(branch.diverged().then(|| {
+            div()
+                .debug_selector(|| FOOTER_CHANGES_SELECTOR.to_owned())
+                .font_family(theme::MONO_FONT_FAMILY)
+                .text_color(rgb(theme::palette().warning))
+                .child(copy::change_count(branch.changes))
+        }))
+}
+
+pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
+    let shortcuts_label = match &widgets.shortcuts_label {
+        Some(chord) => SharedString::from(format!("{chord} {}", copy::SHORTCUTS_LABEL)),
+        None => SharedString::from(copy::SHORTCUTS_LABEL),
+    };
+    let location = match (state.review, state.unavailable, state.branch) {
+        (Some(review), _, _) => {
+            div().debug_selector(|| FOOTER_REVIEW_SELECTOR.to_owned()).truncate().child(review)
+        }
+        (None, true, _) => {
+            div().debug_selector(|| FOOTER_UNAVAILABLE_SELECTOR.to_owned()).truncate()
+        }
+        (None, false, Some(branch)) => branch_location(&branch),
+        (None, false, None) => {
+            div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository)
+        }
+    };
+    // see NGG-2313
+    let shortcuts = pressable(
+        div().debug_selector(|| FOOTER_SHORTCUTS_SELECTOR.to_owned()).flex_none(),
+        FOOTER_SHORTCUTS_ID,
+        Some(widgets.open_shortcuts),
+    )
+    .font_family(theme::MONO_FONT_FAMILY)
+    .hover(|hover| hover.text_color(rgb(theme::palette().text)))
+    .child(shortcuts_label);
+    div()
+        .debug_selector(|| STATUS_BAR_SELECTOR.to_owned())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_14_PX))
+        .h(px(theme::STATUS_BAR_HEIGHT_PX))
+        .px(px(theme::palette().status_bar_padding_x_px))
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .border_t_1()
+        .border_color(rgb(theme::palette().border))
+        .bg(rgb(theme::palette().panel_background))
+        .text_size(px(theme::TEXT_DETAIL_PX))
+        .text_color(rgb(theme::palette().text_muted))
+        .child(location)
+        .children(widgets.jobs)
+        .child(state.messages)
+        .children(widgets.profile_writer)
+        .children(widgets.engine_metrics)
+        .child(div().min_w_0().flex_1())
+        .child(div().font_family(theme::MONO_FONT_FAMILY).child(copy::ENCODING))
+        .child(shortcuts)
+}

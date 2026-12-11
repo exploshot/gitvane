@@ -10,6 +10,7 @@ mod ssh_capture;
 
 use ssh_capture::SessionFailure;
 
+const TIMEOUT_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
 const KNOWN_HOSTS: &str = "known_hosts";
 const OVERSIZED_BYTES: u64 = ssh_capture::MAX_KNOWN_HOSTS_BYTES + 1;
 const CAPTURE_OUTPUT: &str = "abcdef";
@@ -225,6 +226,16 @@ fn session_failure_classification_preserves_priority() {
             SessionFailure::HostUnreachable,
         ),
         (b"Connection closed by 49.12.32.17 port 22".as_slice(), SessionFailure::HostUnreachable),
+        (
+            b"ssh: connect to host fixture.example.test port 22: Operation timed out".as_slice(),
+            SessionFailure::HostUnreachable,
+        ),
+        (
+            b"ssh: connect to host fixture.example.test port 22: Connection timed out".as_slice(),
+            SessionFailure::HostUnreachable,
+        ),
+        (b"Connection timed out during banner exchange".as_slice(), SessionFailure::HostUnreachable),
+        (b"Connection to 49.12.32.17 port 22 timed out".as_slice(), SessionFailure::HostUnreachable),
         (b"unrecognized ssh failure".as_slice(), SessionFailure::SessionFailed),
     ];
     let population = cases.len();
@@ -267,7 +278,7 @@ fn changed_host_key_is_a_typed_failure_even_inside_cleanup_wrappers() {
             phase: Phase::Upload,
             code: Some(ssh_capture::SSH_FAILURE_EXIT),
         }),
-        cleanup: Box::new(Error::Timeout { phase: Phase::Shutdown }),
+        cleanup: Box::new(Error::Timeout { phase: Phase::Shutdown, budget: TIMEOUT_BUDGET }),
     };
     let classified = ssh_capture::classify_connect_error(error, stderr);
     let failure = RemoteConnectFailure::from_error(&classified);

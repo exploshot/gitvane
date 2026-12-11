@@ -1,0 +1,73 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
+
+use crate::atoms::{BadgeTone, TooltipExt, compact_tab, press, pressable};
+use crate::copy;
+use crate::element_ids::CENTRE_BAR_SELECTOR;
+use crate::theme;
+
+pub struct CentreTabView {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub count: Option<usize>,
+    pub tone: Option<BadgeTone>,
+    pub selected: bool,
+}
+
+pub fn centre_tab(
+    tab: &CentreTabView,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let id: ElementId = tab.id.into();
+    let hint = match tab.count {
+        Some(count) => copy::group_count(tab.label, count),
+        None => tab.label.to_owned(),
+    };
+    let selector = tab.id;
+    let label = div().child(SharedString::from(tab.label));
+    let count_color = match tab.tone {
+        Some(tone) => tone.color(),
+        None => theme::palette().text_muted,
+    };
+    let count = tab.count.map(|count| {
+        div().text_color(rgb(count_color)).child(SharedString::from(count.to_string()))
+    });
+    pressable(
+        compact_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
+            .child(label)
+            .children(count),
+        id,
+        press(on_click),
+    )
+    .hint(hint)
+}
+
+pub fn tab_track(tabs: Vec<AnyElement>) -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(theme::SPACE_HAIRLINE_PX))
+        .p(px(theme::SPACE_HAIRLINE_PX))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .rounded(px(theme::RADIUS_MD_PX))
+        .bg(rgb(palette.background))
+        .children(tabs)
+}
+
+pub fn centre_bar(lead: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
+    let palette = theme::palette();
+    div()
+        .debug_selector(|| CENTRE_BAR_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(theme::SPACE_8_PX))
+        .flex_none()
+        .p(px(theme::SPACE_8_PX))
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .children(lead)
+        .child(div().flex().items_center().flex_none().gap(px(theme::SPACE_8_PX)).children(actions))
+}

@@ -3,7 +3,6 @@ use providers::contract::identity::{
 };
 use providers::contract::time::Timestamp;
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::pagination::RateLimit;
 use providers::transport::rate_limit::{
     MAX_RETRY_AFTER_SECONDS, MAX_TRACKED_RATE_LIMIT_ACCOUNTS, MIN_RATE_LIMIT_COOLOFF_SECONDS,
     RateLimitHeaderFault, RateLimitLedger, RateLimitStatus, RateLimitVerdict, RetryAdvice,
@@ -11,7 +10,7 @@ use providers::transport::rate_limit::{
 };
 use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use shared_errors::Error;
+use shared_errors::{Error, RateLimitKind};
 
 const NOW_SECONDS: i64 = 1_700_000_000;
 const RETRY_AFTER_DATE: &str = "Tue, 14 Nov 2023 22:15:20 GMT";
@@ -148,15 +147,6 @@ fn an_http_date_retry_after_sets_the_cool_off() {
 }
 
 #[test]
-fn multiple_http_date_retry_after_values_are_rejected() {
-    let mut dated = HeaderMap::new();
-    dated.append("retry-after", HeaderValue::from_static(RETRY_AFTER_DATE));
-    dated.append("retry-after", HeaderValue::from_static("Tue, 14 Nov 2023 22:16:20 GMT"));
-
-    assert!(RateLimit::from_headers(&dated, || Ok(now())).is_err());
-}
-
-#[test]
 fn past_and_distant_http_dates_are_bounded() {
     let past = headers(&[("retry-after", "Wed, 21 Oct 2015 07:28:00 GMT")]);
     assert_eq!(
@@ -266,6 +256,7 @@ fn a_malformed_reset_on_a_rate_limited_response_still_applies_the_default_cool_o
                 until: at(MIN_RATE_LIMIT_COOLOFF_SECONDS as i64),
                 retry_in_seconds: MIN_RATE_LIMIT_COOLOFF_SECONDS,
                 clamped: false,
+                kind: RateLimitKind::Primary,
             },
             header_faults: vec![RateLimitHeaderFault::Reset],
         }
@@ -323,6 +314,7 @@ fn a_rate_limited_response_records_a_bounded_cool_off() {
                 until: at(120),
                 retry_in_seconds: 120,
                 clamped: false,
+                kind: RateLimitKind::Primary,
             },
             header_faults: Vec::new(),
         },
@@ -370,6 +362,7 @@ fn a_successful_response_cannot_clear_an_in_force_cool_off() {
                 until: at(200),
                 retry_in_seconds: 190,
                 clamped: false,
+                kind: RateLimitKind::Primary,
             },
             header_faults: Vec::new(),
         },
@@ -404,7 +397,12 @@ fn a_later_rate_limit_cannot_shorten_an_in_force_cool_off() {
         .unwrap();
     assert_eq!(
         shortened.status,
-        RateLimitStatus::Limited { until: at(300), retry_in_seconds: 290, clamped: false }
+        RateLimitStatus::Limited {
+            until: at(300),
+            retry_in_seconds: 290,
+            clamped: false,
+            kind: RateLimitKind::Primary
+        }
     );
 }
 
@@ -458,6 +456,7 @@ fn a_forbidden_response_only_rate_limits_when_the_budget_is_exhausted() {
             until: now().plus_seconds(MIN_RATE_LIMIT_COOLOFF_SECONDS).unwrap(),
             retry_in_seconds: MIN_RATE_LIMIT_COOLOFF_SECONDS,
             clamped: false,
+            kind: RateLimitKind::Primary,
         }
     );
 }
@@ -471,11 +470,11 @@ fn conflicting_duplicate_remaining_headers_are_rejected() {
         .append(HeaderName::from_static("x-ratelimit-remaining"), HeaderValue::from_static("0"));
     let verdict = ledger.observe(&account, StatusCode::FORBIDDEN, &duplicated, &now()).unwrap();
     assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
-    assert!(matches!(verdict.status, RateLimitStatus::Limited { .. }));
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
 }
 
 #[test]
-fn conflicting_remaining_header_aliases_cool_off_a_forbidden_account() {
+fn conflicting_remaining_header_aliases_do_not_cool_off_a_forbidden_account() {
     let ledger = RateLimitLedger::new().unwrap();
     let account = scope("conflicting-aliases");
     let conflicted = headers(&[("x-ratelimit-remaining", "10"), ("ratelimit-remaining", "0")]);
@@ -483,7 +482,50 @@ fn conflicting_remaining_header_aliases_cool_off_a_forbidden_account() {
     let verdict = ledger.observe(&account, StatusCode::FORBIDDEN, &conflicted, &now()).unwrap();
 
     assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
-    assert!(matches!(verdict.status, RateLimitStatus::Limited { .. }));
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
+}
+
+#[test]
+fn a_search_budget_cool_off_does_not_refuse_core() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("separate-buckets");
+    let search = headers(&[("x-ratelimit-resource", "search"), ("x-ratelimit-remaining", "0")]);
+    let limited = ledger.observe(&account, StatusCode::FORBIDDEN, &search, &now()).unwrap();
+    assert!(matches!(limited.status, RateLimitStatus::Limited { .. }));
+    assert!(matches!(
+        ledger.verdict_for(&account, "search", &now()).unwrap().status,
+        RateLimitStatus::Limited { .. }
+    ));
+    assert_eq!(
+        ledger.verdict_for(&account, "core", &now()).unwrap().status,
+        RateLimitStatus::Available { remaining: None }
+    );
+    let core = ledger
+        .observe(
+            &account,
+            StatusCode::OK,
+            &headers(&[("x-ratelimit-resource", "core"), ("x-ratelimit-remaining", "4999")]),
+            &now(),
+        )
+        .unwrap();
+    assert_eq!(core.status, RateLimitStatus::Available { remaining: Some(4999) });
+}
+
+#[test]
+fn malformed_remaining_on_forbidden_is_only_a_header_fault() {
+    let ledger = RateLimitLedger::new().unwrap();
+    let account = scope("malformed-forbidden");
+    let verdict = ledger
+        .observe(
+            &account,
+            StatusCode::FORBIDDEN,
+            &headers(&[("x-ratelimit-remaining", "invalid")]),
+            &now(),
+        )
+        .unwrap();
+    assert_eq!(verdict.header_faults, vec![RateLimitHeaderFault::Remaining]);
+    assert_eq!(verdict.status, RateLimitStatus::Available { remaining: None });
+    assert_eq!(ledger.verdict(&account, &now()).unwrap().status, verdict.status);
 }
 
 fn remaining_for(ledger: &RateLimitLedger, account: &str) -> Option<u64> {

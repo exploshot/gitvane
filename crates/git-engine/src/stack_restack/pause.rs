@@ -374,6 +374,7 @@ fn create_site(
     halt: &Halt,
     cached_tree: Option<Oid>,
 ) -> Result<Materialized, Error> {
+    let _reservation = crate::checkout_reservations::lock_common(repository.commondir())?;
     let base = repository.find_commit(halt.base).map_err(|err| git_err(OPERATION, err))?;
     let transient =
         repository.branch(&site.name, &base, false).map_err(|err| git_err(OPERATION, err))?;
@@ -384,7 +385,7 @@ fn create_site(
             .worktree(&site.name, &site.path, Some(&options))
             .map_err(|err| git_err(OPERATION, err))?
     };
-    let isolated = crate::repository::open_repository_from_worktree(&worktree, OPERATION)?;
+    let isolated = crate::repository::open_admitted_linked_worktree(worktree.path(), OPERATION)?;
     isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
     drop(transient);
     delete_ref(repository, &branch_ref(&site.name))?;
@@ -464,17 +465,22 @@ fn apply_cached_resolution(
     Ok(CachedTreeApplication::Applied)
 }
 
-#[expect(clippy::too_many_arguments, reason = "resolution threads the pause reason and journal")]
+pub(super) struct PauseResolution<'a> {
+    pub(super) worktree_root: &'a Path,
+    pub(super) operation_id: &'a StackOperationId,
+    pub(super) lines: &'a [RestackLine],
+    pub(super) line: &'a RestackLine,
+    pub(super) reason: StackPauseReason,
+    pub(super) policy: crate::StructuralPolicy,
+}
+
 pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     repository: &Repository,
     anchors: &mut Anchors<'_>,
-    worktree_root: &Path,
-    operation_id: &StackOperationId,
-    lines: &[RestackLine],
-    line: &RestackLine,
-    reason: StackPauseReason,
+    resolution: PauseResolution<'_>,
     journal: &mut J,
 ) -> Result<Resolution, Error> {
+    let PauseResolution { worktree_root, operation_id, lines, line, reason, policy } = resolution;
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     let not_paused =
         || rejected(StackRejection::RestackNodeNotPaused { branch_name: line.branch_name.clone() });
@@ -491,7 +497,7 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         Err(err) if err.code() == ErrorCode::NotFound => return Err(not_paused()),
         Err(err) => return Err(git_err(OPERATION, err)),
     };
-    let isolated = crate::repository::open_repository_from_worktree(&worktree, OPERATION)?;
+    let isolated = crate::repository::open_admitted_linked_worktree(worktree.path(), OPERATION)?;
     let head = isolated
         .head()
         .and_then(|head| head.peel_to_commit())
@@ -509,14 +515,14 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         }));
     }
     delete_repause_intent(repository, operation_id, &line.branch_name)?;
-    let mut index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
+    let index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
     if index.has_conflicts() {
         return Err(rejected(StackRejection::RestackResolutionUnfinished {
             branch_name: line.branch_name.clone(),
             conflicted_paths: conflicted_paths(&index)?,
         }));
     }
-    let tree = index.write_tree().map_err(|err| git_err(OPERATION, err))?;
+    let tree = crate::commit::staged_tree(&isolated, |err| git_err(OPERATION, err))?.id();
     if reason == StackPauseReason::Conflict
         && let Some(key) = resolution_key(repository, line, picked, base, secondary_tip)?
     {
@@ -543,7 +549,7 @@ pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
         .ok_or_else(|| Error::Validation { reason: PICK_OUTSIDE_LINE.to_string() })?;
     let start = position + NEXT_COMMIT;
     match replay_commits(
-        ReplayContext { repository, anchors, lines, line },
+        ReplayContext { repository, anchors, lines, line, policy },
         &commits,
         start,
         resolved,
@@ -669,6 +675,7 @@ pub(super) fn remove(
     operation_id: &StackOperationId,
     branch_name: &str,
 ) -> Result<(), Error> {
+    let _reservation = crate::checkout_reservations::lock_common(repository.commondir())?;
     let site = PauseSite::new(worktree_root, operation_id, branch_name);
     match repository.find_worktree(&site.name) {
         Ok(worktree) => {

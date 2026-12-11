@@ -16,13 +16,16 @@ const MAX_HEAD_BYTES: usize = 4096;
 const MAX_RESERVATIONS: usize = 4096;
 const INVALID_HEAD: &str = "worktree administrative HEAD is invalid";
 
-#[cfg(unix)]
 pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
+    lock_common(&repository_identity(repo_path)?)
+}
+
+#[cfg(unix)]
+pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 
-    let common = repository_identity(repo_path)?;
     let directory = open(
-        &common,
+        common,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
@@ -43,7 +46,7 @@ pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn lock(_repo_path: &str) -> Result<std::fs::File, Error> {
+pub(crate) fn lock_common(_common: &Path) -> Result<std::fs::File, Error> {
     Err(refusal("checkout reservation lock is unavailable on this platform"))
 }
 
@@ -56,32 +59,43 @@ pub(crate) fn require_available(
     let current = repo.path().canonicalize().map_err(|error| refusal(error.to_string()))?;
     let names = reservation_names(&common)?;
     for name in &names {
-        if !matches!(Path::new(name).components().next(), Some(Component::Normal(_)))
-            || Path::new(name).components().count() != 1
-        {
-            return Err(refusal(INVALID_HEAD));
-        }
+        validate_reservation_name(name)?;
         let admin = common.join(ADMIN_DIRECTORY).join(name);
         if admin == current {
             continue;
         }
-        let bytes = read_head(&common, name)?;
-        let text = std::str::from_utf8(&bytes).map_err(|_| refusal(INVALID_HEAD))?;
-        let head = text.trim_end_matches(['\r', '\n']);
-        if let Some(reference) = head.strip_prefix(SYMBOLIC_PREFIX) {
-            if !git2::Reference::is_valid_name(reference) {
-                return Err(refusal(INVALID_HEAD));
-            }
-            if reference == target {
-                return Err(refusal(format!(
-                    "branch is reserved by another worktree: {target} ({name})"
-                )));
-            }
-        } else if git2::Oid::from_str(head).is_err() {
-            return Err(refusal(INVALID_HEAD));
+        if head_reference(&common, name)?.as_deref() == Some(target) {
+            return Err(refusal(format!(
+                "branch is reserved by another worktree: {target} ({name})"
+            )));
         }
     }
     Ok(())
+}
+
+fn validate_reservation_name(name: &str) -> Result<(), Error> {
+    if !matches!(Path::new(name).components().next(), Some(Component::Normal(_)))
+        || Path::new(name).components().count() != 1
+    {
+        return Err(refusal(INVALID_HEAD));
+    }
+    Ok(())
+}
+
+pub(crate) fn head_reference(common: &Path, name: &str) -> Result<Option<String>, Error> {
+    validate_reservation_name(name)?;
+    let bytes = read_head(common, name)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| refusal(INVALID_HEAD))?;
+    let head = text.trim_end_matches(['\r', '\n']);
+    if let Some(reference) = head.strip_prefix(SYMBOLIC_PREFIX) {
+        if !git2::Reference::is_valid_name(reference) {
+            return Err(refusal(INVALID_HEAD));
+        }
+        Ok(Some(reference.to_owned()))
+    } else {
+        git2::Oid::from_str(head).map_err(|_| refusal(INVALID_HEAD))?;
+        Ok(None)
+    }
 }
 
 #[cfg(unix)]
@@ -127,7 +141,7 @@ fn refusal(detail: impl Into<String>) -> Error {
 }
 
 #[cfg(unix)]
-fn reservation_names(common: &Path) -> Result<Vec<String>, Error> {
+pub(crate) fn reservation_names(common: &Path) -> Result<Vec<String>, Error> {
     use rustix::fs::{Dir, Mode, OFlags, open, openat};
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let root = open(common, flags, Mode::empty()).map_err(|error| refusal(error.to_string()))?;

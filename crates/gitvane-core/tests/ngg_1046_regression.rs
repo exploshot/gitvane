@@ -119,7 +119,7 @@ async fn store_with_account() -> (TempDir, store::SqlStore, RecordId) {
 
 #[test]
 fn headless_token_preserves_credential_store_read_failures() {
-    let error = headless_token(&profile(), None, &FailingCredentialStore)
+    let error = headless_token(&profile(), &FailingCredentialStore)
         .expect_err("credential store failure must be preserved");
     assert!(matches!(error, Error::CredentialFile { reason: CREDENTIAL_READ_FAILURE }));
 }

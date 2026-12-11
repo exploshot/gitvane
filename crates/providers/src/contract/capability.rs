@@ -23,31 +23,87 @@ pub enum Capability {
     JobLogs,
     TeamMembership,
     NativeStacks,
+    ReviewCommentReply,
+    ReviewThreadResolve,
+    ReviewCommentReaction,
+    ReviewCommentEdit,
+    ReviewCommentDelete,
+    ReviewCommentMinimize,
+    ReviewThreadCreate,
+    IssueCommentCreate,
+    ReviewPendingCreate,
+    ReviewPendingSubmit,
+    ReviewDismiss,
+}
+
+pub const GITHUB_REVIEW_COMMENT_CAPABILITIES: [Capability; 11] = [
+    Capability::ReviewCommentReply,
+    Capability::ReviewThreadResolve,
+    Capability::ReviewCommentReaction,
+    Capability::ReviewCommentEdit,
+    Capability::ReviewCommentDelete,
+    Capability::ReviewCommentMinimize,
+    Capability::ReviewThreadCreate,
+    Capability::IssueCommentCreate,
+    Capability::ReviewPendingCreate,
+    Capability::ReviewPendingSubmit,
+    Capability::ReviewDismiss,
+];
+
+enum Mapping {
+    Wire(shared_types::provider::ProviderCapability),
+    ReviewComment(&'static str),
 }
 
 impl Capability {
     pub fn label(self) -> &'static str {
+        match self.mapping() {
+            Mapping::Wire(capability) => capability.label(),
+            Mapping::ReviewComment(label) => label,
+        }
+    }
+
+    pub fn provider_capability(self) -> Option<shared_types::provider::ProviderCapability> {
+        match self.mapping() {
+            Mapping::Wire(capability) => Some(capability),
+            Mapping::ReviewComment(_) => None,
+        }
+    }
+
+    fn mapping(self) -> Mapping {
+        use Mapping::{ReviewComment, Wire};
+        use shared_types::provider::ProviderCapability as W;
         match self {
-            Self::RepositoryDiscovery => "repository discovery",
-            Self::ChangeRequestList => "pull or merge request listing",
-            Self::ChangeRequestSync => "pull or merge request cloud sync page",
-            Self::ChangeRequestDetail => "pull or merge request detail",
-            Self::ChangeRequestDiff => "pull or merge request diff",
-            Self::ForkRelationship => "fork relationship",
-            Self::DraftChangeRequest => "draft pull or merge request",
-            Self::ReviewThreads => "inline review threads",
-            Self::ReviewSummaries => "review summaries",
-            Self::ReviewSubmission => "review submission",
-            Self::InlineComment => "inline comment",
-            Self::Approvals => "approval rules",
-            Self::CheckRuns => "check runs",
-            Self::CommitStatuses => "commit statuses",
-            Self::Pipelines => "pipelines",
-            Self::ServerVersionReport => "server version report",
-            Self::JobLogs => "job logs",
-            Self::TeamMembership => "viewer team membership",
-            // see NGG-377: GitHub native Stacks REST API (public preview).
-            Self::NativeStacks => "native stacked pull request API",
+            Self::RepositoryDiscovery => Wire(W::RepositoryDiscovery),
+            Self::ChangeRequestList => Wire(W::ChangeRequestList),
+            Self::ChangeRequestSync => Wire(W::ChangeRequestSync),
+            Self::ChangeRequestDetail => Wire(W::ChangeRequestDetail),
+            Self::ChangeRequestDiff => Wire(W::ChangeRequestDiff),
+            Self::ForkRelationship => Wire(W::ForkRelationship),
+            Self::DraftChangeRequest => Wire(W::DraftChangeRequest),
+            Self::ReviewThreads => Wire(W::ReviewThreads),
+            Self::ReviewSummaries => Wire(W::ReviewSummaries),
+            Self::ReviewSubmission => Wire(W::ReviewSubmission),
+            Self::InlineComment => Wire(W::InlineComment),
+            Self::Approvals => Wire(W::Approvals),
+            Self::CheckRuns => Wire(W::CheckRuns),
+            Self::CommitStatuses => Wire(W::CommitStatuses),
+            Self::Pipelines => Wire(W::Pipelines),
+            Self::ServerVersionReport => Wire(W::ServerVersionReport),
+            Self::JobLogs => Wire(W::JobLogs),
+            Self::TeamMembership => Wire(W::TeamMembership),
+            Self::NativeStacks => Wire(W::NativeStacks),
+            Self::ReviewCommentReply => ReviewComment("review comment reply"),
+            Self::ReviewThreadResolve => ReviewComment("review thread resolution"),
+            Self::ReviewCommentReaction => ReviewComment("review comment reaction"),
+            Self::ReviewCommentEdit => ReviewComment("review comment edit"),
+            Self::ReviewCommentDelete => ReviewComment("review comment deletion"),
+            Self::ReviewCommentMinimize => ReviewComment("review comment minimization"),
+            Self::ReviewThreadCreate => ReviewComment("review thread creation"),
+            Self::IssueCommentCreate => ReviewComment("conversation comment creation"),
+            Self::ReviewPendingCreate => ReviewComment("pending review creation"),
+            Self::ReviewPendingSubmit => ReviewComment("pending review submission"),
+            Self::ReviewDismiss => ReviewComment("review dismissal"),
         }
     }
 }

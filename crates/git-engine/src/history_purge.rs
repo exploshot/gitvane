@@ -1,7 +1,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
@@ -17,12 +17,14 @@ use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::history_purge::{
-    PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest, RefChange, RefScope,
-    RemoteRef, SecretPattern,
+    PURGE_REPORTED_PATH_LIMIT, PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest,
+    RefChange, RefScope, RemoteRef, SecretPattern,
 };
 
 use crate::{
-    git_environment::{GitEnvironmentPolicy, select_repository_location_with_optional_worktree},
+    git_environment::{
+        GitEnvironmentPolicy, select_repository_location_with_optional_worktree, spawn_error,
+    },
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository_directory, open_repository_from_worktree},
     validation::CANONICAL_OID_HEX_LEN,
@@ -50,7 +52,9 @@ struct Rewrite<'a> {
     blobs: HashMap<Oid, Oid>,
     commits: HashMap<Oid, Option<Oid>>,
     removed: HashSet<Oid>,
+    removed_paths: BTreeSet<Vec<u8>>,
     redacted: HashSet<Oid>,
+    matched_paths: Vec<bool>,
     rewritten: usize,
     dropped: usize,
     unsigned: usize,
@@ -145,7 +149,9 @@ fn purge_history_inner(
         blobs: HashMap::new(),
         commits: HashMap::new(),
         removed: HashSet::new(),
+        removed_paths: BTreeSet::new(),
         redacted: HashSet::new(),
+        matched_paths: vec![false; request.paths.len()],
         rewritten: EMPTY,
         dropped: EMPTY,
         unsigned: EMPTY,
@@ -167,6 +173,12 @@ fn purge_history_inner(
         rewrite.commit(oid)?;
         scanned += ONE;
         checkpoint(scanned, total)?;
+    }
+    if let Some(index) = rewrite.matched_paths.iter().position(|matched| !matched) {
+        return Err(refused(format!(
+            "purge path matcher {} matched no entries in selected commits",
+            index + ONE
+        )));
     }
     let id = random_id()?;
     let mut refs_updated = Vec::new();
@@ -214,6 +226,13 @@ fn purge_history_inner(
         commits_rewritten: rewrite.rewritten,
         commits_dropped: rewrite.dropped,
         blobs_removed: rewrite.removed.len(),
+        removed_path_count: rewrite.removed_paths.len(),
+        removed_paths: rewrite
+            .removed_paths
+            .iter()
+            .take(PURGE_REPORTED_PATH_LIMIT)
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect(),
         blobs_redacted: rewrite.redacted.len(),
         refs_updated: refs_updated.clone(),
         signatures_dropped: rewrite.unsigned,
@@ -309,7 +328,7 @@ fn plan_fingerprint(
     Ok(format!("{:x}", Sha256::digest(plan)))
 }
 
-fn commit_target(repo: &Repository, mut oid: Oid) -> Result<Option<Oid>, Error> {
+pub(crate) fn commit_target(repo: &Repository, mut oid: Oid) -> Result<Option<Oid>, Error> {
     loop {
         let object = repo.find_object(oid, None).map_err(|error| git_err(OPERATION, error))?;
         match object.kind() {
@@ -354,6 +373,8 @@ pub fn undo_history_purge(
         commits_rewritten: EMPTY,
         commits_dropped: EMPTY,
         blobs_removed: EMPTY,
+        removed_path_count: EMPTY,
+        removed_paths: Vec::new(),
         blobs_redacted: EMPTY,
         refs_updated: manifest.refs.clone(),
         signatures_dropped: manifest.signed_commit_count,
@@ -369,12 +390,6 @@ pub fn finalize_history_purge(
 ) -> Result<(), Error> {
     let repo = opened(path)?;
     let manifest = read_manifest(&repo, id)?;
-    for change in &manifest.refs {
-        let current = observed_ref_target(&repo, &change.ref_name)?;
-        if current.to_string() != change.new_oid {
-            return Err(Error::HistoryPurgeRefMoved { ref_name: change.ref_name.clone() });
-        }
-    }
     let purged_blobs = purged_path_blobs(&repo, &manifest)?;
     ensure_no_remaining_purge_references(&repo, &manifest, &purged_blobs)?;
     let marker = finalizing_path(&repo, id)?;
@@ -531,11 +546,26 @@ fn ensure_no_remaining_purge_references(
     purged_blobs: &HashSet<Oid>,
 ) -> Result<(), Error> {
     let regexes = compiled_regexes(&manifest.request)?;
-    let own_backups = format!("{BACKUP_PREFIX}/{}/", manifest.purge_id);
+    let mut pending_backups = HashMap::new();
+    for pending in list_history_purges(repo.commondir())? {
+        for change in pending.refs {
+            if change.backup_ref
+                == format!(
+                    "{BACKUP_PREFIX}/{}/{ref_name}",
+                    pending.purge_id,
+                    ref_name = change.ref_name
+                )
+            {
+                pending_backups.insert(change.backup_ref, change.old_oid);
+            }
+        }
+    }
     for reference in repo.references().map_err(|error| git_err(OPERATION, error))? {
         let reference = reference.map_err(|error| git_err(OPERATION, error))?;
         let name = reference.name().map_err(|error| git_err(OPERATION, error))?;
-        if name.starts_with(&own_backups) {
+        if pending_backups.get(name).is_some_and(|old_oid| {
+            reference.target().is_some_and(|oid| oid.to_string() == old_oid.as_str())
+        }) {
             continue;
         }
         if let Some(oid) = reference.target()
@@ -884,7 +914,10 @@ fn validate_worktree(repo: &Repository) -> Result<(), Error> {
     Ok(())
 }
 
-fn selected_refs(repo: &Repository, scope: &RefScope) -> Result<Vec<(String, Oid)>, Error> {
+pub(crate) fn selected_refs(
+    repo: &Repository,
+    scope: &RefScope,
+) -> Result<Vec<(String, Oid)>, Error> {
     let mut selected = Vec::new();
     match scope {
         RefScope::All => {
@@ -953,49 +986,35 @@ fn selected_detached_heads(
 
 fn observed_ref_target(repo: &Repository, name: &str) -> Result<Oid, Error> {
     let moved = || Error::HistoryPurgeRefMoved { ref_name: name.to_owned() };
+    let classify = |error: git2::Error| {
+        if error.code() == git2::ErrorCode::NotFound { moved() } else { git_err(OPERATION, error) }
+    };
     if name == "main-worktree/HEAD" {
         let main = open_repository_directory(repo.commondir(), OPERATION)?;
-        return main
-            .head()
-            .map_err(|error| {
-                if error.code() == git2::ErrorCode::NotFound {
-                    moved()
-                } else {
-                    git_err(OPERATION, error)
-                }
-            })?
-            .target()
-            .ok_or_else(moved);
+        return main.head().map_err(classify)?.target().ok_or_else(moved);
     }
     if let Some(linked_name) =
         name.strip_prefix("worktrees/").and_then(|rest| rest.strip_suffix("/HEAD"))
     {
-        let worktree = repo.find_worktree(linked_name).map_err(|error| {
-            if error.code() == git2::ErrorCode::NotFound {
-                moved()
-            } else {
-                git_err(OPERATION, error)
-            }
-        })?;
+        let worktree = repo.find_worktree(linked_name).map_err(classify)?;
         let linked = open_repository_from_worktree(&worktree, OPERATION)?;
-        return linked
-            .head()
-            .map_err(|error| {
-                if error.code() == git2::ErrorCode::NotFound {
-                    moved()
-                } else {
-                    git_err(OPERATION, error)
-                }
-            })?
-            .target()
-            .ok_or_else(moved);
+        return linked.head().map_err(classify)?.target().ok_or_else(moved);
     }
-    repo.refname_to_id(name).map_err(|error| {
-        if error.code() == git2::ErrorCode::NotFound { moved() } else { git_err(OPERATION, error) }
-    })
+    repo.refname_to_id(name).map_err(classify)
 }
 
 impl Rewrite<'_> {
+    fn matches_path(&mut self, path: &[u8]) -> bool {
+        let mut matched = false;
+        for (index, matcher) in self.request.paths.iter().enumerate() {
+            if path_matches(matcher, path) {
+                self.matched_paths[index] = true;
+                matched = true;
+            }
+        }
+        matched
+    }
+
     fn object(&mut self, kind: ObjectType, bytes: Vec<u8>) -> Result<Oid, Error> {
         let oid = Oid::hash_object(kind, &bytes).map_err(|error| git_err(OPERATION, error))?;
         self.objects.insert(oid, (kind, bytes));
@@ -1016,6 +1035,12 @@ impl Rewrite<'_> {
             path.extend_from_slice(entry.name_bytes());
             let kind = entry.kind().ok_or_else(|| refused("unknown tree entry kind"))?;
             if kind == ObjectType::Tree {
+                for (index, matcher) in self.request.paths.iter().enumerate() {
+                    if matches!(matcher, PathMatcher::Exact { path: selected } | PathMatcher::Directory { path: selected } if selected == &path)
+                    {
+                        self.matched_paths[index] = true;
+                    }
+                }
                 path.push(b'/');
                 let next = self.tree(entry.id(), &path)?;
                 if next != entry.id() {
@@ -1026,7 +1051,8 @@ impl Rewrite<'_> {
                 } else {
                     changed = true;
                 }
-            } else if self.request.paths.iter().any(|matcher| path_matches(matcher, &path)) {
+            } else if self.matches_path(&path) {
+                self.removed_paths.insert(path);
                 if kind == ObjectType::Blob && self.removed.insert(entry.id()) {
                     self.repo
                         .odb()
@@ -1374,7 +1400,10 @@ fn git_tree_name(name: &[u8], mode: i32) -> Vec<u8> {
 
 fn path_matches(matcher: &PathMatcher, path: &[u8]) -> bool {
     match matcher {
-        PathMatcher::Exact { path: selected } => path == selected,
+        PathMatcher::Exact { path: selected } => {
+            path == selected
+                || path.starts_with(selected) && path.get(selected.len()) == Some(&b'/')
+        }
         PathMatcher::Directory { path: selected } => {
             path.starts_with(selected) && path.get(selected.len()) == Some(&b'/')
         }
@@ -1628,7 +1657,7 @@ fn update_refs(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
-    let mut child = command.spawn().map_err(|error| refused(error.to_string()))?;
+    let mut child = command.spawn().map_err(|error| spawn_error(OPERATION, &error))?;
     let mut stdin = child.stdin.take().ok_or_else(|| refused("update-ref stdin unavailable"))?;
     stdin.write_all(input).map_err(|error| refused(error.to_string()))?;
     drop(stdin);
@@ -1647,7 +1676,7 @@ fn run_git(
     let mut command = Command::new(GIT);
     command.args(args);
     select_repository_location_with_optional_worktree(&mut command, repo, environment)?;
-    let output = command.output().map_err(|error| refused(error.to_string()))?;
+    let output = command.output().map_err(|error| spawn_error(OPERATION, &error))?;
     if !output.status.success() {
         return Err(refused(String::from_utf8_lossy(&output.stderr).to_string()));
     }

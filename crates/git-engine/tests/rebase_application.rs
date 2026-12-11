@@ -54,6 +54,7 @@ impl Fixture {
             self.path(),
             plan,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap()
         .pause
@@ -161,6 +162,7 @@ fn completed_rebase_updates_branch_index_worktree_and_removes_recovery_refs() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_complete(&fixture, &execution, "three\n");
@@ -176,6 +178,7 @@ fn moved_source_tip_refusal_preserves_branch_index_and_worktree() {
         fixture.path(),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(
@@ -197,6 +200,7 @@ fn dirty_worktree_refusal_preserves_unstaged_and_staged_edits() {
         fixture.path(),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("local changes")));
@@ -213,6 +217,7 @@ fn detached_head_is_explicitly_refused() {
         fixture.path(),
         fixture.plan.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains("detached HEAD")));
@@ -228,6 +233,7 @@ fn conflict_resumes_in_another_process_and_completes_remaining_steps() {
         fixture.path(),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     let pause = resolve(error, "two\n");
@@ -257,6 +263,7 @@ fn restart_continuation_worker() {
         &source,
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     fs::write(
@@ -276,6 +283,7 @@ fn repeated_conflicts_checkpoint_each_new_step() {
             fixture.path(),
             plan,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap_err(),
         "custom\n",
@@ -285,6 +293,7 @@ fn repeated_conflicts_checkpoint_each_new_step() {
             fixture.path(),
             first.clone(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap_err(),
         "three\n",
@@ -295,6 +304,7 @@ fn repeated_conflicts_checkpoint_each_new_step() {
         fixture.path(),
         second,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_complete(&fixture, &execution, "four\n");
@@ -311,6 +321,7 @@ fn conflicted_edit_pauses_before_replaying_remaining_steps() {
             fixture.path(),
             plan,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
         .unwrap_err(),
         "two\n",
@@ -319,6 +330,7 @@ fn conflicted_edit_pauses_before_replaying_remaining_steps() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let pause = edited.pause.unwrap();
@@ -329,6 +341,7 @@ fn conflicted_edit_pauses_before_replaying_remaining_steps() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_complete(&fixture, &completed, "four\n");
@@ -352,6 +365,7 @@ fn checkout_failure_rolls_back_publication_and_retries() {
         fixture.path(),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert_eq!(fixture.repository.head().unwrap().target().unwrap(), snapshot.0);
@@ -373,6 +387,7 @@ fn checkout_failure_rolls_back_publication_and_retries() {
         fixture.path(),
         retry,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_complete(&fixture, &completed, "four\n");
@@ -393,6 +408,7 @@ fn paused_rebase_checkout_collision_remains_abortable() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
 
@@ -438,6 +454,7 @@ fn interrupted_original_recovery_ref_does_not_skip_collision_preflight() {
         fixture.path(),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
 
@@ -471,6 +488,7 @@ fn failure_after_object_copy_preserves_source_and_retains_result() {
         fixture.path(),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert_eq!(fixture.snapshot(), snapshot);
@@ -486,6 +504,7 @@ fn failure_after_object_copy_preserves_source_and_retains_result() {
         fixture.path(),
         session_pause(Path::new(&pause.sequencer_path)),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, result);
@@ -510,6 +529,7 @@ fn ref_publication_failure_after_checkout_retries_retained_result() {
         fixture.path(),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert_eq!(fixture.repository.head().unwrap().target(), Some(old));
@@ -531,6 +551,7 @@ fn ref_publication_failure_after_checkout_retries_retained_result() {
         fixture.path(),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, head);

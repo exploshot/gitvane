@@ -24,6 +24,8 @@ pub enum DependencyInsightsRejection {
     CorpusAbsent,
     #[error("the advisory corpus is {age_hours}h old, beyond the {horizon_hours}h horizon")]
     CorpusStaleBeyondHorizon { age_hours: u64, horizon_hours: u64 },
+    #[error("advisory corpus sync failed: {failures}")]
+    CorpusSyncFailed { failures: String },
     #[error("a token is required for '{ecosystem}' but none is available")]
     TokenRequiredButAbsent { ecosystem: String },
     #[error("dependency analysis request '{request}' was superseded")]

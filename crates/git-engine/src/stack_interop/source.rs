@@ -6,13 +6,15 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use diesel::Connection as DieselConnection;
 use rusqlite::{Connection, OpenFlags};
 #[cfg(unix)]
 use rustix::fs::{Mode, OFlags, open, openat};
 use shared_errors::Error;
 use tempfile::NamedTempFile;
 
-use super::FOREIGN_STACK_TEXT_MAX_BYTES;
+use super::{FOREIGN_STACK_TEXT_MAX_BYTES, tool_busy};
+use shared_types::ForeignStackTool;
 
 const OPERATION: &str = "stack_interop";
 const SQLITE_HEADER_MAGIC: &[u8] = b"SQLite format 3\0";
@@ -22,9 +24,12 @@ const SQLITE_ROLLBACK_JOURNAL_VERSION: u8 = 1;
 const SQLITE_WAL_VERSION: u8 = 2;
 const SQLITE_HEADER_BYTES: usize = 100;
 const BUSY_SIDECAR_SUFFIXES: [&str; 2] = ["-journal", "-wal"];
+// see NGG-1951
 const TABLE_PRESENT_QUERY: &str =
     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1";
+// see NGG-1951
 const TABLE_COLUMNS_QUERY: &str = "SELECT name FROM pragma_table_info(?1) ORDER BY cid";
+// see NGG-1951
 const TABLE_SHAPE_QUERY: &str =
     "SELECT name, type, \"notnull\", pk FROM pragma_table_info(?1) ORDER BY cid";
 const NOT_REGULAR_FILE_REASON: &str = "foreign stack metadata is not a regular file";
@@ -48,6 +53,17 @@ pub(crate) struct DatabaseCopy {
     _file: NamedTempFile,
 }
 
+impl DatabaseCopy {
+    pub(crate) fn diesel_connection(&self) -> Result<diesel::SqliteConnection, Error> {
+        let path = self
+            ._file
+            .path()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: DATABASE_REASON.to_string() })?;
+        diesel::SqliteConnection::establish(path).map_err(diesel_err)
+    }
+}
+
 pub(crate) fn entry_present(path: &Path) -> Result<bool, Error> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -64,15 +80,15 @@ pub(crate) fn non_empty_entry_present(path: &Path) -> Result<bool, Error> {
     }
 }
 
-pub(crate) fn database_sidecar_busy(database_path: &Path) -> Result<bool, Error> {
+pub(crate) fn ensure_idle(database_path: &Path, tool: ForeignStackTool) -> Result<(), Error> {
     for suffix in BUSY_SIDECAR_SUFFIXES {
         let mut name = database_path.as_os_str().to_os_string();
         name.push(suffix);
         if non_empty_entry_present(&PathBuf::from(name))? {
-            return Ok(true);
+            return Err(tool_busy(tool));
         }
     }
-    Ok(false)
+    Ok(())
 }
 
 pub(crate) fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, Error> {
@@ -232,6 +248,10 @@ pub(crate) fn table_shape(connection: &Connection, table: &str) -> Result<Vec<Ta
 }
 
 pub(crate) fn sqlite_err(err: rusqlite::Error) -> Error {
+    Error::Validation { reason: format!("{DATABASE_REASON}: {err}") }
+}
+
+pub(crate) fn diesel_err(err: impl std::fmt::Display) -> Error {
     Error::Validation { reason: format!("{DATABASE_REASON}: {err}") }
 }
 

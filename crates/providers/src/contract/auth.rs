@@ -23,6 +23,7 @@ const UNBINDABLE_TOKEN: &str = "provider API token cannot be encoded as a reques
 const CROSS_ORIGIN_CREDENTIAL: &str =
     "refusing to attach a provider credential to a url outside its bound origin";
 
+#[derive(Clone)]
 pub struct ApiToken(Vec<u8>);
 
 impl ApiToken {
@@ -160,11 +161,18 @@ impl BoundCredential {
         self.authorize_with(url, &self.token)
     }
 
+    fn is_provider_graphql_url(&self, url: &Url) -> Result<bool> {
+        match self.scope.instance().kind() {
+            ProviderKind::GitLab => Ok(self.origin.gitlab_graphql_url()? == *url),
+            ProviderKind::GitHub => match self.scope.instance().deployment() {
+                Deployment::SelfHosted => Ok(self.origin.ghes_graphql_url()? == *url),
+                Deployment::Cloud => Ok(false),
+            },
+        }
+    }
+
     pub fn authorize_with(&self, url: &Url, token: &ApiToken) -> Result<(HeaderName, HeaderValue)> {
-        if !self.origin.contains(url)
-            && (self.scope.instance().kind() != ProviderKind::GitLab
-                || self.origin.gitlab_graphql_url()? != *url)
-        {
+        if !self.origin.contains(url) && !self.is_provider_graphql_url(url)? {
             return Err(Error::Validation { reason: CROSS_ORIGIN_CREDENTIAL.to_owned() });
         }
         match self.scheme {
@@ -178,6 +186,7 @@ impl BoundCredential {
 }
 
 use crate::contract::credential_owner::CredentialOwner;
+use crate::credential_store;
 
 pub trait ApiCredentialStore: Send + Sync {
     fn load(&self, scope: &AccountScope) -> Result<ApiToken>;
@@ -187,38 +196,22 @@ pub trait ApiCredentialStore: Send + Sync {
 
 pub struct OsApiCredentialStore;
 
-impl OsApiCredentialStore {
-    // see NGG-226: entry delegates to pure CredentialOwner factory derivation.
-    fn entry(scope: &AccountScope) -> Result<keyring::Entry> {
-        let owner = CredentialOwner::for_api(scope);
-        keyring::Entry::new(owner.service(), owner.account())
-            .map_err(|_| credential_error(scope, "OS credential store is unavailable"))
-    }
-}
-
 impl ApiCredentialStore for OsApiCredentialStore {
     fn load(&self, scope: &AccountScope) -> Result<ApiToken> {
-        let bytes = Self::entry(scope)?.get_secret().map_err(|error| match error {
-            keyring::Error::NoEntry => credential_error(scope, "API credential is not connected"),
-            _ => credential_error(scope, "OS credential store could not read the API credential"),
-        })?;
+        let owner = CredentialOwner::for_api(scope);
+        let bytes = credential_store::read(owner.service(), owner.account())?
+            .ok_or_else(|| credential_error(scope, "API credential is not connected"))?;
         ApiToken::from_secret(bytes)
     }
 
     fn save(&self, scope: &AccountScope, token: &ApiToken) -> Result<()> {
-        Self::entry(scope)?.set_secret(&token.0).map_err(|_| {
-            credential_error(scope, "OS credential store could not save the API credential")
-        })
+        let owner = CredentialOwner::for_api(scope);
+        credential_store::write(owner.service(), owner.account(), &token.0)
     }
 
     fn disconnect(&self, scope: &AccountScope) -> Result<()> {
-        match Self::entry(scope)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(credential_error(
-                scope,
-                "OS credential store could not remove the API credential",
-            )),
-        }
+        let owner = CredentialOwner::for_api(scope);
+        credential_store::delete(owner.service(), owner.account())
     }
 }
 

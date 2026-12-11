@@ -1,12 +1,38 @@
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{Branch, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 
+use crate::git_directory_case::{
+    CaseSensitivity, path_is_within_directory as path_matches_directory,
+};
+
 const REF_NAME_PREFIX: &str = "refs/";
 pub const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
 pub(crate) const CANONICAL_OID_HEX_LEN: usize = 40;
+const CANONICALIZE_REPOSITORY_PATH_OPERATION: &str = "canonicalize_repository_path";
+
+#[derive(Debug)]
+pub(crate) struct GitDirectoryCanonicalizationError {
+    path: PathBuf,
+    source: std::io::Error,
+}
+
+impl GitDirectoryCanonicalizationError {
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(crate) fn source(&self) -> &std::io::Error {
+        &self.source
+    }
+}
+
+pub(crate) fn is_absent(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory)
+}
 
 pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
     value.len() == CANONICAL_OID_HEX_LEN
@@ -65,9 +91,47 @@ fn validated_relative_path(path: &str, reject_controls: bool) -> Result<PathBuf,
     Ok(candidate.to_path_buf())
 }
 
+pub const PATHSPEC_MAGIC_MARKER: char = ':';
+pub(crate) const PATHSPEC_MAGIC_OPEN: char = '(';
+pub(crate) const PATHSPEC_MAGIC_CLOSE: char = ')';
+const PATHSPEC_SHORT_MAGIC: [(u8, &str); 3] = [(b'/', "top"), (b'!', "exclude"), (b'^', "exclude")];
+
+pub fn split_pathspec_magic(spec: &str) -> (&str, &str) {
+    let Some(rest) = spec.strip_prefix(PATHSPEC_MAGIC_MARKER) else {
+        return ("", spec);
+    };
+    let magic_length = if rest.starts_with(PATHSPEC_MAGIC_OPEN) {
+        match rest.find(PATHSPEC_MAGIC_CLOSE) {
+            Some(close) => close + 1,
+            None => return ("", spec),
+        }
+    } else {
+        let flags = rest.bytes().take_while(|byte| short_magic_word(*byte).is_some()).count();
+        flags + usize::from(rest[flags..].starts_with(PATHSPEC_MAGIC_MARKER))
+    };
+    spec.split_at(1 + magic_length)
+}
+
+pub(crate) fn short_magic_word(flag: u8) -> Option<&'static str> {
+    PATHSPEC_SHORT_MAGIC.iter().find(|(short, _)| *short == flag).map(|(_, word)| *word)
+}
+
 pub(crate) fn validated_pathspec(pathspec: &str) -> Result<Vec<u8>, Error> {
-    if pathspec.is_empty() {
+    let (magic, body) = split_pathspec_magic(pathspec);
+    let mut validated = magic.as_bytes().to_vec();
+    validated.extend(validated_pathspec_body(body)?);
+    Ok(validated)
+}
+
+fn validated_pathspec_body(pathspec: &str) -> Result<Vec<u8>, Error> {
+    if pathspec.is_empty() || pathspec == "." {
         return Ok(Vec::new());
+    }
+    let decoded = crate::path_identity::decode(pathspec)?;
+    if decoded.split(|byte| *byte == b'/').any(|component| component == b".") {
+        return Err(Error::Validation {
+            reason: format!("path '{pathspec}' contains a disallowed path component"),
+        });
     }
     Ok(validated_path(pathspec)?.as_os_str().as_bytes().to_vec())
 }
@@ -90,6 +154,22 @@ pub(crate) fn validated_repo_path(repo: &Repository, path: &str) -> Result<PathB
 
 pub(crate) fn validated_index_entry_path(repo: &Repository, path: &str) -> Result<PathBuf, Error> {
     let relative_path = validated_path(path)?;
+    validated_index_entry_path_from_relative(repo, path, relative_path)
+}
+
+pub(crate) fn validated_diff_index_entry_path(
+    repo: &Repository,
+    path: &str,
+) -> Result<PathBuf, Error> {
+    let relative_path = validated_diff_path(path)?;
+    validated_index_entry_path_from_relative(repo, path, relative_path)
+}
+
+fn validated_index_entry_path_from_relative(
+    repo: &Repository,
+    path: &str,
+    relative_path: PathBuf,
+) -> Result<PathBuf, Error> {
     let root = canonical_repository_workdir(repo)?;
     let target = root.join(relative_path);
     let parent = target.parent().ok_or_else(|| Error::Validation {
@@ -219,19 +299,26 @@ pub(crate) fn existing_repo_file_metadata_raw(
     Ok(Some(metadata))
 }
 
-fn reject_git_directory_path(
+pub(crate) fn reject_git_directory_path(
     repo: &Repository,
     path: &str,
     canonical_target: &Path,
 ) -> Result<(), Error> {
-    let common = canonicalize_git_directory(repo.commondir())?;
-    for git_dir in canonical_git_directories(repo)? {
-        if canonical_target.starts_with(&git_dir) {
+    let (git_directories, common) =
+        canonical_git_directories(repo).map_err(|error| Error::Validation {
+            reason: format!(
+                "repository git directory '{}' cannot be canonicalized: {}",
+                error.path().display(),
+                error.source()
+            ),
+        })?;
+    for git_dir in git_directories {
+        if path_is_within_directory(canonical_target, &git_dir, path)? {
             if repo.is_worktree() && git_dir == common {
                 let workdir = canonical_repository_workdir(repo)?;
                 let restack_root = common.join(STACK_RESTACK_WORKTREE_DIR_NAME);
                 if workdir.parent() == Some(restack_root.as_path())
-                    && canonical_target.starts_with(&workdir)
+                    && path_is_within_directory(canonical_target, &workdir, path)?
                 {
                     continue;
                 }
@@ -242,19 +329,98 @@ fn reject_git_directory_path(
     Ok(())
 }
 
-fn canonical_git_directories(repo: &Repository) -> Result<Vec<PathBuf>, Error> {
+fn path_is_within_directory(
+    target: &Path,
+    directory: &Path,
+    requested: &str,
+) -> Result<bool, Error> {
+    if path_matches_directory(target, directory, CaseSensitivity::Sensitive) {
+        return Ok(true);
+    }
+    if path_matches_directory(target, directory, CaseSensitivity::Insensitive)
+        && probe_case_sensitivity(directory)? == CaseSensitivity::Insensitive
+    {
+        return Ok(true);
+    }
+    let directory_metadata = std::fs::metadata(directory).map_err(|error| Error::Validation {
+        reason: format!("directory '{}' metadata cannot be read: {error}", directory.display()),
+    })?;
+    for ancestor in target.ancestors() {
+        let metadata = match std::fs::metadata(ancestor) {
+            Ok(metadata) => metadata,
+            Err(error) if is_absent(&error) => {
+                continue;
+            }
+            Err(error) => {
+                return Err(Error::Validation {
+                    reason: format!("path '{requested}' metadata cannot be read: {error}"),
+                });
+            }
+        };
+        if metadata.is_dir()
+            && metadata.dev() == directory_metadata.dev()
+            && metadata.ino() == directory_metadata.ino()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn probe_case_sensitivity(directory: &Path) -> Result<CaseSensitivity, Error> {
+    let Some(name) = directory.file_name() else {
+        return Ok(CaseSensitivity::Sensitive);
+    };
+    let mut alternate_name = name.as_bytes().to_vec();
+    let Some(letter) = alternate_name.iter_mut().find(|byte| byte.is_ascii_alphabetic()) else {
+        return Ok(CaseSensitivity::Sensitive);
+    };
+    *letter = if letter.is_ascii_lowercase() {
+        letter.to_ascii_uppercase()
+    } else {
+        letter.to_ascii_lowercase()
+    };
+    let alternate = directory.with_file_name(std::ffi::OsString::from_vec(alternate_name));
+    let alternate_metadata = match std::fs::metadata(&alternate) {
+        Ok(metadata) => metadata,
+        Err(error) if is_absent(&error) => {
+            return Ok(CaseSensitivity::Sensitive);
+        }
+        Err(error) => {
+            return Err(Error::Validation {
+                reason: format!(
+                    "directory '{}' metadata cannot be read: {error}",
+                    alternate.display()
+                ),
+            });
+        }
+    };
+    let directory_metadata = std::fs::metadata(directory).map_err(|error| Error::Validation {
+        reason: format!("directory '{}' metadata cannot be read: {error}", directory.display()),
+    })?;
+    if alternate_metadata.dev() == directory_metadata.dev()
+        && alternate_metadata.ino() == directory_metadata.ino()
+    {
+        Ok(CaseSensitivity::Insensitive)
+    } else {
+        Ok(CaseSensitivity::Sensitive)
+    }
+}
+
+pub(crate) fn canonical_git_directories(
+    repo: &Repository,
+) -> Result<(Vec<PathBuf>, PathBuf), GitDirectoryCanonicalizationError> {
     let mut directories = vec![canonicalize_git_directory(repo.path())?];
     let commondir = canonicalize_git_directory(repo.commondir())?;
     if !directories.contains(&commondir) {
-        directories.push(commondir);
+        directories.push(commondir.clone());
     }
-    Ok(directories)
+    Ok((directories, commondir))
 }
 
-fn canonicalize_git_directory(path: &Path) -> Result<PathBuf, Error> {
-    path.canonicalize().map_err(|err| Error::Validation {
-        reason: format!("repository git directory cannot be canonicalized: {err}"),
-    })
+fn canonicalize_git_directory(path: &Path) -> Result<PathBuf, GitDirectoryCanonicalizationError> {
+    path.canonicalize()
+        .map_err(|source| GitDirectoryCanonicalizationError { path: path.to_path_buf(), source })
 }
 
 fn reject_non_regular_file(path: &str, canonical_target: &Path) -> Result<(), Error> {
@@ -273,8 +439,19 @@ pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {
             reason: "repository path must not be empty or contain NUL".to_string(),
         });
     }
-    Path::new(path).canonicalize().map_err(|err| Error::Validation {
-        reason: format!("repository path '{path}' cannot be canonicalized: {err}"),
+    Path::new(path).canonicalize().map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+            Error::RepositoryPathUnavailable { path: PathBuf::from(path) }
+        }
+        std::io::ErrorKind::PermissionDenied => Error::PreviewSourceUnavailable {
+            path: PathBuf::from(path),
+            reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+        },
+        _ => Error::Repo {
+            operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
+            path: Some(PathBuf::from(path)),
+            detail: err.to_string(),
+        },
     })
 }
 

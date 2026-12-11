@@ -1,0 +1,1112 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use dependency_insights::inventory::diff_inventories;
+use dependency_insights::policy::{
+    RiskGroup, StatusInput, UpdateKind, UpdateStatus, evaluate, parse_version, risk_group,
+    update_kind,
+};
+use dependency_insights::revision;
+use git_engine::{RevisionBlobSource, RevisionTreeListingTruncation};
+use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::{
+    AdvisoryFreshness, AdvisoryProvenance, ConstraintKind, DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
+    DeclaredConstraint, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+    DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
+    DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
+    DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
+    DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
+    DependencyUnavailable, DependencyUnsupportedReason, Ecosystem, PackageSource,
+    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, WorkingFileRead,
+    WorkingFileUnavailable,
+};
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dependency_reads::{fetch_dependency_inventory, origin_documents};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+use crate::dependency_policy::MILLIS_PER_DAY;
+use crate::dependency_requests::{begin_request, requests};
+
+const INCOMPLETE_TREE: &str = "manifest tree listing exceeded its bound";
+const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count budget";
+const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
+const DEPENDENCY_NOT_FOUND: &str = "no dependency with that name at the revision";
+const DEPENDENCY_AMBIGUOUS: &str = "dependency name is ambiguous; pass --manifest";
+pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
+const RELEASE_CACHE_MAX_AGE_SECONDS: u64 = 24 * 60 * 60;
+const RELEASE_INCIDENT_SCOPE: &str = "registry";
+pub const DEPENDENCY_SOURCE_FILES: [&str; 6] = [
+    "package.json",
+    "Cargo.toml",
+    "pnpm-lock.yaml",
+    "Cargo.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+];
+const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
+    DependencyInsightStatus::Failed,
+    DependencyInsightStatus::Vulnerable,
+    DependencyInsightStatus::Stale,
+    DependencyInsightStatus::Offline,
+    DependencyInsightStatus::Unsupported,
+    DependencyInsightStatus::Unknown,
+    DependencyInsightStatus::Clear,
+];
+const DIFF_SELECTION_ID: &str = "gitvane-diff";
+const DIFF_GENERATION: u32 = 1;
+const INVENTORY_OPERATION: &str = "dependency_inventory";
+const WORKING_BASE_REVISION: &str = "HEAD";
+const WORKING_OPERATION: &str = "dependency_working_tree";
+const TRANSITIVE_LOCKFILE_MISSING: &str = "transitive dependency has no lockfile path";
+const MATCH_WORKER: &str = "dependency matching worker failed";
+const INVALID_VISIBLE_SELECTION: &str =
+    "online scan requires distinct dependencies visible in the diff";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyFileSummary {
+    pub path: String,
+    pub status: Option<DependencyInsightStatus>,
+    pub freshness: AdvisoryFreshness,
+    pub dependencies: usize,
+    pub advisories: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDiffSummary {
+    pub online: bool,
+    pub files: Vec<DependencyFileSummary>,
+    pub insights: Vec<DependencyInsight>,
+}
+
+pub fn is_dependency_source(path: &str) -> bool {
+    DEPENDENCY_SOURCE_FILES.iter().any(|name| {
+        path == *name || path.strip_suffix(name).is_some_and(|rest| rest.ends_with('/'))
+    })
+}
+
+fn belongs_to_file(insight: &DependencyInsight, path: &str) -> bool {
+    insight.identity.manifest_path == path
+        || insight.resolved.as_ref().is_some_and(|resolved| resolved.lockfile_path == path)
+}
+
+fn file_insights(path: &str, head: &[DependencyInsight]) -> Vec<DependencyInsight> {
+    head.iter().filter(|insight| belongs_to_file(insight, path)).cloned().collect()
+}
+
+fn unchanged_in(base: &[DependencyInsight], row: &DependencyInsight) -> bool {
+    base.iter().any(|earlier| {
+        earlier.identity == row.identity
+            && earlier.declared.raw == row.declared.raw
+            && earlier.resolved.as_ref().map(|resolved| &resolved.version)
+                == row.resolved.as_ref().map(|resolved| &resolved.version)
+    })
+}
+
+fn selector_of(row: &DependencyInsight) -> DependencyInsightSelector {
+    DependencyInsightSelector {
+        identity: row.identity.clone(),
+        version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
+    }
+}
+
+pub fn online_selectors(
+    manifest: &str,
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> Vec<DependencyInsightSelector> {
+    head.iter()
+        .filter(|row| belongs_to_file(row, manifest))
+        .filter(|row| row.identity.source == PackageSource::Registry)
+        .filter(|row| !unchanged_in(base, row))
+        .map(selector_of)
+        .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
+        .take(MAX_ONLINE_SCAN_ROWS)
+        .collect()
+}
+
+pub fn is_outdated(row: &DependencyInsight) -> Result<bool> {
+    match &row.resolved {
+        Some(resolved) => Ok(release_update(&row.releases, &resolved.version)?.is_some()),
+        None => Ok(false),
+    }
+}
+
+pub fn distinct_rows(rows: &mut Vec<DependencyInsight>) {
+    let mut seen: Vec<(DependencyIdentity, Option<String>)> = Vec::new();
+    rows.retain(|row| {
+        let key = (row.identity.clone(), row.resolved.as_ref().map(|r| r.version.clone()));
+        let fresh = !seen.contains(&key);
+        if fresh {
+            seen.push(key);
+        }
+        fresh
+    });
+}
+
+pub fn registry_selectors(rows: &[DependencyInsight]) -> (Vec<DependencyInsightSelector>, bool) {
+    let mut selectors: Vec<DependencyInsightSelector> = rows
+        .iter()
+        .filter(|row| row.identity.source == PackageSource::Registry)
+        .map(selector_of)
+        .collect();
+    let capped = selectors.len() > MAX_ONLINE_SCAN_ROWS;
+    selectors.truncate(MAX_ONLINE_SCAN_ROWS);
+    (selectors, capped)
+}
+
+pub fn filter_rows(
+    rows: &mut Vec<DependencyInsight>,
+    vulnerable: bool,
+    outdated: bool,
+) -> Result<()> {
+    let mut retained = Vec::with_capacity(rows.len());
+    for row in rows.drain(..) {
+        if (!vulnerable || row.status == DependencyInsightStatus::Vulnerable)
+            && (!outdated || is_outdated(&row)?)
+        {
+            retained.push(row);
+        }
+    }
+    *rows = retained;
+    Ok(())
+}
+
+pub fn resolve_origin_identity(
+    head: Vec<DependencyInsight>,
+    name: &str,
+    manifest: Option<&str>,
+) -> Result<DependencyIdentity> {
+    let mut matches: Vec<DependencyIdentity> = Vec::new();
+    for identity in head.into_iter().map(|row| row.identity) {
+        let wanted =
+            identity.name == name && manifest.is_none_or(|path| path == identity.manifest_path);
+        if wanted && !matches.contains(&identity) {
+            matches.push(identity);
+        }
+    }
+    if matches.len() > 1 {
+        return Err(invalid(DEPENDENCY_AMBIGUOUS));
+    }
+    matches.pop().ok_or_else(|| invalid(DEPENDENCY_NOT_FOUND))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetail {
+    pub path: String,
+    pub online: bool,
+    pub insights: Vec<DependencyInsight>,
+    pub comparison: DependencyComparison,
+    pub corpus: shared_types::AdvisoryCorpusStatus,
+}
+
+pub fn detail_from(
+    manifest: &str,
+    settings: &DependencyInsightSettings,
+    directory: &Path,
+    (base, head): (&[DependencyInsight], &[DependencyInsight]),
+    incomplete: Option<DependencyReadLimit>,
+) -> Result<DependencyDetail> {
+    Ok(DependencyDetail {
+        path: manifest.to_owned(),
+        online: online_scan_available(settings),
+        insights: file_insights(manifest, head),
+        comparison: dependency_insights::compare::compare_dependencies_with(
+            base, head, incomplete,
+        )?,
+        corpus: corpus_status(directory, settings)?,
+    })
+}
+
+pub fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
+    settings.network_mode.is_online()
+}
+
+pub fn summarize_file<'a>(
+    path: &str,
+    head: impl IntoIterator<Item = &'a DependencyInsight>,
+) -> DependencyFileSummary {
+    let own: Vec<&DependencyInsight> =
+        head.into_iter().filter(|insight| belongs_to_file(insight, path)).collect();
+    DependencyFileSummary {
+        path: path.to_owned(),
+        status: STATUS_PRIORITY
+            .into_iter()
+            .find(|status| own.iter().any(|insight| insight.status == *status)),
+        freshness: own.iter().fold(AdvisoryFreshness::Fresh, |worst, insight| {
+            worst.max(insight.provenance.freshness)
+        }),
+        dependencies: own.len(),
+        advisories: own.iter().map(|insight| insight.findings.len()).sum(),
+    }
+}
+
+pub fn diff_scope(
+    head_revision: &str,
+    base_revision: Option<&str>,
+    settings: &DependencyInsightSettings,
+) -> DependencyAnalysisScope {
+    DependencyAnalysisScope {
+        selection_id: DIFF_SELECTION_ID.to_owned(),
+        generation: DIFF_GENERATION,
+        head_revision: head_revision.to_owned(),
+        base_revision: base_revision.map(str::to_owned),
+        ecosystems: settings.enabled_ecosystems.clone(),
+    }
+}
+
+pub async fn diff_summary<R, F>(
+    read: &R,
+    repository: &Path,
+    head_revision: &str,
+    base_revision: Option<&str>,
+    paths: &[String],
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<DependencyDiffSummary>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let scope = diff_scope(head_revision, base_revision, settings);
+    let (_, head) = routed_pair(read, repository, &scope, directory, settings).await?;
+    Ok(summarize(paths, head, settings))
+}
+
+pub async fn working_tree_summary(
+    worktree: &Path,
+    paths: &[String],
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<DependencyDiffSummary> {
+    let (worktree, wanted) = (worktree.to_path_buf(), paths.to_vec());
+    let documents =
+        run_blocking(WORKING_OPERATION, move || working_documents(&worktree, &wanted)).await?;
+    let (directory, owned) = (directory.to_path_buf(), settings.clone());
+    let (_, head) = run_blocking(WORKING_OPERATION, move || {
+        let rows =
+            revision::reject_notices(revision::analyze(&documents, &owned.enabled_ecosystems)?)?;
+        match_read_pair(&directory, &owned, &[], &rows)
+    })
+    .await?;
+    Ok(summarize(paths, head, settings))
+}
+
+fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let root = worktree
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: worktree.to_path_buf() })?;
+    let mut wanted: BTreeSet<String> =
+        paths.iter().flat_map(|path| origin_documents(path)).collect();
+    match git_engine::resolve_revision(root, WORKING_BASE_REVISION) {
+        Ok(oid) => {
+            let names = revision::MANIFEST_NAMES.iter().chain(revision::RELATED_NAMES.iter());
+            let listing = RevisionBlobSource::open(root)?
+                .revision(&oid)?
+                .list_blob_paths_by_name(&names.map(|name| (*name).to_owned()).collect())?;
+            if listing.truncation != RevisionTreeListingTruncation::Complete {
+                return Err(revision::invalid(INCOMPLETE_TREE));
+            }
+            wanted.extend(listing.paths);
+        }
+        Err(Error::RevisionNotFound { .. }) => {}
+        Err(error) => return Err(error),
+    }
+    let mut documents = BTreeMap::new();
+    for path in wanted {
+        match git_engine::read_working_file(root, &path)? {
+            WorkingFileRead::Editable { content, .. } => {
+                documents.insert(path, content.into_bytes());
+            }
+            WorkingFileRead::Unavailable {
+                reason: WorkingFileUnavailable::Missing | WorkingFileUnavailable::NotRegularFile,
+                ..
+            } => {}
+            WorkingFileRead::Unavailable { reason: WorkingFileUnavailable::TooLarge, .. } => {
+                return Err(revision::invalid(DOCUMENT_LIMIT));
+            }
+            WorkingFileRead::Unavailable { path, reason } => {
+                return Err(Error::WorkingFile {
+                    operation: WORKING_OPERATION,
+                    path,
+                    detail: format!("{reason:?}"),
+                });
+            }
+        }
+    }
+    Ok(documents)
+}
+
+fn summarize(
+    paths: &[String],
+    head: Vec<DependencyInsight>,
+    settings: &DependencyInsightSettings,
+) -> DependencyDiffSummary {
+    DependencyDiffSummary {
+        online: online_scan_available(settings),
+        files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
+        insights: head
+            .into_iter()
+            .filter(|insight| paths.iter().any(|path| belongs_to_file(insight, path)))
+            .collect(),
+    }
+}
+
+fn invalid(detail: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
+            identifier: detail.to_owned(),
+            detail: detail.to_owned(),
+        },
+    }
+}
+
+pub(crate) fn now_millis() -> Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| invalid(&error.to_string()))?;
+    i64::try_from(elapsed.as_millis()).map_err(|error| invalid(&error.to_string()))
+}
+
+pub fn unavailable(reason: DependencyUnavailable, repository: &Path, revision: &str) -> Error {
+    match reason {
+        DependencyUnavailable::Path | DependencyUnavailable::Repository => {
+            Error::RepositoryPathUnavailable { path: repository.to_path_buf() }
+        }
+        DependencyUnavailable::Revision => {
+            Error::RevisionNotFound { revision: revision.to_owned() }
+        }
+    }
+}
+
+async fn revision_read<R, F>(
+    read: &R,
+    repository: &Path,
+    revision: &str,
+    ecosystems: &[Ecosystem],
+) -> Result<DependencyInventoryRead>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let typed = DependencyRevision::try_new(revision.to_owned())?;
+    match fetch_dependency_inventory(read, typed, ecosystems.to_vec()).await? {
+        DependencyInventoryOutcome::Ready(read) => match read.incomplete {
+            Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
+            Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
+            None => Ok(read),
+        },
+        DependencyInventoryOutcome::Unavailable { reason } => {
+            Err(unavailable(reason, repository, revision))
+        }
+    }
+}
+
+pub async fn routed_pair<R, F>(
+    read: &R,
+    repository: &Path,
+    scope: &DependencyAnalysisScope,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let (base, head, _) = routed_read(read, repository, scope, directory, settings).await?;
+    Ok((base, head))
+}
+
+pub async fn routed_read<R, F>(
+    read: &R,
+    repository: &Path,
+    scope: &DependencyAnalysisScope,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>, DependencyInventory)>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    validate_analysis_settings(scope, settings)?;
+    let generation = begin_request(scope)?;
+    let (head, base) = futures_util::future::join(
+        revision_read(read, repository, &scope.head_revision, &scope.ecosystems),
+        async {
+            match &scope.base_revision {
+                Some(revision) => revision_read(read, repository, revision, &scope.ecosystems)
+                    .await
+                    .map(|read| read.direct),
+                None => Ok(Vec::new()),
+            }
+        },
+    )
+    .await;
+    let (head, base) = (head?, base?);
+    requests().checkpoint(&generation)?;
+    let (directory, settings) = (directory.to_path_buf(), settings.clone());
+    let inventory = head.inventory;
+    let (base, head) = tokio::task::spawn_blocking(move || {
+        match_read_pair(&directory, &settings, &base, &head.direct)
+    })
+    .await
+    .map_err(|error| invalid(&format!("{MATCH_WORKER}: {error}")))??;
+    requests().checkpoint(&generation)?;
+    Ok((base, head, inventory))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DependencyCompareOutcome {
+    Ready(Box<DependencyInventoryDiff>),
+    Unavailable(DependencyUnavailable),
+}
+
+pub struct InventoryDetailRequest<'a> {
+    pub repository: &'a Path,
+    pub directory: &'a Path,
+    pub manifest: &'a str,
+    pub head: String,
+    pub base: Option<String>,
+    pub scan: bool,
+}
+
+pub async fn matched_inventory<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    revision: String,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    match_revision(read, directory, &settings, revision, true).await
+}
+
+async fn settings_blocking(state: &Arc<store::SqlStore>) -> Result<DependencyInsightSettings> {
+    let state = Arc::clone(state);
+    run_blocking(INVENTORY_OPERATION, move || configured_settings(&state)).await
+}
+
+async fn matched_with<R, F>(
+    read: &R,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    revision: String,
+) -> Result<DependencyInventoryOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    Ok(match_revision(read, directory, settings, revision, false).await?.outcome)
+}
+
+async fn match_revision<R, F>(
+    read: &R,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    revision: String,
+    with_transitive: bool,
+) -> Result<MatchedInventory>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let typed = DependencyRevision::try_new(revision)?;
+    let online = online_scan_available(settings);
+    let outcome =
+        fetch_dependency_inventory(read, typed, settings.enabled_ecosystems.clone()).await?;
+    let DependencyInventoryOutcome::Ready(mut inventory) = outcome else {
+        return Ok(MatchedInventory { outcome, transitive: Vec::new(), online });
+    };
+    let (matchable, rejected) = if with_transitive {
+        transitive_rows(&inventory.inventory.nodes)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let (directory, settings) = (directory.to_path_buf(), settings.clone());
+    let direct = std::mem::take(&mut inventory.direct);
+    let (mut transitive, matched) = run_blocking(INVENTORY_OPERATION, move || {
+        match_read_pair(&directory, &settings, &matchable, &direct)
+    })
+    .await?;
+    transitive.extend(rejected);
+    inventory.direct = matched;
+    Ok(MatchedInventory {
+        outcome: DependencyInventoryOutcome::Ready(inventory),
+        transitive,
+        online,
+    })
+}
+
+fn transitive_rows(
+    nodes: &[DependencyNode],
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+    let rows = nodes
+        .iter()
+        .filter(|node| node.relation != DependencyRelation::Direct)
+        .map(transitive_insight)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(rows.into_iter().partition(dependency_insights::matcher::is_matchable))
+}
+
+fn transitive_insight(node: &DependencyNode) -> Result<DependencyInsight> {
+    let lockfile_path = node.lockfile.clone().ok_or_else(|| Error::DependencyInsights {
+        reason: DependencyInsightsRejection::ManifestParseFailed {
+            manifest: node.manifest.clone(),
+            detail: TRANSITIVE_LOCKFILE_MISSING.to_owned(),
+        },
+    })?;
+    let mut row = DependencyInsight {
+        identity: node.identity.clone(),
+        declared: DeclaredConstraint {
+            raw: node.resolved_version.clone(),
+            span: None,
+            kind: ConstraintKind::Exact,
+        },
+        resolved: None,
+        resolution_state: ResolutionState::Unresolved,
+        unsupported_reason: Some(DependencyUnsupportedReason::TransitiveVersionNotSemver),
+        failure_reason: None,
+        findings: Vec::new(),
+        releases: ReleaseAvailability::default(),
+        provenance: AdvisoryProvenance::default(),
+        status: DependencyInsightStatus::Unsupported,
+    };
+    if semver::Version::parse(&node.resolved_version).is_ok() {
+        row.resolved = Some(ResolvedVersion {
+            version: node.resolved_version.clone(),
+            span: None,
+            lockfile_path,
+        });
+        row.resolution_state = ResolutionState::Resolved;
+        row.unsupported_reason = None;
+        row.status = DependencyInsightStatus::Unknown;
+    }
+    Ok(row)
+}
+
+pub struct MatchedInventory {
+    pub outcome: DependencyInventoryOutcome,
+    pub transitive: Vec<DependencyInsight>,
+    pub online: bool,
+}
+
+pub async fn compare_inventories<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    directory: &Path,
+    base: String,
+    head: String,
+) -> Result<DependencyCompareOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    let (base, head) = futures_util::future::join(
+        matched_with(read, directory, &settings, base),
+        matched_with(read, directory, &settings, head),
+    )
+    .await;
+    match (base?, head?) {
+        (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
+            let incomplete = base.incomplete.or(head.incomplete);
+            let diff = diff_inventories(
+                (&base.inventory, &base.direct),
+                (&head.inventory, &head.direct),
+                incomplete,
+            )?;
+            Ok(DependencyCompareOutcome::Ready(Box::new(diff)))
+        }
+        (DependencyInventoryOutcome::Unavailable { reason }, _)
+        | (_, DependencyInventoryOutcome::Unavailable { reason }) => {
+            Ok(DependencyCompareOutcome::Unavailable(reason))
+        }
+    }
+}
+
+pub async fn inventory_detail<R, F>(
+    read: &R,
+    state: &Arc<store::SqlStore>,
+    request: InventoryDetailRequest<'_>,
+) -> Result<DependencyDetail>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let settings = settings_blocking(state).await?;
+    let InventoryDetailRequest { repository, directory, manifest, head, base, scan } = request;
+    let scope = diff_scope(&head, base.as_deref(), &settings);
+    let settings_ref = &settings;
+    let rows = move |revision: String| async move {
+        match matched_with(read, directory, settings_ref, revision.clone()).await? {
+            DependencyInventoryOutcome::Ready(inventory) => {
+                Ok((inventory.direct, inventory.incomplete))
+            }
+            DependencyInventoryOutcome::Unavailable { reason } => {
+                Err(unavailable(reason, repository, &revision))
+            }
+        }
+    };
+    let (head_rows, head_incomplete) = rows(head).await?;
+    let (base_rows, incomplete) = match base {
+        Some(base) => {
+            let (base_rows, base_incomplete) = rows(base).await?;
+            (base_rows, base_incomplete.or(head_incomplete))
+        }
+        None => (Vec::new(), None),
+    };
+    let head_rows = if scan {
+        require_online(&settings)?;
+        let visible = online_selectors(manifest, &base_rows, &head_rows);
+        scan_prepared(scope, head_rows, &visible, &settings, state).await?.insights
+    } else {
+        head_rows
+    };
+    let manifest = manifest.to_owned();
+    let directory = directory.to_path_buf();
+    run_blocking(INVENTORY_OPERATION, move || {
+        detail_from(&manifest, &settings, &directory, (&base_rows, &head_rows), incomplete)
+    })
+    .await
+}
+
+pub fn validate_analysis_settings(
+    scope: &DependencyAnalysisScope,
+    settings: &DependencyInsightSettings,
+) -> Result<()> {
+    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
+    settings.validated()?;
+    for ecosystem in &scope.ecosystems {
+        settings.ecosystem_enabled(*ecosystem)?;
+    }
+    Ok(())
+}
+
+pub fn match_read_pair(
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+    let mut corpus =
+        store::advisory::AdvisoryStore::open_with_budget(directory, settings.corpus_budget_bytes)?;
+    dependency_insights::matcher::match_pair(&mut corpus, base, head, now_millis()?)
+}
+
+pub fn report(
+    scope: DependencyAnalysisScope,
+    insights: Vec<DependencyInsight>,
+) -> Result<DependencyInsightReport> {
+    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
+    let provenance = dependency_insights::matcher::bundle_provenance(&insights)?;
+    Ok(DependencyInsightReport {
+        schema_version: DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
+        scope,
+        insights,
+        provenance,
+        truncated: false,
+    })
+}
+
+pub fn select_insight(
+    head: Vec<DependencyInsight>,
+    selector: &DependencyInsightSelector,
+) -> Result<DependencyInsight> {
+    selector.validated()?;
+    dependency_insights::selection::select(head, selector)
+}
+
+pub async fn compare<R, F>(
+    read: &R,
+    repository: &Path,
+    scope: &DependencyAnalysisScope,
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<DependencyComparison>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    if scope.base_revision.is_none() {
+        return Err(invalid(BASE_REQUIRED));
+    }
+    let (base, head) = routed_pair(read, repository, scope, directory, settings).await?;
+    compare_pair(&base, &head)
+}
+
+pub fn compare_pair(
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> Result<DependencyComparison> {
+    dependency_insights::compare::compare_dependencies_with(base, head, None)
+}
+
+pub fn corpus_status(
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<shared_types::AdvisoryCorpusStatus> {
+    settings.validated()?;
+    store::advisory::AdvisoryStore::open_with_budget(directory, settings.corpus_budget_bytes)?
+        .status_for_ecosystems(now_millis()?, &settings.enabled_ecosystems)
+}
+
+pub fn require_online(settings: &DependencyInsightSettings) -> Result<()> {
+    settings.validated()?;
+    if !settings.network_mode.is_online() {
+        return Err(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::OnlineScanDisabled,
+        });
+    }
+    Ok(())
+}
+
+pub fn configured_settings(sql: &store::SqlStore) -> Result<DependencyInsightSettings> {
+    let settings = match store::get_app_settings(sql)? {
+        Some(settings) => settings.dependency_insights,
+        None => DependencyInsightSettings::default(),
+    };
+    settings.validated()?;
+    Ok(settings)
+}
+
+pub fn release_cache_key(row: &DependencyInsight) -> (Ecosystem, String, String, Option<String>) {
+    (
+        row.identity.ecosystem,
+        row.identity.name.clone(),
+        row.declared.raw.clone(),
+        row.resolved.as_ref().map(|resolved| resolved.version.clone()),
+    )
+}
+
+pub fn visible_online_rows(
+    insights: &[DependencyInsight],
+    visible: &[DependencyInsightSelector],
+) -> Result<Vec<usize>> {
+    if visible.len() > MAX_ONLINE_SCAN_ROWS {
+        return Err(invalid(INVALID_VISIBLE_SELECTION));
+    }
+    let mut selected = Vec::with_capacity(visible.len());
+    for selector in visible {
+        selector.validated()?;
+        let mut matches = insights.iter().enumerate().filter(|(_, row)| selector.matches(row));
+        let Some((index, _)) = matches.next() else {
+            return Err(invalid(INVALID_VISIBLE_SELECTION));
+        };
+        if matches.next().is_some() || selected.contains(&index) {
+            return Err(invalid(INVALID_VISIBLE_SELECTION));
+        }
+        selected.push(index);
+    }
+    Ok(selected)
+}
+
+pub async fn scan_prepared(
+    scope: DependencyAnalysisScope,
+    head: Vec<DependencyInsight>,
+    visible: &[DependencyInsightSelector],
+    settings: &DependencyInsightSettings,
+    state: &store::SqlStore,
+) -> Result<DependencyInsightReport> {
+    let transport = providers::release::RegistryReleaseTransport::new(
+        providers::release::ReqwestReleaseHttp::new()?,
+    );
+    scan_rows(
+        ScanRows { scope, head },
+        visible,
+        settings,
+        &transport,
+        || async { configured_settings(state) },
+        || Ok(()),
+    )
+    .await
+}
+
+pub struct ScanRows {
+    pub scope: DependencyAnalysisScope,
+    pub head: Vec<DependencyInsight>,
+}
+
+pub async fn scan_rows<F, Fut, C, E>(
+    rows: ScanRows,
+    visible: &[DependencyInsightSelector],
+    settings: &DependencyInsightSettings,
+    transport: &dyn providers::release::ReleaseTransport,
+    load_settings: F,
+    checkpoint: C,
+) -> std::result::Result<DependencyInsightReport, E>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = std::result::Result<DependencyInsightSettings, E>>,
+    C: Fn() -> std::result::Result<(), E>,
+    E: From<Error>,
+{
+    let ScanRows { scope, mut head } = rows;
+    require_online(settings)?;
+    checkpoint()?;
+    let selected = visible_online_rows(&head, visible)?;
+    let mut releases = BTreeMap::new();
+    for (index, row) in head.iter_mut().enumerate() {
+        if !selected.contains(&index) || row.identity.source != PackageSource::Registry {
+            continue;
+        }
+        checkpoint()?;
+        let current = current_consent(&load_settings, row.identity.ecosystem).await?;
+        let key = release_cache_key(row);
+        let release = match releases.get(&key) {
+            Some(release) => Clone::clone(release),
+            None => {
+                let release = providers::release::lookup_release(
+                    &current,
+                    &row.identity,
+                    &row.declared.raw,
+                    row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
+                    transport,
+                )
+                .await?;
+                checkpoint()?;
+                releases.insert(key, release.clone());
+                release
+            }
+        };
+        row.releases = release;
+    }
+    require_online(&load_settings().await?)?;
+    checkpoint()?;
+    Ok(report(scope, head)?)
+}
+
+async fn current_consent<F, Fut, E>(
+    load_settings: &F,
+    ecosystem: Ecosystem,
+) -> std::result::Result<DependencyInsightSettings, E>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = std::result::Result<DependencyInsightSettings, E>>,
+    E: From<Error>,
+{
+    let current = load_settings().await?;
+    require_online(&current)?;
+    current.ecosystem_enabled(ecosystem)?;
+    Ok(current)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyReleaseRow {
+    pub identity: DependencyIdentity,
+    pub resolved_version: String,
+    pub latest: String,
+    pub wanted: Option<String>,
+    pub update: Option<UpdateKind>,
+    pub status: ReleaseStatus,
+    pub latest_release_day: Option<i64>,
+    pub release_days: BTreeMap<String, i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseStatus {
+    Evaluated { status: UpdateStatus, risk: RiskGroup },
+    PolicyEvaluationFailed,
+}
+
+#[derive(Debug, Clone)]
+pub struct FetchedReleases {
+    pub rows: Vec<DependencyReleaseRow>,
+    pub failed: BTreeMap<Ecosystem, usize>,
+    pub no_stable_release: usize,
+    pub unchecked: usize,
+    pub policy_failure: Option<Error>,
+    pub today: i64,
+    pub fetched_at_millis: i64,
+}
+
+#[derive(Debug, Clone)]
+pub enum ReleaseFetch {
+    Offline,
+    Fetched(FetchedReleases),
+}
+
+impl FetchedReleases {
+    pub fn incident(&self) -> Option<Error> {
+        let failed: usize = self.failed.values().sum();
+        if failed == 0 && self.no_stable_release == 0 {
+            return None;
+        }
+        let ecosystem = if self.failed.is_empty() {
+            RELEASE_INCIDENT_SCOPE.to_owned()
+        } else {
+            self.failed.keys().map(|ecosystem| ecosystem.name()).collect::<Vec<_>>().join(", ")
+        };
+        Some(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleaseRequestFailed {
+                ecosystem,
+                detail: format!(
+                    "{failed} lookups failed, {} without a stable release",
+                    self.no_stable_release,
+                ),
+            },
+        })
+    }
+}
+
+fn release_update(releases: &ReleaseAvailability, resolved: &str) -> Result<Option<UpdateKind>> {
+    let Some(latest) =
+        releases.latest_stable_overall.as_deref().filter(|_| releases.state == ReleaseState::Known)
+    else {
+        return Ok(None);
+    };
+    let latest = parse_version(latest)?;
+    let resolved = parse_version(resolved)?;
+    Ok((latest > resolved).then(|| update_kind(&resolved, &latest)))
+}
+
+pub async fn fetch_release_rows<F, Fut, C, E>(
+    inventory: &[DependencyInsight],
+    policies: &DependencyPolicyState,
+    cache: &store::StoreHandle,
+    transport: &dyn providers::release::ReleaseTransport,
+    load_settings: F,
+    checkpoint: C,
+) -> std::result::Result<ReleaseFetch, E>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = std::result::Result<DependencyInsightSettings, E>>,
+    C: Fn() -> std::result::Result<(), E>,
+    E: From<Error>,
+{
+    let initial = load_settings().await?;
+    if !online_scan_available(&initial) {
+        return Ok(ReleaseFetch::Offline);
+    }
+    let now_ms = now_millis()?;
+    let now = u64::try_from(now_ms / 1000).map_err(|error| invalid(&error.to_string()))?;
+    let candidates: Vec<_> = inventory
+        .iter()
+        .filter(|row| {
+            row.identity.source == PackageSource::Registry
+                && initial.enabled_ecosystems.contains(&row.identity.ecosystem)
+        })
+        .filter_map(|row| row.resolved.as_ref().map(|resolved| (row, resolved)))
+        .collect();
+    let mut admitted_keys = std::collections::BTreeSet::new();
+    let total = candidates.len();
+    let candidates: Vec<_> = candidates
+        .into_iter()
+        .filter(|(row, _)| {
+            let key = release_cache_key(row);
+            admitted_keys.contains(&key)
+                || (admitted_keys.len() < MAX_ONLINE_SCAN_ROWS && admitted_keys.insert(key))
+        })
+        .collect();
+    let unchecked = total - candidates.len();
+    let mut fetch = FetchedReleases {
+        rows: Vec::new(),
+        failed: BTreeMap::new(),
+        no_stable_release: 0,
+        unchecked,
+        policy_failure: None,
+        today: now_ms.div_euclid(MILLIS_PER_DAY),
+        fetched_at_millis: now_ms,
+    };
+    let mut failed_lookups = std::collections::BTreeSet::new();
+    for (row, resolved) in candidates {
+        checkpoint()?;
+        let ecosystem = row.identity.ecosystem;
+        let current = load_settings().await?;
+        current.validated()?;
+        if !online_scan_available(&current) {
+            return Ok(ReleaseFetch::Offline);
+        }
+        if !current.enabled_ecosystems.contains(&ecosystem) {
+            continue;
+        }
+        let parts = [ecosystem.name(), &row.identity.name, &row.declared.raw, &resolved.version];
+        let cached =
+            store::get_registry_release_cache(cache, &parts, now, RELEASE_CACHE_MAX_AGE_SECONDS)?;
+        let availability = match cached {
+            Some(availability) => availability,
+            None => {
+                if failed_lookups.contains(&parts) {
+                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+                    continue;
+                }
+                let looked_up = providers::release::lookup_release(
+                    &current,
+                    &row.identity,
+                    &row.declared.raw,
+                    Some(&resolved.version),
+                    transport,
+                )
+                .await;
+                let Ok(availability) = looked_up else {
+                    failed_lookups.insert(parts);
+                    *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+                    continue;
+                };
+                store::put_registry_release_cache(cache, &parts, now, &availability)?;
+                availability
+            }
+        };
+        let Ok(update) = release_update(&availability, &resolved.version) else {
+            *fetch.failed.entry(ecosystem).or_insert(0) += 1;
+            continue;
+        };
+        let Some(latest) = availability.latest_stable_overall.clone() else {
+            if availability.state == ReleaseState::Known {
+                fetch.no_stable_release += 1;
+            }
+            continue;
+        };
+        let target = if update.is_some() { latest.as_str() } else { resolved.version.as_str() };
+        let advisories: Vec<String> = row
+            .findings
+            .iter()
+            .filter(|finding| !finding.withdrawn)
+            .map(|finding| finding.identifier.primary.clone())
+            .collect();
+        let input = StatusInput {
+            ecosystem,
+            package: &row.identity.name,
+            manifest: Some(&row.identity.manifest_path),
+            current: &resolved.version,
+            latest: target,
+            release_day: availability.latest_release_day,
+            advisories: &advisories,
+        };
+        let status = match evaluate(&input, policies, fetch.today) {
+            Ok(status) => {
+                let risk = risk_group(&status, update);
+                ReleaseStatus::Evaluated { status, risk }
+            }
+            Err(error) => {
+                fetch.policy_failure.get_or_insert(error);
+                ReleaseStatus::PolicyEvaluationFailed
+            }
+        };
+        let release_days = availability
+            .release_days
+            .into_iter()
+            .filter(|(version, _)| {
+                *version == resolved.version
+                    || *version == latest
+                    || availability.latest_within_constraint.as_ref() == Some(version)
+                    || row.findings.iter().any(|finding| finding.fixed_versions.contains(version))
+            })
+            .collect();
+        fetch.rows.push(DependencyReleaseRow {
+            identity: row.identity.clone(),
+            resolved_version: resolved.version.clone(),
+            latest,
+            wanted: availability.latest_within_constraint.clone(),
+            update,
+            status,
+            latest_release_day: availability.latest_release_day,
+            release_days,
+        });
+    }
+    Ok(ReleaseFetch::Fetched(fetch))
+}

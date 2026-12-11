@@ -1,7 +1,7 @@
 use crate::daemon_artifact::{
     MAX_VERSION_BYTES, SHA256_HEX_BYTES, valid_sha256_hex, valid_version,
 };
-use crate::remote_connect::{BIDIRECTIONAL_CONTROLS, has_forgeable_character};
+use crate::remote_connect::has_forgeable_character;
 use crate::remote_consent::RemoteConsentArtifact;
 use crate::remote_leases::{LEASE_ID_LENGTH, MAX_LABEL_BYTES, RemoteLeaseId, is_valid_text};
 use crate::remote_protocol::{
@@ -9,6 +9,7 @@ use crate::remote_protocol::{
     RemoteSessionId,
 };
 use crate::remote_workers::{WorkerProfileId, WorkerProfileLabel, WorkerTaskId};
+use crate::text_safety::is_bidi_control;
 use shared_errors::RemoteConnectError;
 
 const EXPECTED_BIDI_CONTROLS: usize = 12;
@@ -52,7 +53,7 @@ fn remote_text_rejects_every_forgeable_character() {
         .chain('\u{2066}'..='\u{2069}')
         .filter(|character| {
             let text = format!("owner{character}");
-            BIDIRECTIONAL_CONTROLS.contains(character)
+            is_bidi_control(*character)
                 && has_forgeable_character(&text)
                 && !is_valid_text(&text, MAX_LABEL_BYTES)
                 && ProtocolText::try_from(text).is_err()

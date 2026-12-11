@@ -21,7 +21,7 @@ fn concurrent_stop_and_checkpoint_refusal_preserve_real_completion_failures() {
         (Err(WorkerError::JoinFailed), false),
     ] {
         let root = tempfile::tempdir().unwrap();
-        let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+        let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
         let owner = service.open_session("owner").unwrap();
         let worktree = service
             .register_worktree(Arc::new(Authority(root.path().canonicalize().unwrap())))
@@ -68,7 +68,7 @@ fn concurrent_stop_and_checkpoint_refusal_preserve_real_completion_failures() {
 #[test]
 fn early_supervisor_failure_preserves_worker_join_panic() {
     let root = tempfile::tempdir().unwrap();
-    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
     let owner = service.open_session("owner").unwrap();
     let worktree = service
         .register_worktree(Arc::new(Authority(root.path().canonicalize().unwrap())))
@@ -106,6 +106,13 @@ impl WorktreeAuthority for Authority {
     fn validate(&self) -> LeaseResult<()> {
         Ok(())
     }
+    fn validate_directory(&self, directory: &std::fs::File) -> crate::LeaseResult<()> {
+        if directory.metadata().map_err(|_| crate::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(crate::LeaseError::AuthorityRefused)
+        }
+    }
 }
 
 #[test]
@@ -113,7 +120,7 @@ fn startup_cancellation_and_actual_factory_failure_release_without_starting_effe
     let mut outcomes = Vec::new();
     for cancelled in [false, true] {
         let root = tempfile::tempdir().unwrap();
-        let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+        let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
         let owner = service.open_session("owner").unwrap();
         let worktree = service
             .register_worktree(Arc::new(Authority(root.path().canonicalize().unwrap())))
@@ -177,6 +184,13 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
             }
             Ok(())
         }
+        fn validate_directory(&self, directory: &std::fs::File) -> crate::LeaseResult<()> {
+            if directory.metadata().map_err(|_| crate::LeaseError::AuthorityRefused)?.is_dir() {
+                Ok(())
+            } else {
+                Err(crate::LeaseError::AuthorityRefused)
+            }
+        }
     }
     let root = tempfile::tempdir().unwrap();
     let (entered_panic, panicking) = mpsc::channel();
@@ -185,7 +199,7 @@ async fn supervisor_authority_panic_retains_job_and_lease_until_observed_join() 
         panic: AtomicBool::new(false),
         entered_panic,
     });
-    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
     let session = service.open_session("owner").unwrap();
     let worktree = service.register_worktree(authority.clone()).unwrap();
     let lease =

@@ -431,14 +431,19 @@ fn partition_precedes_detail_and_first_stack_publishes_while_others_remain_pendi
             *pending.borrow_mut() = partition.stacks.iter().map(|stack| stack.id.clone()).collect();
             Ok("generation".to_owned())
         },
-        &mut |page| {
-            let mut remaining = pending.borrow_mut();
-            assert_eq!(page.stack.id, remaining.remove(0));
-            assert!(!page.files.is_empty());
-            if published == 0 {
-                assert!(!remaining.is_empty(), "other stacks remain pending after the first page");
+        &mut |pages| {
+            for page in pages {
+                let mut remaining = pending.borrow_mut();
+                assert_eq!(page.stack.id, remaining.remove(0));
+                assert!(!page.files.is_empty());
+                if published == 0 {
+                    assert!(
+                        !remaining.is_empty(),
+                        "other stacks remain pending after the first page"
+                    );
+                }
+                published += 1;
             }
-            published += 1;
             Ok(())
         },
     )
@@ -785,7 +790,7 @@ fn large_inventory_reaches_repository_access() {
     let error =
         analyze_pull_request(directory.path().to_str().expect("fixture path is UTF-8"), &inventory)
             .expect_err("non-repository directory must be reported");
-    assert!(matches!(error, Error::Repo { .. }));
+    assert!(shared_errors::is_repository_unavailable_code(error.code()));
 }
 
 #[test]

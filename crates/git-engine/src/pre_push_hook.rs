@@ -1,5 +1,6 @@
 use std::{
-    io::{ErrorKind, Write},
+    fs::File,
+    io::{self, ErrorKind, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -13,7 +14,7 @@ use shared_types::PushWarning;
 #[cfg(not(unix))]
 use std::fs;
 
-use crate::repository::git_err;
+use crate::{command_failure::bounded_hook_output, repository::git_err};
 
 const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
@@ -81,6 +82,7 @@ pub(crate) fn run(
         Some(path) => path,
         None => repo.path(),
     };
+    let stderr_file = tempfile::tempfile().map_err(|_| hook_failed())?;
     let mut command = Command::new(&hook);
     command
         .arg(remote_name)
@@ -90,7 +92,7 @@ pub(crate) fn run(
         .env_remove(GIT_COMMON_DIR)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::from(stderr_file.try_clone().map_err(|_| hook_failed())?));
     match repo.workdir() {
         Some(workdir) => {
             command.env(GIT_WORK_TREE, workdir);
@@ -99,7 +101,6 @@ pub(crate) fn run(
             command.env_remove(GIT_WORK_TREE);
         }
     }
-    let mut child = command.spawn().map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
     let input = if local_oid == remote_oid {
         String::new()
     } else {
@@ -107,9 +108,7 @@ pub(crate) fn run(
             Some(reference) => reference,
             None => DELETE_REF,
         };
-        let object_name = local_oid
-            .or(remote_oid)
-            .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })?;
+        let object_name = local_oid.or(remote_oid).ok_or_else(hook_failed)?;
         let absent_oid = ABSENT_OBJECT_DIGIT.repeat(object_name.to_string().len());
         let source_oid = match local_oid {
             Some(oid) => oid.to_string(),
@@ -123,15 +122,20 @@ pub(crate) fn run(
             "{source_ref}{FIELD_SEPARATOR}{source_oid}{FIELD_SEPARATOR}{remote_ref}{FIELD_SEPARATOR}{destination_oid}{LINE_END}"
         )
     };
-    let written = child
-        .stdin
-        .take()
-        .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })?
-        .write_all(input.as_bytes());
-    let status = child.wait().map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
+    let mut child = command.spawn().map_err(|_| hook_failed())?;
+    let written = match child.stdin.take() {
+        Some(mut stdin) => stdin.write_all(input.as_bytes()),
+        None => Err(io::Error::from(ErrorKind::NotConnected)),
+    };
+    let status = child.wait().map_err(|_| hook_failed())?;
     written.or_else(unread_input)?;
+    let stderr = captured_stderr(stderr_file)?;
     if !status.success() {
-        return Err(Error::Validation { reason: FAILED.to_owned() });
+        return Err(Error::PushHookRejected {
+            remote_name: remote_name.to_owned(),
+            hook: HOOK_NAME.to_owned(),
+            stderr,
+        });
     }
     Ok(None)
 }
@@ -166,9 +170,18 @@ fn hook_path(
     Ok(directory.join(HOOK_NAME))
 }
 
+fn hook_failed() -> Error {
+    Error::Validation { reason: FAILED.to_owned() }
+}
+
+fn captured_stderr(mut file: File) -> Result<String, Error> {
+    file.rewind().map_err(|_| hook_failed())?;
+    bounded_hook_output(file).map_err(|_| hook_failed())
+}
+
 fn unread_input(error: std::io::Error) -> Result<(), Error> {
     match error.kind() {
         ErrorKind::BrokenPipe => Ok(()),
-        _ => Err(Error::Validation { reason: FAILED.to_owned() }),
+        _ => Err(hook_failed()),
     }
 }

@@ -1,14 +1,13 @@
 // see NGG-338
 
-use diesel::prelude::*;
 use shared_types::{PrQuery, PrQueryState};
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestState, RecordId, StoredDeployment, StoredProviderKind,
+    PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
 };
 
 use crate::sql_support::{
-    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, open_in, provider_account,
+    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED, open_store, provider_account,
     provider_repository, pull_request, scratch, seeded_id, seeded_oid,
 };
 
@@ -64,14 +63,16 @@ fn pull_request_for(id_seed: &str, number: i32, repository_id: &RecordId) -> Pul
     record
 }
 
-fn seed_two_accounts_with_one_pull_request_each(
-    connection: &mut SqliteConnection,
-) -> (RecordId, RecordId) {
-    store::upsert_provider_account(connection, &provider_account()).expect("first account written");
-    store::upsert_provider_repository(connection, &provider_repository())
+async fn seed_two_accounts_with_one_pull_request_each(store: &SqlStore) -> (RecordId, RecordId) {
+    store.upsert_provider_account(provider_account()).await.expect("first account written");
+    store
+        .upsert_provider_repository(provider_repository())
+        .await
         .expect("first provider repository written");
-    store::upsert_provider_account(connection, &second_account()).expect("second account written");
-    store::upsert_provider_repository(connection, &second_provider_repository())
+    store.upsert_provider_account(second_account()).await.expect("second account written");
+    store
+        .upsert_provider_repository(second_provider_repository())
+        .await
         .expect("second provider repository written");
 
     let first_account_id = seeded_id(PROVIDER_ACCOUNT_ID_SEED);
@@ -87,37 +88,41 @@ fn seed_two_accounts_with_one_pull_request_each(
         SECOND_PR_NUMBER,
         &seeded_id(SECOND_PROVIDER_REPOSITORY_ID_SEED),
     );
-    store::upsert_pull_request(connection, &first_pull_request)
-        .expect("first pull request written");
-    store::upsert_pull_request(connection, &second_pull_request)
-        .expect("second pull request written");
+    store.upsert_pull_request(first_pull_request).await.expect("first pull request written");
+    store.upsert_pull_request(second_pull_request).await.expect("second pull request written");
 
     (first_account_id, second_account_id)
 }
 
-fn seeded_pull_request_population(connection: &mut SqliteConnection) -> usize {
-    use store::sql_schema::pull_request::dsl as pull_request_dsl;
-    let total: i64 =
-        pull_request_dsl::pull_request.count().get_result(connection).expect("count pull requests");
-    usize::try_from(total).expect("population count as usize")
+async fn seeded_pull_request_population(store: &SqlStore) -> usize {
+    let first = store
+        .list_pull_requests(seeded_id(PROVIDER_REPOSITORY_ID_SEED))
+        .await
+        .expect("first repository pull requests");
+    let second = store
+        .list_pull_requests(seeded_id(SECOND_PROVIDER_REPOSITORY_ID_SEED))
+        .await
+        .expect("second repository pull requests");
+    first.len() + second.len()
 }
 
-#[test]
-fn a_multi_account_scope_returns_rows_from_every_listed_account() {
+#[tokio::test]
+async fn a_multi_account_scope_returns_rows_from_every_listed_account() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let store = open_store(directory.path());
     let (first_account_id, second_account_id) =
-        seed_two_accounts_with_one_pull_request_each(&mut connection);
+        seed_two_accounts_with_one_pull_request_each(&store).await;
 
-    let population = seeded_pull_request_population(&mut connection);
+    let population = seeded_pull_request_population(&store).await;
     assert_eq!(population, TWO_ROWS);
 
-    let result = store::list_pull_requests_matching_filter_for_accounts(
-        &mut connection,
-        &[first_account_id, second_account_id],
-        &PrQuery::State(PrQueryState::Open),
-    )
-    .expect("multi account matches");
+    let result = store
+        .list_pull_requests_matching_filter_for_accounts(
+            vec![first_account_id, second_account_id],
+            PrQuery::State(PrQueryState::Open),
+        )
+        .await
+        .expect("multi account matches");
 
     assert!(!result.truncated);
     assert_eq!(result.pull_requests.len(), TWO_ROWS);
@@ -125,78 +130,82 @@ fn a_multi_account_scope_returns_rows_from_every_listed_account() {
     assert!(numbers.contains(&FIRST_PR_NUMBER));
     assert!(numbers.contains(&SECOND_PR_NUMBER));
 
-    let count = store::count_pull_requests_matching_filter_for_accounts(
-        &mut connection,
-        &[seeded_id(PROVIDER_ACCOUNT_ID_SEED), seeded_id(SECOND_ACCOUNT_ID_SEED)],
-        &PrQuery::State(PrQueryState::Open),
-    )
-    .expect("multi account count");
+    let count = store
+        .count_pull_requests_matching_filter_for_accounts(
+            vec![seeded_id(PROVIDER_ACCOUNT_ID_SEED), seeded_id(SECOND_ACCOUNT_ID_SEED)],
+            PrQuery::State(PrQueryState::Open),
+        )
+        .await
+        .expect("multi account count");
     assert_eq!(count.matched, i64::try_from(TWO_ROWS).expect("two rows as i64"));
     assert!(!count.truncated);
 }
 
-#[test]
-fn a_single_element_account_scope_matches_the_pre_change_single_account_behaviour() {
+#[tokio::test]
+async fn a_single_element_account_scope_matches_the_pre_change_single_account_behaviour() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let store = open_store(directory.path());
     let (first_account_id, _second_account_id) =
-        seed_two_accounts_with_one_pull_request_each(&mut connection);
+        seed_two_accounts_with_one_pull_request_each(&store).await;
 
-    let population = seeded_pull_request_population(&mut connection);
+    let population = seeded_pull_request_population(&store).await;
     assert_eq!(population, TWO_ROWS);
 
-    let result = store::list_pull_requests_matching_filter_for_accounts(
-        &mut connection,
-        std::slice::from_ref(&first_account_id),
-        &PrQuery::State(PrQueryState::Open),
-    )
-    .expect("single account matches");
+    let result = store
+        .list_pull_requests_matching_filter_for_accounts(
+            vec![first_account_id.clone()],
+            PrQuery::State(PrQueryState::Open),
+        )
+        .await
+        .expect("single account matches");
 
     assert!(!result.truncated);
     assert_eq!(result.pull_requests.len(), ONE_ROW);
     assert_eq!(result.pull_requests[0].number, FIRST_PR_NUMBER);
 
-    let count = store::count_pull_requests_matching_filter_for_accounts(
-        &mut connection,
-        &[first_account_id],
-        &PrQuery::State(PrQueryState::Open),
-    )
-    .expect("single account count");
+    let count = store
+        .count_pull_requests_matching_filter_for_accounts(
+            vec![first_account_id],
+            PrQuery::State(PrQueryState::Open),
+        )
+        .await
+        .expect("single account count");
     assert_eq!(count.matched, i64::try_from(ONE_ROW).expect("one row as i64"));
     assert!(!count.truncated);
 }
 
-#[test]
-fn an_empty_account_scope_matches_no_rows_rather_than_falling_back_to_unscoped() {
+#[tokio::test]
+async fn an_empty_account_scope_matches_no_rows_rather_than_falling_back_to_unscoped() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_two_accounts_with_one_pull_request_each(&mut connection);
+    let store = open_store(directory.path());
+    seed_two_accounts_with_one_pull_request_each(&store).await;
 
-    let population = seeded_pull_request_population(&mut connection);
+    let population = seeded_pull_request_population(&store).await;
     assert_eq!(population, TWO_ROWS);
 
-    let unscoped = store::list_pull_requests_matching_filter(
-        &mut connection,
-        &PrQuery::State(PrQueryState::Open),
-    )
-    .expect("unscoped matches");
+    let unscoped = store
+        .list_pull_requests_matching_filter(PrQuery::State(PrQueryState::Open))
+        .await
+        .expect("unscoped matches");
     assert_eq!(unscoped.pull_requests.len(), TWO_ROWS);
 
-    let result = store::list_pull_requests_matching_filter_for_accounts(
-        &mut connection,
-        &[],
-        &PrQuery::State(PrQueryState::Open),
-    )
-    .expect("empty scope matches");
+    let result = store
+        .list_pull_requests_matching_filter_for_accounts(
+            Vec::new(),
+            PrQuery::State(PrQueryState::Open),
+        )
+        .await
+        .expect("empty scope matches");
     assert!(!result.truncated);
     assert_eq!(result.pull_requests.len(), NO_ROWS);
 
-    let count = store::count_pull_requests_matching_filter_for_accounts(
-        &mut connection,
-        &[],
-        &PrQuery::State(PrQueryState::Open),
-    )
-    .expect("empty scope count");
+    let count = store
+        .count_pull_requests_matching_filter_for_accounts(
+            Vec::new(),
+            PrQuery::State(PrQueryState::Open),
+        )
+        .await
+        .expect("empty scope count");
     assert_eq!(count.matched, NO_MATCHES);
     assert!(!count.truncated);
 }

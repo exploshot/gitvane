@@ -1,17 +1,76 @@
 use crate::views::{render_table, sanitize};
+use gitvane_core::stack_commands::{LiveRefState, StaleTip};
+use gitvane_core::stack_land::{StackLandPreview, StackLandReceipt, StackLandState};
+use gitvane_core::stack_plan::{layer_bases, layer_faults, stack_name_fault};
+use gitvane_core::stack_provider_binding::StackProviderBindPreview;
+use shared_types::provider::ProviderRequestState;
 use shared_types::{
     Stack, StackBackupRestore, StackNodePreviewVerdict, StackOperation, StackOperationState,
-    StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus,
+    StackPreview, StackPreviewEdge, StackRestorePoint, StackRestorePointStatus, StackStepState,
+    StackSubmissionAction, StackSubmissionPreview, StackSubmissionReceipt, WorktreeOverlapReport,
 };
+use std::collections::BTreeSet;
+use store::{StackPlanDraft, StackPlanLayerSource};
+
+const OVERLAP_TITLE: &str = "Worktree overlaps";
+const OVERLAP_HEADERS: [&str; 3] = ["LEFT", "RIGHT", "PATH"];
+const OVERLAP_UNAVAILABLE_TITLE: &str = "Unavailable worktrees";
+const OVERLAP_UNAVAILABLE_HEADERS: [&str; 2] = ["WORKTREE", "REASON"];
+const OVERLAP_TRUNCATED_TITLE: &str = "Truncated worktrees";
+const OVERLAP_TRUNCATED_HEADERS: [&str; 3] = ["WORKTREE", "FILES", "PATHS"];
+
+pub fn overlaps(report: &WorktreeOverlapReport) -> String {
+    let rows = report
+        .overlaps
+        .iter()
+        .map(|overlap| {
+            [sanitize(&overlap.left_owner), sanitize(&overlap.right_owner), sanitize(&overlap.path)]
+        })
+        .collect();
+    let mut text = render_table(OVERLAP_TITLE, OVERLAP_HEADERS, rows);
+    if !report.unavailable.is_empty() {
+        let unavailable = report
+            .unavailable
+            .iter()
+            .map(|entry| [sanitize(&entry.owner), format!("{:?}", entry.reason)])
+            .collect();
+        text.push_str(&render_table(
+            OVERLAP_UNAVAILABLE_TITLE,
+            OVERLAP_UNAVAILABLE_HEADERS,
+            unavailable,
+        ));
+    }
+    if !report.truncated.is_empty() {
+        let truncated = report
+            .truncated
+            .iter()
+            .map(|entry| {
+                [
+                    sanitize(&entry.owner),
+                    entry.files.to_string(),
+                    entry.paths.iter().map(|path| sanitize(path)).collect::<Vec<_>>().join(", "),
+                ]
+            })
+            .collect();
+        text.push_str(&render_table(OVERLAP_TRUNCATED_TITLE, OVERLAP_TRUNCATED_HEADERS, truncated));
+    }
+    text
+}
 
 const LIST_TITLE: &str = "Stacks";
-const LIST_HEADERS: [&str; 3] = ["ID", "TRUNK", "NODES"];
+const LIST_REPOSITORY_UNAVAILABLE: &str = "Repository unavailable; showing saved stacks.\n";
+const LIST_HEADERS: [&str; 4] = ["NAME", "ID", "TRUNK", "NODES"];
+const UNNAMED_STACK: &str = "Unnamed stack";
 
 pub fn list(stacks: &[Stack]) -> String {
     let rows = stacks
         .iter()
         .map(|stack| {
             [
+                match stack.display_name.as_deref() {
+                    Some(name) => sanitize(name),
+                    None => UNNAMED_STACK.to_string(),
+                },
                 sanitize(stack.id.as_str()),
                 sanitize(&stack.trunk_branch),
                 stack.nodes.len().to_string(),
@@ -21,15 +80,58 @@ pub fn list(stacks: &[Stack]) -> String {
     render_table(LIST_TITLE, LIST_HEADERS, rows)
 }
 
+pub fn list_unavailable() -> &'static str {
+    LIST_REPOSITORY_UNAVAILABLE
+}
+
+const CANDIDATE_TITLE: &str = "Discovered candidates";
+const CANDIDATE_HEADERS: [&str; 4] = ["ID", "TRUNK", "NODES", "OVERLAPS"];
+
+pub fn list_candidates(candidates: &[shared_types::StackDiscoveryCandidate]) -> String {
+    let rows = candidates
+        .iter()
+        .map(|candidate| {
+            [
+                sanitize(candidate.stack.id.as_str()),
+                sanitize(&candidate.stack.trunk_branch),
+                candidate.stack.nodes.len().to_string(),
+                candidate
+                    .overlapping_stack_ids
+                    .iter()
+                    .map(|id| sanitize(id.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ]
+        })
+        .collect();
+    render_table(CANDIDATE_TITLE, CANDIDATE_HEADERS, rows)
+}
+
+const LIST_REJECTIONS_TITLE: &str = "Rejected local stack candidates";
+const LIST_REJECTIONS_HEADERS: [&str; 2] = ["BRANCHES", "REASON"];
+
+pub fn list_rejections(rejected: &[shared_types::StackDiscoveryRejection]) -> String {
+    let rows = rejected
+        .iter()
+        .map(|candidate| {
+            [sanitize(&candidate.branch_names.join(", ")), sanitize(&candidate.reason)]
+        })
+        .collect();
+    render_table(LIST_REJECTIONS_TITLE, LIST_REJECTIONS_HEADERS, rows)
+}
+
 const SHOW_TITLE_PREFIX: &str = "Stack ";
 const SHOW_HEADERS: [&str; 2] = ["BRANCH", "TIP"];
 
+const MISSING_REF_PREFIX: &str = "live ref is missing: ";
+const STALE_TIP_PREFIX: &str = "stored tip differs from live ref: ";
+
 pub fn show(stack: &Stack) -> String {
-    let title = format!(
-        "{SHOW_TITLE_PREFIX}{} (trunk {})",
-        sanitize(stack.id.as_str()),
-        sanitize(&stack.trunk_branch)
-    );
+    let identity = match stack.display_name.as_deref() {
+        Some(name) => format!("{} — {}", sanitize(name), sanitize(stack.id.as_str())),
+        None => sanitize(stack.id.as_str()),
+    };
+    let title = format!("{SHOW_TITLE_PREFIX}{identity} (trunk {})", sanitize(&stack.trunk_branch));
     let rows = stack
         .nodes
         .iter()
@@ -38,8 +140,142 @@ pub fn show(stack: &Stack) -> String {
     render_table(&title, SHOW_HEADERS, rows)
 }
 
+pub fn stale_lines(stale_tips: &[StaleTip]) -> String {
+    stale_tips
+        .iter()
+        .map(|stale| {
+            let prefix = match stale.live_ref {
+                LiveRefState::Moved => STALE_TIP_PREFIX,
+                LiveRefState::Missing => MISSING_REF_PREFIX,
+            };
+            format!(
+                "{prefix}{} (stored {})\n",
+                sanitize(&stale.branch_name),
+                sanitize(&stale.stored_tip_oid)
+            )
+        })
+        .collect()
+}
+
 pub fn create(stack: &Stack) -> String {
     format!("created stack {}\n", sanitize(stack.id.as_str()))
+}
+
+const PLAN_ABSENT: &str = "no stack plan draft\n";
+const PLAN_DISCARDED: &str = "discarded stack plan draft\n";
+const PLAN_NOT_DISCARDED: &str = "no stack plan draft to discard\n";
+const PLAN_TITLE_PREFIX: &str = "Stack plan ";
+const PLAN_HEADERS: [&str; 4] = ["ID", "BRANCH", "TITLE", "SOURCE"];
+const PLAN_SHOW_HEADERS: [&str; 5] = ["ID", "BRANCH", "TITLE", "SOURCE", "BASE"];
+const PLAN_SOURCE_EMPTY: &str = "empty";
+const PLAN_VALID: &str = "validation: valid\n";
+const PLAN_LAYER_PREFIX: &str = "layer ";
+const PLAN_VALIDATION_PREFIX: &str = "validation: ";
+
+pub fn plan(draft: Option<&StackPlanDraft>) -> String {
+    let Some(draft) = draft else {
+        return PLAN_ABSENT.to_owned();
+    };
+    let rows = draft
+        .layers
+        .iter()
+        .map(|layer| {
+            [
+                layer.id.to_string(),
+                sanitize(&layer.branch_name),
+                sanitize(&layer.title),
+                plan_source(&layer.source),
+            ]
+        })
+        .collect();
+    render_table(&plan_title(draft), PLAN_HEADERS, rows)
+}
+
+pub fn plan_show(
+    draft: &StackPlanDraft,
+    trunk: &str,
+    branches: &[&str],
+    owned: &BTreeSet<&str>,
+) -> String {
+    let rows = draft
+        .layers
+        .iter()
+        .zip(layer_bases(trunk, &draft.layers))
+        .map(|(layer, base)| {
+            [
+                layer.id.to_string(),
+                sanitize(&layer.branch_name),
+                sanitize(&layer.title),
+                plan_source(&layer.source),
+                sanitize(base),
+            ]
+        })
+        .collect();
+    let mut text = render_table(&plan_title(draft), PLAN_SHOW_HEADERS, rows);
+    let layer_lines =
+        layer_faults(&draft.layers, branches, owned).into_iter().enumerate().filter_map(
+            |(number, fault)| fault.map(|f| format!("{PLAN_LAYER_PREFIX}{}: {f}", number + 1)),
+        );
+    let lines: Vec<String> = stack_name_fault(&draft.display_name)
+        .map(|fault| fault.message().to_owned())
+        .into_iter()
+        .chain(layer_lines)
+        .collect();
+    if lines.is_empty() {
+        text.push_str(PLAN_VALID);
+    }
+    text.extend(lines.iter().map(|line| format!("{PLAN_VALIDATION_PREFIX}{line}\n")));
+    text
+}
+
+fn plan_title(draft: &StackPlanDraft) -> String {
+    format!("{PLAN_TITLE_PREFIX}{}", sanitize(&draft.display_name))
+}
+
+pub fn plan_discarded(discarded: bool) -> String {
+    let text = if discarded { PLAN_DISCARDED } else { PLAN_NOT_DISCARDED };
+    text.to_owned()
+}
+
+fn plan_source(source: &StackPlanLayerSource) -> String {
+    match source {
+        StackPlanLayerSource::Existing { branch } => format!("existing {}", sanitize(branch)),
+        StackPlanLayerSource::Commits { oids } => format!("{} commits", oids.len()),
+        StackPlanLayerSource::Empty => PLAN_SOURCE_EMPTY.to_owned(),
+    }
+}
+
+const BIND_PROVIDER_TITLE: &str = "Provider bindings";
+const BIND_PROVIDER_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
+
+pub fn bind_provider_preview(preview: &StackProviderBindPreview, token: &str) -> String {
+    let rows = preview
+        .bound
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            node.provider_binding.as_ref().map(|binding| {
+                [
+                    sanitize(&node.branch_name),
+                    binding.change_request_number.to_string(),
+                    format!("{:?}", binding.state).to_lowercase(),
+                ]
+            })
+        })
+        .collect();
+    format!(
+        "{}\nConfirmation token: {}\n",
+        render_table(BIND_PROVIDER_TITLE, BIND_PROVIDER_HEADERS, rows),
+        sanitize(token)
+    )
+}
+
+pub fn bind_provider(stack: &Stack) -> String {
+    format!(
+        "bound {} provider pull request(s) for stack {}\n",
+        stack.nodes.len(),
+        sanitize(stack.id.as_str())
+    )
 }
 
 pub fn delete(stack_id: &str) -> String {
@@ -130,6 +366,27 @@ pub fn operation(operation: &StackOperation) -> String {
     )
 }
 
+const RECOVERED_APPLIED: &str = "recovered: applied";
+const RECOVERY_NOT_APPLIED: &str = "not applied";
+const RECOVERY_DIVERGED: &str = "diverged";
+const RECOVERY_FAILED: &str = "failed";
+const RECOVERY_UNRESOLVED: &str = "recovery unresolved";
+
+pub fn submission_recovery(operation: &StackOperation, outcome: StackStepState) -> String {
+    let label = match outcome {
+        StackStepState::Applied => RECOVERED_APPLIED,
+        StackStepState::NotApplied => RECOVERY_NOT_APPLIED,
+        StackStepState::Diverged => RECOVERY_DIVERGED,
+        StackStepState::Failed => RECOVERY_FAILED,
+        _ => RECOVERY_UNRESOLVED,
+    };
+    format!(
+        "operation {} for stack {}: {label}\n",
+        sanitize(operation.id.as_str()),
+        sanitize(operation.stack_id.as_str())
+    )
+}
+
 const RESTORE_POINTS_TITLE: &str = "Restore points";
 const RESTORE_POINTS_HEADERS: [&str; 2] = ["OPERATION", "STATUS"];
 
@@ -156,4 +413,111 @@ pub fn restore(restore: &StackBackupRestore) -> String {
         restore.restored_refs.len(),
         sanitize(restore.operation_id.as_str())
     )
+}
+
+const SUBMISSION_TITLE: &str = "Stack submission preview";
+const SUBMISSION_HEADERS: [&str; 3] = ["ORDER", "BRANCH", "ACTION"];
+const CONFIRMATION_PREFIX: &str = "Confirmation token: ";
+
+pub fn submission_preview(preview: &StackSubmissionPreview, token: &str) -> String {
+    let rows = preview
+        .planned_actions
+        .iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let (branch, description) = match action {
+                StackSubmissionAction::LeasePush { layer, .. } => {
+                    (layer.branch_name.clone(), "push branch".to_owned())
+                }
+                StackSubmissionAction::CreateChangeRequest {
+                    branch_name, target_branch, ..
+                } => (
+                    branch_name.clone(),
+                    format!("create pull request to {}", sanitize(target_branch)),
+                ),
+                StackSubmissionAction::RetargetBase { branch_name, projected_base, .. } => (
+                    branch_name.clone(),
+                    format!("update base to {}", sanitize(&projected_base.target_branch)),
+                ),
+                StackSubmissionAction::UnstackPullRequest { branch_name, .. } => {
+                    (branch_name.clone(), "remove from provider stack".to_owned())
+                }
+                StackSubmissionAction::AddToNativeStack { branch_name, .. } => {
+                    (branch_name.clone(), "add to provider stack".to_owned())
+                }
+                StackSubmissionAction::CreateNativeStack { projected_chain, .. } => (
+                    projected_chain.bottom_to_top_branches.join(", "),
+                    "create provider stack".to_owned(),
+                ),
+            };
+            [(index + 1).to_string(), sanitize(&branch), description]
+        })
+        .collect();
+    format!(
+        "{}\n{CONFIRMATION_PREFIX}{}\n",
+        render_table(SUBMISSION_TITLE, SUBMISSION_HEADERS, rows),
+        sanitize(token)
+    )
+}
+
+pub fn submission_receipt(receipt: &StackSubmissionReceipt) -> String {
+    format!("submitted stack operation {}\n", sanitize(receipt.operation_id.as_str()))
+}
+
+const LAND_TITLE: &str = "Stack land preview";
+const LAND_HEADERS: [&str; 4] = ["ORDER", "PR", "HEAD", "CURRENT BASE"];
+const LAND_RESULT_TITLE: &str = "Stack land result";
+const LAND_RESULT_HEADERS: [&str; 3] = ["BRANCH", "PR", "STATE"];
+
+pub fn land_preview(preview: &StackLandPreview, token: &str) -> String {
+    let rows = preview
+        .requests_bottom_to_top
+        .iter()
+        .filter(|request| request.state == ProviderRequestState::Open)
+        .enumerate()
+        .map(|(index, request)| {
+            [
+                (index + 1).to_string(),
+                request.binding.change_request_number.to_string(),
+                sanitize(&request.branch_name),
+                sanitize(&request.current_base),
+            ]
+        })
+        .collect();
+    format!(
+        "{}\n{CONFIRMATION_PREFIX}{}\n",
+        render_table(LAND_TITLE, LAND_HEADERS, rows),
+        sanitize(token)
+    )
+}
+
+pub fn land_receipt(receipt: &StackLandReceipt, recovery_token: Option<&str>) -> String {
+    let rows = receipt
+        .results_bottom_to_top
+        .iter()
+        .map(|result| {
+            let state = match result.state {
+                StackLandState::Merged => "merged",
+                StackLandState::Closed => "closed",
+                StackLandState::NotMerged => "not merged",
+                StackLandState::Uncertain => "uncertain",
+                StackLandState::Pending => "not attempted",
+            };
+            [
+                sanitize(&result.branch_name),
+                result.change_request_number.to_string(),
+                state.to_owned(),
+            ]
+        })
+        .collect();
+    let mut text = render_table(LAND_RESULT_TITLE, LAND_RESULT_HEADERS, rows);
+    if let Some(failure) = &receipt.failure {
+        text.push_str(&format!("Recover with land-recover: {}\n", sanitize(failure)));
+    } else if receipt.recoverable {
+        text.push_str("Some pull requests are not merged; use land-recover to read them back.\n");
+    }
+    if let Some(token) = recovery_token {
+        text.push_str(&format!("Recovery token: {}\n", sanitize(token)));
+    }
+    text
 }

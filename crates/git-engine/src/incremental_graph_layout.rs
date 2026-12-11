@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use shared_errors::{Error, Result};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow};
@@ -10,7 +10,7 @@ pub struct IncrementalGraphLayout {
     occupied: HashMap<String, BTreeSet<usize>>,
     free: BTreeSet<usize>,
     lane_count: usize,
-    pending: HashMap<String, Vec<usize>>,
+    pending: HashMap<String, Vec<(usize, usize)>>,
     next_row: usize,
 }
 
@@ -47,6 +47,23 @@ impl IncrementalGraphLayout {
             layout.occupy(0, sha);
         }
         layout
+    }
+
+    pub fn open_lanes(
+        &self,
+        rows: &[GraphLayoutRow],
+    ) -> Result<BTreeMap<String, BTreeMap<String, usize>>> {
+        let mut lanes = BTreeMap::<String, BTreeMap<String, usize>>::new();
+        for (parent, edges) in &self.pending {
+            for &(child_row, lane) in edges {
+                let child =
+                    rows.get(child_row).ok_or_else(|| invalid("open lane child is missing"))?;
+                if child.lane != lane {
+                    lanes.entry(child.sha.clone()).or_default().insert(parent.clone(), lane);
+                }
+            }
+        }
+        Ok(lanes)
     }
 
     fn take_free_lane(&mut self) -> usize {
@@ -107,7 +124,7 @@ impl IncrementalGraphLayout {
             }
             self.free.insert(lane);
             if let Some(children) = self.pending.remove(sha) {
-                for child in children {
+                for (child, _) in children {
                     resolved.push((
                         child as u64,
                         GraphLayoutEdge {
@@ -122,13 +139,20 @@ impl IncrementalGraphLayout {
                 if !contains(parent)? {
                     continue;
                 }
-                self.pending.entry(parent.clone()).or_default().push(row);
-                if index == 0 {
+                let edge_lane = if index == 0 {
                     self.occupy(lane, parent);
-                } else if !self.occupied.contains_key(parent) {
+                    lane
+                } else if let Some(reserved) = self.occupied.get(parent) {
+                    reserved
+                        .first()
+                        .copied()
+                        .ok_or_else(|| invalid("occupied parent has no lane"))?
+                } else {
                     let free = self.take_free_lane();
                     self.occupy(free, parent);
-                }
+                    free
+                };
+                self.pending.entry(parent.clone()).or_default().push((row, edge_lane));
             }
             rows.push(GraphLayoutRow { sha: sha.to_owned(), row, lane, edges: Vec::new() });
             self.next_row = self

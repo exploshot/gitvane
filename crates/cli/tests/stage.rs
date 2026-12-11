@@ -1,18 +1,59 @@
 use crate::common;
 
 use common::{TRACKED, gv_in, json_in, repository};
+use gitvane_cli::commands::stage::retry_stale_selection;
 use serde_json::Value;
+use shared_errors::Error;
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
+};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use workspace_runtime::hunk_id::{list_hunks, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::MutationResult;
 
 const OUTSIDE_REPO_PATH: &str = "../outside.txt";
 const NEW_FILE: &str = "new.txt";
 const UNMATCHED_FILE: &str = "absent.txt";
 const ROOT_README: &str = "README.md";
+const JOINED_SEGMENT_LENGTH: usize = 130;
+const SEPARATE_ARGUMENTS_HINT: &str = "pass each path as its own argument";
 const GIT_PATHSPEC_EXIT: i32 = 128;
+const EMBEDDED_PATH: &str = "scratch/deep/checkout";
+const EMBEDDED_SIBLING: &str = "scratch/deep/sibling.txt";
+const EMBEDDED_INDEX_POPULATION: usize = 3;
+
+fn add_embedded_repository(path: &Path) -> git2::Oid {
+    let nested = path.join(EMBEDDED_PATH);
+    fs::create_dir_all(&nested).unwrap();
+    let repo = git2::Repository::init(&nested).unwrap();
+    fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new("inner.txt")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "embedded", &tree, &[]).unwrap()
+}
+
+fn add_unborn_embedded_repository(path: &Path) {
+    let nested = path.join(EMBEDDED_PATH);
+    fs::create_dir_all(&nested).unwrap();
+    git2::Repository::init(&nested).unwrap();
+    fs::write(nested.join("inner.txt"), "inner\n").unwrap();
+}
+
+fn json_stage_from(directory: &Path, pathspec: &str) -> (i32, Value) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(directory)
+        .args(["stage", pathspec, "--json"])
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    (output.status.code().unwrap(), serde_json::from_slice(&output.stdout).unwrap())
+}
 
 #[test]
 fn hunk_mutations_reject_a_different_successful_mutation_result() {
@@ -66,13 +107,27 @@ fn stage_rejects_path_outside_repository() {
 }
 
 #[test]
+fn stage_hints_when_a_whitespace_joined_path_exceeds_the_file_name_limit() {
+    let fixture = repository();
+    let directory = "a".repeat(JOINED_SEGMENT_LENGTH);
+    fs::create_dir(fixture.path.join(&directory)).unwrap();
+    let file = "f".repeat(JOINED_SEGMENT_LENGTH);
+    let other_directory = "b".repeat(JOINED_SEGMENT_LENGTH);
+    let joined = format!("{directory}/{file}.txt {other_directory}/g.txt");
+    let (exit, reply) = json_in(&fixture.path, ["stage", joined.as_str()]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(SEPARATE_ARGUMENTS_HINT), "{reply}");
+}
+
+#[test]
 fn stage_adds_new_and_modified_paths_to_index() {
     let fixture = repository();
     fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
     fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
     let (exit, reply) = json_in(&fixture.path, ["stage", TRACKED, NEW_FILE]);
     assert_eq!(exit, 0);
-    assert_stage_success(&reply, "stage", &[TRACKED, NEW_FILE]);
+    assert_stage_success(&reply, "stage", &[NEW_FILE, TRACKED]);
     let staged = indexed_paths(&fixture.repo);
     assert!(staged.iter().any(|path| path == TRACKED), "{staged:?}");
     assert!(staged.iter().any(|path| path == NEW_FILE), "{staged:?}");
@@ -190,16 +245,16 @@ fn stage_path_beneath_regular_file_reports_unmatched_pathspec() {
 
 #[cfg(unix)]
 #[test]
-fn stage_inaccessible_path_propagates_metadata_error() {
+fn stage_inaccessible_path_reports_unmatched_pathspec_like_stock_git() {
     let fixture = repository();
     let blocked = fixture.path.join("blocked");
     fs::create_dir(&blocked).unwrap();
     fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["stage", "blocked/child"]);
     fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(exit, 1, "{reply}");
-    common::assert_failure(&reply, "staging", "internal");
-    assert!(reply["message"].as_str().unwrap().contains("stage_ignore_metadata"));
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("did not match any files"));
 }
 
 #[cfg(unix)]
@@ -584,6 +639,51 @@ fn stale_hunk_digest_refuses_without_changing_index() {
 }
 
 #[test]
+fn stage_hunk_refreshes_after_an_edit_before_the_command_starts() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    let initial = String::from_utf8(index_blob(&fixture.repo)).unwrap();
+    let ids = hunk_ids(&fixture.path, false);
+    assert!(changed_lines >= 2);
+    assert_eq!(ids.len(), changed_lines);
+    let path = fixture.path.join(TRACKED);
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace("changed 2\n", "changed 2\nindependent insertion\n");
+    fs::write(&path, &edited).unwrap();
+    let refreshed_ids = hunk_ids(&fixture.path, false);
+    assert_eq!(refreshed_ids.len(), ids.len());
+    assert_ne!(refreshed_ids[1], ids[1]);
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--hunk", &ids[1]]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &[TRACKED]);
+    assert_eq!(index_blob(&fixture.repo), initial.replace("line 25\n", "changed 25\n").as_bytes());
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+}
+
+#[test]
+fn unstage_hunk_refreshes_after_an_index_edit_before_the_command_starts() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    assert_eq!(json_in(&fixture.path, ["stage", TRACKED]).0, 0);
+    let ids = hunk_ids(&fixture.path, true);
+    assert!(changed_lines >= 2);
+    assert_eq!(ids.len(), changed_lines);
+    let path = fixture.path.join(TRACKED);
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace("changed 2\n", "changed 2\nindependent insertion\n");
+    fs::write(&path, &edited).unwrap();
+    assert_eq!(json_in(&fixture.path, ["stage", TRACKED]).0, 0);
+    let refreshed_ids = hunk_ids(&fixture.path, true);
+    assert_eq!(refreshed_ids.len(), ids.len());
+    assert_ne!(refreshed_ids[1], ids[1]);
+    let (exit, reply) = json_in(&fixture.path, ["unstage", "--hunk", &ids[1]]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "unstage", &[TRACKED]);
+    assert_eq!(index_blob(&fixture.repo), edited.replace("changed 25\n", "line 25\n").as_bytes());
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+}
+
+#[test]
 fn malformed_hunk_id_is_invalid_input() {
     let fixture = repository();
     let before = index_blob(&fixture.repo);
@@ -591,7 +691,12 @@ fn malformed_hunk_id_is_invalid_input() {
         ("missing", "hunk_id_invalid"),
         ("tracked.txt:0:XYZ", "hunk_id_invalid"),
         ("tracked.txt:00:1234567890abcdef", "hunk_id_invalid"),
-        ("../outside:0:1234567890abcdef", "validation"),
+        ("tracked.txt:0:1234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:00:1234567890abcdef.1234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:0:1234567890abcdef.X234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:0:X234567890abcdef.1234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:0:1234567890abcdef.1234567890abcdef.extra", "hunk_id_invalid"),
+        ("../outside:0:1234567890abcdef.1234567890abcdef", "validation"),
     ] {
         for command in ["stage", "unstage"] {
             let (exit, reply) = json_in(&fixture.path, [command, "--hunk", id]);
@@ -750,6 +855,105 @@ fn dot_pathspec_stages_whole_repository_like_stock_git() {
 }
 
 #[test]
+fn stage_dot_reports_typed_embedded_repository_warning_in_json_and_text() {
+    let json_fixture = repository();
+    fs::write(json_fixture.path.join(TRACKED), "changed\n").unwrap();
+    add_embedded_repository(&json_fixture.path);
+    let (exit, reply) = json_in(&json_fixture.path, ["stage", "."]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["result"]["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["result"]["warnings"][0]["kind"], "embedded_repository");
+    assert_eq!(reply["result"]["warnings"][0]["path"], EMBEDDED_PATH);
+    assert!(reply["warning"].as_str().unwrap().contains(EMBEDDED_PATH));
+    let staged = indexed_paths(&json_fixture.repo);
+    assert_eq!(staged.len(), 2);
+    assert!(staged.iter().any(|path| path == TRACKED));
+    assert!(staged.iter().any(|path| path == EMBEDDED_PATH));
+
+    let text_fixture = repository();
+    add_embedded_repository(&text_fixture.path);
+    let output = gv_in(&text_fixture.path, ["stage", "."]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("warning: adding embedded git repository"), "{stderr}");
+    assert!(stderr.contains(EMBEDDED_PATH), "{stderr}");
+}
+
+#[test]
+fn stage_directory_pathspecs_from_root_and_subdirectories_match_git_add() {
+    for (invocation, pathspec) in [("", "scratch"), ("scratch", "deep"), ("scratch/deep", ".")] {
+        let gv_fixture = repository();
+        let git_fixture = repository();
+        let gv_head = add_embedded_repository(&gv_fixture.path);
+        let git_head = add_embedded_repository(&git_fixture.path);
+        for fixture in [&gv_fixture, &git_fixture] {
+            fs::write(fixture.path.join(EMBEDDED_SIBLING), "sibling\n").unwrap();
+            fs::write(fixture.path.join(NEW_FILE), "outside\n").unwrap();
+        }
+        let (exit, reply) = json_stage_from(&gv_fixture.path.join(invocation), pathspec);
+        assert_eq!(exit, 0, "{reply}");
+        assert_eq!(reply["status"], "success");
+        let paths = reply["result"]["paths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().any(|path| path.as_str() == Some(EMBEDDED_PATH)));
+        assert!(paths.iter().any(|path| path.as_str() == Some(EMBEDDED_SIBLING)));
+        let warnings = reply["result"]["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0]["kind"], "embedded_repository");
+        assert_eq!(warnings[0]["path"], EMBEDDED_PATH);
+        let git_output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(git_fixture.path.join(invocation))
+            .args(["add", "--", pathspec])
+            .output()
+            .unwrap();
+        assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
+        assert_eq!(indexed_paths(&gv_fixture.repo), indexed_paths(&git_fixture.repo));
+        for (fixture, head) in [(&gv_fixture, gv_head), (&git_fixture, git_head)] {
+            let mut index = fixture.repo.index().unwrap();
+            index.read(true).unwrap();
+            assert_eq!(index.len(), EMBEDDED_INDEX_POPULATION);
+            let embedded = index.get_path(Path::new(EMBEDDED_PATH), 0).unwrap();
+            assert_eq!(embedded.mode, u32::from(git2::FileMode::Commit));
+            assert_eq!(embedded.id, head);
+            assert!(index.get_path(Path::new(EMBEDDED_SIBLING), 0).is_some());
+            assert!(index.get_path(Path::new(NEW_FILE), 0).is_none());
+        }
+    }
+}
+
+#[test]
+fn stage_directory_pathspecs_with_unborn_embedded_repository_return_typed_error() {
+    for (invocation, pathspec) in [("scratch", "deep"), ("scratch/deep", ".")] {
+        let gv_fixture = repository();
+        let git_fixture = repository();
+        for fixture in [&gv_fixture, &git_fixture] {
+            add_unborn_embedded_repository(&fixture.path);
+            fs::write(fixture.path.join(EMBEDDED_SIBLING), "sibling\n").unwrap();
+        }
+        let (exit, reply) = json_stage_from(&gv_fixture.path.join(invocation), pathspec);
+        assert_ne!(exit, 0);
+        common::assert_failure(&reply, "staging", "internal");
+        assert!(reply["message"].as_str().unwrap().contains("index_add_path"));
+        let git_output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(git_fixture.path.join(invocation))
+            .args(["add", "--", pathspec])
+            .output()
+            .unwrap();
+        assert!(!git_output.status.success());
+        let gv_paths = indexed_paths(&gv_fixture.repo);
+        let git_paths = indexed_paths(&git_fixture.repo);
+        let head_population = gv_fixture.repo.head().unwrap().peel_to_tree().unwrap().len();
+        assert!(head_population > 0);
+        assert_eq!(gv_paths.len(), head_population);
+        assert_eq!(git_paths.len(), head_population);
+        assert_eq!(gv_paths, git_paths);
+    }
+}
+
+#[test]
 fn subdirectory_pathspec_stages_only_that_directory_like_stock_git() {
     let gv_fixture = repository();
     let git_fixture = repository();
@@ -843,15 +1047,13 @@ fn dot_slash_prefixed_pathspec_stages_the_file_like_stock_git() {
 }
 
 #[test]
-fn pathspec_magic_is_matched_literally_and_fails_closed() {
+fn pathspec_magic_matching_nothing_fails_like_stock_git() {
     let fixture = repository();
     fs::write(fixture.path.join("keep.log"), "keep\n").unwrap();
-    for magic in [":(exclude)*.log", ":!keep.log"] {
-        let (exit, reply) = json_in(&fixture.path, ["stage", "--", magic]);
-        assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
-        common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
-        assert!(reply["message"].as_str().unwrap().contains("did not match any files"), "{reply}");
-    }
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--", ":(glob)absent/*.log"]);
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("did not match any files"), "{reply}");
 }
 
 #[test]
@@ -958,7 +1160,7 @@ fn ignored_literal_path_is_refused_like_stock_git() {
 }
 
 #[test]
-fn glob_naming_only_an_ignored_file_succeeds_without_staging_it() {
+fn glob_naming_only_an_ignored_file_fails_like_stock_git() {
     let gv_fixture = repository();
     let git_fixture = repository();
     for fixture in [&gv_fixture, &git_fixture] {
@@ -967,8 +1169,8 @@ fn glob_naming_only_an_ignored_file_succeeds_without_staging_it() {
     }
     let pattern = "secret.lo[g]";
     let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", pattern]);
-    assert_eq!(exit, 0, "{reply}");
-    assert_stage_success(&reply, "stage", &[]);
+    assert_eq!(exit, GIT_PATHSPEC_EXIT, "{reply}");
+    common::assert_failure(&reply, "stage_pathspec_unmatched", "invalid_input");
     let git_output = std::process::Command::new("git")
         .arg("-C")
         .arg(&git_fixture.path)
@@ -1169,4 +1371,278 @@ fn escaped_trailing_space_pathspec_matches_the_file_without_double_escaping() {
     let git_staged = indexed_paths(&git_fixture.repo);
     assert_eq!(gv_staged, git_staged);
     assert!(gv_staged.iter().any(|path| path == "a "), "{gv_staged:?}");
+}
+
+fn hunk_snapshot(selection_id: &str, header: &str, addition: &str) -> DiffFile {
+    DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path: Some(TRACKED.to_owned()),
+        new_path: Some(TRACKED.to_owned()),
+        status: DiffFileStatus::Modified,
+        binary: false,
+        old_blob: None,
+        new_blob: None,
+        encoding: None,
+        hunks: vec![DiffHunk {
+            selection: Some(HunkSelection {
+                id: selection_id.to_owned(),
+                lines: HunkLineSelection::WholeHunk,
+            }),
+            header: header.to_owned(),
+            old_start: 1,
+            old_lines: 1,
+            new_start: 1,
+            new_lines: 1,
+            lines: vec![
+                DiffLine {
+                    origin: DiffLineOrigin::Deletion,
+                    old_lineno: Some(1),
+                    new_lineno: None,
+                    content: "before\n".to_owned(),
+                    raw_content: b"before\n".to_vec(),
+                },
+                DiffLine {
+                    origin: DiffLineOrigin::Addition,
+                    old_lineno: None,
+                    new_lineno: Some(1),
+                    content: addition.to_owned(),
+                    raw_content: addition.as_bytes().to_vec(),
+                },
+            ],
+        }],
+    }
+}
+
+fn snapshot_id(file: &DiffFile) -> String {
+    list_hunks(std::slice::from_ref(file)).unwrap()[0].id.clone()
+}
+
+#[tokio::test]
+async fn stale_selection_retries_with_the_refreshed_hunk_selection() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    assert_ne!(id, snapshot_id(&refreshed));
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            let file = if reads == 0 { previous.clone() } else { refreshed.clone() };
+            reads += 1;
+            async move { Ok(file) }
+        },
+        |selection| {
+            let stale = selection.id == "old-selection";
+            applied.push(selection.id);
+            async move { if stale { Err(Error::StaleHunkSelection.into()) } else { Ok(()) } }
+        },
+    )
+    .await;
+    assert!(result.is_ok());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["old-selection", "fresh-selection"]);
+}
+
+#[tokio::test]
+async fn stale_id_refreshes_when_the_first_read_is_already_fresh() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    assert!(matches!(resolve_selection(&id, &refreshed), Err(Error::HunkIdStale { .. })));
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = refreshed.clone();
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Ok(()) }
+        },
+    )
+    .await;
+    assert!(result.is_ok());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["fresh-selection"]);
+}
+
+#[tokio::test]
+async fn stale_id_does_not_refresh_again_after_the_recovered_selection_is_stale() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = refreshed.clone();
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Err(Error::StaleHunkSelection.into()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), "stale_hunk_selection");
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["fresh-selection"]);
+}
+
+#[tokio::test]
+async fn stale_id_rejects_changed_content_without_applying_when_the_first_read_is_fresh() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1 +1 @@", "edited\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = 0_usize;
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = refreshed.clone();
+            async move { Ok(file) }
+        },
+        |_| {
+            applied += 1;
+            async { Ok(()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), Error::HunkIdStale { id }.code());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, 0);
+}
+
+#[test]
+fn refreshed_hunk_identity_rejects_moved_ambiguous_binary_and_unselectable_changes() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    assert_eq!(previous.hunks.len(), 1);
+    assert_eq!(previous.hunks[0].lines.len(), 2);
+    let id = snapshot_id(&previous);
+    let mut moved = previous.clone();
+    moved.hunks[0].lines[0].old_lineno = Some(2);
+    let mut ambiguous = previous.clone();
+    ambiguous.hunks.push(previous.hunks[0].clone());
+    let mut binary = previous.clone();
+    binary.binary = true;
+    let mut unselectable = previous.clone();
+    unselectable.hunks[0].selection = None;
+    let mut replaced = previous.clone();
+    replaced.hunks[0].lines.insert(
+        1,
+        DiffLine {
+            content: "replacement\n".to_owned(),
+            raw_content: b"replacement\n".to_vec(),
+            ..previous.hunks[0].lines[1].clone()
+        },
+    );
+    for (name, file) in [
+        ("moved", moved),
+        ("ambiguous", ambiguous),
+        ("binary", binary),
+        ("unselectable", unselectable),
+        ("replaced", replaced),
+    ] {
+        assert!(
+            matches!(resolve_refreshed_selection(&id, &file), Err(Error::HunkIdStale { .. })),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn refreshed_hunk_identity_survives_a_changed_hunk_index() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let mut listing = previous.clone();
+    let mut unrelated = previous.hunks[0].clone();
+    unrelated.old_start = 10;
+    unrelated.lines[0].old_lineno = Some(10);
+    listing.hunks.insert(0, unrelated);
+    let entries = list_hunks(&[listing]).unwrap();
+    assert_eq!(entries.len(), 2);
+    let id = &entries[1].id;
+    assert!(matches!(resolve_selection(id, &previous), Err(Error::HunkIdStale { .. })));
+    assert_eq!(resolve_refreshed_selection(id, &previous).unwrap().id, "old-selection");
+}
+
+#[tokio::test]
+async fn changed_hunk_refuses_a_second_mutation() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1 +1 @@", "edited\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            let file = if reads == 0 { previous.clone() } else { refreshed.clone() };
+            reads += 1;
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Err(Error::StaleHunkSelection.into()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), Error::HunkIdStale { id }.code());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["old-selection"]);
+}
+
+#[tokio::test]
+async fn persistently_stale_selection_is_surfaced_after_one_retry() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            let file = if reads == 0 { previous.clone() } else { refreshed.clone() };
+            reads += 1;
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Err(Error::StaleHunkSelection.into()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), "stale_hunk_selection");
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["old-selection", "fresh-selection"]);
+}
+
+#[tokio::test]
+async fn non_stale_failures_are_not_retried() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = 0_usize;
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = previous.clone();
+            async move { Ok(file) }
+        },
+        |_| {
+            applied += 1;
+            async { Err(Error::HunkIdInvalid.into()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), Error::HunkIdInvalid.code());
+    assert_eq!(reads, 1);
+    assert_eq!(applied, 1);
 }

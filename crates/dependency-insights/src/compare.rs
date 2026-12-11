@@ -6,7 +6,7 @@ use shared_types::dependency_insights::*;
 use crate::matcher::{bundle_provenance, identifier_groups, invalid, validate_provenance};
 
 const INVALID_COMPARISON: &str = "comparison evidence is inconsistent or exceeds its bound";
-type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
+pub(crate) type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
 type DependencyRows<'a> = BTreeMap<IdentityKey, Vec<&'a DependencyInsight>>;
 
 pub struct OrderedFindingKeys<T: Ord> {
@@ -29,14 +29,16 @@ impl<T: Ord> OrderedFindingKeys<T> {
     }
 }
 
-pub fn compare_dependencies(
+pub fn compare_dependencies_with(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
+    incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyComparison> {
     let base_provenance = bundle_provenance(base)?;
     let head_provenance = bundle_provenance(head)?;
     let base_groups = group(base);
     let head_groups = group(head);
+    let partial = incomplete.is_some();
     let mut result = DependencyComparison {
         base_provenance,
         head_provenance,
@@ -46,6 +48,7 @@ pub fn compare_dependencies(
         added: Vec::new(),
         removed: Vec::new(),
         incomparable: Vec::new(),
+        incomplete,
     };
     let keys: BTreeSet<_> = base_groups.keys().chain(head_groups.keys()).collect();
     let mut before = Vec::new();
@@ -74,13 +77,14 @@ pub fn compare_dependencies(
         let rows: Vec<_> =
             left.into_iter().flatten().chain(right.into_iter().flatten()).copied().collect();
         let first = rows.first().copied().ok_or_else(|| invalid(INVALID_COMPARISON))?;
-        if left.is_none() {
+        let one_sided = left.is_none() || right.is_none();
+        if left.is_none() && !partial {
             result.added.push(first.identity.clone());
         }
-        if right.is_none() {
+        if right.is_none() && !partial {
             result.removed.push(first.identity.clone());
         }
-        let mut valid = !mismatched.contains(&first.identity.ecosystem);
+        let mut valid = !(partial && one_sided) && !mismatched.contains(&first.identity.ecosystem);
         for row in &rows {
             valid &= comparable(row)?;
         }
@@ -106,17 +110,13 @@ pub fn compare_dependencies(
     for identifier in identifier_groups(&findings)? {
         let in_base = before.iter().any(|finding| identifier.matches(&finding.identifier.primary));
         let in_head = after.iter().any(|finding| identifier.matches(&finding.identifier.primary));
+        let unresolved =
+            incomparable_identifiers.iter().any(|candidate| identifier.matches(candidate));
         match (in_base, in_head) {
             (true, true) => result.unchanged.push(identifier),
-            (false, true) => result.introduced.push(identifier),
-            (true, false)
-                if !incomparable_identifiers
-                    .iter()
-                    .any(|candidate| identifier.matches(candidate)) =>
-            {
-                result.fixed.push(identifier)
-            }
-            (true, false) => {}
+            (false, true) if !(partial && unresolved) => result.introduced.push(identifier),
+            (true, false) if !unresolved => result.fixed.push(identifier),
+            (false, true) | (true, false) => {}
             (false, false) => return Err(invalid(INVALID_COMPARISON)),
         }
     }
@@ -172,16 +172,18 @@ fn comparable(row: &DependencyInsight) -> Result<bool> {
 fn group(rows: &[DependencyInsight]) -> DependencyRows<'_> {
     let mut groups: DependencyRows<'_> = BTreeMap::new();
     for row in rows {
-        let identity = &row.identity;
-        let key = (
-            identity.ecosystem,
-            identity.name.clone(),
-            identity.alias_of.clone(),
-            identity.source,
-            identity.manifest_path.clone(),
-            identity.workspace_root.clone(),
-        );
-        groups.entry(key).or_default().push(row);
+        groups.entry(identity_key(&row.identity)).or_default().push(row);
     }
     groups
+}
+
+pub(crate) fn identity_key(identity: &DependencyIdentity) -> IdentityKey {
+    (
+        identity.ecosystem,
+        identity.name.clone(),
+        identity.alias_of.clone(),
+        identity.source,
+        identity.manifest_path.clone(),
+        identity.workspace_root.clone(),
+    )
 }

@@ -1,0 +1,226 @@
+use gitvane_core::issue_references::parse_issue_references;
+use std::rc::Rc;
+
+use gpui::{Context, Entity, Pixels, Point};
+use shared_errors::Error;
+use shared_types::TrackerIssueOutcome;
+
+use super::RepositoryView;
+use crate::copy;
+use crate::model::{CardView, PillCardBody};
+use crate::molecules::{SourcePick, SourcePicker};
+use crate::views::CardOpened;
+
+const ISSUE_SOURCES_EMPTY: &str = "no tracker returned an outcome for this issue";
+
+#[derive(Clone, Copy)]
+enum IssueCardOrigin {
+    Click,
+    Hover,
+}
+
+impl RepositoryView {
+    pub(super) fn open_issue_card(
+        &mut self,
+        key: &str,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.card.dismiss();
+        self.blame_card.dismiss();
+        self.pill_card.dismiss();
+        self.pill_card.track_pointer(pointer);
+        self.pill_card.open_pinned(key.to_owned());
+        self.load_issue_card(key, IssueCardOrigin::Click, cx);
+    }
+
+    pub(super) fn hover_pill_card(
+        &mut self,
+        key: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let opened: CardOpened<Self> = Self::begin_issue_card;
+        self.hover_card(|view| &mut view.pill_card, key, entered, pointer, Some(opened), cx);
+    }
+
+    pub(super) fn begin_issue_card(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.load_issue_card(key, IssueCardOrigin::Hover, cx);
+    }
+
+    fn load_issue_card(&mut self, key: &str, origin: IssueCardOrigin, cx: &mut Context<Self>) {
+        let key = key.to_owned();
+        let Some(generation) = self.issue_pill.begin(&key) else {
+            if matches!(origin, IssueCardOrigin::Click) {
+                self.issue_pill.mark_clicked(&key);
+            }
+            cx.notify();
+            return;
+        };
+        if let Some((number, merge_request)) = provider_reference(&key) {
+            let resolving =
+                self.runtime.provider_reference(self.path.clone(), number, merge_request);
+            self.spawn_tracked(
+                copy::PROVIDER_REFERENCE_JOB,
+                resolving,
+                cx,
+                move |view, outcome, cx| match outcome {
+                    Ok(reference) => match CardView::of(&reference, &key) {
+                        Some(card) => {
+                            let bodies = vec![PillCardBody::Provider(card)];
+                            view.finish_issue_lookup(generation, key, Some(bodies), origin, cx);
+                        }
+                        None => {
+                            if view.finish_issue_lookup(generation, key, None, origin, cx) {
+                                view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
+                            }
+                        }
+                    },
+                    Err(error) => {
+                        if view.finish_issue_lookup(generation, key, None, origin, cx) {
+                            view.report_operation_error(
+                                copy::PROVIDER_REFERENCE_FAILURE,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                },
+            );
+            cx.notify();
+            return;
+        }
+        let working = self.runtime.issue_sources(self.path.clone(), key.clone());
+        self.spawn_tracked(
+            copy::ISSUE_PILL_JOB,
+            working,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(outcomes) => {
+                    let bodies = outcomes
+                        .iter()
+                        .filter_map(|outcome| match outcome {
+                            TrackerIssueOutcome::Found { issue } => {
+                                Some(PillCardBody::Tracker(issue.clone()))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if !bodies.is_empty() {
+                        view.finish_issue_lookup(generation, key, Some(bodies), origin, cx);
+                        return;
+                    }
+                    let clicked = view.issue_pill.take_clicked(generation, &key)
+                        || matches!(origin, IssueCardOrigin::Click);
+                    if view.finish_issue_lookup(generation, key, None, origin, cx) && clicked {
+                        match outcomes.first() {
+                            Some(first) => view.warn(refusal_line(first), None, cx),
+                            None => view.report_operation_error(
+                                copy::ISSUE_PILL_FAILURE,
+                                &Error::Validation { reason: ISSUE_SOURCES_EMPTY.to_owned() },
+                                cx,
+                            ),
+                        }
+                    }
+                }
+                Err(error) => {
+                    if view.finish_issue_lookup(generation, key, None, origin, cx) {
+                        match origin {
+                            IssueCardOrigin::Hover => {
+                                view.report_read_error(copy::ISSUE_PILL_FAILURE, &error, cx)
+                            }
+                            IssueCardOrigin::Click => {
+                                view.report_operation_error(copy::ISSUE_PILL_FAILURE, &error, cx)
+                            }
+                        }
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn finish_issue_lookup(
+        &mut self,
+        generation: u64,
+        key: String,
+        bodies: Option<Vec<PillCardBody>>,
+        origin: IssueCardOrigin,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let failed = bodies.is_none();
+        let settled = match bodies {
+            Some(bodies) => self.issue_pill.resolve(generation, key.clone(), bodies),
+            None => self.issue_pill.fail(generation, &key),
+        };
+        let open = self.pill_card.open() == Some(key.as_str());
+        match (settled, failed, open) {
+            (true, true, true) => self.pill_card.close(),
+            (false, _, true) => self.load_issue_card(&key, origin, cx),
+            _ => {}
+        }
+        settled && failed
+    }
+
+    pub(super) fn release_issue_card(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.pill_card.pinned() {
+            return;
+        }
+        match self.pill_card.open().map(str::to_owned) {
+            Some(key) => self.hover_pill_card(&key, false, pointer, cx),
+            None => {
+                self.pill_card.dismiss();
+            }
+        }
+    }
+
+    pub(super) fn dismiss_issue_card(&mut self) -> bool {
+        self.issue_pill.clear();
+        self.pill_card.dismiss()
+    }
+
+    pub(super) fn issue_pill_card(&self) -> Option<CardView> {
+        let body = self.issue_pill.ready(self.pill_card.open()?)?;
+        let branches = match body {
+            PillCardBody::Tracker(issue) => self.issues.branches_mentioning(&issue.issue_id),
+            PillCardBody::Provider(_) => Vec::new(),
+        };
+        Some(body.card(branches))
+    }
+}
+
+impl RepositoryView {
+    pub(super) fn issue_pill_sources(&self, entity: &Entity<Self>) -> Option<SourcePicker> {
+        let key = self.pill_card.open()?.to_owned();
+        let items = self.issue_pill.sources(&key, |id| self.issues.connection_label(id));
+        if items.len() < 2 {
+            return None;
+        }
+        let entity = entity.clone();
+        let on_pick: SourcePick = Rc::new(move |index, cx| {
+            let key = key.clone();
+            entity.update(cx, |view, cx| {
+                view.issue_pill.choose(&key, index);
+                cx.notify();
+            });
+        });
+        Some(SourcePicker { items, on_pick })
+    }
+}
+
+fn provider_reference(key: &str) -> Option<(u64, bool)> {
+    parse_issue_references(key).into_iter().find_map(|reference| {
+        reference.provider_number().map(|number| (number, reference.is_merge_request()))
+    })
+}
+
+pub(super) fn refusal_line(outcome: &TrackerIssueOutcome) -> &'static str {
+    match outcome {
+        TrackerIssueOutcome::Found { .. } | TrackerIssueOutcome::NotFound { .. } => {
+            copy::ISSUE_PILL_NOT_FOUND
+        }
+        TrackerIssueOutcome::SignInRequired { .. } => copy::ISSUE_PILL_SIGN_IN,
+        TrackerIssueOutcome::Unavailable { .. } => copy::ISSUE_PILL_UNAVAILABLE,
+    }
+}

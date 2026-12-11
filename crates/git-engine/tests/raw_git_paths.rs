@@ -210,7 +210,8 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
     )
     .unwrap();
 
-    assert_eq!(touched, [identity]);
+    assert_eq!(touched.paths, [identity]);
+    assert!(touched.warnings.is_empty());
     assert!(repo.index().unwrap().get_path(relative, 0).is_some());
 
     let glob = Path::new(std::ffi::OsStr::from_bytes(GLOB_PATH));
@@ -232,7 +233,8 @@ fn stage_pathspec_accepts_listed_non_utf8_identity() {
         || Ok(()),
     )
     .unwrap();
-    assert_eq!(touched, [glob_identity]);
+    assert_eq!(touched.paths, [glob_identity]);
+    assert!(touched.warnings.is_empty());
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     assert!(index.get_path(glob, 0).is_some());

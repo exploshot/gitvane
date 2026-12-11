@@ -1,0 +1,7 @@
+mutation AddPullRequestReviewThreadReply($threadId: ID!, $body: String!, $reviewId: ID) {
+  addPullRequestReviewThreadReply(
+    input: { pullRequestReviewThreadId: $threadId, body: $body, pullRequestReviewId: $reviewId }
+  ) {
+    comment { id }
+  }
+}

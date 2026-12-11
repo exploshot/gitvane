@@ -4,27 +4,29 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tomllib
 import time
 
+from cargo_cache_freshness import LOCK as CONTENT_LOCK, MANIFEST as CONTENT_MANIFEST, read_manifest
+from cargo_progress import run_build
+
 SOURCE_ROOTS = (
     'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rustfmt.toml',
-    'crates', 'src-tauri', 'vendor', 'tools/tauri-mcp/vendor',
-    'tools/ci/contracts',
+    'crates', 'vendor',
 )
-PACKAGE_EXTERNAL_SOURCES = {
-    'ngg': ('tools/ci/contracts',),
-}
 EXCLUDED = {'target', 'node_modules', '.git', '__pycache__', '.DS_Store'}
-GENERATED_SOURCE = 'src-tauri/gen'
 # NGG-204
 MARKER = '.gitvane-source-v2'
 LEGACY_MARKER = '.gitvane-source-v1'
 LOCK = '.gitvane-source.lock'
 # NGG-265
 RECOVERY_JOURNAL = '.gitvane-recovery-v1'
+# NGG-2239
+LEGACY_JOURNAL_VERSION = 1
+JOURNAL_VERSION = 2
 OWNED_TARGET_ENV = 'NGG_CARGO_CACHE_TARGET'
 CACHE_TAG = 'CACHEDIR.TAG'
 CACHE_SIGNATURE = b'Signature: 8a477f597d28d172789f06886806bc55'
@@ -34,6 +36,14 @@ MTIME_LEDGER_VERSION = 1
 SHA256_HEX_LENGTH = hashlib.sha256().digest_size * 2
 LOWER_HEX_DIGITS = frozenset('0123456789abcdef')
 MTIME_FUTURE_TOLERANCE_NS = 5 * 60 * 1_000_000_000
+TEST_BINARY_HEADER = re.compile(r'^\s*Running .+ \((\S+)\)$')
+TEST_RESULT_HEADER = re.compile(r'^test result: ')
+PIPE_READ_BYTES = 4096
+COMPILE_FINISHED_HEADER = re.compile(r'^\s*Finished .+ target\(s\) in ')
+CLI_PACKAGE = 'gitvane-cli'
+CLI_INTEGRATION_TARGET = 'gitvane_cli_integration'
+STRUCTURAL_HELPER_PACKAGE = 'git-engine'
+STRUCTURAL_HELPER_BINARY = 'gitvane-structural-helper'
 
 
 def atomic_write_json(path, data):
@@ -109,7 +119,8 @@ def parse_scope_selectors(scope_key):
 def validate_journal(data):
     if not isinstance(data, dict):
         raise ValueError('Cargo recovery journal must be a JSON object')
-    if data.get('version') != 1:
+    version = data.get('version')
+    if type(version) is not int or version not in (LEGACY_JOURNAL_VERSION, JOURNAL_VERSION):
         raise ValueError('Cargo recovery journal has an unsupported version')
     last_success = data.get('last_success')
     if not isinstance(last_success, dict):
@@ -137,6 +148,26 @@ def validate_journal(data):
         if not isinstance(scope_key, str) or not isinstance(dirty_list, list) or not all(isinstance(item, str) for item in dirty_list):
             raise ValueError('Cargo recovery journal dirty_by_scope entries must map strings to string lists')
         parse_scope_selectors(scope_key)
+
+
+def write_journal(path, last_success, attempted_packages, dirty_by_scope):
+    atomic_write_json(path, {
+        'version': JOURNAL_VERSION,
+        'last_success': last_success,
+        'attempted_packages': attempted_packages,
+        'dirty_by_scope': dirty_by_scope,
+    })
+
+
+def journaled_dirty_by_scope(journal, last_success):
+    if journal['version'] == JOURNAL_VERSION:
+        return dict(journal['dirty_by_scope'])
+    attempted = journal['attempted_packages']
+    return {
+        scope: sorted(spec for spec in dirty if attempted.get(spec)
+                      != last_success.get(scope, {}).get('packages', {}).get(spec))
+        for scope, dirty in journal['dirty_by_scope'].items()
+    }
 
 
 def validate_marker(data):
@@ -170,8 +201,8 @@ def scope_covers(covering_scope_key, covered_scope_key):
     return not c_targets
 
 
-def is_source_child(root, directory, name):
-    return name not in EXCLUDED and (directory / name).relative_to(root).as_posix() != GENERATED_SOURCE
+def is_source_child(name):
+    return name not in EXCLUDED
 
 
 def reject_source_directory_symlink(root, path):
@@ -195,7 +226,7 @@ def source_tree(root, names=SOURCE_ROOTS):
             for directory, children, entries in os.walk(path):
                 directories.append(Path(directory))
                 children[:] = sorted(child for child in children
-                                     if is_source_child(root, Path(directory), child))
+                                     if is_source_child(child))
                 for child in children:
                     child_path = Path(directory) / child
                     if child_path.is_symlink():
@@ -207,7 +238,7 @@ def source_tree(root, names=SOURCE_ROOTS):
 
 def entry_fingerprint(root, path):
     if path.is_dir() and not path.is_symlink():
-        listing = sorted(name for name in os.listdir(path) if is_source_child(root, path, name))
+        listing = sorted(name for name in os.listdir(path) if is_source_child(name))
         content = '\0'.join(listing).encode()
     else:
         content = path.read_bytes()
@@ -228,10 +259,11 @@ def validate_mtime_ledger(data, now_ns):
     return entries
 
 
-def stabilize_mtimes(root, target, paths, now_ns, recorded):
+def stabilize_mtimes(root, target, paths, now_ns, recorded, content, content_active):
     ledger = target / MTIME_LEDGER
     entries = {}
     restamped = 0
+    fingerprint_started = time.monotonic()
     for path in paths:
         relative = path.relative_to(root).as_posix()
         fingerprint = entry_fingerprint(root, path)
@@ -241,12 +273,30 @@ def stabilize_mtimes(root, target, paths, now_ns, recorded):
         else:
             mtime_ns = now_ns
             restamped += 1
+        if content_active and path.is_file():
+            freshness = content.get(relative)
+            if freshness is None or freshness['digest'] != fingerprint:
+                refreshed_ns = max(now_ns, freshness['stamp'] + 1 if freshness else 0)
+            else:
+                refreshed_ns = freshness['stamp']
+            if refreshed_ns > mtime_ns:
+                mtime_ns = refreshed_ns
+                if previous is not None and previous[0] == fingerprint:
+                    restamped += 1
         entries[relative] = [fingerprint, mtime_ns]
     atomic_write_json(ledger, {'version': MTIME_LEDGER_VERSION, 'entries': entries})
+    utime_started = time.monotonic()
+    touched = 0
     for path in paths:
         mtime_ns = entries[path.relative_to(root).as_posix()][1]
-        os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
-    return len(entries), restamped
+        if path.lstat().st_mtime_ns != mtime_ns:
+            os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
+            touched += 1
+    return {
+        'entries': len(entries), 'restamped': restamped, 'touched': touched,
+        'fingerprint_s': round(utime_started - fingerprint_started, 3),
+        'utime_s': round(time.monotonic() - utime_started, 3),
+    }
 
 
 def source_digest(root, names=SOURCE_ROOTS):
@@ -266,7 +316,7 @@ def source_digest(root, names=SOURCE_ROOTS):
 
 def validate_owned_target(root, target):
     owned = os.environ.get(OWNED_TARGET_ENV)
-    if owned is None or Path(owned) != target or target != root / 'target':
+    if owned is None or Path(owned).resolve() != target or target != root.resolve() / 'target':
         raise ValueError('Cargo cache is not the explicitly owned workspace mount')
 
 
@@ -306,7 +356,7 @@ def cargo_configuration():
 
 
 def clean_selection(arguments):
-    if arguments[0] not in ('build', 'check', 'test', 'bench', 'run', 'clippy'):
+    if arguments[0] not in ('build', 'zigbuild', 'check', 'test', 'bench', 'run', 'clippy'):
         raise ValueError('Cargo snapshot requires a supported compilation command')
     for name in ('CARGO_BUILD_TARGET_DIR', 'CARGO_BUILD_BUILD_DIR', 'CARGO_BUILD_DIR'):
         if name in os.environ:
@@ -354,7 +404,7 @@ def clean_selection(arguments):
 
 
 def artifact_command(arguments):
-    if arguments[0] not in ('build', 'test'):
+    if arguments[0] != 'build':
         return None
     command = []
     index = 0
@@ -370,35 +420,90 @@ def artifact_command(arguments):
             continue
         command.append(argument)
         index += 1
-    if arguments[0] == 'test' and '--no-run' not in command:
-        command.append('--no-run')
     command.append('--message-format=json-render-diagnostics')
     return ['cargo', *command]
 
 
-def report_artifacts(command):
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, bufsize=1) as process:
-        for line in process.stdout:
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                print(line, end='', file=sys.stderr, flush=True)
-                continue
-            if not isinstance(message, dict):
-                raise ValueError('Cargo progress message must be a JSON object')
-            if message.get('reason') == 'compiler-artifact':
-                target = message.get('target')
-                if not isinstance(target, dict) or not isinstance(target.get('name'), str):
-                    raise ValueError('Cargo compiler artifact has no target name')
-                print(f"cargo snapshot: artifact {target['name']}", file=sys.stderr, flush=True)
-            elif message.get('reason') == 'compiler-message':
-                diagnostic = message.get('message')
-                if isinstance(diagnostic, dict) and isinstance(diagnostic.get('rendered'), str):
-                    print(diagnostic['rendered'], end='', file=sys.stderr, flush=True)
+def cli_integration_requires_helper(arguments):
+    if arguments[0] != 'test':
+        return False
+    options = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    packages = set()
+    tests = set()
+    for index, argument in enumerate(options):
+        if argument in ('-p', '--package') and index + 1 < len(options):
+            packages.add(options[index + 1])
+        elif argument == '--test' and index + 1 < len(options):
+            tests.add(options[index + 1])
+        elif argument.startswith('--package='):
+            packages.add(argument.partition('=')[2])
+        elif argument.startswith('--test='):
+            tests.add(argument.partition('=')[2])
+    return CLI_PACKAGE in packages and CLI_INTEGRATION_TARGET in tests
+
+
+def report_artifacts(command, target):
+    pending = b''
+
+    def report_line(line):
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            print(line, end='', file=sys.stderr, flush=True)
+            return
+        if not isinstance(message, dict):
+            raise ValueError('Cargo progress message must be a JSON object')
+        if message.get('reason') == 'compiler-artifact':
+            artifact = message.get('target')
+            if not isinstance(artifact, dict) or not isinstance(artifact.get('name'), str):
+                raise ValueError('Cargo compiler artifact has no target name')
+            print(f"cargo snapshot: artifact {artifact['name']}", file=sys.stderr, flush=True)
+        elif message.get('reason') == 'compiler-message':
+            diagnostic = message.get('message')
+            if isinstance(diagnostic, dict) and isinstance(diagnostic.get('rendered'), str):
+                print(diagnostic['rendered'], end='', file=sys.stderr, flush=True)
+
+    def report_output(chunk):
+        nonlocal pending
+        *lines, pending = (pending + chunk).split(b'\n')
+        for raw in lines:
+            report_line(raw.decode(errors='replace') + '\n')
+    try:
+        run_build(command, target, output=report_output)
+    finally:
+        if pending:
+            report_line(pending.decode(errors='replace'))
+
+
+def run_test_command(arguments, trace, cargo_started):
+    binary = None
+    binary_started = None
+    compile_reported = False
+    with subprocess.Popen(['cargo', *arguments], stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as process:
+        pending = b''
+        while chunk := os.read(process.stdout.fileno(), PIPE_READ_BYTES):
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+            *lines, pending = (pending + chunk).split(b'\n')
+            for raw in lines:
+                line = raw.decode(errors='replace')
+                if not compile_reported and COMPILE_FINISHED_HEADER.match(line):
+                    trace('cargo_compile_done', compile_elapsed_s=round(time.monotonic() - cargo_started, 3))
+                    compile_reported = True
+                header = TEST_BINARY_HEADER.match(line)
+                if header:
+                    binary = header.group(1)
+                    binary_started = time.monotonic()
+                elif binary is not None and TEST_RESULT_HEADER.match(line):
+                    trace('test_binary_done', binary=binary,
+                          run_elapsed_s=round(time.monotonic() - binary_started, 3))
+                    binary = None
+                    binary_started = None
         status = process.wait()
     if status:
-        raise subprocess.CalledProcessError(status, command)
+        raise subprocess.CalledProcessError(status, ['cargo', *arguments])
+
 
 def compile_snapshot(arguments):
     started = time.monotonic()
@@ -426,6 +531,9 @@ def compile_snapshot(arguments):
         now_ns = time.time_ns()
         raw_mtimes = validate_and_read_json(target / MTIME_LEDGER, 'Cargo mtime ledger')
         recorded_mtimes = {} if raw_mtimes is None else validate_mtime_ledger(raw_mtimes, now_ns)
+        content_path = target / CONTENT_MANIFEST
+        recorded_content = read_manifest(content_path)
+        content_active = content_path.exists() or (target / CONTENT_LOCK).exists()
         (target / LEGACY_MARKER).unlink(missing_ok=True)
         # NGG-265
         journal_file = target / RECOVERY_JOURNAL
@@ -448,22 +556,17 @@ def compile_snapshot(arguments):
         if journal_data is not None:
             last_success = dict(journal_data['last_success'])
             attempted_packages = dict(journal_data['attempted_packages'])
-            dirty_by_scope = dict(journal_data['dirty_by_scope'])
             if recorded_marker.get('scopes'):
                 for m_scope, m_val in recorded_marker['scopes'].items():
                     last_success[m_scope] = m_val
+            dirty_by_scope = journaled_dirty_by_scope(journal_data, last_success)
         else:
             last_success = dict(recorded_marker.get('scopes', {}))
             attempted_packages = {}
             dirty_by_scope = {}
 
         if marker.exists():
-            atomic_write_json(journal_file, {
-                'version': 1,
-                'last_success': last_success,
-                'attempted_packages': attempted_packages,
-                'dirty_by_scope': dirty_by_scope,
-            })
+            write_journal(journal_file, last_success, attempted_packages, dirty_by_scope)
             marker.unlink(missing_ok=True)
 
         trace('global_hash_start')
@@ -499,8 +602,7 @@ def compile_snapshot(arguments):
         for package in local_packages:
             spec = f"{package['name']}@{package['version']}"
             directory = Path(package['manifest_path']).parent
-            content = source_digest(root, [directory.relative_to(root).as_posix(),
-                                           *PACKAGE_EXTERNAL_SOURCES.get(package['name'], ())])
+            content = source_digest(root, [directory.relative_to(root).as_posix()])
             current_package_digests[spec] = content
 
         trace('package_hash_done', packages=len(current_package_digests))
@@ -547,35 +649,48 @@ def compile_snapshot(arguments):
                 raise ValueError('cargo metadata contains no local packages to invalidate')
 
         trace('clean_selection', needed=needs_clean, packages={spec: clean_reasons[spec] for spec in packages_to_clean})
-        attempt_dirty = sorted(set(packages_to_clean) | set(workspace_specs))
-        dirty_by_scope[scope] = attempt_dirty
-
-        atomic_write_json(journal_file, {
-            'version': 1,
-            'last_success': last_success,
-            'attempted_packages': attempted_packages,
-            'dirty_by_scope': dirty_by_scope,
-        })
+        dirty_by_scope[scope] = packages_to_clean
+        write_journal(journal_file, last_success, attempted_packages, dirty_by_scope)
 
         if needs_clean:
             clean = ['cargo', 'clean', '--target-dir', str(target), *selectors]
+            package_names = {
+                f"{package['name']}@{package['version']}": package['name']
+                for package in local_packages
+            }
             for package in packages_to_clean:
-                clean.extend(['-p', package])
+                clean.extend(['-p', package_names[package]])
             trace('cleanup_start')
             subprocess.run(clean, check=True)
             trace('cleanup_done')
 
         source_files, source_directories = source_tree(root)
-        stabilized, restamped = stabilize_mtimes(
-            root, target, [*source_files, *source_directories], now_ns, recorded_mtimes)
-        trace('mtimes_stabilized', entries=stabilized, restamped=restamped)
+        stabilized = stabilize_mtimes(
+            root, target, [*source_files, *source_directories], now_ns,
+            recorded_mtimes, recorded_content, content_active)
+        trace('mtimes_stabilized', **stabilized)
         cargo_started = time.monotonic()
+        if cli_integration_requires_helper(arguments):
+            subprocess.run([
+                'cargo', 'build', '--locked', *selectors, '-p', STRUCTURAL_HELPER_PACKAGE,
+                '--bin', STRUCTURAL_HELPER_BINARY,
+            ], check=True)
         trace('cargo_start', command=arguments[0])
         artifact_pass = artifact_command(arguments)
         if artifact_pass is not None:
-            report_artifacts(artifact_pass)
-        subprocess.run(['cargo', *arguments], check=True)
-        trace('cargo_done', command=arguments[0], build_elapsed_s=round(time.monotonic() - cargo_started, 3))
+            report_artifacts(artifact_pass, target)
+            trace('cargo_artifact_done', command=arguments[0],
+                  compile_elapsed_s=round(time.monotonic() - cargo_started, 3))
+        execution_started = time.monotonic()
+        if arguments[0] == 'test' and '--no-run' not in arguments:
+            run_test_command(arguments, trace, cargo_started)
+        elif artifact_pass is not None:
+            run_build(['cargo', *arguments], target)
+        else:
+            subprocess.run(['cargo', *arguments], check=True)
+        trace('cargo_done', command=arguments[0],
+              command_elapsed_s=round(time.monotonic() - execution_started, 3),
+              build_elapsed_s=round(time.monotonic() - cargo_started, 3))
 
         dirty_by_scope = {k: v for k, v in dirty_by_scope.items() if not scope_covers(scope, k)}
 
@@ -591,12 +706,7 @@ def compile_snapshot(arguments):
         if not dirty_by_scope:
             journal_file.unlink(missing_ok=True)
         else:
-            atomic_write_json(journal_file, {
-                'version': 1,
-                'last_success': last_success,
-                'attempted_packages': attempted_packages,
-                'dirty_by_scope': dirty_by_scope,
-            })
+            write_journal(journal_file, last_success, attempted_packages, dirty_by_scope)
 
 
 if __name__ == '__main__':

@@ -1,12 +1,11 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::{
     DiffSide, LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRevisionOid,
-    ReviewAnchor,
+    LocalReviewUnreadableCause, ReviewAnchor,
 };
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalReviewThread {
     pub id: String,
@@ -16,7 +15,7 @@ pub struct LocalReviewThread {
     pub resolved: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewAnchorOutcome {
     Kept,
@@ -24,7 +23,7 @@ pub enum LocalReviewAnchorOutcome {
     Orphaned { reason: String },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalReviewComment {
     pub id: String,
@@ -33,14 +32,14 @@ pub struct LocalReviewComment {
     pub created_at: i64,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewAuthor {
     Human,
     Agent { name: String },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateLocalReviewThreadRequest {
     pub repository_path: String,
@@ -56,7 +55,7 @@ pub struct CreateLocalReviewThreadRequest {
     pub line: u32,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReplyLocalReviewThreadRequest {
     pub repository_path: String,
@@ -69,7 +68,7 @@ pub struct ReplyLocalReviewThreadRequest {
     pub created_at: i64,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolveLocalReviewThreadRequest {
     pub repository_path: String,
@@ -79,7 +78,7 @@ pub struct ResolveLocalReviewThreadRequest {
     pub resolved: bool,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListLocalReviewThreadsRequest {
     pub repository_path: String,
@@ -87,7 +86,7 @@ pub struct ListLocalReviewThreadsRequest {
     pub expected_revision_oid: LocalPullRequestRevisionOid,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalReviewThreadMutation {
     pub revision_oid: LocalPullRequestRevisionOid,
@@ -96,7 +95,7 @@ pub struct LocalReviewThreadMutation {
     pub projection_failure: Option<LocalReviewProjectionFailure>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalReviewProjectionFailure {
     pub operation: String,
@@ -104,28 +103,28 @@ pub struct LocalReviewProjectionFailure {
     pub detail: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalReviewThreadListing {
     pub revision_oid: LocalPullRequestRevisionOid,
     pub threads: Vec<LocalReviewThread>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewThreadMutationOutcome {
     Updated { result: Box<LocalReviewThreadMutation> },
     Refused { reason: LocalReviewThreadRefusal },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewThreadListOutcome {
     Listed { result: LocalReviewThreadListing },
     Refused { reason: LocalReviewThreadRefusal },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewThreadRefusal {
     Changed {
@@ -152,6 +151,6 @@ pub enum LocalReviewThreadRefusal {
     AnchorOutsideDiff,
     Busy,
     Corrupt {
-        cause: String,
+        cause: LocalReviewUnreadableCause,
     },
 }

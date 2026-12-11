@@ -30,7 +30,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, Gi
             GrantSource::UserDialog,
         )
         .unwrap();
-    (root, path, scope, GitScheduler::default())
+    (root, path, scope, GitScheduler::new(Default::default()).unwrap())
 }
 
 #[tokio::test]
@@ -220,6 +220,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
                 target_oid: initial.clone(),
                 target_expression: None,
                 mode: ResetMode::Hard,
+                expected_oid: None,
             },
         },
         None,
@@ -237,6 +238,7 @@ async fn tag_history_and_preview_keep_engine_validation_and_effects() {
                 target_oid: initial.clone(),
                 target_expression: None,
                 mode: ResetMode::Hard,
+                expected_oid: None,
             },
         },
         None,

@@ -1,0 +1,210 @@
+use super::SPACED_ARROW;
+
+pub const FLOWS_RAIL_TITLE: &str = "Flows";
+pub const FLOWS_RAIL_RUNS_TITLE: &str = "Runs";
+pub const FLOWS_SELECT_PROMPT: &str = "Select a flow to see its steps and runs.";
+pub const FLOWS_RAIL_RUNS_EMPTY: &str = "No runs yet.";
+pub const FLOWS_MORE: &str = "More flow actions";
+pub const FLOW_PANEL_RUN_TITLE: &str = "Run details";
+pub const FLOW_PANEL_STEP_TITLE: &str = "Step details";
+pub const FLOW_PANEL_FLOW_TITLE: &str = "Flow details";
+pub const FLOW_PANEL_COLLAPSE: &str = "»";
+pub const FLOW_PANEL_EXPAND: &str = "«";
+pub const FLOWS_SEARCH_PLACEHOLDER: &str = "Search flows";
+pub const FLOWS_NEW: &str = "New flow";
+pub const FLOWS_IMPORT: &str = "Import YAML";
+pub const FLOWS_EMPTY_LIBRARY: &str = "No flows match this search.";
+pub const FLOW_NAME_PLACEHOLDER: &str = "Flow name";
+pub const FLOWS_IMPORT_TEXT_LABEL: &str = "Flow YAML";
+pub const FLOWS_IMPORT_TEXT_PLACEHOLDER: &str = "Paste flow YAML";
+pub const FLOWS_IMPORT_FILE: &str = "Choose file";
+pub const FLOW_CREATE: &str = "Create";
+pub const FLOWS_IMPORT_PROMPT: &str = "Import flow";
+pub const FLOW_DUPLICATE: &str = "Duplicate";
+pub const FLOW_ARCHIVE: &str = "Archive";
+pub const FLOW_RESTORE: &str = "Restore";
+pub const FLOW_STATE_ACTIVE: &str = "Active";
+pub const FLOW_STATE_ARCHIVED: &str = "Archived";
+pub const FLOW_VERSION_PREFIX: &str = "v";
+pub const FLOWS_LOAD_GROUP: &str = "flows-load";
+pub const FLOWS_ACTION_GROUP: &str = "flows-action";
+pub const FLOWS_LOAD_FAILED: &str = "Flow library unavailable";
+pub const FLOWS_CREATE_FAILED: &str = "Flow could not be created";
+pub const FLOWS_IMPORT_FAILED: &str = "Flow could not be imported";
+pub const FLOWS_DUPLICATE_FAILED: &str = "Flow could not be duplicated";
+pub const FLOWS_ARCHIVE_FAILED: &str = "Flow could not be archived";
+pub const FLOWS_RESTORE_FAILED: &str = "Flow could not be restored";
+pub const JOB_READING_FLOW_FILE: &str = "Reading flow file";
+pub const JOB_LOADING_FLOWS: &str = "Loading flows";
+pub const JOB_CREATING_FLOW: &str = "Creating flow";
+pub const JOB_IMPORTING_FLOW: &str = "Importing flow";
+pub const JOB_DUPLICATING_FLOW: &str = "Duplicating flow";
+pub const JOB_ARCHIVING_FLOW: &str = "Archiving flow";
+pub const JOB_RESTORING_FLOW: &str = "Restoring flow";
+pub const FLOWS_OPEN_GROUP: &str = "flows-open";
+pub const FLOWS_OPEN_FAILED: &str = "Flow could not be opened";
+pub const JOB_OPENING_FLOW: &str = "Opening flow";
+pub const FLOW_RUN: &str = "Run flow";
+pub const FLOW_TAB_DESIGNER: &str = "Designer";
+pub const FLOW_STEPS_TITLE: &str = "Steps";
+pub const FLOW_DETAIL_VERSION: &str = "Current version";
+pub const FLOW_DETAIL_NODE_COUNT: &str = "Node count";
+pub const FLOW_DETAIL_ENTRY_NODE: &str = "Entry node";
+pub const FLOW_DETAIL_MAX_PARALLEL: &str = "Max parallel agents";
+pub const FLOW_DETAIL_MAX_STEPS: &str = "Max steps";
+pub const FLOW_DETAIL_ISOLATION: &str = "Isolation";
+pub const FLOW_DETAIL_CONCURRENCY: &str = "Concurrency";
+pub const FLOW_DETAIL_ATTEMPTS: &str = "Max attempts";
+pub const FLOW_COLUMN_STATUS: &str = "Status";
+pub const FLOW_COLUMN_RUN: &str = "Run";
+pub const FLOW_COLUMN_STARTED: &str = "Started";
+pub const FLOW_COLUMN_DURATION: &str = "Duration";
+pub const FLOW_COLUMN_STEP: &str = "Current step";
+pub const FLOW_COLUMN_PACKAGE: &str = "Package";
+pub const FLOW_KIND_PACKAGE_RECEIVED: &str = "Package";
+pub const FLOW_KIND_PLAN: &str = "Plan";
+pub const FLOW_KIND_RUN: &str = "Agents";
+pub const FLOW_KIND_REVIEW: &str = "Review";
+pub const FLOW_KIND_RETRY: &str = "Retry";
+pub const FLOW_KIND_ATTENTION: &str = "Attention";
+pub const FLOW_KIND_HARVEST: &str = "Harvest";
+pub const FLOW_KIND_INTEGRATE: &str = "Gate";
+pub const FLOW_KIND_CLEANUP: &str = "Cleanup";
+pub const FLOW_RUN_TITLE_LABEL: &str = "Package title";
+pub const FLOW_RUN_TITLE_PLACEHOLDER: &str = "Name this package";
+pub const FLOW_RUN_BRIEF_LABEL: &str = "Package brief";
+pub const FLOW_RUN_BRIEF_PLACEHOLDER: &str = "Describe what the agents should deliver";
+pub const FLOW_RUN_BRANCH_LABEL: &str = "Target branch";
+pub const FLOW_RUN_ADD_PLAN: &str = "Add a plan (optional)";
+pub const FLOW_RUN_PLAN_LABEL: &str = "Supplied plan, one task per line";
+pub const FLOW_RUN_PLAN_PLACEHOLDER: &str = "One task per line";
+pub const FLOW_RUN_START: &str = "Start execution";
+pub const FLOW_RUN_NEEDS_VERSION: &str = "Save a version in Designer to enable Run flow.";
+pub const FLOW_RUN_NEEDS_SAVED_DRAFT: &str = "Save or discard the draft changes to run this flow.";
+pub const FLOW_STEPPER_UNSET: &str = "unset";
+pub const FLOW_RUN_NEEDS_TITLE: &str = "Enter a package title.";
+pub const FLOW_RUN_NEEDS_BRANCH: &str = "Enter a target branch.";
+pub const FLOW_RUN_NEEDS_REPOSITORY: &str = "Open a repository to run this flow in.";
+pub const FLOW_RUN_REPOSITORY_LABEL: &str = "Repository";
+pub const JOB_STARTING_FLOW: &str = "Starting flow";
+pub const FLOWS_START_GROUP: &str = "flows-start";
+pub const FLOWS_START_FAILED: &str = "Flow could not be started";
+pub const FLOW_TAB_RUNS: &str = "Runs";
+pub const FLOW_RUNS_REFRESH: &str = "Refresh";
+pub const FLOW_RUNS_FILTER_ALL: &str = "All";
+pub const FLOW_RUNS_FILTER_RUNNING: &str = "Running";
+pub const FLOW_RUNS_FILTER_COMPLETED: &str = "Completed";
+pub const FLOW_RUNS_FILTER_FAILED: &str = "Failed";
+pub const FLOW_RUNS_EMPTY: &str = "No execution has been recorded for this flow.";
+pub const FLOW_RUNS_EMPTY_FILTERED: &str = "No executions match this filter.";
+pub const FLOW_RUNS_EMPTY_HINT: &str = "Use Run flow to start one.";
+pub const FLOW_RUNS_EMPTY_NEEDS_VERSION: &str = "Save a version in Designer to enable Run flow.";
+pub const FLOW_RUNS_GROUP: &str = "flows-runs";
+pub const FLOW_RUNS_FAILED: &str = "Flow executions unavailable";
+pub const JOB_LOADING_RUNS: &str = "Loading flow executions";
+pub const FLOW_RUN_DETAIL_PACKAGE: &str = "Package title";
+pub const FLOW_RUN_DETAIL_VERSION: &str = "Version details";
+pub const FLOW_RUN_DETAIL_BRANCH: &str = "Target branch";
+pub const FLOW_RUN_DETAIL_STARTED: &str = "Started";
+pub const FLOW_RUN_DETAIL_DURATION: &str = "Duration";
+pub const FLOW_RUN_EVENTS_TITLE: &str = "Event timeline";
+pub const FLOW_RUN_STATE_RUNNING: &str = "Running";
+pub const FLOW_RUN_STATE_INTERRUPTED: &str = "Interrupted";
+pub const FLOW_RUN_STATE_WAITING_REVIEW: &str = "Waiting for review";
+pub const FLOW_RUN_STATE_WAITING_DELIVERY: &str = "Waiting for delivery";
+pub const FLOW_RUN_STATE_WAITING_GATE_RETRY: &str = "Waiting for gate retry";
+pub const FLOW_RUN_STATE_COMPLETED: &str = "Completed";
+pub const FLOW_RUN_STATE_REJECTED: &str = "Rejected";
+pub const FLOW_RUN_STATE_STOPPED: &str = "Stopped";
+pub const FLOW_RUN_STATE_NEEDS_ATTENTION: &str = "Needs attention";
+pub const FLOW_RUN_STATE_UNAVAILABLE: &str = "Unavailable";
+pub const FLOW_NODE_STATE_QUEUED: &str = "Queued";
+pub const FLOW_NODE_STATE_RUNNING: &str = "Running";
+pub const FLOW_NODE_STATE_WAITING: &str = "Waiting for checkpoint";
+pub const FLOW_NODE_STATE_COMPLETED: &str = "Completed";
+pub const FLOW_NODE_STATE_FAILED: &str = "Failed";
+pub const FLOW_NODE_STATE_NEEDS_ATTENTION: &str = "Needs attention";
+pub const FLOW_RUN_TIME_JUST_NOW: &str = "Just now";
+pub const FLOW_RUN_DURATION_SECONDS: &str = "s";
+pub const FLOW_RUN_DURATION_MINUTES: &str = "m";
+pub const FLOW_RUN_HOURS_SUFFIX: &str = "h";
+pub const FLOW_RUN_DAYS_SUFFIX: &str = "d";
+pub const FLOW_RUN_SEPARATOR: &str = " · ";
+
+pub fn flow_version_saved(version: u32) -> String {
+    format!("Saved version {version}")
+}
+
+pub fn flow_event_attempt(attempt: u32) -> String {
+    format!("Attempt {attempt}")
+}
+
+pub fn flow_event_outcome(outcome: &str) -> String {
+    format!("Outcome {}", flow_outcome_label(outcome))
+}
+
+pub fn flow_outcome_text(outcome: &str) -> Option<&'static str> {
+    match outcome {
+        "received" => Some("Received"),
+        "completed" => Some("Completed"),
+        "failed" => Some("Failed"),
+        "accepted" => Some("Accepted"),
+        "changes_needed" => Some("Changes needed"),
+        "retry" => Some("Retry"),
+        "exhausted" => Some("Attempts exhausted"),
+        "passed" => Some("Passed"),
+        "resumed" => Some("Resumed"),
+        "interrupted" => Some("Interrupted"),
+        "interrupted_before_start" => Some("Interrupted before start"),
+        "task_completed" => Some("Task completed"),
+        "approved" => Some("Approved"),
+        _ => None,
+    }
+}
+
+pub fn flow_outcome_label(outcome: &str) -> String {
+    match flow_outcome_text(outcome) {
+        Some(text) => text.to_owned(),
+        None => outcome.to_owned(),
+    }
+}
+
+pub fn flow_headline(steps: usize, max_parallel: u32) -> String {
+    format!("{steps} steps · up to {max_parallel} parallel agents")
+}
+
+pub fn flow_unsaved_blocks(name: &str) -> String {
+    format!("Save or discard the changes to {name} before switching flows")
+}
+
+pub fn flow_edge(outcome: &str, target: &str) -> String {
+    format!("{}{SPACED_ARROW}{target}", flow_outcome_label(outcome))
+}
+pub const FLOW_PALETTE_TITLE: &str = "Add step";
+pub const FLOW_SAVE_DRAFT: &str = "Save draft";
+pub const FLOW_SAVE_VERSION: &str = "Save version";
+pub const FLOW_VALIDATE: &str = "Validate";
+pub const FLOW_DISCARD: &str = "Discard";
+pub const FLOW_UNSAVED: &str = "Unsaved changes";
+pub const FLOW_VALID: &str = "Valid";
+pub const FLOW_DELETE_STEP: &str = "Delete step";
+pub const FLOW_INSPECTOR_LABEL: &str = "Step label";
+pub const FLOW_INSPECTOR_LABEL_PLACEHOLDER: &str = "Name this step";
+pub const FLOW_INSPECTOR_ROLE: &str = "Agent role";
+pub const FLOW_INSPECTOR_ROLE_PLACEHOLDER: &str = "Describe the agent role";
+pub const FLOW_INSPECTOR_PROVIDER: &str = "Provider";
+pub const FLOW_INSPECTOR_PROVIDER_NONE: &str = "Not set";
+pub const FLOW_INSPECTOR_PROVIDER_CHANGE: &str = "Change";
+pub const FLOW_INSPECTOR_EDGES_TITLE: &str = "Connections";
+pub const FLOW_EDGE_MISSING_TARGET: &str = "missing step";
+pub const FLOW_INSPECTOR_EDGES_EMPTY: &str = "Drag from an outcome port to connect a step.";
+pub const FLOW_INSPECTOR_DISCONNECT: &str = "Disconnect";
+pub const FLOW_INSPECTOR_LIMITS_TITLE: &str = "Limits";
+pub const FLOW_EDIT_GROUP: &str = "flows-edit";
+pub const FLOW_EDIT_REJECTED: &str = "Flow edit rejected";
+pub const FLOW_VALIDATE_REJECTED: &str = "Flow is not valid";
+pub const FLOW_SAVE_DRAFT_FAILED: &str = "Draft could not be saved";
+pub const FLOW_SAVE_VERSION_FAILED: &str = "Version could not be saved";
+pub const FLOW_SAVE_GROUP: &str = "flows-save";
+pub const JOB_SAVING_DRAFT: &str = "Saving flow draft";
+pub const JOB_SAVING_VERSION: &str = "Saving flow version";

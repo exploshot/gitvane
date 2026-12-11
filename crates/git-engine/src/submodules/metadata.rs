@@ -1,10 +1,11 @@
 use std::io::Write;
 
-use git2::{Index, ObjectType, Oid, Repository, Tree};
+use git2::{Index, ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
 use shared_errors::Error;
 
 use super::SUBMODULE_HEAD_TREE_OPERATION;
-use super::limits::MAX_CHILD_INDEX_BYTES;
+use super::limits::{CANCEL_CHECK_INTERVAL, MAX_CHILD_INDEX_BYTES, MAX_HEAD_TREE_DEPTH};
+use super::safe_read::PATH_SEPARATOR;
 use super::safe_read::{BoundedRead, Located, OpenMode, Resolver, read_bounded};
 use crate::repository::git_err;
 
@@ -12,6 +13,12 @@ const INDEX_FILE: &str = "index";
 const MAX_COMMIT_BYTES: usize = 1_048_576;
 pub(super) const MAX_TREE_BYTES: usize = 8_388_608;
 pub(super) const MAX_TOTAL_TREE_BYTES: usize = 67_108_864;
+
+#[derive(Clone, Copy)]
+pub(super) enum TreeDepthPolicy {
+    Abort,
+    Skip,
+}
 
 pub(super) enum Head<'repo> {
     Tree(Tree<'repo>),
@@ -90,6 +97,89 @@ pub(super) fn tree_size(repository: &Repository, oid: Oid) -> Result<Option<usiz
         return Ok(None);
     }
     Ok(Some(size))
+}
+
+pub(super) fn walk_bounded_tree<F, L>(
+    repository: &Repository,
+    tree: &Tree<'_>,
+    max_entries: usize,
+    depth_policy: TreeDepthPolicy,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    collection_limit_reached: L,
+    mut collect: F,
+) -> Result<bool, Error>
+where
+    F: FnMut(&str, &git2::TreeEntry<'_>) -> Result<TreeWalkResult, Error>,
+    L: Fn() -> bool,
+{
+    let mut visited = 0usize;
+    let mut bytes = 0usize;
+    let mut incomplete = false;
+    let mut aborted = false;
+    let mut failure = None;
+    let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
+        visited += 1;
+        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
+            && let Err(error) = checkpoint()
+        {
+            failure = Some(error);
+            return TreeWalkResult::Abort;
+        }
+        if visited > max_entries || collection_limit_reached() {
+            incomplete = true;
+            aborted = true;
+            return TreeWalkResult::Abort;
+        }
+        if root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH {
+            incomplete = true;
+            return match depth_policy {
+                TreeDepthPolicy::Abort => {
+                    aborted = true;
+                    TreeWalkResult::Abort
+                }
+                TreeDepthPolicy::Skip => TreeWalkResult::Skip,
+            };
+        }
+        if entry.kind() == Some(ObjectType::Tree) {
+            match tree_size(repository, entry.id()) {
+                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
+                    bytes += size;
+                }
+                Ok(Some(_)) | Ok(None) => {
+                    incomplete = true;
+                    return TreeWalkResult::Skip;
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    return TreeWalkResult::Abort;
+                }
+            }
+        }
+        match collect(root, entry) {
+            Ok(TreeWalkResult::Ok) => TreeWalkResult::Ok,
+            Ok(TreeWalkResult::Skip) => {
+                incomplete = true;
+                TreeWalkResult::Skip
+            }
+            Ok(TreeWalkResult::Abort) => {
+                incomplete = true;
+                aborted = true;
+                TreeWalkResult::Abort
+            }
+            Err(error) => {
+                failure = Some(error);
+                TreeWalkResult::Abort
+            }
+        }
+    });
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if aborted {
+        return Ok(false);
+    }
+    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
+    Ok(!incomplete)
 }
 
 pub(super) fn read_head(repository: &Repository) -> Result<Head<'_>, Error> {

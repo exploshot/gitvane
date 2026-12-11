@@ -218,6 +218,17 @@ pub fn stack_step_action_to_stored(
                 lease_fence: lease_fence.clone(),
             }
         }
+        StackStepAction::CreateChangeRequest {
+            branch_name,
+            target_branch,
+            account_id,
+            repository,
+        } => store::StoredStackStepAction::CreateChangeRequest {
+            branch_name: branch_name.clone(),
+            target_branch: target_branch.clone(),
+            account_id: account_id.clone(),
+            repository: repository.clone(),
+        },
         StackStepAction::SubmissionRetargetBase { branch_name, binding, projected_base } => {
             store::StoredStackStepAction::SubmissionRetargetBase {
                 branch_name: branch_name.clone(),
@@ -270,6 +281,17 @@ pub fn stored_stack_step_action_to_dto(
         store::StoredStackStepAction::LeasePush { remote_name, layer, lease_fence } => {
             StackStepAction::LeasePush { remote_name, layer, lease_fence }
         }
+        store::StoredStackStepAction::CreateChangeRequest {
+            branch_name,
+            target_branch,
+            account_id,
+            repository,
+        } => StackStepAction::CreateChangeRequest {
+            branch_name,
+            target_branch,
+            account_id,
+            repository,
+        },
         store::StoredStackStepAction::SubmissionRetargetBase {
             branch_name,
             binding,
@@ -596,6 +618,7 @@ pub fn stack_with_import_to_dto(with_import: store::StackWithImport) -> Result<D
         id: StackId::new(stack.id),
         repository_identity: stack.repository_identity,
         trunk_branch: stack.trunk_branch,
+        display_name: stack.display_name,
         schema_version,
         provenance,
         nodes,
@@ -609,7 +632,7 @@ pub fn stack_with_import_to_dto(with_import: store::StackWithImport) -> Result<D
     })
 }
 
-fn provider_binding_to_stored(
+pub(crate) fn provider_binding_to_stored(
     binding: &StackProviderBinding,
 ) -> Result<store::StackProviderBindingDetails> {
     Ok(store::StackProviderBindingDetails {
@@ -702,6 +725,7 @@ pub fn stack_to_stored(
         id: stack.id.as_str().to_string(),
         repository_identity: stack.repository_identity.clone(),
         trunk_branch: stack.trunk_branch.clone(),
+        display_name: stack.display_name.clone(),
         schema_version,
         provenance,
         nodes,

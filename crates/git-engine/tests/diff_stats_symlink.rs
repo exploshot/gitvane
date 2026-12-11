@@ -8,10 +8,10 @@ use std::path::Path;
 
 use common::{commit_all, write_file};
 use git2::Repository;
-use rustix::fs::{CWD, Mode, mkfifoat};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
+const FIFO_PERMISSIONS: libc::mode_t = 0o600;
 const FILE_PATH: &str = "nested/deep/tracked.txt";
 const OUTSIDE_FILE_PATH: &str = "deep/tracked.txt";
 const ORIGINAL_BODY: &str = "before\n";
@@ -111,8 +111,7 @@ fn whole_range_stats_reject_fifo_replacement_without_blocking() {
             if next == 3 {
                 std::fs::remove_file(directory.path().join(FILE_PATH))
                     .expect("remove checked file");
-                mkfifoat(CWD, directory.path().join(FILE_PATH), Mode::RUSR | Mode::WUSR)
-                    .expect("replace file with FIFO");
+                make_fifo(&directory.path().join(FILE_PATH));
             }
             Ok(())
         },
@@ -277,4 +276,10 @@ fn whole_range_stats_detect_symlink_swap_between_size_check_and_open() {
         Err(Error::WorkdirFileReplaced { path }) => assert_eq!(path, FILE_PATH),
         other => panic!("expected a typed workdir-file-replaced refusal, got {other:?}"),
     }
+}
+
+fn make_fifo(path: &std::path::Path) {
+    let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
+        .expect("fifo path");
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), FIFO_PERMISSIONS) }, 0);
 }

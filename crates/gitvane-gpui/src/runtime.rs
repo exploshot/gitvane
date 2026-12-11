@@ -1,0 +1,3840 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::future::Future;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use crate::instrumentation::{
+    GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
+    REPOSITORY_SECONDARY_READS_EVENT, StartupClock,
+};
+use git_engine::GitEnvironmentPolicy;
+use gitvane_core::cli_provider::CreatedPullRequest;
+use gitvane_core::conflict_agent::{self, ConflictAgentReadout, PausedNodeTarget};
+use gitvane_core::conflict_host::{HostClient, HostDispatchError};
+use gitvane_core::dependency_config::{self, ConfigPreview};
+use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
+use gitvane_core::dependency_local::{
+    DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
+    MatchedInventory, ReleaseFetch, compare_inventories, configured_settings, detail_from,
+    diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
+    online_selectors, require_online, routed_pair, scan_prepared, working_tree_summary,
+};
+use gitvane_core::dependency_policy::{self, read as read_policies};
+use gitvane_core::flow_start;
+use gitvane_core::issue_intake::{
+    IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
+};
+use gitvane_core::issue_trackers::JiraIssueAction;
+use gitvane_core::model_providers;
+use gitvane_core::multiplan_pull_request::{
+    MultiplanPullRequestRequest, prepare_multiplan_pull_request,
+};
+use gitvane_core::provider_adapter::ProviderCommentWrite;
+use gitvane_core::provider_commands::{
+    change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
+    get_provider_reference_impl, get_provider_review_overview_impl, list_provider_issues_impl,
+    load_provider_review_comments_impl, load_provider_review_events_impl,
+    open_provider_review_impl, page_cursor, provider_issue_browser_url_impl, repository_identity,
+    run_provider_pull_request_action_impl, submit_provider_review_impl,
+    write_provider_review_comment_impl,
+};
+use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::provider_service::{Connection, ProviderService};
+use gitvane_core::pull_request_issue_links::{
+    connected_pull_request_scope, set_pull_request_issue,
+};
+use gitvane_core::pull_request_sync::SyncProgressSender;
+use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
+use gitvane_core::remote_worktrees::remote_worktree_listing;
+use gitvane_core::repository_provider_links::{
+    resolve_ownership_provider_kind, start_pull_request_url_for_local,
+};
+use gitvane_core::repository_pull_requests::{
+    RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
+    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
+};
+use gitvane_core::review_analysis::current_review_analysis_scope;
+use gitvane_core::review_analysis_start::{
+    ReviewObservers, ReviewPageSink, ReviewProgressSink, start_review_analysis,
+};
+use gitvane_core::review_marks::{
+    clear_review_mark_impl, list_review_marks_impl, set_review_mark_impl,
+};
+use gitvane_core::saved_pr_views::{
+    delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
+};
+use gitvane_core::stack_journal::block_on;
+use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
+use gitvane_core::stack_submission_session::CredentialWarningSink;
+use providers::advisory::FirstRequestAnnouncer;
+use providers::contract::capability::CapabilityOutcome;
+use providers::contract::time::SystemClock;
+use providers::git_config_credentials::GitConfigCredentials;
+use providers::github_account_emails::EmailLoginsOutcome;
+use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
+use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
+use shared_errors::{Error, JobCancellationCause, Result};
+use shared_types::ContextTargetState;
+use shared_types::DependencyInsightSettings;
+use shared_types::WorktreeStateRead;
+use shared_types::dependency_policy::{DependencyPolicyDraft, DependencyPolicyState, PolicyGroup};
+use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
+use shared_types::flow::{FlowExecution, FlowPackage};
+use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::history_reorder::HistoryReorderPreflight;
+use shared_types::pr_query::PrQueryState;
+use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
+use shared_types::provider::{
+    ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
+    ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
+    ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail, ProviderReviewReceipt,
+    ProviderReviewSubmit,
+};
+use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
+use shared_types::pull_request_issue_links::PullRequestIssueScope;
+use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
+};
+use shared_types::remote_protocol::RemoteCloneJobId;
+use shared_types::repository_insights::{GraphDateMap, GraphDateSelection, HistorySizeOutcome};
+use shared_types::repository_insights::{GraphHeatMetric, GraphHeatRange};
+use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::review_marks::{ReviewMarkRequest, ReviewMarkSet};
+use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewOrigin};
+use shared_types::{
+    AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
+    BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
+    CommitIdentity, CommitNode, CreateLocalPullRequestRequest, DestructiveOperation,
+    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
+    GraphPageRequest, GraphSeedFilter, HistorySearchHit, HistorySearchOutcome,
+    HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
+    LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal, LocalPullRequestId,
+    LocalPullRequestSource, MergeConflict, MergeRecoveryToken, OperationConsequence,
+    ProjectFileWrite, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositorySettings, RepositoryStatus, ReviewAnalysisManifest, ReviewAnalysisPage,
+    ReviewAnalysisScope, ReviewRepositoryProgress, StackListing, SubmoduleInspection,
+    SuggestionApplyRequest, SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceReview,
+};
+use shared_types::{
+    AgentRunId, AgentWorktreeLease, BranchRef, CiInsights, ConflictAgentProposal,
+    RepositoryTrackerBinding, TrackerIssueOutcome,
+};
+use shared_types::{
+    DependencyIdentity, DependencyInsight, DependencyOriginOutcome, DependencyRevision,
+};
+use shared_types::{FileBlame, FileHistoryEntry};
+use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinHandle;
+use workspace_runtime::agent_bus::BusService;
+use workspace_runtime::agent_leases::parse_agent_lease_id;
+use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::clone_operation::CloneProgressPublisher;
+use workspace_runtime::commit_diff::commit_diff_target;
+use workspace_runtime::conflict_agent::ConflictAgentAdmission;
+use workspace_runtime::credential_settlement::CredentialSettlement;
+use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
+use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
+use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::dashboard_watch::DashboardWatches;
+use workspace_runtime::dependency_reads::fetch_dependency_origin;
+use workspace_runtime::flow_execution::FlowNodeRunner;
+use workspace_runtime::flow_service::FlowService;
+use workspace_runtime::history_reorder::history_reorder_preflight;
+use workspace_runtime::history_reveal::{
+    RevealOutcome, index_page, reveal_window, unreachable_commits,
+};
+use workspace_runtime::jobs::{JobLane, MutationInterruption};
+use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
+use workspace_runtime::local_review_quality;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::operational_repository::RepositoryGrantList;
+use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
+use workspace_runtime::review_inventory::LocalReviewFile;
+use workspace_runtime::transport::{TransportOperation, TransportResult};
+use workspace_runtime::workdir_files::{
+    WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
+};
+
+use crate::jobs::{is_cancelled, retry_superseded};
+use crate::model::{
+    AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
+    PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
+    RangeSummary, RepositoryData, ReviewMarksSnapshot, ReviewTarget, StackOutcome, StackPlan,
+    commit_range,
+};
+use crate::preview_host::{self, PreviewHost};
+use crate::pull_requests::ProviderRequestMode;
+use crate::remote::RemoteRuntime;
+
+mod local_review;
+mod pull_request_checkout;
+mod review_drafts;
+pub(crate) mod review_hotspots;
+
+const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
+const HISTORY_RANGE_LIMIT: u32 = 200;
+const HEAD_REVISION: &str = "HEAD";
+const DIVERGENCE_RETRY_LIMIT: u32 = 1;
+const WATCH_OPERATION: &str = "repository_watch";
+const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
+const EXPLORER_SECTIONS_PATCH_FIELD: &str = "explorerSections";
+const BRANCH_INTEGRATION_SETTINGS_OPERATION: &str = "branch_integration_settings";
+const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
+const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
+const DEPENDENCY_CONFIG_OPERATION: &str = "dependency_config";
+const DEPENDENCY_RELEASE_OPERATION: &str = "dependency_releases";
+const DEPENDENCY_RELEASE_SUPERSEDED: &str = "superseded by a newer release fetch";
+const LOCAL_PR_ID_PREFIX: &str = "local-";
+const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
+const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed";
+const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
+const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
+const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
+const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
+const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
+
+const CLONE_UNAVAILABLE: &str = "local clones are not configured";
+const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
+const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
+const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
+const GRAPH_POSITION_UNRESOLVED: &str =
+    "the selected date range has no commit at its first position";
+const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
+const ISSUE_PREFIX_AMBIGUOUS: &str = "ticket prefix is linked to several trackers";
+const EXPORT_OPERATION: &str = "export_text";
+const READ_PATCH_OPERATION: &str = "read_patch_file";
+const STACK_PLAN_TRUNK_OPERATION: &str = "read_stack_plan_trunk";
+const PATCH_FILE_NOT_REGULAR: &str = "the patch source is not a regular file";
+const PATCH_FILE_TOO_LARGE: &str = "the patch file exceeds the size limit";
+const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
+const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
+
+pub fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<String>) {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    let sink: CredentialWarningSink = Arc::new(move |warning| {
+        if let Err(error) = sender.send(warning) {
+            tracing::warn!(%error, "{CREDENTIAL_WARNING_DROPPED}");
+        }
+    });
+    (sink, receiver)
+}
+
+pub fn drain_warnings(mut receiver: mpsc::UnboundedReceiver<String>) -> Vec<String> {
+    std::iter::from_fn(|| receiver.try_recv().ok()).collect()
+}
+
+fn create_refusal(reason: &LocalPullRequestCreateRefusal) -> &'static str {
+    match reason {
+        LocalPullRequestCreateRefusal::Busy => crate::copy::REPO_PR_LOCAL_BUSY,
+        LocalPullRequestCreateRefusal::AlreadyExists { .. } => crate::copy::REPO_PR_LOCAL_EXISTS,
+    }
+}
+
+async fn target_scope(
+    environment: &ProviderEnvironment,
+    target: ReviewTarget,
+) -> Result<PullRequestIssueScope> {
+    connected_pull_request_scope(
+        environment.provider(),
+        &target.connection_id,
+        target.remote_id,
+        target.number,
+    )
+    .await
+}
+
+async fn tracker_bindings(
+    session: &Arc<DashboardSession>,
+    issues: &IssueIntake,
+    path: &Path,
+) -> Result<Vec<RepositoryTrackerBinding>> {
+    let sources = read_retried(
+        session,
+        path,
+        ReadOperation::IssuePrefixSources {},
+        ReadResult::into_issue_prefix_sources,
+    )
+    .await?;
+    read_tracker_bindings(issues, path_text(path)?, sources).await
+}
+
+async fn open_tracked_issue(
+    session: Arc<DashboardSession>,
+    issues: Result<Arc<IssueIntake>>,
+    path: PathBuf,
+    issue_id: String,
+    connection: Option<String>,
+) -> Result<()> {
+    let issues = issues?;
+    let repository = path_text(&path)?;
+    let configured = tracker_bindings(&session, &issues, &path).await?;
+    let connection_id = match connection {
+        Some(connection_id) => connection_id,
+        None => key_connection(&configured, &issue_id)?,
+    };
+    issues.open(repository, &connection_id, &issue_id, configured).await
+}
+
+fn key_connection(bindings: &[RepositoryTrackerBinding], issue_id: &str) -> Result<String> {
+    let prefix = gitvane_core::issue_trackers::issue_prefix(issue_id)?;
+    let mut linked =
+        bindings.iter().filter(|binding| binding.prefixes.iter().any(|known| known == prefix));
+    match (linked.next(), linked.next()) {
+        (Some(binding), None) => Ok(binding.connection_id.clone()),
+        (Some(_), Some(_)) => Err(Error::Validation { reason: ISSUE_PREFIX_AMBIGUOUS.to_owned() }),
+        (None, _) => Err(Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() }),
+    }
+}
+
+fn repository_text(path: &Path) -> Result<&str> {
+    local_path(path)?;
+    path_text(path)
+}
+
+pub(crate) fn path_text(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
+}
+
+fn saved_view_state(
+    store: &store::SqlStore,
+    path: &Path,
+) -> Result<Option<shared_types::WorktreeViewState>> {
+    let read = store::get_worktree_view_state(store, path)?;
+    match (read.state, read.recovery) {
+        (Some(state), _) => Ok(Some(state)),
+        (None, Some(unreadable)) => Err(unreadable),
+        (None, None) => Ok(None),
+    }
+}
+
+fn review_analysis_page_absent() -> Error {
+    Error::RecordNotFound {
+        table: REVIEW_ANALYSIS_TABLE,
+        detail: REVIEW_ANALYSIS_PAGE_ABSENT.to_owned(),
+    }
+}
+
+async fn complete_review_analysis(
+    review: &WorkspaceReview,
+    store: &Arc<store::SqlStore>,
+    provider: &ProviderService,
+) -> Result<Option<(ReviewAnalysisScope, ReviewAnalysisManifest)>> {
+    let scope = match current_review_analysis_scope(review, store, provider).await {
+        Ok(scope) => scope,
+        Err(Error::RecordNotFound { .. }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let manifest = store.get_review_analysis_manifest(scope.clone()).await?;
+    Ok(manifest.filter(|manifest| manifest.complete).map(|manifest| (scope, manifest)))
+}
+
+async fn each_stored_page(
+    store: &Arc<store::SqlStore>,
+    scope: &ReviewAnalysisScope,
+    manifest: &ReviewAnalysisManifest,
+    mut visit: impl FnMut(ReviewAnalysisPage) -> Result<()>,
+) -> Result<()> {
+    let mut read = 0;
+    let mut ordinal = Some(0);
+    while let Some(current) = ordinal.filter(|_| read < manifest.stack_ids.len()) {
+        let page = store
+            .get_review_analysis_page(scope.clone(), current)
+            .await?
+            .ok_or_else(review_analysis_page_absent)?;
+        ordinal = page.next_ordinal;
+        read += 1;
+        visit(page)?;
+    }
+    Ok(())
+}
+
+fn forward_page(
+    pages: &mpsc::UnboundedSender<ReviewAnalysisPage>,
+    page: ReviewAnalysisPage,
+) -> Result<()> {
+    pages.send(page).map_err(|_| Error::ReviewAnalysisCancelled)
+}
+
+pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
+pub type OpenedRepository = (PathBuf, Option<String>);
+pub type OpenFuture = RuntimeFuture<OpenedRepository>;
+
+pub trait RepositoryActions: Send + Sync + 'static {
+    fn open(&self, path: PathBuf) -> OpenFuture;
+    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry>;
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>>;
+    fn relocate(&self, path: String, to: PathBuf) -> RuntimeFuture<()>;
+    fn pinned(&self) -> RuntimeFuture<HashSet<String>>;
+    fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>>;
+}
+
+pub struct SessionActions(pub Arc<DashboardSession>);
+
+impl RepositoryActions for SessionActions {
+    fn open(&self, path: PathBuf) -> OpenFuture {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.open_recorded(path).await })
+    }
+
+    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.remove_recent(&path).await })
+    }
+
+    fn relocate(&self, path: String, to: PathBuf) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.relocate_recent(&path, to).await })
+    }
+
+    fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.restore_recent(entry).await })
+    }
+
+    fn pinned(&self) -> RuntimeFuture<HashSet<String>> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.pinned().await })
+    }
+
+    fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>> {
+        let session = Arc::clone(&self.0);
+        Box::pin(async move { session.set_pinned(&path, pinned).await })
+    }
+}
+
+pub(crate) fn is_remote_path(path: &Path) -> bool {
+    path.to_str().is_some_and(is_remote_endpoint)
+}
+
+pub(crate) fn local_path(path: &Path) -> Result<()> {
+    if is_remote_path(path) {
+        Err(Error::RepositoryEndpointUnsupported { scheme: REMOTE_SCHEME })
+    } else {
+        Ok(())
+    }
+}
+
+async fn run_mutations(
+    session: &DashboardSession,
+    path: PathBuf,
+    operations: Vec<MutationOperation>,
+    stop_at_failure: bool,
+) -> Vec<Result<MutationResult>> {
+    let mut results = Vec::with_capacity(operations.len());
+    for operation in operations {
+        let result = session.mutate(path.clone(), operation).await;
+        let failed = result.is_err();
+        results.push(result);
+        if failed && stop_at_failure {
+            break;
+        }
+    }
+    results
+}
+
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn spawned<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+    abort_on_drop: bool,
+) -> RuntimeFuture<T> {
+    let joined = handle.spawn(task);
+    let abort = abort_on_drop.then(|| AbortOnDrop(joined.abort_handle()));
+    Box::pin(async move {
+        let _held = abort;
+        joined
+            .await
+            .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
+    })
+}
+
+pub fn run_on<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+) -> RuntimeFuture<T> {
+    spawned(handle, task, false)
+}
+
+pub fn run_read_on<T: Send + 'static>(
+    handle: &Handle,
+    task: impl Future<Output = Result<T>> + Send + 'static,
+) -> RuntimeFuture<T> {
+    spawned(handle, task, true)
+}
+
+async fn read_superseding(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    operation: ReadOperation,
+) -> Result<ReadResult> {
+    retry_superseded(|| {
+        let session = Arc::clone(session);
+        let path = path.clone();
+        let operation = operation.clone();
+        Box::pin(async move { session.read(path, operation).await })
+    })
+    .await
+}
+
+trait Load {
+    async fn load(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult>;
+}
+
+impl Load for Arc<DashboardSession> {
+    async fn load(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {
+        let mut failures = 0;
+        loop {
+            match read_superseding(self, path.clone(), operation.clone()).await {
+                Err(Error::Git { .. } | Error::RepositoryScopeBusy)
+                    if failures < crate::theme::READ_FAILURE_RETRIES =>
+                {
+                    failures += 1;
+                    tokio::time::sleep(crate::theme::READ_FAILURE_RETRY_DELAY).await;
+                }
+                result => return result,
+            }
+        }
+    }
+}
+
+async fn read_retried<T: Send + 'static>(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    operation: ReadOperation,
+    extract: fn(ReadResult) -> Result<T>,
+) -> Result<T> {
+    extract(session.load(path.to_path_buf(), operation).await?)
+}
+
+pub struct DeferredListings {
+    pub tags: Listing<Vec<String>>,
+    pub worktrees: Listing<Vec<Worktree>>,
+    pub submodules: Listing<SubmoduleListing>,
+}
+
+async fn read_listing<T: Send + 'static>(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    operation: ReadOperation,
+    extract: fn(ReadResult) -> Result<T>,
+) -> Listing<T> {
+    Listing::from_read(read_retried(session, path, operation, extract).await)
+}
+
+async fn read_worktree_listing(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+) -> Listing<Vec<Worktree>> {
+    let read =
+        read_retried(session, path, ReadOperation::Worktrees {}, ReadResult::into_list_worktrees)
+            .await;
+    Listing::from_read(remote_worktree_listing(path, read))
+}
+
+async fn discover_lease_host() -> Result<Option<HostClient>> {
+    HostClient::discover(app_data_dir()?).await
+}
+
+async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
+    match discover_lease_host().await? {
+        Some(host) => host.agent_leases(path).await.map_err(lease_host_error),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn lease_host_error(error: HostDispatchError) -> Error {
+    match error {
+        HostDispatchError::Unavailable(error) => error,
+        HostDispatchError::Failure(failure) => Error::Validation { reason: failure.message },
+    }
+}
+
+async fn with_configured_refspecs(
+    session: &DashboardSession,
+    path: &Path,
+    operation: TransportOperation,
+) -> Result<TransportOperation> {
+    match operation {
+        TransportOperation::Fetch { mut request } if request.refspecs.is_empty() => {
+            let read =
+                ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
+            request.refspecs =
+                session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
+            Ok(TransportOperation::Fetch { request })
+        }
+        operation => Ok(operation),
+    }
+}
+
+pub type CloneUpdates = mpsc::UnboundedReceiver<CloneJobUpdate>;
+
+struct CloneUpdateSink(mpsc::UnboundedSender<CloneJobUpdate>);
+
+impl CloneProgressPublisher for CloneUpdateSink {
+    fn publish(&self, _: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()> {
+        self.0
+            .send(update)
+            .map_err(|_| Error::Ipc { detail: CLONE_PROGRESS_DELIVERY_FAILED.to_owned() })
+    }
+}
+
+pub struct LocalClones {
+    registry: LocalCloneRegistry,
+    store: Arc<store::SqlStore>,
+}
+
+impl LocalClones {
+    pub fn new(registry: LocalCloneRegistry, store: Arc<store::SqlStore>) -> Self {
+        Self { registry, store }
+    }
+
+    fn start(&self, request: RemoteCloneRequest) -> Result<(CloneStartOutcome, CloneUpdates)> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let started = self.registry.start_with_store(
+            request,
+            Arc::new(CloneUpdateSink(sender)),
+            LocalCloneConsent::Granted,
+            Arc::clone(&self.store),
+            store::DurableGrantee::Gui,
+        )?;
+        Ok((started, receiver))
+    }
+
+    fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
+        self.registry.cancel(job_id)
+    }
+}
+
+fn spawn_refresh(handle: &Handle, service: DashboardService) {
+    handle.spawn(async move {
+        service.refresh().await;
+    });
+}
+
+#[derive(Clone)]
+pub struct DashboardRuntime {
+    handle: Handle,
+    service: DashboardService,
+    reopen: Arc<RemoteReopen>,
+    actions: Arc<dyn RepositoryActions>,
+    clones: Option<Arc<LocalClones>>,
+    suspended: Arc<AtomicBool>,
+    watches: DashboardWatches,
+}
+
+impl DashboardRuntime {
+    pub fn new(
+        handle: Handle,
+        service: DashboardService,
+        reopen: Arc<RemoteReopen>,
+        actions: Arc<dyn RepositoryActions>,
+        hub: RepositoryWatchHub,
+    ) -> Self {
+        let watches = DashboardWatches::new(handle.clone(), service.clone(), hub);
+        Self { handle, service, reopen, actions, clones: None, suspended: Arc::default(), watches }
+    }
+
+    pub fn with_clones(mut self, clones: LocalClones) -> Self {
+        self.clones = Some(Arc::new(clones));
+        self
+    }
+
+    pub fn pinned(&self) -> RuntimeFuture<HashSet<String>> {
+        self.run(self.actions.pinned())
+    }
+
+    pub fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>> {
+        self.run(self.actions.set_pinned(path, pinned))
+    }
+
+    pub fn start_clone(
+        &self,
+        request: RemoteCloneRequest,
+    ) -> RuntimeFuture<(CloneStartOutcome, CloneUpdates)> {
+        let clones = self.clones.clone();
+        self.run(async move {
+            clones
+                .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
+                .start(request)
+        })
+    }
+
+    pub fn cancel_clone(&self, job_id: RemoteCloneJobId) -> RuntimeFuture<CloneCancelOutcome> {
+        let clones = self.clones.clone();
+        self.run(async move {
+            clones
+                .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
+                .cancel(&job_id)
+        })
+    }
+
+    pub fn handle(&self) -> &Handle {
+        &self.handle
+    }
+
+    pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
+        let clones =
+            LocalClones::new(LocalCloneRegistry::new(session.repository_scope()), session.store());
+        Self::new(
+            handle,
+            session.service().clone(),
+            session.reopen(),
+            Arc::new(SessionActions(Arc::clone(&session))),
+            session.watch_hub(),
+        )
+        .with_clones(clones)
+    }
+
+    fn run<T: Send + 'static>(
+        &self,
+        task: impl Future<Output = Result<T>> + Send + 'static,
+    ) -> RuntimeFuture<T> {
+        run_on(&self.handle, task)
+    }
+
+    pub fn subscribe(&self) -> watch::Receiver<DashboardSnapshot> {
+        self.service.subscribe()
+    }
+
+    pub fn activate(&self) {
+        let service = self.service.clone();
+        self.handle.spawn(async move {
+            service.activate().await;
+        });
+    }
+
+    pub fn deactivate(&self) -> JoinHandle<()> {
+        let service = self.service.clone();
+        self.handle.spawn(async move {
+            service.deactivate().await;
+        })
+    }
+
+    pub fn refresh(&self) {
+        if !self.suspended.load(Ordering::Acquire) {
+            spawn_refresh(&self.handle, self.service.clone());
+        }
+    }
+
+    pub fn follow_snapshot(&self) {
+        self.watches.reconcile();
+    }
+
+    pub fn set_suspended(&self, suspended: bool) {
+        self.watches.set_shown(!suspended);
+        if self.suspended.swap(suspended, Ordering::AcqRel) && !suspended {
+            spawn_refresh(&self.handle, self.service.clone());
+        }
+    }
+
+    pub fn reopen_remote(&self, path: String) -> RuntimeFuture<ReopenOutcome> {
+        let reopen = Arc::clone(&self.reopen);
+        self.run(async move { Ok(reopen.reopen(&path).await) })
+    }
+
+    pub fn open_repository(&self, path: PathBuf) -> OpenFuture {
+        self.run(self.actions.open(path))
+    }
+
+    pub fn remove_recent(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
+        self.run(self.actions.remove(path))
+    }
+
+    pub fn relocate_recent(&self, path: String, to: PathBuf) -> RuntimeFuture<()> {
+        self.run(self.actions.relocate(path, to))
+    }
+
+    pub fn restore_recent(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<Option<String>> {
+        self.run(self.actions.restore(entry))
+    }
+
+    pub fn report_row_failure(&self, path: &str, source: RowFailureSource, error: &Error) {
+        self.service.report_row_failure(path, source, error);
+    }
+
+    pub fn clear_row_failure(&self, path: &str) -> bool {
+        self.service.clear_row_failure(path)
+    }
+}
+
+fn conflict_agent_admission(
+    session: &DashboardSession,
+    path: &Path,
+) -> Result<ConflictAgentAdmission> {
+    let scope = session.repository_scope();
+    ConflictAgentAdmission::new(Arc::clone(&scope), scope.admit(path)?)
+}
+
+fn conflict_agent_profile_root() -> Result<PathBuf> {
+    Ok(model_providers::model_provider_profile_root(&workspace_runtime::app_data::app_data_dir()?))
+}
+
+#[derive(Default)]
+struct RunServicesSlot {
+    cell: OnceLock<Arc<RunServices>>,
+    bus: Option<BusService>,
+}
+
+async fn linked_connection(
+    providers: Option<RepositoryProviders>,
+    path: PathBuf,
+) -> Result<Option<(ProviderRepository, Arc<Connection>)>> {
+    local_path(&path)?;
+    let Some(providers) = providers else {
+        return Ok(None);
+    };
+    let Some(repository) = resolve_linked_repository(&providers.environment, path).await? else {
+        return Ok(None);
+    };
+    let connection = providers.environment.provider().connection(&repository.connection_id).await?;
+    Ok(Some((repository, connection)))
+}
+
+fn live_runner(
+    slot: &RunServicesSlot,
+    session: &DashboardSession,
+) -> Result<Arc<dyn FlowNodeRunner>> {
+    let services = resolve_run_services(slot, session)?;
+    let guest = flow_start::installed_check_guest()?;
+    Ok(flow_start::live_flow_runner(services, session.store(), guest, session.repository_scope()))
+}
+
+fn resolve_run_services(
+    slot: &RunServicesSlot,
+    session: &DashboardSession,
+) -> Result<Arc<RunServices>> {
+    if let Some(services) = slot.cell.get() {
+        return Ok(Arc::clone(services));
+    }
+    let built = gitvane_core::agent_run_setup::build_local_run_services(
+        session.store(),
+        session.repository_scope(),
+        session.scheduler(),
+        gitvane_core::agent_run_setup::discover_packaged_resource_directory(),
+        slot.bus.clone(),
+    )?;
+    Ok(Arc::clone(slot.cell.get_or_init(|| built)))
+}
+
+pub struct SavedGraphView {
+    pub pinned_ref: Option<String>,
+    pub seed_filter: Option<GraphSeedFilter>,
+}
+
+#[derive(Clone)]
+pub struct RepositoryRuntime {
+    handle: Handle,
+    pub(crate) session: Arc<DashboardSession>,
+    remote: Option<Arc<RemoteRuntime>>,
+    issues: Option<Arc<IssueIntake>>,
+    providers: Option<RepositoryProviders>,
+    dependencies: Option<Arc<DependencySource>>,
+    preview: Option<Arc<PreviewHost>>,
+    run_services: Arc<RunServicesSlot>,
+    watches: RepositoryWatchHub,
+}
+
+pub enum CorpusRefreshEvent {
+    Syncing,
+    Settled(Result<Option<AdvisoryCorpusSyncOutcome>>),
+}
+
+async fn summary_context(
+    source: Option<Arc<DependencySource>>,
+) -> Result<(Arc<DependencySource>, DependencyInsightSettings)> {
+    let source =
+        source.ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+    let store = Arc::clone(&source.store);
+    let settings = run_blocking(DEPENDENCY_OPERATION, move || configured_settings(&store)).await?;
+    Ok((source, settings))
+}
+
+struct DependencySource {
+    store: Arc<store::SqlStore>,
+    directory: PathBuf,
+}
+
+#[derive(Clone)]
+struct RepositoryProviders {
+    environment: Arc<ProviderEnvironment>,
+    cache: Arc<store::StoreHandle>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DependencyDetailRequest {
+    pub path: PathBuf,
+    pub head: String,
+    pub base: Option<String>,
+    pub manifest: String,
+    pub scan: bool,
+}
+
+#[derive(Debug)]
+pub enum PolicyChange {
+    Save(DependencyPolicyDraft),
+    Remove(PolicyGroup),
+    Extend(PolicyGroup),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyOutcome {
+    Saved,
+    Removed,
+    Extended(i64),
+}
+
+impl RepositoryRuntime {
+    pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
+        Self {
+            watches: session.watch_hub(),
+            handle,
+            session,
+            remote: None,
+            issues: None,
+            providers: None,
+            dependencies: None,
+            preview: None,
+            run_services: Arc::new(RunServicesSlot::default()),
+        }
+    }
+
+    pub fn with_bus(mut self, bus: BusService) -> Self {
+        self.run_services = Arc::new(RunServicesSlot { cell: OnceLock::new(), bus: Some(bus) });
+        self
+    }
+
+    pub fn agent_run_services(&self) -> Result<Arc<RunServices>> {
+        resolve_run_services(&self.run_services, &self.session)
+    }
+
+    pub fn agent_tooling(&self) -> gitvane_core::agent_tooling::SharedToolingService {
+        gitvane_core::agent_tooling::tooling_service(
+            self.session.repository_scope(),
+            self.session.store(),
+        )
+    }
+
+    pub fn start_flow(
+        &self,
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+    ) -> RuntimeFuture<FlowExecution> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let runner = live_runner(&cell, &session)?;
+            flow_start::start_flow(session.store(), runner, flow_id, version, package).await
+        })
+    }
+
+    pub fn decide_flow(
+        &self,
+        id: String,
+        revision: u64,
+        decision: FlowDecision,
+    ) -> RuntimeFuture<FlowExecution> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let runner = live_runner(&cell, &session)?;
+            let service = FlowService::new(session.store(), runner);
+            match decision {
+                FlowDecision::Approve => service.approve_remote(id, revision).await,
+                FlowDecision::Reject => service.reject_remote(id, revision).await,
+                FlowDecision::Resume => service.resume_remote(id, revision).await,
+                FlowDecision::Stop => service.stop_remote(id, revision).await,
+            }
+        })
+    }
+
+    pub fn start_multiplan_build(
+        &self,
+        multiplan_id: String,
+        pr_key: String,
+        repository_id: String,
+        target_branch: String,
+    ) -> RuntimeFuture<FlowExecution> {
+        let session = Arc::clone(&self.session);
+        let cell = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let services = resolve_run_services(&cell, &session)?;
+            let guest = flow_start::installed_check_guest()?;
+            let store = session.store();
+            let scope = session.repository_scope();
+            workspace_runtime::multiplan::start_approved_build(
+                Arc::clone(&store),
+                &scope,
+                |_| Ok(flow_start::live_flow_runner(services, store, guest, Arc::clone(&scope))),
+                &multiplan_id,
+                &pr_key,
+                &repository_id,
+                Some(&target_branch),
+            )
+            .await
+        })
+    }
+
+    pub fn open_multiplan_pull_request(
+        &self,
+        multiplan_id: String,
+        pr_key: String,
+        revision: i64,
+        content_hash: String,
+    ) -> RuntimeFuture<CreatedPullRequest> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let request = MultiplanPullRequestRequest {
+                multiplan_id,
+                pr_key,
+                revision,
+                content_hash,
+                remote_name: None,
+                base_branch: None,
+                body: String::new(),
+                draft: false,
+            };
+            let (path, prepared) =
+                prepare_multiplan_pull_request(&store, request, |_| Ok::<_, Error>(None)).await?;
+            prepared
+                .create(&store, |operation| {
+                    session.stack_mutation(path, MutationInterruption::Unsupported, operation)
+                })
+                .await
+        })
+    }
+
+    pub fn with_dependency_insights(
+        mut self,
+        store: Arc<store::SqlStore>,
+        directory: PathBuf,
+    ) -> Self {
+        self.dependencies = Some(Arc::new(DependencySource { store, directory }));
+        self
+    }
+
+    pub fn with_providers(
+        mut self,
+        environment: Arc<ProviderEnvironment>,
+        cache: Arc<store::StoreHandle>,
+    ) -> Self {
+        self.providers = Some(RepositoryProviders { environment, cache });
+        self
+    }
+
+    fn providers(&self) -> Result<RepositoryProviders> {
+        self.providers
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PROVIDERS_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn repository_pull_requests(
+        &self,
+        path: PathBuf,
+        state: Option<PrQueryState>,
+    ) -> RuntimeFuture<RepositoryPullRequests> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_repository_pull_requests(&providers?.environment, path, state).await
+        })
+    }
+
+    pub fn repository_pull_requests_page(
+        &self,
+        repository: ProviderRepository,
+        state: Option<PrQueryState>,
+        page: u32,
+    ) -> RuntimeFuture<PrPageResponse> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_repository_pull_requests_page(&providers?.environment, &repository, state, page)
+                .await
+        })
+    }
+
+    pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move { load_stored_viewer_teams(&providers?.environment).await })
+    }
+
+    pub fn pr_views(&self, connection_id: String) -> RuntimeFuture<Option<AccountViews>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let accounts = environment.provider().registered_inbox_accounts().await?;
+            let Some(account) =
+                accounts.into_iter().find(|account| account.connection_id == connection_id)
+            else {
+                return Ok(None);
+            };
+            let account_id = account.provider_account_id.as_str().to_owned();
+            let page =
+                list_saved_pr_views_impl(environment.store(), account_id.clone(), &SystemClock)
+                    .await?;
+            let last_sort_order = page
+                .views
+                .iter()
+                .map(|view| view.sort_order)
+                .chain(page.rejected.iter().map(|rejected| rejected.sort_order))
+                .max();
+            let views = page
+                .views
+                .into_iter()
+                .filter(|view| view.origin == SavedPrViewOrigin::Custom)
+                .collect();
+            Ok(Some(AccountViews { account_id, views, last_sort_order }))
+        })
+    }
+
+    pub fn save_pr_view(&self, account_id: String, input: SavedPrViewInput) -> RuntimeFuture<()> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            upsert_saved_pr_view_impl(environment.store(), account_id, input, &SystemClock)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    pub fn delete_pr_view(&self, account_id: String, id: String) -> RuntimeFuture<()> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            delete_saved_pr_view_impl(environment.store(), account_id, id).await
+        })
+    }
+
+    pub fn provider_issue_page(
+        &self,
+        repository: ProviderRepository,
+        cursor: Option<String>,
+        state: ProviderIssueState,
+    ) -> RuntimeFuture<ProviderIssuePage> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            list_provider_issues_impl(environment.provider().as_ref(), repository, cursor, state)
+                .await
+        })
+    }
+
+    pub fn provider_issue_detail(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<ProviderIssue> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            get_provider_issue_impl(providers?.environment.provider().as_ref(), repository, number)
+                .await
+        })
+    }
+
+    pub fn linked_provider(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderKind)>> {
+        let providers = self.providers.clone();
+        run_on(&self.handle, async move {
+            let Some((repository, connection)) = linked_connection(providers, path).await? else {
+                return Ok(None);
+            };
+            Ok(Some((repository, connection.account.kind)))
+        })
+    }
+
+    pub fn linked_account_emails(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<EmailLoginsOutcome>> {
+        let providers = self.providers.clone();
+        run_on(&self.handle, async move {
+            let Some((repository, connection)) = linked_connection(providers, path).await? else {
+                return Ok(None);
+            };
+            let identity = repository_identity(connection.adapter.scope(), &repository)?;
+            connection.adapter.github_email_logins(&identity).await.map(Some)
+        })
+    }
+
+    pub fn provider_reference(
+        &self,
+        path: PathBuf,
+        number: u64,
+        merge_request: bool,
+    ) -> RuntimeFuture<ProviderReference> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let repository = resolve_linked_repository(&environment, path)
+                .await?
+                .ok_or(Error::RepositoryProviderNotLinked)?;
+            let provider = environment.provider();
+            let lookup = get_provider_reference_impl(
+                provider.as_ref(),
+                repository.clone(),
+                number,
+                merge_request,
+            )
+            .await;
+            match lookup {
+                Ok(outcome) => Ok(ProviderReference::Preview(Box::new(outcome))),
+                Err(error) if merge_request => Err(error),
+                Err(error) => {
+                    match provider_issue_browser_url_impl(provider.as_ref(), repository, number)
+                        .await
+                    {
+                        Ok(url) => Ok(ProviderReference::Link(url)),
+                        Err(_) => Err(error),
+                    }
+                }
+            }
+        })
+    }
+
+    pub fn provider_review(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<ProviderReviewDetail> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            get_provider_review_overview_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn provider_review_comments(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<ProviderCommentPage> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_provider_review_comments_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn provider_review_events(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<CapabilityOutcome<ProviderPullRequestTimeline>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_provider_review_events_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn write_provider_review_comment(
+        &self,
+        write: ProviderCommentWrite,
+    ) -> RuntimeFuture<ProviderReviewReceipt> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            write_provider_review_comment_impl(providers?.environment.provider().as_ref(), write)
+                .await
+        })
+    }
+
+    pub fn provider_job_log(
+        &self,
+        repository: ProviderRepository,
+        check_id: String,
+        search_query: Option<String>,
+    ) -> RuntimeFuture<ProviderJobLog> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            get_provider_job_log_impl(
+                providers?.environment.provider().as_ref(),
+                ProviderJobLogRequest { repository, check_id, search_query },
+            )
+            .await
+        })
+    }
+
+    pub fn provider_review_remaining_files(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        first_cursor: String,
+        loaded: usize,
+        pages: mpsc::UnboundedSender<Vec<ProviderChangedFile>>,
+    ) -> RuntimeFuture<bool> {
+        let providers = self.providers();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let github = pull_request_checkout::provider_kind(&session, &repository.connection_id)
+                .await?
+                == ProviderKind::GitHub;
+            let mut remaining = if github {
+                GITHUB_REVIEW_FILES_PAGE_CEILING.saturating_sub(loaded)
+            } else {
+                usize::MAX
+            };
+            let (connection, identity, _) = open_provider_review_impl(
+                environment.provider().as_ref(),
+                &repository,
+                number,
+                &expected_head,
+            )
+            .await?;
+            let mut cursor = first_cursor;
+            while remaining > 0 {
+                let page =
+                    connection.files(&identity, number, page_cursor(Some(cursor.clone()))?).await?;
+                let mut items = page.items;
+                items.truncate(remaining);
+                remaining -= items.len();
+                if pages.send(items).is_err() {
+                    return Ok(false);
+                }
+                match page.next_cursor {
+                    Some(next) if next != cursor => cursor = next,
+                    Some(_) => {
+                        return Err(Error::Validation {
+                            reason: REVIEW_PAGE_CURSOR_STALLED.to_owned(),
+                        });
+                    }
+                    None => return Ok(remaining == 0),
+                }
+            }
+            Ok(true)
+        })
+    }
+
+    pub fn review_analysis_pages(
+        &self,
+        review: WorkspaceReview,
+        progress: watch::Sender<Option<ReviewRepositoryProgress>>,
+        pages: mpsc::UnboundedSender<ReviewAnalysisPage>,
+    ) -> RuntimeFuture<ReviewAnalysisManifest> {
+        let providers = self.providers();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let store = environment.store();
+            let provider = environment.provider();
+            if let Some((scope, manifest)) =
+                complete_review_analysis(&review, store, provider).await?
+            {
+                each_stored_page(store, &scope, &manifest, |page| forward_page(&pages, page))
+                    .await?;
+                return Ok(manifest);
+            }
+            let sink: ReviewProgressSink = Arc::new(move |update| {
+                progress.send_replace(Some(update));
+                Ok(())
+            });
+            let forwarded = Arc::new(AtomicUsize::new(0));
+            let tap: ReviewPageSink = {
+                let (pages, forwarded) = (pages.clone(), Arc::clone(&forwarded));
+                Arc::new(move |page| {
+                    let delivered = pages.send(page).is_ok();
+                    forwarded.fetch_add(usize::from(delivered), Ordering::SeqCst);
+                    Ok(())
+                })
+            };
+            let manifest = start_review_analysis(
+                review,
+                app_data_dir()?,
+                store,
+                provider,
+                session.repository_scope(),
+                ReviewObservers { progress: sink, pages: Some(tap) },
+                None,
+            )
+            .await?;
+            if forwarded.load(Ordering::SeqCst) < manifest.stack_ids.len() {
+                each_stored_page(store, &manifest.scope, &manifest, |page| {
+                    forward_page(&pages, page)
+                })
+                .await?;
+            }
+            Ok(manifest)
+        })
+    }
+
+    pub fn pull_request_issues(&self, target: ReviewTarget) -> RuntimeFuture<Vec<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let scope = target_scope(&environment, target).await?;
+            environment.store().list_pull_request_issues(scope).await
+        })
+    }
+
+    pub fn set_pull_request_issue(
+        &self,
+        target: ReviewTarget,
+        issue_key: String,
+        linked: bool,
+    ) -> RuntimeFuture<Vec<String>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let scope = target_scope(&environment, target).await?;
+            set_pull_request_issue(environment.store(), scope, &issue_key, linked).await
+        })
+    }
+
+    pub fn review_marks_snapshot(
+        &self,
+        review: WorkspaceReview,
+    ) -> RuntimeFuture<Option<ReviewMarksSnapshot>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let store = environment.store();
+            let provider = environment.provider();
+            let Some((scope, manifest)) =
+                complete_review_analysis(&review, store, provider).await?
+            else {
+                return Ok(None);
+            };
+            let mut file_ids = HashMap::new();
+            each_stored_page(store, &scope, &manifest, |page| {
+                file_ids.extend(page.files.into_iter().map(|file| (file.path, file.id)));
+                Ok(())
+            })
+            .await?;
+            let marks = list_review_marks_impl(store, provider, &review, scope.clone()).await?;
+            Ok(Some(ReviewMarksSnapshot { scope, file_ids, marks }))
+        })
+    }
+
+    pub fn set_review_marks(
+        &self,
+        review: WorkspaceReview,
+        scope: ReviewAnalysisScope,
+        changes: Vec<MarkChange>,
+    ) -> RuntimeFuture<ReviewMarkSet> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let (store, provider) = (environment.store(), environment.provider());
+            let mut marks = None;
+            for (node_id, reviewed) in changes {
+                let request =
+                    ReviewMarkRequest { review: review.clone(), scope: scope.clone(), node_id };
+                marks = Some(if reviewed {
+                    set_review_mark_impl(store, provider, request).await?
+                } else {
+                    clear_review_mark_impl(store, provider, request).await?
+                });
+            }
+            match marks {
+                Some(marks) => Ok(marks),
+                None => list_review_marks_impl(store, provider, &review, scope).await,
+            }
+        })
+    }
+
+    pub fn submit_provider_review(
+        &self,
+        request: ProviderReviewSubmit,
+    ) -> RuntimeFuture<ProviderReviewReceipt> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            submit_provider_review_impl(providers?.environment.provider().as_ref(), request).await
+        })
+    }
+
+    pub fn pull_request_action(
+        &self,
+        request: ProviderPullRequestActionRequest,
+    ) -> RuntimeFuture<ProviderPullRequestActionReceipt> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            run_provider_pull_request_action_impl(
+                providers?.environment.provider().as_ref(),
+                request,
+            )
+            .await
+        })
+    }
+
+    pub fn checkout_pull_request(
+        &self,
+        path: PathBuf,
+        target: PullRequestCheckoutTarget,
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            pull_request_checkout::check_out_pull_request(session, path, target).await
+        })
+    }
+
+    pub fn provider_issue_url(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<String> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            provider_issue_browser_url_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn review_browser_url(
+        &self,
+        connection_id: String,
+        remote_id: String,
+        number: u64,
+    ) -> RuntimeFuture<String> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            change_request_browser_url_impl(
+                providers?.environment.provider().as_ref(),
+                connection_id,
+                remote_id,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn create_local_pull_request(
+        &self,
+        path: PathBuf,
+        draft: LocalPullRequestDraft,
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        let store = session.store();
+        run_on(&self.handle, async move {
+            let id = LocalPullRequestId::new(format!(
+                "{LOCAL_PR_ID_PREFIX}{}",
+                store::RecordId::generate()?.as_str()
+            ));
+            let request = CreateLocalPullRequestRequest {
+                repository_path: repository_text(&path)?.to_owned(),
+                id,
+                title: draft.title,
+                base: LocalPullRequestSource::Branch { name: draft.base },
+                head: LocalPullRequestSource::Branch { name: draft.head },
+            };
+            let outcome = session
+                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+                    block_on(local_review_quality::create(
+                        &canonical,
+                        &store,
+                        request,
+                        GitEnvironmentPolicy::ScrubInherited,
+                    ))
+                })
+                .await?;
+            match outcome {
+                LocalPullRequestCreateOutcome::Created { .. } => Ok(()),
+                LocalPullRequestCreateOutcome::Refused { reason } => {
+                    Err(Error::Validation { reason: create_refusal(&reason).to_owned() })
+                }
+            }
+        })
+    }
+
+    pub fn sync_repository_pull_requests(
+        &self,
+        repository: ProviderRepository,
+        progress: Option<SyncProgressSender>,
+        mode: ProviderRequestMode,
+    ) -> RuntimeFuture<PrSyncSummary> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            let sync = sync_repository_pull_requests(&providers.environment, repository, progress);
+            mode.run(sync).await
+        })
+    }
+
+    pub fn repository_ci_insights(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<CiInsights> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            repository_ci_insights(&providers.environment, &providers.cache, repository, number)
+                .await
+        })
+    }
+
+    pub fn with_preview(mut self, store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
+        self.preview = Some(Arc::new(PreviewHost::new(store, directory)));
+        self
+    }
+
+    fn preview_host(&self) -> Result<Arc<PreviewHost>> {
+        self.preview
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
+    }
+
+    fn preview_operation<T, Fut>(
+        &self,
+        unavailable: fn(PreviewUnavailable) -> T,
+        operation: impl FnOnce(Arc<PreviewService>, Arc<DashboardSession>) -> Fut + Send + 'static,
+    ) -> RuntimeFuture<T>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            match host?.service(&dashboard)? {
+                Some(service) => operation(service, dashboard).await,
+                None => Ok(unavailable(PreviewUnavailable::Guest)),
+            }
+        })
+    }
+
+    pub fn preview_guest_available(&self) -> RuntimeFuture<PreviewRuntimeState> {
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            match host?.service(&dashboard)? {
+                Some(service) => preview_host::guest_available(service).await.map(|available| {
+                    if available {
+                        PreviewRuntimeState::Available
+                    } else {
+                        PreviewRuntimeState::Missing
+                    }
+                }),
+                None => Ok(PreviewRuntimeState::UnavailableInBuild),
+            }
+        })
+    }
+
+    pub fn preview_guest_install(&self) -> RuntimeFuture<()> {
+        let host = self.preview_host();
+        run_on(&self.handle, async move { host?.install_guest().await })
+    }
+
+    pub fn preview_open(
+        &self,
+        path: PathBuf,
+        target: PreviewTarget,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
+            let PreviewTarget { pull_request_id, revision } = target;
+            preview_host::open(service, dashboard, path, pull_request_id, revision)
+        })
+    }
+
+    pub fn preview_approve(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        digest: String,
+    ) -> RuntimeFuture<PreviewReview> {
+        self.preview_operation(PreviewReview::Unavailable, move |service, dashboard| {
+            preview_host::approve(service, dashboard, path, identity, digest)
+        })
+    }
+
+    pub fn preview_start(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
+            preview_host::start(service, path, identity)
+        })
+    }
+
+    pub fn preview_stop(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+        generation: u64,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
+            preview_host::stop(service, path, identity, generation)
+        })
+    }
+
+    pub fn preview_session(
+        &self,
+        path: PathBuf,
+        identity: PreviewIdentity,
+    ) -> RuntimeFuture<PreviewSessionOutcome> {
+        self.preview_operation(PreviewSessionOutcome::Unavailable, move |service, _| {
+            preview_host::session(service, path, identity)
+        })
+    }
+
+    pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
+        self.remote = Some(remote);
+        self
+    }
+
+    pub fn with_issues(mut self, store: Arc<store::SqlStore>) -> Self {
+        self.issues = Some(Arc::new(IssueIntake::new(store)));
+        self
+    }
+
+    fn issue_intake(&self) -> Result<Arc<IssueIntake>> {
+        self.issues
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn issue_listing(
+        &self,
+        path: PathBuf,
+        scope: IssueScope,
+        cursor: IssueCursor,
+    ) -> RuntimeFuture<IssueListing> {
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = path_text(&path)?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
+            issues.list(repository, scope, &cursor, configured).await
+        })
+    }
+
+    pub fn open_issue(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        issue_id: String,
+    ) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            open_tracked_issue(session, issues, path, issue_id, Some(connection_id)),
+        )
+    }
+
+    pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, open_tracked_issue(session, issues, path, issue_id, None))
+    }
+
+    pub fn issue_preview(
+        &self,
+        path: PathBuf,
+        issue_id: String,
+        connection_id: String,
+    ) -> RuntimeFuture<TrackerIssueOutcome> {
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
+            issues.preview(repository, &connection_id, &issue_id, configured).await
+        })
+    }
+
+    pub fn issue_sources(
+        &self,
+        path: PathBuf,
+        issue_id: String,
+    ) -> RuntimeFuture<Vec<TrackerIssueOutcome>> {
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
+            issues.preview_sources(repository, &issue_id, configured).await
+        })
+    }
+
+    pub fn read_patch_file(&self, source: PathBuf) -> RuntimeFuture<String> {
+        run_on(&self.handle, async move {
+            run_blocking(READ_PATCH_OPERATION, move || {
+                let refuse = |detail: String| Error::Repo {
+                    operation: READ_PATCH_OPERATION,
+                    path: Some(source.clone()),
+                    detail,
+                };
+                let file =
+                    std::fs::File::open(&source).map_err(|error| refuse(error.to_string()))?;
+                if !file.metadata().map_err(|error| refuse(error.to_string()))?.is_file() {
+                    return Err(refuse(PATCH_FILE_NOT_REGULAR.to_owned()));
+                }
+                let mut text = String::new();
+                let read = file
+                    .take(git_engine::MAX_PATCH_BYTES as u64 + 1)
+                    .read_to_string(&mut text)
+                    .map_err(|error| refuse(error.to_string()))?;
+                if read > git_engine::MAX_PATCH_BYTES {
+                    return Err(refuse(PATCH_FILE_TOO_LARGE.to_owned()));
+                }
+                Ok(text)
+            })
+            .await
+        })
+    }
+
+    pub fn inspect_context_target(
+        &self,
+        path: PathBuf,
+        commit_oid: String,
+    ) -> RuntimeFuture<ContextTargetState> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::ContextTarget { commit_oid, branch_name: None })
+                .await?
+                .into_context_target()
+        })
+    }
+
+    pub fn rebase_availability(
+        &self,
+        path: PathBuf,
+        upstream_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<shared_types::RebaseAvailability> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::RebaseAvailability { upstream_oid, head_oid })
+                .await?
+                .into_rebase_availability()
+        })
+    }
+
+    pub fn start_pull_request_url(
+        &self,
+        path: PathBuf,
+        remote_ref_name: String,
+        expected_oid: String,
+    ) -> RuntimeFuture<String> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let environment = providers?.environment;
+            let repo_path = repository_text(&path)?.to_owned();
+            let metadata = git_engine::repository_metadata(&repo_path)?;
+            start_pull_request_url_for_local(
+                environment.store(),
+                environment.provider(),
+                metadata.common(),
+                shared_types::ResolveRemoteBranchReviewRequest {
+                    repo_path,
+                    remote_ref_name,
+                    expected_oid,
+                },
+            )
+            .await
+        })
+    }
+
+    pub fn head_oid(&self, path: PathBuf) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            resolve_revision(&session, &path, HEAD_REVISION.to_owned()).await
+        })
+    }
+
+    pub fn submodule_history(
+        &self,
+        path: PathBuf,
+        submodule_path: String,
+        head: String,
+    ) -> RuntimeFuture<(Vec<CommitNode>, bool)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let operation = ReadOperation::SubmoduleHistory {
+                submodule_path,
+                head,
+                limit: COMMIT_LIST_PAGE_LIMIT,
+            };
+            let page = session.load(path, operation).await?.into_log_page()?;
+            let more = page.has_more || page.truncation.is_some();
+            Ok((page.nodes, more))
+        })
+    }
+
+    pub fn commit_patch(&self, path: PathBuf, commit_oid: String) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::CommitPatch { commit_oid })
+                .await?
+                .into_create_patch_from_commit()
+        })
+    }
+
+    pub fn stash_patch(&self, path: PathBuf, stash: &StashEntry) -> RuntimeFuture<String> {
+        let session = Arc::clone(&self.session);
+        let operation = ReadOperation::StashShowPatch {
+            old_sha: Some(stash.parent_oid.clone()),
+            new_sha: stash.oid.clone(),
+            untracked_sha: stash.untracked_parent_oid.clone(),
+        };
+        run_on(
+            &self.handle,
+            async move { session.load(path, operation).await?.into_stash_show_patch() },
+        )
+    }
+
+    pub fn export_text(&self, destination: PathBuf, contents: String) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            run_blocking(EXPORT_OPERATION, move || {
+                std::fs::write(&destination, contents).map_err(|error| Error::Repo {
+                    operation: EXPORT_OPERATION,
+                    path: Some(destination.clone()),
+                    detail: error.to_string(),
+                })
+            })
+            .await
+        })
+    }
+
+    pub fn jira_action(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        issue_id: String,
+        action: JiraIssueAction,
+    ) -> RuntimeFuture<Vec<JiraTransition>> {
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = path_text(&path)?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
+            issues.jira(repository, &connection_id, &issue_id, action, configured).await
+        })
+    }
+
+    pub fn link_issues(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        prefix: String,
+    ) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            issues?.link(path_text(&path)?, &connection_id, &prefix).await
+        })
+    }
+
+    pub fn remote(&self) -> Option<&Arc<RemoteRuntime>> {
+        self.remote.as_ref()
+    }
+
+    pub fn common_directory(&self, path: &Path) -> Result<PathBuf> {
+        self.session.granted_common(path)
+    }
+
+    pub fn restore_grants(&self) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.restore_grants().await;
+            Ok(())
+        })
+    }
+
+    pub fn load(&self, path: PathBuf, clock: StartupClock) -> RuntimeFuture<RepositoryData> {
+        let session = Arc::clone(&self.session);
+        session.invalidate_reads();
+        run_read_on(&self.handle, async move {
+            clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
+            let branches = read_retried(
+                &session,
+                &path,
+                ReadOperation::BranchRefs {},
+                ReadResult::into_branches,
+            )
+            .await?;
+            clock.emit(REPOSITORY_BRANCH_REFS_READ_EVENT);
+            let (remotes, stashes, progress) = tokio::join!(
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::Remotes {},
+                    ReadResult::into_list_remotes
+                ),
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::Stashes {},
+                    ReadResult::into_list_stashes
+                ),
+                read_retried(
+                    &session,
+                    &path,
+                    ReadOperation::InProgressOperations {},
+                    ReadResult::into_in_progress_operations
+                ),
+            );
+            clock.emit(REPOSITORY_SECONDARY_READS_EVENT);
+            let remotes = remotes?;
+            let stashes = stashes?;
+            let progress = progress?;
+            let uncounted = RepositoryData::uncounted_branches(&branches);
+            Ok(RepositoryData {
+                branches,
+                tags: Listing::Pending,
+                remotes,
+                stashes: stashes.entries,
+                worktrees: Listing::Pending,
+                submodules: Listing::Pending,
+                subtrees: Listing::Listed(SubtreeListing {
+                    entries: Vec::new(),
+                    complete: true,
+                    malformed_count: 0,
+                }),
+                uncounted,
+                merging: progress.merging,
+                rebasing: progress.rebasing,
+                cherry_picking: progress.cherry_picking,
+                reverting: progress.reverting,
+            })
+        })
+    }
+
+    pub fn first_window_preview(
+        &self,
+        path: PathBuf,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<GraphPage> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::FirstWindowPreview { seed_filter })
+                .await?
+                .into_first_window_preview()
+        })
+    }
+
+    pub fn load_listings(&self, path: PathBuf) -> RuntimeFuture<DeferredListings> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            let (tags, worktrees, submodules) = tokio::join!(
+                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags),
+                read_worktree_listing(&session, &path),
+                read_listing(
+                    &session,
+                    &path,
+                    ReadOperation::Submodules {},
+                    ReadResult::into_list_submodules
+                ),
+            );
+            Ok(DeferredListings { tags, worktrees, submodules })
+        })
+    }
+
+    pub fn load_subtrees(&self, path: PathBuf) -> RuntimeFuture<SubtreeListing> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session.load(path, ReadOperation::Subtrees {}).await?.into_list_subtrees()
+        })
+    }
+
+    pub fn branch_divergence(&self, path: PathBuf) -> RuntimeFuture<Vec<BranchRef>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            local_path(&path)?;
+            let mut retries = 0;
+            loop {
+                let counted = session
+                    .load(path.clone(), ReadOperation::Branches {})
+                    .await
+                    .and_then(ReadResult::into_branches);
+                match counted {
+                    Err(error) if !is_cancelled(&error) && retries < DIVERGENCE_RETRY_LIMIT => {
+                        retries += 1;
+                    }
+                    result => return result,
+                }
+            }
+        })
+    }
+
+    pub fn load_remotes(&self, path: PathBuf) -> RuntimeFuture<Vec<shared_types::RemoteEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::Remotes {}).await?.into_list_remotes()
+        })
+    }
+
+    pub fn read_stacks(
+        &self,
+        path: PathBuf,
+        wanted: Option<String>,
+    ) -> RuntimeFuture<StackPanelData> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            stack_panel::read_stack_panel(&session, path, wanted).await
+        })
+    }
+
+    pub fn recent_local_paths(&self) -> Vec<String> {
+        self.session.service().with_snapshot(|snapshot| {
+            snapshot
+                .rows
+                .iter()
+                .filter(|row| !row.is_remote())
+                .map(|row| row.path().to_owned())
+                .collect()
+        })
+    }
+
+    pub fn read_stack_listing(&self, path: PathBuf) -> RuntimeFuture<StackListing> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::read_stack_listing(&session, path).await })
+    }
+
+    pub fn read_stack_plan(&self, path: PathBuf) -> RuntimeFuture<Option<store::StackPlanDraft>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::load_stack_plan(&session, path).await })
+    }
+
+    pub fn read_stack_trunk(&self, path: PathBuf) -> RuntimeFuture<String> {
+        run_on(&self.handle, async move {
+            let repo_path = repository_text(&path)?.to_owned();
+            run_blocking(STACK_PLAN_TRUNK_OPERATION, move || {
+                let repository = git_engine::StackRepository::open(
+                    &repo_path,
+                    git_engine::STACK_ANCESTRY_MAX_COMMITS,
+                )?;
+                repository.default_trunk_branch()
+            })
+            .await
+        })
+    }
+
+    pub fn save_stack_plan(
+        &self,
+        path: PathBuf,
+        draft: store::StackPlanDraft,
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { stack_panel::save_stack_plan(&session, path, draft).await },
+        )
+    }
+
+    pub fn discard_stack_plan(&self, path: PathBuf) -> RuntimeFuture<bool> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::discard_stack_plan(&session, path).await })
+    }
+
+    pub fn create_stack_from_plan(&self, path: PathBuf) -> RuntimeFuture<shared_types::Stack> {
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { stack_panel::create_stack_from_plan(&session, path).await },
+        )
+    }
+
+    pub fn read_stack_imports(&self, path: PathBuf) -> RuntimeFuture<StackImportReadout> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { stack_panel::read_import_offers(&session, path).await })
+    }
+
+    pub fn read_conflict_agent(
+        &self,
+        path: PathBuf,
+        operation_id: String,
+        branch_name: String,
+    ) -> RuntimeFuture<ConflictAgentReadout> {
+        let session = Arc::clone(&self.session);
+        let run_services = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let repository = conflict_agent_admission(&session, &path)?;
+            conflict_agent::readout(
+                session.store(),
+                resolve_run_services(&run_services, &session)?.as_ref(),
+                &conflict_agent_profile_root()?,
+                PausedNodeTarget {
+                    repository: &repository,
+                    operation_id,
+                    branch_name: &branch_name,
+                },
+            )
+            .await
+        })
+    }
+
+    pub fn follow_conflict_agent(
+        &self,
+        path: PathBuf,
+        operation_id: String,
+        branch_name: String,
+        run_id: AgentRunId,
+    ) -> RuntimeFuture<ConflictAgentProposal> {
+        let session = Arc::clone(&self.session);
+        let run_services = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            let repository = conflict_agent_admission(&session, &path)?;
+            conflict_agent::follow(
+                session.store(),
+                resolve_run_services(&run_services, &session)?.as_ref(),
+                &workspace_runtime::app_data::app_data_dir()?,
+                PausedNodeTarget {
+                    repository: &repository,
+                    operation_id,
+                    branch_name: &branch_name,
+                },
+                run_id,
+            )
+            .await
+        })
+    }
+
+    pub fn run_stack_plan(
+        &self,
+        path: PathBuf,
+        plan: StackPlan,
+        sink: CredentialWarningSink,
+    ) -> RuntimeFuture<StackOutcome> {
+        let session = Arc::clone(&self.session);
+        let providers = self.providers();
+        let run_services = Arc::clone(&self.run_services);
+        run_on(&self.handle, async move {
+            match plan {
+                StackPlan::AdoptTip(stack) => {
+                    stack_panel::update_stack(&session, path, stack).await?;
+                }
+                StackPlan::OpenPullRequest(binding) => {
+                    let url =
+                        stack_panel::pull_request_url(providers?.environment.provider(), binding)
+                            .await?;
+                    return Ok(StackOutcome::PullRequestUrl(url));
+                }
+                StackPlan::Preview(stack, root_branch) => {
+                    let preview =
+                        stack_panel::preview_restack(&session, path, stack, root_branch).await?;
+                    return Ok(StackOutcome::Previewed(Box::new(preview)));
+                }
+                StackPlan::PreviewSubmission(stack_id, root_branch) => {
+                    let preview = stack_panel::preview_submission(
+                        &session,
+                        path,
+                        stack_id.as_str().to_owned(),
+                        root_branch,
+                        sink,
+                    )
+                    .await?;
+                    return Ok(StackOutcome::SubmissionPreviewed(Box::new(preview)));
+                }
+                StackPlan::Submit(preview) => {
+                    let receipt =
+                        stack_panel::confirm_submission(&session, path, *preview, sink).await?;
+                    return Ok(StackOutcome::Submitted(Box::new(receipt)));
+                }
+                StackPlan::RecoverSubmission(stack_id) => {
+                    stack_panel::recover_submission(&session, path, stack_id, sink).await?;
+                    return Ok(StackOutcome::Recovered);
+                }
+                StackPlan::CheckUpstream(stacks, summaries, scan) => {
+                    let check =
+                        stack_panel::check_upstream_merges(&session, path, stacks, summaries, scan)
+                            .await?;
+                    return Ok(StackOutcome::UpstreamChecked(Box::new(check)));
+                }
+                StackPlan::Reparent(plan) => {
+                    stack_panel::reparent_onto_upstream(&session, path, *plan).await?;
+                }
+                StackPlan::Apply(stack, preview) => {
+                    stack_panel::apply_restack(&session, path, stack, *preview).await?;
+                }
+                StackPlan::Continue { operation_id, branch_name } => {
+                    stack_panel::continue_restack(&session, path, operation_id, branch_name)
+                        .await?;
+                }
+                StackPlan::Skip { operation_id, branch_name } => {
+                    stack_panel::skip_restack_node(&session, path, operation_id, branch_name)
+                        .await?;
+                }
+                StackPlan::ConflictAgent { operation_id, branch_name } => {
+                    let repository = conflict_agent_admission(&session, &path)?;
+                    let run = conflict_agent::start(
+                        session.store(),
+                        resolve_run_services(&run_services, &session)?.as_ref(),
+                        &conflict_agent_profile_root()?,
+                        PausedNodeTarget {
+                            repository: &repository,
+                            operation_id,
+                            branch_name: &branch_name,
+                        },
+                        || repository.validate(),
+                    )
+                    .await?;
+                    return Ok(StackOutcome::ConflictAgentStarted(run.run_id));
+                }
+                StackPlan::AcceptConflictAgent { operation_id, branch_name, run_id } => {
+                    stack_panel::accept_conflict_agent(
+                        &session,
+                        path,
+                        operation_id,
+                        branch_name,
+                        run_id,
+                    )
+                    .await?;
+                    return Ok(StackOutcome::ConflictAgentSettled);
+                }
+                StackPlan::RejectConflictAgent { operation_id, branch_name, run_id } => {
+                    let repository = conflict_agent_admission(&session, &path)?;
+                    conflict_agent::discard_draft(
+                        session.store().as_ref(),
+                        &repository,
+                        &operation_id,
+                        &branch_name,
+                        run_id,
+                    )
+                    .await?;
+                    return Ok(StackOutcome::ConflictAgentSettled);
+                }
+                StackPlan::Abort(operation_id) => {
+                    stack_panel::abort_restack(&session, path, operation_id).await?;
+                }
+                StackPlan::Restore(operation_id) => {
+                    stack_panel::restore_backup(&session, path, operation_id).await?;
+                }
+                StackPlan::RefreshCheckout(operation_id) => {
+                    let refresh =
+                        stack_panel::refresh_checkouts(&session, path, operation_id).await?;
+                    return Ok(StackOutcome::CheckoutsRefreshed(refresh.refreshed_checkouts.len()));
+                }
+                StackPlan::Adopt(candidate_id, into_stack_id) => {
+                    stack_panel::adopt_candidate(&session, path, candidate_id, into_stack_id)
+                        .await?;
+                }
+                StackPlan::Rename(stack, name) => {
+                    stack_panel::rename_stack(&session, path, stack, name).await?;
+                }
+                StackPlan::Import(tool, preview) => {
+                    let outcome =
+                        stack_panel::confirm_import(&session, path, tool, *preview).await?;
+                    return Ok(StackOutcome::Imported(Box::new(outcome)));
+                }
+                StackPlan::Checkout(target) => {
+                    session
+                        .mutate(
+                            path,
+                            MutationOperation::Checkout { request: CheckoutRequest { target } },
+                        )
+                        .await?;
+                }
+            }
+            Ok(StackOutcome::Done)
+        })
+    }
+
+    pub fn pane_layout(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<shared_types::RepositoryPaneLayout>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let state =
+                run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
+                    .await?;
+            Ok(state.map(|state| state.layout))
+        })
+    }
+
+    pub fn branch_integration_settings(
+        &self,
+    ) -> RuntimeFuture<shared_types::BranchIntegrationSettings> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let settings = run_blocking(BRANCH_INTEGRATION_SETTINGS_OPERATION, move || {
+                workspace_runtime::operational_settings::app_settings(&store)
+            })
+            .await?;
+            Ok(settings.branch_integration)
+        })
+    }
+
+    pub fn graph_view(&self, path: PathBuf) -> RuntimeFuture<SavedGraphView> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let state =
+                run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
+                    .await?;
+            Ok(SavedGraphView {
+                pinned_ref: state.as_ref().and_then(|state| state.pinned_ref.clone()),
+                seed_filter: state.and_then(|state| state.graph_seed_filter),
+            })
+        })
+    }
+
+    pub fn explorer_sections(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Option<std::collections::BTreeMap<String, bool>>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let store = session.store();
+            let state =
+                run_blocking(PANE_LAYOUT_OPERATION, move || saved_view_state(&store, &path))
+                    .await?;
+            Ok(state.map(|state| state.explorer_sections))
+        })
+    }
+
+    pub fn set_explorer_sections(
+        &self,
+        path: PathBuf,
+        edits: std::collections::BTreeMap<String, Option<bool>>,
+    ) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            let sections = edits
+                .into_iter()
+                .map(|(key, expanded)| (key, serde_json::Value::from(expanded)))
+                .collect::<serde_json::Map<_, _>>();
+            Ok(shared_types::WorktreeViewPatch {
+                worktree_path,
+                changes: std::collections::BTreeMap::from([(
+                    EXPLORER_SECTIONS_PATCH_FIELD.to_owned(),
+                    serde_json::Value::Object(sections),
+                )]),
+            })
+        })
+    }
+
+    pub fn set_pinned_ref(&self, path: PathBuf, pinned_ref: Option<String>) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            Ok(shared_types::WorktreeViewPatch::pinned_ref(worktree_path, pinned_ref))
+        })
+    }
+
+    pub fn set_graph_seed_filter(
+        &self,
+        path: PathBuf,
+        filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<()> {
+        self.patch_view(path, move |worktree_path| {
+            shared_types::WorktreeViewPatch::graph_seed_filter(worktree_path, filter.as_ref())
+        })
+    }
+
+    fn patch_view(
+        &self,
+        path: PathBuf,
+        build: impl FnOnce(String) -> Result<shared_types::WorktreeViewPatch> + Send + 'static,
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let patch = build(path_text(&path)?.to_owned())?;
+            let store = session.store();
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                store::patch_worktree_view_state(&store, &patch)
+            })
+            .await
+        })
+    }
+
+    pub fn set_pane_layout(
+        &self,
+        path: PathBuf,
+        layout: shared_types::RepositoryPaneLayout,
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let worktree_path = path_text(&path)?.to_owned();
+            let store = session.store();
+            let patch = shared_types::WorktreeViewPatch::pane_layout(worktree_path, &layout)?;
+            run_blocking(PANE_LAYOUT_OPERATION, move || {
+                store::patch_worktree_view_state(&store, &patch)
+            })
+            .await
+        })
+    }
+
+    pub fn command_options(&self, path: PathBuf) -> RuntimeFuture<RepositoryCommandOptions> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            local_path(&path)?;
+            session.command_options(path).await
+        })
+    }
+
+    pub fn set_command_options(
+        &self,
+        path: PathBuf,
+        options: RepositoryCommandOptions,
+    ) -> RuntimeFuture<RepositoryCommandOptions> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session.set_command_options(path, options).await
+        })
+    }
+
+    pub fn repository_settings(&self, path: PathBuf) -> RuntimeFuture<RepositorySettings> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session.repository_settings(path).await
+        })
+    }
+
+    pub fn set_repository_setting(
+        &self,
+        path: PathBuf,
+        operation: RepositorySettingsOperation,
+    ) -> RuntimeFuture<RepositorySettings> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session.execute_repository_settings(path, operation).await
+        })
+    }
+
+    pub fn repository_grants(&self) -> RuntimeFuture<RepositoryGrantList> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.repository_grants().await })
+    }
+
+    pub fn authorize_repository(&self, path: PathBuf) -> OpenFuture {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.open_recorded(path).await })
+    }
+
+    pub fn refresh_recents(&self) {
+        spawn_refresh(&self.handle, self.session.service().clone());
+    }
+
+    pub fn revoke_repository_grant(&self, identity: String) -> RuntimeFuture<bool> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })
+    }
+
+    pub fn provider_accounts(&self) -> RuntimeFuture<Vec<ProviderAccount>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.provider_accounts().await })
+    }
+
+    pub fn transport(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        job: Option<JobId>,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let operation = with_configured_refspecs(&session, &path, operation).await?;
+            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials), job).await)
+        })
+    }
+
+    pub fn cancel_job(&self, job: JobId) -> RuntimeFuture<JobProgress> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.cancel_job(job) })
+    }
+
+    pub fn graph_page(
+        &self,
+        path: PathBuf,
+        request: PageRequest,
+        clock: Option<StartupClock>,
+    ) -> RuntimeFuture<GraphPage> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation: ReadOperation| {
+                let name = operation.command_name();
+                let loading = session.load(path.clone(), operation);
+                async move {
+                    let result = loading.await;
+                    if let Some(clock) = clock {
+                        clock.emit_read(name);
+                    }
+                    result
+                }
+            };
+            let page = index_page(
+                &read,
+                request.cursor.as_ref(),
+                request.limit,
+                request.pinned_sha.as_deref(),
+                request.seed_filter.as_ref(),
+            )
+            .await;
+            if let Some(clock) = clock {
+                clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
+            }
+            page
+        })
+    }
+
+    pub fn history_reorder_preflight(
+        &self,
+        path: PathBuf,
+        branch_name: String,
+    ) -> RuntimeFuture<HistoryReorderPreflight> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            history_reorder_preflight(&read, branch_name).await
+        })
+    }
+
+    pub fn reveal_commit(
+        &self,
+        path: PathBuf,
+        revision: String,
+        snapshot: Option<String>,
+        pinned_sha: Option<String>,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<(String, RevealOutcome)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            reveal_window(
+                &read,
+                snapshot.as_deref(),
+                &revision,
+                pinned_sha.as_deref(),
+                seed_filter.as_ref(),
+            )
+            .await
+        })
+    }
+
+    pub fn with_repository_lease<T, Work, Pending>(
+        &self,
+        path: PathBuf,
+        work: Work,
+    ) -> impl Future<Output = Result<T>> + Send + 'static
+    where
+        T: Send + 'static,
+        Work: FnOnce() -> Pending + Send + 'static,
+        Pending: Future<Output = Result<T>> + Send + 'static,
+    {
+        let session = Arc::clone(&self.session);
+        async move { session.with_repository_lease(path, work).await }
+    }
+
+    pub fn unreachable_commits(
+        &self,
+        path: PathBuf,
+        shas: Vec<String>,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            unreachable_commits(&read, &shas, seed_filter.as_ref()).await
+        })
+    }
+
+    pub fn file_diff(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        file: String,
+        ignore_whitespace: bool,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            let read = ReadOperation::DiffPath { target, path: file.clone(), ignore_whitespace };
+            let files = session.load(path, read).await?.into_diff_path()?;
+            Ok(vec![git_engine::select_diff_file(files, &file)?])
+        })
+    }
+
+    pub fn file_at_revision(
+        &self,
+        path: PathBuf,
+        file: String,
+        revision: String,
+    ) -> RuntimeFuture<Vec<u8>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::FileAtRevision { path: file, revision })
+                .await?
+                .into_file_at_revision()
+        })
+    }
+
+    pub fn list_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<git_engine::TreeEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::ListTree { revision, path: None, recursive: true })
+                .await?
+                .into_list_tree()
+        })
+    }
+
+    pub fn grep_tree(
+        &self,
+        path: PathBuf,
+        revision: String,
+        pattern: String,
+    ) -> RuntimeFuture<git_engine::GrepReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = ReadOperation::GrepTree {
+                pattern,
+                revision: Some(revision),
+                pathspecs: Vec::new(),
+            };
+            session.load(path, read).await?.into_grep_tree()
+        })
+    }
+
+    pub fn compare_files(
+        &self,
+        path: PathBuf,
+        old_sha: String,
+        new_sha: String,
+        limit: Option<String>,
+    ) -> RuntimeFuture<RangeSummary> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let old_sha = resolve_revision(&session, &path, old_sha).await?;
+            let new_sha = resolve_revision(&session, &path, new_sha).await?;
+            let ancestry = ReadOperation::IsAncestor {
+                ancestor_sha: old_sha.clone(),
+                descendant_sha: new_sha.clone(),
+            };
+            let target = DiffTarget::TreeToTree { old_sha, new_sha };
+            let read = ReadOperation::DiffFiles { target: target.clone(), tracked_only: false };
+            let (files, old_is_ancestor) =
+                tokio::join!(session.load(path.clone(), read), session.load(path, ancestry));
+            let mut files = files?.into_diff_files()?;
+            let old_is_ancestor = old_is_ancestor.and_then(|read| read.into_is_ancestor());
+            if let Some(limit) = limit {
+                files.retain(|file| within_path(file, &limit));
+            }
+            Ok(RangeSummary { target, files, old_is_ancestor })
+        })
+    }
+
+    pub fn branches_containing(
+        &self,
+        path: PathBuf,
+        revision: String,
+    ) -> RuntimeFuture<Vec<BranchRef>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::BranchesContaining { revision })
+                .await?
+                .into_branches()
+        })
+    }
+
+    pub fn history_search(
+        &self,
+        path: PathBuf,
+        request: HistorySearchRequest,
+    ) -> RuntimeFuture<HistorySearchOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            if let Some((base, head)) = commit_range(&request.pattern) {
+                let base = resolve_revision(&session, &path, base.to_owned()).await?;
+                let head = resolve_revision(&session, &path, head.to_owned()).await?;
+                return history_range(&session, path, base, head).await;
+            }
+            session
+                .load(path, ReadOperation::HistorySearch { request })
+                .await?
+                .into_history_search()
+        })
+    }
+
+    pub fn commit_files(
+        &self,
+        path: PathBuf,
+        sha: String,
+        parents: Vec<String>,
+    ) -> RuntimeFuture<Vec<DiffFileSummary>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let target = commit_diff_target(&sha, &parents);
+            session
+                .load(path, ReadOperation::DiffFiles { target, tracked_only: false })
+                .await?
+                .into_diff_files()
+        })
+    }
+
+    pub fn commit_stats(
+        &self,
+        path: PathBuf,
+        sha: String,
+        parents: Vec<String>,
+    ) -> RuntimeFuture<Vec<DiffFileStats>> {
+        self.diff_stats(path, commit_diff_target(&sha, &parents), Vec::new())
+    }
+
+    pub fn diff_stats(
+        &self,
+        path: PathBuf,
+        target: DiffTarget,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<Vec<DiffFileStats>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::DiffStats { target, paths, tracked_only: false })
+                .await?
+                .into_diff_stats()
+        })
+    }
+
+    pub fn file_history(
+        &self,
+        path: PathBuf,
+        request: InspectionRequest,
+    ) -> RuntimeFuture<Vec<FileHistoryEntry>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            let InspectionRequest { path: file, revision, .. } = request;
+            session
+                .load(path, ReadOperation::FileHistory { path: file, revision: Some(revision) })
+                .await?
+                .into_file_history()
+        })
+    }
+
+    pub fn file_blame(
+        &self,
+        path: PathBuf,
+        request: InspectionRequest,
+    ) -> RuntimeFuture<FileBlame> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            let InspectionRequest { path: file, revision, .. } = request;
+            session
+                .load(path, ReadOperation::FileBlame { path: file, revision: Some(revision) })
+                .await?
+                .into_file_blame()
+        })
+    }
+
+    pub fn status(&self, path: PathBuf, lane: JobLane) -> RuntimeFuture<RepositoryStatus> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            retry_superseded(|| {
+                let session = Arc::clone(&session);
+                let path = path.clone();
+                Box::pin(async move { session.read_status(path, lane).await })
+            })
+            .await
+        })
+    }
+
+    pub fn worktree_states(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<Vec<WorktreeStateRead>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            local_path(&path)?;
+            session
+                .read(path, ReadOperation::WorktreeStates { paths })
+                .await?
+                .into_get_worktree_states()
+        })
+    }
+
+    pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session.load(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn worktree_wip_diff(
+        &self,
+        path: PathBuf,
+        target_ref: String,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::WorktreeWipDiff { target_ref }).await?.into_diff()
+        })
+    }
+
+    pub fn open_workdir_file(
+        &self,
+        path: PathBuf,
+        file: String,
+        action: WorkdirFileAction,
+    ) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            let repository = repository_text(&path)?.to_owned();
+            run_blocking(WORKDIR_FILE_OPERATION, move || match action {
+                WorkdirFileAction::Open => open_workdir_file(&repository, &file, open_in_system),
+                WorkdirFileAction::Reveal => {
+                    reveal_workdir_file(&repository, &file, reveal_in_system)
+                }
+            })
+            .await
+        })
+    }
+
+    pub fn commit_identity(&self, path: PathBuf) -> RuntimeFuture<Option<CommitIdentity>> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session.load(path, ReadOperation::CommitIdentity {}).await?.into_get_commit_identity()
+        })
+    }
+
+    pub fn integration_preview(
+        &self,
+        path: PathBuf,
+        source_ref: String,
+        target_ref: Option<String>,
+    ) -> RuntimeFuture<BranchIntegrationPreview> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::PreviewBranchIntegration { source_ref, target_ref })
+                .await?
+                .into_preview_branch_integration()
+        })
+    }
+
+    pub fn integration_sessions(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Vec<BranchIntegrationSession>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::BranchIntegrationSessions {})
+                .await?
+                .into_branch_integration_sessions()
+        })
+    }
+
+    pub fn integration_moved_commits(
+        &self,
+        path: PathBuf,
+        source_oid: String,
+        target_oid: String,
+        offset: u32,
+        limit: u32,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(
+                    path,
+                    ReadOperation::BranchIntegrationMovedCommits {
+                        source_oid,
+                        target_oid,
+                        offset,
+                        limit,
+                    },
+                )
+                .await?
+                .into_branch_integration_moved_commits()
+        })
+    }
+
+    pub fn rebase_recoveries(&self, path: PathBuf) -> RuntimeFuture<Vec<RebaseRecoveryEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let listing = session
+                .load(path, ReadOperation::RebaseRecoveries {})
+                .await?
+                .into_list_rebase_recoveries()?;
+            Ok(listing.entries)
+        })
+    }
+
+    pub fn integrate(
+        &self,
+        path: PathBuf,
+        request: BranchIntegrationRequest,
+    ) -> RuntimeFuture<BranchIntegrationOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::IntegrateBranches { request })
+                .await?
+                .into_integrate_branches()
+        })
+    }
+
+    pub fn rebase_plan(
+        &self,
+        path: PathBuf,
+        upstream_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<RebasePlan> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::BuildRebase { upstream_oid, head_oid })
+                .await?
+                .into_build_rebase_plan()
+        })
+    }
+
+    pub fn merge_conflicts(&self, path: PathBuf) -> RuntimeFuture<Vec<MergeConflict>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::MergeConflicts {}).await?.into_get_merge_conflicts()
+        })
+    }
+
+    pub fn session_conflicts(
+        &self,
+        path: PathBuf,
+        integration: BranchIntegrationSession,
+    ) -> RuntimeFuture<Vec<MergeConflict>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(
+                    path,
+                    ReadOperation::BranchIntegrationConflicts {
+                        source_worktree_path: integration.source_worktree_path,
+                        worktree_path: integration.worktree_path,
+                        request: integration.request,
+                        pause: integration.pause,
+                    },
+                )
+                .await?
+                .into_branch_integration_conflicts()
+        })
+    }
+
+    pub fn merge_token(&self, path: PathBuf) -> RuntimeFuture<Option<MergeRecoveryToken>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let state =
+                session.load(path, ReadOperation::MergeRecovery {}).await?.into_merge_recovery()?;
+            Ok(state.session().cloned())
+        })
+    }
+
+    pub fn inspect_submodule(
+        &self,
+        path: PathBuf,
+        submodule_path: String,
+    ) -> RuntimeFuture<SubmoduleInspection> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::SubmoduleInspection { submodule_path })
+                .await?
+                .into_inspect_submodule()
+        })
+    }
+
+    pub fn preview_destructive(
+        &self,
+        path: PathBuf,
+        operation: DestructiveOperation,
+    ) -> RuntimeFuture<OperationConsequence> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::DestructivePreview { operation })
+                .await?
+                .into_preview_destructive_operation()
+        })
+    }
+
+    pub fn branch_hygiene(
+        &self,
+        path: PathBuf,
+        base_ref: String,
+        stale_after_days: u32,
+    ) -> RuntimeFuture<BranchHygieneReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::BranchHygiene { base_ref, stale_after_days })
+                .await?
+                .into_branch_hygiene()
+        })
+    }
+
+    pub fn coupling(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<shared_types::repository_insights::CouplingReport> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::Coupling { paths: paths.clone() })
+                .await?
+                .coupling_report(&paths)
+        })
+    }
+
+    pub fn ownership_gaps(
+        &self,
+        path: PathBuf,
+        since: i64,
+    ) -> RuntimeFuture<shared_types::repository_insights::OwnershipGaps> {
+        let session = Arc::clone(&self.session);
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let remotes = session
+                .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
+                .await?
+                .into_resolve_repository_provider_link()?;
+            let provider_kind = match source {
+                Some(source) => resolve_ownership_provider_kind(&source.store, &remotes).await?,
+                None => None,
+            };
+            session
+                .load(path, ReadOperation::CurrentOwnershipGaps { since, provider_kind })
+                .await?
+                .into_ownership_gaps()
+        })
+    }
+
+    pub fn message_insights(
+        &self,
+        path: PathBuf,
+        message: Option<String>,
+    ) -> RuntimeFuture<shared_types::MessageInsights> {
+        let session = Arc::clone(&self.session);
+        run_read_on(&self.handle, async move {
+            let mut attempt = 0;
+            loop {
+                let insights = session
+                    .load(path.clone(), ReadOperation::MessageInsights { message: message.clone() })
+                    .await
+                    .and_then(|output| output.into_message_insights())?;
+                if insights.availability != shared_types::MessageAvailability::Indexing
+                    || attempt >= crate::theme::MESSAGE_INSIGHTS_MAX_RETRIES
+                {
+                    return Ok(insights);
+                }
+                attempt += 1;
+                tokio::time::sleep(crate::theme::MESSAGE_INSIGHTS_RETRY).await;
+            }
+        })
+    }
+
+    pub fn changelog(
+        &self,
+        path: PathBuf,
+        from_ref: String,
+        to_ref: String,
+    ) -> RuntimeFuture<shared_types::ChangelogReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::Changelog { from_ref, to_ref })
+                .await?
+                .into_changelog()
+        })
+    }
+
+    pub fn history_purges(&self, path: PathBuf) -> RuntimeFuture<Vec<PurgeManifest>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::HistoryPurges {}).await?.into_list_history_purges()
+        })
+    }
+
+    pub fn history_size(
+        &self,
+        path: PathBuf,
+        scope: RefScope,
+    ) -> RuntimeFuture<HistorySizeOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::HistorySize { scope }).await?.into_history_size()
+        })
+    }
+
+    pub fn purge_history(
+        &self,
+        path: PathBuf,
+        request: PurgeRequest,
+        job: JobId,
+    ) -> RuntimeFuture<PurgeReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate_with_job(path, MutationOperation::PurgeHistory { request }, job)
+                .await?
+                .into_purge_history()
+        })
+    }
+
+    pub fn undo_history_purge(
+        &self,
+        path: PathBuf,
+        purge_id: String,
+    ) -> RuntimeFuture<PurgeReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::UndoHistoryPurge { purge_id })
+                .await?
+                .into_undo_history_purge()
+        })
+    }
+
+    pub fn finalize_history_purge(&self, path: PathBuf, purge_id: String) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::FinalizeHistoryPurge { purge_id })
+                .await?
+                .into_finalize_history_purge()
+        })
+    }
+
+    pub fn job_progress(&self, job: JobId) -> RuntimeFuture<JobProgress> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.job_progress(&job) })
+    }
+
+    pub fn dependency_summary(
+        &self,
+        path: PathBuf,
+        head: String,
+        base: Option<String>,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<DependencyDiffSummary> {
+        let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let (source, settings) = summary_context(source).await?;
+            let read = |operation| session.load(path.clone(), operation);
+            diff_summary(&read, &path, &head, base.as_deref(), &paths, &source.directory, &settings)
+                .await
+        })
+    }
+
+    pub fn working_dependency_summary(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<DependencyDiffSummary> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let (source, settings) = summary_context(source).await?;
+            working_tree_summary(&path, &paths, &source.directory, &settings).await
+        })
+    }
+
+    pub fn dependency_detail(
+        &self,
+        request: DependencyDetailRequest,
+    ) -> RuntimeFuture<DependencyDetail> {
+        let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let store = Arc::clone(&source.store);
+            let settings =
+                run_blocking(DEPENDENCY_DETAIL_OPERATION, move || configured_settings(&store))
+                    .await?;
+            let scope = diff_scope(&request.head, request.base.as_deref(), &settings);
+            let read = |operation| session.load(request.path.clone(), operation);
+            let (base, head) =
+                routed_pair(&read, &request.path, &scope, &source.directory, &settings).await?;
+            let head = if request.scan {
+                require_online(&settings)?;
+                let visible = online_selectors(&request.manifest, &base, &head);
+                scan_prepared(scope, head, &visible, &settings, &source.store).await?.insights
+            } else {
+                head
+            };
+            run_blocking(DEPENDENCY_DETAIL_OPERATION, move || {
+                detail_from(&request.manifest, &settings, &source.directory, (&base, &head), None)
+            })
+            .await
+        })
+    }
+
+    pub fn dependency_inventory_detail(
+        &self,
+        request: DependencyDetailRequest,
+    ) -> RuntimeFuture<DependencyDetail> {
+        let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let read = |operation| session.load(request.path.clone(), operation);
+            inventory_detail(
+                &read,
+                &source.store,
+                InventoryDetailRequest {
+                    repository: &request.path,
+                    directory: &source.directory,
+                    manifest: &request.manifest,
+                    head: request.head,
+                    base: request.base,
+                    scan: request.scan,
+                },
+            )
+            .await
+        })
+    }
+
+    pub fn dependency_inventory(
+        &self,
+        path: PathBuf,
+        head: String,
+    ) -> RuntimeFuture<MatchedInventory> {
+        let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let read = |operation| session.load(path.clone(), operation);
+            matched_inventory(&read, &source.store, &source.directory, head).await
+        })
+    }
+
+    pub fn dependency_policies(&self, path: &Path) -> RuntimeFuture<DependencyPolicyState> {
+        let source = self.dependencies.clone();
+        let common = self.common_directory(path);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
+            let store = Arc::clone(&source.store);
+            run_blocking(DEPENDENCY_OPERATION, move || read_policies(&store, &common)).await
+        })
+    }
+
+    pub fn dependency_policy_update(
+        &self,
+        path: &Path,
+        change: PolicyChange,
+        today: i64,
+    ) -> RuntimeFuture<PolicyOutcome> {
+        let source = self.dependencies.clone();
+        let common = self.common_directory(path);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
+            let store = Arc::clone(&source.store);
+            run_blocking(DEPENDENCY_OPERATION, move || match change {
+                PolicyChange::Save(draft) => {
+                    dependency_policy::save(&store, &common, &draft, today)
+                        .map(|()| PolicyOutcome::Saved)
+                }
+                PolicyChange::Remove(group) => dependency_policy::remove(&store, &common, &group)
+                    .map(|()| PolicyOutcome::Removed),
+                PolicyChange::Extend(group) => {
+                    dependency_policy::extend(&store, &common, &group, today)
+                        .map(PolicyOutcome::Extended)
+                }
+            })
+            .await
+        })
+    }
+
+    pub fn dependency_releases(
+        &self,
+        path: &Path,
+        direct: Vec<DependencyInsight>,
+        latest: Arc<AtomicU64>,
+        generation: u64,
+    ) -> RuntimeFuture<ReleaseFetch> {
+        let source = self.dependencies.clone();
+        let providers = self.providers();
+        let common = self.common_directory(path);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
+            let cache = providers?.cache;
+            let transport = RegistryReleaseTransport::new(ReqwestReleaseHttp::new()?);
+            let store = Arc::clone(&source.store);
+            let policies = {
+                let store = Arc::clone(&store);
+                run_blocking(DEPENDENCY_RELEASE_OPERATION, move || read_policies(&store, &common))
+                    .await?
+            };
+            fetch_release_rows(
+                &direct,
+                &policies,
+                &cache,
+                &transport,
+                || {
+                    let store = Arc::clone(&store);
+                    async move {
+                        run_blocking(DEPENDENCY_RELEASE_OPERATION, move || {
+                            configured_settings(&store)
+                        })
+                        .await
+                    }
+                },
+                || {
+                    if latest.load(Ordering::SeqCst) == generation {
+                        Ok(())
+                    } else {
+                        Err(Error::JobCancelled {
+                            query_key: DEPENDENCY_RELEASE_OPERATION.to_owned(),
+                            sequence: 0,
+                            reason: DEPENDENCY_RELEASE_SUPERSEDED.to_owned(),
+                            cause: JobCancellationCause::SupersededByNewerRequest,
+                        })
+                    }
+                },
+            )
+            .await
+        })
+    }
+
+    pub fn dependency_compare(
+        &self,
+        path: PathBuf,
+        base: String,
+        head: String,
+    ) -> RuntimeFuture<DependencyCompareOutcome> {
+        let source = self.dependencies.clone();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let read = |operation| session.load(path.clone(), operation);
+            compare_inventories(&read, &source.store, &source.directory, base, head).await
+        })
+    }
+
+    pub fn dependency_origin(
+        &self,
+        path: PathBuf,
+        head: String,
+        identity: DependencyIdentity,
+    ) -> RuntimeFuture<DependencyOriginOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.load(path.clone(), operation);
+            fetch_dependency_origin(&read, DependencyRevision::try_new(head)?, identity).await
+        })
+    }
+
+    pub fn dependency_corpus_refresh(
+        &self,
+        stop: watch::Receiver<bool>,
+        events: mpsc::UnboundedSender<CorpusRefreshEvent>,
+    ) -> RuntimeFuture<()> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let sync = AdvisoryCorpusSync::new()?;
+            let load_settings = || {
+                let store = Arc::clone(&source.store);
+                run_blocking(DEPENDENCY_SYNC_OPERATION, move || configured_settings(&store))
+            };
+            let announce = events.clone();
+            let announcer: FirstRequestAnnouncer = Arc::new(move || {
+                if announce.send(CorpusRefreshEvent::Syncing).is_err() {
+                    tracing::warn!("{CORPUS_EVENTS_CLOSED}");
+                }
+            });
+            let publisher = events.clone();
+            let refresh = run_corpus_refresh(
+                stop,
+                &sync,
+                source.directory.clone(),
+                load_settings,
+                announcer,
+                move |result| {
+                    if publisher.send(CorpusRefreshEvent::Settled(result)).is_err() {
+                        tracing::warn!("{CORPUS_EVENTS_CLOSED}");
+                    }
+                },
+            );
+            tokio::select! {
+                () = refresh => Ok(()),
+                () = events.closed() => Err(Error::Ipc { detail: CORPUS_EVENTS_CLOSED.to_owned() }),
+            }
+        })
+    }
+
+    pub fn dependency_sync_corpus(&self) -> RuntimeFuture<AdvisoryCorpusSyncOutcome> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let store = Arc::clone(&source.store);
+            let settings = run_blocking(DEPENDENCY_SYNC_OPERATION, move || {
+                let settings = configured_settings(&store)?;
+                require_online(&settings)?;
+                Ok(settings)
+            })
+            .await?;
+            let request = SyncAdvisoryCorpusRequest {
+                ecosystems: settings.enabled_ecosystems.clone(),
+                budget_bytes: settings.corpus_budget_bytes,
+                force: false,
+            };
+            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+            AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
+        })
+    }
+
+    pub fn dependency_config_preview(
+        &self,
+        path: PathBuf,
+        today: i64,
+        advisory_packages: BTreeSet<String>,
+    ) -> RuntimeFuture<ConfigPreview> {
+        let source = self.dependencies.clone();
+        let common = self.common_directory(&path);
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let common = common?;
+            run_blocking(DEPENDENCY_CONFIG_OPERATION, move || {
+                dependency_config::preview(&source.store, &common, &path, today, advisory_packages)
+            })
+            .await
+        })
+    }
+
+    pub fn dependency_config_write(
+        &self,
+        path: PathBuf,
+        files: Vec<ProjectFileWrite>,
+    ) -> RuntimeFuture<usize> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::WriteProjectConfig { files })
+                .await?
+                .into_write_project_config()
+        })
+    }
+
+    pub fn activity(
+        &self,
+        path: PathBuf,
+        query: shared_types::repository_insights::ActivityQuery,
+        seed_filter: Option<GraphSeedFilter>,
+    ) -> RuntimeFuture<shared_types::repository_insights::RepositoryActivity> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let status = session
+                .load(
+                    path.clone(),
+                    ReadOperation::CommitIndexStatus { seed_filter, retry_failed: false },
+                )
+                .await?
+                .into_commit_index_status()?;
+            session
+                .load(path, ReadOperation::RepositoryActivity { snapshot: status.snapshot, query })
+                .await?
+                .into_repository_activity()
+        })
+    }
+
+    pub fn graph_date_map(&self, path: PathBuf, snapshot: String) -> RuntimeFuture<GraphDateMap> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::GraphDateMap { snapshot })
+                .await?
+                .into_graph_date_map()
+        })
+    }
+
+    pub fn graph_heat_range(
+        &self,
+        path: PathBuf,
+        snapshot: String,
+        start: u64,
+        count: u32,
+        metric: GraphHeatMetric,
+    ) -> RuntimeFuture<GraphHeatRange> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::GraphHeatRange { snapshot, start, count, metric })
+                .await?
+                .into_graph_heat_range()
+        })
+    }
+
+    pub fn graph_range_first_commit(
+        &self,
+        path: PathBuf,
+        snapshot: String,
+        from_timestamp: i64,
+        to_timestamp: i64,
+    ) -> RuntimeFuture<(GraphDateSelection, Option<String>)> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let selection = session
+                .load(
+                    path.clone(),
+                    ReadOperation::GraphDateSelection {
+                        snapshot: snapshot.clone(),
+                        from_timestamp,
+                        to_timestamp,
+                    },
+                )
+                .await?
+                .into_graph_date_selection()?;
+            let Some(start) = selection.first_position else {
+                return Ok((selection, None));
+            };
+            let range = session
+                .load(
+                    path,
+                    ReadOperation::CommitRange { snapshot, start, count: 1, pinned_sha: None },
+                )
+                .await?
+                .into_commit_range()?;
+            let node = range.nodes.into_iter().next().ok_or_else(|| Error::Validation {
+                reason: GRAPH_POSITION_UNRESOLVED.to_owned(),
+            })?;
+            Ok((selection, Some(node.sha)))
+        })
+    }
+
+    pub fn agent_leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
+        run_read_on(&self.handle, read_agent_leases(path))
+    }
+
+    pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            parse_agent_lease_id(&lease_id)?;
+            let missing = || Error::AgentLeaseNotFound { lease_id: lease_id.clone() };
+            let host = discover_lease_host().await?.ok_or_else(missing)?;
+            host.break_agent_lease(path, lease_id.clone()).await.map_err(|error| match error {
+                HostDispatchError::Failure(failure) if failure.code == missing().code() => {
+                    missing()
+                }
+                other => lease_host_error(other),
+            })
+        })
+    }
+
+    pub fn mutate_all(
+        &self,
+        path: PathBuf,
+        operations: Vec<MutationOperation>,
+    ) -> RuntimeFuture<Vec<MutationResult>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            run_mutations(&session, path, operations, true).await.into_iter().collect()
+        })
+    }
+
+    pub fn mutate_each(
+        &self,
+        path: PathBuf,
+        operations: Vec<MutationOperation>,
+    ) -> RuntimeFuture<Vec<Result<MutationResult>>> {
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { Ok(run_mutations(&session, path, operations, false).await) },
+        )
+    }
+
+    pub fn working_file(&self, path: PathBuf, file: String) -> RuntimeFuture<WorkingFileRead> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::WorkingFile { path: file }).await?.into_working_file()
+        })
+    }
+
+    pub fn save_working_file(
+        &self,
+        path: PathBuf,
+        request: WorkingFileSaveRequest,
+    ) -> RuntimeFuture<WorkingFileSave> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::SaveWorkingFile { request })
+                .await?
+                .into_save_working_file()
+        })
+    }
+
+    pub fn apply_suggestion(
+        &self,
+        path: PathBuf,
+        request: SuggestionApplyRequest,
+    ) -> RuntimeFuture<WorkingFileSave> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            session
+                .mutate(path, MutationOperation::ApplySuggestion { request })
+                .await?
+                .into_apply_suggestion()
+        })
+    }
+
+    pub fn diff_context(
+        &self,
+        path: PathBuf,
+        request: DiffContextRequest,
+    ) -> RuntimeFuture<Vec<DiffLine>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
+        })
+    }
+
+    pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.load(path, ReadOperation::ImageBlob { oid }).await?.into_image_blob()
+        })
+    }
+
+    pub fn review_file_diff(
+        &self,
+        path: PathBuf,
+        base_oid: String,
+        head_oid: String,
+        file: String,
+        previous_path: Option<String>,
+    ) -> RuntimeFuture<Option<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(
+                    path,
+                    ReadOperation::ReviewFileDiff { base_oid, head_oid, path: file, previous_path },
+                )
+                .await?
+                .into_review_file_diff()
+        })
+    }
+
+    pub fn review_files(
+        &self,
+        path: PathBuf,
+        base_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<Vec<LocalReviewFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .load(path, ReadOperation::ReviewFiles { base_oid, head_oid })
+                .await?
+                .into_review_files()
+        })
+    }
+
+    pub fn watch(&self, path: PathBuf) -> RuntimeFuture<HubSubscription> {
+        let hub = self.watches.clone();
+        run_on(&self.handle, async move {
+            local_path(&path)?;
+            run_blocking(WATCH_OPERATION, move || hub.subscribe(&path)).await
+        })
+    }
+}
+
+fn within_path(file: &DiffFileSummary, limit: &str) -> bool {
+    [&file.old_path, &file.new_path].into_iter().flatten().any(|path| {
+        path.strip_prefix(limit).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+async fn resolve_revision(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    revision: String,
+) -> Result<String> {
+    session
+        .load(path.to_path_buf(), ReadOperation::ResolveRevision { revision })
+        .await?
+        .into_resolve_revision()
+}
+
+async fn history_range(
+    session: &Arc<DashboardSession>,
+    path: PathBuf,
+    base: String,
+    head: String,
+) -> Result<HistorySearchOutcome> {
+    let operation = ReadOperation::LogPage {
+        request: GraphPageRequest {
+            seed_filter: Some(GraphSeedFilter { hidden_refs: vec![base], solo_ref: None }),
+            pinned_sha: None,
+            cursor: None,
+            limit: HISTORY_RANGE_LIMIT,
+        },
+        positive_refs: vec![head],
+        filter: git_engine::LogFilter::default(),
+        graph: false,
+        oneline: false,
+        cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+    };
+    let page = session.load(path, operation).await?.into_log_page()?;
+    Ok(HistorySearchOutcome {
+        examined: u32::try_from(page.nodes.len())
+            .map_err(|error| Error::Validation { reason: error.to_string() })?,
+        truncated: page.has_more || page.truncation.is_some(),
+        hits: page
+            .nodes
+            .into_iter()
+            .map(|node| HistorySearchHit { sha: node.sha, summary: node.summary })
+            .collect(),
+    })
+}

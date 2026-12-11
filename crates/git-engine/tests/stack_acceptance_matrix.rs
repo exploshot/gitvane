@@ -94,7 +94,13 @@ fn acceptance_matrix_is_populated_unique_and_covers_every_import_tool() {
 }
 
 fn preview(fixture: &GraphFixture) -> shared_types::StackPreview {
-    preview_restack(fixture.path(), &fixture.validated(), STACK_RESTACK_MAX_REPLAY_COMMITS).unwrap()
+    preview_restack(
+        fixture.path(),
+        &fixture.validated(),
+        STACK_RESTACK_MAX_REPLAY_COMMITS,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap()
 }
 
 fn assert_affected_refs_unchanged(fixture: &GraphFixture, expected: usize) {
@@ -297,6 +303,7 @@ fn context<'a>(fixture: &'a GraphFixture) -> StackRestackContext<'a> {
         worktree_root: fixture.git.root(),
         now_unix_ms: NOW_UNIX_MS,
         synthetic_anchor_max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
+        structural_policy: git_engine::StructuralPolicy::Enabled,
     }
 }
 

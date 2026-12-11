@@ -1,0 +1,128 @@
+use std::cmp::Ordering;
+use std::path::Path;
+
+pub use dependency_insights::policy::{RiskGroup, UpdateKind, UpdateStatus, compare_versions};
+use dependency_insights::policy::{extended_until, parse_version, update_kind, validate_policy};
+pub use dependency_insights::severity::{SeverityBand, band as severity_band};
+use shared_errors::{Error, Result};
+use shared_types::{
+    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, PolicyGroup, PolicyKind,
+};
+use store::{SqlStore, get_dependency_policy_state, update_dependency_policy_state};
+use workspace_runtime::repository_settings::identity;
+
+const UNKNOWN_POLICY: &str = "no dependency policy in that group";
+const WAIVER_DRAFT_REQUIRED: &str = "advisory waivers are saved through their policy";
+pub(crate) const MILLIS_PER_DAY: i64 = 86_400_000;
+
+fn head_of(draft: &DependencyPolicyDraft, today: i64) -> DependencyPolicy {
+    DependencyPolicy {
+        head_kind: draft.kind,
+        kind: draft.kind,
+        ecosystem: draft.ecosystem,
+        package: draft.package.clone(),
+        manifest: draft.manifest.clone(),
+        version: draft.version.clone(),
+        until_day: draft.until_day,
+        reason: draft.reason.clone(),
+        scope: draft.scope,
+        set_by: draft.set_by.clone(),
+        set_at_day: today,
+        next_version: draft.next_version.clone(),
+        advisory: None,
+    }
+}
+
+fn waivers_of(
+    draft: &DependencyPolicyDraft,
+    head: &DependencyPolicy,
+) -> Result<Vec<DependencyPolicy>> {
+    let Some(waiver) = &draft.waiver else { return Ok(Vec::new()) };
+    waiver
+        .advisories
+        .iter()
+        .map(|advisory| {
+            let policy = DependencyPolicy {
+                kind: PolicyKind::Waiver,
+                reason: waiver.reason.clone(),
+                next_version: None,
+                advisory: Some(advisory.clone()),
+                ..head.clone()
+            };
+            validate_policy(&policy, waiver.acknowledged, head.set_at_day)?;
+            Ok(policy)
+        })
+        .collect()
+}
+
+fn build(draft: &DependencyPolicyDraft, today: i64) -> Result<Vec<DependencyPolicy>> {
+    if draft.kind == PolicyKind::Waiver {
+        return Err(Error::Validation { reason: WAIVER_DRAFT_REQUIRED.to_owned() });
+    }
+    let head = head_of(draft, today);
+    validate_policy(&head, true, today)?;
+    let waivers = waivers_of(draft, &head)?;
+    Ok([vec![head], waivers].concat())
+}
+
+pub fn read(store: &SqlStore, common_directory: &Path) -> Result<DependencyPolicyState> {
+    get_dependency_policy_state(store, identity(common_directory)?)
+}
+
+pub fn save(
+    store: &SqlStore,
+    common_directory: &Path,
+    draft: &DependencyPolicyDraft,
+    today: i64,
+) -> Result<()> {
+    let group = draft.group();
+    let records = build(draft, today)?;
+    update_dependency_policy_state(store, identity(common_directory)?, |state| {
+        state.policies.retain(|policy| !policy.in_group(&group));
+        state.policies.extend(records.iter().cloned());
+        Ok(())
+    })
+}
+
+pub fn remove(store: &SqlStore, common_directory: &Path, group: &PolicyGroup) -> Result<()> {
+    update_dependency_policy_state(store, identity(common_directory)?, |state| {
+        ensure_group(state, group)?;
+        state.policies.retain(|policy| !policy.in_group(group));
+        Ok(())
+    })
+}
+
+pub fn extend(
+    store: &SqlStore,
+    common_directory: &Path,
+    group: &PolicyGroup,
+    today: i64,
+) -> Result<i64> {
+    update_dependency_policy_state(store, identity(common_directory)?, |state| {
+        ensure_group(state, group)?;
+        let members: Vec<&DependencyPolicy> =
+            state.policies.iter().filter(|policy| policy.in_group(group)).collect();
+        let until = extended_until(&members, today)?;
+        for policy in state.policies.iter_mut().filter(|policy| policy.in_group(group)) {
+            policy.until_day = Some(until);
+        }
+        Ok(until)
+    })
+}
+
+fn ensure_group(state: &DependencyPolicyState, group: &PolicyGroup) -> Result<()> {
+    if state.policies.iter().any(|policy| policy.in_group(group)) {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: UNKNOWN_POLICY.to_owned() })
+    }
+}
+
+pub fn change_update_kind(from: &str, to: &str) -> Option<UpdateKind> {
+    let (from, to) = (parse_version(from).ok()?, parse_version(to).ok()?);
+    match from.cmp(&to) {
+        Ordering::Less => Some(update_kind(&from, &to)),
+        Ordering::Greater => Some(update_kind(&to, &from)),
+        Ordering::Equal => None,
+    }
+}

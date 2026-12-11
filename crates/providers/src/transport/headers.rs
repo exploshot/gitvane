@@ -5,14 +5,17 @@ use shared_errors::{Error, Result};
 use shared_types::pull_request_inbox::MAX_CONDITIONAL_VALIDATOR_BYTES;
 
 use crate::contract::time::Timestamp;
+use crate::retry_after::{ParsedRetryAfter, RetryAfterParseError, parse_retry_after};
 
 pub const MAX_HEADER_DIGITS: usize = 18;
-const MAX_RETRY_AFTER_DATE_BYTES: usize = 128;
 const MALFORMED_RETRY_AFTER_DATE: &str = "provider retry-after date is malformed";
+const MALFORMED_SERVER_DATE: &str = "provider date header is malformed";
+pub const DATE_HEADER: &str = "date";
 pub const RATE_LIMIT_LIMIT_HEADERS: [&str; 2] = ["x-ratelimit-limit", "ratelimit-limit"];
 pub const RATE_LIMIT_REMAINING_HEADERS: [&str; 2] =
     ["x-ratelimit-remaining", "ratelimit-remaining"];
 pub const RATE_LIMIT_RESET_HEADERS: [&str; 2] = ["x-ratelimit-reset", "ratelimit-reset"];
+pub const RATE_LIMIT_RESOURCE_HEADER: &str = "x-ratelimit-resource";
 pub const RETRY_AFTER_HEADER: &str = "retry-after";
 pub const ETAG_HEADER: &str = "etag";
 pub const LAST_MODIFIED_HEADER: &str = "last-modified";
@@ -93,30 +96,41 @@ fn resolved(reading: HeaderReading) -> Result<Option<u64>> {
     }
 }
 
-pub fn numeric_header(headers: &HeaderMap, name: &str) -> Result<Option<u64>> {
-    resolved(read_numeric_header(headers, name))
-}
-
 pub fn first_numeric_header(headers: &HeaderMap, names: &[&str]) -> Result<Option<u64>> {
     resolved(read_first_numeric_header(headers, names))
 }
 
 pub fn retry_after_date_seconds(raw: &[u8], now: &Timestamp) -> Result<u64> {
-    if raw.len() > MAX_RETRY_AFTER_DATE_BYTES {
-        return Err(Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() });
+    if !raw.is_empty() && raw.iter().all(u8::is_ascii_digit) {
+        return Err(malformed_retry_after_date());
     }
-    let value = std::str::from_utf8(raw)
-        .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?;
-    let date = httpdate::parse_http_date(value)
-        .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?;
-    if date < UNIX_EPOCH {
-        return Ok(0);
+    let reference_time = UNIX_EPOCH
+        .checked_add(Duration::from_secs(now.seconds_since_epoch()))
+        .ok_or_else(malformed_retry_after_date)?;
+    match parse_retry_after(raw, reference_time) {
+        Ok(ParsedRetryAfter::Seconds(seconds)) => Ok(seconds),
+        Ok(ParsedRetryAfter::Overflow) | Err(RetryAfterParseError::Invalid) => {
+            Err(malformed_retry_after_date())
+        }
     }
-    let seconds = date
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() })?
-        .as_secs();
-    Ok(seconds.saturating_sub(now.seconds_since_epoch()))
+}
+
+fn malformed_retry_after_date() -> Error {
+    Error::Validation { reason: MALFORMED_RETRY_AFTER_DATE.to_owned() }
+}
+
+pub fn server_date_seconds(headers: &HeaderMap) -> Result<Option<i64>> {
+    let Some(value) = headers.get(DATE_HEADER) else {
+        return Ok(None);
+    };
+    let malformed = || Error::Validation { reason: MALFORMED_SERVER_DATE.to_owned() };
+    if value.len() > crate::retry_after::MAX_RETRY_AFTER_BYTES {
+        return Err(malformed());
+    }
+    let text = value.to_str().map_err(|_| malformed())?;
+    let date = httpdate::parse_http_date(text).map_err(|_| malformed())?;
+    let seconds = date.duration_since(UNIX_EPOCH).map_err(|_| malformed())?.as_secs();
+    i64::try_from(seconds).map(Some).map_err(|_| malformed())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

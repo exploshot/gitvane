@@ -1,0 +1,66 @@
+use serde::{Deserialize, Serialize};
+use shared_errors::Result;
+use shared_types::{
+    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_RESOLVER_VERSION, DependencyInventoryRead,
+    Ecosystem,
+};
+
+use crate::engine::{DEPENDENCY_INVENTORY, Engine, RecordKey, WriteSet};
+use crate::error::store_err;
+
+const INVENTORY_SUBJECT: &str = DEPENDENCY_INVENTORY.name();
+const ECOSYSTEM_SEPARATOR: &str = ",";
+pub const MAX_INVENTORIES_PER_REPOSITORY: usize = 4;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CachedDependencyInventory(Vec<u8>);
+
+fn inventory_key(repository_id: &str, commit_oid: &str, ecosystems: &[Ecosystem]) -> RecordKey {
+    let mut names = ecosystems.iter().map(|ecosystem| ecosystem.name()).collect::<Vec<_>>();
+    names.sort_unstable();
+    RecordKey::new()
+        .text(repository_id)
+        .text(commit_oid)
+        .u32(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)
+        .u32(DEPENDENCY_RESOLVER_VERSION)
+        .text(&names.join(ECOSYSTEM_SEPARATOR))
+}
+
+pub fn get_dependency_inventory(
+    engine: &Engine,
+    repository_id: &str,
+    commit_oid: &str,
+    ecosystems: &[Ecosystem],
+) -> Result<Option<DependencyInventoryRead>> {
+    let key = inventory_key(repository_id, commit_oid, ecosystems);
+    engine
+        .snapshot()?
+        .get(&DEPENDENCY_INVENTORY, &key)?
+        .map(|record| {
+            serde_json::from_slice(&record.value.0).map_err(store_err("decode", INVENTORY_SUBJECT))
+        })
+        .transpose()
+}
+
+pub fn put_dependency_inventory(
+    engine: &Engine,
+    repository_id: &str,
+    commit_oid: &str,
+    ecosystems: &[Ecosystem],
+    read: &DependencyInventoryRead,
+) -> Result<()> {
+    let key = inventory_key(repository_id, commit_oid, ecosystems);
+    let mut existing = engine
+        .snapshot()?
+        .scan_prefix(&DEPENDENCY_INVENTORY, &RecordKey::new().text(repository_id))?;
+    existing.retain(|(existing_key, _)| *existing_key != key);
+    existing.sort_by_key(|(_, record)| std::cmp::Reverse(record.version));
+    let mut set = WriteSet::new();
+    for (stale_key, _) in existing.iter().skip(MAX_INVENTORIES_PER_REPOSITORY - 1) {
+        set.delete(&DEPENDENCY_INVENTORY, stale_key)?;
+    }
+    let encoded = serde_json::to_vec(read).map_err(store_err("encode", INVENTORY_SUBJECT))?;
+    set.put(&DEPENDENCY_INVENTORY, &key, &CachedDependencyInventory(encoded))?;
+    engine.submit(set)?.wait()?;
+    Ok(())
+}

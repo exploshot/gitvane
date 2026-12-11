@@ -216,7 +216,7 @@ impl DaemonWatchHub {
                 })
                 .and_then(|pending| sink.publish(pending));
                 if enqueued.is_err()
-                    && (event_cancelled.load(Ordering::Acquire) || sink.closure_requested())
+                    && (event_cancelled.load(Ordering::Acquire) || sink.closure_requested()?)
                 {
                     cancelled.store(true, Ordering::Release);
                 }
@@ -243,14 +243,19 @@ impl DaemonWatchHub {
         let native = Arc::clone(&self.native);
         let cleanup = tokio::task::spawn_blocking(move || native.release_window(&owner_id))
             .await
-            .map_err(|_| invalid("remote watcher cleanup failed"))?;
+            .map_err(|_| invalid("remote watcher cleanup failed"))
+            .and_then(|result| result);
         let inactive = repository.checkpoint().is_err();
-        if (result.is_err() && !inactive)
-            || cleanup.is_err()
-            || queue_closed.is_err()
-            || route_removed.is_err()
-        {
-            sink.discontinue();
+        let watch_failed = result.is_err() && !inactive;
+        let cleanup_failed = cleanup.is_err() || queue_closed.is_err() || route_removed.is_err();
+        if watch_failed || cleanup_failed {
+            let owner = &queue.binding().owner;
+            sink.publish_discontinuity(
+                &owner.session,
+                &owner.incarnation,
+                &owner.grant,
+                InvalidationKind::ResyncRequired,
+            )?;
         }
         cleanup?;
         route_removed?;
@@ -331,15 +336,23 @@ impl DaemonWatchHub {
         let snapshot_reader = Arc::clone(&reader);
         let snapshot = self
             .scheduler
-            .run(GitOperationKind::Read, None, None, move |job| {
-                job.checkpoint()?;
-                check_active(&authority, &cancelled)?;
-                scope.validate_repository_admission(&admission)?;
-                snapshot_reader
-                    .lock()
-                    .map_err(|_| invalid("remote snapshot reader unavailable"))?
-                    .snapshot()
-            })
+            .run(
+                GitOperationKind::BackgroundRead,
+                Some(admission.common().to_path_buf()),
+                Some(workspace_runtime::jobs::named_job_for_scope(
+                    "remote-watch-snapshot",
+                    admission.common(),
+                )?),
+                move |job| {
+                    job.checkpoint()?;
+                    check_active(&authority, &cancelled)?;
+                    scope.validate_repository_admission(&admission)?;
+                    snapshot_reader
+                        .lock()
+                        .map_err(|_| invalid("remote snapshot reader unavailable"))?
+                        .snapshot()
+                },
+            )
             .await?;
         Ok((reader, snapshot))
     }
@@ -356,15 +369,23 @@ impl DaemonWatchHub {
         let admission = repository.admission();
         let authority = repository.clone();
         self.scheduler
-            .run(GitOperationKind::Read, None, None, move |job| {
-                job.checkpoint()?;
-                check_active(&authority, &cancelled)?;
-                scope.validate_repository_admission(&admission)?;
-                reader
-                    .lock()
-                    .map_err(|_| invalid("remote snapshot reader unavailable"))?
-                    .snapshot_after_changes(&previous, ref_changes.as_deref())
-            })
+            .run(
+                GitOperationKind::BackgroundRead,
+                Some(admission.common().to_path_buf()),
+                Some(workspace_runtime::jobs::named_job_for_scope(
+                    "remote-watch-update",
+                    admission.common(),
+                )?),
+                move |job| {
+                    job.checkpoint()?;
+                    check_active(&authority, &cancelled)?;
+                    scope.validate_repository_admission(&admission)?;
+                    reader
+                        .lock()
+                        .map_err(|_| invalid("remote snapshot reader unavailable"))?
+                        .snapshot_after_changes(&previous, ref_changes.as_deref())
+                },
+            )
             .await
     }
 }

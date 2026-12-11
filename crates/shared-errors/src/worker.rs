@@ -34,6 +34,19 @@ pub enum WorkerError {
     },
 }
 
+impl WorkerError {
+    pub fn repository_unavailable(&self) -> Option<crate::Error> {
+        match self {
+            Self::Operation(error) if error.is_repository_unavailable() => Some(error.clone()),
+            Self::StoppingFailed { cause, completion }
+            | Self::ReleaseFailed { cause, release: completion } => {
+                cause.repository_unavailable().or_else(|| completion.repository_unavailable())
+            }
+            _ => None,
+        }
+    }
+}
+
 pub type WorkerResult<T> = core::result::Result<T, WorkerError>;
 
 #[derive(Debug, thiserror::Error)]
@@ -41,5 +54,5 @@ pub type WorkerResult<T> = core::result::Result<T, WorkerError>;
 pub struct WorkerProcessWaitError<T: std::fmt::Debug> {
     pub outcome: Option<T>,
     #[source]
-    pub error: WorkerError,
+    pub error: Box<WorkerError>,
 }

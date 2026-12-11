@@ -1,22 +1,54 @@
-use crate::index_lock_retry::{IndexAttempt, IndexLockWait, SystemIndexLockWait, retry_index_lock};
-use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
+use crate::index_lock_retry::{IndexAttempt, SystemIndexLockWait, retry_index_lock};
+use git2::{ErrorCode, ObjectType, Oid, Repository, RepositoryState, Status, StatusOptions};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+use shared_types::{MergeState, RepositoryStatus, StatusEntry, WorkingTreeStatus};
 use std::collections::BTreeSet;
-use std::io::Read;
-use std::path::Path;
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 use sha1::{Digest, Sha1};
 
-use crate::repository::{git_err, open_repository};
+use crate::agent_snapshot::INDEX_FILE;
+use crate::git_environment::{
+    GitEnvironmentPolicy, capture_capped_output, select_repository_location,
+};
+use crate::repository::{git_err, open_repository, with_read_repository};
 
+const REFRESH_MARKER_FILE: &str = "gitvane-status-refresh";
+const GIT_PROGRAM: &str = "git";
+const STATUS_CLI_ARGS: [&str; 6] =
+    ["-c", "core.fsmonitor=false", "status", "--porcelain=v2", "-z", "--renames"];
+const NO_OPTIONAL_LOCKS: &str = "--no-optional-locks";
+const STATUS_STAT_REFRESH_THRESHOLD: Duration = Duration::from_millis(100);
+const MAX_STATUS_CLI_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+const MAX_STATUS_CLI_ERROR_BYTES: usize = 64 * 1024;
+const STATUS_RECORD_SEPARATOR: u8 = 0;
+const STATUS_FIELD_SEPARATOR: u8 = b' ';
+const STATUS_ORDINARY_FIELDS: usize = 9;
+const STATUS_RENAMED_FIELDS: usize = 10;
+const STATUS_UNMERGED_FIELDS: usize = 11;
+const STATUS_PLAIN_FIELDS: usize = 2;
+const STATUS_CODE_FIELD: usize = 1;
+const STATUS_ORDINARY_PATH_FIELD: usize = 8;
+const STATUS_RENAMED_PATH_FIELD: usize = 9;
+const STATUS_UNMERGED_PATH_FIELD: usize = 10;
+const STATUS_PLAIN_PATH_FIELD: usize = 1;
+const STATUS_CODE_BYTES: usize = 2;
+const STATUS_MALFORMED: &str = "git status returned a malformed record";
 const STATUSES_OPERATION: &str = "statuses";
 const STATUS_INDEX_OPERATION: &str = "status_index";
 const STATUS_BLOB_OPERATION: &str = "status_blob";
 const STATUS_FILE_OPERATION: &str = "status_file";
 const INDEX_STAGE_NORMAL: i32 = 0;
 const INDEX_LOCK_FILE: &str = "index.lock";
+const MERGE_HEAD_REF: &str = "MERGE_HEAD";
+const MERGE_HEAD_OID_HEX_BYTES: u64 = 40;
+const MERGE_HEAD_LINE_FEED_BYTES: u64 = 1;
+const MAX_MERGE_HEAD_BYTES: u64 = MERGE_HEAD_OID_HEX_BYTES + MERGE_HEAD_LINE_FEED_BYTES;
 const STATUS_CONFIG_OPERATION: &str = "status_config";
 const SHOW_UNTRACKED_FILES_KEY: &str = "status.showUntrackedFiles";
 const SHOW_UNTRACKED_FILES_NO: &str = "no";
@@ -28,6 +60,7 @@ const STATUS_HASH_CHUNK_BYTES: usize = 64 * 1024;
 const STATUS_SNAPSHOT_PATH_LIMIT: &str = "status snapshot requests exceed the path limit";
 const STATUS_SNAPSHOT_HASH_LIMIT: &str = "status snapshot requests exceed the hash byte limit";
 const STATUS_SNAPSHOT_FILE_CHANGED: &str = "working file changed while hashing its status";
+const IGNORED_STATUS_PATH_EMPTY: &str = "ignored status path is empty";
 
 enum UntrackedFilesMode {
     No,
@@ -107,7 +140,7 @@ pub fn get_status_snapshot_with_checkpoint(
             }
         }
     }
-    let status = get_repository_status_with_retry(repo_path, &mut SystemIndexLockWait, checkpoint)?;
+    let status = get_repository_status(repo_path)?;
     checkpoint()?;
     let index = repo.index().map_err(|error| git_err(STATUS_INDEX_OPERATION, error))?;
     let mut identities = Vec::with_capacity(selected.len());
@@ -214,15 +247,58 @@ fn hash_workdir_file(
 }
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
-    get_repository_status_with_retry(repo_path, &mut SystemIndexLockWait, || Ok(()))
+    with_read_repository(repo_path, |repo| {
+        if repo.workdir().is_none() {
+            return Err(Error::RepositoryPathUnavailable { path: PathBuf::from(repo_path) });
+        }
+        let (head, head_sha, detached) = head_info(repo)?;
+        let merge_state = merge_state(repo)?;
+        let untracked_mode = untracked_files_mode(repo)?;
+        let entries = cli_status_entries(repo, &untracked_mode, false)?;
+        Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
+    })
 }
 
-pub(crate) fn worktree_ignored_path_count(repo: &Repository) -> Result<usize, Error> {
+pub(crate) fn worktree_ignored_path_count(
+    repo: &Repository,
+    exclude_submodules: bool,
+) -> Result<usize, Error> {
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .include_ignored(true)
+        .recurse_ignored_dirs(true)
+        .exclude_submodules(exclude_submodules);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    Ok(statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)).count())
+}
+
+pub fn ignored_worktree_top_level_paths(worktree_path: &str) -> Result<Vec<String>, Error> {
+    let repo = open_repository(worktree_path)?;
     let mut options = StatusOptions::new();
     options.include_untracked(true).include_ignored(true).recurse_ignored_dirs(true);
     let statuses =
         repo.statuses(Some(&mut options)).map_err(|error| git_err(STATUSES_OPERATION, error))?;
-    Ok(statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)).count())
+    let mut paths = BTreeSet::new();
+    for entry in statuses.iter().filter(|entry| entry.status().contains(Status::IGNORED)) {
+        let path = std::str::from_utf8(entry.path_bytes()).map_err(|error| Error::Git {
+            operation: STATUSES_OPERATION,
+            detail: error.to_string(),
+        })?;
+        let top_level = path.split('/').next().ok_or_else(|| Error::Git {
+            operation: STATUSES_OPERATION,
+            detail: IGNORED_STATUS_PATH_EMPTY.to_owned(),
+        })?;
+        if top_level.is_empty() {
+            return Err(Error::Git {
+                operation: STATUSES_OPERATION,
+                detail: IGNORED_STATUS_PATH_EMPTY.to_owned(),
+            });
+        }
+        paths.insert(top_level.to_owned());
+    }
+    Ok(paths.into_iter().collect())
 }
 
 pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Error> {
@@ -245,62 +321,87 @@ pub(crate) fn worktree_has_tracked_changes(repo_path: &str) -> Result<bool, Erro
     })
 }
 
-pub fn get_repository_status_with_retry(
-    repo_path: &str,
-    policy: &mut impl IndexLockWait,
-    checkpoint: impl Fn() -> Result<(), Error>,
-) -> Result<RepositoryStatus, Error> {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InProgressOperations {
+    pub merging: bool,
+    pub rebasing: bool,
+    pub cherry_picking: bool,
+    pub reverting: bool,
+}
+
+pub fn in_progress_operations(repo_path: &str) -> Result<InProgressOperations, Error> {
     let repo = open_repository(repo_path)?;
-    retry_index_lock(repo_path, policy, &checkpoint, || {
-        let (head, head_sha, detached) = head_info(&repo)?;
-        let untracked_mode = untracked_files_mode(&repo)?;
-
-        let mut options = StatusOptions::new();
-        options
-            .include_untracked(!matches!(untracked_mode, UntrackedFilesMode::No))
-            .recurse_untracked_dirs(matches!(untracked_mode, UntrackedFilesMode::All))
-            .renames_head_to_index(true)
-            .renames_index_to_workdir(true);
-
-        let statuses = match repo.statuses(Some(&mut options)) {
-            Ok(statuses) => statuses,
-            Err(error)
-                if error.code() == git2::ErrorCode::Locked
-                    && repo.path().join(INDEX_LOCK_FILE).exists() =>
-            {
-                return Ok(IndexAttempt::Locked);
-            }
-            Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
-        };
-
-        let mut entries = Vec::with_capacity(statuses.len());
-        for entry in statuses.iter() {
-            let status = entry.status();
-            if status == Status::CURRENT {
-                continue;
-            }
-
-            let path = crate::path_identity::encode(entry.path_bytes());
-
-            let orig_path = rename_source(&entry, &path);
-
-            entries.push(StatusEntry {
-                path,
-                orig_path,
-                index_status: index_status(status),
-                worktree_status: worktree_status(status),
-            });
-        }
-
-        Ok(IndexAttempt::Complete(RepositoryStatus { head, head_sha, detached, entries }))
+    Ok(InProgressOperations {
+        merging: repo.state() == RepositoryState::Merge,
+        rebasing: crate::native_rebase::native_rebase_state(&repo),
+        cherry_picking: crate::cherry_pick::is_cherry_pick(&repo),
+        reverting: crate::revert::is_revert(&repo),
     })
 }
 
-fn rename_source(entry: &git2::StatusEntry, current_path: &str) -> Option<String> {
-    let from_index = entry.head_to_index().and_then(|delta| delta.old_file().path_bytes());
-    let from_workdir = entry.index_to_workdir().and_then(|delta| delta.old_file().path_bytes());
-
-    from_index.or(from_workdir).map(crate::path_identity::encode).filter(|old| old != current_path)
+fn merge_state(repo: &Repository) -> Result<Option<MergeState>, Error> {
+    if repo.state() != RepositoryState::Merge {
+        return Ok(None);
+    }
+    let path = repo.path().join(MERGE_HEAD_REF);
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .map_err(|error| Error::Repo {
+            operation: STATUSES_OPERATION,
+            path: Some(path.clone()),
+            detail: error.to_string(),
+        })?
+        .take(MAX_MERGE_HEAD_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|error| Error::Repo {
+            operation: STATUSES_OPERATION,
+            path: Some(path),
+            detail: error.to_string(),
+        })?;
+    let merge_head_text = match text.strip_suffix('\n') {
+        Some(value) => value,
+        None => text.as_str(),
+    };
+    if merge_head_text.len() as u64 != MERGE_HEAD_OID_HEX_BYTES {
+        return Ok(Some(MergeState { source_ref: None }));
+    }
+    let merge_head = match Oid::from_str(merge_head_text) {
+        Ok(oid) => oid,
+        Err(_) => return Ok(Some(MergeState { source_ref: None })),
+    };
+    if repo.find_commit(merge_head).is_err() {
+        return Ok(Some(MergeState { source_ref: None }));
+    }
+    let branches = repo.branches(None).map_err(|error| git_err(STATUSES_OPERATION, error))?;
+    let mut local_source_ref = None;
+    let mut local_source_ref_ambiguous = false;
+    let mut remote_source_ref = None;
+    let mut remote_source_ref_ambiguous = false;
+    for branch in branches {
+        let (branch, branch_type) = branch.map_err(|error| git_err(STATUSES_OPERATION, error))?;
+        if branch.is_head() || branch.get().target() != Some(merge_head) {
+            continue;
+        }
+        let name = branch.get().name().map_err(|error| git_err(STATUSES_OPERATION, error))?;
+        let (source_ref, ambiguous) = match branch_type {
+            git2::BranchType::Local => (&mut local_source_ref, &mut local_source_ref_ambiguous),
+            git2::BranchType::Remote => (&mut remote_source_ref, &mut remote_source_ref_ambiguous),
+        };
+        if source_ref.is_some() {
+            *ambiguous = true;
+        } else {
+            *source_ref = Some(name.to_owned());
+        }
+    }
+    let source_ref = match (local_source_ref, local_source_ref_ambiguous) {
+        (Some(source_ref), false) => Some(source_ref),
+        (Some(_), true) => None,
+        (None, _) => match (remote_source_ref, remote_source_ref_ambiguous) {
+            (Some(source_ref), false) => Some(source_ref),
+            _ => None,
+        },
+    };
+    Ok(Some(MergeState { source_ref }))
 }
 
 fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool), Error> {
@@ -330,40 +431,201 @@ fn head_info(repo: &Repository) -> Result<(Option<String>, Option<String>, bool)
     }
 }
 
-fn index_status(status: Status) -> WorkingTreeStatus {
-    if status.contains(Status::CONFLICTED) {
-        WorkingTreeStatus::Conflicted
-    } else if status.contains(Status::INDEX_NEW) {
-        WorkingTreeStatus::Added
-    } else if status.contains(Status::INDEX_MODIFIED) {
-        WorkingTreeStatus::Modified
-    } else if status.contains(Status::INDEX_DELETED) {
-        WorkingTreeStatus::Deleted
-    } else if status.contains(Status::INDEX_RENAMED) {
-        WorkingTreeStatus::Renamed
-    } else if status.contains(Status::INDEX_TYPECHANGE) {
-        WorkingTreeStatus::Modified
-    } else {
-        WorkingTreeStatus::Unmodified
+pub(crate) fn dirty_workdir_paths(
+    repo: &Repository,
+    include_untracked: bool,
+    include_staged: bool,
+) -> Result<Vec<Vec<u8>>, Error> {
+    let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
+    let mut paths = Vec::new();
+    for entry in cli_status_entries(repo, &mode, false)? {
+        let staged = include_staged && !matches!(entry.index_status, WorkingTreeStatus::Unmodified);
+        if matches!(entry.worktree_status, WorkingTreeStatus::Unmodified) && !staged {
+            continue;
+        }
+        paths.push(crate::path_identity::decode(&entry.path)?);
+        if let Some(original) = entry.orig_path.filter(|_| staged) {
+            paths.push(crate::path_identity::decode(&original)?);
+        }
+    }
+    Ok(paths)
+}
+
+pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEntry>, Error> {
+    cli_status_entries(repo, &UntrackedFilesMode::Normal, false)
+}
+
+fn status_io_error(path: PathBuf, error: std::io::Error) -> Error {
+    Error::Repo { operation: STATUSES_OPERATION, path: Some(path), detail: error.to_string() }
+}
+
+fn marker_unrecordable(kind: ErrorKind) -> bool {
+    matches!(kind, ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem)
+}
+
+fn index_identity(repo: &Repository) -> Result<Option<String>, Error> {
+    let path = repo.path().join(INDEX_FILE);
+    match std::fs::metadata(&path) {
+        Ok(metadata) => {
+            Ok(Some(format!("{} {} {}", metadata.mtime(), metadata.mtime_nsec(), metadata.len())))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(status_io_error(path, error)),
     }
 }
 
-fn worktree_status(status: Status) -> WorkingTreeStatus {
-    if status.contains(Status::CONFLICTED) {
-        WorkingTreeStatus::Conflicted
-    } else if status.contains(Status::WT_NEW) {
-        WorkingTreeStatus::Untracked
-    } else if status.contains(Status::WT_MODIFIED) {
-        WorkingTreeStatus::Modified
-    } else if status.contains(Status::WT_DELETED) {
-        WorkingTreeStatus::Deleted
-    } else if status.contains(Status::WT_RENAMED) {
-        WorkingTreeStatus::Renamed
-    } else if status.contains(Status::WT_TYPECHANGE) {
-        WorkingTreeStatus::Modified
-    } else if status.contains(Status::IGNORED) {
-        WorkingTreeStatus::Ignored
-    } else {
-        WorkingTreeStatus::Unmodified
+fn index_changed_since_refresh(repo: &Repository, current: &str) -> Result<bool, Error> {
+    let path = repo.path().join(REFRESH_MARKER_FILE);
+    match std::fs::read(&path) {
+        Ok(recorded) => Ok(recorded != current.as_bytes()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) if marker_unrecordable(error.kind()) => Ok(false),
+        Err(error) => Err(status_io_error(path, error)),
+    }
+}
+
+fn marker_writable(repo: &Repository) -> Result<bool, Error> {
+    let path = repo.path().join(REFRESH_MARKER_FILE);
+    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        Ok(_) => Ok(true),
+        Err(error) if marker_unrecordable(error.kind()) => Ok(false),
+        Err(error) => Err(status_io_error(path, error)),
+    }
+}
+
+fn record_refreshed_index(repo: &Repository) -> Result<(), Error> {
+    let Some(current) = index_identity(repo)? else {
+        return Ok(());
+    };
+    let path = repo.path().join(REFRESH_MARKER_FILE);
+    std::fs::write(&path, current).map_err(|error| status_io_error(path, error))
+}
+
+fn cli_status_entries(
+    repo: &Repository,
+    untracked_mode: &UntrackedFilesMode,
+    refresh_index: bool,
+) -> Result<Vec<StatusEntry>, Error> {
+    let started = Instant::now();
+    let mut command = Command::new(GIT_PROGRAM);
+    select_repository_location(&mut command, repo, GitEnvironmentPolicy::ScrubInherited)?;
+    if !refresh_index {
+        command.arg(NO_OPTIONAL_LOCKS);
+    }
+    command.args(STATUS_CLI_ARGS).arg(match untracked_mode {
+        UntrackedFilesMode::No => "--untracked-files=no",
+        UntrackedFilesMode::Normal => "--untracked-files=normal",
+        UntrackedFilesMode::All => "--untracked-files=all",
+    });
+    let output = capture_capped_output(
+        &mut command,
+        STATUSES_OPERATION,
+        Some(MAX_STATUS_CLI_OUTPUT_BYTES),
+        MAX_STATUS_CLI_ERROR_BYTES,
+    )?;
+    if !output.status.success() {
+        return Err(Error::Git {
+            operation: STATUSES_OPERATION,
+            detail: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    if !refresh_index
+        && started.elapsed() > STATUS_STAT_REFRESH_THRESHOLD
+        && let Some(current) = index_identity(repo)?
+        && index_changed_since_refresh(repo, &current)?
+        && marker_writable(repo)?
+    {
+        let refreshed = cli_status_entries(repo, untracked_mode, true)?;
+        record_refreshed_index(repo)?;
+        return Ok(refreshed);
+    }
+    let mut records = output.stdout.split(|byte| *byte == STATUS_RECORD_SEPARATOR);
+    let mut entries = Vec::new();
+    while let Some(record) = records.next() {
+        let Some(kind) = record.first() else {
+            continue;
+        };
+        let entry = match kind {
+            b'1' => {
+                let fields = status_fields(record, STATUS_ORDINARY_FIELDS)?;
+                status_entry(&fields, STATUS_ORDINARY_PATH_FIELD, None)?
+            }
+            b'2' => {
+                let fields = status_fields(record, STATUS_RENAMED_FIELDS)?;
+                let original = records.next().ok_or_else(status_malformed)?;
+                status_entry(
+                    &fields,
+                    STATUS_RENAMED_PATH_FIELD,
+                    Some(crate::path_identity::encode(original)),
+                )?
+            }
+            b'u' => {
+                let fields = status_fields(record, STATUS_UNMERGED_FIELDS)?;
+                let (index, worktree) = status_columns(fields[STATUS_CODE_FIELD])?;
+                StatusEntry {
+                    path: crate::path_identity::encode(fields[STATUS_UNMERGED_PATH_FIELD]),
+                    orig_path: None,
+                    index_status: index,
+                    worktree_status: worktree,
+                }
+            }
+            b'?' => {
+                let fields = status_fields(record, STATUS_PLAIN_FIELDS)?;
+                StatusEntry {
+                    path: crate::path_identity::encode(fields[STATUS_PLAIN_PATH_FIELD]),
+                    orig_path: None,
+                    index_status: WorkingTreeStatus::Unmodified,
+                    worktree_status: WorkingTreeStatus::Untracked,
+                }
+            }
+            _ => return Err(status_malformed()),
+        };
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
+fn status_malformed() -> Error {
+    Error::Git { operation: STATUSES_OPERATION, detail: STATUS_MALFORMED.to_owned() }
+}
+
+fn status_fields(record: &[u8], count: usize) -> Result<Vec<&[u8]>, Error> {
+    let fields: Vec<&[u8]> = record.splitn(count, |byte| *byte == STATUS_FIELD_SEPARATOR).collect();
+    if fields.len() == count { Ok(fields) } else { Err(status_malformed()) }
+}
+
+fn status_entry(
+    fields: &[&[u8]],
+    path_field: usize,
+    orig_path: Option<String>,
+) -> Result<StatusEntry, Error> {
+    let (index_status, worktree_status) = status_columns(fields[STATUS_CODE_FIELD])?;
+    let path = crate::path_identity::encode(fields[path_field]);
+    Ok(StatusEntry {
+        orig_path: orig_path.filter(|original| *original != path),
+        path,
+        index_status,
+        worktree_status,
+    })
+}
+
+fn status_columns(code: &[u8]) -> Result<(WorkingTreeStatus, WorkingTreeStatus), Error> {
+    if code.len() != STATUS_CODE_BYTES {
+        return Err(status_malformed());
+    }
+    Ok((status_code(code[0])?, status_code(code[1])?))
+}
+
+fn status_code(code: u8) -> Result<WorkingTreeStatus, Error> {
+    match code {
+        b'.' => Ok(WorkingTreeStatus::Unmodified),
+        b'M' => Ok(WorkingTreeStatus::Modified),
+        b'T' => Ok(WorkingTreeStatus::TypeChanged),
+        b'A' => Ok(WorkingTreeStatus::Added),
+        b'D' => Ok(WorkingTreeStatus::Deleted),
+        b'R' => Ok(WorkingTreeStatus::Renamed),
+        b'C' => Ok(WorkingTreeStatus::Copied),
+        b'U' => Ok(WorkingTreeStatus::Conflicted),
+        _ => Err(status_malformed()),
     }
 }

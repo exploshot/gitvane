@@ -1,0 +1,92 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    App, ClickEvent, Div, ElementId, FocusHandle, MouseDownEvent, MouseMoveEvent, Role,
+    SharedString, Stateful, Window, rgb,
+};
+
+use crate::theme;
+
+pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+pub type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+pub type MoveHandler = Box<dyn Fn(&MouseMoveEvent, &mut Window, &mut App)>;
+pub type ActionHandler<A> = Rc<dyn Fn(A, &mut App)>;
+
+pub fn pressable(
+    element: Div,
+    id: impl Into<ElementId>,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let element = element.id(id);
+    match on_click {
+        Some(handler) => element.cursor_pointer().on_click(handler),
+        None => element.opacity(theme::DISABLED_OPACITY),
+    }
+}
+
+pub fn press(
+    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Option<ClickHandler> {
+    Some(Box::new(handler))
+}
+
+pub fn press_if(
+    enabled: bool,
+    handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Option<ClickHandler> {
+    enabled.then(|| Box::new(handler) as ClickHandler)
+}
+
+pub fn named(element: Stateful<Div>, role: Role, name: impl Into<SharedString>) -> Stateful<Div> {
+    element.role(role).aria_label(name)
+}
+
+pub fn action_click<A: Clone + 'static>(
+    handler: &ActionHandler<A>,
+    action: A,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let handler = Rc::clone(handler);
+    move |_, _, cx| handler(action.clone(), cx)
+}
+
+pub fn control_chrome(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
+    let palette = theme::palette();
+    button.when(enabled, |button| {
+        button
+            .hover(|hover| hover.bg(rgb(palette.wash_hover)))
+            .active(|pressed| pressed.bg(palette.accent_bg.rgba()))
+    })
+}
+
+pub fn focus_ring(button: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
+    button.track_focus(focus).focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
+}
+
+pub type FocusWire<'a> = (&'a FocusRing, &'a App);
+
+#[derive(Default)]
+pub struct FocusRing {
+    handles: RefCell<HashMap<SharedString, FocusHandle>>,
+}
+
+impl FocusRing {
+    pub fn handle(&self, id: &SharedString, cx: &App) -> FocusHandle {
+        self.handles
+            .borrow_mut()
+            .entry(id.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    pub fn wrap(&self, button: Stateful<Div>, id: &SharedString, cx: &App) -> Stateful<Div> {
+        focus_ring(button, &self.handle(id, cx))
+    }
+
+    pub fn wrap_static(&self, button: Stateful<Div>, id: &'static str, cx: &App) -> Stateful<Div> {
+        self.wrap(button, &SharedString::from(id), cx)
+    }
+}

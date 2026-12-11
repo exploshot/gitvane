@@ -1,13 +1,13 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read};
 use crate::target::Target;
 use crate::views;
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use shared_errors::Error;
 use shared_types::history_purge::{PathMatcher, PruneEmpty, PurgeRequest, RefScope, SecretPattern};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::ReadOperation;
 
 const PURGE_COMMAND: &str = "history.purge";
 const UNDO_COMMAND: &str = "history.purge_undo";
@@ -25,15 +25,28 @@ pub const CONFIRMATION_MAX_BYTES: usize = 1024;
 const REPLACE_REGEX_PREFIX: &[u8] = b"regex:";
 const REPLACE_TEXT_MAX_BYTES: u64 = 1_048_576;
 const REPLACE_TEXT_TOO_LARGE: &str = "history replace-text file exceeds the 1 MiB limit";
+const REF_SELECTION_HELP: &str = "Select this ref; repeat to select several refs";
+
+#[derive(Debug, Clone, Args, PartialEq, Eq)]
+pub struct RefSelection {
+    #[arg(long = "ref", help = REF_SELECTION_HELP, value_name = "REF", value_parser = crate::parse_text)]
+    refs: Vec<String>,
+}
+
+impl RefSelection {
+    pub fn into_scope(self) -> RefScope {
+        if self.refs.is_empty() { RefScope::All } else { RefScope::Explicit { refs: self.refs } }
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum HistoryCommand {
     #[command(about = "Remove paths and secrets from selected history")]
     Purge {
-        #[arg(help = "Repository-relative path or glob to purge", required = true)]
+        #[arg(help = "Repository-relative path or glob to purge")]
         paths: Vec<PathBuf>,
-        #[arg(long = "ref", help = "Rewrite this ref; repeat to select several refs", value_name = "REF", value_parser = crate::parse_text)]
-        refs: Vec<String>,
+        #[command(flatten)]
+        refs: RefSelection,
         #[arg(long, help = "Read literal or regex: patterns from this file", value_name = "FILE")]
         replace_text: Option<PathBuf>,
         #[arg(long, help = "Keep commits emptied by the purge")]
@@ -74,7 +87,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
         } => {
             let mut request = PurgeRequest {
                 paths: paths.iter().map(|path| matcher(path)).collect::<Result<_, _>>()?,
-                refs: if refs.is_empty() { RefScope::All } else { RefScope::Explicit { refs } },
+                refs: refs.into_scope(),
                 replace_text: match replace_text {
                     Some(path) => patterns(&path)?,
                     None => Vec::new(),
@@ -90,9 +103,7 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                 preview.dry_run = true;
                 let result =
                     target.mutate(MutationOperation::PurgeHistory { request: preview }).await?;
-                let MutationResult::PurgeHistory(report) = result else {
-                    return Err(result_mismatch(PURGE_COMMAND));
-                };
+                expect_mutation!(result, PurgeHistory(report), PURGE_COMMAND);
                 confirm(&views::history_report(&report, true))?;
                 request.expected_plan_fingerprint =
                     Some(report.plan_fingerprint.ok_or_else(|| Error::HistoryPurgeRefused {
@@ -100,16 +111,12 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
                     })?);
             }
             let result = target.mutate(MutationOperation::PurgeHistory { request }).await?;
-            let MutationResult::PurgeHistory(report) = &result else {
-                return Err(result_mismatch(PURGE_COMMAND));
-            };
+            expect_mutation!(&result, PurgeHistory(report), PURGE_COMMAND);
             Output::new(PURGE_COMMAND, &result, views::history_report(report, dry_run))
         }
         HistoryCommand::PurgeUndo { purge_id } => {
             let result = target.mutate(MutationOperation::UndoHistoryPurge { purge_id }).await?;
-            let MutationResult::UndoHistoryPurge(report) = &result else {
-                return Err(result_mismatch(UNDO_COMMAND));
-            };
+            expect_mutation!(&result, UndoHistoryPurge(report), UNDO_COMMAND);
             Output::new(UNDO_COMMAND, &result, views::history_undone(report))
         }
         HistoryCommand::PurgeFinalize { purge_id, yes } => {
@@ -120,16 +127,12 @@ pub async fn run(command: HistoryCommand, target: &Target) -> Result<Output, Fai
             let result = target
                 .mutate(MutationOperation::FinalizeHistoryPurge { purge_id: purge_id.clone() })
                 .await?;
-            let MutationResult::FinalizeHistoryPurge(()) = &result else {
-                return Err(result_mismatch(FINALIZE_COMMAND));
-            };
+            expect_mutation!(&result, FinalizeHistoryPurge(()), FINALIZE_COMMAND);
             Output::new(FINALIZE_COMMAND, &result, views::history_finalized(&purge_id))
         }
         HistoryCommand::Purges => {
             let result = target.read(ReadOperation::HistoryPurges {}).await?;
-            let ReadResult::HistoryPurges(manifests) = &result else {
-                return Err(result_mismatch(LIST_COMMAND));
-            };
+            expect_read!(&result, HistoryPurges(manifests), LIST_COMMAND);
             Output::new(LIST_COMMAND, &result, views::history_purges(manifests))
         }
     }

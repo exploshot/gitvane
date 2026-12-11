@@ -72,6 +72,42 @@ fn put_then_get_round_trips_commit_graph() {
 }
 
 #[test]
+fn agent_stats_cache_round_trips_and_keeps_repositories_separate() {
+    use shared_types::agent_runtime::RunKind;
+    use shared_types::repository_insights::{AgentTypeRunStats, RepositoryAgentRunStats};
+
+    let database = store::open_in_memory().unwrap();
+    let stats = RepositoryAgentRunStats {
+        repository_id: "/repository-one".to_owned(),
+        by_agent_type: vec![AgentTypeRunStats {
+            kind: RunKind::Reviewer,
+            run_count: 1,
+            completed_count: 1,
+            failed_count: 0,
+            cancelled_count: 0,
+            active_count: 0,
+            total_duration_ms: 100,
+            measured_duration_count: 1,
+            input_tokens: None,
+            output_tokens: None,
+            cached_input_tokens: None,
+            cache_creation_input_tokens: None,
+            measured_usage_count: 0,
+            cost_micros_usd: None,
+            measured_cost_count: 0,
+        }],
+    };
+    let type_population = stats.by_agent_type.len();
+    assert!(type_population >= 1);
+    store::put_agent_run_stats_cache(&database, &stats).unwrap();
+    assert_eq!(
+        store::get_agent_run_stats_cache(&database, &stats.repository_id).unwrap(),
+        Some(stats)
+    );
+    assert!(store::get_agent_run_stats_cache(&database, "/repository-two").unwrap().is_none());
+}
+
+#[test]
 fn get_returns_none_on_cache_miss() {
     let path = scratch_path("miss");
     let _ = std::fs::remove_file(&path);

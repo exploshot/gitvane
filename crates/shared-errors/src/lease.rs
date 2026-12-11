@@ -11,15 +11,19 @@ pub enum LeaseError {
     #[error("repository lease {lease_id} at fence {fence} is closed")]
     RepositoryLeaseClosed { lease_id: String, fence: u64 },
     #[error("repository lease is occupied by {owner} on task {task_id}")]
-    RepositoryLeaseOccupied { owner: String, task_id: String },
+    RepositoryLeaseOccupied { worktree: std::path::PathBuf, owner: String, task_id: String },
     #[error("repository lease {lease_id} at fence {fence} is pending")]
     RepositoryLeasePending { lease_id: String, fence: u64 },
     #[error("repository lease {lease_id} at fence {fence} is fenced")]
     RepositoryLeaseFenced { lease_id: String, fence: u64 },
     #[error("repository lease control record is malformed: {reason}")]
     RepositoryLeaseMalformedControlRecord { reason: &'static str },
-    #[error("worktree is occupied by an agent")]
+    #[error("repository lease control record belongs to another repository")]
+    RepositoryLeaseForeignControlRecord,
+    #[error("repository lease is occupied")]
     Occupied,
+    #[error("repository checkout coordination is occupied")]
+    CheckoutCoordinationOccupied,
     #[error("worktree is occupied by agent {owner} on task {task_id}")]
     OccupiedByAgent { worktree: std::path::PathBuf, owner: String, task_id: String },
     #[error("agent worker capacity is exhausted")]

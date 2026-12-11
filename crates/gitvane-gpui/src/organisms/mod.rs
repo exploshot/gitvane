@@ -1,0 +1,254 @@
+mod account_connect;
+mod agent_bus_panel;
+mod agent_environment_panel;
+mod agent_map;
+mod agent_metrics;
+mod agent_pool_panel;
+mod agent_run_inspector;
+mod agent_run_list;
+mod agent_task_dialog;
+mod agent_tooling_panel;
+mod agents_header;
+mod background_jobs;
+mod check_log_modal;
+mod ci_insights;
+mod code_search;
+mod command_palette;
+mod commit_composer;
+mod commit_detail;
+mod commit_graph;
+mod compare_form;
+mod consent_dialog;
+mod context_menu;
+mod dependency_chips;
+mod dependency_config_dialog;
+mod dependency_detail;
+mod dependency_insights;
+mod dependency_package_facts;
+mod dependency_policy_form;
+mod dependency_sidebar;
+mod diff_viewer;
+mod discard_confirmation;
+mod feedback_dialog;
+mod flow_decision_confirmation;
+mod flow_designer;
+mod flow_forms;
+mod flow_header;
+mod flow_inspector;
+mod flow_palette;
+mod flow_rail;
+mod flow_run_dialog;
+mod flow_runs;
+mod flow_side_panel;
+mod flow_workspace;
+mod graph_insights;
+mod history_purge;
+mod icon_rail;
+mod insights;
+mod issues;
+mod layer_build;
+mod local_pull_requests;
+mod local_review;
+mod management;
+mod message_list;
+mod modal_overlay;
+mod model_provider_form;
+mod multiplan;
+mod multiplan_panel;
+mod node_canvas;
+mod operations;
+mod preview_comparison_panel;
+mod provider_review;
+mod pull_request_browser;
+mod pull_request_centre;
+mod pull_request_detail;
+mod pull_request_header;
+mod pull_request_nav;
+mod pull_request_preview_panel;
+mod pull_request_states;
+mod release;
+mod remote_worker_panel;
+mod repository_commands;
+pub(crate) mod repository_pull_request_header;
+mod repository_pull_requests;
+mod repository_recovery;
+mod repository_row;
+mod repository_settings;
+mod repository_sidebar;
+mod review_side_pane;
+mod review_submit_dialog;
+mod review_summary;
+mod revision_browser;
+mod saved_pull_requests;
+mod setting_row;
+mod settings_live_effect;
+mod settings_shell;
+mod settings_tree;
+mod shortcuts_modal;
+mod source_dialog;
+mod source_editor;
+mod stack;
+mod stash_page;
+mod status_bar;
+mod submodule_modal;
+mod tab_strip;
+mod working_tree;
+mod worktrees_modal;
+
+pub use account_connect::{account_connect, tracker_connect, tracker_empty_line};
+pub use agent_bus_panel::agent_bus_panel;
+pub use agent_environment_panel::{agent_environment_confirmation, agent_environment_panel};
+pub use agent_map::agent_map;
+pub use agent_metrics::agent_metrics;
+pub use agent_pool_panel::agent_pool_panel;
+pub use agent_run_inspector::{DetailPanel, agent_run_confirmation, agent_run_inspector};
+pub use agent_run_list::agent_run_list;
+pub use agent_task_dialog::agent_task_dialog;
+pub use agent_tooling_panel::agent_tooling_panel;
+pub use agents_header::agent_mode_header;
+pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
+pub use check_log_modal::{CheckLogModal, check_log_modal};
+pub use ci_insights::{ci_insights_content, ci_insights_panel};
+pub use code_search::{CodeSearchReveal, code_search_panel};
+pub use command_palette::{PickHandler, command_palette};
+pub use commit_composer::{AuthorFields, CommitComposer, ComposerHandlers, commit_composer};
+pub use commit_detail::{
+    CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
+    inspector_panel, side_panel,
+};
+pub use commit_graph::{
+    CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitReorder,
+    CommitSelect, GraphIssueCard, RefAct, UncommittedSelect, WorktreeOpen, commit_graph,
+    commit_rows_scope,
+};
+pub use compare_form::{CompareRun, compare_form_panel};
+pub use consent_dialog::consent_dialog;
+pub use context_menu::{
+    ContextHandler, ContextMenuView, confirmation_modal, context_menu, reword_modal,
+};
+pub use dependency_chips::dependency_chips;
+pub use dependency_config_dialog::dependency_config_dialog;
+pub use dependency_detail::{dependency_delta_pane, dependency_detail_pane};
+pub use dependency_insights::{
+    DependencyInventoryPanel, dependency_inventory_panel, dependency_row,
+};
+pub use dependency_policy_form::{PolicyHost, PolicyTyped};
+pub use dependency_sidebar::{DependencySidebar, dependency_sidebar};
+pub use diff_viewer::{
+    AgentMarkers, CloseAction, ComposerBuilder, DependencyLens, DiffTools, DiffViewer, FileContent,
+    FileText, FocusAction, HunkAction, HunkStepAction, LayoutAction, LineAction, ModeAction,
+    ReviewMarkControl, diff_viewer, revert_hunk_action, step_hunk,
+};
+pub use discard_confirmation::{
+    consequence_confirmation, danger_panel, danger_tint_panel, discard_confirmation,
+    labelled_confirmation,
+};
+pub use feedback_dialog::{FeedbackDialogProps, feedback_dialog};
+pub use flow_decision_confirmation::flow_decision_confirmation;
+pub use flow_designer::{FlowDesigner, flow_designer};
+pub use flow_inspector::{flow_limits_inspector, flow_step_inspector};
+pub use flow_palette::flow_palette;
+pub use flow_rail::flow_rail;
+pub use flow_run_dialog::flow_run_dialog;
+pub use flow_side_panel::flow_side_panel;
+pub use flow_workspace::flow_workspace;
+pub use graph_insights::{BinPick, GraphInsightsProps, InsightsClear, graph_insights};
+pub use history_purge::{PurgeHandler, history_purge_panel};
+pub use icon_rail::icon_rail;
+pub use insights::{InsightsDashboard, insights_panel};
+pub use issues::{
+    IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
+};
+pub use layer_build::layer_build;
+pub use local_pull_requests::local_pull_requests_list;
+pub use local_review::{LocalReviewHandler, LocalReviewWorkspace, local_review_workspace};
+pub use management::{
+    ManagementForm, ManagementHandler, confirmation_card, health_base_picker, management_form,
+    management_panel, management_toolbar,
+};
+pub use message_list::message_list;
+pub use modal_overlay::{
+    FocusTrap, ModalSections, ModalShell, dismissable_overlay, modal_bar, modal_confirmation,
+    modal_empty, modal_find_bar, modal_footer, modal_frame, modal_frame_sized, modal_shell,
+    scrim_modal,
+};
+pub use model_provider_form::model_provider_form;
+pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
+pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
+pub use node_canvas::{
+    CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_layers, framed_canvas, node_canvas,
+    pan_zoom_action, visible_cards, wire_layer,
+};
+pub use operations::{
+    conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
+    rebase_panel, recovered_sessions,
+};
+pub use preview_comparison_panel::preview_comparison_panel;
+pub use provider_review::{
+    ReviewAction, ReviewGutters, ReviewHandler, ReviewWorkspace, VerdictControl, review_workspace,
+};
+pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
+pub use pull_request_centre::{PullRequestCentreHandlers, pull_request_centre};
+pub use pull_request_detail::{
+    PullRequestDetail, detail_frame, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_pane,
+};
+pub use pull_request_header::{
+    HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader, ScopeRow,
+    pull_request_header,
+};
+pub use pull_request_nav::{PullRequestNavHandlers, PullRequestNavView, pull_request_nav};
+pub use pull_request_preview_panel::pr_preview_panel;
+pub use pull_request_states::{
+    pull_request_detail_loading, pull_request_loading_card, pull_request_no_account,
+    repository_loading_body, skeleton_rows,
+};
+pub use release::{ReleaseHandler, release_panel};
+pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
+pub use repository_commands::{
+    CommandHandler, CommandPanelState, MenuHandler, RemoteHandler, ToolbarHandler, ToolbarHandlers,
+    ToolbarState, repository_toolbar_actions,
+};
+pub use repository_pull_request_header::{RepositoryHeaderInputs, repository_pull_request_header};
+pub use repository_pull_requests::{
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
+};
+pub use repository_recovery::{RecoveryHandlers, RecoveryNotice, repository_recovery};
+pub use repository_row::{RepositoryRowHandlers, repository_row};
+pub use repository_settings::{
+    RepositorySettingsHandler, repository_settings_panel, tracker_group,
+};
+pub use repository_sidebar::{
+    FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SelectRef, SidebarActions,
+    SidebarCursorHandler, SidebarFrame, SidebarKeyHandler, SidebarNavigation, StashDropHandler,
+    ToggleFolder, ToggleSection, ToggleSidebar, repository_sidebar,
+};
+pub use review_side_pane::{PendingEdit, RerunUi, ReviewSide, stack_modal};
+pub use review_submit_dialog::{ReviewSubmitDialog, review_submit_dialog};
+pub use review_summary::review_summary;
+pub use revision_browser::{RevisionBrowser, RevisionBrowserHandler, revision_browser};
+pub use saved_pull_requests::{SavedHandler, filter_popover, saved_forms};
+pub use setting_row::{
+    BeginEditHandler, HoverPreviewHandler, SettingRowHandlers, SettingRowHost, SettingRowState,
+    TypedEditHandler, setting_row, setting_sections, signing_effective_group, signing_row,
+};
+pub use settings_live_effect::settings_live_effect;
+pub use settings_shell::{SettingsPageHeader, settings_page, settings_shell};
+pub use settings_tree::{
+    SettingsTreeHead, settings_nav_group, settings_tree, settings_tree_frame, settings_tree_row,
+};
+pub use shortcuts_modal::shortcuts_modal;
+pub use source_dialog::source_dialog;
+pub use source_editor::{SourceAction, SourceActions, SourceEditor, source_editor};
+pub use stack::{
+    PlanHandler, StackFormView, StackHandler, StackPlanSurface, StackSide, StackTree, stack_panel,
+};
+pub use stash_page::{StashPage, stash_page};
+pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
+pub use submodule_modal::{SubmoduleModal, SubmoduleModalHandler, submodule_modal};
+pub use tab_strip::{RepositoryTab, TabPressHandler, TabScroll, TabStrip, tab_strip};
+pub use working_tree::{
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover,
+    WorkingTree, working_tree,
+};
+pub use worktrees_modal::{WorktreesHandler, WorktreesModal, worktrees_modal};

@@ -1,0 +1,112 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
+
+use crate::atoms::{SurfaceVariant, meta_text, muted_text, surface};
+use crate::element_ids::INSIGHTS_SKELETON_SELECTOR;
+use crate::theme::{self, ThemeStyle};
+
+pub enum PanelState {
+    Ready(AnyElement),
+    Loading,
+    Empty(&'static str),
+}
+
+pub struct PanelHeader {
+    pub title: &'static str,
+    pub range: Option<String>,
+    pub extras: Vec<AnyElement>,
+}
+
+impl PanelState {
+    fn body(self) -> AnyElement {
+        match self {
+            Self::Ready(body) => body,
+            Self::Loading => div()
+                .debug_selector(|| INSIGHTS_SKELETON_SELECTOR.to_owned())
+                .child(skeleton())
+                .into_any_element(),
+            Self::Empty(line) => div()
+                .flex_1()
+                .min_h(px(theme::INSIGHTS_STATE_HEIGHT_PX))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(muted_text(line))
+                .into_any_element(),
+        }
+    }
+}
+
+pub fn dashboard_panel(selector: &'static str, header: PanelHeader, state: PanelState) -> Div {
+    let range = header.range.map(|range| meta_text(range).into_any_element());
+    let extras = header.extras.into_iter().chain(range).collect();
+    panel(selector, panel_title(header.title, extras), Some(state.body()))
+}
+
+pub fn panel_title(title: &'static str, extras: Vec<AnyElement>) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .w_full()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(SharedString::from(title)),
+        )
+        .child(div().ml_auto().flex_none().flex().items_center().gap_2().children(extras))
+        .into_any_element()
+}
+
+pub fn panel(selector: &'static str, header: AnyElement, body: Option<AnyElement>) -> Div {
+    let has_body = body.is_some();
+    surface(SurfaceVariant::Standard)
+        .debug_selector(move || selector.to_owned())
+        .size_full()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .h(px(theme::PANEL_HEADER_H_PX))
+                .px(px(theme::SPACE_8_PX))
+                .when(has_body, |header| {
+                    header.border_b_1().border_color(rgb(theme::palette().panel_border))
+                })
+                .child(header),
+        )
+        .children(body.map(|body| {
+            div().flex_1().min_w_0().flex().flex_col().gap_2().p(px(theme::SPACE_8_PX)).child(body)
+        }))
+}
+
+pub fn skeleton() -> AnyElement {
+    div()
+        .w_full()
+        .h(px(theme::INSIGHTS_SKELETON_HEIGHT_PX))
+        .radius_md()
+        .bg(rgb(theme::palette().surface_raised))
+        .into_any_element()
+}
+
+pub fn dashboard_row(stacked: bool, items: Vec<(f32, AnyElement)>) -> Div {
+    let filled: f32 = items.iter().map(|(span, _)| span).sum();
+    let rest = theme::INSIGHTS_SPAN_FULL - filled;
+    let filler = (!stacked && rest > 0.0).then(|| (rest, div().into_any_element()));
+    div().w_full().flex().gap(px(theme::SPACE_12_PX)).when(stacked, |row| row.flex_col()).children(
+        items.into_iter().chain(filler).map(|(span, item)| {
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .when(stacked, |cell| cell.w_full())
+                .when(!stacked, |cell| {
+                    cell.flex_basis(px((span - 1.0) * theme::SPACE_12_PX)).flex_grow(span)
+                })
+                .child(item)
+        }),
+    )
+}

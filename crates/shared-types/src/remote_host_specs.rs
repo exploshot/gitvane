@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use shared_errors::SshHostSpecsError as Error;
-use specta::Type;
 
 use crate::remote_connect::{HOST_BYTES, USER_BYTES, has_forgeable_character, ssh_label};
 
@@ -14,12 +13,12 @@ pub const MAX_OS_KERNEL_BYTES: usize = 256;
 
 type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "WireHostSpecsRequest")]
 pub struct RemoteHostSpecsRequest {
     schema_version: u16,
-    host: String,
-    user: Option<String>,
+    pub host: String,
+    pub user: Option<String>,
     port: u16,
 }
 #[derive(Deserialize)]
@@ -78,7 +77,7 @@ fn is_valid_os_kernel(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_OS_KERNEL_BYTES && !has_forgeable_character(value)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteHostSpecs {
     pub schema_version: u16,

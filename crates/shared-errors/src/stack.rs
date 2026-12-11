@@ -4,6 +4,32 @@ pub enum StackRejection {
     SchemaVersionUnsupported { found: u32, supported: u32 },
     #[error("stack id must not be empty")]
     StackIdEmpty,
+    #[error("stack '{stack_id}' has no nodes to land")]
+    LandEmpty { stack_id: String },
+    #[error(
+        "remote-tracking trunk '{remote}/{trunk_branch}' is unavailable; fetch it before landing"
+    )]
+    LandTrunkUnavailable { remote: String, trunk_branch: String },
+    #[error("stack branches outside remote-tracking trunk '{remote}/{trunk_branch}': {branches:?}")]
+    LandHeadsOutsideTrunk { remote: String, trunk_branch: String, branches: Vec<String> },
+    #[error("stack branch '{branch_name}' has no provider pull request to land")]
+    LandBindingMissing { branch_name: String },
+    #[error("stack branch '{branch_name}' matches more than one provider pull request")]
+    ProviderBindingAmbiguous { branch_name: String },
+    #[error(
+        "provider pull request for '{branch_name}' targets '{observed_base}', expected primary parent '{expected_base}'"
+    )]
+    ProviderBindingBaseMismatch {
+        branch_name: String,
+        expected_base: String,
+        observed_base: String,
+    },
+    #[error("provider '{provider}' cannot remove a pull request from a native stack")]
+    LandProviderUnsupported { provider: String },
+    #[error("stack land preview for '{stack_id}' no longer matches the repository or provider")]
+    LandPreviewStale { stack_id: String },
+    #[error("pull request {number} for '{branch_name}' has a different source repository")]
+    LandSourceRepositoryMismatch { branch_name: String, number: u64 },
     #[error("stack holds {count} nodes, more than the {max} an operation may scan")]
     TooManyNodes { count: usize, max: usize },
     #[error("stack holds {count} edges, more than the {max} an operation may scan")]
@@ -52,8 +78,14 @@ pub enum StackRejection {
     EdgeForkNotAncestor { branch_name: String, parent_branch: String, fork_oid: String },
     #[error("branch '{branch_name}' belongs to both stack '{stack_id}' and '{other_stack_id}'")]
     BranchInTwoStacks { branch_name: String, stack_id: String, other_stack_id: String },
+    #[error(
+        "branch '{branch_name}' of stack plan '{plan_name}' already belongs to stack '{stack_id}'"
+    )]
+    PlanBranchInStack { branch_name: String, stack_id: String, plan_name: String },
     #[error("no observed tip was supplied for branch '{branch_name}'")]
     ObservedTipMissing { branch_name: String },
+    #[error("stack branch '{branch_name}' is missing")]
+    BranchTipMissing { branch_name: String },
     #[error("branch '{branch_name}' is at '{observed_oid}', expected '{expected_oid}'")]
     ExpectedTipMismatch { branch_name: String, expected_oid: String, observed_oid: String },
     #[error("{tool} stack metadata version '{found}' is not importable by this version")]
@@ -264,6 +296,12 @@ pub enum StackRejection {
     StackSubmissionNothingToSubmit { stack_id: String },
     #[error("stack '{stack_id}' changed since the submission preview was built")]
     StackSubmissionPreviewStale { stack_id: String },
+    #[error("stack '{stack_id}' changed since the recovery preview was built")]
+    StackRecoveryPreviewStale { stack_id: String },
+    #[error("stack '{stack_id}' changed since the provider binding preview was built")]
+    StackProviderBindingPreviewStale { stack_id: String },
+    #[error("stack '{stack_id}' changed since sync loaded it")]
+    StackSyncStale { stack_id: String },
     #[error(
         "submission operation '{operation_id}' was interrupted; review its journal before retrying"
     )]

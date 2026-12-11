@@ -33,6 +33,7 @@ use git_engine::{
 use shared_types::PushWarning;
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
+const MISSING_TRACKING_TARGET: &str = "refs/heads/missing";
 const DENY_DELETE_CURRENT: &str = "receive.denyDeleteCurrent";
 const ALLOW_CURRENT_BRANCH_DELETION: &str = "ignore";
 const ENV_KEYS: [&str; 31] = [
@@ -515,6 +516,189 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
 }
 
 #[test]
+fn ssh_delete_reports_stale_tracking_ref_after_remote_accepts_deletion() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_delete_reports_stale_tracking_ref_after_remote_accepts_deletion",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-stale-tracking-ref");
+    local_transport(&fixture);
+    allow_current_branch_deletion(&fixture);
+    let remote_oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let tracking_before = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    std::fs::write(&lock, "tracking deletion blocked").unwrap();
+
+    let outcome = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: Some(remote_oid.to_string()),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), tracking_before);
+    assert_eq!(outcome.deleted_remote_oid, remote_oid.to_string());
+    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
+    std::fs::remove_file(lock).unwrap();
+}
+
+#[test]
+fn ssh_delete_reports_symbolic_tracking_ref_without_target() {
+    if isolated_ssh_test("ssh_transport::ssh_delete_reports_symbolic_tracking_ref_without_target") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-symbolic-tracking-ref");
+    local_transport(&fixture);
+    allow_current_branch_deletion(&fixture);
+    let remote_oid = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    fixture
+        .local
+        .reference_symbolic(TRACKING_REF, MISSING_TRACKING_TARGET, true, "symbolic tracking")
+        .unwrap();
+    assert!(fixture.local.find_reference(TRACKING_REF).unwrap().target().is_none());
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    std::fs::write(&lock, "tracking deletion blocked").unwrap();
+
+    let outcome = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: Some(remote_oid.to_string()),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+    assert!(fixture.local.find_reference(TRACKING_REF).is_ok());
+    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
+    std::fs::remove_file(lock).unwrap();
+}
+
+#[test]
+fn ssh_push_reports_stale_tracking_ref_after_remote_accepts_update() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_push_reports_stale_tracking_ref_after_remote_accepts_update",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-push-stale-tracking-ref");
+    local_transport(&fixture);
+    let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let new = advance_local(&fixture);
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    std::fs::write(&lock, "tracking update blocked").unwrap();
+
+    let outcome = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+    assert!(outcome.warnings.contains(&PushWarning::TrackingRefStale));
+    std::fs::remove_file(lock).unwrap();
+}
+
+#[test]
+fn ssh_push_ignores_tracking_ref_without_fetch_mapping() {
+    if isolated_ssh_test("ssh_transport::ssh_push_ignores_tracking_ref_without_fetch_mapping") {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-push-unmapped-tracking-ref");
+    local_transport(&fixture);
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str("remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other")
+        .unwrap();
+    let old = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let new = advance_local(&fixture);
+
+    let outcome = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), old);
+    assert!(!outcome.warnings.contains(&PushWarning::TrackingRefStale));
+}
+
+#[test]
+fn ssh_delete_refuses_concurrent_remote_deletion_after_failed_push() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_delete_refuses_concurrent_remote_deletion_after_failed_push",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-delete-concurrent-deletion");
+    local_transport(&fixture);
+    allow_current_branch_deletion(&fixture);
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let hook = format!(
+        "#!/bin/sh\nset -e\nenv -u GIT_DIR -u GIT_WORK_TREE git --git-dir='{}' update-ref -d {MAIN_REF} {before}\n",
+        fixture.remote.path().display(),
+    );
+    install_pre_push_hook(&fixture.local, &hook);
+
+    let error = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: Some(before.to_string()),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused {
+        expected_remote_oid, advertised_remote_oid: None, ..
+    } if expected_remote_oid == before.to_string()));
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
+}
+
+#[test]
 fn ssh_delete_refuses_stale_expected_remote_oid() {
     if isolated_ssh_test("ssh_transport::ssh_delete_refuses_stale_expected_remote_oid") {
         return;
@@ -607,6 +791,7 @@ fn ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid() {
         source_branch: "main".to_owned(),
         destination_branch: "published".to_owned(),
         expected_remote_oid: Some(new.to_string()),
+        no_verify: false,
     };
     let refused = push_refspec_with_checkpoint(
         fixture_path(&fixture),
@@ -628,6 +813,7 @@ fn ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid() {
     .unwrap();
     assert_eq!(pushed.branch_name, "published");
     assert_eq!(pushed.advertised_remote_oid, Some(old.to_string()));
+    assert_eq!(pushed.remote_oid, new.to_string());
     assert_eq!(fixture.remote.refname_to_id(destination).unwrap(), new);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
@@ -651,6 +837,7 @@ fn expected_oid_lease_refuses_a_remote_move_before_upload() {
             source_branch: "main".to_owned(),
             destination_branch: "main".to_owned(),
             expected_remote_oid: Some(old.to_string()),
+            no_verify: false,
         },
         &NoCredential,
         &|phase| {
@@ -795,6 +982,63 @@ fn ssh_push_checkpoint_runs_before_the_user_pre_push_hook() {
 }
 
 #[test]
+fn ssh_push_to_an_up_to_date_remote_still_takes_the_publication_checkpoint() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_push_to_an_up_to_date_remote_still_takes_the_publication_checkpoint",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-push-up-to-date");
+    local_transport(&fixture);
+    let new = advance_local(&fixture);
+    let request = PushRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "main".to_owned(),
+        force: false,
+    };
+    push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+    let publication_checkpoints = std::cell::Cell::new(0_usize);
+    push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                publication_checkpoints.set(publication_checkpoints.get() + 1);
+            }
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(publication_checkpoints.get() >= 1);
+    let refused = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Validation { reason: "checkpoint refused".to_owned() });
+            }
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
+}
+
+#[test]
 fn user_hook_stderr_cannot_report_an_authentication_failure() {
     if isolated_ssh_test("ssh_transport::user_hook_stderr_cannot_report_an_authentication_failure")
     {
@@ -821,7 +1065,7 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
-    assert!(matches!(result, Err(Error::Validation { reason }) if reason.contains("pre-push")));
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
 
@@ -1068,7 +1312,7 @@ fn ssh_fetch_uses_remote_uploadpack_configuration() {
     let command = script(
         &temp.path().join("uploadpack-ssh"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n *custom-uploadpack*) printf invoked > '{}'; exec git-upload-pack '{}' ;;\nesac\nexit 1\n",
+            "#!/bin/sh\ncase \"$*\" in\n *custom-uploadpack*) printf '%s\\n' \"$*\" > '{}'; exec git-upload-pack '{}' ;;\nesac\nexit 1\n",
             invoked.display(),
             fixture.remote.path().display(),
         ),
@@ -1089,7 +1333,7 @@ fn ssh_fetch_uses_remote_uploadpack_configuration() {
         &NoCredential,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
-    assert!(result.is_ok());
+    assert!(result.is_ok(), "{result:?}; upload-pack invocation: {:?}", std::fs::read(&invoked));
     assert!(invoked.exists());
     assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), new);
 }
@@ -1285,6 +1529,7 @@ fn ssh_pull_cancellation_stops_an_active_transfer() {
         &NoCredential,
         &|| invoked.exists(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, PullStatus::Cancelled);
@@ -1507,9 +1752,10 @@ fn credential_source_can_veto_ssh_before_the_cli_runs() {
 }
 
 #[test]
-fn agent_policy_pins_the_socket_and_ignores_user_ssh_command() {
-    if isolated_ssh_test("ssh_transport::agent_policy_pins_the_socket_and_ignores_user_ssh_command")
-    {
+fn agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_command() {
+    if isolated_ssh_test(
+        "ssh_transport::agent_policy_uses_the_system_ssh_with_the_pinned_socket_over_the_user_ssh_command",
+    ) {
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -1529,7 +1775,7 @@ fn agent_policy_pins_the_socket_and_ignores_user_ssh_command() {
     script(
         &temp.path().join("ssh"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in *'IdentityAgent='*) ;; *) exit 1 ;; esac\n[ \"$SSH_AUTH_SOCK\" = '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
+            "#!/bin/sh\n[ \"$SSH_AUTH_SOCK\" = '{}' ] || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
             socket.display(),
             used.display(),
             fixture.remote.path().display()
@@ -1568,7 +1814,7 @@ fn agent_policy_preserves_required_host_configuration() {
     script(
         &temp.path().join("ssh"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; *'IdentityAgent='*) ;; *) exit 1 ;; esac\n/usr/bin/ssh -G -F '{}' \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
+            "#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*|*'IdentityFile=none'*|*'IdentitiesOnly=no'*) exit 1 ;; esac\n/usr/bin/ssh -G -F '{}' \"$@\" > '{}' || exit 1\ngrep -Fqx 'hostname required.example.test' '{}' || exit 1\ngrep -Fqx 'identityfile {}' '{}' || exit 1\ngrep -Fqx 'identitiesonly yes' '{}' || exit 1\nprintf invoked > '{}'\nexec git-upload-pack '{}'\n",
             config.display(),
             resolved.display(),
             resolved.display(),
@@ -1982,7 +2228,7 @@ fn caller_hooks_path_runs_pre_push_hook_before_ssh_upload() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::HonourCaller,
     );
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
     assert!(marker.exists());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
@@ -2019,7 +2265,7 @@ fn caller_hooks_path_runs_pre_push_hook_before_local_upload() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::HonourCaller,
     );
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
     assert!(marker.exists());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
@@ -2254,6 +2500,7 @@ fn ssh_tag_push_uses_the_tag_refspec_not_a_branch_refspec() {
         source_branch: SSH_TAG_NAME.to_owned(),
         destination_branch: SSH_TAG_NAME.to_owned(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     let outcome = push_refspec_with_checkpoint(
@@ -2271,6 +2518,60 @@ fn ssh_tag_push_uses_the_tag_refspec_not_a_branch_refspec() {
         local_head
     );
     assert!(fixture.remote.find_reference(&format!("refs/heads/{SSH_TAG_NAME}")).is_err());
+}
+
+#[test]
+fn ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence() {
+    if isolated_ssh_test(
+        "ssh_transport::ssh_no_verify_skips_the_user_hook_but_keeps_the_upload_fence",
+    ) {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-no-verify-fence");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let new = advance_local(&fixture);
+    let invoked = temp.path().join("user-hook-invoked");
+    let hooks = temp.path().join("custom-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    script(
+        &hooks.join("pre-push"),
+        &format!("#!/bin/sh\nprintf invoked > '{}'\nexit 1\n", invoked.display()),
+    );
+    let request = PushRefspecRequest {
+        remote_name: "origin".to_owned(),
+        source_branch: "main".to_owned(),
+        destination_branch: "main".to_owned(),
+        expected_remote_oid: Some(old.to_string()),
+        no_verify: true,
+    };
+    let refused = push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|phase| {
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Validation { reason: "checkpoint refused".to_owned() });
+            }
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::Validation { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+    push_refspec_with_checkpoint(
+        fixture_path(&fixture),
+        &request,
+        &NoCredential,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(!invoked.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), new);
 }
 
 #[test]
@@ -2294,6 +2595,7 @@ fn ssh_tag_push_is_refused_when_the_remote_tag_differs_without_force() {
         source_branch: SSH_TAG_NAME.to_owned(),
         destination_branch: SSH_TAG_NAME.to_owned(),
         expected_remote_oid: None,
+        no_verify: false,
     };
 
     let error = push_refspec_with_checkpoint(
@@ -2423,7 +2725,7 @@ fn ssh_failures_keep_distinct_causes() {
         "authentication",
     );
     assert_ssh_transport_cause(
-        "#!/bin/sh\nprintf 'fatal: protocol error\\n' >&2\nexit 1\n",
+        "#!/bin/sh\nprintf 'fatal: Could not read from remote repository.\\n' >&2\nexit 1\n",
         "transport_protocol",
     );
 }
@@ -2577,9 +2879,10 @@ fn interactive_ssh_reads_a_passphrase_from_a_controlling_tty() {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         child_command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }
@@ -2735,9 +3038,10 @@ fn interactive_ssh_grandchild_stopped_before_handoff_completes() {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }
@@ -2841,9 +3145,10 @@ fn background_tty_group_does_not_claim_the_foreground() {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         child_command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }
@@ -3107,9 +3412,10 @@ fn job_control_pty(name: &str, background_prompt: bool) {
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }

@@ -13,36 +13,41 @@ path = "src/lib.rs"
 default = []
 test-support = []
 test-fixtures = []
+multiwriter-soak = []
 
 [dependencies]
+git-engine = { workspace = true }
 serde = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 redb = { workspace = true }
 bincode = { workspace = true }
+postcard = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
+jiff = { workspace = true }
+notify = { workspace = true }
 url = { workspace = true }
-diesel = { workspace = true }
-diesel_migrations = { workspace = true }
-rusqlite = { workspace = true }
-getrandom = { workspace = true }
+getrandom = { workspace = true, features = ["std"] }
+libc = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time", "net"] }
+toml = { workspace = true }
+toml_edit = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 
 [dev-dependencies]
-store = { path = ".", features = ["test-fixtures"] }
+git2 = { workspace = true }
+store = { path = ".", features = ["test-fixtures", "test-support"] }
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt", "macros"] }
-diesel = { workspace = true }
-diesel_migrations = { workspace = true }
+tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 syn = { workspace = true }
+proc-macro2 = { workspace = true }
 
 [[bench]]
 name = "commit_index_range"
@@ -51,3 +56,14 @@ harness = false
 [[test]]
 name = "store_integration"
 path = "tests/store/main.rs"
+
+[[bin]]
+name = "multiwriter_soak_worker"
+path = "tests/multiwriter_soak/worker.rs"
+test = false
+required-features = ["multiwriter-soak"]
+
+[[test]]
+name = "multiwriter_soak"
+path = "tests/multiwriter_soak.rs"
+required-features = ["multiwriter-soak"]

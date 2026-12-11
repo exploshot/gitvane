@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result};
+use shared_types::text_safety::is_bidi_control;
 
 use crate::{
     contract::{identity::RemoteRepositoryId, time::Timestamp},
@@ -36,6 +37,7 @@ pub struct ChangeRequest {
     pub head_oid: String,
     pub base_oid: Option<String>,
     pub changed_files: Option<u64>,
+    pub commit_count: Option<u32>,
     pub web_url: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -99,11 +101,13 @@ pub enum FileChangeKind {
 pub struct ChangedFile {
     pub path: String,
     pub previous_path: Option<String>,
+    pub mode_change: Option<shared_types::provider::ProviderModeChange>,
     pub kind: FileChangeKind,
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
     pub binary: Option<bool>,
     pub patch: Option<String>,
+    pub supplied_patch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,9 +157,22 @@ pub enum ReviewVerdict {
     Dismissed,
 }
 
+impl From<ReviewVerdict> for shared_types::provider::ProviderReviewState {
+    fn from(verdict: ReviewVerdict) -> Self {
+        match verdict {
+            ReviewVerdict::Approved => Self::Approved,
+            ReviewVerdict::ChangesRequested => Self::ChangesRequested,
+            ReviewVerdict::Commented => Self::Commented,
+            ReviewVerdict::Pending => Self::Pending,
+            ReviewVerdict::Dismissed => Self::Dismissed,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSummary {
     pub id: String,
+    pub node_id: Option<String>,
     pub author: String,
     pub verdict: ReviewVerdict,
     pub body: String,
@@ -167,8 +184,14 @@ pub struct ReviewSummary {
 pub struct ApprovalState {
     pub required: Option<u64>,
     pub granted: u64,
-    pub approvers: Vec<String>,
+    pub approvers: Vec<Approval>,
     pub approved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    pub username: String,
+    pub approved_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,12 +218,18 @@ pub enum CheckConclusion {
 pub struct CheckRun {
     pub id: String,
     pub name: String,
+    pub workflow: Option<String>,
+    pub job_id: Option<String>,
     pub status: CheckStatus,
     pub conclusion: Option<CheckConclusion>,
     pub head_oid: String,
     pub web_url: Option<String>,
     pub started_at: Option<Timestamp>,
     pub completed_at: Option<Timestamp>,
+    pub run_id: Option<String>,
+    pub run_number: Option<u64>,
+    pub attempt: Option<u32>,
+    pub failure_excerpt: Option<String>,
 }
 
 impl CheckRun {
@@ -265,6 +294,7 @@ pub struct ReviewDraft {
 pub struct DraftComment {
     pub path: String,
     pub side: DiffSide,
+    pub start_line: Option<u64>,
     pub line: u64,
     pub body: String,
 }
@@ -296,11 +326,29 @@ impl ReviewDraft {
 pub const MAX_JOB_LOG_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_JOB_LOG_SEARCH_QUERY_BYTES: usize = 256;
 pub const MAX_JOB_LOG_SEARCH_HITS: usize = 200;
+pub const MAX_FAILURE_EXCERPT_CHARS: usize = 400;
+pub const FAILURE_EXCERPT_SEPARATOR: &str = " ";
 
 const OVERSIZED_SEARCH_QUERY: &str = "the job log search query exceeds its size limit";
 const ANSI_ESCAPE: char = '\u{1b}';
+const SPACE: char = ' ';
+const NEWLINE: char = '\n';
+const TAB: char = '\t';
+const CARRIAGE_RETURN: char = '\r';
+const MARKER_PREFIX: &str = "##[";
+const MARKER_CLOSE: char = ']';
 const CSI_FINAL_LOW: u8 = 0x40;
 const CSI_FINAL_HIGH: u8 = 0x7e;
+const CSI_INTRODUCER: char = '[';
+const OSC_INTRODUCER: char = ']';
+const DCS_INTRODUCER: char = 'P';
+const SGR_FINAL: char = 'm';
+const SGR_PARAMETER_SEPARATOR: char = ';';
+const MAX_SGR_PARAMETER_CHARS: usize = 64;
+const MAX_STRING_SEQUENCE_CHARS: usize = 4096;
+const C1_CONTROL_LOW: u32 = 0x80;
+const C1_CONTROL_HIGH: u32 = 0x9f;
+const DELETE_CONTROL: char = '\u{7f}';
 const OSC_BEL_TERMINATOR: char = '\u{7}';
 const OSC_ST_TERMINATOR: char = '\\';
 const MAX_UTF8_CONTINUATION_BYTES: usize = 3;
@@ -347,46 +395,115 @@ fn truncate_to_cap(bytes: Vec<u8>, cap: usize) -> (Vec<u8>, bool) {
     (truncated, true)
 }
 
+fn is_stripped_control(character: char) -> bool {
+    let code = character as u32;
+    is_bidi_control(character)
+        || character == DELETE_CONTROL
+        || (code < SPACE as u32 && character != NEWLINE && character != TAB)
+        || (C1_CONTROL_LOW..=C1_CONTROL_HIGH).contains(&code)
+}
+
+fn read_control_sequence(
+    characters: &mut std::iter::Peekable<std::str::Chars<'_>>,
+) -> Option<(String, char)> {
+    let mut parameters = String::new();
+    while let Some(next) = characters.next_if(|next| *next != NEWLINE) {
+        if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&(next as u32)) {
+            return Some((parameters, next));
+        }
+        parameters.push(next);
+    }
+    None
+}
+
+fn skip_string_sequence(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    let mut consumed = 0;
+    while consumed < MAX_STRING_SEQUENCE_CHARS {
+        let Some(next) = characters.next_if(|next| *next != NEWLINE) else {
+            return;
+        };
+        consumed += 1;
+        if next == OSC_BEL_TERMINATOR
+            || (next == ANSI_ESCAPE && characters.next_if_eq(&OSC_ST_TERMINATOR).is_some())
+        {
+            return;
+        }
+    }
+}
+
+fn is_sgr_parameters(parameters: &str) -> bool {
+    parameters.len() <= MAX_SGR_PARAMETER_CHARS
+        && parameters
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == SGR_PARAMETER_SEPARATOR)
+}
+
+fn overwrite_prefix_len(line: &str) -> usize {
+    let timestamp = line
+        .split_once(SPACE)
+        .filter(|(token, _)| chrono::DateTime::parse_from_rfc3339(token).is_ok())
+        .map_or(0, |(token, _)| token.len() + SPACE.len_utf8());
+    let marker = line[timestamp..]
+        .strip_prefix(MARKER_PREFIX)
+        .and_then(|inner| inner.find(MARKER_CLOSE))
+        .map_or(0, |close| MARKER_PREFIX.len() + close + MARKER_CLOSE.len_utf8());
+    timestamp + marker
+}
+
 fn strip_ansi_escapes(raw: &str) -> (String, bool) {
-    let mut stripped = String::with_capacity(raw.len());
+    let mut kept = String::with_capacity(raw.len());
     let mut present = false;
+    let mut overwrite_end: Option<usize> = None;
     let mut characters = raw.chars().peekable();
     while let Some(character) = characters.next() {
         if character != ANSI_ESCAPE {
-            stripped.push(character);
+            if character == CARRIAGE_RETURN {
+                present = true;
+                if characters.peek() != Some(&NEWLINE) {
+                    overwrite_end = Some(kept.len());
+                }
+            } else if is_stripped_control(character) {
+                present = true;
+            } else {
+                if character == NEWLINE {
+                    overwrite_end = None;
+                }
+                if let Some(end) = overwrite_end.take() {
+                    let line_start =
+                        kept.rfind(NEWLINE).map_or(0, |index| index + NEWLINE.len_utf8());
+                    let kept_prefix = overwrite_prefix_len(&kept[line_start..end]);
+                    kept.drain(line_start + kept_prefix..end);
+                }
+                kept.push(character);
+            }
             continue;
         }
-        present = true;
-        match characters.peek() {
-            Some('[') => {
+        match characters.peek().copied() {
+            Some(CSI_INTRODUCER) => {
                 characters.next();
-                for next in characters.by_ref() {
-                    let byte = next as u32;
-                    if (CSI_FINAL_LOW as u32..=CSI_FINAL_HIGH as u32).contains(&byte) {
-                        break;
+                match read_control_sequence(&mut characters) {
+                    Some((parameters, SGR_FINAL)) if is_sgr_parameters(&parameters) => {
+                        kept.push(ANSI_ESCAPE);
+                        kept.push(CSI_INTRODUCER);
+                        kept.push_str(&parameters);
+                        kept.push(SGR_FINAL);
                     }
+                    _ => present = true,
                 }
             }
-            Some(']') => {
+            Some(OSC_INTRODUCER | DCS_INTRODUCER) => {
                 characters.next();
-                while let Some(next) = characters.next() {
-                    if next == OSC_BEL_TERMINATOR
-                        || (next == ANSI_ESCAPE && characters.peek() == Some(&OSC_ST_TERMINATOR))
-                    {
-                        if next == ANSI_ESCAPE {
-                            characters.next();
-                        }
-                        break;
-                    }
-                }
+                skip_string_sequence(&mut characters);
+                present = true;
             }
+            Some(NEWLINE) | None => present = true,
             Some(_) => {
                 characters.next();
+                present = true;
             }
-            None => {}
         }
     }
-    (stripped, present)
+    (kept, present)
 }
 
 fn split_lines(text: &str) -> Vec<JobLogLine> {
@@ -394,6 +511,32 @@ fn split_lines(text: &str) -> Vec<JobLogLine> {
         .enumerate()
         .map(|(index, line)| JobLogLine { number: index as u64 + 1, text: line.to_owned() })
         .collect()
+}
+
+pub fn visible_text(line: &str) -> String {
+    let mut visible = String::with_capacity(line.len());
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character == ANSI_ESCAPE {
+            for next in characters.by_ref() {
+                if next == SGR_FINAL {
+                    break;
+                }
+            }
+        } else {
+            visible.push(character);
+        }
+    }
+    visible
+}
+
+pub fn failure_excerpt(raw: &str) -> Option<String> {
+    let (stripped, _) = strip_ansi_escapes(raw);
+    let visible = visible_text(&stripped);
+    let collapsed = visible.split_whitespace().collect::<Vec<_>>().join(FAILURE_EXCERPT_SEPARATOR);
+    let bounded: String = collapsed.chars().take(MAX_FAILURE_EXCERPT_CHARS).collect();
+    let trimmed = bounded.trim_end();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn search_bounded(
@@ -405,7 +548,7 @@ fn search_bounded(
     let mut hits = Vec::new();
     let mut truncated = false;
     'lines: for line in lines {
-        let haystack = line.text.to_ascii_lowercase();
+        let haystack = visible_text(&line.text).to_ascii_lowercase();
         let mut start = 0usize;
         while let Some(offset) = haystack[start..].find(&needle) {
             let column = start + offset;

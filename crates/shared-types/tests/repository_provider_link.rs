@@ -1,7 +1,36 @@
 use shared_types::{
+    ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, MappedProviderRepository,
     RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, WorkspaceReview,
 };
+
+#[test]
+fn mapped_repository_exports_camel_case_stale_remote_url() {
+    let wire = serde_json::json!({
+        "repository": {
+            "connectionId": "connection", "remoteId": "42", "fullPath": "group/current",
+            "webUrl": "https://git.example.test/group/current", "canWrite": true
+        },
+        "staleRemoteUrl": {
+            "remoteFullPath": "group/previous", "currentFullPath": "group/current"
+        }
+    });
+    let mapped: MappedProviderRepository = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(serde_json::to_value(mapped).unwrap(), wire);
+}
+
+#[test]
+fn forward_link_unavailable_is_a_closed_resolution() {
+    let value = serde_json::json!({
+        "resolution": { "kind": "unavailable" },
+        "unrecognizedRemotes": [],
+        "unconnectedHosts": [],
+    });
+    let outcome: ForwardRepositoryLinkOutcome =
+        serde_json::from_value(value.clone()).expect("unavailable resolution");
+    assert_eq!(outcome.resolution, ForwardRepositoryLinkResolution::Unavailable);
+    assert_eq!(serde_json::to_value(outcome).expect("serialized outcome"), value);
+}
 
 #[test]
 fn reverse_link_returns_only_an_opaque_repository_id() {

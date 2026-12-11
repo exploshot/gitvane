@@ -249,6 +249,7 @@ pub fn native_stack(repo: &Repository, id: &str, branch_name: &str, fork: Oid) -
         id: StackId::new(id.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![StackNode {

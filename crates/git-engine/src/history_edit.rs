@@ -12,6 +12,7 @@ use crate::{
         MERGE_PARENT_THRESHOLD, build_rebase_plan, execute_rebase_plan, source_has_pending_changes,
     },
     repository::{git_err, open_repository},
+    revision::reachable_from_head,
     validation::validated_oid,
 };
 
@@ -35,6 +36,7 @@ pub fn apply_history_edit(
     repo_path: &str,
     edit: &HistoryEdit,
     environment: crate::GitEnvironmentPolicy,
+    policy: crate::StructuralPolicy,
 ) -> Result<RebaseExecution, Error> {
     let repository = open_repository(repo_path)?;
     let target = validated_oid(edit_commit_oid(edit))?;
@@ -43,7 +45,7 @@ pub fn apply_history_edit(
     require_rewritable(&repository, head, target)?;
     let base = rewrite_base(&repository, edit, target)?;
     let plan = build_rebase_plan(repo_path, &base.to_string(), &head.to_string())?;
-    execute_rebase_plan(repo_path, edited_plan(plan, edit, target)?, environment)
+    execute_rebase_plan(repo_path, edited_plan(plan, edit, target)?, environment, policy)
 }
 
 pub fn preview_drop_commit(
@@ -156,18 +158,6 @@ fn require_rewritable(repository: &Repository, head: Oid, target: Oid) -> Result
         return Ok(());
     }
     Err(refused(target, UNREACHABLE_DETAIL))
-}
-
-fn reachable_from_head(
-    repository: &Repository,
-    head: Oid,
-    target: Oid,
-    operation: &'static str,
-) -> Result<bool, Error> {
-    if head == target {
-        return Ok(true);
-    }
-    repository.graph_descendant_of(head, target).map_err(|err| git_err(operation, err))
 }
 
 fn rewrite_base(repository: &Repository, edit: &HistoryEdit, target: Oid) -> Result<Oid, Error> {

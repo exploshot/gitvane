@@ -10,7 +10,7 @@ use crate::{
     commit_graph::commit_node,
     conflicts::{ConflictPathsError, NON_UTF8_CONFLICT_PATH, conflicted_index_paths},
     diff::tree_diff,
-    git_environment::{GitEnvironmentPolicy, select_repository_location},
+    git_environment::{GitEnvironmentPolicy, select_repository_location, spawn_error},
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
     reset::{bounded_diff_paths, resolve_commit},
@@ -89,10 +89,8 @@ fn run_revert(
     if mainline != NON_MERGE_MAINLINE {
         command.arg(GIT_MAINLINE).arg(mainline.to_string());
     }
-    let output = command
-        .arg(target.id().to_string())
-        .output()
-        .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+    let output =
+        command.arg(target.id().to_string()).output().map_err(|err| spawn_error(REVERT, &err))?;
     if !output.status.success() {
         let mut index = repo.index().map_err(|err| git_err(REVERT, err))?;
         index.read(true).map_err(|err| git_err(REVERT, err))?;
@@ -173,7 +171,7 @@ fn require_identity(
             .arg(GIT_VAR)
             .arg(identity)
             .output()
-            .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+            .map_err(|err| spawn_error(REVERT, &err))?;
         if !output.status.success() {
             return Err(refused(commit_oid, MISSING_IDENTITY));
         }
@@ -181,8 +179,12 @@ fn require_identity(
     Ok(())
 }
 
+pub(crate) fn is_revert(repo: &Repository) -> bool {
+    matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence)
+}
+
 fn require_revert(repo: &Repository) -> Result<(), Error> {
-    if !matches!(repo.state(), RepositoryState::Revert | RepositoryState::RevertSequence) {
+    if !is_revert(repo) {
         return Err(Error::Validation { reason: NO_ACTIVE_REVERT.to_string() });
     }
     Ok(())
@@ -197,7 +199,7 @@ fn run_revert_control(
         .arg(GIT_REVERT)
         .arg(action)
         .output()
-        .map_err(|err| Error::Git { operation: REVERT, detail: err.to_string() })?;
+        .map_err(|err| spawn_error(REVERT, &err))?;
     if output.status.success() {
         return Ok(());
     }
@@ -234,7 +236,7 @@ pub fn revert_commit_consequence(
     let target = resolve_commit(&repo, commit_oid, REVERT_CONSEQUENCE)?;
     validated_mainline(&target, commit_oid, mainline_parent_index)?;
     let parent = mainline_parent(&target, mainline_parent_index)?;
-    let diff = tree_diff(&repo, Some(&target.id().to_string()), &parent.id().to_string())?;
+    let diff = tree_diff(&repo, Some(&target.id().to_string()), &parent.id().to_string(), true)?;
     let (changed_paths, truncated) = bounded_diff_paths(&diff)?;
     let blockers = if has_uncommitted_changes(&repo)? {
         vec![ConsequenceBlocker::DirtyWorktree]

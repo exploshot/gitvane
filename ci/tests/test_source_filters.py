@@ -1,5 +1,5 @@
 import ast
-import json
+import fnmatch
 import os
 from pathlib import Path
 import re
@@ -14,7 +14,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 57
+PUBLIC_SOURCE_FUNCTIONS = 52
 
 
 class SourceFilters(unittest.TestCase):
@@ -62,6 +62,55 @@ class SourceFilters(unittest.TestCase):
         includes = self.ci_array('RUST_SOURCE')
         self.assertNotIn('.claude/hooks/git/pre-push', includes)
         self.assertIn('tools/e2e/**', includes)
+        self.assertIn('nix/guest-inbox.h', includes)
+        self.assertIn('nix/guest-mcp-channel.h', includes)
+        self.assertIn('nix/guest-profile-control.h', includes)
+        self.assertIn('nix/guest-mcp-relay.c', includes)
+
+    def test_guest_dependencies_are_in_every_build_source_filter(self):
+        sources = sorted((ROOT / 'nix').glob('*.c'))
+        self.assertGreater(len(sources), 0)
+        dependencies = {source.relative_to(ROOT).as_posix() for source in sources}
+        for source in sources:
+            local_headers = re.findall(
+                r'(?m)^[ \t]*#[ \t]*include[ \t]+"([^"]+)"', source.read_text())
+            for header in local_headers:
+                dependency = source.parent / header
+                self.assertTrue(dependency.is_file(), dependency)
+                dependencies.add(dependency.relative_to(ROOT).as_posix())
+
+        image = (ROOT / 'nix/agent-guest-image.nix').read_text()
+        forced_headers = {
+            f'nix/{header}'
+            for line in image.splitlines()
+            if re.search(r'\$\{\./[^}]+\.c\}', line)
+            for header in re.findall(r'-include\s+\$\{\./([^}]+\.h)\}', line)
+        }
+        self.assertGreater(len(forced_headers), 0)
+        dependencies.update(forced_headers)
+        python_sources = sorted((ROOT / 'nix').glob('guest-*.py'))
+        self.assertGreater(len(python_sources), 0)
+        dependencies.update(source.relative_to(ROOT).as_posix() for source in python_sources)
+        self.assertGreater(len(dependencies), 0)
+
+        filters = {
+            'RUST_SOURCE': self.ci_array('RUST_SOURCE'),
+            'CI_TEST_SOURCE': self.ci_array('CI_TEST_SOURCE'),
+            'GUEST_SOURCE': self.read_array(
+                (ROOT / 'ci/src/guest_image.ts').read_text(),
+                r'const GUEST_SOURCE = (\[[^\]]*\])'),
+            'SIDECAR_SOURCE': self.read_array(
+                (ROOT / 'ci/src/sidecar_bundle.ts').read_text(),
+                r'const SIDECAR_SOURCE = (\[[^\]]*\])'),
+        }
+        self.assertGreater(len(filters), 0)
+        for name, includes in filters.items():
+            with self.subTest(filter=name):
+                missing = {
+                    dependency for dependency in dependencies
+                    if not any(fnmatch.fnmatchcase(dependency, pattern) for pattern in includes)
+                }
+                self.assertEqual(missing, set())
 
     def test_claude_worktree_directory_and_descendants_are_excluded(self):
         ignores = self.ci_array('SOURCE_IGNORE')
@@ -98,14 +147,6 @@ class SourceFilters(unittest.TestCase):
         self.assertEqual(len(public_source), PUBLIC_SOURCE_FUNCTIONS)
         self.assertEqual(len(decorated), PUBLIC_SOURCE_FUNCTIONS - 1)
 
-    def test_eslint_mount_preserves_all_config_exclusions(self):
-        ignores = self.read_array((ROOT / 'eslint.config.js').read_text(), r'ignores:\s*(\[[^\]]*\])')
-        mounted = self.ci_array('ESLINT_SOURCE_IGNORE')
-        self.assertIn('.claude/**', ignores)
-        self.assertIn('.claude/**', mounted)
-        self.assertEqual(set(ignores) - set(mounted), set())
-        self.assertEqual(set(mounted) - set(ignores), {'tools/tauri-mcp/**'})
-
     def test_only_required_youtrack_hooks_are_included(self):
         includes = self.ci_array('YOUTRACK_SOURCE')
         self.assertIn('tools/youtrack/**', includes)
@@ -126,30 +167,30 @@ class SourceFilters(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertGreater(len(runners), 0)
         self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId)')
-        self.assertEqual(runners.get('repositoryLeaseTests'), 'this.repositoryLeaseTests(source, runId, sizing.cargoJobs)')
-        self.assertIn("'--features', 'lease-test-support'", source)
+        self.assertEqual(runners.get('repositoryLeaseTests'), 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust)')
+        self.assertIn("'lease-test-support'", (ROOT / 'tools/ci/sharded_cargo_tests.py').read_text())
         self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)
         self.assertIn('ci/src/index.ts', includes)
-        self.assertIn('eslint.config.js', includes)
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
         self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
+        self.assertIn("test.id().startswith('test_source_filters.MountedSourceFilters.')", source)
 
     def test_architecture_docs_suite_is_mounted_and_discovered(self):
         source = CI_SOURCE.read_text()
         includes = self.ci_array('CI_TEST_SOURCE')
         required = {
             'CLAUDE.md',
+            'README.md',
             'docs/architecture-plan.md',
+            'docs/install-testers.md',
             'docs/tests/**',
-            'src-tauri/src/lib.rs',
+            'packaging/linux/apparmor/**',
             'crates/store/src/schema.rs',
-            'crates/store/migrations/**',
             'crates/agents/src/lib.rs',
             'crates/cli/src/commands/mod.rs',
-            'src/**',
             'Cargo.toml',
         }
         self.assertGreater(len(required), 0)
@@ -168,30 +209,10 @@ class SourceFilters(unittest.TestCase):
                 self.read_array(text, r'const SOURCE_IGNORE = (\[[^\]]*\])')
 
 
-class FrontendSourceCoverage(unittest.TestCase):
-    def imported_directories(self):
-        tsconfig = json.loads((ROOT / 'tsconfig.json').read_text())
-        directories = {entry.split('/', 1)[0] for entry in tsconfig['include'] if '/' in entry}
-        vite_text = (ROOT / 'vite.config.ts').read_text()
-        directories.update(re.findall(r"new URL\('\./([^/']+)", vite_text))
-        for block in re.findall(r'include:\s*\[([^\]]*)\]', vite_text):
-            for item in re.findall(r"'([^']+)'", block):
-                if '/' in item:
-                    directories.add(item.split('/', 1)[0])
-        return directories
-
-    def test_frontend_import_directories_are_covered_by_the_dagger_globs(self):
-        directories = self.imported_directories()
-        self.assertGreater(len(directories), 0)
-        frontend = SourceFilters().ci_array('FRONTEND_SOURCE') + SourceFilters().ci_array('FRONTEND_TEST_SOURCE')
-        for directory in sorted(directories):
-            covered = any(entry == directory or entry.startswith(directory + '/') for entry in frontend)
-            self.assertTrue(covered, directory)
-
-
 class MountedSourceFilters(unittest.TestCase):
     def setUp(self):
-        self.assertIn('NGG_SOURCE_FILTER_PROBE', os.environ, 'run through make test-ci')
+        if 'NGG_SOURCE_FILTER_PROBE' not in os.environ:
+            self.fail('NGG_SOURCE_FILTER_PROBE is required for mount assertions')
         self.root = Path(os.environ['NGG_SOURCE_FILTER_PROBE'])
         self.original = self.files('original')
         self.assertGreater(len(self.original), 0)
@@ -210,11 +231,6 @@ class MountedSourceFilters(unittest.TestCase):
         self.assertGreater(len(expected), 0)
         self.assertEqual(mounted, expected)
         self.assertEqual(mounted & self.nested, set())
-
-    def test_actual_dagger_eslint_mount_excludes_nested_sources(self):
-        mounted = self.files('eslint')
-        self.assertIn('src/control.ts', self.original)
-        self.assertEqual(mounted, {'src/control.ts'})
 
     def test_youtrack_mount_covers_hooks_without_unrelated_claude_files(self):
         claude_files = {path for path in self.original if path.startswith('.claude/')}

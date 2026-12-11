@@ -51,6 +51,7 @@ fn request(target: Oid, mode: ResetMode) -> ResetRequest {
         target_oid: target.to_string(),
         target_expression: None,
         mode,
+        expected_oid: None,
     }
 }
 
@@ -230,6 +231,7 @@ fn reset_refuses_a_branch_that_is_not_checked_out() {
             target_oid: base.to_string(),
             target_expression: None,
             mode: ResetMode::Hard,
+            expected_oid: None,
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );

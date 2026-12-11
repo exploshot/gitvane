@@ -49,6 +49,7 @@ fn refuses_external_parent_preview(name: &str, forked: bool) {
         scenario.repo_path(),
         &scenario.validated,
         STACK_RESTACK_MAX_REPLAY_COMMITS,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert_refresh_required(error, BRANCH_A);
@@ -83,7 +84,7 @@ fn apply_requires_refresh_when_parent_moves_after_an_unchanged_preview() {
     let mut journal = RecordingJournal::default();
     let root = scenario.pause_root();
     let error = apply_restack(
-        context(scenario.repo_path(), &root),
+        scenario.context(&root),
         &scenario.operation_id(),
         &scenario.validated,
         &preview,

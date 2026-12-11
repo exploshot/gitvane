@@ -1,14 +1,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gitvane_core::review_drafts::{
-    apply_review_draft_anchors, plan_review_draft_anchors, validate_review_draft_anchor_resolutions,
+    apply_review_draft_anchors, plan_review_draft_anchors, resolve_planned_review_draft_anchors,
 };
 use providers::contract::time::Clock;
 use shared_errors::{Error, Result};
 use store::{
-    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
-    ReviewDraftRecord, ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
+    CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
 };
 
 const ORIGIN: &str = "https://github.com";
@@ -98,6 +98,8 @@ async fn anchor_reconciliation_without_relocations_does_not_read_the_clock() {
         review_decision: None,
         provider_updated_at: None,
         facts: Default::default(),
+
+        display: Default::default(),
     })
     .await
     .expect("pull request stored");
@@ -111,7 +113,7 @@ async fn anchor_reconciliation_without_relocations_does_not_read_the_clock() {
             worktree_id: None,
             base_oid: CommitOid::parse(&commit_oid).expect("base oid"),
             head_oid: CommitOid::parse(&commit_oid).expect("draft head oid"),
-            state: ReviewDraftState::Drafting,
+            state: OutboxState::Queued,
             verdict: ReviewDraftVerdict::Commented,
             body: String::new(),
             updated_at: NOW,
@@ -123,12 +125,9 @@ async fn anchor_reconciliation_without_relocations_does_not_read_the_clock() {
 
     let plan =
         plan_review_draft_anchors(&sql, draft_id.as_str().to_owned()).await.expect("anchor plan");
-    let validated = validate_review_draft_anchor_resolutions(
+    let validated = resolve_planned_review_draft_anchors(
         directory.path().to_str().expect("fixture path"),
-        &commit_oid,
-        &commit_oid,
-        plan.stale_requests(),
-        Vec::new(),
+        &plan,
     )
     .expect("anchor resolutions");
     let clock = FailingClock { calls: AtomicUsize::new(0) };

@@ -1,5 +1,5 @@
 use crate::commands::revision::resolve_revision;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_read, result_mismatch};
 use crate::target::Target;
 use crate::views;
 use git_engine::MAX_STATS_PATHS;
@@ -11,12 +11,23 @@ use workspace_runtime::hunk_id::{HunkEntry, list_hunks};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "diff";
+const REVISION_PAIR_LEN: usize = 2;
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
-const MULTIPLE_PATHS_UNSUPPORTED: &str = "--hunks accepts at most one explicit path filter";
 const HUNKS_OPERATION: &str = "diffHunks";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
+const INCLUDE_UNTRACKED_REQUIRES_LISTING: &str =
+    "--include-untracked requires --name-only, --name-status or --stat";
+const INCLUDE_UNTRACKED_REQUIRES_WORKDIR: &str = "--include-untracked requires a working tree diff";
+const UNKNOWN_PATH: &str = "path '{path}' was not found; use --range <old>..<new> for revisions";
+const AMBIGUOUS_REVISION_PATH: &str =
+    "'{path}' is both a revision and a path; use -- to separate paths";
+const REVISION_NOT_FOUND_CODE: &str = "revision_not_found";
+const REVISION_NOT_COMMIT_CODE: &str = "revision_not_commit";
+const REVISION_INVALID_CODE: &str = "revision_invalid";
+const REVISION_VALIDATION_CODE: &str = "validation";
+const INVALID_REVISION_MESSAGE: &str = "revision is invalid";
 
 #[derive(Serialize)]
 struct HunkListing {
@@ -44,30 +55,55 @@ pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
 
-#[expect(clippy::too_many_arguments, reason = "each argument is a distinct diff flag")]
-pub async fn run(
-    target: &Target,
-    staged: bool,
-    commit: Option<String>,
-    range: Option<DiffRange>,
-    stat: bool,
-    name_only: bool,
-    paths: Vec<String>,
-    literal_first_path: bool,
-) -> Result<Output, Failure> {
+pub struct DiffOptions {
+    pub staged: bool,
+    pub commit: Option<String>,
+    pub range: Option<DiffRange>,
+    pub stat: bool,
+    pub name_only: bool,
+    pub name_status: bool,
+    pub include_untracked: bool,
+    pub paths: Vec<String>,
+    pub literal_path_count: usize,
+}
+
+pub async fn run(target: &Target, options: DiffOptions) -> Result<Output, Failure> {
+    let DiffOptions {
+        staged,
+        commit,
+        range,
+        stat,
+        name_only,
+        name_status,
+        include_untracked,
+        paths,
+        literal_path_count,
+    } = options;
+    if include_untracked && !stat && !name_only && !name_status {
+        return Err(
+            Error::Validation { reason: INCLUDE_UNTRACKED_REQUIRES_LISTING.to_owned() }.into()
+        );
+    }
     let mut paths = paths;
     let range =
-        positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, false)?;
+        positional_range(target, staged, commit.as_ref(), range, &mut paths, literal_path_count)
+            .await?;
+    if include_untracked && range.is_some() {
+        return Err(
+            Error::Validation { reason: INCLUDE_UNTRACKED_REQUIRES_WORKDIR.to_owned() }.into()
+        );
+    }
     let normalized =
         paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
+    let diff_target = target_selector(target, staged, commit, range).await?;
+    validate_paths(target, &diff_target, &normalized, literal_path_count).await?;
     let root_filter = normalized.iter().any(String::is_empty);
     let paths = normalized.into_iter().filter(|path| !path.is_empty()).collect::<Vec<_>>();
-    let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
-        return stats(target, diff_target, paths).await;
+        return stats(target, diff_target, paths, include_untracked).await;
     }
-    if name_only {
-        return files(target, diff_target, paths).await;
+    if name_only || name_status {
+        return files(target, diff_target, paths, include_untracked, name_status).await;
     }
     if root_filter {
         return full(target, diff_target, false).await;
@@ -79,34 +115,57 @@ pub async fn run(
     }
 }
 
+async fn validate_paths(
+    target: &Target,
+    diff_target: &DiffTarget,
+    paths: &[String],
+    literal_path_count: usize,
+) -> Result<(), Failure> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let revision_path_count = paths.len() - literal_path_count;
+    for (index, path) in paths.iter().enumerate() {
+        if path.is_empty() {
+            continue;
+        }
+        let known = path_is_known(target, diff_target, path).await?;
+        if index < revision_path_count && known && classify_revision(target, path).await?.is_some()
+        {
+            return Err(ambiguous_revision_path(path));
+        }
+        if !known {
+            return Err(Error::Validation { reason: UNKNOWN_PATH.replace("{path}", path) }.into());
+        }
+    }
+    Ok(())
+}
+
 pub async fn hunks(
     target: &Target,
     staged: bool,
     commit: Option<String>,
     range: Option<DiffRange>,
     paths: Vec<String>,
-    literal_first_path: bool,
+    literal_path_count: usize,
 ) -> Result<Output, Failure> {
     let mut paths = paths;
     let range =
-        positional_range(staged, commit.as_ref(), range, &mut paths, literal_first_path, true)?;
-    let paths = paths
-        .iter()
-        .map(|path| diff_path_argument(target, path))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter(|path| !path.is_empty())
-        .collect::<Vec<_>>();
+        positional_range(target, staged, commit.as_ref(), range, &mut paths, literal_path_count)
+            .await?;
+    let normalized =
+        paths.iter().map(|path| diff_path_argument(target, path)).collect::<Result<Vec<_>, _>>()?;
     let diff_target = target_selector(target, staged, commit, range).await?;
-    let mut requested = paths.into_iter();
-    let (files, filtered) = match (requested.next(), requested.next()) {
-        (None, _) => match target.read(ReadOperation::Diff { target: diff_target }).await? {
-            ReadResult::Diff(files) => (files, false),
+    validate_paths(target, &diff_target, &normalized, literal_path_count).await?;
+    let root_filter = normalized.iter().any(String::is_empty);
+    let paths = normalized.into_iter().filter(|path| !path.is_empty()).collect::<Vec<_>>();
+    let filtered = !root_filter && !paths.is_empty();
+    let files = if filtered {
+        selected_files_for_paths(target, diff_target, paths).await?
+    } else {
+        match target.read_diff_with_progress(ReadOperation::Diff { target: diff_target }).await? {
+            ReadResult::Diff(files) => files,
             _ => return Err(result_mismatch(COMMAND)),
-        },
-        (Some(path), None) => (selected_files(target, diff_target, &path).await?, true),
-        (Some(_), Some(_)) => {
-            return Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into());
         }
     };
     let entries = list_hunks(&files)?;
@@ -115,29 +174,150 @@ pub async fn hunks(
     Output::new(COMMAND, &HunkListing { operation: HUNKS_OPERATION, data: entries }, text)
 }
 
-fn positional_range(
+async fn positional_range(
+    target: &Target,
     staged: bool,
     commit: Option<&String>,
     range: Option<DiffRange>,
     paths: &mut Vec<String>,
-    literal_first_path: bool,
-    pair_is_range: bool,
-) -> Result<Option<DiffRange>, Error> {
-    if range.is_some() || staged || commit.is_some() || literal_first_path {
+    literal_path_count: usize,
+) -> Result<Option<DiffRange>, Failure> {
+    if range.is_some() || staged || commit.is_some() {
         return Ok(range);
     }
-    match paths.as_slice() {
-        [first, ..] if first.contains(RANGE_SEPARATOR) => {
-            let selected = parse_range(first)?;
+    let positional_count = paths.len() - literal_path_count;
+    if positional_count == 0 {
+        return Ok(None);
+    }
+    let first = &paths[0];
+    if first.contains(RANGE_SEPARATOR) {
+        let normalized = diff_path_argument(target, first)?;
+        let known_path = path_is_known(target, &DiffTarget::WorkdirToIndex, &normalized).await?;
+        let selected = match parse_range(first) {
+            Ok(selected) => selected,
+            Err(Error::Validation { reason }) if reason == MALFORMED_RANGE => {
+                if known_path {
+                    return Ok(None);
+                }
+                return Err(Error::Validation { reason }.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if let (Some(old_sha), Some(new_sha)) = (
+            classify_revision(target, &selected.old).await?,
+            classify_revision(target, &selected.new).await?,
+        ) {
+            let diff_target = DiffTarget::TreeToTree { old_sha, new_sha };
+            reject_range_path_ambiguity(target, &diff_target, std::slice::from_ref(first)).await?;
             paths.remove(0);
-            Ok(Some(selected))
+            return Ok(Some(selected));
         }
-        [first, second] if pair_is_range => {
-            let selected = DiffRange { old: first.clone(), new: second.clone() };
-            paths.clear();
-            Ok(Some(selected))
+        return Ok(None);
+    }
+    if positional_count >= REVISION_PAIR_LEN
+        && let (Some(old_sha), Some(new_sha)) = (
+            classify_revision(target, &paths[0]).await?,
+            classify_revision(target, &paths[1]).await?,
+        )
+    {
+        let selected = DiffRange { old: paths[0].clone(), new: paths[1].clone() };
+        let diff_target = DiffTarget::TreeToTree { old_sha, new_sha };
+        reject_range_path_ambiguity(target, &diff_target, &paths[..REVISION_PAIR_LEN]).await?;
+        paths.drain(..REVISION_PAIR_LEN);
+        return Ok(Some(selected));
+    }
+    Ok(None)
+}
+
+fn ambiguous_revision_path(path: &str) -> Failure {
+    Error::Validation { reason: AMBIGUOUS_REVISION_PATH.replace("{path}", path) }.into()
+}
+
+async fn reject_range_path_ambiguity(
+    target: &Target,
+    diff_target: &DiffTarget,
+    arguments: &[String],
+) -> Result<(), Failure> {
+    for argument in arguments {
+        let normalized = diff_path_argument(target, argument)?;
+        if path_is_known(target, diff_target, &normalized).await? {
+            return Err(ambiguous_revision_path(argument));
         }
-        _ => Ok(range),
+    }
+    Ok(())
+}
+
+async fn tree_path_is_known(target: &Target, sha: &str, path: &str) -> Result<bool, Failure> {
+    let result = target
+        .read(ReadOperation::DiffFiles {
+            target: DiffTarget::EmptyTreeToTree { new_sha: sha.to_owned() },
+            tracked_only: true,
+        })
+        .await?;
+    expect_read!(result, DiffFiles(files), COMMAND);
+    Ok(files.iter().any(|file| path_entry_matches(file, path)))
+}
+
+async fn path_is_known(
+    target: &Target,
+    diff_target: &DiffTarget,
+    path: &str,
+) -> Result<bool, Failure> {
+    let in_compared_tree = match diff_target {
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            if tree_path_is_known(target, old_sha, path).await? {
+                return Ok(true);
+            }
+            tree_path_is_known(target, new_sha, path).await?
+        }
+        DiffTarget::EmptyTreeToTree { new_sha } => {
+            tree_path_is_known(target, new_sha, path).await?
+        }
+        DiffTarget::TreeToWorkdir { sha } => tree_path_is_known(target, sha, path).await?,
+        DiffTarget::WorkdirToIndex | DiffTarget::IndexToHead => false,
+    };
+    if in_compared_tree {
+        return Ok(true);
+    }
+    worktree_path_is_known(target, path).await
+}
+
+async fn worktree_path_is_known(target: &Target, path: &str) -> Result<bool, Failure> {
+    let status = target.read(ReadOperation::Status {}).await?;
+    expect_read!(status, Status(status), COMMAND);
+    if status.entries.iter().any(|entry| {
+        !matches!(
+            entry.worktree_status,
+            shared_types::WorkingTreeStatus::Untracked | shared_types::WorkingTreeStatus::Ignored
+        ) && path_matches(Some(&entry.path), entry.orig_path.as_deref(), path)
+    }) {
+        return Ok(true);
+    }
+    for diff_target in [DiffTarget::WorkdirToIndex, DiffTarget::IndexToHead] {
+        let result = target
+            .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true })
+            .await?;
+        expect_read!(result, DiffFiles(files), COMMAND);
+        if files.iter().any(|file| path_entry_matches(file, path)) {
+            return Ok(true);
+        }
+    }
+    target.path_exists(path).await
+}
+
+async fn classify_revision(target: &Target, revision: &str) -> Result<Option<String>, Failure> {
+    match resolve_revision(target, COMMAND, revision).await {
+        Ok(sha) => Ok(Some(sha)),
+        Err(failure)
+            if matches!(
+                failure.code(),
+                REVISION_NOT_FOUND_CODE | REVISION_NOT_COMMIT_CODE | REVISION_INVALID_CODE
+            ) || (failure.code() == REVISION_VALIDATION_CODE
+                && failure.message().contains(INVALID_REVISION_MESSAGE)) =>
+        {
+            Ok(None)
+        }
+        Err(failure) => Err(failure),
     }
 }
 
@@ -167,10 +347,9 @@ async fn full(
     diff_target: DiffTarget,
     show_empty_message: bool,
 ) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::Diff { target: diff_target.clone() }).await?;
-    let ReadResult::Diff(mut files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    let result =
+        target.read_diff_with_progress(ReadOperation::Diff { target: diff_target.clone() }).await?;
+    expect_read!(result, Diff(mut files), COMMAND);
     if !show_empty_message {
         let tracked = tracked_paths(target, diff_target).await?;
         retain_tracked(&mut files, &tracked);
@@ -206,6 +385,16 @@ async fn multiple_files(
     diff_target: DiffTarget,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
+    let files = selected_files_for_paths(target, diff_target, paths).await?;
+    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files) };
+    Output::new(COMMAND, &ReadResult::Diff(files), text)
+}
+
+async fn selected_files_for_paths(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Vec<DiffFile>, Failure> {
     let mut files = Vec::new();
     let mut seen = HashSet::new();
     for path in paths {
@@ -221,8 +410,7 @@ async fn multiple_files(
             .or(left.old_path.as_deref())
             .cmp(&right.new_path.as_deref().or(right.old_path.as_deref()))
     });
-    let text = if files.is_empty() { String::new() } else { views::diff_patch(&files) };
-    Output::new(COMMAND, &ReadResult::Diff(files), text)
+    Ok(files)
 }
 
 async fn selected_files(
@@ -231,11 +419,13 @@ async fn selected_files(
     path: &str,
 ) -> Result<Vec<DiffFile>, Failure> {
     let result = target
-        .read(ReadOperation::DiffPath { target: diff_target.clone(), path: path.to_owned() })
+        .read(ReadOperation::DiffPath {
+            target: diff_target.clone(),
+            path: path.to_owned(),
+            ignore_whitespace: false,
+        })
         .await?;
-    let ReadResult::DiffPath(files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, DiffPath(files), COMMAND);
     let mut selected: Vec<_> =
         files.into_iter().filter(|file| diff_file_matches(file, path)).collect();
     if selected.is_empty() {
@@ -258,9 +448,7 @@ async fn tracked_paths(
 ) -> Result<HashSet<String>, Failure> {
     let result =
         target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
-    let ReadResult::DiffFiles(summaries) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, DiffFiles(summaries), COMMAND);
     Ok(summaries.into_iter().flat_map(|file| [file.old_path, file.new_path]).flatten().collect())
 }
 
@@ -275,17 +463,18 @@ async fn files(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,
+    include_untracked: bool,
+    with_status: bool,
 ) -> Result<Output, Failure> {
-    let result =
-        target.read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true }).await?;
-    let ReadResult::DiffFiles(files) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    let result = target
+        .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: !include_untracked })
+        .await?;
+    expect_read!(result, DiffFiles(files), COMMAND);
     let selected: Vec<_> = files.into_iter().filter(|file| matches_path(file, &paths)).collect();
     let text = if selected.is_empty() && !paths.is_empty() {
         String::new()
     } else {
-        views::diff_names(&selected)
+        views::diff_names(&selected, with_status)
     };
     Output::new(COMMAND, &ReadResult::DiffFiles(selected), text)
 }
@@ -298,18 +487,21 @@ async fn stats(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,
+    include_untracked: bool,
 ) -> Result<Output, Failure> {
     if paths.is_empty() {
-        let stats = stat_entries(target, diff_target, Vec::new()).await?;
+        let stats =
+            stat_entries(target, COMMAND, diff_target, Vec::new(), include_untracked).await?;
         let text = views::diff_stats(&stats);
         return Output::new(COMMAND, &ReadResult::DiffStats(stats), text);
     }
     let listed = target
-        .read(ReadOperation::DiffFiles { target: diff_target.clone(), tracked_only: true })
+        .read(ReadOperation::DiffFiles {
+            target: diff_target.clone(),
+            tracked_only: !include_untracked,
+        })
         .await?;
-    let ReadResult::DiffFiles(files) = listed else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(listed, DiffFiles(files), COMMAND);
     let selected: Vec<_> = files
         .iter()
         .filter(|file| matches_path(file, &paths))
@@ -326,7 +518,10 @@ async fn stats(
     }
     let mut stats = Vec::new();
     for batch in selected.chunks(MAX_STATS_PATHS) {
-        stats.extend(stat_entries(target, diff_target.clone(), batch.to_vec()).await?);
+        stats.extend(
+            stat_entries(target, COMMAND, diff_target.clone(), batch.to_vec(), include_untracked)
+                .await?,
+        );
     }
     let text = views::diff_stats(&stats);
     Output::new(COMMAND, &ReadResult::DiffStats(stats), text)
@@ -354,23 +549,30 @@ fn path_matches(old: Option<&str>, new: Option<&str>, path: &str) -> bool {
 }
 
 fn diff_path_argument(target: &Target, path: &str) -> Result<String, Failure> {
-    let mut relative = target.path_argument(path)?;
+    let mut relative = match target {
+        Target::Local(_) => target.path_argument(path)?,
+        Target::Remote(_) => target.repository_tree_path_argument(path)?,
+    };
     if path.ends_with('/') && !relative.is_empty() {
         relative.push('/');
     }
     Ok(relative)
 }
 
-async fn stat_entries(
+pub(crate) async fn stat_entries(
     target: &Target,
+    command: &'static str,
     diff_target: DiffTarget,
     paths: Vec<String>,
+    include_untracked: bool,
 ) -> Result<Vec<DiffFileStats>, Failure> {
     let result = target
-        .read(ReadOperation::DiffStats { target: diff_target, paths, tracked_only: true })
+        .read(ReadOperation::DiffStats {
+            target: diff_target,
+            paths,
+            tracked_only: !include_untracked,
+        })
         .await?;
-    let ReadResult::DiffStats(stats) = result else {
-        return Err(result_mismatch(COMMAND));
-    };
+    expect_read!(result, DiffStats(stats), command);
     Ok(stats)
 }

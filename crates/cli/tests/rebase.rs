@@ -13,10 +13,12 @@ const UPSTREAM_FILE: &str = "upstream.txt";
 const COLLISION_CONTENT: &str = "untracked collision\n";
 const REBASE_REFUSAL_EXIT_CODE: i32 = 1;
 const REBASE_CONFLICT_EXIT_CODE: i32 = 5;
+const EXPECTED_TOPIC_REPLAY_COUNT: u32 = 2;
 const BASE_MESSAGE: &str = "base";
 const TOPIC1_MESSAGE: &str = "topic1";
 const TOPIC2_MESSAGE: &str = "topic2";
 const UPSTREAM_MESSAGE: &str = "upstream1";
+const REWRITTEN_BASE_MESSAGE: &str = "rewritten base";
 const TOPIC_BRANCH: &str = "topic";
 const UPSTREAM_BRANCH: &str = "upstream";
 const UPSTREAM_REF: &str = "refs/heads/upstream";
@@ -263,7 +265,7 @@ fn rebase_run_replays_topic_onto_moved_upstream_cleanly() {
     assert_eq!(exit, 0);
     common::assert_success(&reply, "rebase.run", "runNativeRebase");
     assert!(reply["result"]["data"]["pause"].is_null());
-    assert_eq!(reply["result"]["data"]["appliedStepCount"], 2);
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], EXPECTED_TOPIC_REPLAY_COUNT);
 
     let new_tip = topic_tip(&fixture.repo);
     assert_ne!(new_tip, fixture.topic2);
@@ -277,6 +279,63 @@ fn rebase_run_replays_topic_onto_moved_upstream_cleanly() {
     assert!(tree.get_path(Path::new(TOPIC_FILE_1)).is_ok());
     assert!(tree.get_path(Path::new(TOPIC_FILE_2)).is_ok());
     assert!(tree.get_path(Path::new(UPSTREAM_FILE)).is_ok());
+}
+
+#[test]
+fn rebase_run_onto_rewritten_base_replays_only_topic_commits() {
+    let fixture = build(false);
+    let old_base = fixture.repo.find_commit(fixture.topic1).unwrap().parent_id(0).unwrap();
+    let upstream = fixture.repo.find_commit(fixture.upstream1).unwrap();
+    let signature = signature();
+    let rewritten_base = fixture
+        .repo
+        .commit(
+            None,
+            &signature,
+            &signature,
+            REWRITTEN_BASE_MESSAGE,
+            &upstream.tree().unwrap(),
+            &[],
+        )
+        .unwrap();
+    fixture.repo.reference(UPSTREAM_REF, rewritten_base, true, "rewrite upstream").unwrap();
+
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_ne!(plan_exit, 0);
+    common::assert_failure(&plan_reply, "rebase", "internal");
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+
+    let old_base_text = old_base.to_string();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["rebase", "run", "--onto", UPSTREAM_BRANCH, old_base_text.as_str()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], EXPECTED_TOPIC_REPLAY_COUNT);
+
+    let new_tip = topic_tip(&fixture.repo);
+    let new_topic2 = fixture.repo.find_commit(new_tip).unwrap();
+    let new_topic1 = new_topic2.parent(0).unwrap();
+    assert_eq!(new_topic2.message().unwrap(), TOPIC2_MESSAGE);
+    assert_eq!(new_topic1.message().unwrap(), TOPIC1_MESSAGE);
+    assert_eq!(new_topic1.parent_id(0).unwrap(), rewritten_base);
+    assert_eq!(new_topic1.parent_count(), 1);
+    let tree = new_topic2.tree().unwrap();
+    assert!(tree.get_path(Path::new(TOPIC_FILE_1)).is_ok());
+    assert!(tree.get_path(Path::new(TOPIC_FILE_2)).is_ok());
+    assert!(tree.get_path(Path::new(UPSTREAM_FILE)).is_ok());
+}
+
+#[test]
+fn rebase_run_onto_refuses_unknown_newbase_before_rewriting_commits() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+    let (exit, reply) =
+        json_in(&fixture.path, ["rebase", "run", "--onto", UNKNOWN_REVISION, UPSTREAM_BRANCH]);
+    assert_eq!(exit, 3);
+    common::assert_failure(&reply, "revision_not_found", "not_found");
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
 }
 
 #[test]
@@ -346,8 +405,11 @@ fn rebase_untracked_checkout_collision_matches_git_refusal() {
         .unwrap();
     let gv_output = gv_in(&gv_fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
 
-    assert_eq!(git_output.status.code(), Some(REBASE_REFUSAL_EXIT_CODE));
-    assert_eq!(gv_output.status.code(), git_output.status.code());
+    assert_ne!(git_output.status.code(), Some(0));
+    assert_eq!(gv_output.status.code(), Some(common::REFUSED_EXIT));
+    let (json_exit, json_reply) = json_in(&gv_fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(json_exit, common::REFUSED_EXIT, "{json_reply}");
+    common::assert_failure(&json_reply, "rebase_checkout_collision", "refused");
     assert_eq!(topic_tip(&git_fixture.repo), git_fixture.topic2);
     assert_eq!(topic_tip(&gv_fixture.repo), gv_fixture.topic2);
     assert_eq!(fs::read(git_fixture.repo.path().join("index")).unwrap(), git_index);
@@ -409,6 +471,7 @@ fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
         path,
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(execution.pause.is_some());
@@ -441,6 +504,7 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
         path,
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let pause = execution.pause.unwrap();
@@ -449,6 +513,7 @@ fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(matches!(native, Err(shared_errors::Error::RebaseInProgress)), "{native:?}");
     let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
@@ -472,6 +537,7 @@ fn unavailable_older_registration_does_not_block_native_abort() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
     assert!(matches!(result, Err(shared_errors::Error::RebaseConflict { .. })), "{result:?}");
     let registrations = fixture.repo.path().join("ngg-rebase-recoveries");
@@ -502,6 +568,7 @@ fn signing_failure_restores_native_rebase_checkout() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(result, Err(shared_errors::Error::Rebase { .. })), "{result:?}");
@@ -519,7 +586,7 @@ fn rebase_bounds_hook_failure_diagnostic() {
 
     let (exit, reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
 
-    assert_eq!(exit, 1, "{reply}");
+    assert_eq!(exit, common::INTERNAL_EXIT, "{reply}");
     common::assert_failure(&reply, "rebase", "internal");
     assert!(reply["message"].as_str().unwrap().len() < 4300);
 }
@@ -747,6 +814,7 @@ fn rebase_skip_refuses_an_older_retained_pause_without_changing_it() {
         path,
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap()
     .pause
@@ -839,4 +907,61 @@ fn rebase_run_onto_ancestor_upstream_reports_zero_applied_steps() {
     assert!(reply["result"]["data"]["pause"].is_null());
     assert_eq!(reply["result"]["data"]["appliedStepCount"], 0);
     assert_eq!(topic_tip(&fixture.repo), original_tip);
+}
+
+const MERGE_REFUSAL_CODE: &str = "rebase_range_contains_merge";
+const INVALID_INPUT_EXIT_CODE: i32 = 2;
+const INVALID_INPUT_CLASS: &str = "invalid_input";
+const MERGE_MESSAGE: &str = "merge upstream into topic";
+const MERGE_BLOCK_TEXT: &str = "Interactive rebase is unavailable";
+
+fn merge_upstream_into_topic(fixture: &RebaseFixture) -> git2::Oid {
+    let topic2 = fixture.repo.find_commit(fixture.topic2).unwrap();
+    let upstream = fixture.repo.find_commit(fixture.upstream1).unwrap();
+    let tree = topic2.tree().unwrap();
+    let signature = signature();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, MERGE_MESSAGE, &tree, &[&topic2, &upstream])
+        .unwrap()
+}
+
+#[test]
+fn rebase_plan_and_availability_reject_a_range_containing_a_merge_with_the_same_typed_error() {
+    let fixture = build(false);
+    let merge = merge_upstream_into_topic(&fixture);
+    let original_tip = topic_tip(&fixture.repo);
+    assert_eq!(original_tip, merge);
+
+    let base = fixture.repo.find_commit(fixture.topic1).unwrap().parent_id(0).unwrap();
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", &base.to_string()]);
+    assert_eq!(plan_exit, INVALID_INPUT_EXIT_CODE);
+    common::assert_failure(&plan_reply, MERGE_REFUSAL_CODE, INVALID_INPUT_CLASS);
+    assert!(plan_reply["message"].as_str().unwrap().contains(&merge.to_string()));
+
+    let (availability_exit, availability_reply) =
+        json_in(&fixture.path, ["rebase", "availability", &base.to_string()]);
+    assert_eq!(availability_exit, 0);
+    common::assert_success(&availability_reply, "rebase.availability", "rebaseAvailability");
+    let data = &availability_reply["result"]["data"];
+    assert_eq!(data["kind"], "blockedByMergeCommit");
+    assert_eq!(data["mergeOid"], merge.to_string());
+    let plain = gv_in(&fixture.path, ["rebase", "availability", &base.to_string()]);
+    assert!(plain.status.success());
+    let output = String::from_utf8(plain.stdout).unwrap();
+    assert!(output.contains(MERGE_BLOCK_TEXT));
+    assert!(output.contains(&merge.to_string()));
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
+}
+
+#[test]
+fn rebase_availability_reports_a_linear_range_as_available() {
+    let fixture = build(false);
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "availability", UPSTREAM_BRANCH]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "rebase.availability", "rebaseAvailability");
+    assert_eq!(reply["result"]["data"]["kind"], "available");
+    let (plan_exit, plan_reply) = json_in(&fixture.path, ["rebase", "plan", UPSTREAM_BRANCH]);
+    assert_eq!(plan_exit, 0);
+    assert_eq!(plan_reply["result"]["data"]["steps"].as_array().unwrap().len(), 2);
 }

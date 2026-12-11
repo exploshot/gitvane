@@ -1,5 +1,8 @@
 const GIB = 1024 ** 3
 const RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES = GIB
+const OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
+const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
+const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
@@ -66,4 +69,40 @@ export function sizeGate(
   }
   if (best === undefined) throw new Error('Engine CPU or memory budget cannot fit the requested verification lanes and jobs')
   return best
+}
+
+export function sizeReleaseBuild(capacity: EngineCapacity): number {
+  const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
+  const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
+  const availableCpus = Math.max(1, cpus - ENGINE_CPU_HEADROOM)
+  const availableMemory = memory - ENGINE_MEMORY_HEADROOM_BYTES - VERIFY_LANE_PROCESS_RESERVE_BYTES
+  const memoryJobs = Math.floor(availableMemory / RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  const jobs = Math.min(memoryJobs, availableCpus)
+  if (jobs < 1) {
+    throw new Error('Engine CPU or memory budget cannot fit the requested release build jobs')
+  }
+  return jobs
+}
+
+export function sizeRustTestThreads(cargoJobs: number, concurrentShards: number = 1): number {
+  const jobs = positiveSafeInteger(cargoJobs, 'Cargo jobs')
+  const shards = positiveSafeInteger(concurrentShards, 'Concurrent test shards')
+  const budget = Math.min(jobs, MAX_CONCURRENT_RUST_TESTS)
+  if (shards > budget) throw new Error('Concurrent test shards exceed the test worker budget')
+  return Math.floor(budget / shards)
+}
+
+export function sizeOptimizedTestJobs(gateCargoJobs: number, capacity: EngineCapacity): number {
+  const jobs = positiveSafeInteger(gateCargoJobs, 'Gate Cargo jobs')
+  const cpus = positiveSafeInteger(capacity.cpu_count, 'Engine CPU count')
+  const memory = positiveSafeInteger(capacity.memory_bytes, 'Engine memory bytes')
+  const availableCpus = Math.max(1, cpus - ENGINE_CPU_HEADROOM)
+  const availableMemory = memory - ENGINE_MEMORY_HEADROOM_BYTES - VERIFY_LANE_PROCESS_RESERVE_BYTES
+  const memoryJobs = Math.floor(availableMemory / OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  const optimizedJobs = Math.floor(jobs * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES / OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES)
+  const boundedJobs = Math.min(Math.max(1, optimizedJobs), memoryJobs, availableCpus)
+  if (boundedJobs < 1) {
+    throw new Error('Engine CPU or memory budget cannot fit the requested optimized test job')
+  }
+  return boundedJobs
 }

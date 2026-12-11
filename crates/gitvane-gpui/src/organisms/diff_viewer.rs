@@ -1,0 +1,873 @@
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, ScrollHandle, SharedString,
+    Stateful, Window, div, px, rgb,
+};
+use shared_types::{DiffLineOrigin, DiffSide};
+
+use crate::atoms::{
+    ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, RangeAction,
+    TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px,
+    flow_window, focus_ring, hscrollbar, icon_button, jump_to_row, muted_text, press, press_if,
+    pressable, range_background, ranged, scrolled_rows, secondary_button, text_input, virtual_list,
+};
+use crate::copy;
+use crate::element_ids::{
+    DIFF_BLAME_ID, DIFF_CLOSE_ID, DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID,
+    DIFF_HEADER_SELECTOR, DIFF_HISTORY_ID, DIFF_HUNK_SELECTOR, DIFF_LAYOUT_SPLIT_ID,
+    DIFF_LAYOUT_UNIFIED_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_MODE_FILE_ID,
+    DIFF_NEXT_HUNK_ID, DIFF_PINNED_SELECTOR, DIFF_PREVIOUS_HUNK_ID, DIFF_WHITESPACE_ID,
+    DIFF_WRAP_ID, FILE_VIEW_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, KEY_ESCAPE,
+    REVIEW_MARK_TOGGLE_ID, diff_agent_marker_id, diff_line_id, diff_line_selector, hunk_revert_id,
+};
+use crate::model::{
+    AgentSuggestionRow, BlameLine, BlameModel, DependencyInsightsModel, DiffLayout, DiffLineView,
+    DiffMode, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, FilePaths, FileStats,
+    ImagePreview, InspectionModel, InspectionStatus, LineAnchor, LineToken, RangeGesture,
+    RowHeights,
+};
+use crate::molecules::{
+    BlameCell, GapAction, HunkStep, HunkStepper, IssueHover, Segment, ThreadAction, blame_cell,
+    context_gap, empty_state, file_stat_cells, hunk_actions, hunk_header, hunk_stepper,
+    image_compare, inline_thread, inspection_row, review_mark_toggle, segmented_control,
+};
+use crate::organisms::source_editor::{SourceEditor, source_editor};
+use crate::organisms::{DetailIntent, IntentAction};
+use crate::theme::{self, ThemeStyle};
+use gpui_base::{h_flex, v_flex};
+
+pub type ChoiceAction<T> = Rc<dyn Fn(T, &mut App)>;
+pub type LayoutAction = ChoiceAction<DiffLayout>;
+pub type ModeAction = ChoiceAction<DiffMode>;
+pub type FocusAction = Rc<dyn Fn(&mut App)>;
+pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
+
+pub fn revert_hunk_action<V: 'static>(
+    entity: Entity<V>,
+    revert: fn(&mut V, usize, usize, &mut Context<V>),
+) -> HunkAction {
+    Rc::new(move |file: usize, hunk: usize, _chosen: usize| {
+        let entity = entity.clone();
+        Some(
+            hunk_actions(
+                hunk_revert_id(file, hunk),
+                copy::HUNK_REVERT,
+                move |_, _, cx| entity.update(cx, |view, cx| revert(view, file, hunk, cx)),
+                None,
+            )
+            .into_any_element(),
+        )
+    })
+}
+pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
+pub type ComposerBuilder = Rc<dyn Fn() -> AnyElement>;
+pub type HunkStepAction = Rc<dyn Fn(bool, &mut App)>;
+
+pub fn step_hunk(model: &DiffModel, scroll: &ScrollHandle, forward: bool) {
+    let heights = model.row_heights(flow_width_px(scroll));
+    let top = flow_top(scroll, &heights);
+    if let Some(row) = model.hunk_step(top, forward) {
+        jump_to_row(scroll, &heights, row);
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct AgentMarkers<'a> {
+    pub suggestions: &'a [AgentSuggestionRow],
+    pub on_open: &'a FocusAction,
+}
+
+#[derive(Clone, Copy)]
+pub struct DependencyLens<'a> {
+    pub model: &'a DependencyInsightsModel,
+    pub on_token: &'a TokenHover,
+}
+
+pub enum FileContent {
+    Text(String),
+    Unavailable,
+}
+
+impl Default for FileContent {
+    fn default() -> Self {
+        Self::Text(String::new())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct FileText<'a> {
+    pub path: &'a str,
+    pub content: &'a FileContent,
+}
+
+#[derive(Clone, Copy)]
+pub struct ReviewMarkControl<'a> {
+    pub on: bool,
+    pub available: bool,
+    pub saving: bool,
+    pub on_toggle: &'a FocusAction,
+}
+
+#[derive(Clone, Copy)]
+pub struct DiffTools<'a> {
+    pub file: FileText<'a>,
+    pub on_mode: &'a ModeAction,
+    pub revision: &'a str,
+    pub on_history: &'a FocusAction,
+    pub on_blame: &'a FocusAction,
+    pub on_blame_hover: &'a IssueHover,
+    pub blame_highlight: Option<&'a str>,
+    pub blame: &'a BlameModel,
+    pub inspection: &'a InspectionModel,
+    pub inspection_scroll: &'a ScrollHandle,
+    pub on_navigate: &'a IntentAction,
+    pub on_whitespace: &'a FocusAction,
+}
+
+pub struct DiffViewer<'a> {
+    pub model: &'a DiffModel,
+    pub scroll: &'a ScrollHandle,
+    pub hunk_action: Option<&'a HunkAction>,
+    pub line_action: Option<&'a LineAction>,
+    pub range_action: Option<&'a RangeAction>,
+    pub composer: Option<&'a ComposerBuilder>,
+    pub focused: bool,
+    pub on_focus: &'a FocusAction,
+    pub on_close: &'a CloseAction,
+    pub close_focus: &'a FocusHandle,
+    pub on_edit: Option<&'a FocusAction>,
+    pub tools: Option<DiffTools<'a>>,
+    pub on_context: &'a GapAction,
+    pub on_less_all: &'a FocusAction,
+    pub on_hunk_step: &'a HunkStepAction,
+    pub on_wrap: &'a FocusAction,
+    pub dependencies: Option<DependencyLens<'a>>,
+    pub agent_markers: Option<AgentMarkers<'a>>,
+    pub on_thread: Option<&'a ThreadAction>,
+    pub review_mark: Option<ReviewMarkControl<'a>>,
+    pub relation: Option<&'static str>,
+}
+
+fn agent_marker(
+    view: &DiffLineView,
+    split_old: Option<bool>,
+    props: &DiffViewer,
+) -> Option<Stateful<Div>> {
+    let markers = props.agent_markers?;
+    let suggestion = markers.suggestions.iter().find(|suggestion| {
+        if split_old.is_some_and(|old| old != suggestion.old_side) {
+            return false;
+        }
+        let (path, line) = match suggestion.old_side {
+            true => (props.model.old_path(view.file), view.old_lineno),
+            false => (props.model.new_path(view.file), view.new_lineno),
+        };
+        path == Some(suggestion.file_path.as_str()) && line == Some(suggestion.line)
+    })?;
+    let on_open = Rc::clone(markers.on_open);
+    Some(
+        pressable(
+            div().px_1().text_color(rgb(theme::palette().accent)).child(copy::DIFF_AGENT_MARKER),
+            diff_agent_marker_id(&suggestion.id),
+            press(move |_, _, cx| on_open(cx)),
+        )
+        .hint(copy::DIFF_AGENT_MARKER_LABEL),
+    )
+}
+
+fn file_row(file: &FileHeader) -> Div {
+    div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .items_center()
+        .gap_2()
+        .px(px(theme::SPACE_16_PX))
+        .bg(rgb(theme::palette().surface_raised))
+        .type_primary()
+        .child(div().truncate().child(file.title.clone()))
+        .child(muted_text(file.status))
+        .children(file.encoding.map(|label| div().ml_auto().child(muted_text(label))))
+}
+
+fn pinned_header(text: SharedString) -> Div {
+    div()
+        .debug_selector(|| DIFF_PINNED_SELECTOR.to_owned())
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(theme::ROW_H_DENSE_PX))
+        .flex()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(hunk_header(text, None))
+}
+
+fn image_slice(
+    slice: usize,
+    layout: DiffLayout,
+    key: String,
+    before: Option<&ImagePreview>,
+    after: Option<&ImagePreview>,
+) -> Div {
+    row_slice(slice, image_compare(before, after, layout, key))
+}
+
+fn row_slice(slice: usize, content: impl IntoElement) -> Div {
+    div().relative().flex_1().h_full().overflow_hidden().child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(-(slice as f32) * theme::ROW_H_DENSE_PX))
+            .child(content),
+    )
+}
+
+fn block_slice(slice: usize, rows: usize, content: impl IntoElement) -> Div {
+    let remaining = rows.saturating_sub(slice) as f32 * theme::ROW_H_DENSE_PX;
+    div().relative().w_full().h_full().child(
+        div().absolute().top_0().left_0().right_0().h(px(remaining)).overflow_hidden().child(
+            div().relative().top(px(-(slice as f32) * theme::ROW_H_DENSE_PX)).child(content),
+        ),
+    )
+}
+
+fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
+    let Some(anchor) = view.anchor else {
+        return body.into_any_element();
+    };
+    if let Some(action) = props.range_action {
+        return ranged(body, diff_line_id(anchor), anchor, action)
+            .debug_selector(|| diff_line_selector(anchor))
+            .into_any_element();
+    }
+    match props.line_action {
+        Some(action) => {
+            let action = Rc::clone(action);
+            pressable(body, diff_line_id(anchor), press(move |_, _, cx| action(anchor, cx)))
+                .debug_selector(|| diff_line_selector(anchor))
+                .into_any_element()
+        }
+        None => body.into_any_element(),
+    }
+}
+
+fn line_tokens(view: &DiffLineView, props: &DiffViewer) -> Vec<LineToken> {
+    match (props.dependencies, props.model.new_path(view.file)) {
+        (Some(lens), Some(path)) => lens.model.line_tokens(path, view.new_lineno, &view.text),
+        _ => Vec::new(),
+    }
+}
+
+fn active_blame<'a>(props: &DiffViewer<'a>) -> Option<DiffTools<'a>> {
+    props.tools.filter(|tools| tools.blame.ready())
+}
+
+fn line_cell(tools: DiffTools, line: &BlameLine, segment_start: bool) -> Div {
+    blame_cell(BlameCell::Line {
+        commit: &line.commit,
+        first: line.first || segment_start,
+        highlighted: tools.blame_highlight == Some(line.commit.sha.as_str()),
+        line: line.number as usize,
+        hover: tools.on_blame_hover,
+    })
+}
+
+fn blame_gutter(view: &DiffLineView, tools: DiffTools) -> Div {
+    let line = view
+        .new_lineno
+        .filter(|_| view.origin != DiffLineOrigin::Deletion)
+        .and_then(|number| tools.blame.line(number));
+    match line {
+        Some(line)
+            if view.origin == DiffLineOrigin::Addition && line.commit.sha == tools.revision =>
+        {
+            blame_cell(if line.first || view.run_head { BlameCell::Chip } else { BlameCell::Blank })
+        }
+        Some(line) => line_cell(tools, line, view.run_head),
+        None => blame_cell(BlameCell::Blank),
+    }
+}
+
+fn gutter_row(gutter: Div, content: Div) -> Div {
+    div().flex().flex_1().h_full().child(gutter).child(content.flex_1().min_w_0())
+}
+
+fn line_flow(props: &DiffViewer) -> LineFlow {
+    let model = props.model;
+    let width = flow_width_px(props.scroll);
+    LineFlow {
+        x_px: model.flow().x_px(model.max_hscroll(width)),
+        columns: model.wrap_columns(width),
+        scroll: false,
+    }
+}
+
+fn body_line(
+    view: &DiffLineView,
+    numbers: &[Option<u32>],
+    origin: Option<DiffLineOrigin>,
+    tokens: &[LineToken],
+    split_old: Option<bool>,
+    props: &DiffViewer,
+) -> Div {
+    let cell = split_old.map(|old| if old { DiffSide::Old } else { DiffSide::New });
+    let in_range = props.model.range_marked(view, cell);
+    let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor))
+        || in_range
+        || props.model.draft_marked(view, cell);
+    let decoration = props.dependencies.and_then(|lens| {
+        Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
+    });
+    let content = decorated_diff_line(
+        numbers,
+        origin,
+        chosen,
+        view.text.clone(),
+        &view.emphasis,
+        decoration,
+        line_flow(props),
+    )
+    .when(in_range, |row| row.bg(rgb(range_background(origin))))
+    .children(agent_marker(view, split_old, props));
+    match active_blame(props).filter(|_| split_old != Some(true)) {
+        Some(tools) => gutter_row(blame_gutter(view, tools), content)
+            .when(view.origin == DiffLineOrigin::Deletion, |row| {
+                row.opacity(theme::BLAME_DIMMED_OPACITY)
+            }),
+        None => content,
+    }
+}
+
+fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
+    let number = if old { view.old_lineno } else { view.new_lineno };
+    let origin = match view.origin {
+        DiffLineOrigin::Context => None,
+        other => Some(other),
+    };
+    let tokens = if old { Vec::new() } else { line_tokens(view, props) };
+    selectable(body_line(view, &[number], origin, &tokens, Some(old), props), view, props)
+}
+
+fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
+    match view {
+        Some(view) => line(view, old, props),
+        None => {
+            let blank =
+                diff_line(&[None], None, false, SharedString::default(), &Emphasis::default());
+            match active_blame(props).filter(|_| !old) {
+                Some(_) => gutter_row(blame_cell(BlameCell::Blank), blank).into_any_element(),
+                None => blank.into_any_element(),
+            }
+        }
+    }
+}
+
+fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer, leads_window: bool) -> AnyElement {
+    match view {
+        DiffRow::File(file) => file_row(file).into_any_element(),
+        DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
+        DiffRow::Hunk { file, hunk, header } => {
+            let chosen = model.chosen_count(*file, *hunk);
+            let action = props.hunk_action.and_then(|build| build(*file, *hunk, chosen));
+            hunk_header(header.clone(), action)
+                .debug_selector(|| DIFF_HUNK_SELECTOR.to_owned())
+                .into_any_element()
+        }
+        DiffRow::Unified(body) => {
+            let numbers = [body.old_lineno, body.new_lineno];
+            let tokens = line_tokens(body, props);
+            selectable(
+                body_line(body, &numbers, Some(body.origin), &tokens, None, props),
+                body,
+                props,
+            )
+        }
+        DiffRow::Split { old, new } => div()
+            .flex()
+            .flex_1()
+            .h_full()
+            .child(side(old, true, props))
+            .child(side(new, false, props))
+            .into_any_element(),
+        DiffRow::Binary => {
+            div().px(px(theme::SPACE_16_PX)).child(muted_text(copy::DIFF_BINARY)).into_any_element()
+        }
+        DiffRow::Thread { slice, block } if *slice == 0 || leads_window => {
+            block_slice(*slice, block.rows, inline_thread(block, props.on_thread))
+                .into_any_element()
+        }
+        DiffRow::Thread { .. } => div().into_any_element(),
+        DiffRow::Composer { slice } if *slice == 0 || leads_window => match props.composer {
+            Some(build) => block_slice(
+                *slice,
+                theme::DIFF_COMPOSER_ROWS,
+                div()
+                    .h(px(theme::DIFF_COMPOSER_ROWS as f32 * theme::ROW_H_DENSE_PX))
+                    .child(build()),
+            )
+            .into_any_element(),
+            None => div().into_any_element(),
+        },
+        DiffRow::Composer { .. } => div().into_any_element(),
+        DiffRow::OutdatedHeading { count } => div()
+            .flex()
+            .items_center()
+            .px(px(theme::SPACE_16_PX))
+            .child(muted_text(copy::diff_outdated_heading(*count)))
+            .into_any_element(),
+        DiffRow::ImageSlice { slice, before, after } => {
+            let key = [before, after]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(copy::IMAGE_KEY_SEPARATOR);
+            image_slice(
+                *slice,
+                model.layout(),
+                key,
+                model.preview(before.as_deref()),
+                model.preview(after.as_deref()),
+            )
+            .into_any_element()
+        }
+    }
+}
+
+fn hunk_navigation(props: &DiffViewer, top: usize) -> Option<Div> {
+    let (current, total) = props.model.hunk_position(top)?;
+    let previous = Rc::clone(props.on_hunk_step);
+    let next = Rc::clone(props.on_hunk_step);
+    Some(hunk_stepper(
+        HunkStepper {
+            previous: HunkStep { id: DIFF_PREVIOUS_HUNK_ID, label: copy::HUNK_PREVIOUS },
+            next: HunkStep { id: DIFF_NEXT_HUNK_ID, label: copy::HUNK_NEXT },
+            position: SharedString::from(copy::diff_change_position(current, total)),
+        },
+        (
+            press_if(props.model.hunk_step(top, false).is_some(), move |_, _, cx| {
+                previous(false, cx)
+            }),
+            press_if(props.model.hunk_step(top, true).is_some(), move |_, _, cx| next(true, cx)),
+        ),
+    ))
+}
+
+fn breadcrumb(paths: FilePaths) -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap_2()
+        .type_primary()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_color(rgb(palette.text_muted))
+                        .child(paths.directory.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(palette.text))
+                        .child(paths.name.to_owned()),
+                ),
+        )
+        .children(paths.renamed_from.map(|old| {
+            div()
+                .truncate()
+                .text_color(rgb(palette.text_muted))
+                .child(format!("{} {old}", copy::DIFF_RENAMED_FROM))
+        }))
+}
+
+fn view_segment(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> Segment {
+    Segment {
+        id: SharedString::from(id),
+        label: SharedString::from(label),
+        active,
+        focus: None,
+        on_click: press(on_click),
+    }
+}
+
+fn layout_segment(
+    id: &'static str,
+    layout: DiffLayout,
+    active: bool,
+    on_layout: &LayoutAction,
+    on_mode: Option<&ModeAction>,
+) -> Segment {
+    let on_layout = Rc::clone(on_layout);
+    let on_mode = on_mode.map(Rc::clone);
+    view_segment(id, layout.label(), active, move |_, _, cx| {
+        on_layout(layout, cx);
+        if let Some(on_mode) = &on_mode {
+            on_mode(DiffMode::Diff, cx);
+        }
+    })
+}
+
+fn view_switch(props: &DiffViewer, layout: DiffLayout, on_layout: &LayoutAction) -> Div {
+    let model = props.model;
+    let inspecting = props.tools.is_some_and(|tools| tools.inspection.is_open());
+    let diff_active = !inspecting && model.mode() == DiffMode::Diff;
+    let on_mode = props.tools.map(|tools| tools.on_mode).filter(|_| !diff_active);
+    let file_segment = props.tools.map(|tools| {
+        let on_mode = Rc::clone(tools.on_mode);
+        view_segment(
+            DIFF_MODE_FILE_ID,
+            copy::DIFF_MODE_FILE,
+            !inspecting && model.mode() == DiffMode::File,
+            move |_, _, cx| on_mode(DiffMode::File, cx),
+        )
+    });
+    let active =
+        |candidate: DiffLayout| (props.tools.is_none() || diff_active) && layout == candidate;
+    segmented_control(
+        file_segment
+            .into_iter()
+            .chain([
+                layout_segment(
+                    DIFF_LAYOUT_UNIFIED_ID,
+                    DiffLayout::Unified,
+                    active(DiffLayout::Unified),
+                    on_layout,
+                    on_mode,
+                ),
+                layout_segment(
+                    DIFF_LAYOUT_SPLIT_ID,
+                    DiffLayout::Split,
+                    active(DiffLayout::Split),
+                    on_layout,
+                    on_mode,
+                ),
+            ])
+            .collect(),
+    )
+}
+
+fn stat_cells(stats: FileStats) -> Div {
+    div().flex().flex_none().items_center().gap_1().type_primary().children(
+        file_stat_cells(stats)
+            .into_iter()
+            .map(|(text, color)| div().text_color(rgb(color)).child(text)),
+    )
+}
+
+fn toggle(id: &'static str, label: &'static str, active: bool, action: &FocusAction) -> Div {
+    let action = Rc::clone(action);
+    segmented_control(vec![view_segment(id, label, active, move |_, _, cx| action(cx))])
+}
+
+fn wrap_toggle(model: &DiffModel, on_wrap: &FocusAction) -> Div {
+    toggle(DIFF_WRAP_ID, copy::DIFF_WRAP, model.flow().wrap(), on_wrap)
+}
+
+fn inspect_toggles(tools: DiffTools) -> Div {
+    h_flex()
+        .gap(px(theme::SPACE_8_PX))
+        .child(toggle(DIFF_BLAME_ID, copy::DETAIL_BLAME, tools.blame.enabled(), tools.on_blame))
+        .child(toggle(
+            DIFF_HISTORY_ID,
+            copy::DETAIL_HISTORY,
+            tools.inspection.is_open(),
+            tools.on_history,
+        ))
+}
+
+fn whitespace_toggle(model: &DiffModel, on_whitespace: &FocusAction) -> Stateful<Div> {
+    let toggle = Rc::clone(on_whitespace);
+    let pressed = model.ignore_whitespace();
+    icon_button(
+        DIFF_WHITESPACE_ID,
+        IconName::Pilcrow,
+        copy::DIFF_IGNORE_WHITESPACE,
+        IconButtonKind::Toggle { pressed },
+        press(move |_, _, cx| toggle(cx)),
+    )
+}
+
+fn review_mark_control(control: ReviewMarkControl) -> Div {
+    let toggle = Rc::clone(control.on_toggle);
+    review_mark_toggle(
+        REVIEW_MARK_TOGGLE_ID,
+        control.on,
+        control.available && !control.saving,
+        (!control.available).then_some(copy::REVIEW_MARK_UNAVAILABLE),
+        move |_, _, cx| toggle(cx),
+    )
+}
+
+fn diff_header(props: &DiffViewer, on_layout: &LayoutAction, top: usize) -> Div {
+    let model = props.model;
+    let focus = Rc::clone(props.on_focus);
+    let close = Rc::clone(props.on_close);
+    let diff_mode = props
+        .tools
+        .is_none_or(|tools| model.mode() == DiffMode::Diff && !tools.inspection.is_open());
+    let (focus_glyph, focus_label) = match props.focused {
+        true => (IconName::Minimize2, copy::DIFF_RESTORE),
+        false => (IconName::Maximize2, copy::DIFF_FOCUS),
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(theme::SPACE_8_PX))
+        .px(px(theme::SPACE_16_PX))
+        .py_1()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(div().flex().flex_1().min_w_0().children(model.file_paths_at(top).map(breadcrumb)))
+        .children(props.relation.map(|relation| {
+            div()
+                .whitespace_nowrap()
+                .type_secondary()
+                .text_color(rgb(theme::palette().text_muted))
+                .child(relation)
+        }))
+        .children(model.file_stats_at(top).map(stat_cells))
+        .children(props.on_edit.map(|edit| {
+            let edit = Rc::clone(edit);
+            secondary_button(DIFF_EDIT_ID, copy::DIFF_EDIT_IN_WORKING_DIRECTORY, move |_, _, cx| {
+                edit(cx)
+            })
+        }))
+        .child(view_switch(props, model.layout(), on_layout))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8_PX))
+                .children(diff_mode.then(|| hunk_navigation(props, top)).flatten())
+                .children((diff_mode && model.has_expanded_context()).then(|| {
+                    let less = Rc::clone(props.on_less_all);
+                    icon_button(
+                        DIFF_LESS_ALL_ID,
+                        IconName::ChevronsUp,
+                        copy::DIFF_CONTEXT_LESS,
+                        IconButtonKind::Compact,
+                        press(move |_, _, cx| less(cx)),
+                    )
+                }))
+                .children(props.tools.map(inspect_toggles))
+                .children(
+                    props
+                        .tools
+                        .filter(|_| diff_mode)
+                        .map(|tools| whitespace_toggle(model, tools.on_whitespace)),
+                )
+                .children(diff_mode.then(|| wrap_toggle(model, props.on_wrap)))
+                .children(props.review_mark.map(review_mark_control))
+                .child(icon_button(
+                    DIFF_FOCUS_ID,
+                    focus_glyph,
+                    focus_label,
+                    IconButtonKind::Compact,
+                    press(move |_, _, cx| focus(cx)),
+                ))
+                .child(focus_ring(
+                    icon_button(
+                        DIFF_CLOSE_ID,
+                        IconName::X,
+                        copy::DIFF_CLOSE,
+                        IconButtonKind::Compact,
+                        press(move |_, window, cx| close(window, cx)),
+                    ),
+                    props.close_focus,
+                )),
+        )
+        .when(model.subject().is_some(), |header| {
+            header.debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
+        })
+}
+
+fn file_body(file: FileText<'_>) -> AnyElement {
+    let FileContent::Text(content) = file.content else {
+        return notice_body(copy::FILE_VIEW_UNAVAILABLE, None);
+    };
+    source_editor(SourceEditor {
+        path: file.path,
+        input: text_input(FILE_VIEW_ID, content, copy::SOURCE_PLACEHOLDER, |_, _, _| {})
+            .multiline(theme::SOURCE_EDITOR_MIN_HEIGHT_PX)
+            .readonly(true)
+            .into_any_element(),
+        dirty: false,
+        saving: false,
+        stale: false,
+        actions: None,
+    })
+    .into_any_element()
+}
+
+fn pending_body() -> AnyElement {
+    div().flex_1().debug_selector(|| DIFF_EMPTY_SELECTOR.to_owned()).into_any_element()
+}
+
+fn notice_body(line: &'static str, detail: Option<&'static str>) -> AnyElement {
+    empty_state(line, detail, DIFF_EMPTY_SELECTOR).p_3().into_any_element()
+}
+
+fn click_with<T: Clone + 'static>(action: &ChoiceAction<T>, value: T) -> ClickHandler {
+    let action = Rc::clone(action);
+    Box::new(move |_, _, cx| action(value.clone(), cx))
+}
+
+fn inspection_list(
+    tools: DiffTools,
+    total: usize,
+    window: Range<usize>,
+    rows: Vec<AnyElement>,
+) -> AnyElement {
+    virtual_list(
+        INSPECTION_LIST_ID,
+        tools.inspection_scroll,
+        total,
+        window,
+        theme::ROW_H_DENSE_PX,
+        rows,
+    )
+    .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+    .into_any_element()
+}
+
+fn inspection_body(tools: DiffTools) -> AnyElement {
+    let inspection = tools.inspection;
+    match inspection.status() {
+        InspectionStatus::Closed | InspectionStatus::Loading | InspectionStatus::Failed => {
+            pending_body()
+        }
+        InspectionStatus::Unavailable(reason) => notice_body(reason.line(), Some(reason.detail())),
+        InspectionStatus::Ready if inspection.is_empty() => {
+            notice_body(copy::INSPECTION_NO_HISTORY, None)
+        }
+        InspectionStatus::Ready => {
+            let total = inspection.len();
+            let window = scrolled_rows(tools.inspection_scroll, total, theme::ROW_H_DENSE_PX);
+            let rows = inspection
+                .visible(window.clone())
+                .iter()
+                .enumerate()
+                .map(|(offset, row)| {
+                    let navigate =
+                        click_with(tools.on_navigate, DetailIntent::Navigate(row.sha.clone()));
+                    inspection_row(window.start + offset, row, navigate).into_any_element()
+                })
+                .collect();
+            inspection_list(tools, total, window, rows)
+        }
+    }
+}
+
+fn blame_file_row(tools: DiffTools, line: &BlameLine) -> AnyElement {
+    let text =
+        diff_line(&[Some(line.number)], None, false, line.content.clone(), &Emphasis::default());
+    gutter_row(line_cell(tools, line, false), text).into_any_element()
+}
+
+fn blame_file_body(tools: DiffTools) -> AnyElement {
+    let blame = tools.blame;
+    if blame.is_empty() {
+        return notice_body(copy::INSPECTION_NO_LINES, None);
+    }
+    let total = blame.len();
+    let window = scrolled_rows(tools.inspection_scroll, total, theme::ROW_H_DENSE_PX);
+    let rows =
+        blame.visible(window.clone()).iter().map(|line| blame_file_row(tools, line)).collect();
+    inspection_list(tools, total, window, rows)
+}
+
+fn diff_body(props: &DiffViewer, heights: &RowHeights, top: usize) -> AnyElement {
+    let model = props.model;
+    let notice = match model.status() {
+        DiffStatus::Idle => Some(Some(copy::DIFF_IDLE)),
+        DiffStatus::Loading | DiffStatus::Failed => Some(None),
+        DiffStatus::Unavailable => Some(Some(copy::REPOSITORY_UNAVAILABLE)),
+        DiffStatus::TooLarge => Some(Some(copy::DIFF_TOO_LARGE)),
+        DiffStatus::Ready if model.is_empty() => Some(Some(copy::DIFF_NO_CHANGES)),
+        DiffStatus::Ready => None,
+    };
+    match notice {
+        Some(Some(line)) => notice_body(line, None),
+        Some(None) => pending_body(),
+        None => {
+            let window = flow_window(props.scroll, heights);
+            let rows = model
+                .visible(window.start..window.end)
+                .iter()
+                .enumerate()
+                .map(|(position, view)| row(model, view, props, position == 0))
+                .collect();
+            let pinned = model.pinned_header(top);
+            let hscroll = (!model.flow().wrap()).then(|| HScroll {
+                offset: model.flow().hscroll(),
+                max_px: model.max_hscroll(flow_width_px(props.scroll)),
+            });
+            let scrollbar = hscroll.as_ref().and_then(|hscroll| hscrollbar(props.scroll, hscroll));
+            v_flex()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    flow_list(DIFF_LIST_ID, props.scroll, heights, window, rows, hscroll)
+                        .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
+                )
+                .children(scrollbar)
+                .children(pinned.map(|header| pinned_header(header.clone())))
+                .into_any_element()
+        }
+    }
+}
+
+pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+    props.model.set_gutter_px(if active_blame(props).is_some() {
+        theme::BLAME_GUTTER_WIDTH_PX
+    } else {
+        0.0
+    });
+    let heights = props.model.row_heights(flow_width_px(props.scroll));
+    let top = flow_top(props.scroll, &heights);
+    let body = match props.tools {
+        Some(tools) if tools.inspection.is_open() => inspection_body(tools),
+        Some(tools) if props.model.mode() == DiffMode::File && tools.blame.ready() => {
+            blame_file_body(tools)
+        }
+        Some(tools) if props.model.mode() == DiffMode::File => file_body(tools.file),
+        _ => diff_body(props, &heights, top),
+    };
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .when_some(props.range_action.cloned(), |root, action| {
+            root.on_key_down(move |event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    action(RangeGesture::Clear, cx);
+                }
+            })
+        })
+        .child(diff_header(props, on_layout, top))
+        .child(body)
+}

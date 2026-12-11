@@ -1,0 +1,250 @@
+pub const OPS_INTEGRATE: &str = "Integrate";
+pub const OPS_MERGE: &str = "Merge";
+pub const OPS_MERGE_FAST_FORWARD_ONLY: &str = "Fast-forward only";
+pub const OPS_CHERRY_PICK: &str = "Cherry-pick";
+pub const OPS_CONTINUE: &str = "Continue";
+pub const OPS_SKIP: &str = "Skip";
+pub const OPS_ABORT: &str = "Abort";
+pub const OPS_CONFLICTS: &str = "Conflicts";
+pub const OPS_CLOSE: &str = "Close";
+pub const OPS_CONFIRM: &str = "Confirm";
+pub const OPS_UNDO: &str = "Undo";
+pub const UNDO_PREVIEW_TITLE: &str = "Undo integration";
+pub const UNDO_PREVIEW_WARNING: &str = "The branch returns to its state before the integration";
+
+pub const REFUSAL_NO_BRANCH: &str = "Select a local branch in the sidebar first";
+pub const REFUSAL_NO_CURRENT_BRANCH: &str = "Check out a branch first";
+pub const REFUSAL_SAME_BRANCH: &str = "The selected branch is already checked out";
+pub const REFUSAL_NO_COMMIT: &str = "Select a commit in the history first";
+pub const REFUSAL_NO_CANDIDATE: &str = "This branch has no integration target";
+pub const REFUSAL_NO_CHOICE: &str = "Choose how to integrate first";
+pub const REFUSAL_SESSION_UNAVAILABLE: &str = "The integration worktree is unavailable";
+pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found";
+pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
+pub const REFUSAL_INVALID_REBASE_DATE: &str = "A commit in the rebase plan has an invalid date";
+pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
+pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";
+pub const REFUSAL_BLANK_REWORD_MESSAGE: &str = "A reworded commit needs a message";
+pub const REFUSAL_RECOVERY_UNAVAILABLE: &str = "That rebase can no longer be recovered";
+pub const REFUSAL_ACTION_UNSUPPORTED: &str = "That action does not apply to the current operation";
+
+pub const JOB_LOADING_SESSIONS: &str = "Loading integration sessions";
+pub const JOB_LOADING_MOVED_COMMITS: &str = "Loading integration commits";
+pub const JOB_LOADING_INTEGRATION_SETTINGS: &str = "Loading integration settings";
+pub const INTEGRATION_SETTINGS_FAILED: &str = "Could not read the integration settings";
+pub const JOB_PREVIEWING_INTEGRATION: &str = "Previewing integration";
+pub const JOB_INTEGRATING: &str = "Integrating branches";
+pub const JOB_MERGING: &str = "Merging";
+pub const JOB_CHERRY_PICKING: &str = "Cherry-picking";
+pub const JOB_BUILDING_REBASE: &str = "Building rebase plan";
+pub const JOB_REBASING: &str = "Rebasing";
+pub const JOB_CONTINUING: &str = "Continuing operation";
+pub const JOB_SKIPPING: &str = "Skipping step";
+pub const JOB_ABORTING: &str = "Aborting operation";
+pub const JOB_LOADING_RECOVERIES: &str = "Loading paused rebases";
+pub const JOB_UNDOING_INTEGRATION: &str = "Undoing integration";
+pub const JOB_LOADING_CONFLICTS: &str = "Loading conflicts";
+pub const JOB_RESOLVING_CONFLICTS: &str = "Resolving conflicts";
+
+pub const SESSIONS_LOAD_FAILED: &str = "Could not load integration sessions";
+pub const INTEGRATION_PREVIEW_FAILED: &str = "Could not preview the integration";
+pub const INTEGRATION_FAILED: &str = "Could not integrate the branches";
+pub const MERGE_FAILED: &str = "Could not merge";
+pub const CHERRY_PICK_FAILED: &str = "Could not cherry-pick";
+pub const REBASE_BUILD_FAILED: &str = "Could not build the rebase plan";
+pub const REBASE_NOTHING_TO_REBASE: &str = "Nothing to rebase: the selected commit range is empty";
+pub const REBASE_FAILED: &str = "Could not rebase";
+pub const CONTINUE_FAILED: &str = "Could not continue the operation";
+pub const SKIP_FAILED: &str = "Could not skip the step";
+pub const ABORT_FAILED: &str = "Could not abort the operation";
+pub const RECOVERIES_LOAD_FAILED: &str = "Could not load paused rebases";
+pub const INTEGRATION_UNDO_FAILED: &str = "Could not undo the integration";
+pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";
+pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
+pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
+pub const INTEGRATION_CONFLICTED: &str = "Integration stopped on conflicts";
+pub const INTEGRATION_APPLIED: &str = "Branches integrated";
+pub const OPERATION_DONE: &str = "Operation finished";
+
+pub const INTEGRATION_TITLE: &str = "Integrate branches";
+pub const INTEGRATION_FAST_FORWARD: &str = "Fast-forward";
+pub const INTEGRATION_MERGE: &str = "Merge commit";
+pub const INTEGRATION_REBASE: &str = "Rebase";
+pub const INTEGRATION_NOT_FAST_FORWARD: &str = "The target cannot be fast-forwarded";
+pub const BLOCK_INVALID_PAIR: &str = "These branches cannot be integrated";
+pub const BLOCK_EMPTY: &str = "Nothing to integrate";
+pub const BLOCK_CHECKED_OUT: &str = "Checked out in another worktree";
+pub const BLOCK_DIRTY_TARGET: &str = "The target has uncommitted changes";
+pub const BLOCK_DIRTY_SOURCE: &str = "The source has uncommitted changes";
+pub const BLOCK_MERGE_COMMIT: &str = "The range contains a merge commit";
+pub const BLOCK_REBASE_LIMIT: &str = "Too many commits to rebase";
+
+pub const SESSIONS_TITLE: &str = "Recovered integrations";
+pub const RECOVERIES_TITLE: &str = "Paused rebases";
+pub const SESSION_UNAVAILABLE: &str = "Worktree unavailable";
+
+pub const CONFLICTS_TITLE: &str = "Resolve conflicts";
+pub const CONFLICTS_EMPTY: &str = "No conflicted files";
+pub const CONFLICT_OURS: &str = "Ours";
+pub const CONFLICT_THEIRS: &str = "Theirs";
+pub const CONFLICT_RESULT: &str = "Result";
+pub const CONFLICT_UNDECIDED: &str = "Choose a side";
+pub const CONFLICT_BINARY: &str = "Binary or non-text content";
+pub const CONFLICT_ABSENT: &str = "Absent on this side";
+pub const CONFLICT_SUBMIT: &str = "Apply resolutions";
+pub const CONFLICT_TAKE_OURS: &str = "Take ours";
+pub const CONFLICT_TAKE_THEIRS: &str = "Take theirs";
+pub const CONFLICT_ANCESTOR: &str = "Base";
+pub const CONFLICT_SHOW_ANCESTOR: &str = "Show base";
+pub const CONFLICT_HIDE_ANCESTOR: &str = "Hide base";
+pub const CONFLICT_RESULT_PLACEHOLDER: &str = "Result is empty";
+pub const CONFLICT_HUNK_OURS: &str = "Ours";
+pub const CONFLICT_HUNK_THEIRS: &str = "Theirs";
+pub const CONFLICT_STATE_UNRESOLVED: &str = "unresolved";
+pub const CONFLICT_STATE_OURS: &str = "ours";
+pub const CONFLICT_STATE_THEIRS: &str = "theirs";
+pub const CONFLICT_STATE_EDITED: &str = "edited";
+
+pub const MARK_DONE: &str = "\u{2713}";
+pub const MARK_CURRENT: &str = ">";
+pub const REBASE_DROPPED_NOTE: &str = "removed";
+pub const REBASE_FOLDS_NOTE: &str = "folds into previous";
+pub const REBASE_TITLE: &str = "Rebase plan";
+pub const REBASE_APPLY: &str = "Apply";
+pub const REBASE_PICK: &str = "pick";
+pub const REBASE_EDIT: &str = "edit";
+pub const REBASE_SQUASH: &str = "squash";
+pub const REBASE_FIXUP: &str = "fixup";
+pub const REBASE_DROP: &str = "drop";
+pub const REBASE_REWORD: &str = "reword";
+pub const REBASE_MOVE_UP: &str = "Up";
+pub const REBASE_MOVE_DOWN: &str = "Down";
+pub const REBASE_MESSAGE_PLACEHOLDER: &str = "Commit message";
+pub const REBASE_PREVIEW_TITLE: &str = "Preview";
+pub const REBASE_PREVIEW_EMPTY: &str = "No commits remain after this plan";
+pub const REBASE_REPLACEMENT_NOTE: &str = "A new plan was built while this draft is open";
+pub const REBASE_KEEP_DRAFT: &str = "Keep draft";
+pub const REBASE_REPLACE_DRAFT: &str = "Replace draft";
+pub const REBASE_PREVIOUS_STEPS: &str = "Previous steps";
+pub const REBASE_NEXT_STEPS: &str = "Next steps";
+pub const REBASE_UPSTREAM_LABEL: &str = "Rebase onto (upstream)";
+pub const REBASE_HEAD_LABEL: &str = "Last commit to include (head)";
+pub const REBASE_UPSTREAM_PLACEHOLDER: &str = "Commit hash or ref to rebase onto";
+pub const REBASE_HEAD_PLACEHOLDER: &str = "Commit hash or ref of the last commit";
+pub const REBASE_BUILD: &str = "Build plan";
+pub const REBASE_ABORT_TITLE: &str = "Abort rebase and retain edits";
+pub const REBASE_ABORT_WARNING: &str = "This stops the retained rebase. Source files, branches and sequencer edits are preserved. It does not roll back published changes or delete the sequencer directory.";
+pub const REBASE_ABORT_CONFIRM: &str = "Confirm abort";
+pub const RECOVERY_PHASE_REPLAY: &str = "Ready to resume";
+pub const RECOVERY_PHASE_APPLYING: &str = "Interrupted application: inspect first";
+pub const RECOVERY_PHASE_COMMITTING: &str = "Commit checkpoint";
+pub const RECOVERY_PHASE_CONFLICT: &str = "Conflicts require resolution";
+pub const RECOVERY_PHASE_EDIT: &str = "Paused for edits";
+pub const RECOVERY_PHASE_PUBLISHING: &str = "Publication recovery: no rollback";
+pub const RECOVERY_PHASE_ABORTED: &str = "Aborted: sequencer retained";
+pub const INTEGRATION_MORE_COMMITS: &str = "Show more commits";
+pub const INTEGRATION_COMMITS_FAILED: &str = "Could not load more integration commits";
+pub const REFUSAL_EMPTY_BOUNDS: &str = "Enter an upstream and a head commit";
+pub const REFUSAL_STALE_BOUNDS: &str = "Upstream or head changed; build the rebase again";
+
+pub fn session_label(source: &str, target: &str, operation: &str) -> String {
+    format!("{source} -> {target} ({operation})")
+}
+
+pub fn conflict_truncated(omitted: usize) -> String {
+    format!("{omitted} more lines not shown")
+}
+
+pub fn marked(mark: &str, label: &str) -> String {
+    format!("{mark} {label}")
+}
+
+pub fn conflict_hunk_label(index: usize, state: &str) -> String {
+    format!("Hunk {}: {state}", index + 1)
+}
+
+pub const CONFLICT_WHOLE_FILE: &str = "Whole file";
+pub const CONFLICT_ANCESTOR_PRESENT: &str = "Common ancestor available";
+pub const CONFLICT_CASE_BOTH_MODIFIED: &str = "Both modified";
+pub const CONFLICT_CASE_ADD_ADD: &str = "Added on both sides";
+pub const CONFLICT_CASE_MODIFY_DELETE: &str = "Modified here, deleted incoming";
+pub const CONFLICT_CASE_DELETE_MODIFY: &str = "Deleted here, modified incoming";
+pub const CONFLICT_DETAIL_BOTH_MODIFIED: &str =
+    "Both sides changed this file after the common ancestor.";
+pub const CONFLICT_DETAIL_ADD_ADD: &str =
+    "There is no common ancestor. Each side added this file independently.";
+pub const CONFLICT_DETAIL_MODIFY_DELETE: &str =
+    "The incoming side deleted this file while this side kept changing it.";
+pub const CONFLICT_DETAIL_DELETE_MODIFY: &str =
+    "This side deleted this file while the incoming side kept changing it.";
+
+pub fn conflict_progress(resolved: usize, total: usize) -> String {
+    format!("{resolved} of {total} resolved")
+}
+
+pub const REBASE_STEP_SINGULAR: &str = "step";
+pub const REBASE_STEP_PLURAL: &str = "steps";
+
+pub fn rebase_summary(steps: usize, onto: &str) -> String {
+    let noun = if steps == 1 { REBASE_STEP_SINGULAR } else { REBASE_STEP_PLURAL };
+    format!("{steps} {noun} onto {onto}")
+}
+
+pub fn integration_commits(source: u32, target: u32) -> String {
+    format!("{source} commits from source, {target} on target")
+}
+
+pub fn dirty_paths(label: &str, paths: &[String], omitted: usize) -> String {
+    let listed = paths.join(", ");
+    if omitted == 0 {
+        format!("{label}: {listed}")
+    } else {
+        format!("{label}: {listed} (+{omitted})")
+    }
+}
+
+pub fn checked_out_at(path: &str) -> String {
+    format!("{BLOCK_CHECKED_OUT}: {path}")
+}
+
+pub const UNDO_MOVED_SINGULAR: &str = "commit";
+pub const UNDO_MOVED_PLURAL: &str = "commits";
+pub const UNDO_MOVES_SINGULAR: &str = "moves";
+pub const UNDO_MOVES_PLURAL: &str = "move";
+
+pub fn undo_summary(branch: &str, moved: u32, commits: &str, undo_ref: &str) -> String {
+    let (noun, verb) = if moved == 1 {
+        (UNDO_MOVED_SINGULAR, UNDO_MOVES_SINGULAR)
+    } else {
+        (UNDO_MOVED_PLURAL, UNDO_MOVES_PLURAL)
+    };
+    format!("{branch}: {moved} {noun} ({commits}) {verb} back, undo ref {undo_ref}")
+}
+
+pub fn rebase_page(page: usize, pages: usize) -> String {
+    format!("Steps page {} of {pages}", page + 1)
+}
+
+pub fn recovery_sequencer_path(path: &str) -> String {
+    format!("Sequencer directory: {path}")
+}
+
+pub fn recovery_sequencer_head(oid: &str) -> String {
+    format!("Sequencer head: {oid}")
+}
+
+pub fn recovery_applied(count: u32) -> String {
+    format!("Applied steps: {count}")
+}
+
+pub fn recovery_stopped(oid: &str) -> String {
+    format!("Stopped commit: {oid}")
+}
+
+pub fn recovery_next(index: u32) -> String {
+    format!("Next step index: {index}")
+}
+
+pub fn integration_more(remaining: u32) -> String {
+    format!("{} ({remaining} more)", INTEGRATION_MORE_COMMITS)
+}

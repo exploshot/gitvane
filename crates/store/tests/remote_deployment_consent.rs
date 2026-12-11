@@ -1,16 +1,22 @@
-use rusqlite::params;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
+use store::engine::{REMOTE_DEPLOYMENT_CONSENT, RecordKey};
 use store::{
-    DurableGrantee, REMOTE_DEPLOYMENT_CONSENT_LIMIT, get_remote_deployment_consent,
-    list_remote_deployment_consent, open_app_sql_store, put_remote_deployment_consent,
-    record_remote_deployment_consent, remove_remote_deployment_consent, sql_database_path,
+    DurableGrantee, REMOTE_DEPLOYMENT_CONSENT_LIMIT, count_raw_durable_blobs_for_test,
+    get_raw_durable_blob_for_test, get_remote_deployment_consent, list_remote_deployment_consent,
+    open_app_sql_store, put_raw_durable_blob_for_test, put_remote_deployment_consent,
+    record_remote_deployment_consent, remove_remote_deployment_consent,
 };
 
 const DIGEST_A: &str = "aa11bb22cc33dd44ee55ff6600778899aabbccddeeff00112233445566778899";
+const GUI: &str = "gui";
 const DIGEST_B: &str = "bb22cc33dd44ee55ff6600778899aabbccddeeff001122334455667788990011";
+
+fn consent_record_key(consent_key: &str) -> RecordKey {
+    RecordKey::new().text(GUI).text(consent_key)
+}
 
 fn request(host: &str, digest: &str) -> RemoteDeploymentConsentRequest {
     request_for_target(host, Some("operator"), 2222, digest)
@@ -35,17 +41,16 @@ fn request_for_target(
     .unwrap()
 }
 
-#[test]
-fn consent_survives_reopen_and_is_scoped_to_destination_grantee_and_digest() {
+#[tokio::test]
+async fn consent_survives_reopen_and_is_scoped_to_destination_grantee_and_digest() {
     let root = tempfile::tempdir().unwrap();
     let approved = request("approved.example.test", DIGEST_A);
-    let (recorded, cli_recorded) = {
-        let store = open_app_sql_store(root.path()).unwrap();
-        (
-            record_remote_deployment_consent(&store, DurableGrantee::Gui, &approved).unwrap(),
-            record_remote_deployment_consent(&store, DurableGrantee::Cli, &approved).unwrap(),
-        )
-    };
+    let first = open_app_sql_store(root.path()).unwrap();
+    let recorded =
+        record_remote_deployment_consent(&first, DurableGrantee::Gui, &approved).unwrap();
+    let cli_recorded =
+        record_remote_deployment_consent(&first, DurableGrantee::Cli, &approved).unwrap();
+    first.close().await.expect("close first owner");
     let store = open_app_sql_store(root.path()).unwrap();
     assert_eq!(
         get_remote_deployment_consent(&store, DurableGrantee::Gui, &recorded.consent_key())
@@ -108,8 +113,8 @@ fn consent_survives_reopen_and_is_scoped_to_destination_grantee_and_digest() {
     );
 }
 
-#[test]
-fn consent_capacity_allows_updates_but_rejects_new_rows_and_over_cap_reads() {
+#[tokio::test]
+async fn consent_capacity_allows_updates_but_rejects_new_rows_and_over_cap_reads() {
     let root = tempfile::tempdir().unwrap();
     let store = open_app_sql_store(root.path()).unwrap();
     let mut recorded = Vec::new();
@@ -131,43 +136,44 @@ fn consent_capacity_allows_updates_but_rejects_new_rows_and_over_cap_reads() {
         )
         .is_err()
     );
-    drop(store);
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    connection.execute(
-        "INSERT INTO durable_remote_deployment_consent (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
-        params!["gui", request("direct-overflow.example.test", DIGEST_A).consent_key(), [255u8]],
-    ).unwrap();
-    drop(connection);
-    assert!(
-        list_remote_deployment_consent(
-            &open_app_sql_store(root.path()).unwrap(),
-            DurableGrantee::Gui
-        )
-        .is_err()
-    );
+    let overflow_key = request("direct-overflow.example.test", DIGEST_A).consent_key();
+    put_raw_durable_blob_for_test(
+        &store,
+        &REMOTE_DEPLOYMENT_CONSENT,
+        &consent_record_key(&overflow_key),
+        &overflow_key,
+        &[255u8],
+    )
+    .unwrap();
+    assert!(list_remote_deployment_consent(&store, DurableGrantee::Gui).is_err());
 }
 
-#[test]
-fn a_valid_consent_filed_under_a_different_key_is_refused() {
+#[tokio::test]
+async fn a_valid_consent_filed_under_a_different_key_is_refused() {
     let root = tempfile::tempdir().unwrap();
     let approved = request("approved.example.test", DIGEST_A);
-    let recorded = {
-        let store = open_app_sql_store(root.path()).unwrap();
-        record_remote_deployment_consent(&store, DurableGrantee::Gui, &approved).unwrap()
-    };
+    let first = open_app_sql_store(root.path()).unwrap();
+    let recorded =
+        record_remote_deployment_consent(&first, DurableGrantee::Gui, &approved).unwrap();
+    first.close().await.expect("close first owner");
     let foreign_key = request("misfiled.example.test", DIGEST_A).consent_key();
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    let payload: Vec<u8> = connection.query_row(
-        "SELECT payload FROM durable_remote_deployment_consent WHERE grantee = 'gui' AND record_key = ?1",
-        [&recorded.consent_key()],
-        |row| row.get(0),
-    ).unwrap();
-    connection.execute(
-        "INSERT INTO durable_remote_deployment_consent (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
-        params!["gui", foreign_key, payload],
-    ).unwrap();
-    drop(connection);
     let store = open_app_sql_store(root.path()).unwrap();
+    let payload = get_raw_durable_blob_for_test(
+        &store,
+        &REMOTE_DEPLOYMENT_CONSENT,
+        &consent_record_key(&recorded.consent_key()),
+    )
+    .unwrap()
+    .unwrap()
+    .payload;
+    put_raw_durable_blob_for_test(
+        &store,
+        &REMOTE_DEPLOYMENT_CONSENT,
+        &consent_record_key(&foreign_key),
+        &foreign_key,
+        &payload,
+    )
+    .unwrap();
     assert!(
         get_remote_deployment_consent(
             &store,
@@ -181,30 +187,24 @@ fn a_valid_consent_filed_under_a_different_key_is_refused() {
     assert_eq!(listed.recoveries.len(), 1);
 }
 
-#[test]
-fn corrupt_consent_is_refused_and_list_reports_recovery_without_deleting_row() {
+#[tokio::test]
+async fn corrupt_consent_is_refused_and_list_reports_recovery_without_deleting_row() {
     let root = tempfile::tempdir().unwrap();
     let key = request("corrupt.example.test", DIGEST_A).consent_key();
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        drop(store);
-    }
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    connection.execute("INSERT INTO durable_remote_deployment_consent (grantee, record_key, payload) VALUES (?1, ?2, ?3)", params!["gui", &key, [255u8, 1, 2]]).unwrap();
-    drop(connection);
+    let first = open_app_sql_store(root.path()).unwrap();
+    first.close().await.expect("close first owner");
     let store = open_app_sql_store(root.path()).unwrap();
+    put_raw_durable_blob_for_test(
+        &store,
+        &REMOTE_DEPLOYMENT_CONSENT,
+        &consent_record_key(&key),
+        &key,
+        &[255u8, 1, 2],
+    )
+    .unwrap();
     assert!(get_remote_deployment_consent(&store, DurableGrantee::Gui, &key).is_err());
     let listed = list_remote_deployment_consent(&store, DurableGrantee::Gui).unwrap();
     assert!(listed.grants.is_empty());
     assert_eq!(listed.recoveries.len(), 1);
-    drop(store);
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    let count: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM durable_remote_deployment_consent WHERE grantee = 'gui'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(count, 1);
+    assert_eq!(count_raw_durable_blobs_for_test(&store, &REMOTE_DEPLOYMENT_CONSENT).unwrap(), 1);
 }

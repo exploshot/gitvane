@@ -42,8 +42,7 @@ fn identities() -> Vec<DependencyIdentity> {
 
 fn online_settings() -> DependencyInsightSettings {
     DependencyInsightSettings {
-        offline_only: false,
-        online_scan_enabled: true,
+        network_mode: shared_types::DependencyNetworkMode::Online,
         ..DependencyInsightSettings::default()
     }
 }
@@ -53,11 +52,7 @@ async fn online_scan_disabled_never_issues_a_request() {
     let transport = FakeTransport::default();
     let settings = DependencyInsightSettings::default();
     for identity in identities() {
-        for settings in [
-            settings.clone(),
-            DependencyInsightSettings { offline_only: false, ..settings.clone() },
-            DependencyInsightSettings { online_scan_enabled: true, ..settings.clone() },
-        ] {
+        for settings in [settings.clone()] {
             let error =
                 lookup_release(&settings, &identity, TEST_CONSTRAINT, TEST_INSTALLED, &transport)
                     .await

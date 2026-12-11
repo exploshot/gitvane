@@ -21,10 +21,12 @@ make build-cli
 `aarch64-apple-darwin` on macOS. Any other value is refused. Pass it explicitly
 to cross-build, for example `make build-cli CLI_TARGET=aarch64-apple-darwin`.
 
-The configured Dagger engine builds only `gv`, with one Cargo build job, then
-downloads the finished executable to `dist/cli/<target>/gv`. No local Cargo build
-or GUI process runs. The command shares the gate lock and preserves the previous
-exported executable if building or exporting fails.
+The configured Dagger engine builds `gv` and `gitvane-structural-helper`, then
+downloads both executables to `dist/cli/<target>/`. No local Cargo build or GUI
+process runs. The command shares the gate lock and preserves the previous
+exported pair if building or exporting fails. Run `make install-cli` to install
+both beside each other in `../ngg-tools`, or set `CLI_INSTALL_DIR` to choose
+another development tool directory.
 
 A Linux target builds natively: the engine's own Rust host must equal the
 requested target, so an `aarch64-unknown-linux-gnu` build needs an arm64 engine.
@@ -53,14 +55,27 @@ Command-owned view layout and typed row projection live in `src/views/worktrees.
 shared pure table/error rendering lives in `src/views/mod.rs`. This is normal
 command output, with no interactive terminal mode or background refresh.
 
-The explicit repository argument authorizes only an ephemeral, process-local
-repository scope. The command does not open GUI durable stores, restore GUI
-grants, contact providers, start watchers, or perform Git mutations.
+The explicit repository argument authorizes an ephemeral, process-local
+repository scope. Agent bus, tooling, and conflict commands use a peer
+connection to the app data store. Bus commands address the registered human
+principal; conflict acceptance uses the repository mutation gate and applies
+validated resolutions to the paused worktree.
+
+`gv --repo PATH repo settings show` displays application settings under `app`
+and the selected repository's settings under `repository`. Structural merge
+resolution is enabled when a repository has no saved settings row. Use
+`gv --repo PATH repo settings set repository.structuralMergeEnabled false` to
+disable it for that repository. Application keys use the `app.` prefix, such as
+`app.appearance.fontSizePx`, `app.appearance.scalePercent`, and
+`app.branchIntegration.defaultOperation`. `gv settings get
+app.appearance.scalePercent` reads the shared appearance scale; `set` accepts
+one typed key and value at a time.
 
 Human `status` and `conflicts list` paths are relative to the invocation
 directory when `status.relativePaths` is true (the Git default). Setting it to
 false prints repository-root-relative paths. Their `--json` paths always stay
-repository-root-relative.
+repository-root-relative. `conflicts resolve` accepts the path printed by the
+human `conflicts list`, including a leading `./`.
 
 For operations and errors requested with `--json`, standard output contains one
 JSON document and a newline. Success has
@@ -68,11 +83,12 @@ JSON document and a newline. Success has
 (`operation: "worktrees"`, `data: Worktree[]`). Failure has `schemaVersion: 1`,
 `status: "failure"`, `code`, `class`, and diagnostic `message`. The `gv schema`
 command lists the current error codes and exit classes; messages are not stable
-codes. Exit status is 0 for success/help/version, 1 for internal errors, 2 for
-invalid input, 3 for not found, 4 for refusal, 5 for conflict, 6 for busy,
-7 for credentials, and 8 for transport errors. An unknown revision returns
-`revision_not_found` with exit 3; a malformed revision returns `invalid_input`
-with exit 2. The JSON envelope remains at schema version 1. Argument errors
+codes. Exit status is 0 for success/help/version, 2 for invalid input, 3 for not
+found, 4 for refusal, 5 for conflict, 6 for busy, 7 for credentials, 8 for
+transport errors, 9 for unavailable, 10 for partial busy, and 11 for internal
+errors. `gv merge-base --is-ancestor` exits 1 for a false answer only. An
+unknown revision returns `revision_not_found` with exit 3; a malformed
+revision returns `invalid_input` with exit 2. The JSON envelope remains at schema version 1. Argument errors
 without `--json` use conventional Clap diagnostics on stderr; help/version use
 plain text on stdout. Output-channel failures are propagated as typed errors on
 stderr because stdout cannot be relied on.
@@ -81,6 +97,28 @@ Beyond these reads, `gv` provides stack, review, PR, schema and MCP commands,
 and Git mutations (stage, commit, reset, revert, branch, tag, remote, stash,
 checkout, merge, rebase, fetch, pull, push, lease) through `workspace-runtime`.
 Run `gv --help` for the current command surface.
+
+`gv agent bus`, `gv agent tool`, and `gv agent conflict` expose messaging,
+tooling decisions, and conflict proposals through the same shared services as
+the GUI. Standalone conflict dispatch discovers a running daemon for the selected
+repository and returns the daemon-hosted run's typed state. `--remote` and
+`--grant` select a daemon explicitly. An authorized `gv mcp` session
+keeps a shared run host alive for conflict availability and dispatch.
+Automatic VM resource discovery uses only the bundle adjacent to `gv`. Local
+review commands accept an explicit `--resource-dir`. The daemon accepts
+`GITVANE_RESOURCE_DIR` for an explicitly configured guest bundle.
+MCP advertises bus inbox/read/send/ack,
+tooling reads, and conflict reads. Starting `gv mcp` with
+`--authorize-conflict-operations` also advertises conflict dispatch and accept.
+Tool grant approval, approval scope changes, and server activation changes are
+CLI only.
+
+`gv log [OPTIONS] [REF]... -- <PATH>...` limits history to commits that changed
+the selected paths, following the GUI file-history behavior across renames.
+Path-filtered logs support `--oneline`, `--limit`, `--cursor`, refs, and `--json`.
+The JSON data includes the request paths and refs, matching commits, and an
+optional next cursor. `gv show <REV>:<PATH>` prints a text file from a revision;
+binary files are refused and absent paths return a typed not-found error.
 
 Orchestrator validation on the sanctioned remote gate:
 
@@ -92,3 +130,13 @@ cargo clippy --locked -p gitvane-cli --all-targets -- -D warnings
 The binary integration test creates a disposable real linked worktree, checks
 runtime-derived population and commit identities, and compares recursive file
 inventory, bytes, and modification times before/after the read.
+
+`gv merge status` reads an interrupted merge from its worktree, including pending
+conflict paths and a recovery session that survives CLI and daemon restarts.
+After resolving and staging conflicts, use `gv merge resume --session-json JSON`
+(`continue` is also accepted), or `gv merge abort --session-json JSON` to restore
+the pre-merge state. Pass the `result.data.session` object from JSON status output
+to bind recovery to that exact merge. Omitting `--session-json` reads the current
+session before submitting the guarded operation. Recovery refuses replaced or
+incompatible sessions and unrelated staged edits. Unrelated unstaged and untracked
+changes remain in place. Autostash merges require their native recovery workflow.

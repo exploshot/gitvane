@@ -1,7 +1,7 @@
 use crate::common;
 
 use common::{commit_all, scratch_repo_path, test_signature, write_file};
-use git_engine::list_branches;
+use git_engine::list_branches_with_checkpoint;
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 
@@ -53,7 +53,7 @@ fn tag_pointing_at_a_blob_is_skipped_without_failing_the_listing() {
     let blob_object = fixture.repo.find_object(blob, Some(ObjectType::Blob)).unwrap();
     fixture.repo.tag(BLOB_TAG, &blob_object, &signature, BLOB_TAG, false).unwrap();
 
-    let refs = list_branches(fixture.path()).unwrap();
+    let refs = list_branches_with_checkpoint(fixture.path(), &|| Ok(())).unwrap();
     let tags: Vec<&str> = refs
         .iter()
         .filter(|reference| reference.full_name.starts_with("refs/tags/"))
@@ -78,7 +78,7 @@ fn tag_whose_target_object_is_absent_from_the_odb_fails_the_listing() {
     std::fs::write(tag_directory.join(BROKEN_TAG), format!("{missing}\n")).unwrap();
     assert_eq!(fixture.repo.tag_names(None).unwrap().len(), 1);
 
-    let failure = list_branches(fixture.path()).unwrap_err();
+    let failure = list_branches_with_checkpoint(fixture.path(), &|| Ok(())).unwrap_err();
 
     assert!(matches!(failure, Error::Git { operation: "tag_peel", .. }), "{failure:?}");
 }

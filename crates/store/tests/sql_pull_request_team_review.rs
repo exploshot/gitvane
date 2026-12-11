@@ -4,12 +4,12 @@ use shared_types::{PrQuery, ViewerTeam, ViewerTeams};
 use store::{
     CommitOid, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestObservation,
     PullRequestPage, PullRequestReviewer, PullRequestReviewerKind, PullRequestReviewerState,
-    PullRequestState, PullRequestSyncScope, StoredDeployment,
+    PullRequestState, PullRequestSyncScope, SqlStore, StoredDeployment,
 };
 
 use crate::sql_support::{
     BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_ACCOUNT_LOGIN, PROVIDER_REPOSITORY_ID_SEED,
-    open_in, provider_account, provider_repository, scratch, seeded_id, seeded_oid,
+    open_store, provider_account, provider_repository, scratch, seeded_id, seeded_oid,
 };
 
 const OTHER_LOGIN: &str = "hubot";
@@ -69,14 +69,16 @@ fn enterprise_repository() -> ProviderRepositoryRecord {
     }
 }
 
-fn ingest(
-    connection: &mut diesel::SqliteConnection,
+async fn ingest(
+    store: &SqlStore,
     scope: &PullRequestSyncScope,
     items: Vec<PullRequestObservation>,
 ) {
     let expected = items.len();
     assert!(expected > 0);
-    let state = store::begin_pull_request_refresh(connection, scope, BASE_TIMESTAMP)
+    let state = store
+        .begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP)
+        .await
         .expect("refresh begun");
     let page = PullRequestPage {
         scope: scope.clone(),
@@ -86,31 +88,29 @@ fn ingest(
         next_cursor: None,
         observed_at: BASE_TIMESTAMP + 1,
     };
-    let outcome = store::ingest_pull_request_page(connection, &page).expect("page ingested");
+    let outcome = store.ingest_pull_request_page(page).await.expect("page ingested");
     assert_eq!(outcome.inserted, expected);
 }
 
-fn replace_teams(
-    connection: &mut diesel::SqliteConnection,
-    account: &PullRequestSyncScope,
-    teams: &[(&str, &str)],
-) {
+async fn replace_teams(store: &SqlStore, account: &PullRequestSyncScope, teams: &[(&str, &str)]) {
     let viewer_teams = ViewerTeams::new(
         teams.iter().map(|(organization, slug)| ViewerTeam::new(organization, slug).expect("team")),
     )
     .expect("teams");
     assert_eq!(viewer_teams.len(), teams.len());
-    store::replace_provider_account_teams(
-        connection,
-        &account.provider_account_id,
-        &viewer_teams,
-        REFRESHED_AT,
-    )
-    .expect("teams replaced");
-    let refresh =
-        store::find_provider_account_team_refresh(connection, &account.provider_account_id)
-            .expect("refresh read")
-            .expect("refresh recorded");
+    store
+        .replace_provider_account_teams(
+            account.provider_account_id.clone(),
+            viewer_teams,
+            REFRESHED_AT,
+        )
+        .await
+        .expect("teams replaced");
+    let refresh = store
+        .find_provider_account_team_refresh(account.provider_account_id.clone())
+        .await
+        .expect("refresh read")
+        .expect("refresh recorded");
     assert_eq!(refresh.teams, teams.len());
 }
 
@@ -137,35 +137,35 @@ fn team_request(
             state,
         }]),
         facts: Default::default(),
+
+        display: Default::default(),
     }
 }
 
-fn matching_numbers(connection: &mut diesel::SqliteConnection, login: &str) -> Vec<i32> {
-    let mut numbers: Vec<i32> = store::list_pull_requests_matching_filter(
-        connection,
-        &PrQuery::ReviewRequested(login.to_string()),
-    )
-    .expect("review requested filter")
-    .pull_requests
-    .into_iter()
-    .map(|record| record.number)
-    .collect();
+async fn matching_numbers(store: &SqlStore, login: &str) -> Vec<i32> {
+    let mut numbers: Vec<i32> = store
+        .list_pull_requests_matching_filter(PrQuery::ReviewRequested(login.to_string()))
+        .await
+        .expect("review requested filter")
+        .pull_requests
+        .into_iter()
+        .map(|record| record.number)
+        .collect();
     numbers.sort_unstable();
     numbers
 }
 
-#[test]
-fn a_team_request_matches_a_member_of_the_owning_organization_and_nobody_else() {
+#[tokio::test]
+async fn a_team_request_matches_a_member_of_the_owning_organization_and_nobody_else() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
-    store::upsert_provider_repository(&mut connection, &provider_repository())
-        .expect("repository written");
+    let store = open_store(directory.path());
+    store.upsert_provider_account(provider_account()).await.expect("account written");
+    store.upsert_provider_repository(provider_repository()).await.expect("repository written");
     assert!(provider_repository().full_path.starts_with(&format!("{REPOSITORY_ORGANIZATION}/")));
 
     let head = seeded_oid(HEAD_SEED);
     ingest(
-        &mut connection,
+        &store,
         &scope(),
         vec![
             team_request(MEMBER_REQUESTED, &head, MEMBER_TEAM, PullRequestReviewerState::Requested),
@@ -184,17 +184,19 @@ fn a_team_request_matches_a_member_of_the_owning_organization_and_nobody_else() 
             ),
             team_request(MEMBER_PENDING, &head, MEMBER_TEAM, PullRequestReviewerState::Pending),
         ],
-    );
+    )
+    .await;
 
-    assert!(matching_numbers(&mut connection, PROVIDER_ACCOUNT_LOGIN).is_empty());
+    assert!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await.is_empty());
 
     replace_teams(
-        &mut connection,
+        &store,
         &scope(),
         &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM), (FOREIGN_ORGANIZATION, FOREIGN_TEAM)],
-    );
+    )
+    .await;
 
-    let matched = matching_numbers(&mut connection, PROVIDER_ACCOUNT_LOGIN);
+    let matched = matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await;
     assert_eq!(matched.len(), 2);
     assert_eq!(matched, vec![MEMBER_REQUESTED, MEMBER_PENDING]);
     assert!(
@@ -208,29 +210,28 @@ fn a_team_request_matches_a_member_of_the_owning_organization_and_nobody_else() 
     );
 
     let mixed_case = PROVIDER_ACCOUNT_LOGIN.to_ascii_uppercase();
-    assert_eq!(matching_numbers(&mut connection, &mixed_case), matched);
+    assert_eq!(matching_numbers(&store, &mixed_case).await, matched);
     assert!(
-        matching_numbers(&mut connection, OTHER_LOGIN).is_empty(),
+        matching_numbers(&store, OTHER_LOGIN).await.is_empty(),
         "membership belongs to the signed-in account, not to any login"
     );
 
-    replace_teams(&mut connection, &scope(), &[]);
-    assert!(matching_numbers(&mut connection, PROVIDER_ACCOUNT_LOGIN).is_empty());
+    replace_teams(&store, &scope(), &[]).await;
+    assert!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await.is_empty());
 }
 
-#[test]
-fn an_organization_that_prefixes_the_repository_owner_does_not_match() {
+#[tokio::test]
+async fn an_organization_that_prefixes_the_repository_owner_does_not_match() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
-    store::upsert_provider_repository(&mut connection, &provider_repository())
-        .expect("repository written");
+    let store = open_store(directory.path());
+    store.upsert_provider_account(provider_account()).await.expect("account written");
+    store.upsert_provider_repository(provider_repository()).await.expect("repository written");
     assert!(REPOSITORY_ORGANIZATION.starts_with(PREFIX_ORGANIZATION));
     assert_ne!(REPOSITORY_ORGANIZATION, PREFIX_ORGANIZATION);
 
     let head = seeded_oid(HEAD_SEED);
     ingest(
-        &mut connection,
+        &store,
         &scope(),
         vec![team_request(
             PREFIX_REQUESTED,
@@ -238,28 +239,29 @@ fn an_organization_that_prefixes_the_repository_owner_does_not_match() {
             MEMBER_TEAM,
             PullRequestReviewerState::Requested,
         )],
-    );
+    )
+    .await;
 
-    replace_teams(&mut connection, &scope(), &[(PREFIX_ORGANIZATION, MEMBER_TEAM)]);
+    replace_teams(&store, &scope(), &[(PREFIX_ORGANIZATION, MEMBER_TEAM)]).await;
     assert!(
-        matching_numbers(&mut connection, PROVIDER_ACCOUNT_LOGIN).is_empty(),
+        matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await.is_empty(),
         "a prefix of the owner is a different organization"
     );
 
-    replace_teams(&mut connection, &scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]);
-    assert_eq!(matching_numbers(&mut connection, PROVIDER_ACCOUNT_LOGIN), vec![PREFIX_REQUESTED]);
+    replace_teams(&store, &scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]).await;
+    assert_eq!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await, vec![PREFIX_REQUESTED]);
 }
 
-#[test]
-fn the_same_login_on_a_cloud_and_an_enterprise_account_keeps_teams_apart() {
+#[tokio::test]
+async fn the_same_login_on_a_cloud_and_an_enterprise_account_keeps_teams_apart() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account written");
-    store::upsert_provider_account(&mut connection, &enterprise_account())
-        .expect("enterprise account written");
-    store::upsert_provider_repository(&mut connection, &provider_repository())
-        .expect("repository written");
-    store::upsert_provider_repository(&mut connection, &enterprise_repository())
+    let store = open_store(directory.path());
+    store.upsert_provider_account(provider_account()).await.expect("account written");
+    store.upsert_provider_account(enterprise_account()).await.expect("enterprise account written");
+    store.upsert_provider_repository(provider_repository()).await.expect("repository written");
+    store
+        .upsert_provider_repository(enterprise_repository())
+        .await
         .expect("enterprise repository written");
     assert_eq!(enterprise_account().login, provider_account().login);
     assert_ne!(enterprise_account().host, provider_account().host);
@@ -267,7 +269,7 @@ fn the_same_login_on_a_cloud_and_an_enterprise_account_keeps_teams_apart() {
 
     let head = seeded_oid(HEAD_SEED);
     ingest(
-        &mut connection,
+        &store,
         &scope(),
         vec![team_request(
             CLOUD_REQUESTED,
@@ -275,9 +277,10 @@ fn the_same_login_on_a_cloud_and_an_enterprise_account_keeps_teams_apart() {
             MEMBER_TEAM,
             PullRequestReviewerState::Requested,
         )],
-    );
+    )
+    .await;
     ingest(
-        &mut connection,
+        &store,
         &enterprise_scope(),
         vec![team_request(
             ENTERPRISE_REQUESTED,
@@ -285,16 +288,14 @@ fn the_same_login_on_a_cloud_and_an_enterprise_account_keeps_teams_apart() {
             MEMBER_TEAM,
             PullRequestReviewerState::Requested,
         )],
-    );
+    )
+    .await;
 
-    replace_teams(&mut connection, &scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]);
-    replace_teams(&mut connection, &enterprise_scope(), &[]);
-    assert_eq!(matching_numbers(&mut connection, PROVIDER_ACCOUNT_LOGIN), vec![CLOUD_REQUESTED]);
+    replace_teams(&store, &scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]).await;
+    replace_teams(&store, &enterprise_scope(), &[]).await;
+    assert_eq!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await, vec![CLOUD_REQUESTED]);
 
-    replace_teams(&mut connection, &scope(), &[]);
-    replace_teams(&mut connection, &enterprise_scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]);
-    assert_eq!(
-        matching_numbers(&mut connection, PROVIDER_ACCOUNT_LOGIN),
-        vec![ENTERPRISE_REQUESTED]
-    );
+    replace_teams(&store, &scope(), &[]).await;
+    replace_teams(&store, &enterprise_scope(), &[(REPOSITORY_ORGANIZATION, MEMBER_TEAM)]).await;
+    assert_eq!(matching_numbers(&store, PROVIDER_ACCOUNT_LOGIN).await, vec![ENTERPRISE_REQUESTED]);
 }

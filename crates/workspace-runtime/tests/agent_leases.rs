@@ -15,6 +15,13 @@ impl WorktreeAuthority for FixtureAuthority {
     fn validate(&self) -> Result<(), agents::LeaseError> {
         if self.0.is_dir() { Ok(()) } else { Err(agents::LeaseError::AuthorityRefused) }
     }
+    fn validate_directory(&self, directory: &std::fs::File) -> agents::LeaseResult<()> {
+        if directory.metadata().map_err(|_| agents::LeaseError::AuthorityRefused)?.is_dir() {
+            Ok(())
+        } else {
+            Err(agents::LeaseError::AuthorityRefused)
+        }
+    }
 }
 
 fn repository(root: &Path) -> (PathBuf, PathBuf) {
@@ -54,7 +61,7 @@ async fn break_lease_refuses_a_valid_id_scoped_to_a_different_repository() {
         None => panic!("fixture repository b path is not UTF-8"),
     };
 
-    let leases = match LeaseService::new(2, Arc::new(SystemLeaseClock::default())) {
+    let leases = match LeaseService::new(2, Arc::new(SystemLeaseClock)) {
         Ok(leases) => leases,
         Err(error) => panic!("failed to construct lease service: {error}"),
     };

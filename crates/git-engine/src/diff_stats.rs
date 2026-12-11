@@ -14,7 +14,7 @@ use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
 use crate::diff::{live_diff, live_diff_with_untracked, tree_diff, workdir_diff};
-use crate::repository::{git_err, open_repository};
+use crate::repository::{core_symlinks_enabled, git_err, open_repository};
 use crate::review_diff::MAX_REVIEW_DIFF_PATCH_BYTES;
 use crate::validation::validated_diff_path;
 
@@ -33,7 +33,6 @@ const INVALID_STATS_ANCESTOR: &str =
     "Diff path has a symlinked or non-directory working directory ancestor";
 const WORKDIR_SIZE_OVERFLOW: &str = "Diff working directory size exceeds the supported range";
 const OP_DIFF_CONFIG: &str = "diff_count_config";
-const CORE_SYMLINKS_KEY: &str = "core.symlinks";
 const DIFF_ATTRIBUTE: &str = "diff";
 
 fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Error> {
@@ -80,15 +79,6 @@ fn buffer_diff_options(repo: &Repository, path: &Path) -> Result<DiffOptions, Er
     Ok(options)
 }
 
-fn core_symlinks_enabled(repo: &Repository) -> Result<bool, Error> {
-    let config = repo.config().map_err(|error| git_err(OP_DIFF_CONFIG, error))?;
-    match config.get_bool(CORE_SYMLINKS_KEY) {
-        Ok(enabled) => Ok(enabled),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
-        Err(error) => Err(git_err(OP_DIFF_CONFIG, error)),
-    }
-}
-
 struct DeltaStatsOptions<'a> {
     workdir_new: bool,
     core_symlinks: bool,
@@ -116,6 +106,21 @@ fn unavailable_stats(paths: &[String], reason: String) -> Vec<DiffFileStats> {
         .collect()
 }
 
+fn entry_replaced(relative: &Path) -> Error {
+    Error::WorkdirFileReplaced { path: relative.to_string_lossy().into_owned() }
+}
+
+fn entry_errno(relative: &Path, path: &Path, error: Errno) -> Error {
+    match error {
+        Errno::LOOP | Errno::NOTDIR | Errno::NOENT | Errno::INVAL => entry_replaced(relative),
+        _ => Error::Repo {
+            operation: OP_DIFF_WORKDIR_SIZE,
+            path: Some(path.to_path_buf()),
+            detail: error.to_string(),
+        },
+    }
+}
+
 fn workdir_entry_parent(
     repo: &Repository,
     relative: &Path,
@@ -141,7 +146,11 @@ fn workdir_entry_parent(
             path: Some(path.clone()),
             detail: error.to_string(),
         })?;
-    for component in root.components().chain(parent.components()) {
+    let walk = root
+        .components()
+        .map(|component| (component, true))
+        .chain(parent.components().map(|component| (component, false)));
+    for (component, in_root) in walk {
         if component == Component::RootDir {
             continue;
         }
@@ -152,8 +161,11 @@ fn workdir_entry_parent(
         directory =
             openat(&directory, name, directory_flags, Mode::empty()).map_err(
                 |error| match error {
-                    Errno::LOOP | Errno::NOTDIR => {
+                    Errno::LOOP | Errno::NOTDIR if in_root => {
                         Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() }
+                    }
+                    Errno::LOOP | Errno::NOTDIR | Errno::NOENT if !in_root => {
+                        entry_replaced(relative)
                     }
                     _ => Error::Repo {
                         operation: OP_DIFF_WORKDIR_SIZE,
@@ -172,11 +184,8 @@ fn workdir_entry_metadata(repo: &Repository, relative: &Path) -> Result<Stat, Er
     let file_name = relative
         .file_name()
         .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
-    statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| Error::Repo {
-        operation: OP_DIFF_WORKDIR_SIZE,
-        path: Some(path),
-        detail: error.to_string(),
-    })
+    statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|error| entry_errno(relative, &path, error))
 }
 
 fn workdir_entry_content(
@@ -190,10 +199,10 @@ fn workdir_entry_content(
     let file_name = relative
         .file_name()
         .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
-    let replaced = || Error::WorkdirFileReplaced { path: relative.to_string_lossy().into_owned() };
+    let replaced = || entry_replaced(relative);
     if expected_symlink && core_symlinks {
-        let metadata =
-            statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW).map_err(|_| replaced())?;
+        let metadata = statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|error| entry_errno(relative, &path, error))?;
         if !FileType::from_raw_mode(metadata.st_mode).is_symlink() {
             return Err(replaced());
         }
@@ -203,8 +212,8 @@ fn workdir_entry_content(
             return Err(Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
         }
         let mut buffer = vec![0; size.saturating_add(1)];
-        let length =
-            readlinkat_raw(&directory, file_name, buffer.as_mut_slice()).map_err(|_| replaced())?;
+        let length = readlinkat_raw(&directory, file_name, buffer.as_mut_slice())
+            .map_err(|error| entry_errno(relative, &path, error))?;
         if length > size {
             return Err(replaced());
         }
@@ -217,7 +226,7 @@ fn workdir_entry_content(
         OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )
-    .map_err(|_| replaced())?;
+    .map_err(|error| entry_errno(relative, &path, error))?;
     let metadata = fstat(&descriptor).map_err(|error| Error::Repo {
         operation: OP_DIFF_WORKDIR_SIZE,
         path: Some(path.clone()),
@@ -273,7 +282,7 @@ pub fn get_diff_file_stats_with_checkpoint(
         validated_diff_path(path)?;
     }
     let repo = open_repository(repo_path)?;
-    let core_symlinks = core_symlinks_enabled(&repo)?;
+    let core_symlinks = core_symlinks_enabled(&repo, OP_DIFF_CONFIG, OP_DIFF_CONFIG)?;
     let workdir_new =
         matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
     if paths.is_empty() {
@@ -283,9 +292,9 @@ pub fn get_diff_file_stats_with_checkpoint(
             }
             DiffTarget::IndexToHead => live_diff(&repo, true, false)?,
             DiffTarget::TreeToTree { old_sha, new_sha } => {
-                tree_diff(&repo, Some(old_sha), new_sha)?
+                tree_diff(&repo, Some(old_sha), new_sha, true)?
             }
-            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha)?,
+            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, true)?,
             DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha)?,
         };
         let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
@@ -295,15 +304,32 @@ pub fn get_diff_file_stats_with_checkpoint(
         let mut bytes = 0u64;
         for (index, delta) in diff.deltas().enumerate() {
             checkpoint()?;
-            let old_bytes =
-                file_bytes(&repo, &odb, delta.old_file(), false, options.core_symlinks)?;
-            let new_bytes = file_bytes(
-                &repo,
-                &odb,
-                delta.new_file(),
-                options.workdir_new && delta.status() != Delta::Deleted,
-                options.core_symlinks,
-            )?;
+            let path = delta
+                .new_file()
+                .path_bytes()
+                .or_else(|| delta.old_file().path_bytes())
+                .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
+                .to_owned();
+            let path = crate::path_identity::encode(&path);
+            let sizes = file_bytes(&repo, &odb, delta.old_file(), false, options.core_symlinks)
+                .and_then(|old_bytes| {
+                    let new_bytes = file_bytes(
+                        &repo,
+                        &odb,
+                        delta.new_file(),
+                        options.workdir_new && delta.status() != Delta::Deleted,
+                        options.core_symlinks,
+                    )?;
+                    Ok((old_bytes, new_bytes))
+                });
+            let (old_bytes, new_bytes) = match sizes {
+                Ok(sizes) => sizes,
+                Err(error @ Error::WorkdirFileReplaced { .. }) => {
+                    stats.push(DiffFileStats::Unavailable { path, reason: error.to_string() });
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let next_bytes =
                 bytes.checked_add(old_bytes).and_then(|size| size.checked_add(new_bytes));
             let Some(next_bytes) =
@@ -313,14 +339,13 @@ pub fn get_diff_file_stats_with_checkpoint(
                 break;
             };
             bytes = next_bytes;
-            let path = delta
-                .new_file()
-                .path_bytes()
-                .or_else(|| delta.old_file().path_bytes())
-                .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
-                .to_owned();
-            let path = crate::path_identity::encode(&path);
-            stats.push(stat_for_delta(&repo, &odb, &diff, index, path, &options)?);
+            match stat_for_delta(&repo, &odb, &diff, index, path.clone(), &options) {
+                Ok(entry) => stats.push(entry),
+                Err(error @ Error::WorkdirFileReplaced { .. }) => {
+                    stats.push(DiffFileStats::Unavailable { path, reason: error.to_string() });
+                }
+                Err(error) => return Err(error),
+            }
             checkpoint()?;
         }
         return Ok(stats);
@@ -328,8 +353,10 @@ pub fn get_diff_file_stats_with_checkpoint(
     let diff = match target {
         DiffTarget::WorkdirToIndex => live_diff(&repo, false, false),
         DiffTarget::IndexToHead => live_diff(&repo, true, false),
-        DiffTarget::TreeToTree { old_sha, new_sha } => tree_diff(&repo, Some(old_sha), new_sha),
-        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha),
+        DiffTarget::TreeToTree { old_sha, new_sha } => {
+            tree_diff(&repo, Some(old_sha), new_sha, true)
+        }
+        DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, true),
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha),
     };
     let diff = match diff {
@@ -399,7 +426,7 @@ fn file_bytes(
     workdir_side: bool,
     core_symlinks: bool,
 ) -> Result<u64, Error> {
-    if file.mode() == FileMode::Commit {
+    if matches!(file.mode(), FileMode::Commit | FileMode::Tree) {
         return Ok(0);
     }
     if workdir_side {
@@ -453,7 +480,7 @@ fn stat_for_delta(
     let old_bytes = file_bytes(repo, odb, delta.old_file(), false, options.core_symlinks)?;
     let workdir_side = options.workdir_new
         && delta.status() != Delta::Deleted
-        && delta.new_file().mode() != FileMode::Commit;
+        && !matches!(delta.new_file().mode(), FileMode::Commit | FileMode::Tree);
     let mut new_bytes =
         file_bytes(repo, odb, delta.new_file(), workdir_side, options.core_symlinks)?;
     (options.checkpoint)()?;

@@ -1,0 +1,727 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agents::{LeaseService, SystemLeaseClock};
+use futures_util::StreamExt;
+use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
+use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::endpoint::is_remote_endpoint;
+use shared_types::provider::ProviderAccount;
+use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::{
+    JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobProgress,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
+};
+use tokio::sync::watch;
+
+use crate::blocking::run_blocking;
+use crate::credential_settlement::{CredentialSettlement, settle_credentials_off_runtime};
+use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, DashboardService};
+use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
+use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
+use crate::grant_restoration::{EntryRestoration, GrantRestoration};
+use crate::graph_cache::GraphCacheService;
+use crate::history_index::HistoryIndexService;
+use crate::jobs::{GitScheduler, JobContext, JobLane, MutationInterruption, cancelled_progress_at};
+use crate::lease_gate::LeaseMutationAdmission;
+use crate::mutations::{
+    GuardedMutationSettings, MutationAdmission, MutationOperation, MutationResult,
+    execute_guarded_mutation,
+};
+use crate::operational_repository::{
+    GrantRollback, GrantRollbackOutcome, RepositoryGrantList, list_repository_grants,
+    open_repository_tracked, restore_repository_grant_with_store, revoke_repository_grant,
+    roll_back_open,
+};
+use crate::reads::{
+    LaneReadRequest, ReadOperation, ReadResult, ReadServices, execute_read, execute_read_in_lane,
+};
+use crate::recent_repositories::{self, LiveLocations, RemoteSessions};
+use crate::repository_command_options;
+use crate::repository_scope::RepositoryScope;
+use crate::repository_scope::RestoredGrant;
+use crate::repository_settings;
+use crate::repository_watch_hub::RepositoryWatchHub;
+use crate::stack_mutation::execute_guarded_stack_mutation;
+use crate::status_coalescer::StatusCoalescer;
+use crate::transport::{
+    TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
+};
+use crate::unix_millis;
+
+pub const GRANT_RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
+const MUTATION_LEASE_CAPACITY: usize = 16;
+const SESSION_OPERATION: &str = "dashboard_session";
+const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
+const RECENT_NOT_LISTED: &str = "repository is not in the recent list";
+const GRANT_ROLLBACK_FAILED: &str = "repository grant rollback failed";
+const RECENT_ORDER_EXHAUSTED: &str = "recent repository order is exhausted";
+
+pub type GrantRestorer = Arc<
+    dyn Fn(&store::SqlStore, &RepositoryScope, &str, &Path) -> Result<RestoredGrant> + Send + Sync,
+>;
+
+pub struct UnsupportedRemoteReopener;
+
+impl RemoteReopener for UnsupportedRemoteReopener {
+    fn connect(&self, _path: String) -> ConnectFuture<'_> {
+        Box::pin(async { Err(RemoteConnectError::UnsupportedHost) })
+    }
+
+    fn open(&self, _endpoint: String) -> DashboardFuture<'_, ()> {
+        Box::pin(async {
+            Err(Error::Validation { reason: RemoteConnectError::UnsupportedHost.to_string() })
+        })
+    }
+}
+
+pub struct DashboardSession {
+    store: Arc<store::SqlStore>,
+    scope: Arc<RepositoryScope>,
+    scheduler: Arc<GitScheduler>,
+    services: ReadServices,
+    gate: Arc<dyn MutationAdmission>,
+    profile: RecentRepositoryProfile,
+    service: DashboardService,
+    reopen: Arc<RemoteReopen>,
+    recents: tokio::sync::Mutex<()>,
+    restorer: GrantRestorer,
+    restoration: watch::Sender<GrantRestoration>,
+    restore_timeout: Duration,
+    statuses: StatusCoalescer,
+    watches: RepositoryWatchHub,
+}
+
+fn remote_endpoint(path: &Path) -> Option<String> {
+    path.to_str().filter(|text| is_remote_endpoint(text)).map(str::to_owned)
+}
+
+fn utf8_path(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
+}
+
+impl DashboardSession {
+    pub fn open(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+    ) -> Result<Self> {
+        Self::open_with_sessions(
+            store,
+            profile,
+            reopener,
+            Arc::new(|| Ok((RemoteSessions::process_without_sessions(), LiveLocations::new()))),
+        )
+    }
+
+    pub fn open_with_sessions(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+    ) -> Result<Self> {
+        Self::open_with_cache(
+            store,
+            profile,
+            reopener,
+            sessions,
+            Arc::new(store::open_in_memory()?),
+        )
+    }
+
+    pub fn open_with_cache(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+        cache: Arc<store::StoreHandle>,
+    ) -> Result<Self> {
+        Self::build(
+            store,
+            profile,
+            reopener,
+            sessions,
+            Arc::new(restore_repository_grant_with_store),
+            GRANT_RESTORE_TIMEOUT,
+            cache,
+        )
+    }
+
+    pub fn open_with_restorer(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+        restorer: GrantRestorer,
+        restore_timeout: Duration,
+    ) -> Result<Self> {
+        Self::build(
+            store,
+            profile,
+            reopener,
+            sessions,
+            restorer,
+            restore_timeout,
+            Arc::new(store::open_in_memory()?),
+        )
+    }
+
+    fn build(
+        store: Arc<store::SqlStore>,
+        profile: RecentRepositoryProfile,
+        reopener: Arc<dyn RemoteReopener>,
+        sessions: RemoteSessionsProvider,
+        restorer: GrantRestorer,
+        restore_timeout: Duration,
+        cache: Arc<store::StoreHandle>,
+    ) -> Result<Self> {
+        let (restoration, watcher) = watch::channel(GrantRestoration::awaiting_listing());
+        let scope = Arc::new(RepositoryScope::default());
+        let scheduler = Arc::new(GitScheduler::new(Default::default())?);
+        let leases = LeaseService::new(MUTATION_LEASE_CAPACITY, Arc::new(SystemLeaseClock))
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        let gate: Arc<dyn MutationAdmission> =
+            Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        let services = ReadServices {
+            graph_cache: Some(Arc::new(GraphCacheService::new(Arc::clone(&cache))?)),
+            graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
+                git_engine::GraphPageLimits::default(),
+            )?))),
+            history_index: Some(Arc::new(HistoryIndexService::new(
+                cache,
+                Arc::clone(&scope),
+                scheduler.as_ref().clone(),
+                runtime.clone(),
+                Arc::new(|_| Ok(())),
+            ))),
+        };
+        let watches = RepositoryWatchHub::new(runtime);
+        let source = RuntimeDashboardSource {
+            store: Arc::clone(&store),
+            scope: Arc::clone(&scope),
+            scheduler: Arc::clone(&scheduler),
+            services: services.clone(),
+            environment: GitEnvironmentPolicy::ScrubInherited,
+            profile,
+            grantee: store::DurableGrantee::Gui,
+            sessions,
+            restoration: watcher,
+        };
+        let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
+        let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));
+        Ok(Self {
+            store,
+            scope,
+            scheduler,
+            services,
+            gate,
+            profile,
+            service,
+            reopen,
+            recents: tokio::sync::Mutex::new(()),
+            restorer,
+            restoration,
+            restore_timeout,
+            statuses: StatusCoalescer::default(),
+            watches,
+        })
+    }
+
+    pub async fn mutate(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+    ) -> Result<MutationResult> {
+        self.mutate_scheduled(path, operation, None).await
+    }
+
+    pub async fn mutate_with_job(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        job: JobId,
+    ) -> Result<MutationResult> {
+        self.mutate_scheduled(path, operation, Some(job)).await
+    }
+
+    pub fn job_progress(&self, job: &JobId) -> Result<JobProgress> {
+        self.scheduler.poll(job)
+    }
+
+    pub async fn read_status(
+        self: &Arc<Self>,
+        path: PathBuf,
+        lane: JobLane,
+    ) -> Result<RepositoryStatus> {
+        let session = Arc::clone(self);
+        let key = path.clone();
+        self.statuses
+            .join(path, move || async move { session.read_status_in_lane(key, lane).await })
+            .await
+    }
+
+    async fn read_status_in_lane(&self, path: PathBuf, lane: JobLane) -> Result<RepositoryStatus> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.read(endpoint, ReadOperation::Status {}, lane).await?.into_status();
+        }
+        execute_read_in_lane(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            self.services.clone(),
+            path,
+            LaneReadRequest {
+                operation: ReadOperation::Status {},
+                job: None,
+                environment: GitEnvironmentPolicy::ScrubInherited,
+                lane,
+            },
+        )
+        .await?
+        .into_status()
+    }
+
+    async fn mutate_scheduled(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        job: Option<JobId>,
+    ) -> Result<MutationResult> {
+        self.statuses.forget()?;
+        let outcome = self.mutate_guarded(path, operation, job).await;
+        self.statuses.forget()?;
+        outcome
+    }
+
+    async fn mutate_guarded(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        job: Option<JobId>,
+    ) -> Result<MutationResult> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.mutate(endpoint, operation).await;
+        }
+        execute_guarded_mutation(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            path,
+            operation,
+            job,
+            Arc::clone(&self.gate),
+            GuardedMutationSettings {
+                environment: GitEnvironmentPolicy::ScrubInherited,
+                data_dir: crate::app_data::app_data_dir()?,
+            },
+        )
+        .await
+    }
+
+    pub async fn with_repository_lease<T, Work, Pending>(
+        &self,
+        path: PathBuf,
+        work: Work,
+    ) -> Result<T>
+    where
+        Work: FnOnce() -> Pending,
+        Pending: std::future::Future<Output = Result<T>>,
+    {
+        let scope = Arc::clone(&self.scope);
+        let gate = Arc::clone(&self.gate);
+        let guard =
+            run_blocking(SESSION_OPERATION, move || gate.acquire(Arc::new(scope.admit(&path)?)))
+                .await?;
+        let outcome = work().await;
+        match (outcome, guard.release()) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Ok(_), Err(cleanup)) => Err(cleanup),
+            (Err(primary), cleanup) => Err(crate::lease_gate::settlement(primary, cleanup)),
+        }
+    }
+
+    pub fn store(&self) -> Arc<store::SqlStore> {
+        Arc::clone(&self.store)
+    }
+
+    pub fn scheduler(&self) -> GitScheduler {
+        self.scheduler.as_ref().clone()
+    }
+
+    pub fn repository_scope(&self) -> Arc<RepositoryScope> {
+        Arc::clone(&self.scope)
+    }
+
+    pub fn stack_identity(&self, path: &Path) -> Result<PathBuf> {
+        Ok(self.scope.admit(path)?.common().to_path_buf())
+    }
+
+    pub async fn stack_mutation<T, F>(
+        &self,
+        path: PathBuf,
+        interruption: MutationInterruption,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: serde::Serialize + Clone + Send + 'static,
+        F: FnOnce(PathBuf, JobContext) -> Result<T> + Send + 'static,
+    {
+        let admission = Arc::new(self.scope.admit(&path)?);
+        execute_guarded_stack_mutation(
+            &self.scheduler,
+            Arc::clone(&self.scope),
+            admission,
+            Arc::clone(&self.gate),
+            interruption,
+            None,
+            operation,
+        )
+        .await
+    }
+
+    pub fn cancel_job(&self, job: JobId) -> Result<JobProgress> {
+        let progress = self.scheduler.cancel(&JobCancelRequest {
+            job: job.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })?;
+        if self.reopen.cancel_transport(&job)? {
+            return Ok(cancelled_progress_at(
+                &job,
+                JobCancellationReason::RequestedByUser,
+                JobCancellationPoint::SafePoint,
+            ));
+        }
+        Ok(progress)
+    }
+
+    pub async fn transport(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        credentials: Arc<dyn RepositoryCredentials>,
+        job: Option<JobId>,
+    ) -> CredentialSettlement<TransportResult> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            let early = job.clone();
+            let pending = self.reopen.transport(endpoint, operation, job);
+            let result =
+                match early.map_or(Ok(()), |job| self.scheduler.reject_if_cancelled_early(&job)) {
+                    Ok(()) => pending.await,
+                    Err(error) => Err(error),
+                };
+            return CredentialSettlement { result, warning: None };
+        }
+        let data_dir = match crate::app_data::app_data_dir() {
+            Ok(data_dir) => data_dir,
+            Err(error) => return CredentialSettlement { result: Err(error), warning: None },
+        };
+        let source = credentials.for_repository(&path);
+        let result = execute_guarded_transport(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            Arc::clone(&source),
+            Arc::clone(&self.gate),
+            TransportRequest {
+                path,
+                operation,
+                job,
+                environment: GitEnvironmentPolicy::HonourCaller,
+                data_dir,
+            },
+        )
+        .await;
+        settle_credentials_off_runtime(source, result).await
+    }
+
+    pub async fn command_options(&self, path: PathBuf) -> Result<RepositoryCommandOptions> {
+        let common = self.granted_common(&path)?;
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || repository_command_options::read(&store, &common))
+            .await
+    }
+
+    pub async fn set_command_options(
+        &self,
+        path: PathBuf,
+        options: RepositoryCommandOptions,
+    ) -> Result<RepositoryCommandOptions> {
+        let common = self.granted_common(&path)?;
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || {
+            repository_command_options::set(&store, &common, options)
+        })
+        .await
+    }
+
+    pub async fn repository_settings(&self, path: PathBuf) -> Result<RepositorySettings> {
+        self.execute_repository_settings(path, RepositorySettingsOperation::Show).await
+    }
+
+    pub async fn execute_repository_settings(
+        &self,
+        path: PathBuf,
+        operation: RepositorySettingsOperation,
+    ) -> Result<RepositorySettings> {
+        let common = self.granted_common(&path)?;
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || {
+            repository_settings::execute(&store, &common, operation)
+        })
+        .await
+    }
+
+    pub async fn repository_grants(&self) -> Result<RepositoryGrantList> {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        run_blocking(SESSION_OPERATION, move || list_repository_grants(&store, &scope)).await
+    }
+
+    pub async fn revoke_repository_grant(&self, identity: String) -> Result<bool> {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        run_blocking(SESSION_OPERATION, move || revoke_repository_grant(&store, &scope, &identity))
+            .await
+    }
+
+    pub async fn provider_accounts(&self) -> Result<Vec<ProviderAccount>> {
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || {
+            let loaded = store::list_provider_profiles(&store)?;
+            if let Some(failure) = loaded.unavailable.into_iter().next() {
+                return Err(failure.error);
+            }
+            Ok(loaded.profiles.into_iter().map(|profile| profile.account).collect())
+        })
+        .await
+    }
+
+    pub fn granted_common(&self, path: &Path) -> Result<PathBuf> {
+        self.scope
+            .granted_common_for_path(path)?
+            .ok_or_else(|| Error::RepositoryNotInSession { path: Some(path.to_path_buf()) })
+    }
+
+    pub fn invalidate_reads(&self) {
+        self.scheduler.invalidate_reads();
+    }
+
+    pub async fn read(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {
+        self.read_as(path, operation, None).await
+    }
+
+    pub async fn read_as(
+        &self,
+        path: PathBuf,
+        operation: ReadOperation,
+        job: Option<JobId>,
+    ) -> Result<ReadResult> {
+        if let Some(endpoint) = remote_endpoint(&path) {
+            return self.reopen.read(endpoint, operation, JobLane::Interactive).await;
+        }
+        execute_read(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            self.services.clone(),
+            path,
+            operation,
+            job,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+    }
+
+    pub async fn restore_grants(&self) {
+        let store = Arc::clone(&self.store);
+        let listed = run_blocking(SESSION_OPERATION, move || {
+            store::load_authorized_repositories(&store, store::DurableGrantee::Gui)
+        })
+        .await;
+        match listed {
+            Ok(load) => {
+                self.restoration.send_replace(GrantRestoration::pending(
+                    load.grants.iter().map(|grant| grant.canonical_path.clone()),
+                ));
+                self.service.refresh().await;
+                futures_util::stream::iter(load.grants)
+                    .for_each_concurrent(None, |grant| self.restore_entry(grant))
+                    .await;
+            }
+            Err(error) => {
+                self.restoration
+                    .send_replace(GrantRestoration::listing_failed(DashboardFailure::from(&error)));
+            }
+        }
+        self.service.refresh().await;
+    }
+
+    async fn restore_entry(&self, grant: store::AuthorizedRepositoryGrant) {
+        let state = self.restore_state(&grant).await;
+        self.restoration.send_modify(|restoration| restoration.settle(grant.canonical_path, state));
+        self.service.refresh().await;
+    }
+
+    async fn restore_state(&self, grant: &store::AuthorizedRepositoryGrant) -> EntryRestoration {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let restorer = Arc::clone(&self.restorer);
+        let identity = grant.identity.clone();
+        let canonical = PathBuf::from(&grant.canonical_path);
+        let restored = tokio::time::timeout(
+            self.restore_timeout,
+            run_blocking(SESSION_OPERATION, move || {
+                restorer(store.as_ref(), scope.as_ref(), &identity, &canonical)
+            }),
+        )
+        .await;
+        match restored {
+            Err(_) => EntryRestoration::TimedOut,
+            Ok(Ok(_)) | Ok(Err(Error::RepositoryNotInSession { .. })) => EntryRestoration::Settled,
+            Ok(Err(error)) => EntryRestoration::Failed(DashboardFailure::from(&error)),
+        }
+    }
+
+    pub fn service(&self) -> &DashboardService {
+        &self.service
+    }
+
+    pub fn watch_hub(&self) -> RepositoryWatchHub {
+        self.watches.clone()
+    }
+
+    pub fn reopen(&self) -> Arc<RemoteReopen> {
+        Arc::clone(&self.reopen)
+    }
+
+    pub async fn open_repository(&self, path: PathBuf) -> Result<PathBuf> {
+        self.open_recorded(path).await.map(|(canonical, _)| canonical)
+    }
+
+    pub async fn open_recorded(&self, path: PathBuf) -> Result<(PathBuf, Option<String>)> {
+        let _recents = self.recents.lock().await;
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let opened = run_blocking(SESSION_OPERATION, move || {
+            open_repository_tracked(store.as_ref(), scope.as_ref(), path.as_path())
+        })
+        .await?;
+        let entry = RecentRepositoryEntry {
+            path: utf8_path(&opened.canonical)?.to_owned(),
+            opened_at: 0,
+            availability: None,
+            remote: None,
+        };
+        match self.record_front(entry).await {
+            Ok(dropped_pin) => Ok((opened.canonical, dropped_pin)),
+            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
+        }
+    }
+
+    pub async fn remove_recent(&self, path: &str) -> Result<RecentRepositoryEntry> {
+        let removed = {
+            let _recents = self.recents.lock().await;
+            let mut entries = recent_repositories::list(&self.store, self.profile).await?;
+            let position = entries
+                .iter()
+                .position(|entry| entry.path == path)
+                .ok_or_else(|| Error::Validation { reason: RECENT_NOT_LISTED.to_owned() })?;
+            let removed = entries.remove(position);
+            recent_repositories::replace(&self.store, self.profile, entries).await?;
+            removed
+        };
+        self.service.clear_row_failure(path);
+        self.service.refresh().await;
+        Ok(removed)
+    }
+
+    pub async fn relocate_recent(&self, path: &str, to: PathBuf) -> Result<()> {
+        let _recents = self.recents.lock().await;
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let opened = run_blocking(SESSION_OPERATION, move || {
+            open_repository_tracked(store.as_ref(), scope.as_ref(), to.as_path())
+        })
+        .await?;
+        let entry = RecentRepositoryEntry {
+            path: utf8_path(&opened.canonical)?.to_owned(),
+            opened_at: 0,
+            availability: None,
+            remote: None,
+        };
+        match self.store.relocate_recent_repository(self.profile, path.to_owned(), entry).await {
+            Ok(()) => {
+                self.service.clear_row_failure(path);
+                self.service.refresh().await;
+                Ok(())
+            }
+            Err(error) => Err(self.roll_back_grant(opened.canonical, opened.rollback, error).await),
+        }
+    }
+
+    pub async fn pinned(&self) -> Result<HashSet<String>> {
+        Ok(self.store.list_pinned_repositories(self.profile).await?.into_iter().collect())
+    }
+
+    pub async fn set_pinned(&self, path: &str, pinned: bool) -> Result<HashSet<String>> {
+        self.store.set_pinned_repository(self.profile, path.to_owned(), pinned).await?;
+        self.pinned().await
+    }
+
+    pub async fn restore_recent(&self, entry: RecentRepositoryEntry) -> Result<Option<String>> {
+        let dropped_pin = {
+            let _recents = self.recents.lock().await;
+            self.record_front(entry).await?
+        };
+        self.service.refresh().await;
+        Ok(dropped_pin)
+    }
+
+    async fn roll_back_grant(
+        &self,
+        canonical: PathBuf,
+        rollback: GrantRollback,
+        error: Error,
+    ) -> Error {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        let outcome = run_blocking(SESSION_OPERATION, move || {
+            roll_back_open(store.as_ref(), scope.as_ref(), rollback)
+        })
+        .await;
+        match outcome {
+            Ok(GrantRollbackOutcome::Restored | GrantRollbackOutcome::Superseded) => error,
+            Err(rollback) => Error::Repo {
+                operation: SESSION_OPERATION,
+                path: Some(canonical),
+                detail: format!("{error}; {GRANT_ROLLBACK_FAILED}: {rollback}"),
+            },
+        }
+    }
+
+    async fn record_front(&self, entry: RecentRepositoryEntry) -> Result<Option<String>> {
+        let now = unix_millis::now()
+            .map_err(|_| Error::Validation { reason: UNIX_CLOCK_UNAVAILABLE.to_owned() })?;
+        let listed = recent_repositories::list(&self.store, self.profile).await?;
+        let identity = recent_repositories::remote_endpoint_identity(&entry.path)?;
+        let mut entries = Vec::new();
+        for existing in listed {
+            let same_endpoint = identity.is_some()
+                && recent_repositories::remote_endpoint_identity(&existing.path)? == identity;
+            if existing.path != entry.path && !same_endpoint {
+                entries.push(existing);
+            }
+        }
+        let opened_at = entries.iter().try_fold(now, |latest, existing| {
+            existing
+                .opened_at
+                .checked_add(1)
+                .map(|after| latest.max(after))
+                .ok_or_else(|| Error::Validation { reason: RECENT_ORDER_EXHAUSTED.to_owned() })
+        })?;
+        entries.insert(0, RecentRepositoryEntry { opened_at, ..entry });
+        self.store.record_recent_repositories(self.profile, entries).await
+    }
+}

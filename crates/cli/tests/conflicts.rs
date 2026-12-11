@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use crate::common;
 
 use common::{AUTHOR, EMAIL, gv_in, json_in};
@@ -22,6 +21,7 @@ const UNRELATED_FILE: &str = "unrelated.txt";
 const LARGE_LINE_COUNT: usize = 600;
 const MAX_JSON_EXPANSION_FACTOR: usize = 3;
 const AGGREGATE_CONFLICT_SIDE_BYTES: usize = 1024 * 1024;
+const AGGREGATE_CONFLICT_THEIRS_BYTE: u8 = 1;
 const CONFLICT_LIST_CONTENT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 const DIFF3_CONFLICT: &str =
     "<<<<<<< ours\nour-change\n||||||| base\nbase\n=======\ntheir-change\n>>>>>>> theirs\n";
@@ -29,7 +29,7 @@ const TWO_HUNK_CONFLICT: &str = "<<<<<<< ours\nfirst ours\n=======\nfirst theirs
 const BINARY_CONFLICT: &[u8] = b"<<<<<<< ours\n\xff\n=======\n\xfe\n>>>>>>> theirs\n";
 
 struct ConflictFixture {
-    temp: tempfile::TempDir,
+    _temp: tempfile::TempDir,
     path: std::path::PathBuf,
     repo: git2::Repository,
 }
@@ -109,7 +109,7 @@ fn build_with_conflicts(files: &[(&str, &[u8], &[u8])]) -> ConflictFixture {
     drop(base_commit);
     drop(tree);
 
-    ConflictFixture { temp, path, repo }
+    ConflictFixture { _temp: temp, path, repo }
 }
 
 fn conflict_count(repo: &git2::Repository) -> usize {
@@ -198,7 +198,7 @@ fn conflicts_list_json_size_tracks_source_text() {
 #[test]
 fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
     let ours = vec![u8::MIN; AGGREGATE_CONFLICT_SIDE_BYTES];
-    let theirs = vec![u8::MAX; AGGREGATE_CONFLICT_SIDE_BYTES];
+    let theirs = vec![AGGREGATE_CONFLICT_THEIRS_BYTE; AGGREGATE_CONFLICT_SIDE_BYTES];
     let fixture = build_with_conflicts(&[
         (SHARED_FILE, &ours, &theirs),
         (SECOND_CONFLICT_FILE, &ours, &theirs),
@@ -210,7 +210,10 @@ fn conflicts_list_refuses_aggregate_conflict_content_above_limit() {
     assert!(expected_conflicts > 0);
     assert!(expected_conflicts * (ours.len() + theirs.len()) > CONFLICT_LIST_CONTENT_LIMIT_BYTES);
 
-    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    let output = gv_in(&fixture.path, ["--json", "conflicts", "list"]);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("slowGitJob"));
+    let exit = output.status.code().unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(exit, 4);
     common::assert_failure(&reply, "output_limit_exceeded", "refused");
 }
@@ -232,7 +235,7 @@ fn conflicts_list_prints_human_readable_table() {
     let hunk_count = conflicts[0]["hunks"].as_array().unwrap().len();
     assert!(hunk_count > 0);
     assert!(stdout.lines().nth(2).unwrap().ends_with(hunk_count.to_string().as_str()));
-    assert!(stdout.contains(&format!("Hunk 1 ({SHARED_FILE})\n")), "{stdout}");
+    assert!(stdout.contains(&format!("Hunk 1 ({SHARED_FILE}) lines ")), "{stdout}");
     assert!(stdout.contains("  ours:\n    our-change\n"), "{stdout}");
     assert!(stdout.contains("  theirs:\n    their-change\n"), "{stdout}");
 }
@@ -265,8 +268,8 @@ fn conflicts_list_prints_each_hunk_in_order() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.lines().nth(2).unwrap().ends_with('2'), "{stdout}");
-    let first = stdout.find("Hunk 1 (shared.txt)\n  ours:\n    first ours\n").unwrap();
-    let second = stdout.find("Hunk 2 (shared.txt)\n  ours:\n    second ours\n").unwrap();
+    let first = stdout.find("Hunk 1 (shared.txt) lines 1-5 ").unwrap();
+    let second = stdout.find("Hunk 2 (shared.txt) lines 7-11 ").unwrap();
     assert!(first < second, "{stdout}");
     assert!(stdout.contains("  theirs:\n    first theirs\n"), "{stdout}");
     assert!(stdout.contains("  theirs:\n    second theirs\n"), "{stdout}");
@@ -389,6 +392,92 @@ fn conflicts_resolve_path_is_relative_to_the_invocation_directory() {
     common::assert_success(&reply, "conflicts.resolve", "resolveConflicts");
     assert_eq!(conflict_count(&fixture.repo), 0);
     assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), OURS_CONTENT);
+}
+
+fn resolve_path_reported_by_list(
+    choice: &str,
+    expected_content: &str,
+    subdirectory: bool,
+    select_repo: bool,
+    relative_paths: bool,
+    dot_prefix: bool,
+) {
+    let fixture = build();
+    assert_eq!(conflict_count(&fixture.repo), 1);
+    fixture.repo.config().unwrap().set_bool("status.relativePaths", relative_paths).unwrap();
+    let directory = if subdirectory {
+        let directory = fixture.path.join("docs");
+        fs::create_dir_all(&directory).unwrap();
+        directory
+    } else {
+        fixture.path.clone()
+    };
+    let mut list = Command::new(env!("CARGO_BIN_EXE_gv"));
+    list.current_dir(&directory);
+    if select_repo {
+        list.arg("--repo").arg(&fixture.path);
+    }
+    let output = list.args(["conflicts", "list"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let listed_path = text.lines().nth(2).unwrap().rsplit_once("  ").unwrap().0;
+    let expected_path = if subdirectory && relative_paths { "../shared.txt" } else { SHARED_FILE };
+    assert_eq!(listed_path, expected_path);
+    let path = if dot_prefix { format!("./{listed_path}") } else { listed_path.to_owned() };
+
+    let mut resolve = Command::new(env!("CARGO_BIN_EXE_gv"));
+    resolve.current_dir(&directory);
+    if select_repo {
+        resolve.arg("--repo").arg(&fixture.path);
+    }
+    let output = resolve.args(["--json", "conflicts", "resolve", &path, choice]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stdout));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_success(&reply, "conflicts.resolve", "resolveConflicts");
+    assert_eq!(conflict_count(&fixture.repo), 0);
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), expected_content);
+}
+
+#[test]
+fn conflicts_resolve_ours_accepts_listed_paths_from_root_and_subdirectory() {
+    for (subdirectory, select_repo, relative_paths, dot_prefix) in [
+        (false, false, true, false),
+        (false, false, true, true),
+        (true, false, true, false),
+        (true, false, false, true),
+        (true, true, true, true),
+        (true, true, false, false),
+    ] {
+        resolve_path_reported_by_list(
+            "--ours",
+            OURS_CONTENT,
+            subdirectory,
+            select_repo,
+            relative_paths,
+            dot_prefix,
+        );
+    }
+}
+
+#[test]
+fn conflicts_resolve_theirs_accepts_listed_paths_from_root_and_subdirectory() {
+    for (subdirectory, select_repo, relative_paths, dot_prefix) in [
+        (false, false, true, false),
+        (false, false, true, true),
+        (true, false, true, false),
+        (true, false, false, true),
+        (true, true, true, true),
+        (true, true, false, false),
+    ] {
+        resolve_path_reported_by_list(
+            "--theirs",
+            THEIRS_CONTENT,
+            subdirectory,
+            select_repo,
+            relative_paths,
+            dot_prefix,
+        );
+    }
 }
 
 #[test]

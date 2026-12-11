@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"550e8400-e29b-41d4-a716-446655440001"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"gitvane","tool":"repository_status","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"gitvane","tool":"repository_status","status":"completed"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":1}}

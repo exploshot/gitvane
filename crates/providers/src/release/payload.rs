@@ -8,12 +8,21 @@ use shared_types::dependency_insights::{
 };
 
 use super::{ReleaseRequest, rejected};
+use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
 
 pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
-pub const MAX_RELEASE_RECORDS: usize = 20_000;
+const FUTURE_RELEASE_TOLERANCE_SECONDS: i64 = 3_600;
+const MAX_RELEASE_RECORDS: usize = 20_000;
 const INITIAL_SEMVER_COMPONENT: u64 = 0;
+const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_RELEASE_STRING_BYTES: usize = 1024 * 1024;
+const RELEASE_JSON_BUDGETS: Budgets = Budgets {
+    depth: MAX_RELEASE_JSON_DEPTH,
+    nodes: MAX_RELEASE_JSON_NODES,
+    collection: MAX_RELEASE_RECORDS,
+    string: MAX_RELEASE_STRING_BYTES,
+};
 
 #[derive(Deserialize)]
 struct CratePayload {
@@ -31,12 +40,15 @@ struct CrateIdentity {
 struct CrateVersion {
     num: String,
     yanked: bool,
+    created_at: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct NpmPayload {
     name: String,
     versions: UniqueVersions,
+    #[serde(default)]
+    time: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -78,10 +90,12 @@ impl<'de> Deserialize<'de> for UniqueVersions {
 
 pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAvailability> {
     let ecosystem = request.ecosystem();
-    check_depth(ecosystem, bytes)?;
+    check_depth(bytes, RELEASE_JSON_BUDGETS.depth)
+        .map_err(|violation| bounds_error(ecosystem, violation))?;
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|_| invalid(ecosystem, "invalid JSON"))?;
-    check_value(ecosystem, &value, &mut 0)?;
+    check_value(&value, RELEASE_JSON_BUDGETS)
+        .map_err(|violation| bounds_error(ecosystem, violation))?;
     let mut versions = Vec::new();
     match ecosystem {
         Ecosystem::CratesIo => {
@@ -100,12 +114,12 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                     return Err(invalid(ecosystem, "duplicate release"));
                 }
                 if !record.yanked && version.pre.is_empty() {
-                    versions.push(version);
+                    versions.push((version, record.created_at));
                 }
             }
         }
         Ecosystem::Npm => {
-            let payload: NpmPayload = serde_json::from_slice(bytes)
+            let mut payload: NpmPayload = serde_json::from_slice(bytes)
                 .map_err(|_| invalid(ecosystem, "invalid npm metadata"))?;
             if payload.name != request.package().as_str() || payload.versions.0.is_empty() {
                 return Err(invalid(ecosystem, "package identity or release population mismatch"));
@@ -116,7 +130,7 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
                 }
                 let version = parse_version(ecosystem, &record.version)?;
                 if version.pre.is_empty() {
-                    versions.push(version);
+                    versions.push((version, payload.time.remove(&key)));
                 }
             }
         }
@@ -125,27 +139,51 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
         return Ok(ReleaseAvailability::default());
     };
     let mut within = None;
-    for version in &versions {
+    for (version, _) in &versions {
         if request.constraint.matches(version)? && within.is_none_or(|current| version > current) {
             within = Some(version);
         }
     }
-    let latest = versions.iter().max();
-    match latest {
-        Some(version) => Ok(ReleaseAvailability {
-            latest_stable_overall: Some(version.to_string()),
-            latest_within_constraint: within.map(ToString::to_string),
-            major_upgrade: version.major > installed.major
-                || (installed.major == INITIAL_SEMVER_COMPONENT
-                    && version.major == installed.major
-                    && (version.minor > installed.minor
-                        || (installed.minor == INITIAL_SEMVER_COMPONENT
-                            && version.minor == installed.minor
-                            && version.patch > installed.patch))),
-            state: ReleaseState::Known,
-        }),
-        None => Ok(ReleaseAvailability::default()),
+    let latest = versions.iter().max_by(|left, right| left.0.cmp(&right.0));
+    let mut release_days = BTreeMap::new();
+    for (version, stamp) in &versions {
+        if let Some(stamp) = stamp
+            && (version >= installed || latest.is_some_and(|(top, _)| top == version))
+        {
+            release_days.insert(version.to_string(), release_day(ecosystem, stamp)?);
+        }
     }
+    match latest {
+        Some((version, stamp)) => {
+            let latest_release_day =
+                stamp.as_deref().map(|stamp| release_day(ecosystem, stamp)).transpose()?;
+            Ok(ReleaseAvailability {
+                latest_stable_overall: Some(version.to_string()),
+                latest_within_constraint: within.map(ToString::to_string),
+                major_upgrade: version.major > installed.major
+                    || (installed.major == INITIAL_SEMVER_COMPONENT
+                        && version.major == installed.major
+                        && (version.minor > installed.minor
+                            || (installed.minor == INITIAL_SEMVER_COMPONENT
+                                && version.minor == installed.minor
+                                && version.patch > installed.patch))),
+                state: ReleaseState::Known,
+                latest_release_day,
+                release_days,
+            })
+        }
+        None => Ok(ReleaseAvailability { state: ReleaseState::Known, ..Default::default() }),
+    }
+}
+
+fn release_day(ecosystem: Ecosystem, timestamp: &str) -> Result<i64> {
+    let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map_err(|_| invalid(ecosystem, "invalid release timestamp"))?;
+    let now = chrono::Utc::now().timestamp();
+    if instant.timestamp() > now + FUTURE_RELEASE_TOLERANCE_SECONDS {
+        return Err(invalid(ecosystem, "release timestamp in the future"));
+    }
+    Ok(instant.timestamp().div_euclid(SECONDS_PER_DAY).min(now.div_euclid(SECONDS_PER_DAY)))
 }
 
 pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {
@@ -155,71 +193,16 @@ pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver:
     semver::Version::parse(value).map_err(|_| invalid(ecosystem, "invalid release version"))
 }
 
-fn check_depth(ecosystem: Ecosystem, bytes: &[u8]) -> Result<()> {
-    let mut depth = 0_usize;
-    let mut string = false;
-    let mut escaped = false;
-    for byte in bytes {
-        if string {
-            if escaped {
-                escaped = false;
-            } else if *byte == b'\\' {
-                escaped = true;
-            } else if *byte == b'"' {
-                string = false;
-            }
-        } else {
-            match byte {
-                b'"' => string = true,
-                b'[' | b'{' => {
-                    depth += 1;
-                    if depth > MAX_RELEASE_JSON_DEPTH {
-                        return Err(invalid(ecosystem, "JSON depth exceeds bound"));
-                    }
-                }
-                b']' | b'}' => {
-                    depth = depth
-                        .checked_sub(1)
-                        .ok_or_else(|| invalid(ecosystem, "invalid JSON depth"))?
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
-}
-
-fn check_value(ecosystem: Ecosystem, value: &serde_json::Value, nodes: &mut usize) -> Result<()> {
-    *nodes += 1;
-    if *nodes > MAX_RELEASE_JSON_NODES {
-        return Err(invalid(ecosystem, "JSON nodes exceed bound"));
-    }
-    match value {
-        serde_json::Value::Array(values) => {
-            if values.len() > MAX_RELEASE_RECORDS {
-                return Err(invalid(ecosystem, "JSON records exceed bound"));
-            }
-            for value in values {
-                check_value(ecosystem, value, nodes)?;
-            }
-        }
-        serde_json::Value::Object(values) => {
-            if values.len() > MAX_RELEASE_RECORDS {
-                return Err(invalid(ecosystem, "JSON records exceed bound"));
-            }
-            for (key, value) in values {
-                if key.len() > MAX_RELEASE_STRING_BYTES {
-                    return Err(invalid(ecosystem, "JSON key exceeds bound"));
-                }
-                check_value(ecosystem, value, nodes)?;
-            }
-        }
-        serde_json::Value::String(value) if value.len() > MAX_RELEASE_STRING_BYTES => {
-            return Err(invalid(ecosystem, "JSON string exceeds bound"));
-        }
-        _ => {}
-    }
-    Ok(())
+fn bounds_error(ecosystem: Ecosystem, violation: Violation) -> Error {
+    let detail = match violation {
+        Violation::Depth => "JSON depth exceeds bound",
+        Violation::Nesting => "invalid JSON depth",
+        Violation::Nodes => "JSON nodes exceed bound",
+        Violation::Collection => "JSON records exceed bound",
+        Violation::Key => "JSON key exceeds bound",
+        Violation::String => "JSON string exceeds bound",
+    };
+    invalid(ecosystem, detail)
 }
 
 pub(super) fn invalid(ecosystem: Ecosystem, detail: &str) -> Error {

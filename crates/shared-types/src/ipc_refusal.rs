@@ -1,9 +1,23 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
+    ConflictAgent {
+        reason: IpcConflictAgentRefusal,
+    },
+    AgentBus {
+        reason: IpcAgentBusRefusal,
+    },
+    AgentRun {
+        reason: IpcAgentRunRefusal,
+        #[serde(rename = "microVmRefusal", default, skip_serializing_if = "Option::is_none")]
+        micro_vm_refusal: Option<shared_errors::MicroVmRefusal>,
+    },
+    AgentTooling {
+        reason: IpcAgentToolingRefusal,
+    },
+    FlowAgentRunFailed,
     Stash {
         reason: IpcStashRefusal,
     },
@@ -62,11 +76,23 @@ pub enum IpcRefusal {
     DependencyInsights {
         reason: IpcDependencyInsightsRefusal,
     },
+    Busy {
+        reason: IpcBusyRefusal,
+    },
 }
 
 impl IpcRefusal {
     pub fn matches_code(&self, code: &str) -> bool {
         match self {
+            Self::ConflictAgent { .. } => code == "conflict_agent_refused",
+            Self::AgentBus { reason } => code == reason.code(),
+            Self::AgentRun { reason, micro_vm_refusal } => {
+                code == reason.code()
+                    && (micro_vm_refusal.is_none()
+                        || *reason == IpcAgentRunRefusal::IsolationUnavailable)
+            }
+            Self::AgentTooling { reason } => code == reason.code(),
+            Self::FlowAgentRunFailed => code == "flow_agent_run_failed",
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
             Self::SubmoduleRemoval { .. } => code == "submodule_removal_refused",
@@ -92,12 +118,387 @@ impl IpcRefusal {
             Self::PullRequestStart { .. } => code == "pull_request_start",
             Self::ReviewOrderRules { .. } => code == "review_order_rules",
             Self::DependencyInsights { .. } => code == "dependency_insights",
+            Self::Busy { reason } => code == reason.code(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcConflictAgentRefusal {
+    InvalidBundle,
+    BlobTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
+    MetadataTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
+    OutsideConflictSet,
+    EmptyResolutions,
+    AcceptanceRequired,
+    NodeMismatch,
+    Unavailable,
+    StagedBundleMismatch,
+}
+
+impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
+    fn from(reason: &shared_errors::ConflictAgentRefusal) -> Self {
+        match reason {
+            shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
+            shared_errors::ConflictAgentRefusal::BlobTooLarge { input_bytes, limit_bytes } => {
+                Self::BlobTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
+            shared_errors::ConflictAgentRefusal::MetadataTooLarge { input_bytes, limit_bytes } => {
+                Self::MetadataTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
+            shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
+            shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,
+            shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,
+            shared_errors::ConflictAgentRefusal::NodeMismatch => Self::NodeMismatch,
+            shared_errors::ConflictAgentRefusal::Unavailable => Self::Unavailable,
+            shared_errors::ConflictAgentRefusal::StagedBundleMismatch { .. } => {
+                Self::StagedBundleMismatch
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcAgentBusRefusal {
+    UnknownPrincipal,
+    UnknownThread,
+    GrantDenied,
+    MailboxRefused,
+    MailboxHeld,
+    QueueFull,
+    SubscriptionCapacity,
+    DuplicateKeyConflict,
+    BodyTooLarge,
+    InvalidBody,
+    InvalidReference,
+    RateLimited,
+    HopLimit,
+    LeaseLost,
+    ClaimExpired,
+    ClockRegression,
+    CursorExpired,
+    StorageUnavailable,
+    NetworkMountRefused,
+    GuiOwnerBusy,
+}
+
+impl IpcAgentBusRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::UnknownPrincipal => "agent_bus_unknown_principal",
+            Self::UnknownThread => "agent_bus_unknown_thread",
+            Self::GrantDenied => "agent_bus_grant_denied",
+            Self::MailboxRefused => "agent_bus_mailbox_refused",
+            Self::MailboxHeld => "agent_bus_mailbox_held",
+            Self::QueueFull => "agent_bus_queue_full",
+            Self::SubscriptionCapacity => "agent_bus_subscription_capacity",
+            Self::DuplicateKeyConflict => "agent_bus_duplicate_key_conflict",
+            Self::BodyTooLarge => "agent_bus_body_too_large",
+            Self::InvalidBody => "agent_bus_invalid_body",
+            Self::InvalidReference => "agent_bus_invalid_reference",
+            Self::RateLimited => "agent_bus_rate_limited",
+            Self::HopLimit => "agent_bus_hop_limit",
+            Self::LeaseLost => "agent_bus_lease_lost",
+            Self::ClaimExpired => "agent_bus_claim_expired",
+            Self::ClockRegression => "agent_bus_clock_regression",
+            Self::CursorExpired => "agent_bus_cursor_expired",
+            Self::StorageUnavailable => "agent_bus_storage_unavailable",
+            Self::NetworkMountRefused => "agent_bus_network_mount_refused",
+            Self::GuiOwnerBusy => "agent_bus_gui_owner_busy",
+        }
+    }
+}
+
+impl From<&shared_errors::AgentBusRejection> for IpcAgentBusRefusal {
+    fn from(reason: &shared_errors::AgentBusRejection) -> Self {
+        match reason {
+            shared_errors::AgentBusRejection::UnknownPrincipal => Self::UnknownPrincipal,
+            shared_errors::AgentBusRejection::UnknownThread => Self::UnknownThread,
+            shared_errors::AgentBusRejection::GrantDenied => Self::GrantDenied,
+            shared_errors::AgentBusRejection::MailboxRefused => Self::MailboxRefused,
+            shared_errors::AgentBusRejection::MailboxHeld => Self::MailboxHeld,
+            shared_errors::AgentBusRejection::QueueFull => Self::QueueFull,
+            shared_errors::AgentBusRejection::SubscriptionCapacity => Self::SubscriptionCapacity,
+            shared_errors::AgentBusRejection::DuplicateKeyConflict => Self::DuplicateKeyConflict,
+            shared_errors::AgentBusRejection::BodyTooLarge => Self::BodyTooLarge,
+            shared_errors::AgentBusRejection::InvalidBody => Self::InvalidBody,
+            shared_errors::AgentBusRejection::InvalidReference => Self::InvalidReference,
+            shared_errors::AgentBusRejection::RateLimited => Self::RateLimited,
+            shared_errors::AgentBusRejection::HopLimit => Self::HopLimit,
+            shared_errors::AgentBusRejection::LeaseLost => Self::LeaseLost,
+            shared_errors::AgentBusRejection::ClaimExpired => Self::ClaimExpired,
+            shared_errors::AgentBusRejection::ClockRegression => Self::ClockRegression,
+            shared_errors::AgentBusRejection::CursorExpired => Self::CursorExpired,
+            shared_errors::AgentBusRejection::StorageUnavailable => Self::StorageUnavailable,
+            shared_errors::AgentBusRejection::NetworkMountRefused => Self::NetworkMountRefused,
+            shared_errors::AgentBusRejection::GuiOwnerBusy => Self::GuiOwnerBusy,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcAgentRunRefusal {
+    EnvironmentConfigurationInvalid,
+    EnvironmentConfigurationVersion,
+    EnvironmentRepositoryUnavailable,
+    EnvironmentSetupUnsupported,
+    EnvironmentSetupFailed,
+    EnvironmentSetupTimedOut,
+    EnvironmentNetworkUnavailable,
+    EnvironmentNetworkApprovalMismatch,
+    EnvironmentLayerUnavailable,
+    EnvironmentRestoreUnavailable,
+    EnvironmentOverlayUnavailable,
+    InvalidRequest,
+    InvalidRequestField,
+    ModelRequired,
+    NotFound,
+    InvalidTransition,
+    RevisionConflict,
+    AlreadyAdmitted,
+    StepConflict,
+    Capacity,
+    PoolCooling,
+    PoolNoAccounts,
+    AccountCredentialUnavailable,
+    SubscriptionRefreshFailed,
+    LimitAttemptsExhausted,
+    PoolBindingCapExceeded,
+    IsolationUnavailable,
+    FilteredWorktreeUnavailable,
+    SessionUnavailable,
+    LeaseOccupied,
+    LeaseFenced,
+    WorktreeChanged,
+    RunnerLost,
+    RunFailed,
+    InputUnavailable,
+    ArtifactReferenceRequired,
+    OutputTerminalMissing,
+    NoOutput,
+    OutputInvalid,
+    OutputUnread,
+    OutputRetentionCapacity,
+    StopUnconfirmed,
+    Persistence,
+    RandomUnavailable,
+}
+
+impl IpcAgentRunRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::EnvironmentConfigurationInvalid => "agent_environment_configuration_invalid",
+            Self::EnvironmentConfigurationVersion => "agent_environment_configuration_version",
+            Self::EnvironmentRepositoryUnavailable => "agent_environment_repository_unavailable",
+            Self::EnvironmentSetupUnsupported => "agent_environment_setup_unsupported",
+            Self::EnvironmentSetupFailed => "agent_environment_setup_failed",
+            Self::EnvironmentSetupTimedOut => "agent_environment_setup_timed_out",
+            Self::EnvironmentNetworkUnavailable => "agent_environment_network_unavailable",
+            Self::EnvironmentNetworkApprovalMismatch => {
+                "agent_environment_network_approval_mismatch"
+            }
+            Self::EnvironmentLayerUnavailable => "agent_environment_layer_unavailable",
+            Self::EnvironmentRestoreUnavailable => "agent_environment_restore_unavailable",
+            Self::EnvironmentOverlayUnavailable => "agent_environment_overlay_unavailable",
+            Self::InvalidRequest => "agent_run_invalid_request",
+            Self::InvalidRequestField => "agent_run_invalid_request_field",
+            Self::ModelRequired => "agent_run_model_required",
+            Self::NotFound => "agent_run_not_found",
+            Self::InvalidTransition => "agent_run_invalid_transition",
+            Self::RevisionConflict => "agent_run_revision_conflict",
+            Self::AlreadyAdmitted => "agent_run_already_admitted",
+            Self::StepConflict => "agent_run_step_conflict",
+            Self::Capacity => "agent_run_capacity",
+            Self::PoolCooling => "agent_run_pool_cooling",
+            Self::PoolNoAccounts => "agent_run_pool_no_accounts",
+            Self::AccountCredentialUnavailable => "agent_run_account_credential_unavailable",
+            Self::SubscriptionRefreshFailed => "agent_run_subscription_refresh_failed",
+            Self::LimitAttemptsExhausted => "agent_run_limit_attempts_exhausted",
+            Self::PoolBindingCapExceeded => "agent_run_pool_binding_cap_exceeded",
+            Self::IsolationUnavailable => "agent_run_isolation_unavailable",
+            Self::FilteredWorktreeUnavailable => "agent_run_filtered_worktree_unavailable",
+            Self::SessionUnavailable => "agent_run_session_unavailable",
+            Self::LeaseOccupied => "agent_run_lease_occupied",
+            Self::LeaseFenced => "agent_run_lease_fenced",
+            Self::WorktreeChanged => "agent_run_worktree_changed",
+            Self::RunnerLost => "agent_run_runner_lost",
+            Self::RunFailed => "agent_run_failed",
+            Self::InputUnavailable => "agent_run_input_unavailable",
+            Self::ArtifactReferenceRequired => "agent_run_artifact_reference_required",
+            Self::OutputTerminalMissing => "agent_run_output_terminal_missing",
+            Self::NoOutput => "agent_run_no_output",
+            Self::OutputInvalid => "agent_run_output_invalid",
+            Self::OutputUnread => "agent_run_output_unread",
+            Self::OutputRetentionCapacity => "agent_run_output_retention_capacity",
+            Self::StopUnconfirmed => "agent_run_stop_unconfirmed",
+            Self::Persistence => "agent_run_persistence",
+            Self::RandomUnavailable => "agent_run_random_unavailable",
+        }
+    }
+}
+
+impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
+    fn from(reason: &shared_errors::AgentRunError) -> Self {
+        match reason {
+            shared_errors::AgentRunError::EnvironmentConfigurationInvalid => {
+                Self::EnvironmentConfigurationInvalid
+            }
+            shared_errors::AgentRunError::EnvironmentConfigurationVersion => {
+                Self::EnvironmentConfigurationVersion
+            }
+            shared_errors::AgentRunError::EnvironmentRepositoryUnavailable => {
+                Self::EnvironmentRepositoryUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentSetupUnsupported => {
+                Self::EnvironmentSetupUnsupported
+            }
+            shared_errors::AgentRunError::EnvironmentSetupFailed => Self::EnvironmentSetupFailed,
+            shared_errors::AgentRunError::EnvironmentSetupTimedOut => {
+                Self::EnvironmentSetupTimedOut
+            }
+            shared_errors::AgentRunError::EnvironmentNetworkUnavailable => {
+                Self::EnvironmentNetworkUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentNetworkApprovalMismatch => {
+                Self::EnvironmentNetworkApprovalMismatch
+            }
+            shared_errors::AgentRunError::EnvironmentLayerUnavailable => {
+                Self::EnvironmentLayerUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentRestoreUnavailable => {
+                Self::EnvironmentRestoreUnavailable
+            }
+            shared_errors::AgentRunError::EnvironmentOverlayUnavailable => {
+                Self::EnvironmentOverlayUnavailable
+            }
+            shared_errors::AgentRunError::InvalidRequest { .. } => Self::InvalidRequest,
+            shared_errors::AgentRunError::InvalidRequestField { .. } => Self::InvalidRequestField,
+            shared_errors::AgentRunError::ModelRequired => Self::ModelRequired,
+            shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,
+            shared_errors::AgentRunError::InvalidTransition { .. } => Self::InvalidTransition,
+            shared_errors::AgentRunError::RevisionConflict { .. } => Self::RevisionConflict,
+            shared_errors::AgentRunError::AlreadyAdmitted { .. } => Self::AlreadyAdmitted,
+            shared_errors::AgentRunError::StepConflict { .. } => Self::StepConflict,
+            shared_errors::AgentRunError::Capacity => Self::Capacity,
+            shared_errors::AgentRunError::PoolCooling => Self::PoolCooling,
+            shared_errors::AgentRunError::PoolNoAccounts => Self::PoolNoAccounts,
+            shared_errors::AgentRunError::AccountCredentialUnavailable => {
+                Self::AccountCredentialUnavailable
+            }
+            shared_errors::AgentRunError::SubscriptionRefreshFailed => {
+                Self::SubscriptionRefreshFailed
+            }
+            shared_errors::AgentRunError::LimitAttemptsExhausted { .. } => {
+                Self::LimitAttemptsExhausted
+            }
+            shared_errors::AgentRunError::PoolBindingCapExceeded { .. } => {
+                Self::PoolBindingCapExceeded
+            }
+            shared_errors::AgentRunError::IsolationUnavailable { .. } => Self::IsolationUnavailable,
+            shared_errors::AgentRunError::FilteredWorktreeUnavailable { .. } => {
+                Self::FilteredWorktreeUnavailable
+            }
+            shared_errors::AgentRunError::SessionUnavailable { .. } => Self::SessionUnavailable,
+            shared_errors::AgentRunError::LeaseOccupied { .. } => Self::LeaseOccupied,
+            shared_errors::AgentRunError::LeaseFenced { .. } => Self::LeaseFenced,
+            shared_errors::AgentRunError::WorktreeChanged { .. } => Self::WorktreeChanged,
+            shared_errors::AgentRunError::RunnerLost { .. } => Self::RunnerLost,
+            shared_errors::AgentRunError::RunFailed { .. } => Self::RunFailed,
+            shared_errors::AgentRunError::InputUnavailable { .. } => Self::InputUnavailable,
+            shared_errors::AgentRunError::ArtifactReferenceRequired { .. } => {
+                Self::ArtifactReferenceRequired
+            }
+            shared_errors::AgentRunError::OutputTerminalMissing { .. } => {
+                Self::OutputTerminalMissing
+            }
+            shared_errors::AgentRunError::NoOutput { .. } => Self::NoOutput,
+            shared_errors::AgentRunError::OutputInvalid { .. } => Self::OutputInvalid,
+            shared_errors::AgentRunError::OutputUnread { .. } => Self::OutputUnread,
+            shared_errors::AgentRunError::OutputRetentionCapacity => Self::OutputRetentionCapacity,
+            shared_errors::AgentRunError::StopUnconfirmed { .. } => Self::StopUnconfirmed,
+            shared_errors::AgentRunError::Persistence => Self::Persistence,
+            shared_errors::AgentRunError::RandomUnavailable => Self::RandomUnavailable,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcAgentToolingRefusal {
+    Denied,
+    StaleGrant,
+    TimedOut,
+    Cancelled,
+    RejectedResult,
+    PathRejected,
+    ModelRejected,
+    ModelUnavailable,
+    LimitExceeded,
+    ProtocolRejected,
+    StreamRejected,
+    ServerActivationRejected,
+    ServerLaunchRejected,
+}
+
+impl IpcAgentToolingRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Denied => "agent_tooling_denied",
+            Self::StaleGrant => "agent_tooling_stale_grant",
+            Self::TimedOut => "agent_tooling_timed_out",
+            Self::Cancelled => "agent_tooling_cancelled",
+            Self::RejectedResult => "agent_tooling_rejected_result",
+            Self::PathRejected => "agent_tooling_path_rejected",
+            Self::ModelRejected => "agent_tooling_model_rejected",
+            Self::ModelUnavailable => "agent_tooling_model_unavailable",
+            Self::LimitExceeded => "agent_tooling_limit_exceeded",
+            Self::ProtocolRejected => "agent_tooling_protocol_rejected",
+            Self::StreamRejected => "agent_tooling_stream_rejected",
+            Self::ServerActivationRejected => "agent_tooling_server_activation_rejected",
+            Self::ServerLaunchRejected => "agent_tooling_server_launch_rejected",
+        }
+    }
+}
+
+impl From<&shared_errors::AgentToolingRejection> for IpcAgentToolingRefusal {
+    fn from(reason: &shared_errors::AgentToolingRejection) -> Self {
+        match reason {
+            shared_errors::AgentToolingRejection::Denied => Self::Denied,
+            shared_errors::AgentToolingRejection::StaleGrant => Self::StaleGrant,
+            shared_errors::AgentToolingRejection::TimedOut => Self::TimedOut,
+            shared_errors::AgentToolingRejection::Cancelled => Self::Cancelled,
+            shared_errors::AgentToolingRejection::RejectedResult => Self::RejectedResult,
+            shared_errors::AgentToolingRejection::PathRejected => Self::PathRejected,
+            shared_errors::AgentToolingRejection::ModelRejected => Self::ModelRejected,
+            shared_errors::AgentToolingRejection::ModelUnavailable => Self::ModelUnavailable,
+            shared_errors::AgentToolingRejection::LimitExceeded => Self::LimitExceeded,
+            shared_errors::AgentToolingRejection::ProtocolRejected => Self::ProtocolRejected,
+            shared_errors::AgentToolingRejection::StreamRejected { .. } => Self::StreamRejected,
+            shared_errors::AgentToolingRejection::ServerActivationRejected => {
+                Self::ServerActivationRejected
+            }
+            shared_errors::AgentToolingRejection::ServerLaunchRejected => {
+                Self::ServerLaunchRejected
+            }
         }
     }
 }
 
 // see NGG-178: mirrors DependencyInsightsRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcDependencyInsightsRefusal {
     BundleOverBudget,
@@ -112,6 +513,7 @@ pub enum IpcDependencyInsightsRefusal {
     OnlineScanDisabled,
     CorpusAbsent,
     CorpusStaleBeyondHorizon,
+    CorpusSyncFailed,
     TokenRequiredButAbsent,
     RequestSuperseded,
     AdvisorySourceUnconfigured,
@@ -167,6 +569,9 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
             shared_errors::DependencyInsightsRejection::CorpusAbsent => Self::CorpusAbsent,
             shared_errors::DependencyInsightsRejection::CorpusStaleBeyondHorizon { .. } => {
                 Self::CorpusStaleBeyondHorizon
+            }
+            shared_errors::DependencyInsightsRejection::CorpusSyncFailed { .. } => {
+                Self::CorpusSyncFailed
             }
             shared_errors::DependencyInsightsRejection::TokenRequiredButAbsent { .. } => {
                 Self::TokenRequiredButAbsent
@@ -224,7 +629,7 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
 }
 
 // see NGG-323: names which table a rule rejection came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewOrderRuleSource {
     Global,
@@ -243,7 +648,7 @@ impl From<&shared_errors::ReviewOrderRuleSource> for IpcReviewOrderRuleSource {
 }
 
 // see NGG-323: mirrors ReviewOrderRulesRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewOrderRulesRefusal {
     UnsupportedVersion,
@@ -312,7 +717,7 @@ impl From<&shared_errors::ReviewOrderRulesRejection> for IpcReviewOrderRulesRefu
 }
 
 // see NGG-323: mirrors ReviewCaptureRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewCaptureRefusal {
     ConnectionAccountChanged,
@@ -394,7 +799,7 @@ impl From<&shared_errors::ReviewCaptureRejection> for IpcReviewCaptureRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBranchUpstreamRefusal {
     InvalidLocalBranch,
@@ -424,8 +829,27 @@ impl From<&shared_errors::BranchUpstreamRejection> for IpcBranchUpstreamRefusal 
     }
 }
 
+// see NGG-2266: the IPC code stays busy; this names which busy refusal it was
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcBusyRefusal {
+    RepositoryLease,
+    OwnedRemoteData,
+    RepositoryScope,
+}
+
+impl IpcBusyRefusal {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::RepositoryLease => "repository_lease_busy",
+            Self::OwnedRemoteData => "owned_remote_data_busy",
+            Self::RepositoryScope => "repository_scope_busy",
+        }
+    }
+}
+
 // see NGG-398: one variant per shared_errors::BranchHygieneRejection variant
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBranchHygieneRefusal {
     BaseRefMalformed,
@@ -462,11 +886,20 @@ impl From<&shared_errors::BranchHygieneRejection> for IpcBranchHygieneRefusal {
 }
 
 // see NGG-374: mirrors StackRejection variant-for-variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcStackRefusal {
     SchemaVersionUnsupported,
     StackIdEmpty,
+    LandEmpty,
+    LandTrunkUnavailable,
+    LandHeadsOutsideTrunk,
+    LandBindingMissing,
+    ProviderBindingAmbiguous,
+    ProviderBindingBaseMismatch,
+    LandProviderUnsupported,
+    LandPreviewStale,
+    LandSourceRepositoryMismatch,
     TooManyNodes,
     TooManyEdges,
     DuplicateBranchName,
@@ -485,7 +918,9 @@ pub enum IpcStackRefusal {
     CycleDetected,
     EdgeForkNotAncestor,
     BranchInTwoStacks,
+    PlanBranchInStack,
     ObservedTipMissing,
+    BranchTipMissing,
     ExpectedTipMismatch,
     ForeignSchemaUnsupported,
     ForeignToolBusy,
@@ -551,6 +986,9 @@ pub enum IpcStackRefusal {
     StackCheckoutRefreshNothingStale,
     StackSubmissionNothingToSubmit,
     StackSubmissionPreviewStale,
+    StackRecoveryPreviewStale,
+    StackProviderBindingPreviewStale,
+    StackSyncStale,
     StackSubmissionInterrupted,
     StackSubmissionProviderAccountUnavailable,
     StackSubmissionUnboundChangeRequest,
@@ -564,6 +1002,27 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
                 Self::SchemaVersionUnsupported
             }
             shared_errors::StackRejection::StackIdEmpty => Self::StackIdEmpty,
+            shared_errors::StackRejection::LandEmpty { .. } => Self::LandEmpty,
+            shared_errors::StackRejection::LandTrunkUnavailable { .. } => {
+                Self::LandTrunkUnavailable
+            }
+            shared_errors::StackRejection::LandHeadsOutsideTrunk { .. } => {
+                Self::LandHeadsOutsideTrunk
+            }
+            shared_errors::StackRejection::LandBindingMissing { .. } => Self::LandBindingMissing,
+            shared_errors::StackRejection::ProviderBindingAmbiguous { .. } => {
+                Self::ProviderBindingAmbiguous
+            }
+            shared_errors::StackRejection::ProviderBindingBaseMismatch { .. } => {
+                Self::ProviderBindingBaseMismatch
+            }
+            shared_errors::StackRejection::LandProviderUnsupported { .. } => {
+                Self::LandProviderUnsupported
+            }
+            shared_errors::StackRejection::LandPreviewStale { .. } => Self::LandPreviewStale,
+            shared_errors::StackRejection::LandSourceRepositoryMismatch { .. } => {
+                Self::LandSourceRepositoryMismatch
+            }
             shared_errors::StackRejection::TooManyNodes { .. } => Self::TooManyNodes,
             shared_errors::StackRejection::TooManyEdges { .. } => Self::TooManyEdges,
             shared_errors::StackRejection::DuplicateBranchName { .. } => Self::DuplicateBranchName,
@@ -592,7 +1051,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::CycleDetected { .. } => Self::CycleDetected,
             shared_errors::StackRejection::EdgeForkNotAncestor { .. } => Self::EdgeForkNotAncestor,
             shared_errors::StackRejection::BranchInTwoStacks { .. } => Self::BranchInTwoStacks,
+            shared_errors::StackRejection::PlanBranchInStack { .. } => Self::PlanBranchInStack,
             shared_errors::StackRejection::ObservedTipMissing { .. } => Self::ObservedTipMissing,
+            shared_errors::StackRejection::BranchTipMissing { .. } => Self::BranchTipMissing,
             shared_errors::StackRejection::ExpectedTipMismatch { .. } => Self::ExpectedTipMismatch,
             shared_errors::StackRejection::ForeignSchemaUnsupported { .. } => {
                 Self::ForeignSchemaUnsupported
@@ -772,6 +1233,13 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::StackSubmissionPreviewStale { .. } => {
                 Self::StackSubmissionPreviewStale
             }
+            shared_errors::StackRejection::StackRecoveryPreviewStale { .. } => {
+                Self::StackRecoveryPreviewStale
+            }
+            shared_errors::StackRejection::StackProviderBindingPreviewStale { .. } => {
+                Self::StackProviderBindingPreviewStale
+            }
+            shared_errors::StackRejection::StackSyncStale { .. } => Self::StackSyncStale,
             shared_errors::StackRejection::StackSubmissionInterrupted { .. } => {
                 Self::StackSubmissionInterrupted
             }
@@ -788,7 +1256,7 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSavedPrViewRefusal {
     NotOwnedByAccount,
@@ -814,13 +1282,14 @@ impl From<&shared_errors::SavedPrViewRejection> for IpcSavedPrViewRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcStashRefusal {
     NoLocalChanges,
     IndexOutOfRange,
     ConflictsOnApply,
     LocalChangesWouldBeOverwritten,
+    IntentToAddEntry,
     MissingIdentity,
     EntryMoved,
 }
@@ -834,13 +1303,14 @@ impl From<&shared_errors::StashMutationRefusal> for IpcStashRefusal {
             shared_errors::StashMutationRefusal::LocalChangesWouldBeOverwritten { .. } => {
                 Self::LocalChangesWouldBeOverwritten
             }
+            shared_errors::StashMutationRefusal::IntentToAddEntry { .. } => Self::IntentToAddEntry,
             shared_errors::StashMutationRefusal::MissingIdentity => Self::MissingIdentity,
             shared_errors::StashMutationRefusal::EntryMoved { .. } => Self::EntryMoved,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubmoduleUrlRefusal {
     Missing,
@@ -858,7 +1328,7 @@ impl From<&shared_errors::SubmoduleUrlRefusal> for IpcSubmoduleUrlRefusal {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubmoduleRemovalRefusal {
     GitmodulesSectionMissing,
@@ -874,7 +1344,7 @@ impl From<&shared_errors::SubmoduleRemovalRefusal> for IpcSubmoduleRemovalRefusa
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubtreeMutationRefusal {
     PrefixAbsolute,
@@ -893,6 +1363,7 @@ pub enum IpcSubtreeMutationRefusal {
     OperationInProgress,
     DirtyWorktree,
     NoPriorSubtree,
+    HistoryIncomplete,
     MissingIdentity,
     SplitCommitMissing,
     GitmodulesUnreadable,
@@ -925,6 +1396,7 @@ impl From<&shared_errors::SubtreeMutationRefusal> for IpcSubtreeMutationRefusal 
             shared_errors::SubtreeMutationRefusal::OperationInProgress => Self::OperationInProgress,
             shared_errors::SubtreeMutationRefusal::DirtyWorktree => Self::DirtyWorktree,
             shared_errors::SubtreeMutationRefusal::NoPriorSubtree => Self::NoPriorSubtree,
+            shared_errors::SubtreeMutationRefusal::HistoryIncomplete => Self::HistoryIncomplete,
             shared_errors::SubtreeMutationRefusal::MissingIdentity => Self::MissingIdentity,
             shared_errors::SubtreeMutationRefusal::SplitCommitMissing => Self::SplitCommitMissing,
             shared_errors::SubtreeMutationRefusal::GitmodulesUnreadable => {
@@ -934,7 +1406,7 @@ impl From<&shared_errors::SubtreeMutationRefusal> for IpcSubtreeMutationRefusal 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcSubtreeTrailerRefusal {
     PrefixEmpty,
@@ -962,7 +1434,7 @@ impl From<&shared_errors::SubtreeTrailerRejection> for IpcSubtreeTrailerRefusal 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcWorktreeRefusal {
     LockRefused,
@@ -970,7 +1442,7 @@ pub enum IpcWorktreeRefusal {
     OccupiedByAgent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcPullRequestStartRefusal {
     DisconnectedAccount,
@@ -998,7 +1470,7 @@ impl From<&shared_errors::PullRequestStartRejection> for IpcPullRequestStartRefu
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcBranchIntegrationRefusal {
     InvalidPair,
@@ -1032,8 +1504,35 @@ impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRe
     }
 }
 
+fn agent_run_micro_vm_refusal(
+    reason: &shared_errors::AgentRunError,
+) -> Option<shared_errors::MicroVmRefusal> {
+    match reason {
+        shared_errors::AgentRunError::IsolationUnavailable { micro_vm_refusal, .. } => {
+            *micro_vm_refusal
+        }
+        _ => None,
+    }
+}
+
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
+        shared_errors::Error::ConflictAgentRefused { reason } => {
+            Some(IpcRefusal::ConflictAgent { reason: reason.into() })
+        }
+        shared_errors::Error::AgentBus { reason } => {
+            Some(IpcRefusal::AgentBus { reason: reason.into() })
+        }
+        shared_errors::Error::AgentRun { reason } => Some(IpcRefusal::AgentRun {
+            reason: reason.into(),
+            micro_vm_refusal: agent_run_micro_vm_refusal(reason),
+        }),
+        shared_errors::Error::AgentTooling { reason } => {
+            Some(IpcRefusal::AgentTooling { reason: reason.into() })
+        }
+        shared_errors::Error::Flow {
+            reason: shared_errors::FlowRejection::AgentRunFailed { .. },
+        } => Some(IpcRefusal::FlowAgentRunFailed),
         shared_errors::Error::Dispatch { source, .. } => refusal(source),
         shared_errors::Error::ReviewPrecomputeFailed { source, .. } => refusal(source),
         shared_errors::Error::SavedPrView { reason } => {
@@ -1101,12 +1600,21 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::BranchIntegration { reason } => {
             Some(IpcRefusal::BranchIntegration { reason: reason.into() })
         }
+        shared_errors::Error::RepositoryLeaseBusy { .. } => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::RepositoryLease })
+        }
+        shared_errors::Error::OwnedRemoteDataBusy => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::OwnedRemoteData })
+        }
+        shared_errors::Error::RepositoryScopeBusy => {
+            Some(IpcRefusal::Busy { reason: IpcBusyRefusal::RepositoryScope })
+        }
         shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewRepositoryBudget {
     TransferBytes,
@@ -1138,7 +1646,7 @@ impl From<&shared_errors::ReviewRepositoryBudget> for IpcReviewRepositoryBudget 
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcReviewRepositoryRefusal {
     InvalidHost,

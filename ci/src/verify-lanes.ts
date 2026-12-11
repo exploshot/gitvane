@@ -2,13 +2,21 @@ export const FAILURE_DRAIN_MS = 250
 export const VERIFY_TIMEOUT_MS = 45 * 60 * 1000
 
 const OUTPUT_SEPARATOR = '\n\n'
+export const STALE_ENGINE_REFERENCE = 'engine stale reference'
+export const STALE_ENGINE_RECOVERY = 'restart the Dagger engine; retrying does not help'
+const STALE_ENGINE_REFERENCE_PATTERN = /\b([0-9a-z]{25}): not found\b/
+
+class VerificationReport extends Error {}
 
 function failureDetail(cause: unknown): string {
+  if (cause instanceof VerificationReport) return String(cause)
   if (typeof cause === 'object' && cause !== null
     && 'stdout' in cause && 'stderr' in cause
     && typeof cause.stdout === 'string' && typeof cause.stderr === 'string') {
     return [String(cause), cause.stdout, cause.stderr].join(OUTPUT_SEPARATOR)
   }
+  const stale = STALE_ENGINE_REFERENCE_PATTERN.exec(String(cause))
+  if (stale !== null) return `${STALE_ENGINE_REFERENCE}: ${stale[1]}${OUTPUT_SEPARATOR}${STALE_ENGINE_RECOVERY}`
   return String(cause)
 }
 
@@ -50,7 +58,7 @@ export function verifyLanes(
       const report = lanes.map(({ name }) => pending.has(name)
         ? `[${name}] ${pendingState}: verification ended before this lane settled`
         : output.get(name)).join(OUTPUT_SEPARATOR)
-      if (failed || pending.size > 0) reject(new Error(report))
+      if (failed || pending.size > 0) reject(new VerificationReport(report))
       else resolve(report)
     }
 

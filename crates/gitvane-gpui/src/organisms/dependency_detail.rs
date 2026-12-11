@@ -1,0 +1,164 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
+
+use super::dependency_package_facts::{comparison_section, dependency_package_facts, lines};
+use super::dependency_policy_form::PolicyHost;
+use crate::atoms::{
+    ActionHandler, ChipSize, IconButtonKind, IconName, action_click, badge, icon_button, meta_text,
+    mono_text, muted_text, outline_chip, press, pressable, skeleton_line,
+};
+use crate::copy;
+use crate::element_ids::{
+    DEPENDENCIES_ORIGIN_ID, DEPENDENCY_DETAIL_CLOSE_ID, DEPENDENCY_DETAIL_SELECTOR,
+    dependencies_part_id,
+};
+use crate::model::{
+    DependencyAction, DependencyDeltaDetailView, DependencyDetailView, DependencyInventoryRowView,
+    DependencyOriginView, StatusNote,
+};
+use crate::molecules::{dependency_entry, dependency_status_pills};
+use crate::theme;
+
+const DEPENDENCY_DELTA_SCOPE: &str = "delta";
+const DEPENDENCY_PACKAGE_SCOPE: &str = "package";
+
+fn origin_row(
+    origin: &DependencyOriginView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> AnyElement {
+    let body = match origin.line.clone().map(SharedString::from) {
+        None => div()
+            .flex_1()
+            .child(skeleton_line(theme::DEPENDENCY_ORIGIN_SKELETON_WIDTH))
+            .into_any_element(),
+        Some(line) if origin.openable => pressable(
+            div().text_color(rgb(theme::palette().accent)).child(line),
+            DEPENDENCIES_ORIGIN_ID,
+            press(action_click(on_action, DependencyAction::OpenOrigin)),
+        )
+        .into_any_element(),
+        Some(line) => muted_text(line).into_any_element(),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(meta_text(copy::DEPENDENCY_ORIGIN_TITLE))
+        .child(body)
+        .into_any_element()
+}
+
+fn sub_row(row: &DependencyInventoryRowView) -> Div {
+    let palette = theme::palette();
+    let relation = if row.direct {
+        copy::DEPENDENCY_DETAIL_DIRECT
+    } else {
+        copy::DEPENDENCY_DETAIL_TRANSITIVE
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .mt_1()
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .text_color(rgb(palette.text_muted))
+        .child(outline_chip(row.ecosystem, row.ecosystem_tone, ChipSize::Compact))
+        .child(relation)
+        .child(mono_text(SharedString::from(row.manifest.clone()), palette.text_muted))
+}
+
+fn close_button(on_action: &ActionHandler<DependencyAction>) -> impl IntoElement {
+    icon_button(
+        DEPENDENCY_DETAIL_CLOSE_ID,
+        IconName::X,
+        copy::DEPENDENCY_DETAIL_CLOSE,
+        IconButtonKind::Compact,
+        press(action_click(on_action, DependencyAction::CloseDetail)),
+    )
+}
+
+fn title(name: &str, version: Option<&str>) -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .items_baseline()
+        .gap_2()
+        .min_w_0()
+        .text_size(px(theme::DEPENDENCY_TITLE_TEXT_PX))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().min_w_0().truncate().child(SharedString::from(name.to_owned())))
+        .children(version.map(|version| {
+            mono_text(SharedString::from(version.to_owned()), palette.text_muted)
+                .font_weight(FontWeight::NORMAL)
+        }))
+}
+
+fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Stateful<Div> {
+    let key = match version {
+        Some(version) => format!("{scope}-{name}-{version}"),
+        None => format!("{scope}-{name}"),
+    };
+    div()
+        .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
+        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, key))
+        .flex()
+        .flex_col()
+        .h_full()
+        .pt(px(theme::SPACE_14_PX))
+        .px(px(theme::SPACE_16_PX))
+        .pb(px(theme::DEPENDENCY_DETAIL_PADDING_BOTTOM_PX))
+        .overflow_y_scroll()
+}
+
+pub fn dependency_delta_pane(
+    view: &DependencyDeltaDetailView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    let heading = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(title(&view.name, view.version.as_deref()))
+        .child(badge(view.kind.label(), view.kind.tone()))
+        .child(div().ml_auto().child(close_button(on_action)));
+    pane_frame(DEPENDENCY_DELTA_SCOPE, &view.name, view.version.as_deref())
+        .child(heading)
+        .children(view.blocks.iter().filter_map(|(title, entries)| lines(title, entries)))
+}
+
+pub fn dependency_detail_pane(
+    view: &DependencyDetailView,
+    host: Option<PolicyHost<'_>>,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Stateful<Div> {
+    let version = view.row.as_ref().map(|row| row.version.as_str());
+    let closable = host.is_none();
+    let heading = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(title(&view.name, version))
+        .when(closable, |heading| heading.child(div().ml_auto().child(close_button(on_action))));
+    let pills = div().mt(px(theme::SPACE_10_PX)).child(dependency_status_pills(
+        view.status,
+        view.row.as_ref().map_or(&StatusNote::None, |row| &row.status_note),
+        view.row.as_ref().and_then(|row| row.update),
+    ));
+    let origin = view.origin.as_ref().map(|origin| origin_row(origin, on_action));
+    let frame = pane_frame(DEPENDENCY_PACKAGE_SCOPE, &view.name, version)
+        .child(heading)
+        .children(view.row.as_ref().map(sub_row))
+        .child(pills);
+    match view.facts.as_ref().zip(host) {
+        Some((facts, host)) => {
+            frame.child(dependency_package_facts(facts, origin, host, on_action))
+        }
+        None => frame
+            .children(origin)
+            .children(view.rows.iter().map(dependency_entry))
+            .children(comparison_section(&view.comparison))
+            .children(lines(copy::DEPENDENCY_EVIDENCE_TITLE, &view.evidence))
+            .children(lines(copy::DEPENDENCY_CORPUS_TITLE, &view.corpus)),
+    }
+}

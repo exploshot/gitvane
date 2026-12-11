@@ -1,7 +1,14 @@
+use providers::transport::SpendCaller;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::mpsc as blocking_mpsc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tokio::sync::{Semaphore, mpsc};
+use tracing::field::{Field, Visit};
+use tracing::instrument::WithSubscriber;
+use tracing::span::{Attributes, Id, Record};
+use tracing::{Event, Metadata, Subscriber};
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
@@ -11,7 +18,7 @@ use providers::contract::{
 };
 use providers::transport::{
     ApiClient, GitHubGraphQlRequest, GitHubInboxRequest, HttpResponse, HttpTransport,
-    ResponseFuture, TransportResult,
+    MAX_CACHED_GITHUB_FILE_PAGES, MAX_GITHUB_CONCURRENT_REQUESTS, ResponseFuture, TransportResult,
     conditional::{ConditionalOutcome, MAX_CACHED_VALIDATORS, ValidatorCapture},
     diagnostics::{ConnectionFailure, classify_response, classify_status},
     headers::{
@@ -20,6 +27,7 @@ use providers::transport::{
     },
     jitter::Jitter,
     origin::InstanceOrigin,
+    pagination::PageCursor,
     rate_limit::{MIN_RATE_LIMIT_COOLOFF_SECONDS, RateLimitLedger, RateLimitStatus},
 };
 use reqwest::{
@@ -28,7 +36,9 @@ use reqwest::{
 };
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
+use shared_types::pull_request_inbox::{
+    ConditionalValidatorRecord, PrInboxBucket, PrInboxStateScope,
+};
 
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const NOW_SECONDS: i64 = 1_700_000_000;
@@ -40,6 +50,21 @@ const IF_MODIFIED_SINCE: &str = "if-modified-since";
 const OVERSIZED_ETAG_BYTES: usize = 300;
 const SECONDARY_LIMIT_BODY: &str =
     "{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes.\"}";
+const EXTRA_PARALLEL_PAGE_LOADS: usize = 4;
+const PARALLEL_PAGE_WAIT: Duration = Duration::from_secs(5);
+const UPDATED_RESET_SECONDS: u64 = NOW_SECONDS as u64 + 60;
+const QUEUED_PREFLIGHT_CLOCK_READS: usize = 2;
+const ROUTE_WORD_REPOSITORIES: [(&str, &str); 4] =
+    [("search", "files"), ("files", "search"), ("comments", "reviews"), ("repos", "repositories")];
+const PULL_FILES_ENDPOINT: &str = "/repos/{value}/{value}/pulls/{value}/files";
+const PREFIXED_GHES_API_ORIGIN: &str = "https://ghes.internal/prefix/api/v3";
+const PREFIXED_GHES_WEB_ORIGIN: &str = "https://ghes.internal/prefix";
+const SEARCH_ENDPOINT: &str = "/search/{value}";
+const REPOSITORY_ENDPOINT: &str = "/repos/{value}/{value}";
+static OBSERVATION_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static OBSERVATION_DISPATCHES: OnceLock<(tracing::Dispatch, tracing::Dispatch)> = OnceLock::new();
+static OBSERVATION_SENDER: Mutex<Option<mpsc::UnboundedSender<ObservationCapture>>> =
+    Mutex::new(None);
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -96,6 +121,17 @@ impl Clock for TestClock {
     }
 }
 
+struct CountingClock {
+    calls: AtomicUsize,
+}
+
+impl Clock for CountingClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(NOW_SECONDS)
+    }
+}
+
 struct TestSleeper;
 
 impl Sleeper for TestSleeper {
@@ -122,7 +158,7 @@ fn github_scope(account: &str) -> AccountScope {
     AccountScope::new(instance, AccountId::new(account).unwrap())
 }
 
-fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient {
+fn client(scope: &AccountScope, transport: Arc<dyn HttpTransport>) -> ApiClient {
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
@@ -130,12 +166,183 @@ fn client(scope: &AccountScope, transport: Arc<ScriptedTransport>) -> ApiClient 
         ApiToken::new(FIXTURE_TOKEN).unwrap(),
     )
     .unwrap();
-    ApiClient::new(credential, transport).unwrap().with_retry_environment(
-        Arc::new(RateLimitLedger::new().unwrap()),
-        Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
-        Arc::new(TestSleeper),
-        Arc::new(TestJitter),
-    )
+    ApiClient::new(credential, transport, SpendCaller::ManualRefresh)
+        .unwrap()
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            Arc::new(TestClock(AtomicI64::new(NOW_SECONDS))),
+            Arc::new(TestSleeper),
+            Arc::new(TestJitter),
+        )
+}
+
+struct BlockingTransport {
+    active: AtomicUsize,
+    maximum: AtomicUsize,
+    started: AtomicUsize,
+    release: Semaphore,
+}
+
+struct CooloffTransport {
+    started: AtomicUsize,
+    completed: AtomicUsize,
+    release: Semaphore,
+}
+
+impl CooloffTransport {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            started: AtomicUsize::new(0),
+            completed: AtomicUsize::new(0),
+            release: Semaphore::new(0),
+        })
+    }
+}
+
+impl HttpTransport for CooloffTransport {
+    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            self.started.fetch_add(1, Ordering::SeqCst);
+            let permit = self.release.acquire().await.expect("cooloff release semaphore");
+            permit.forget();
+            if self.completed.fetch_add(1, Ordering::SeqCst) == 0 {
+                reply(
+                    StatusCode::FORBIDDEN,
+                    SECONDARY_LIMIT_BODY,
+                    &[
+                        ("x-ratelimit-resource", "core"),
+                        ("x-ratelimit-remaining", "0"),
+                        ("x-ratelimit-reset", "1700000060"),
+                    ],
+                )
+            } else {
+                ok_list(&[])
+            }
+        })
+    }
+}
+
+impl BlockingTransport {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            active: AtomicUsize::new(0),
+            maximum: AtomicUsize::new(0),
+            started: AtomicUsize::new(0),
+            release: Semaphore::new(0),
+        })
+    }
+}
+
+impl HttpTransport for BlockingTransport {
+    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.maximum.fetch_max(active, Ordering::SeqCst);
+            self.started.fetch_add(1, Ordering::SeqCst);
+            let permit = self.release.acquire().await.expect("test release semaphore");
+            permit.forget();
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            reply(StatusCode::OK, "[]", &[])
+        })
+    }
+}
+
+const OBSERVATION_MESSAGE: &str = "provider_rate_limit_observation";
+
+struct ObservationVisitor<'a>(&'a mut Vec<String>);
+
+impl Visit for ObservationVisitor<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0.push(format!("{}={value:?}", field.name()));
+    }
+}
+
+type ObservationCapture = (Vec<String>, blocking_mpsc::Sender<()>);
+
+struct ObservationSubscriber;
+struct ObservationSenderReset;
+
+impl Drop for ObservationSenderReset {
+    fn drop(&mut self) {
+        OBSERVATION_SENDER.lock().unwrap().take();
+    }
+}
+
+fn observation_channel() -> (tracing::Dispatch, mpsc::UnboundedReceiver<ObservationCapture>) {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    let dispatches = OBSERVATION_DISPATCHES.get_or_init(|| {
+        (
+            tracing::Dispatch::new(ObservationSubscriber),
+            tracing::Dispatch::new(ObservationSubscriber),
+        )
+    });
+    let previous = OBSERVATION_SENDER.lock().unwrap().replace(sender);
+    assert!(previous.is_none());
+    (dispatches.0.clone(), receiver)
+}
+
+async fn captured_observations<T: std::fmt::Debug>(
+    mut receiver: mpsc::UnboundedReceiver<ObservationCapture>,
+    expected: usize,
+    mut call: tokio::task::JoinHandle<T>,
+) -> (Vec<String>, T) {
+    let _reset = ObservationSenderReset;
+    let mut captured = Vec::new();
+    for _ in 0..expected {
+        let (fields, release) = tokio::select! {
+            observed = receiver.recv() => observed.expect("expected provider observation"),
+            completed = &mut call => panic!("provider call completed before observation: {completed:?}"),
+        };
+        assert!(!fields.is_empty());
+        assert!(!call.is_finished());
+        captured.extend(fields);
+        release.send(()).expect("provider observation remains active");
+    }
+    assert!(!captured.is_empty());
+    let result = tokio::select! {
+        _ = receiver.recv() => panic!("unexpected provider observation before call completion"),
+        completed = &mut call => completed.expect("provider call task"),
+    };
+    let sender = OBSERVATION_SENDER.lock().unwrap().take();
+    assert!(sender.is_some());
+    drop(sender);
+    assert!(receiver.recv().await.is_none());
+    (captured, result)
+}
+
+impl Subscriber for ObservationSubscriber {
+    fn enabled(&self, _metadata: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _attributes: &Attributes<'_>) -> Id {
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &Id, _values: &Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &Id, _follows: &Id) {}
+
+    fn event(&self, event: &Event<'_>) {
+        let mut fields = Vec::new();
+        event.record(&mut ObservationVisitor(&mut fields));
+        if !fields.iter().any(|field| field.contains(OBSERVATION_MESSAGE)) {
+            return;
+        }
+        let (release, wait) = blocking_mpsc::channel();
+        OBSERVATION_SENDER
+            .lock()
+            .unwrap()
+            .as_ref()
+            .expect("observation sender remains active")
+            .send((fields, release))
+            .expect("observation receiver remains open");
+        wait.recv().expect("provider observation was captured");
+    }
+
+    fn enter(&self, _span: &Id) {}
+
+    fn exit(&self, _span: &Id) {}
 }
 
 fn header_map(headers: &[(&str, &str)]) -> HeaderMap {
@@ -170,6 +377,464 @@ fn commit(client: &ApiClient, outcome: &ConditionalOutcome) {
         panic!("expected a modified outcome to commit, got {outcome:?}");
     };
     client.commit_validators(std::slice::from_ref(validator)).unwrap();
+}
+
+#[tokio::test]
+async fn a_reopened_github_file_page_reuses_its_conditional_response() {
+    let scope = github_scope("cached-file-page");
+    let transport = ScriptedTransport::new(vec![ok_list(&[("etag", ETAG)]), not_modified(&[])]);
+    let api = client(&scope, transport.clone());
+    let segments = ["repos", "owner", "repository", "pulls", "59", "files"];
+    let first = api.page(&segments, &[], PageCursor::First).await.unwrap();
+    let reopened = api.page(&segments, &[], PageCursor::First).await.unwrap();
+
+    assert_eq!(first.items, reopened.items);
+    assert_eq!(transport.header_count(0, IF_NONE_MATCH), 0);
+    assert_eq!(transport.header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_revalidated_file_page_uses_current_rate_limit_headers() {
+    let scope = github_scope("fresh-file-page-rate-limit");
+    let transport = ScriptedTransport::new(vec![
+        ok_list(&[
+            ("etag", ETAG),
+            ("x-ratelimit-limit", "5000"),
+            ("x-ratelimit-remaining", "4999"),
+            ("x-ratelimit-reset", "1700000030"),
+            ("retry-after", "1"),
+        ]),
+        not_modified(&[
+            ("x-ratelimit-limit", "6000"),
+            ("x-ratelimit-remaining", "5998"),
+            ("x-ratelimit-reset", "1700000060"),
+            ("retry-after", "3"),
+        ]),
+    ]);
+    let api = client(&scope, transport.clone());
+    api.page(&["repos", "owner", "repository", "pulls", "59", "files"], &[], PageCursor::First)
+        .await
+        .unwrap();
+    let reopened = api
+        .page(&["repos", "owner", "repository", "pulls", "59", "files"], &[], PageCursor::First)
+        .await
+        .unwrap();
+    assert_eq!(reopened.rate_limit.limit, Some(6000));
+    assert_eq!(reopened.rate_limit.remaining, Some(5998));
+    assert_eq!(reopened.rate_limit.reset_epoch_seconds, Some(UPDATED_RESET_SECONDS));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn invalid_file_pages_do_not_seed_conditional_cache() {
+    let invalid = ["{", "{}"];
+    assert_eq!(invalid.len(), 2);
+    for (index, body) in invalid.into_iter().enumerate() {
+        let scope = github_scope(&format!("invalid-file-page-{index}"));
+        let transport = ScriptedTransport::new(vec![
+            reply(StatusCode::OK, body, &[("etag", ETAG)]),
+            ok_list(&[]),
+        ]);
+        let api = client(&scope, transport.clone());
+        let segments = ["repos", "owner", "repository", "pulls", "59", "files"];
+        assert!(api.page(&segments, &[], PageCursor::First).await.is_err());
+        assert!(api.page(&segments, &[], PageCursor::First).await.is_ok());
+        assert_eq!(transport.header_count(1, IF_NONE_MATCH), 0);
+        transport.assert_exhausted(2);
+    }
+}
+
+#[tokio::test]
+async fn invalid_file_page_pagination_does_not_seed_conditional_cache() {
+    let scope = github_scope("invalid-file-page-pagination");
+    let transport = ScriptedTransport::new(vec![
+        ok_list(&[
+            ("etag", ETAG),
+            (
+                "link",
+                "<https://other.example/repos/owner/repository/pulls/59/files?page=2>; rel=\"next\"",
+            ),
+        ]),
+        ok_list(&[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    let segments = ["repos", "owner", "repository", "pulls", "59", "files"];
+    assert!(api.page(&segments, &[], PageCursor::First).await.is_err());
+    assert!(api.page(&segments, &[], PageCursor::First).await.is_ok());
+    assert_eq!(transport.header_count(1, IF_NONE_MATCH), 0);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn malformed_changed_file_entries_do_not_seed_conditional_cache() {
+    let scope = github_scope("invalid-file-entry");
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, "[{\"filename\":\"first.rs\"}]", &[("etag", ETAG)]),
+        ok_list(&[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    let segments = ["repos", "owner", "repository", "pulls", "59", "files"];
+    assert!(api.page(&segments, &[], PageCursor::First).await.is_err());
+    assert!(api.page(&segments, &[], PageCursor::First).await.is_ok());
+    assert_eq!(transport.header_count(1, IF_NONE_MATCH), 0);
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn three_supported_pull_windows_retain_the_first_pulls_file_validators() {
+    let scope = github_scope("three-file-windows");
+    let pulls = [59, 60, 61];
+    let page_size = providers::transport::pagination::DEFAULT_PAGE_SIZE;
+    let query = [("per_page", page_size.to_string())];
+    let pages_per_pull =
+        providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING / page_size as usize;
+    let expected_pages = pulls.len() * pages_per_pull;
+    assert_eq!(pulls.len(), 3);
+    assert_eq!(pages_per_pull, 30);
+    assert_eq!(expected_pages, MAX_CACHED_GITHUB_FILE_PAGES);
+    let mut replies = Vec::with_capacity(expected_pages + pages_per_pull);
+    for _ in 0..expected_pages {
+        replies.push(ok_list(&[("etag", ETAG)]));
+    }
+    for _ in 0..pages_per_pull {
+        replies.push(not_modified(&[]));
+    }
+    let transport = ScriptedTransport::new(replies);
+    let api = client(&scope, transport.clone());
+    for pull in pulls {
+        for page in 1..=pages_per_pull {
+            let number = pull.to_string();
+            let segments = ["repos", "owner", "repository", "pulls", number.as_str(), "files"];
+            let cursor = if page == 1 {
+                PageCursor::First
+            } else {
+                PageCursor::from_next(&format!(
+                    "https://api.github.com/repos/owner/repository/pulls/{pull}/files?per_page={page_size}&page={page}"
+                ))
+                .unwrap()
+            };
+            assert!(api.page(&segments, &query, cursor).await.is_ok());
+        }
+    }
+    for page in 1..=pages_per_pull {
+        let cursor = if page == 1 {
+            PageCursor::First
+        } else {
+            PageCursor::from_next(&format!(
+                "https://api.github.com/repos/owner/repository/pulls/59/files?per_page={page_size}&page={page}"
+            ))
+            .unwrap()
+        };
+        assert!(
+            api.page(&["repos", "owner", "repository", "pulls", "59", "files"], &query, cursor)
+                .await
+                .is_ok()
+        );
+    }
+    assert_eq!(transport.request_count(), expected_pages + pages_per_pull);
+    for index in expected_pages..expected_pages + pages_per_pull {
+        assert_eq!(transport.header(index, IF_NONE_MATCH).as_deref(), Some(ETAG));
+    }
+    transport.assert_exhausted(expected_pages + pages_per_pull);
+}
+
+#[tokio::test]
+async fn github_page_sends_stay_within_the_account_bound() {
+    let scope = github_scope("bounded-pages");
+    let transport = BlockingTransport::new();
+    let clients =
+        [Arc::new(client(&scope, transport.clone())), Arc::new(client(&scope, transport.clone()))];
+    let page_loads = MAX_GITHUB_CONCURRENT_REQUESTS + EXTRA_PARALLEL_PAGE_LOADS;
+    let mut tasks = Vec::with_capacity(page_loads);
+    for index in 0..page_loads {
+        let api = clients[index % clients.len()].clone();
+        tasks.push(tokio::spawn(async move {
+            api.page(
+                &["repos", "owner", "repository", "pulls", "59", "files"],
+                &[],
+                PageCursor::First,
+            )
+            .await
+        }));
+    }
+    tokio::time::timeout(PARALLEL_PAGE_WAIT, async {
+        while transport.started.load(Ordering::SeqCst) < MAX_GITHUB_CONCURRENT_REQUESTS {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("parallel page sends reached the bound");
+    assert_eq!(transport.active.load(Ordering::SeqCst), MAX_GITHUB_CONCURRENT_REQUESTS);
+    transport.release.add_permits(page_loads);
+    for task in tasks {
+        assert!(task.await.expect("page task").is_ok());
+    }
+    assert_eq!(transport.started.load(Ordering::SeqCst), page_loads);
+    assert_eq!(transport.maximum.load(Ordering::SeqCst), MAX_GITHUB_CONCURRENT_REQUESTS);
+}
+
+#[tokio::test]
+async fn queued_github_page_is_refused_after_account_cooloff_begins() {
+    let scope = github_scope("queued-cooloff");
+    let transport = CooloffTransport::new();
+    let ledger = Arc::new(RateLimitLedger::new().unwrap());
+    let clock = Arc::new(CountingClock { calls: AtomicUsize::new(0) });
+    let api = Arc::new(client(&scope, transport.clone()).with_retry_environment(
+        ledger,
+        clock.clone(),
+        Arc::new(TestSleeper),
+        Arc::new(TestJitter),
+    ));
+    let mut active = Vec::new();
+    for _ in 0..MAX_GITHUB_CONCURRENT_REQUESTS {
+        let api = api.clone();
+        active.push(tokio::spawn(async move {
+            api.page(
+                &["repos", "owner", "repository", "pulls", "59", "files"],
+                &[],
+                PageCursor::First,
+            )
+            .await
+        }));
+    }
+    tokio::time::timeout(PARALLEL_PAGE_WAIT, async {
+        while transport.started.load(Ordering::SeqCst) < MAX_GITHUB_CONCURRENT_REQUESTS {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("initial pages started");
+    let prior_clock_calls = clock.calls.load(Ordering::SeqCst);
+    let queued = tokio::spawn(async move {
+        api.page(&["repos", "owner", "repository", "pulls", "59", "files"], &[], PageCursor::First)
+            .await
+    });
+    tokio::time::timeout(PARALLEL_PAGE_WAIT, async {
+        while clock.calls.load(Ordering::SeqCst) < prior_clock_calls + QUEUED_PREFLIGHT_CLOCK_READS
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("queued page passed preflight");
+    tokio::task::yield_now().await;
+    transport.release.add_permits(1);
+    let queued_result = tokio::time::timeout(PARALLEL_PAGE_WAIT, queued).await;
+    transport.release.add_permits(MAX_GITHUB_CONCURRENT_REQUESTS);
+    assert!(matches!(
+        queued_result.expect("queued page completed").expect("queued page task"),
+        Err(Error::RateLimited { .. })
+    ));
+    for task in active {
+        let _ = task.await.expect("active page task");
+    }
+    assert_eq!(transport.started.load(Ordering::SeqCst), MAX_GITHUB_CONCURRENT_REQUESTS);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rate_limit_observation_records_the_resource_and_endpoint_template() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
+    let scope = github_scope("observation");
+    let transport = ScriptedTransport::new(vec![reply(
+        StatusCode::OK,
+        "{}",
+        &[
+            ("x-ratelimit-resource", "search"),
+            ("x-ratelimit-remaining", "29"),
+            ("x-ratelimit-reset", "1700000060"),
+            ("retry-after", "3"),
+        ],
+    )]);
+    let api = client(&scope, transport);
+    let (subscriber, observations) = observation_channel();
+    let call = tokio::spawn(async move {
+        api.get(&["repos", "owner", "repository", "pulls", "59", "files"])
+            .with_subscriber(subscriber)
+            .await
+    });
+    let (captured, result) = captured_observations(observations, 1, call).await;
+    result.unwrap();
+    assert!(captured.len() >= 6);
+    assert!(captured.iter().any(|field| field == "resource=\"search\""));
+    assert!(captured.iter().any(|field| field == "status=200"));
+    assert!(captured.iter().any(|field| field == "remaining=Value(29)"));
+    assert!(captured.iter().any(|field| field == "reset=Value(1700000060)"));
+    assert!(captured.iter().any(|field| field.contains("retry_after=Ok(Wait { seconds: 3")));
+    assert!(
+        captured.iter().any(|field| field.contains("/repos/{value}/{value}/pulls/{value}/files"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prefixed_enterprise_search_cool_off_refuses_repeat_search_and_permits_core() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
+    let scope = AccountScope::new(
+        ProviderInstance::new(
+            ProviderKind::GitHub,
+            Deployment::SelfHosted,
+            InstanceOrigin::parse(PREFIXED_GHES_API_ORIGIN).unwrap(),
+            InstanceOrigin::parse(PREFIXED_GHES_WEB_ORIGIN).unwrap(),
+        ),
+        AccountId::new("prefixed-search").unwrap(),
+    );
+    let transport = ScriptedTransport::new(vec![
+        reply(
+            StatusCode::FORBIDDEN,
+            "rate limit exceeded",
+            &[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", "1700000060")],
+        ),
+        ok_list(&[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    let (subscriber, observations) = observation_channel();
+
+    let call = tokio::spawn(async move {
+        assert!(matches!(
+            api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(matches!(
+            api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(
+            api.get(&["repos", "owner", "repository"]).with_subscriber(subscriber).await.is_ok()
+        );
+    });
+    let (captured, ()) = captured_observations(observations, 2, call).await;
+    let endpoints: Vec<_> =
+        captured.iter().filter(|field| field.starts_with("endpoint=")).collect();
+    assert_eq!(endpoints.len(), 2);
+    assert!(captured.iter().any(|field| field == "resource=\"search\""));
+    assert!(captured.iter().any(|field| field == "resource=\"core\""));
+    assert!(endpoints.iter().any(|field| field.strip_prefix("endpoint=") == Some(SEARCH_ENDPOINT)));
+    assert!(
+        endpoints.iter().any(|field| field.strip_prefix("endpoint=") == Some(REPOSITORY_ENDPOINT))
+    );
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn graphql_cool_off_refuses_repeat_graphql_and_permits_core() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
+    let scope = github_scope("graphql-cooloff");
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::FORBIDDEN, "rate limit exceeded", &[("x-ratelimit-remaining", "0")]),
+        ok_list(&[]),
+        ok_list(&[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    let (subscriber, observations) = observation_channel();
+    let request = GitHubGraphQlRequest::Inbox(
+        GitHubInboxRequest::new(
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            String::new(),
+            None,
+        )
+        .unwrap(),
+    );
+
+    let call = tokio::spawn(async move {
+        assert!(matches!(
+            api.execute_github_graphql(&request).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(matches!(
+            api.execute_github_graphql(&request).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await.is_ok());
+        assert!(
+            api.get(&["repos", "owner", "repository"]).with_subscriber(subscriber).await.is_ok()
+        );
+    });
+    let (captured, ()) = captured_observations(observations, 3, call).await;
+    assert!(captured.iter().any(|field| field == "resource=\"graphql\""));
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn code_search_cool_off_refuses_repeat_code_search_and_permits_core() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
+    let scope = github_scope("code-search-cooloff");
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::FORBIDDEN, "rate limit exceeded", &[("x-ratelimit-remaining", "0")]),
+        ok_list(&[]),
+        ok_list(&[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    let (subscriber, observations) = observation_channel();
+
+    let call = tokio::spawn(async move {
+        assert!(matches!(
+            api.get(&["search", "code"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(matches!(
+            api.get(&["search", "code"]).with_subscriber(subscriber.clone()).await,
+            Err(Error::RateLimited { .. })
+        ));
+        assert!(api.get(&["search", "issues"]).with_subscriber(subscriber.clone()).await.is_ok());
+        assert!(
+            api.get(&["repos", "owner", "repository"]).with_subscriber(subscriber).await.is_ok()
+        );
+    });
+    let (captured, ()) = captured_observations(observations, 3, call).await;
+    assert!(captured.iter().any(|field| field == "resource=\"code_search\""));
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn route_word_owner_and_repository_names_are_redacted_in_observation_endpoint() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
+    let scope = github_scope("route-word-observation");
+    let replies =
+        ROUTE_WORD_REPOSITORIES.iter().map(|_| reply(StatusCode::OK, "{}", &[])).collect();
+    let transport = ScriptedTransport::new(replies);
+    let api = client(&scope, transport.clone());
+    let (subscriber, observations) = observation_channel();
+    let call = tokio::spawn(async move {
+        for (owner, repository) in ROUTE_WORD_REPOSITORIES {
+            api.get(&["repos", owner, repository, "pulls", "59", "files"])
+                .with_subscriber(subscriber.clone())
+                .await
+                .unwrap();
+        }
+    });
+    let (captured, ()) =
+        captured_observations(observations, ROUTE_WORD_REPOSITORIES.len(), call).await;
+    let endpoints: Vec<_> =
+        captured.iter().filter(|field| field.starts_with("endpoint=")).collect();
+    assert_eq!(endpoints.len(), ROUTE_WORD_REPOSITORIES.len());
+    assert!(
+        endpoints.iter().all(|field| field.strip_prefix("endpoint=") == Some(PULL_FILES_ENDPOINT))
+    );
+    transport.assert_exhausted(ROUTE_WORD_REPOSITORIES.len());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn canonical_repository_route_is_preserved_in_observation_endpoint() {
+    let _observation_lock = OBSERVATION_TEST_LOCK.lock().await;
+    let scope = github_scope("canonical-observation");
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, "{}", &[]),
+        reply(StatusCode::OK, "{}", &[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    let route = ["repositories", "42", "pulls", "59", "files"];
+    let (subscriber, observations) = observation_channel();
+    api.get(&route).with_subscriber(tracing::Dispatch::none()).await.unwrap();
+    assert_eq!(transport.request_count(), 1);
+    tracing::callsite::rebuild_interest_cache();
+    let call = tokio::spawn(async move { api.get(&route).with_subscriber(subscriber).await });
+    let (captured, result) = captured_observations(observations, 1, call).await;
+    result.unwrap();
+    assert!(
+        captured.iter().any(|field| field.contains("/repositories/{value}/pulls/{value}/files"))
+    );
+    transport.assert_exhausted(2);
 }
 
 async fn fetch_and_commit(client: &ApiClient) -> ConditionalOutcome {
@@ -584,7 +1249,7 @@ fn etag_grammar_accepts_strong_and_weak_tags_only() {
 
 #[test]
 fn github_secondary_rate_limits_classify_as_rate_limited() {
-    let with_retry_after = header_map(&[("retry-after", "30"), ("x-ratelimit-remaining", "4000")]);
+    let with_retry_after = header_map(&[("retry-after", "30"), ("x-ratelimit-remaining", "0")]);
     let with_budget = header_map(&[("x-ratelimit-remaining", "4000")]);
     assert_eq!(
         classify_status(StatusCode::FORBIDDEN, &with_retry_after),
@@ -604,8 +1269,26 @@ fn github_secondary_rate_limits_classify_as_rate_limited() {
     );
     assert_eq!(
         classify_response(StatusCode::NOT_FOUND, &with_budget, SECONDARY_LIMIT_BODY.as_bytes()),
-        Some(ConnectionFailure::Protocol)
+        Some(ConnectionFailure::NotFound)
     );
+}
+
+#[tokio::test]
+async fn unrelated_forbidden_with_retry_after_does_not_start_a_cooloff() {
+    let scope = github_scope("unrelated-forbidden");
+    let headers = [("retry-after", "30"), ("x-ratelimit-remaining", "4000")];
+    assert_eq!(
+        classify_response(StatusCode::FORBIDDEN, &header_map(&headers), b"access denied"),
+        Some(ConnectionFailure::Authorization)
+    );
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::FORBIDDEN, "access denied", &headers),
+        ok_list(&[]),
+    ]);
+    let api = client(&scope, transport.clone());
+    assert!(matches!(fetch(&api).await, Ok(ConditionalOutcome::Unavailable)));
+    assert!(fetch(&api).await.is_ok());
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]
@@ -681,9 +1364,20 @@ async fn inbox_graphql_requests_send_only_fixed_search_text() {
         graphql_ok(&[]),
     ]);
     let client = client(&scope, transport.clone());
-    let authored = GitHubInboxRequest::new(PrInboxBucket::Authored, None).unwrap();
-    let review =
-        GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, Some("Y3Vyc29yOjE=")).unwrap();
+    let authored = GitHubInboxRequest::new(
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
+    let review = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        Some("Y3Vyc29yOjE="),
+    )
+    .unwrap();
 
     let first =
         client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(authored)).await.unwrap();
@@ -723,11 +1417,24 @@ fn inbox_cursors_outside_their_bound_are_refused() {
     let refused = ["", "has space", "tab\t", oversized.as_str()];
     assert_eq!(refused.len(), 4);
     for cursor in refused {
-        let result = GitHubInboxRequest::new(PrInboxBucket::Authored, Some(cursor));
+        let result = GitHubInboxRequest::new(
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            String::new(),
+            Some(cursor),
+        );
         assert!(matches!(result, Err(Error::Validation { .. })));
     }
     let bounded = "a".repeat(MAX_INBOX_CURSOR_BYTES);
-    assert!(GitHubInboxRequest::new(PrInboxBucket::Authored, Some(&bounded)).is_ok());
+    assert!(
+        GitHubInboxRequest::new(
+            PrInboxBucket::Authored,
+            PrInboxStateScope::Open,
+            String::new(),
+            Some(&bounded)
+        )
+        .is_ok()
+    );
 }
 
 #[tokio::test]
@@ -738,7 +1445,13 @@ async fn inbox_graphql_reads_retry_a_503_like_get() {
         graphql_ok(&[]),
     ]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::Authored, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::Authored,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let response = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -755,7 +1468,13 @@ async fn inbox_graphql_errors_are_provider_errors() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -788,7 +1507,13 @@ async fn inbox_graphql_error_diagnostics_are_bounded_and_allowlisted() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -818,7 +1543,13 @@ async fn inbox_graphql_path_inspection_bounds_untrusted_segments() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -841,7 +1572,13 @@ async fn inbox_graphql_error_messages_and_nested_paths_are_classified_without_ec
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -866,7 +1603,13 @@ async fn inbox_graphql_error_message_classes_remain_bounded_and_private() {
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
@@ -892,12 +1635,18 @@ async fn inbox_graphql_auth_and_rate_messages_are_classified_without_echoing_the
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
-    let Err(Error::Provider { detail, .. }) = result else {
-        panic!("expected GraphQL provider failure");
+    let Err(Error::RateLimited { detail, .. }) = result else {
+        panic!("expected GraphQL rate limit failure");
     };
     assert_eq!(
         detail,
@@ -917,7 +1666,13 @@ async fn inbox_graphql_required_scopes_message_is_classified_without_echoing_it(
         &[],
     )]);
     let client = client(&scope, transport.clone());
-    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+    let request = GitHubInboxRequest::new(
+        PrInboxBucket::ReviewRequested,
+        PrInboxStateScope::Open,
+        String::new(),
+        None,
+    )
+    .unwrap();
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 

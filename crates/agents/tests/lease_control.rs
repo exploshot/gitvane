@@ -92,6 +92,7 @@ impl RepositoryLeaseBackend for TestBackend {
     fn try_acquire(&self, _request: RepositoryLeaseAcquire) -> Result<Self::Permit, LeaseError> {
         if self.held.swap(true, Ordering::SeqCst) {
             return Err(LeaseError::RepositoryLeaseOccupied {
+                worktree: PathBuf::from("/repository/worktree"),
                 owner: "agent".to_owned(),
                 task_id: "task".to_owned(),
             });

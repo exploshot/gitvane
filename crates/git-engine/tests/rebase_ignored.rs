@@ -73,6 +73,7 @@ impl Fixture {
             self.path(),
             plan,
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            git_engine::StructuralPolicy::Enabled,
         )
     }
 }

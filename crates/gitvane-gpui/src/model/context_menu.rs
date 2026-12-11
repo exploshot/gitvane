@@ -1,0 +1,1877 @@
+use shared_types::{
+    BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutRequest,
+    CommitMoveDirection, ContextTargetState, DeleteRemoteBranchRequest, HistoryEdit,
+    PatchApplyRequest, RebaseAvailability, ResetMode, ResetRequest, RevertRequest, StashEntry,
+    TagAnnotation, TagCreateRequest, Worktree, WorktreeLockRequest,
+};
+use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
+
+use super::agent_task_draft::TaskBase;
+use super::management::{
+    ManagementAction, ManagementConfirmation, ManagementPlan, ManagementTab, apply_stash_plan,
+    drop_stash_plan, pop_stash_plan,
+};
+use super::menu_highlight::{HighlightStep, MenuHighlight};
+use super::operations::{OperationPlan, OperationRefusal, cherry_pick_plan};
+use super::provider_review::{ReviewLookup, ReviewTarget};
+use super::rebase::short_oid;
+use super::repository_commands::CommandKind;
+use super::working_tree::WorkingGroup;
+use super::{
+    ARRANGEABLE_SECTIONS, IssueTarget, IssuesAction, RELEASE_MINIMUM_TAGS, RefSectionKind,
+    RepositorySurface, SidebarLayout,
+};
+use crate::copy;
+use crate::element_ids as ids;
+use crate::shortcuts::{MOVE_COMMIT_DOWN_ID, STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID};
+use ContextCommand as C;
+
+const REMOTE_NAME_SEPARATOR: &str = "/";
+const REMOTE_HEAD_NAME: &str = "HEAD";
+const FIRST_MAINLINE_PARENT: u32 = 1;
+const ROOT_PARENT_COUNT: usize = 0;
+const MERGE_PARENT_COUNT: usize = 1;
+const SINGLE_PARENT_COUNT: usize = 1;
+const MESSAGE_BODY_SEPARATOR: &str = "\n\n";
+const NAME_STAGES: &[&str] = &[];
+const TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG];
+const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
+const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
+const COMPARE_STAGES: &[&str] = &[copy::PROMPT_COMPARE_TARGET];
+const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
+const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
+const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
+
+#[derive(Debug, Clone)]
+pub enum Inspection<T> {
+    Inspecting,
+    Failed,
+    Ready(T),
+}
+
+impl<T> Inspection<T> {
+    fn check(&self, check: impl Fn(&T) -> Option<&'static str>) -> Option<&'static str> {
+        match self {
+            Self::Inspecting => Some(copy::MENU_REASON_INSPECTING),
+            Self::Failed => Some(copy::MENU_REASON_INSPECT_FAILED),
+            Self::Ready(value) => check(value),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RefView {
+    pub pinned: bool,
+    pub hidden: bool,
+    pub solo: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrimaryRef {
+    pub id: String,
+    pub view: RefView,
+}
+
+#[derive(Debug, Clone)]
+pub struct BranchContext {
+    pub rebase: Inspection<RebaseAvailability>,
+    pub upstream: Option<BranchRef>,
+    pub view: RefView,
+    pub worktree: Option<BranchWorktree>,
+    pub tip: Option<TipCommit>,
+    pub review: ReviewLookup,
+}
+
+#[derive(Debug, Clone)]
+pub struct TipCommit {
+    pub parent_labels: Vec<String>,
+    pub summary: String,
+    pub body: Option<String>,
+    pub inspection: Inspection<ContextTargetState>,
+}
+
+struct Tip<'a> {
+    sha: &'a str,
+    parent_labels: &'a [String],
+    summary: &'a str,
+    body: Option<&'a str>,
+    inspection: &'a Inspection<ContextTargetState>,
+}
+
+fn tip(target: &ContextTarget) -> Option<Tip<'_>> {
+    match target {
+        ContextTarget::Commit { sha, parent_labels, summary, body, inspection, .. } => {
+            Some(Tip { sha, parent_labels, summary, body: body.as_deref(), inspection })
+        }
+        _ => {
+            let (branch, context) = target.ref_context()?;
+            let tip = context.tip.as_ref()?;
+            Some(Tip {
+                sha: &branch.target_sha,
+                parent_labels: &tip.parent_labels,
+                summary: &tip.summary,
+                body: tip.body.as_deref(),
+                inspection: &tip.inspection,
+            })
+        }
+    }
+}
+
+fn tip_inspection_mut(target: &mut ContextTarget) -> Option<&mut Inspection<ContextTargetState>> {
+    match target {
+        ContextTarget::Commit { inspection, .. } => Some(inspection),
+        _ => Some(&mut target.ref_context_mut()?.tip.as_mut()?.inspection),
+    }
+}
+
+fn review_head(branch: &BranchRef) -> Option<&str> {
+    match branch.remote_name.as_deref() {
+        Some(remote) => branch.name.strip_prefix(remote)?.strip_prefix(REMOTE_NAME_SEPARATOR),
+        None => Some(&branch.name),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct BranchWorktree {
+    pub index: usize,
+    pub removable: bool,
+}
+
+impl BranchContext {
+    pub fn inspecting(upstream: Option<BranchRef>, view: RefView) -> Self {
+        Self {
+            rebase: Inspection::Inspecting,
+            upstream,
+            view,
+            worktree: None,
+            tip: None,
+            review: ReviewLookup::Absent,
+        }
+    }
+
+    pub fn with_worktree(self, worktree: Option<BranchWorktree>) -> Self {
+        Self { worktree, ..self }
+    }
+
+    pub fn with_tip(self, tip: Option<TipCommit>) -> Self {
+        Self { tip, ..self }
+    }
+}
+
+impl ContextTarget {
+    pub fn worktree(index: usize, worktree: &Worktree) -> Option<Self> {
+        let available = worktree.unavailable_reason.is_none();
+        (available || worktree.locked).then(|| Self::Worktree {
+            index,
+            path: worktree.path.clone(),
+            branch: worktree.branch_name.clone(),
+            locked: worktree.locked,
+            current: worktree.is_current,
+            available,
+        })
+    }
+
+    fn ref_context(&self) -> Option<(&BranchRef, &BranchContext)> {
+        match self {
+            Self::Branch(branch, context) | Self::Remote(branch, context) => {
+                Some((branch, context))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn with_tip_from(mut self, tip_for: impl FnOnce(&str) -> Option<TipCommit>) -> Self {
+        let tip = self.ref_context().and_then(|(branch, _)| tip_for(&branch.target_sha));
+        if let Some(context) = self.ref_context_mut() {
+            context.tip = tip;
+        }
+        self
+    }
+
+    pub fn tipped_ref_oid(&self) -> Option<&str> {
+        let (branch, context) = self.ref_context()?;
+        context.tip.as_ref().map(|_| branch.target_sha.as_str())
+    }
+
+    fn ref_context_mut(&mut self) -> Option<&mut BranchContext> {
+        match self {
+            Self::Branch(_, context) | Self::Remote(_, context) => Some(context),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum ContextTarget {
+    Branch(BranchRef, BranchContext),
+    Remote(BranchRef, BranchContext),
+    RemoteName {
+        index: usize,
+        name: String,
+        url: String,
+    },
+    Tag(String),
+    Stash(StashEntry),
+    Commit {
+        sha: String,
+        parent_labels: Vec<String>,
+        summary: String,
+        body: Option<String>,
+        remote_branch: Option<String>,
+        primary: Option<PrimaryRef>,
+        inspection: Inspection<ContextTargetState>,
+    },
+    WorkingFile {
+        path: String,
+        group: WorkingGroup,
+    },
+    File {
+        index: usize,
+        path: String,
+    },
+    ReviewFile(String),
+    Issue(IssueTarget),
+    Worktree {
+        index: usize,
+        path: String,
+        branch: Option<String>,
+        locked: bool,
+        current: bool,
+        available: bool,
+    },
+    Sections(SidebarLayout),
+    Header {
+        tags: Option<usize>,
+        submodules_loading: bool,
+        managing_worktrees: bool,
+    },
+    Folder {
+        prefix: String,
+        folders: Vec<String>,
+        deletion: Option<FolderDeletion>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct FolderDeletion {
+    pub remote: Option<String>,
+    pub branches: Vec<BranchRef>,
+    pub skipped: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextCommand {
+    Checkout,
+    CheckoutCommit,
+    Merge,
+    MergeFastForwardOnly,
+    Rebase,
+    Rename,
+    Delete,
+    DeleteRemote,
+    DeleteTag,
+    SetUpstream,
+    Push,
+    Pull,
+    CreateTag,
+    CreateAnnotatedTag,
+    CreateWorktree,
+    EditMessage,
+    DropCommit,
+    MoveDown,
+    CreateBranch,
+    CopyName,
+    CopySha,
+    Revert,
+    ResetCurrent,
+    ResetSoft,
+    ResetMixed,
+    ResetHard,
+    ApplyStash,
+    PopStash,
+    DropStash,
+    OpenDiff,
+    CopyPath,
+    OpenDefault,
+    RevealFile,
+    PurgeHistory,
+    OpenIssue,
+    StartWork,
+    CopyKey,
+    SelectCommit,
+    CherryPick,
+    RebaseFromHere,
+    CompareWorkdir,
+    PinToLeft,
+    UnpinFromLeft,
+    HideRef,
+    ShowRef,
+    SoloRef,
+    UnsoloRef,
+    ApplyPatch,
+    StartPullRequest,
+    ViewPullRequest,
+    ViewPullRequestChanges,
+    OpenPullRequestInBrowser,
+    CreatePatch,
+    InspectWorktree,
+    OpenWorktreeTab,
+    RemoveWorktree,
+    RemoveWorktreeWithBranch,
+    LockWorktree,
+    UnlockWorktree,
+    CompareWorktree,
+    RunAgentHere,
+    StageFile,
+    UnstageFile,
+    RestoreFile,
+    IgnoreFile,
+    OpenSettings,
+    OpenRelease,
+    ManageWorktrees,
+    RefreshSubmodules,
+    ExpandAllFolders,
+    CollapseAllFolders,
+    CopyFolderPrefix,
+    DeleteFolderBranches,
+    DeleteFolderRemoteBranches,
+    FetchRemote,
+    CopyRemoteUrl,
+    EditRemote,
+    RemoveRemote,
+    ToggleSection(RefSectionKind),
+}
+
+impl ContextCommand {
+    fn is_review(self) -> bool {
+        matches!(
+            self,
+            Self::ViewPullRequest | Self::ViewPullRequestChanges | Self::OpenPullRequestInBrowser
+        )
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Checkout => copy::MENU_CHECKOUT,
+            Self::CheckoutCommit => copy::MENU_CHECKOUT_COMMIT,
+            Self::Merge => copy::MENU_MERGE_INTO_CURRENT,
+            Self::MergeFastForwardOnly => copy::MENU_MERGE_FAST_FORWARD_ONLY,
+            Self::Rebase => copy::MENU_REBASE_CURRENT_ONTO,
+            Self::Rename => copy::MENU_RENAME_BRANCH,
+            Self::Delete => copy::MENU_DELETE_BRANCH,
+            Self::DeleteRemote => copy::MENU_DELETE_REMOTE_BRANCH,
+            Self::DeleteTag => copy::MENU_DELETE_TAG,
+            Self::SetUpstream => copy::MENU_SET_UPSTREAM,
+            Self::Push => copy::MENU_PUSH,
+            Self::Pull => copy::MENU_PULL,
+            Self::CreateTag => copy::MENU_CREATE_TAG,
+            Self::CreateAnnotatedTag => copy::MENU_CREATE_ANNOTATED_TAG,
+            Self::CreateWorktree => copy::MENU_CREATE_WORKTREE,
+            Self::EditMessage => copy::MENU_EDIT_MESSAGE,
+            Self::DropCommit => copy::MENU_DROP_COMMIT,
+            Self::MoveDown => copy::MENU_MOVE_DOWN,
+            Self::CreateBranch => copy::MENU_CREATE_BRANCH,
+            Self::CopyName => copy::MENU_COPY_NAME,
+            Self::CopySha => copy::MENU_COPY_SHA,
+            Self::Revert => copy::MENU_REVERT,
+            Self::ResetCurrent => copy::MENU_RESET_CURRENT,
+            Self::ResetSoft => copy::MENU_RESET_SOFT,
+            Self::ResetMixed => copy::MENU_RESET_MIXED,
+            Self::ResetHard => copy::MENU_RESET_HARD,
+            Self::ApplyStash => copy::MENU_APPLY_STASH,
+            Self::PopStash => copy::MENU_POP_STASH,
+            Self::DropStash => copy::MENU_DROP_STASH,
+            Self::OpenDiff => copy::MENU_OPEN_DIFF,
+            Self::CopyPath => copy::MENU_COPY_PATH,
+            Self::OpenDefault => copy::MENU_OPEN_DEFAULT,
+            Self::RevealFile => copy::MENU_REVEAL_FILE,
+            Self::PurgeHistory => copy::MENU_PURGE_HISTORY,
+            Self::OpenIssue => copy::MENU_OPEN_ISSUE,
+            Self::StartWork => copy::ISSUE_START_WORK,
+            Self::CopyKey => copy::MENU_COPY_KEY,
+            Self::SelectCommit => copy::MENU_SELECT_COMMIT,
+            Self::CherryPick => copy::OPS_CHERRY_PICK,
+            Self::RebaseFromHere => copy::MENU_REBASE_FROM_HERE,
+            Self::CompareWorkdir => copy::MENU_COMPARE_WORKDIR,
+            Self::PinToLeft => copy::MENU_PIN_TO_LEFT,
+            Self::UnpinFromLeft => copy::MENU_UNPIN_FROM_LEFT,
+            Self::HideRef => copy::MENU_HIDE_REF,
+            Self::ShowRef => copy::MENU_SHOW_REF,
+            Self::SoloRef => copy::MENU_SOLO_REF,
+            Self::UnsoloRef => copy::MENU_UNSOLO_REF,
+            Self::ApplyPatch => copy::MENU_APPLY_PATCH,
+            Self::StartPullRequest => copy::MENU_START_PULL_REQUEST,
+            Self::ViewPullRequest => copy::MENU_VIEW_PULL_REQUEST,
+            Self::ViewPullRequestChanges => copy::MENU_VIEW_PULL_REQUEST_CHANGES,
+            Self::OpenPullRequestInBrowser => copy::MENU_OPEN_PULL_REQUEST_IN_BROWSER,
+            Self::CreatePatch => copy::MENU_CREATE_PATCH,
+            Self::InspectWorktree => copy::MENU_INSPECT_WORKTREE,
+            Self::OpenWorktreeTab => copy::MENU_OPEN_WORKTREE_TAB,
+            Self::RemoveWorktree => copy::MENU_REMOVE_WORKTREE,
+            Self::RemoveWorktreeWithBranch => copy::MENU_REMOVE_WORKTREE_WITH_BRANCH,
+            Self::LockWorktree => copy::WORKTREE_LOCK,
+            Self::UnlockWorktree => copy::WORKTREE_UNLOCK,
+            Self::CompareWorktree => copy::MENU_COMPARE_WORKTREE,
+            Self::RunAgentHere => copy::MENU_RUN_AGENT_HERE,
+            Self::StageFile => copy::MENU_STAGE_FILE,
+            Self::UnstageFile => copy::MENU_UNSTAGE_FILE,
+            Self::RestoreFile => copy::MENU_RESTORE_FILE,
+            Self::IgnoreFile => copy::MENU_IGNORE_FILE,
+            Self::OpenSettings => copy::REPOSITORY_SETTINGS,
+            Self::OpenRelease => copy::PALETTE_ACTION_RELEASE,
+            Self::ManageWorktrees => copy::SECTION_ACTION_WORKTREES,
+            Self::RefreshSubmodules => copy::SECTION_ACTION_SUBMODULES,
+            Self::ExpandAllFolders => copy::MENU_EXPAND_ALL_FOLDERS,
+            Self::CollapseAllFolders => copy::MENU_COLLAPSE_ALL_FOLDERS,
+            Self::CopyFolderPrefix => copy::MENU_COPY_FOLDER_PREFIX,
+            Self::DeleteFolderBranches => copy::MENU_DELETE_FOLDER_BRANCHES,
+            Self::DeleteFolderRemoteBranches => copy::MENU_DELETE_FOLDER_REMOTE_BRANCHES,
+            Self::FetchRemote => copy::MENU_FETCH_REMOTE,
+            Self::CopyRemoteUrl => copy::MENU_COPY_REMOTE_URL,
+            Self::EditRemote => copy::MENU_EDIT_REMOTE,
+            Self::RemoveRemote => copy::MENU_REMOVE_REMOTE,
+            Self::ToggleSection(kind) => kind.title(),
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Checkout => ids::CONTEXT_SLUG_CHECKOUT,
+            Self::CheckoutCommit => ids::CONTEXT_SLUG_CHECKOUT_COMMIT,
+            Self::Merge => ids::CONTEXT_SLUG_MERGE,
+            Self::MergeFastForwardOnly => ids::CONTEXT_SLUG_MERGE_FAST_FORWARD_ONLY,
+            Self::Rebase => ids::CONTEXT_SLUG_REBASE,
+            Self::Rename => ids::CONTEXT_SLUG_RENAME,
+            Self::Delete => ids::CONTEXT_SLUG_DELETE,
+            Self::DeleteRemote => ids::CONTEXT_SLUG_DELETE_REMOTE,
+            Self::DeleteTag => ids::CONTEXT_SLUG_DELETE_TAG,
+            Self::SetUpstream => ids::CONTEXT_SLUG_SET_UPSTREAM,
+            Self::Push => ids::CONTEXT_SLUG_PUSH,
+            Self::Pull => ids::CONTEXT_SLUG_PULL,
+            Self::CreateTag => ids::CONTEXT_SLUG_CREATE_TAG,
+            Self::CreateAnnotatedTag => ids::CONTEXT_SLUG_CREATE_ANNOTATED_TAG,
+            Self::CreateWorktree => ids::CONTEXT_SLUG_CREATE_WORKTREE,
+            Self::EditMessage => ids::CONTEXT_SLUG_EDIT_MESSAGE,
+            Self::DropCommit => ids::CONTEXT_SLUG_DROP_COMMIT,
+            Self::MoveDown => ids::CONTEXT_SLUG_MOVE_DOWN,
+            Self::CreateBranch => ids::CONTEXT_SLUG_CREATE_BRANCH,
+            Self::CopyName => ids::CONTEXT_SLUG_COPY_NAME,
+            Self::CopySha => ids::CONTEXT_SLUG_COPY_SHA,
+            Self::Revert => ids::CONTEXT_SLUG_REVERT,
+            Self::ResetCurrent => ids::CONTEXT_SLUG_RESET_CURRENT,
+            Self::ResetSoft => ids::CONTEXT_SLUG_RESET_SOFT,
+            Self::ResetMixed => ids::CONTEXT_SLUG_RESET_MIXED,
+            Self::ResetHard => ids::CONTEXT_SLUG_RESET_HARD,
+            Self::ApplyStash => ids::CONTEXT_SLUG_APPLY_STASH,
+            Self::PopStash => ids::CONTEXT_SLUG_POP_STASH,
+            Self::DropStash => ids::CONTEXT_SLUG_DROP_STASH,
+            Self::OpenDiff => ids::CONTEXT_SLUG_OPEN_DIFF,
+            Self::CopyPath => ids::CONTEXT_SLUG_COPY_PATH,
+            Self::OpenDefault => ids::CONTEXT_SLUG_OPEN_DEFAULT,
+            Self::RevealFile => ids::CONTEXT_SLUG_REVEAL_FILE,
+            Self::PurgeHistory => ids::CONTEXT_SLUG_PURGE_HISTORY,
+            Self::OpenIssue => ids::CONTEXT_SLUG_OPEN_ISSUE,
+            Self::StartWork => ids::CONTEXT_SLUG_START_WORK,
+            Self::CopyKey => ids::CONTEXT_SLUG_COPY_KEY,
+            Self::SelectCommit => ids::CONTEXT_SLUG_SELECT_COMMIT,
+            Self::CherryPick => ids::CONTEXT_SLUG_CHERRY_PICK,
+            Self::RebaseFromHere => ids::CONTEXT_SLUG_REBASE_FROM_HERE,
+            Self::CompareWorkdir => ids::CONTEXT_SLUG_COMPARE_WORKDIR,
+            Self::PinToLeft => ids::CONTEXT_SLUG_PIN_TO_LEFT,
+            Self::UnpinFromLeft => ids::CONTEXT_SLUG_UNPIN_FROM_LEFT,
+            Self::HideRef => ids::CONTEXT_SLUG_HIDE_REF,
+            Self::ShowRef => ids::CONTEXT_SLUG_SHOW_REF,
+            Self::SoloRef => ids::CONTEXT_SLUG_SOLO_REF,
+            Self::UnsoloRef => ids::CONTEXT_SLUG_UNSOLO_REF,
+            Self::ApplyPatch => ids::CONTEXT_SLUG_APPLY_PATCH,
+            Self::StartPullRequest => ids::CONTEXT_SLUG_START_PULL_REQUEST,
+            Self::ViewPullRequest => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST,
+            Self::ViewPullRequestChanges => ids::CONTEXT_SLUG_VIEW_PULL_REQUEST_CHANGES,
+            Self::OpenPullRequestInBrowser => ids::CONTEXT_SLUG_OPEN_PULL_REQUEST_IN_BROWSER,
+            Self::CreatePatch => ids::CONTEXT_SLUG_CREATE_PATCH,
+            Self::InspectWorktree => ids::CONTEXT_SLUG_INSPECT_WORKTREE,
+            Self::OpenWorktreeTab => ids::CONTEXT_SLUG_OPEN_WORKTREE_TAB,
+            Self::RemoveWorktree => ids::CONTEXT_SLUG_REMOVE_WORKTREE,
+            Self::RemoveWorktreeWithBranch => ids::CONTEXT_SLUG_REMOVE_WORKTREE_WITH_BRANCH,
+            Self::LockWorktree => ids::CONTEXT_SLUG_LOCK_WORKTREE,
+            Self::UnlockWorktree => ids::CONTEXT_SLUG_UNLOCK_WORKTREE,
+            Self::CompareWorktree => ids::CONTEXT_SLUG_COMPARE_WORKTREE,
+            Self::RunAgentHere => ids::CONTEXT_SLUG_RUN_AGENT_HERE,
+            Self::StageFile => ids::CONTEXT_SLUG_STAGE_FILE,
+            Self::UnstageFile => ids::CONTEXT_SLUG_UNSTAGE_FILE,
+            Self::RestoreFile => ids::CONTEXT_SLUG_RESTORE_FILE,
+            Self::IgnoreFile => ids::CONTEXT_SLUG_IGNORE_FILE,
+            Self::OpenSettings => ids::CONTEXT_SLUG_OPEN_SETTINGS,
+            Self::OpenRelease => ids::CONTEXT_SLUG_OPEN_RELEASE,
+            Self::ManageWorktrees => ids::CONTEXT_SLUG_MANAGE_WORKTREES,
+            Self::RefreshSubmodules => ids::CONTEXT_SLUG_REFRESH_SUBMODULES,
+            Self::ExpandAllFolders => ids::CONTEXT_SLUG_EXPAND_ALL_FOLDERS,
+            Self::CollapseAllFolders => ids::CONTEXT_SLUG_COLLAPSE_ALL_FOLDERS,
+            Self::CopyFolderPrefix => ids::CONTEXT_SLUG_COPY_FOLDER_PREFIX,
+            Self::DeleteFolderBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_BRANCHES,
+            Self::DeleteFolderRemoteBranches => ids::CONTEXT_SLUG_DELETE_FOLDER_REMOTE_BRANCHES,
+            Self::FetchRemote => ids::CONTEXT_SLUG_FETCH_REMOTE,
+            Self::CopyRemoteUrl => ids::CONTEXT_SLUG_COPY_REMOTE_URL,
+            Self::EditRemote => ids::CONTEXT_SLUG_EDIT_REMOTE,
+            Self::RemoveRemote => ids::CONTEXT_SLUG_REMOVE_REMOTE,
+            Self::ToggleSection(kind) => kind.slug(),
+        }
+    }
+
+    pub fn shortcut_id(self) -> Option<&'static str> {
+        match self {
+            Self::StageFile => Some(STAGE_SELECTED_ID),
+            Self::UnstageFile => Some(UNSTAGE_SELECTED_ID),
+            Self::MoveDown => Some(MOVE_COMMIT_DOWN_ID),
+            _ => None,
+        }
+    }
+
+    pub fn danger(self) -> bool {
+        (self.destructive() && self != Self::Revert)
+            || matches!(self, Self::PurgeHistory | Self::RemoveRemote)
+    }
+
+    pub fn mode_label(self) -> &'static str {
+        match self {
+            Self::ResetSoft => copy::MENU_RESET_MODE_SOFT,
+            Self::ResetMixed => copy::MENU_RESET_MODE_MIXED,
+            Self::ResetHard => copy::MENU_RESET_MODE_HARD,
+            _ => self.label(),
+        }
+    }
+
+    pub fn reset_mode(self) -> Option<ResetMode> {
+        match self {
+            Self::ResetSoft => Some(ResetMode::Soft),
+            Self::ResetMixed => Some(ResetMode::Mixed),
+            Self::ResetHard => Some(ResetMode::Hard),
+            _ => None,
+        }
+    }
+
+    pub fn destructive(self) -> bool {
+        matches!(
+            self,
+            Self::Delete
+                | Self::DeleteRemote
+                | Self::DeleteFolderBranches
+                | Self::DeleteFolderRemoteBranches
+                | Self::DeleteTag
+                | Self::ResetHard
+                | Self::DropCommit
+                | Self::Revert
+                | Self::DropStash
+                | Self::RestoreFile
+        )
+    }
+
+    fn warning(self) -> Option<&'static str> {
+        match self {
+            Self::Delete | Self::DeleteFolderBranches => Some(copy::CONFIRM_WARNING_DELETE_BRANCH),
+            Self::DeleteRemote | Self::DeleteFolderRemoteBranches => {
+                Some(copy::CONFIRM_WARNING_DELETE_REMOTE_BRANCH)
+            }
+            Self::DeleteTag => Some(copy::CONFIRM_WARNING_DELETE_TAG),
+            Self::ResetHard => Some(copy::CONFIRM_WARNING_RESET_HARD),
+            Self::DropCommit => Some(copy::CONFIRM_WARNING_DROP_COMMIT),
+            Self::Revert => Some(copy::CONFIRM_WARNING_REVERT),
+            Self::DropStash => Some(copy::CONFIRM_WARNING_DROP_STASH),
+            Self::RestoreFile => Some(copy::CONFIRM_WARNING_RESTORE_FILE),
+            _ => None,
+        }
+    }
+
+    fn prompt_stages(self) -> &'static [&'static str] {
+        match self {
+            Self::Rename => RENAME_STAGES,
+            Self::CreateTag => TAG_STAGES,
+            Self::CreateAnnotatedTag => ANNOTATED_TAG_STAGES,
+            Self::CreateWorktree => WORKTREE_STAGES,
+            Self::EditMessage => EDIT_MESSAGE_STAGES,
+            Self::SetUpstream => UPSTREAM_STAGES,
+            Self::CompareWorktree => COMPARE_STAGES,
+            _ => NAME_STAGES,
+        }
+    }
+
+    fn job(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Checkout | Self::CheckoutCommit => {
+                Some((copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED))
+            }
+            Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
+            Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
+            Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
+            Self::CreateTag | Self::CreateAnnotatedTag => {
+                Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
+            }
+            Self::CreateWorktree => Some((copy::JOB_CONTEXT_WORKTREE, copy::WORKTREE_ADD_FAILED)),
+            Self::EditMessage | Self::DropCommit | Self::MoveDown => {
+                Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
+            }
+            Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
+            Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
+                Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
+            }
+            Self::Merge | Self::MergeFastForwardOnly => {
+                Some((copy::JOB_MERGING, copy::MERGE_FAILED))
+            }
+            Self::RestoreFile => Some((copy::JOB_DISCARDING, copy::DISCARD_FAILED)),
+            Self::LockWorktree => Some((copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)),
+            Self::UnlockWorktree => {
+                Some((copy::JOB_UNLOCKING_WORKTREE, copy::WORKTREE_UNLOCK_FAILED))
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextItem {
+    pub command: ContextCommand,
+    pub enabled: bool,
+    pub reason: Option<&'static str>,
+    pub separated: bool,
+    pub count: Option<usize>,
+    pub checked: bool,
+}
+
+impl ContextItem {
+    pub fn label(&self) -> String {
+        match (self.command, self.count) {
+            (C::DeleteFolderBranches, Some(count)) => copy::menu_delete_folder_branches(count),
+            (C::DeleteFolderRemoteBranches, Some(count)) => {
+                copy::menu_delete_folder_remote_branches(count)
+            }
+            _ => self.command.label().to_owned(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum ContextEffect {
+    Plan(OperationPlan),
+    Copy(String),
+    OpenFile(usize),
+    Rebase { upstream: String, head: String },
+    SelectCommit(String),
+    CreateBranchAt(String),
+    DeleteLocalBranches(Vec<BranchDeleteRequest>),
+    DeleteRemoteBranches(Vec<DeleteRemoteBranchRequest>),
+    SetFolders { keys: Vec<String>, collapsed: bool },
+    CompareWithWorkdir(String),
+    ApplyPatch,
+    StartPullRequest { remote_ref_name: String, expected_oid: String },
+    OpenReview(ReviewTarget),
+    OpenReviewInBrowser(ReviewTarget),
+    Pin(Option<String>),
+    ToggleHiddenRef(String),
+    ToggleSoloRef(String),
+    CreatePatch(String),
+    Run(CommandKind),
+    SelectWorkingFile { path: String, group: WorkingGroup },
+    OpenWorkingFile(String),
+    RevealWorkingFile(String),
+    PurgeFromHistory(String),
+    InspectWorktree(String),
+    OpenWorktreeTab(usize),
+    RemoveWorktree { index: usize, with_branch: bool },
+    CompareWorktree { path: String, target: String },
+    RunAgentOnWorktree(TaskBase),
+    ToggleWorkingFile { path: String, group: WorkingGroup },
+    IgnoreWorkingFile { path: String, group: WorkingGroup },
+    Issue(IssueTarget, fn(usize) -> IssuesAction),
+    Surface(RepositorySurface),
+    Management(ManagementAction),
+    FetchRemote(String),
+    RemoveRemote(usize),
+    ToggleSection(RefSectionKind),
+}
+
+pub fn remote_delete_request(branch: &BranchRef) -> Option<DeleteRemoteBranchRequest> {
+    let remote_name = branch.remote_name.as_deref()?;
+    let branch_name = branch.name.strip_prefix(remote_name)?.strip_prefix(REMOTE_NAME_SEPARATOR)?;
+    let deletable =
+        !branch_name.is_empty() && branch_name != REMOTE_HEAD_NAME && !branch.target_sha.is_empty();
+    deletable.then(|| DeleteRemoteBranchRequest {
+        remote_name: remote_name.to_owned(),
+        branch_name: branch_name.to_owned(),
+        expected_remote_oid: Some(branch.target_sha.clone()),
+    })
+}
+
+fn needs(condition: bool, reason: &'static str) -> Option<&'static str> {
+    (!condition).then_some(reason)
+}
+
+fn headed(head: Option<&BranchRef>) -> Option<&'static str> {
+    needs(head.is_some(), copy::MENU_REASON_NO_CURRENT_BRANCH)
+}
+
+fn rewritable(
+    head: Option<&BranchRef>,
+    inspection: &Inspection<ContextTargetState>,
+) -> Option<&'static str> {
+    headed(head)
+        .or(inspection
+            .check(|state| needs(state.rewrite_reachable, copy::MENU_REASON_OUTSIDE_HEAD)))
+}
+
+fn linear(
+    parents: usize,
+    head: Option<&BranchRef>,
+    inspection: &Inspection<ContextTargetState>,
+) -> Option<&'static str> {
+    rewritable(head, inspection)
+        .or(needs(parents == SINGLE_PARENT_COUNT, copy::MENU_REASON_NOT_LINEAR))
+}
+
+type Group = &'static [ContextCommand];
+
+const REF_VIEW_GROUP: Group = &[
+    C::HideRef,
+    C::ShowRef,
+    C::PinToLeft,
+    C::UnpinFromLeft,
+    C::SoloRef,
+    C::UnsoloRef,
+    C::CompareWorkdir,
+];
+const TAG_GROUP: Group = &[C::CreateTag, C::CreateAnnotatedTag];
+const COPY_SHA_GROUP: Group = &[C::CopySha];
+const TIP_HISTORY_GROUP: Group = &[C::EditMessage, C::MoveDown, C::Revert, C::DropCommit];
+const RESET_MODES: &[ContextCommand] = &[C::ResetSoft, C::ResetMixed, C::ResetHard];
+const BRANCH_GROUPS: &[Group] = &[
+    &[
+        C::SelectCommit,
+        C::Checkout,
+        C::CreateWorktree,
+        C::Merge,
+        C::MergeFastForwardOnly,
+        C::Rebase,
+        C::CopyName,
+        C::OpenWorktreeTab,
+        C::SetUpstream,
+        C::CreateBranch,
+        C::ResetCurrent,
+    ],
+    &[C::Push, C::Pull],
+    TIP_HISTORY_GROUP,
+    &[
+        C::StartPullRequest,
+        C::ViewPullRequest,
+        C::ViewPullRequestChanges,
+        C::OpenPullRequestInBrowser,
+        C::ApplyPatch,
+        C::Rename,
+        C::RemoveWorktreeWithBranch,
+        C::Delete,
+    ],
+    COPY_SHA_GROUP,
+    REF_VIEW_GROUP,
+    TAG_GROUP,
+];
+const REMOTE_GROUPS: &[Group] = &[
+    &[C::Checkout, C::CreateWorktree, C::CreateBranch, C::ResetCurrent],
+    &[C::CopyName],
+    TIP_HISTORY_GROUP,
+    &[
+        C::StartPullRequest,
+        C::ViewPullRequest,
+        C::ViewPullRequestChanges,
+        C::OpenPullRequestInBrowser,
+        C::ApplyPatch,
+        C::DeleteRemote,
+    ],
+    COPY_SHA_GROUP,
+    REF_VIEW_GROUP,
+    TAG_GROUP,
+];
+const COMMIT_GROUPS: &[Group] = &[
+    &[C::SelectCommit, C::CopySha],
+    &[
+        C::CreateBranch,
+        C::CheckoutCommit,
+        C::CreateWorktree,
+        C::ResetSoft,
+        C::ResetMixed,
+        C::ResetHard,
+    ],
+    &[
+        C::EditMessage,
+        C::CherryPick,
+        C::Revert,
+        C::DropCommit,
+        C::MoveDown,
+        C::RebaseFromHere,
+        C::ApplyPatch,
+        C::CreatePatch,
+    ],
+    &[C::StartPullRequest],
+    &[C::CompareWorkdir, C::PinToLeft, C::UnpinFromLeft],
+    TAG_GROUP,
+];
+const WORKING_FILE_GROUPS: &[Group] = &[
+    &[C::OpenDiff, C::CopyPath, C::StageFile, C::UnstageFile, C::RestoreFile],
+    &[C::IgnoreFile, C::OpenDefault, C::RevealFile],
+    &[C::PurgeHistory],
+];
+const FILE_GROUPS: &[&[Group]] =
+    &[&[&[C::OpenDiff, C::CopyPath], &[C::OpenDefault, C::RevealFile], &[C::PurgeHistory]]];
+const WORKTREE_GROUPS: &[Group] = &[
+    &[C::InspectWorktree, C::OpenWorktreeTab, C::CompareWorktree, C::RunAgentHere],
+    &[C::LockWorktree, C::UnlockWorktree],
+    &[C::RemoveWorktree, C::RemoveWorktreeWithBranch],
+];
+
+const SECTION_COMMANDS: [ContextCommand; ARRANGEABLE_SECTIONS.len()] = section_commands();
+const SECTION_GROUPS: &[Group] = &[&SECTION_COMMANDS];
+
+const fn section_commands() -> [ContextCommand; ARRANGEABLE_SECTIONS.len()] {
+    let mut commands = [C::ToggleSection(ARRANGEABLE_SECTIONS[0]); ARRANGEABLE_SECTIONS.len()];
+    let mut index = 0;
+    while index < commands.len() {
+        commands[index] = C::ToggleSection(ARRANGEABLE_SECTIONS[index]);
+        index += 1;
+    }
+    commands
+}
+
+fn section_checked(target: &ContextTarget, command: ContextCommand) -> bool {
+    match (target, command) {
+        (ContextTarget::Sections(layout), C::ToggleSection(kind)) => layout.is_visible(kind),
+        _ => false,
+    }
+}
+
+fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
+    match target {
+        ContextTarget::Branch(..) => &[BRANCH_GROUPS],
+        ContextTarget::Remote(..) => &[REMOTE_GROUPS],
+        ContextTarget::RemoteName { .. } => {
+            &[&[&[C::FetchRemote, C::CopyRemoteUrl], &[C::EditRemote, C::RemoveRemote]]]
+        }
+        ContextTarget::Tag(_) => &[&[&[C::CopyName], &[C::DeleteTag]]],
+        ContextTarget::Stash(_) => &[&[&[C::ApplyStash, C::PopStash, C::DropStash]]],
+        ContextTarget::File { .. } => FILE_GROUPS,
+        ContextTarget::ReviewFile(_) => &[&[&[C::PurgeHistory]]],
+        ContextTarget::Issue(_) => &[&[&[C::OpenIssue, C::StartWork], &[C::CopyKey]]],
+        ContextTarget::Commit { .. } => &[COMMIT_GROUPS],
+        ContextTarget::WorkingFile { .. } => &[WORKING_FILE_GROUPS],
+        ContextTarget::Header { .. } => {
+            &[&[&[C::OpenSettings, C::OpenRelease, C::ManageWorktrees, C::RefreshSubmodules]]]
+        }
+        ContextTarget::Sections(_) => &[SECTION_GROUPS],
+        ContextTarget::Worktree { .. } => &[WORKTREE_GROUPS],
+        ContextTarget::Folder { .. } => &[&[
+            &[C::ExpandAllFolders, C::CollapseAllFolders],
+            &[C::CopyFolderPrefix],
+            &[C::DeleteFolderBranches, C::DeleteFolderRemoteBranches],
+        ]],
+    }
+}
+
+fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
+    match (target, command) {
+        (ContextTarget::Worktree { available: false, .. }, command) => {
+            !matches!(command, C::UnlockWorktree | C::RunAgentHere)
+        }
+        (ContextTarget::WorkingFile { group, .. }, C::StageFile) => *group == WorkingGroup::Staged,
+        (ContextTarget::WorkingFile { group, .. }, C::UnstageFile) => {
+            *group != WorkingGroup::Staged
+        }
+        (ContextTarget::WorkingFile { group, .. }, C::RestoreFile) => {
+            *group != WorkingGroup::Unstaged
+        }
+        (ContextTarget::WorkingFile { group, .. }, C::IgnoreFile) => !group.edits_source(),
+        (_, C::PinToLeft) => viewed(target, |view| view.pinned),
+        (_, C::UnpinFromLeft) => !viewed(target, |view| view.pinned),
+        (_, C::HideRef) => viewed(target, |view| view.hidden),
+        (_, C::ShowRef) => !viewed(target, |view| view.hidden),
+        (_, C::SoloRef) => viewed(target, |view| view.solo),
+        (_, C::UnsoloRef) => !viewed(target, |view| view.solo),
+        (
+            ContextTarget::Branch(_, BranchContext { worktree, .. }),
+            C::OpenWorktreeTab | C::RemoveWorktreeWithBranch,
+        ) => worktree.is_none(),
+        (ContextTarget::Branch(_, BranchContext { worktree, .. }), C::Delete) => worktree.is_some(),
+        _ if command.is_review() => {
+            target.ref_context().is_some_and(|(_, context)| context.review == ReviewLookup::Absent)
+        }
+        (_, C::EditMessage | C::Revert | C::DropCommit | C::MoveDown | C::ApplyPatch) => {
+            target.ref_context().is_some_and(|(_, context)| context.tip.is_none())
+        }
+        (ContextTarget::Folder { deletion, .. }, C::DeleteFolderBranches) => {
+            deletion.as_ref().is_none_or(|deletion| deletion.remote.is_some())
+        }
+        (ContextTarget::Folder { deletion, .. }, C::DeleteFolderRemoteBranches) => {
+            deletion.as_ref().is_none_or(|deletion| deletion.remote.is_none())
+        }
+        (ContextTarget::Worktree { locked, .. }, C::LockWorktree) => *locked,
+        (ContextTarget::Worktree { locked, .. }, C::UnlockWorktree) => !*locked,
+        _ => false,
+    }
+}
+
+fn blocked(
+    target: &ContextTarget,
+    command: ContextCommand,
+    head: Option<&BranchRef>,
+) -> Option<&'static str> {
+    match (target, command) {
+        (_, C::ResetCurrent | C::ResetSoft | C::ResetMixed | C::ResetHard) => headed(head),
+        (
+            ContextTarget::Branch(branch, context),
+            C::Checkout | C::Delete | C::Merge | C::MergeFastForwardOnly | C::Rebase,
+        ) => {
+            let replayable = context.rebase.check(|availability| match availability {
+                RebaseAvailability::Available => None,
+                RebaseAvailability::BlockedByMergeCommit { .. } => {
+                    Some(copy::MENU_REASON_MERGE_IN_RANGE)
+                }
+            });
+            let integration = match command {
+                C::Merge | C::MergeFastForwardOnly => headed(head),
+                C::Rebase => headed(head).or(replayable),
+                _ => None,
+            };
+            needs(!branch.is_head, copy::MENU_REASON_CURRENT_BRANCH).or(integration)
+        }
+        (ContextTarget::Branch(_, BranchContext { worktree, .. }), C::RemoveWorktreeWithBranch) => {
+            needs(
+                worktree.is_some_and(|linked| linked.removable),
+                copy::MENU_REASON_WORKTREE_REMOVAL,
+            )
+        }
+        (ContextTarget::Remote(branch, _), C::DeleteRemote) => {
+            needs(remote_delete_request(branch).is_some(), copy::MENU_REASON_REMOTE_DELETE)
+        }
+        (
+            ContextTarget::Folder { deletion: Some(deletion), .. },
+            C::DeleteFolderBranches | C::DeleteFolderRemoteBranches,
+        ) => needs(!deletion.branches.is_empty(), copy::MENU_REASON_FOLDER_NOTHING_DELETABLE),
+        (ContextTarget::Branch(branch, _), C::Push | C::Pull) => {
+            needs(branch.is_head, copy::MENU_REASON_NOT_CURRENT_BRANCH)
+        }
+        (ContextTarget::Branch(_, context), C::StartPullRequest) => {
+            needs(context.upstream.is_some(), copy::MENU_REASON_NO_UPSTREAM)
+        }
+        (_, C::PinToLeft | C::HideRef | C::ShowRef | C::SoloRef | C::UnsoloRef) => {
+            needs(ref_view(target).is_some(), copy::MENU_REASON_NO_REF)
+        }
+        (ContextTarget::Commit { remote_branch, .. }, C::StartPullRequest) => {
+            needs(remote_branch.is_some(), copy::MENU_REASON_NO_REMOTE_BRANCH)
+        }
+        _ if command.is_review() => {
+            let (_, context) = target.ref_context()?;
+            needs(
+                context.review != ReviewLookup::Unavailable,
+                copy::MENU_REASON_PULL_REQUESTS_UNAVAILABLE,
+            )
+        }
+        (
+            _,
+            C::EditMessage
+            | C::CherryPick
+            | C::Revert
+            | C::DropCommit
+            | C::MoveDown
+            | C::RebaseFromHere,
+        ) => {
+            let tip = tip(target)?;
+            let parents = tip.parent_labels.len();
+            let inspection = tip.inspection;
+            match command {
+                C::EditMessage => rewritable(head, inspection).or(inspection
+                    .check(|state| needs(state.has_parent, copy::MENU_REASON_ROOT_COMMIT))),
+                C::CherryPick => {
+                    needs(parents <= SINGLE_PARENT_COUNT, copy::MENU_REASON_MERGE_COMMIT)
+                }
+                C::Revert => needs(parents > ROOT_PARENT_COUNT, copy::MENU_REASON_ROOT_COMMIT),
+                C::DropCommit => linear(parents, head, inspection),
+                C::MoveDown => linear(parents, head, inspection).or(inspection.check(|state| {
+                    needs(state.has_older_neighbor, copy::MENU_REASON_NO_OLDER_NEIGHBOR)
+                })),
+                C::RebaseFromHere => headed(head).or(inspection
+                    .check(|state| needs(!state.replay_blocked, copy::MENU_REASON_MERGE_IN_RANGE))),
+                _ => None,
+            }
+        }
+        (ContextTarget::Sections(layout), C::ToggleSection(kind)) => {
+            needs(layout.can_toggle(kind), copy::MENU_REASON_LAST_SECTION)
+        }
+        (ContextTarget::Header { tags, .. }, C::OpenRelease) => match tags {
+            Some(count) => needs(*count >= RELEASE_MINIMUM_TAGS, copy::RELEASE_NO_TAGS),
+            None => Some(copy::RELEASE_TAGS_UNAVAILABLE),
+        },
+        (ContextTarget::Header { submodules_loading, .. }, C::RefreshSubmodules) => {
+            needs(!*submodules_loading, copy::MENU_REASON_SUBMODULES_LOADING)
+        }
+        (ContextTarget::Worktree { available: false, .. }, C::RunAgentHere) => {
+            Some(copy::MENU_REASON_WORKTREE_UNAVAILABLE)
+        }
+        (ContextTarget::Header { managing_worktrees, .. }, C::ManageWorktrees) => {
+            needs(!*managing_worktrees, copy::MENU_REASON_WORKTREES_OPEN)
+        }
+        (
+            ContextTarget::Worktree { current, locked, branch, .. },
+            C::RemoveWorktree | C::RemoveWorktreeWithBranch,
+        ) => needs(!*current && !*locked, copy::MENU_REASON_WORKTREE_REMOVAL).or(needs(
+            branch.is_some() || command == C::RemoveWorktree,
+            copy::MENU_REASON_WORKTREE_NO_BRANCH,
+        )),
+        _ => None,
+    }
+}
+
+pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
+    layout(target)
+        .iter()
+        .flat_map(|part| part.iter())
+        .map(|commands| {
+            commands
+                .iter()
+                .filter(|command| !hidden(target, **command))
+                .map(|command| {
+                    let reason = blocked(target, *command, head);
+                    ContextItem {
+                        command: *command,
+                        enabled: reason.is_none(),
+                        reason,
+                        separated: false,
+                        count: folder_deletion(target, *command)
+                            .map(|deletion| deletion.branches.len()),
+                        checked: section_checked(target, *command),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|group| !group.is_empty())
+        .enumerate()
+        .flat_map(|(group, listed)| {
+            listed.into_iter().enumerate().map(move |(position, item)| ContextItem {
+                separated: group > 0 && position == 0,
+                ..item
+            })
+        })
+        .collect()
+}
+
+pub fn apply_patch_plan(patch_text: String) -> OperationPlan {
+    OperationPlan {
+        operations: vec![MutationOperation::ApplyPatch {
+            request: PatchApplyRequest { patch_text },
+        }],
+        job: copy::JOB_APPLYING_PATCH,
+        failure: copy::PATCH_APPLY_FAILED,
+        checkout: false,
+    }
+}
+
+fn stash_effect(plan: ManagementPlan) -> ContextEffect {
+    ContextEffect::Plan(OperationPlan {
+        operations: vec![plan.operation],
+        job: plan.job,
+        failure: plan.failure,
+        checkout: false,
+    })
+}
+
+fn folder_deletion(target: &ContextTarget, command: ContextCommand) -> Option<&FolderDeletion> {
+    match (target, command) {
+        (
+            ContextTarget::Folder { deletion: Some(deletion), .. },
+            C::DeleteFolderBranches | C::DeleteFolderRemoteBranches,
+        ) => Some(deletion),
+        _ => None,
+    }
+}
+
+fn branch_delete_request(branch: &BranchRef) -> BranchDeleteRequest {
+    BranchDeleteRequest {
+        branch_name: branch.name.clone(),
+        force: false,
+        expected_tip_oid: Some(branch.target_sha.clone()),
+    }
+}
+
+fn delete_branch(branch: &BranchRef) -> MutationOperation {
+    MutationOperation::DeleteBranch { request: branch_delete_request(branch) }
+}
+
+fn operation_plan(
+    command: ContextCommand,
+    operation: MutationOperation,
+) -> Result<OperationPlan, OperationRefusal> {
+    let (job, failure) = command.job().ok_or(OperationRefusal::ActionUnsupported)?;
+    Ok(OperationPlan {
+        operations: vec![operation],
+        job,
+        failure,
+        checkout: matches!(command, ContextCommand::Checkout | ContextCommand::CheckoutCommit),
+    })
+}
+
+fn plan(
+    command: ContextCommand,
+    operation: MutationOperation,
+) -> Result<ContextEffect, OperationRefusal> {
+    operation_plan(command, operation).map(ContextEffect::Plan)
+}
+
+fn reset(
+    command: ContextCommand,
+    sha: &str,
+    head: Option<&BranchRef>,
+    mode: ResetMode,
+) -> Result<ContextEffect, OperationRefusal> {
+    let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
+    plan(
+        command,
+        MutationOperation::ResetBranch {
+            request: ResetRequest {
+                branch_name: head.name.clone(),
+                target_oid: sha.to_owned(),
+                target_expression: None,
+                mode,
+                expected_oid: None,
+            },
+        },
+    )
+}
+
+pub fn effect(
+    target: &ContextTarget,
+    command: ContextCommand,
+    head: Option<&BranchRef>,
+) -> Result<ContextEffect, OperationRefusal> {
+    effect_on_mainline(target, command, head, FIRST_MAINLINE_PARENT)
+}
+
+fn effect_on_mainline(
+    target: &ContextTarget,
+    command: ContextCommand,
+    head: Option<&BranchRef>,
+    mainline: u32,
+) -> Result<ContextEffect, OperationRefusal> {
+    match (target, command) {
+        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::Checkout) => plan(
+            command,
+            MutationOperation::Checkout {
+                request: CheckoutRequest { target: branch.name.clone() },
+            },
+        ),
+        (ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _), C::CopyName) => {
+            Ok(ContextEffect::Copy(branch.name.clone()))
+        }
+        (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
+        (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
+        (ContextTarget::Issue(target), C::OpenIssue) => {
+            Ok(ContextEffect::Issue(target.clone(), IssuesAction::OpenIssue))
+        }
+        (ContextTarget::Issue(target), C::StartWork) => {
+            Ok(ContextEffect::Issue(target.clone(), IssuesAction::StartWork))
+        }
+        (ContextTarget::Issue(target), C::CopyKey) => {
+            Ok(ContextEffect::Copy(target.issue_id.clone()))
+        }
+        (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
+        (ContextTarget::File { path, .. }, C::OpenDefault) => {
+            Ok(ContextEffect::OpenWorkingFile(path.clone()))
+        }
+        (ContextTarget::File { path, .. }, C::RevealFile) => {
+            Ok(ContextEffect::RevealWorkingFile(path.clone()))
+        }
+        (ContextTarget::File { path, .. } | ContextTarget::ReviewFile(path), C::PurgeHistory) => {
+            Ok(ContextEffect::PurgeFromHistory(path.clone()))
+        }
+        (ContextTarget::Branch(branch, _), C::Merge | C::MergeFastForwardOnly) => {
+            head.ok_or(OperationRefusal::NoCurrentBranch)?;
+            plan(
+                command,
+                MutationOperation::StartMerge {
+                    revision: branch.name.clone(),
+                    no_ff: false,
+                    ff_only: command == C::MergeFastForwardOnly,
+                    message: None,
+                    cleanup: false,
+                },
+            )
+        }
+        (ContextTarget::Branch(branch, _), C::Rebase) => {
+            let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
+            Ok(ContextEffect::Rebase {
+                upstream: branch.target_sha.clone(),
+                head: head.target_sha.clone(),
+            })
+        }
+        (ContextTarget::Branch(branch, _), C::Delete) => plan(command, delete_branch(branch)),
+        (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderBranches) => {
+            Ok(ContextEffect::DeleteLocalBranches(
+                deletion.branches.iter().map(branch_delete_request).collect(),
+            ))
+        }
+        (ContextTarget::Folder { deletion: Some(deletion), .. }, C::DeleteFolderRemoteBranches) => {
+            Ok(ContextEffect::DeleteRemoteBranches(
+                deletion.branches.iter().filter_map(remote_delete_request).collect(),
+            ))
+        }
+        (ContextTarget::RemoteName { name, .. }, C::FetchRemote) => {
+            Ok(ContextEffect::FetchRemote(name.clone()))
+        }
+        (ContextTarget::RemoteName { url, .. }, C::CopyRemoteUrl) => {
+            Ok(ContextEffect::Copy(url.clone()))
+        }
+        (ContextTarget::RemoteName { .. }, C::EditRemote) => {
+            Ok(ContextEffect::Management(ManagementAction::Open(ManagementTab::Remotes)))
+        }
+        (ContextTarget::RemoteName { index, .. }, C::RemoveRemote) => {
+            Ok(ContextEffect::RemoveRemote(*index))
+        }
+        (ContextTarget::Folder { prefix, .. }, C::CopyFolderPrefix) => {
+            Ok(ContextEffect::Copy(prefix.clone()))
+        }
+        (ContextTarget::Folder { folders, .. }, C::ExpandAllFolders | C::CollapseAllFolders) => {
+            Ok(ContextEffect::SetFolders {
+                keys: folders.clone(),
+                collapsed: command == C::CollapseAllFolders,
+            })
+        }
+        (ContextTarget::Branch(branch, _), C::SelectCommit) => {
+            Ok(ContextEffect::SelectCommit(branch.target_sha.clone()))
+        }
+        (
+            ContextTarget::Branch(_, BranchContext { worktree: Some(linked), .. }),
+            C::OpenWorktreeTab,
+        ) => Ok(ContextEffect::OpenWorktreeTab(linked.index)),
+        (
+            ContextTarget::Branch(_, BranchContext { worktree: Some(linked), .. }),
+            C::RemoveWorktreeWithBranch,
+        ) => Ok(ContextEffect::RemoveWorktree { index: linked.index, with_branch: true }),
+        (ContextTarget::Remote(branch, _), C::DeleteRemote) => remote_delete_request(branch)
+            .map(|request| ContextEffect::DeleteRemoteBranches(vec![request]))
+            .ok_or(OperationRefusal::ActionUnsupported),
+        (ContextTarget::Branch(_, _), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
+        (ContextTarget::Branch(_, _), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
+        (ContextTarget::Tag(name), C::DeleteTag) => {
+            plan(command, MutationOperation::DeleteTag { name: name.clone() })
+        }
+        (ContextTarget::Stash(entry), C::ApplyStash) => Ok(stash_effect(apply_stash_plan(entry))),
+        (ContextTarget::Stash(entry), C::PopStash) => Ok(stash_effect(pop_stash_plan(entry))),
+        (ContextTarget::Stash(entry), C::DropStash) => Ok(stash_effect(drop_stash_plan(entry))),
+        (ContextTarget::WorkingFile { path, group }, C::OpenDiff) => {
+            Ok(ContextEffect::SelectWorkingFile { path: path.clone(), group: *group })
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::CopyPath) => {
+            Ok(ContextEffect::Copy(path.clone()))
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::OpenDefault) => {
+            Ok(ContextEffect::OpenWorkingFile(path.clone()))
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::RevealFile) => {
+            Ok(ContextEffect::RevealWorkingFile(path.clone()))
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::PurgeHistory) => {
+            Ok(ContextEffect::PurgeFromHistory(path.clone()))
+        }
+        (ContextTarget::WorkingFile { path, group }, C::StageFile | C::UnstageFile) => {
+            Ok(ContextEffect::ToggleWorkingFile { path: path.clone(), group: *group })
+        }
+        (ContextTarget::WorkingFile { path, .. }, C::RestoreFile) => {
+            plan(command, MutationOperation::RestorePaths { paths: vec![path.clone()] })
+        }
+        (ContextTarget::WorkingFile { path, group }, C::IgnoreFile) => {
+            Ok(ContextEffect::IgnoreWorkingFile { path: path.clone(), group: *group })
+        }
+        (ContextTarget::Worktree { path, .. }, C::InspectWorktree) => {
+            Ok(ContextEffect::InspectWorktree(path.clone()))
+        }
+        (ContextTarget::Worktree { path, branch, .. }, C::RunAgentHere) => {
+            Ok(ContextEffect::RunAgentOnWorktree(TaskBase::new(path, branch.clone())))
+        }
+        (ContextTarget::Worktree { index, .. }, C::OpenWorktreeTab) => {
+            Ok(ContextEffect::OpenWorktreeTab(*index))
+        }
+        (ContextTarget::Worktree { index, .. }, C::RemoveWorktree) => {
+            Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: false })
+        }
+        (ContextTarget::Worktree { index, .. }, C::RemoveWorktreeWithBranch) => {
+            Ok(ContextEffect::RemoveWorktree { index: *index, with_branch: true })
+        }
+        (ContextTarget::Worktree { path, .. }, C::LockWorktree | C::UnlockWorktree) => plan(
+            command,
+            MutationOperation::WorktreeLock {
+                request: WorktreeLockRequest {
+                    worktree_path: path.clone(),
+                    locked: command == C::LockWorktree,
+                    reason: None,
+                },
+            },
+        ),
+        (ContextTarget::Header { .. }, C::OpenSettings) => {
+            Ok(ContextEffect::Surface(RepositorySurface::Settings))
+        }
+        (ContextTarget::Header { .. }, C::OpenRelease) => {
+            Ok(ContextEffect::Surface(RepositorySurface::Releases))
+        }
+        (ContextTarget::Header { .. }, C::ManageWorktrees) => {
+            Ok(ContextEffect::Surface(RepositorySurface::Worktrees))
+        }
+        (ContextTarget::Header { .. }, C::RefreshSubmodules) => {
+            Ok(ContextEffect::Management(ManagementAction::RefreshSubmodules))
+        }
+        (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
+            plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
+        }
+        (_, C::CreateBranch) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::CreateBranchAt(oid.to_owned()))
+        }
+        (_, C::CopySha) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::Copy(oid.to_owned()))
+        }
+        (ContextTarget::Commit { sha, .. }, C::SelectCommit) => {
+            Ok(ContextEffect::SelectCommit(sha.clone()))
+        }
+        (_, C::CompareWorkdir) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::CompareWithWorkdir(oid.to_owned()))
+        }
+        (_, C::ApplyPatch) => Ok(ContextEffect::ApplyPatch),
+        (ContextTarget::Commit { sha, remote_branch, .. }, C::StartPullRequest) => {
+            let remote_ref_name =
+                remote_branch.clone().ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::StartPullRequest { remote_ref_name, expected_oid: sha.clone() })
+        }
+        (
+            ContextTarget::Branch(_, BranchContext { upstream: Some(remote), .. }),
+            C::StartPullRequest,
+        )
+        | (ContextTarget::Remote(remote, _), C::StartPullRequest) => {
+            Ok(ContextEffect::StartPullRequest {
+                remote_ref_name: remote.full_name.clone(),
+                expected_oid: remote.target_sha.clone(),
+            })
+        }
+        (_, C::PinToLeft) => {
+            let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::Pin(Some(id.to_owned())))
+        }
+        (_, C::UnpinFromLeft) => Ok(ContextEffect::Pin(None)),
+        (ContextTarget::Sections(_), C::ToggleSection(kind)) => {
+            Ok(ContextEffect::ToggleSection(kind))
+        }
+        (_, C::HideRef | C::ShowRef) => {
+            let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::ToggleHiddenRef(id.to_owned()))
+        }
+        (_, C::SoloRef | C::UnsoloRef) => {
+            let (id, _) = ref_view(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            Ok(ContextEffect::ToggleSoloRef(id.to_owned()))
+        }
+        (ContextTarget::Commit { sha, .. }, C::CreatePatch) => {
+            Ok(ContextEffect::CreatePatch(sha.clone()))
+        }
+        (ContextTarget::Commit { sha, .. }, C::RebaseFromHere) => {
+            let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
+            Ok(ContextEffect::Rebase { upstream: sha.clone(), head: head.target_sha.clone() })
+        }
+        (ContextTarget::Commit { sha, parent_labels, .. }, C::CherryPick) => {
+            if parent_labels.len() > SINGLE_PARENT_COUNT {
+                return Err(OperationRefusal::ActionUnsupported);
+            }
+            Ok(ContextEffect::Plan(cherry_pick_plan(sha)))
+        }
+        (_, C::DropCommit) => {
+            let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            plan(
+                command,
+                MutationOperation::HistoryEdit {
+                    edit: HistoryEdit::Drop { commit_oid: tip.sha.to_owned() },
+                },
+            )
+        }
+        (_, C::MoveDown) => {
+            let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            plan(
+                command,
+                MutationOperation::HistoryEdit {
+                    edit: HistoryEdit::Move {
+                        commit_oid: tip.sha.to_owned(),
+                        direction: CommitMoveDirection::Older,
+                    },
+                },
+            )
+        }
+        (_, C::Revert) => {
+            let tip = tip(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            if tip.parent_labels.is_empty() {
+                return Err(OperationRefusal::RootCommit);
+            }
+            plan(
+                command,
+                MutationOperation::RevertCommit {
+                    request: RevertRequest {
+                        commit_oid: tip.sha.to_owned(),
+                        mainline_parent_index: (tip.parent_labels.len() > MERGE_PARENT_COUNT)
+                            .then_some(mainline),
+                    },
+                },
+            )
+        }
+        _ if command.is_review() => {
+            let (_, context) = target.ref_context().ok_or(OperationRefusal::ActionUnsupported)?;
+            let ReviewLookup::Open(review) = &context.review else {
+                return Err(OperationRefusal::ActionUnsupported);
+            };
+            Ok(match command {
+                C::OpenPullRequestInBrowser => {
+                    ContextEffect::OpenReviewInBrowser(ReviewTarget::clone(review))
+                }
+                _ => ContextEffect::OpenReview(ReviewTarget::clone(review)),
+            })
+        }
+        (_, C::ResetSoft | C::ResetMixed | C::ResetHard) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            let mode = command.reset_mode().ok_or(OperationRefusal::ActionUnsupported)?;
+            reset(command, oid, head, mode)
+        }
+        _ => Err(OperationRefusal::ActionUnsupported),
+    }
+}
+
+fn tip_oid(target: &ContextTarget) -> Option<&str> {
+    match target {
+        ContextTarget::Commit { sha, .. } => Some(sha),
+        _ => target.ref_context().map(|(branch, _)| branch.target_sha.as_str()),
+    }
+}
+
+fn ref_view(target: &ContextTarget) -> Option<(&str, RefView)> {
+    match target {
+        ContextTarget::Branch(branch, context) => Some((branch.full_name.as_str(), context.view)),
+        ContextTarget::Remote(branch, context) => Some((branch.full_name.as_str(), context.view)),
+        ContextTarget::Commit { primary: Some(primary), .. } => {
+            Some((primary.id.as_str(), primary.view))
+        }
+        _ => None,
+    }
+}
+
+fn viewed(target: &ContextTarget, pick: impl Fn(&RefView) -> bool) -> bool {
+    ref_view(target).is_some_and(|(_, view)| pick(&view))
+}
+
+fn full_message(summary: &str, body: Option<&str>) -> String {
+    match body.map(str::trim).filter(|body| !body.is_empty()) {
+        Some(body) => format!("{summary}{MESSAGE_BODY_SEPARATOR}{body}"),
+        None => summary.to_owned(),
+    }
+}
+
+pub fn submit(
+    target: &ContextTarget,
+    command: ContextCommand,
+    answers: &[String],
+) -> Result<ContextEffect, OperationRefusal> {
+    let name = answers.first().map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
+    let name = name.ok_or(OperationRefusal::EmptyName)?;
+    let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
+    let operation = match (target, command) {
+        (ContextTarget::Worktree { path, .. }, C::CompareWorktree) => {
+            return Ok(ContextEffect::CompareWorktree {
+                path: path.clone(),
+                target: name.to_owned(),
+            });
+        }
+        (ContextTarget::Branch(branch, _), C::Rename) => MutationOperation::RenameBranch {
+            request: BranchRenameRequest {
+                current_name: branch.name.clone(),
+                new_name: name.to_owned(),
+            },
+        },
+        (ContextTarget::Branch(branch, _), C::SetUpstream) => {
+            MutationOperation::SetBranchUpstream {
+                request: BranchUpstreamRequest {
+                    branch_name: branch.name.clone(),
+                    upstream_ref: name.to_owned(),
+                },
+            }
+        }
+        (_, C::CreateTag) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            MutationOperation::CreateTag {
+                request: TagCreateRequest {
+                    tag_name: name.to_owned(),
+                    target_oid: oid.to_owned(),
+                    annotation: None,
+                    sign: false,
+                },
+            }
+        }
+        (_, C::CreateAnnotatedTag) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            let message = second.ok_or(OperationRefusal::EmptyName)?;
+            MutationOperation::CreateTag {
+                request: TagCreateRequest {
+                    tag_name: name.to_owned(),
+                    target_oid: oid.to_owned(),
+                    annotation: Some(TagAnnotation { message: message.to_owned() }),
+                    sign: false,
+                },
+            }
+        }
+        (_, C::CreateWorktree) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            let path = second.ok_or(OperationRefusal::EmptyName)?;
+            MutationOperation::AddDetachedWorktree {
+                name: name.to_owned(),
+                worktree_path: path.to_owned(),
+                commit_oid: oid.to_owned(),
+                placement: WorktreePlacement::UserChosenPath,
+            }
+        }
+        (_, C::EditMessage) => {
+            let oid = tip_oid(target).ok_or(OperationRefusal::ActionUnsupported)?;
+            MutationOperation::HistoryEdit {
+                edit: HistoryEdit::Reword { commit_oid: oid.to_owned(), message: name.to_owned() },
+            }
+        }
+        _ => return Err(OperationRefusal::ActionUnsupported),
+    };
+    plan(command, operation)
+}
+
+#[derive(Debug, Clone)]
+struct Prompt {
+    command: ContextCommand,
+    answers: Vec<String>,
+    text: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct Open {
+    target: ContextTarget,
+    confirm: Option<Confirmation>,
+    choosing_mainline: bool,
+    choosing_reset: bool,
+    prompt: Option<Prompt>,
+    highlight: MenuHighlight,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Confirmation {
+    command: ContextCommand,
+    mainline: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct ContextMenu {
+    open: Option<Open>,
+    generation: u64,
+}
+
+fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -> Option<String> {
+    match (target, command, stage) {
+        (ContextTarget::Branch(branch, _), ContextCommand::Rename, 0) => Some(branch.name.clone()),
+        (ContextTarget::Branch(branch, _), ContextCommand::SetUpstream, 0) => {
+            branch.upstream.clone()
+        }
+        (_, ContextCommand::EditMessage, 0) => {
+            tip(target).map(|tip| full_message(tip.summary, tip.body))
+        }
+        _ => None,
+    }
+}
+
+fn is_merge(target: &ContextTarget) -> bool {
+    tip(target).is_some_and(|tip| tip.parent_labels.len() > MERGE_PARENT_COUNT)
+}
+
+fn subject(target: &ContextTarget) -> Option<String> {
+    Some(match target {
+        ContextTarget::Branch(branch, _) | ContextTarget::Remote(branch, _) => branch.name.clone(),
+        ContextTarget::Tag(name) | ContextTarget::RemoteName { name, .. } => name.clone(),
+        ContextTarget::Stash(entry) => entry.message.clone(),
+        ContextTarget::Commit { sha, summary, .. } => {
+            copy::confirm_commit_subject(&short_oid(sha), summary)
+        }
+        ContextTarget::WorkingFile { path, .. }
+        | ContextTarget::File { path, .. }
+        | ContextTarget::ReviewFile(path)
+        | ContextTarget::Worktree { path, .. } => path.clone(),
+        ContextTarget::Issue(target) => target.issue_id.clone(),
+        ContextTarget::Header { .. } | ContextTarget::Sections(_) => return None,
+        ContextTarget::Folder { prefix, deletion, .. } => {
+            let deletion = deletion.as_ref()?;
+            copy::folder_subject(
+                prefix,
+                deletion.branches.len(),
+                deletion.remote.as_deref(),
+                deletion.skipped,
+            )
+        }
+    })
+}
+
+impl ContextMenu {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn live_target(&mut self, generation: u64) -> Option<&mut ContextTarget> {
+        let open = self.open.as_mut().filter(|_| generation == self.generation)?;
+        Some(&mut open.target)
+    }
+
+    pub fn resolve_commit(&mut self, generation: u64, resolved: Inspection<ContextTargetState>) {
+        if let Some(inspection) = self.live_target(generation).and_then(tip_inspection_mut) {
+            *inspection = resolved;
+        }
+    }
+
+    pub fn review_query(&self) -> Option<(String, String)> {
+        let (branch, _) = self.target()?.ref_context()?;
+        Some((review_head(branch)?.to_owned(), branch.target_sha.clone()))
+    }
+
+    pub fn resolve_review(&mut self, lookup: ReviewLookup) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if let Some(context) = open.target.ref_context_mut() {
+            context.review = lookup;
+        }
+    }
+
+    pub fn resolve_rebase(&mut self, generation: u64, resolved: Inspection<RebaseAvailability>) {
+        if let Some(ContextTarget::Branch(_, context)) = self.live_target(generation) {
+            context.rebase = resolved;
+        }
+    }
+
+    pub fn open(&mut self, target: ContextTarget) {
+        self.generation += 1;
+        self.open = Some(Open {
+            target,
+            confirm: None,
+            choosing_mainline: false,
+            choosing_reset: false,
+            prompt: None,
+            highlight: MenuHighlight::default(),
+        });
+    }
+
+    pub fn highlight(&self) -> Option<usize> {
+        self.open.as_ref().and_then(|open| open.highlight.index())
+    }
+
+    pub fn seed_highlight(&mut self, enabled: &[bool]) {
+        if let Some(open) = self.open.as_mut() {
+            open.highlight.seed(enabled);
+        }
+    }
+
+    pub fn step_highlight(&mut self, step: HighlightStep, enabled: &[bool]) {
+        if let Some(open) = self.open.as_mut() {
+            open.highlight.step(step, enabled);
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.generation += 1;
+        self.open = None;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub fn target(&self) -> Option<&ContextTarget> {
+        self.open.as_ref().map(|open| &open.target)
+    }
+
+    pub fn confirmation(&self) -> Option<ManagementConfirmation> {
+        let open = self.open.as_ref()?;
+        let confirm = open.confirm?;
+        let tip_subject = tip(&open.target)
+            .map(|tip| copy::confirm_commit_subject(&short_oid(tip.sha), tip.summary));
+        let subject = match (confirm.command, is_merge(&open.target), tip_subject) {
+            (ContextCommand::Revert, true, Some(commit)) => {
+                copy::confirm_mainline_subject(&commit, confirm.mainline)
+            }
+            (ContextCommand::Revert | ContextCommand::DropCommit, _, Some(commit)) => commit,
+            _ => subject(&open.target)?,
+        };
+        Some(ManagementConfirmation {
+            title: confirm.command.label(),
+            warning: confirm.command.warning()?,
+            confirm: copy::CONFIRM_ACTION,
+            subject,
+        })
+    }
+
+    pub fn picker(&self) -> Option<Picker<'_>> {
+        let open = self.open.as_ref()?;
+        if open.choosing_mainline {
+            return tip(&open.target).map(|tip| Picker::Mainline(tip.parent_labels));
+        }
+        open.choosing_reset.then_some(Picker::ResetMode(RESET_MODES))
+    }
+
+    pub fn awaiting_input(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.prompt.is_some() || open.confirm.is_some())
+    }
+
+    pub fn multiline_prompt(&self) -> bool {
+        self.prompt().is_some_and(|(command, _)| command == ContextCommand::EditMessage)
+    }
+
+    pub fn prompt(&self) -> Option<(ContextCommand, Option<&str>)> {
+        let prompt = self.open.as_ref()?.prompt.as_ref()?;
+        Some((prompt.command, prompt.text.as_deref()))
+    }
+
+    pub fn prompt_text(&self) -> &str {
+        match self.prompt() {
+            Some((_, Some(text))) => text,
+            _ => "",
+        }
+    }
+
+    pub fn prompt_label(&self) -> Option<&'static str> {
+        let open = self.open.as_ref()?;
+        let prompt = open.prompt.as_ref()?;
+        prompt.command.prompt_stages().get(prompt.answers.len()).copied()
+    }
+
+    pub fn set_prompt_text(&mut self, text: String) {
+        if let Some(prompt) = self.open.as_mut().and_then(|open| open.prompt.as_mut()) {
+            prompt.text = Some(text);
+        }
+    }
+
+    pub fn cancel_prompt(&mut self) {
+        if self.multiline_prompt() || self.confirmation().is_some() {
+            self.close();
+        } else if let Some(open) = self.open.as_mut() {
+            open.prompt = None;
+        }
+    }
+
+    pub fn activate(
+        &mut self,
+        command: ContextCommand,
+        head: Option<&BranchRef>,
+    ) -> Result<Option<ContextEffect>, OperationRefusal> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(None);
+        };
+        if !command.prompt_stages().is_empty() {
+            let text = initial_text(&open.target, command, 0);
+            open.prompt = Some(Prompt { command, answers: Vec::new(), text });
+            return Ok(None);
+        }
+        if command == ContextCommand::ResetCurrent {
+            open.choosing_reset = true;
+            open.highlight = MenuHighlight::default();
+            return Ok(None);
+        }
+        if command == ContextCommand::Revert && is_merge(&open.target) {
+            open.choosing_mainline = true;
+            open.highlight = MenuHighlight::default();
+            return Ok(None);
+        }
+        if command.destructive() {
+            open.confirm = Some(Confirmation { command, mainline: FIRST_MAINLINE_PARENT });
+            return Ok(None);
+        }
+        let outcome = effect(&open.target, command, head)?;
+        self.close();
+        Ok(Some(outcome))
+    }
+
+    pub fn choose_mainline(&mut self, parent: u32) -> Result<(), OperationRefusal> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(());
+        };
+        let tip = tip(&open.target).ok_or(OperationRefusal::ActionUnsupported)?;
+        let within = usize::try_from(parent)
+            .is_ok_and(|index| (1..=tip.parent_labels.len()).contains(&index));
+        if !within {
+            return Err(OperationRefusal::InvalidMainline);
+        }
+        open.choosing_mainline = false;
+        open.confirm = Some(Confirmation { command: ContextCommand::Revert, mainline: parent });
+        Ok(())
+    }
+
+    pub fn confirm(
+        &mut self,
+        head: Option<&BranchRef>,
+    ) -> Result<Option<ContextEffect>, OperationRefusal> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(None);
+        };
+        let Some(confirm) = open.confirm else {
+            return Ok(None);
+        };
+        let outcome = effect_on_mainline(&open.target, confirm.command, head, confirm.mainline)?;
+        self.close();
+        Ok(Some(outcome))
+    }
+
+    pub fn submit_prompt(&mut self) -> Result<Option<ContextEffect>, OperationRefusal> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(None);
+        };
+        let Some(prompt) = open.prompt.as_mut() else {
+            return Ok(None);
+        };
+        let command = prompt.command;
+        let blank = match command {
+            ContextCommand::EditMessage => OperationRefusal::BlankRewordMessage,
+            _ => OperationRefusal::EmptyName,
+        };
+        let text = prompt.text.as_deref().filter(|text| !text.trim().is_empty()).ok_or(blank)?;
+        let answer = text.trim().to_owned();
+        let mut answers = prompt.answers.clone();
+        answers.push(answer);
+        if answers.len() < command.prompt_stages().len() {
+            prompt.text = initial_text(&open.target, command, answers.len());
+            prompt.answers = answers;
+            return Ok(None);
+        }
+        let outcome = submit(&open.target, command, &answers)?;
+        self.close();
+        Ok(Some(outcome))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Picker<'a> {
+    Mainline(&'a [String]),
+    ResetMode(&'static [ContextCommand]),
+}
+
+impl Picker<'_> {
+    pub fn entry_count(&self) -> usize {
+        match self {
+            Self::Mainline(parents) => parents.len(),
+            Self::ResetMode(modes) => modes.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextAction {
+    Activate(ContextCommand),
+    ChooseMainline(u32),
+    Confirm,
+    Submit,
+    Cancel,
+    Dismiss,
+    Move(HighlightStep),
+}

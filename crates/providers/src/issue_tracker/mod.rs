@@ -7,9 +7,9 @@ mod parser;
 pub use assets::TrackerAssets;
 
 pub use cache::{
-    PREVIEW_CACHE_CAPACITY, PREVIEW_CACHE_TTL, PREVIEW_CONNECTION_CAPACITY,
-    PREVIEW_PENDING_CAPACITY, PreviewCache, PreviewClock, PreviewFetch, PreviewFetcher,
-    PreviewGeneration, PreviewResult,
+    PREVIEW_BATCH_CAPACITY, PREVIEW_CACHE_CAPACITY, PREVIEW_CACHE_TTL, PREVIEW_CONNECTION_CAPACITY,
+    PREVIEW_PENDING_CAPACITY, PreviewBatchFetch, PreviewCache, PreviewClock, PreviewFetch,
+    PreviewFetcher, PreviewGeneration, PreviewResult,
 };
 
 pub use config::{
@@ -22,6 +22,7 @@ use crate::issue_retry_after;
 use crate::wire;
 use reqwest::{Client, Response, StatusCode, header::AUTHORIZATION, redirect::Policy};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{
     TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
@@ -39,7 +40,10 @@ const PROJECT_TOTAL_CAP: usize = 10_000;
 const TIMEOUT_SECONDS: u64 = 15;
 const MAX_TRUST_ROOT_BYTES: usize = 1024 * 1024;
 const CONCURRENT_REQUEST_LIMIT: usize = 3;
-const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+const ISSUE_LIST_FIELDS: &str = "idReadable,summary,updated,resolved,project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes))";
+const ISSUE_PREVIEW_FIELDS: &str = "idReadable,summary,description,created,updated,resolved,reporter(login,fullName),project(shortName,name,iconUrl),tags(name),customFields(name,projectCustomField(defaultValues(id)),value(id,isResolved,name,login,fullName,avatarUrl,color(background),minutes)),links(direction,linkType(sourceToTarget,targetToSource,directed),issues(idReadable,summary,resolved,customFields(name,value(name,color(background))))),subtasks(issues(idReadable,resolved)),commentsCount,comments(text,created,author(login,fullName))";
+const ISSUE_COMMENT_FIELDS: &str = "text,created,author(login,fullName)";
+const ISSUE_COMMENT_PAGE_SIZE: usize = 42;
 pub const ISSUE_PAGE_SIZE: usize = 20;
 pub const ISSUE_MAX_OFFSET: u32 = 1_000;
 static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT);
@@ -54,6 +58,91 @@ pub struct TrackerClient {
 
 pub struct TrackerTrustRoots {
     certificates: Vec<reqwest::Certificate>,
+}
+
+pub trait TrackerCredentialStore: Send + Sync {
+    fn mutation_revision(&self, _: &ValidatedTrackerConnection) -> Result<Option<u64>> {
+        Ok(Some(crate::credential_store::INITIAL_CREDENTIAL_MUTATION_REVISION))
+    }
+    fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>>;
+    fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()>;
+    fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()>;
+    fn save_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        token: &ApiToken,
+        _guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        self.save(connection, token)
+    }
+    fn disconnect_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        _guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        self.disconnect(connection)
+    }
+}
+
+pub fn credential_fingerprint(token: &ApiToken) -> [u8; 32] {
+    Sha256::digest(token.expose_bytes()).into()
+}
+
+pub struct OsTrackerCredentialStore;
+
+impl TrackerCredentialStore for OsTrackerCredentialStore {
+    fn mutation_revision(&self, connection: &ValidatedTrackerConnection) -> Result<Option<u64>> {
+        credentials::mutation_revision(connection)
+    }
+
+    fn load(&self, connection: &ValidatedTrackerConnection) -> Result<Option<ApiToken>> {
+        credentials::load(connection)
+    }
+
+    fn save(&self, connection: &ValidatedTrackerConnection, token: &ApiToken) -> Result<()> {
+        credentials::save(connection, token)
+    }
+
+    fn disconnect(&self, connection: &ValidatedTrackerConnection) -> Result<()> {
+        credentials::disconnect(connection)
+    }
+
+    fn save_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        token: &ApiToken,
+        guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        credentials::save_guarded(connection, token, guard)
+    }
+
+    fn disconnect_guarded(
+        &self,
+        connection: &ValidatedTrackerConnection,
+        guard: crate::credential_store::CredentialMutationGuard,
+    ) -> Result<()> {
+        credentials::disconnect_guarded(connection, guard)
+    }
+}
+
+pub trait TrackerHttpClient: Send + Sync {
+    fn client(
+        &self,
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+    ) -> Result<TrackerClient>;
+}
+
+pub struct SystemTrackerHttpClient;
+
+impl TrackerHttpClient for SystemTrackerHttpClient {
+    fn client(
+        &self,
+        connection: ValidatedTrackerConnection,
+        token: ApiToken,
+    ) -> Result<TrackerClient> {
+        TrackerClient::new(connection, token)
+    }
 }
 
 impl TrackerTrustRoots {
@@ -124,16 +213,7 @@ impl TrackerClient {
                 Ok(response) => response,
                 Err(_) => return Ok(Err(TrackerIssueListFailure::Network)),
             };
-            let failure = match response.status() {
-                StatusCode::OK => None,
-                StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
-                StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
-                StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
-                    retry_after_seconds: issue_retry_after::cooldown(response.headers()),
-                }),
-                _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
-            };
-            if let Some(reason) = failure {
+            if let Some(reason) = list_response_failure(&response) {
                 return Ok(Err(reason));
             }
             let value = match read_body(response).await {
@@ -203,7 +283,7 @@ impl TrackerClient {
             .get(url)
             .header(AUTHORIZATION, self.token.bearer_header_value()?)
             .query(&[
-                ("fields", ISSUE_FIELDS),
+                ("fields", ISSUE_LIST_FIELDS),
                 ("query", query.as_str()),
                 ("$top", top.as_str()),
                 ("$skip", skip.as_str()),
@@ -214,16 +294,7 @@ impl TrackerClient {
             Ok(response) => response,
             Err(_) => return Ok(TrackerIssueFetch::Failed(TrackerIssueListFailure::Network)),
         };
-        let failure = match response.status() {
-            StatusCode::OK => None,
-            StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
-            StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
-            StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
-                retry_after_seconds: issue_retry_after::cooldown(response.headers()),
-            }),
-            _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
-        };
-        if let Some(reason) = failure {
+        if let Some(reason) = list_response_failure(&response) {
             return Ok(TrackerIssueFetch::Failed(reason));
         }
         let value = match read_body(response).await {
@@ -257,7 +328,7 @@ impl TrackerClient {
         })();
         match parsed {
             Ok((issues, has_more)) => Ok(TrackerIssueFetch::Page { issues, has_more }),
-            Err(_) => Ok(TrackerIssueFetch::Failed(TrackerIssueListFailure::InvalidResponse)),
+            Err(error) => Ok(TrackerIssueFetch::Failed(issue_list_failure(&error))),
         }
     }
     pub fn new(connection: ValidatedTrackerConnection, token: ApiToken) -> Result<Self> {
@@ -280,7 +351,10 @@ impl TrackerClient {
 
     pub fn from_keychain(connection: &TrackerConnection) -> Result<Option<Self>> {
         let connection = ValidatedTrackerConnection::new(connection)?;
-        credentials::load(&connection)?.map(|token| Self::new(connection, token)).transpose()
+        OsTrackerCredentialStore
+            .load(&connection)?
+            .map(|token| SystemTrackerHttpClient.client(connection, token))
+            .transpose()
     }
 
     pub async fn issue_preview(&self, issue_id: &str) -> Result<TrackerIssueOutcome> {
@@ -295,7 +369,7 @@ impl TrackerClient {
             .client
             .get(url)
             .header(AUTHORIZATION, header)
-            .query(&[("fields", ISSUE_FIELDS)])
+            .query(&[("fields", ISSUE_PREVIEW_FIELDS)])
             .send()
             .await
         {
@@ -330,17 +404,128 @@ impl TrackerClient {
                 );
             }
         }
-        let value = match read_body(response).await {
+        let mut value = match read_body(response).await {
             Ok(value) => value,
             Err(reason) => return Ok(self.unavailable(issue_id, reason)),
         };
+        if let Err(reason) = self.complete_comments(issue_id, &mut value).await {
+            return Ok(self.unavailable(issue_id, reason));
+        }
         match parse_issue_preview(&self.connection, issue_id, &value) {
             Ok(mut issue) => {
                 self.assets.attach(&self.connection, &self.asset_generation, &mut issue, &value)?;
                 Ok(TrackerIssueOutcome::Found { issue: Box::new(issue) })
             }
-            Err(_) => Ok(self.unavailable(issue_id, TrackerUnavailableReason::InvalidResponse)),
+            Err(error) => Ok(self.unavailable(issue_id, issue_unavailable_reason(&error))),
         }
+    }
+
+    pub async fn issue_previews(&self, issue_ids: &[String]) -> Result<Vec<TrackerIssuePreview>> {
+        if issue_ids.is_empty() || issue_ids.len() > PREVIEW_BATCH_CAPACITY {
+            return Err(failure("invalid issue preview batch size"));
+        }
+        for issue_id in issue_ids {
+            validate_issue_id(issue_id)?;
+        }
+        let _permit = REQUEST_LIMIT
+            .acquire()
+            .await
+            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let url = self.connection.endpoint("api/issues")?;
+        let query = format!("issue ID: {}", issue_ids.join(", "));
+        let top = issue_ids.len().to_string();
+        let response = self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .query(&[
+                ("fields", ISSUE_PREVIEW_FIELDS),
+                ("query", query.as_str()),
+                ("$top", top.as_str()),
+            ])
+            .send()
+            .await
+            .map_err(|_| failure("issue preview batch request failed"))?;
+        if response.status() != StatusCode::OK {
+            return Err(failure("issue preview batch request failed"));
+        }
+        let value = read_body(response)
+            .await
+            .map_err(|_| failure("issue preview batch response invalid"))?;
+        let rows = wire::root_list(&value, "issues")?;
+        if rows.len() > issue_ids.len() {
+            return Err(failure("issue preview batch response exceeded request"));
+        }
+        rows.iter()
+            .map(|row| {
+                let issue_id = wire::text(row, "idReadable")?;
+                let mut issue = parser::parse_issue_preview(&self.connection, &issue_id, row)?;
+                self.assets.attach(&self.connection, &self.asset_generation, &mut issue, row)?;
+                Ok(issue)
+            })
+            .collect()
+    }
+
+    async fn complete_comments(
+        &self,
+        issue_id: &str,
+        value: &mut Value,
+    ) -> std::result::Result<(), TrackerUnavailableReason> {
+        let Some(count) = value.get("commentsCount").and_then(Value::as_u64) else {
+            return Ok(());
+        };
+        if count > parser::MAX_COMMENTS as u64 {
+            return Ok(());
+        }
+        let supplied = match value.get("comments") {
+            Some(Value::Array(rows)) => rows.len(),
+            _ => 0,
+        };
+        if supplied as u64 >= count {
+            return Ok(());
+        }
+        let url = self
+            .connection
+            .endpoint(&format!("api/issues/{issue_id}/comments"))
+            .map_err(|_| TrackerUnavailableReason::ConnectionUnavailable)?;
+        let header = self
+            .token
+            .bearer_header_value()
+            .map_err(|_| TrackerUnavailableReason::ConnectionUnavailable)?;
+        let mut comments = Vec::new();
+        while comments.len() < count as usize {
+            let top = (count as usize - comments.len()).min(ISSUE_COMMENT_PAGE_SIZE).to_string();
+            let skip = comments.len().to_string();
+            let response = self
+                .client
+                .get(url.clone())
+                .header(AUTHORIZATION, header.clone())
+                .query(&[
+                    ("fields", ISSUE_COMMENT_FIELDS),
+                    ("$top", top.as_str()),
+                    ("$skip", skip.as_str()),
+                ])
+                .send()
+                .await
+                .map_err(|_| TrackerUnavailableReason::Network)?;
+            match response.status() {
+                StatusCode::OK => {}
+                StatusCode::TOO_MANY_REQUESTS => {
+                    return Err(TrackerUnavailableReason::RateLimited {
+                        retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+                    });
+                }
+                _ => return Err(TrackerUnavailableReason::ConnectionUnavailable),
+            }
+            let body = read_body(response).await?;
+            let rows = wire::root_list(&body, "comments")
+                .map_err(|_| TrackerUnavailableReason::InvalidResponse)?;
+            if rows.is_empty() || comments.len() + rows.len() > parser::MAX_COMMENTS {
+                return set_issue_comments(value, Value::Null);
+            }
+            comments.extend(rows.iter().cloned());
+        }
+        set_issue_comments(value, Value::Array(comments))
     }
 
     fn unavailable(&self, issue_id: &str, reason: TrackerUnavailableReason) -> TrackerIssueOutcome {
@@ -383,25 +568,43 @@ impl TrackerClient {
     }
 }
 
-pub struct VerifiedTrackerConnection(TrackerClient);
+fn set_issue_comments(
+    value: &mut Value,
+    comments: Value,
+) -> std::result::Result<(), TrackerUnavailableReason> {
+    let issue = value.as_object_mut().ok_or(TrackerUnavailableReason::InvalidResponse)?;
+    issue.insert("comments".to_owned(), comments);
+    Ok(())
+}
 
-impl VerifiedTrackerConnection {
-    pub fn save_credentials(self) -> Result<()> {
-        credentials::save(&self.0.connection, &self.0.token)
+fn list_response_failure(response: &Response) -> Option<TrackerIssueListFailure> {
+    match response.status() {
+        StatusCode::OK => None,
+        StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
+        StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
+        StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited {
+            retry_after_seconds: issue_retry_after::cooldown(response.headers()),
+        }),
+        _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
     }
 }
 
-pub async fn verify(
-    connection: &TrackerConnection,
-    token: ApiToken,
-) -> Result<VerifiedTrackerConnection> {
-    let client = TrackerClient::new(ValidatedTrackerConnection::new(connection)?, token)?;
-    client.verify_account().await?;
-    Ok(VerifiedTrackerConnection(client))
+fn issue_list_failure(error: &Error) -> TrackerIssueListFailure {
+    match error {
+        Error::ProviderResponseField { field_path } => {
+            TrackerIssueListFailure::InvalidResponseField { field_path: field_path.clone() }
+        }
+        _ => TrackerIssueListFailure::InvalidResponse,
+    }
 }
 
-pub fn disconnect(connection: &TrackerConnection) -> Result<()> {
-    credentials::disconnect(&ValidatedTrackerConnection::new(connection)?)
+fn issue_unavailable_reason(error: &Error) -> TrackerUnavailableReason {
+    match error {
+        Error::ProviderResponseField { field_path } => {
+            TrackerUnavailableReason::InvalidResponseField { field_path: field_path.clone() }
+        }
+        _ => TrackerUnavailableReason::InvalidResponse,
+    }
 }
 
 async fn read_body(mut response: Response) -> std::result::Result<Value, TrackerUnavailableReason> {

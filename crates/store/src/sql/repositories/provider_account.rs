@@ -1,203 +1,142 @@
-use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::DbProviderAccount;
-use crate::sql::error::{bounded_value, list_limit_exceeded, map_backend_error};
-use crate::sql::limits::{
-    LIST_OVERFLOW_PROBE_ROWS, PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+use crate::engine::{
+    PROVIDER_ACCOUNTS, PROVIDER_ACCOUNTS_BY_HOST, PROVIDER_ACCOUNTS_BY_NATURAL_KEY, RecordKey,
+    Snapshot, WriteSet,
 };
-use crate::sql::records::{ProviderAccountRecord, fold_login, validate_provider_origin};
-use crate::sql::tables::PROVIDER_ACCOUNT_TABLE;
+use crate::sql::error::bounded_value;
+use crate::sql::limits::{PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT};
+use crate::sql::records::{ProviderAccountRecord, fold_login};
+use crate::sql::repositories::engine_limits::within_limit;
+use crate::sql::subjects::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::{ProviderHost, RecordId, StoredProviderKind};
 
 const UPSERT_OPERATION: &str = "provider_account_upsert";
 const LIST_OPERATION: &str = "provider_account_list";
 const FIND_OPERATION: &str = "provider_account_find";
-const CONFORMANCE_OPERATION: &str = "provider_account_host_conformance";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider account natural key is already recorded against another record";
-const HOST_NOT_NORMALIZED: &str = "stored provider account host is not normalized";
 const ACCOUNT_LIMIT_EXCEEDED: &str = "provider account count exceeds configured limit";
 
-pub(crate) struct ProviderAccountRepository;
+fn account_key(id: &RecordId) -> RecordKey {
+    RecordKey::new().text(id.as_str())
+}
 
-impl ProviderAccountRepository {
-    // see NGG-344: the host column predates ProviderHost, so a row the type
-    // cannot hold is named here instead of failing every read of the table.
-    pub(crate) fn verify_host_conformance(conn: &mut SqliteConnection) -> Result<()> {
-        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
+fn natural_key(
+    provider_kind: StoredProviderKind,
+    host: &ProviderHost,
+    origin: &str,
+    remote_account_id: &str,
+) -> RecordKey {
+    RecordKey::new()
+        .text(provider_kind.as_str())
+        .text(host.as_str())
+        .text(origin)
+        .text(remote_account_id)
+}
 
-        let stored = provider_account_dsl::provider_account
-            .select((
-                provider_account_dsl::id,
-                provider_account_dsl::host,
-                provider_account_dsl::origin,
-            ))
-            .load_iter::<(RecordId, String, String), _>(conn)
-            .map_err(|error| {
-                map_backend_error(CONFORMANCE_OPERATION, PROVIDER_ACCOUNT_TABLE, error)
-            })?;
-        for row in stored {
-            let (id, host, origin) = row.map_err(|error| {
-                map_backend_error(CONFORMANCE_OPERATION, PROVIDER_ACCOUNT_TABLE, error)
-            })?;
-            let normalized = ProviderHost::parse(&host)
-                .map_err(|error| non_conforming_host(&id, &host, &error.to_string()))?;
-            if normalized.as_str() != host {
-                return Err(non_conforming_host(&id, &host, HOST_NOT_NORMALIZED));
-            }
-            validate_provider_origin(&normalized, &origin)
-                .map_err(|error| non_conforming_host(&id, &host, &error.to_string()))?;
-        }
-        Ok(())
+fn record_natural_key(record: &ProviderAccountRecord) -> RecordKey {
+    natural_key(record.provider_kind, &record.host, &record.origin, &record.remote_account_id)
+}
+
+fn host_key(host: &ProviderHost, id: &RecordId) -> RecordKey {
+    RecordKey::new().text(host.as_str()).text(id.as_str())
+}
+
+fn all_accounts(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
+    Ok(snapshot
+        .scan_prefix(&PROVIDER_ACCOUNTS, &RecordKey::new())?
+        .into_iter()
+        .map(|(_, record)| record.value)
+        .collect())
+}
+
+pub(crate) fn stage_upsert(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    record: &ProviderAccountRecord,
+) -> Result<()> {
+    record.validated()?;
+    let record =
+        ProviderAccountRecord { login: record.login.as_deref().map(fold_login), ..record.clone() };
+    let key = record_natural_key(&record);
+    if let Some(owner) = snapshot.get(&PROVIDER_ACCOUNTS_BY_NATURAL_KEY, &key)?
+        && owner.value != record.id
+    {
+        return Err(Error::Validation {
+            reason: format!("{KEY_OWNED_ELSEWHERE}: {}", bounded_value(record.host.as_str())),
+        });
     }
-
-    pub(crate) fn upsert(
-        conn: &mut SqliteConnection,
-        record: &ProviderAccountRecord,
-    ) -> Result<()> {
-        record.validated()?;
-        let record = ProviderAccountRecord {
-            login: record.login.as_deref().map(fold_login),
-            ..record.clone()
-        };
-        Self::upsert_record(conn, &record)
-    }
-
-    fn upsert_record(conn: &mut SqliteConnection, record: &ProviderAccountRecord) -> Result<()> {
-        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
-
-        let owner: Option<RecordId> = provider_account_dsl::provider_account
-            .filter(provider_account_dsl::provider_kind.eq(record.provider_kind))
-            .filter(provider_account_dsl::host.eq(&record.host))
-            .filter(provider_account_dsl::origin.eq(&record.origin))
-            .filter(provider_account_dsl::remote_account_id.eq(&record.remote_account_id))
-            .select(provider_account_dsl::id)
-            .first(conn)
-            .optional()
-            .map_err(|error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
-        if owner.is_some_and(|existing| existing != record.id) {
-            return Err(Error::Validation {
-                reason: format!("{KEY_OWNED_ELSEWHERE}: {}", bounded_value(record.host.as_str())),
-            });
+    match find(snapshot, &record.id)? {
+        Some(prior) => {
+            writes.delete(&PROVIDER_ACCOUNTS_BY_NATURAL_KEY, &record_natural_key(&prior))?;
+            writes.delete(&PROVIDER_ACCOUNTS_BY_HOST, &host_key(&prior.host, &prior.id))?;
         }
-
-        let updated = diesel::update(provider_account_dsl::provider_account.find(&record.id))
-            .set((
-                provider_account_dsl::provider_kind.eq(record.provider_kind),
-                provider_account_dsl::deployment.eq(record.deployment),
-                provider_account_dsl::host.eq(&record.host),
-                provider_account_dsl::origin.eq(&record.origin),
-                provider_account_dsl::remote_account_id.eq(&record.remote_account_id),
-                provider_account_dsl::credential_reference.eq(&record.credential_reference),
-                provider_account_dsl::login.eq(record.login.as_deref()),
-            ))
-            .execute(conn)
-            .map_err(|error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
-        if updated == 0 {
-            let account_count: i64 =
-                provider_account_dsl::provider_account.count().get_result(conn).map_err(
-                    |error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error),
-                )?;
-            if account_count >= PROVIDER_ACCOUNT_LIST_LIMIT {
+        None => {
+            let capacity = usize::try_from(PROVIDER_ACCOUNT_LIST_LIMIT)
+                .map_err(|_| Error::Validation { reason: ACCOUNT_LIMIT_EXCEEDED.to_owned() })?;
+            if all_accounts(snapshot)?.len() >= capacity {
                 return Err(Error::Store {
                     operation: UPSERT_OPERATION,
                     table: PROVIDER_ACCOUNT_TABLE.to_string(),
                     detail: ACCOUNT_LIMIT_EXCEEDED.to_string(),
                 });
             }
-            diesel::insert_into(provider_account_dsl::provider_account)
-                .values(DbProviderAccount::from_record(record))
-                .execute(conn)
-                .map_err(|error| {
-                    map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error)
-                })?;
         }
-        Ok(())
     }
-
-    pub(crate) fn list(conn: &mut SqliteConnection) -> Result<Vec<ProviderAccountRecord>> {
-        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
-
-        let rows: Vec<DbProviderAccount> = provider_account_dsl::provider_account
-            .select(DbProviderAccount::as_select())
-            .order(provider_account_dsl::host.asc())
-            .limit(PROVIDER_ACCOUNT_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
-            .load(conn)
-            .map_err(|error| map_backend_error(LIST_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
-        if rows.len() > PROVIDER_ACCOUNT_LIST_LIMIT as usize {
-            return Err(list_limit_exceeded(
-                LIST_OPERATION,
-                PROVIDER_ACCOUNT_TABLE,
-                PROVIDER_ACCOUNT_LIST_LIMIT,
-            ));
-        }
-        Ok(rows.into_iter().map(DbProviderAccount::into_record).collect())
-    }
-
-    pub(crate) fn find(
-        conn: &mut SqliteConnection,
-        id: &RecordId,
-    ) -> Result<Option<ProviderAccountRecord>> {
-        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
-
-        let row: Option<DbProviderAccount> = provider_account_dsl::provider_account
-            .find(id)
-            .select(DbProviderAccount::as_select())
-            .first(conn)
-            .optional()
-            .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
-        Ok(row.map(DbProviderAccount::into_record))
-    }
-
-    // see NGG-344: multiple accounts share UNIQUE(provider_kind, host,
-    // remote_account_id), so a host may resolve to several connected
-    // accounts; callers must treat more than one as ambiguous, never pick.
-    pub(crate) fn find_all_by_host(
-        conn: &mut SqliteConnection,
-        host: &ProviderHost,
-    ) -> Result<Vec<ProviderAccountRecord>> {
-        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
-
-        let rows: Vec<DbProviderAccount> = provider_account_dsl::provider_account
-            .filter(provider_account_dsl::host.eq(host))
-            .select(DbProviderAccount::as_select())
-            .order(provider_account_dsl::id.asc())
-            .limit(PROVIDER_ACCOUNT_PER_HOST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
-            .load(conn)
-            .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
-        if rows.len() > PROVIDER_ACCOUNT_PER_HOST_LIMIT as usize {
-            return Err(list_limit_exceeded(
-                FIND_OPERATION,
-                PROVIDER_ACCOUNT_TABLE,
-                PROVIDER_ACCOUNT_PER_HOST_LIMIT,
-            ));
-        }
-        Ok(rows.into_iter().map(DbProviderAccount::into_record).collect())
-    }
-
-    pub(crate) fn find_by_natural_key(
-        conn: &mut SqliteConnection,
-        provider_kind: StoredProviderKind,
-        host: &ProviderHost,
-        origin: &str,
-        remote_account_id: &str,
-    ) -> Result<Option<ProviderAccountRecord>> {
-        use crate::sql::schema::provider_account::dsl as provider_account_dsl;
-
-        let row: Option<DbProviderAccount> = provider_account_dsl::provider_account
-            .filter(provider_account_dsl::provider_kind.eq(provider_kind))
-            .filter(provider_account_dsl::host.eq(host))
-            .filter(provider_account_dsl::origin.eq(origin))
-            .filter(provider_account_dsl::remote_account_id.eq(remote_account_id))
-            .select(DbProviderAccount::as_select())
-            .first(conn)
-            .optional()
-            .map_err(|error| map_backend_error(FIND_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
-        Ok(row.map(DbProviderAccount::into_record))
-    }
+    writes.put(&PROVIDER_ACCOUNTS, &account_key(&record.id), &record)?;
+    writes.put(&PROVIDER_ACCOUNTS_BY_NATURAL_KEY, &key, &record.id)?;
+    writes.put(&PROVIDER_ACCOUNTS_BY_HOST, &host_key(&record.host, &record.id), &record.id)
 }
 
-fn non_conforming_host(id: &RecordId, host: &str, detail: &str) -> Error {
-    Error::Validation { reason: format!("{detail}: id {id}, host {}", bounded_value(host)) }
+pub(crate) fn list(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
+    let mut records = all_accounts(snapshot)?;
+    within_limit(
+        records.len(),
+        PROVIDER_ACCOUNT_LIST_LIMIT,
+        LIST_OPERATION,
+        PROVIDER_ACCOUNT_TABLE,
+    )?;
+    records.sort_by(|left, right| (&left.host, &left.id).cmp(&(&right.host, &right.id)));
+    Ok(records)
+}
+
+pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ProviderAccountRecord>> {
+    Ok(snapshot.get(&PROVIDER_ACCOUNTS, &account_key(id))?.map(|record| record.value))
+}
+
+pub(crate) fn find_all_by_host(
+    snapshot: &Snapshot,
+    host: &ProviderHost,
+) -> Result<Vec<ProviderAccountRecord>> {
+    let entries =
+        snapshot.scan_prefix(&PROVIDER_ACCOUNTS_BY_HOST, &RecordKey::new().text(host.as_str()))?;
+    within_limit(
+        entries.len(),
+        PROVIDER_ACCOUNT_PER_HOST_LIMIT,
+        FIND_OPERATION,
+        PROVIDER_ACCOUNT_TABLE,
+    )?;
+    let mut records = Vec::with_capacity(entries.len());
+    for (_, entry) in entries {
+        records.extend(find(snapshot, &entry.value)?);
+    }
+    records.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(records)
+}
+
+pub(crate) fn find_by_natural_key(
+    snapshot: &Snapshot,
+    provider_kind: StoredProviderKind,
+    host: &ProviderHost,
+    origin: &str,
+    remote_account_id: &str,
+) -> Result<Option<ProviderAccountRecord>> {
+    match snapshot.get(
+        &PROVIDER_ACCOUNTS_BY_NATURAL_KEY,
+        &natural_key(provider_kind, host, origin, remote_account_id),
+    )? {
+        Some(owner) => find(snapshot, &owner.value),
+        None => Ok(None),
+    }
 }

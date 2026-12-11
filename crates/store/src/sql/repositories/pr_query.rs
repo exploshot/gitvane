@@ -1,60 +1,28 @@
-use diesel::dsl::{InnerJoinQuerySource, not};
-use diesel::expression::BoxableExpression;
-use diesel::prelude::*;
-use diesel::sql_types::Bool;
-use diesel::sqlite::Sqlite;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
 use shared_errors::{Error, Result};
 use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery};
 
-use crate::sql::db_models::DbPullRequest;
-use crate::sql::error::map_backend_error;
+use crate::engine::Snapshot;
+use crate::sql::db_models::PullRequestFilterView;
 use crate::sql::filter::stored_pull_request_state;
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::presets::CURRENT_ACCOUNT_IDENTITY;
-use crate::sql::records::{PullRequestRecord, fold_login};
-use crate::sql::schema::provider_account::dsl as provider_account_dsl;
-use crate::sql::schema::provider_account_team::dsl as provider_account_team_dsl;
-use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
-use crate::sql::schema::pull_request::dsl as pull_request_dsl;
-use crate::sql::schema::pull_request_reviewer::dsl as pull_request_reviewer_dsl;
-use crate::sql::tables::PULL_REQUEST_TABLE;
-use crate::sql::types::{PullRequestReviewerKind, PullRequestReviewerState, RecordId};
+use crate::sql::provider_account_teams;
+use crate::sql::records::{ProviderRepositoryRecord, PullRequestRecord, fold_login};
+use crate::sql::repositories::{
+    provider_account, provider_repository, pull_request, pull_request_reviewer, repository,
+    repository_provider_link,
+};
+use crate::sql::stack_group;
+use crate::sql::types::{
+    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, RecordId,
+};
 
-const LIST_OPERATION: &str = "pull_request_filter_list";
 const LABEL_ENCODE_FAILURE: &str = "pull request label filter could not be encoded";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "pull request list limit is unrepresentable as usize";
-const FULL_PATH_SEPARATOR: &str = "/";
-const FULL_PATH_PREFIX_POSITION: i32 = 1;
-const STACKED_ON_MY_BRANCHES_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = ";
-const STACKED_ON_MY_BRANCHES_SQL_SUFFIX: &str =
-    " AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id)";
-const ASSIGNED_TO_ME_SQL: &str = "pull_request.assignees_json IS NOT NULL AND instr(lower(pull_request.assignees_json), json_quote((SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id))) > 0";
-const REVIEW_REQUESTED_ME_SQL: &str = "(EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'user' AND reviewer.review_state IN ('requested', 'pending') AND reviewer.reviewer_login = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id)) OR EXISTS (SELECT 1 FROM pull_request_reviewer AS reviewer JOIN provider_account_team AS team ON team.team_slug = reviewer.reviewer_login WHERE reviewer.pull_request_id = pull_request.id AND reviewer.reviewer_kind = 'team' AND reviewer.review_state IN ('requested', 'pending') AND team.provider_account_id = provider_repository.provider_account_id AND instr(lower(provider_repository.full_path), team.organization_login || '/') = 1))";
-const STACKED_ON_MY_BRANCHES_ME_SQL: &str = "pull_request.base_ref_name IS NOT NULL AND (EXISTS (SELECT 1 FROM pull_request AS parent WHERE parent.provider_repository_id = pull_request.provider_repository_id AND parent.state = 'open' AND lower(parent.author) = (SELECT login FROM provider_account WHERE id = provider_repository.provider_account_id) AND parent.head_ref_name = pull_request.base_ref_name AND parent.id <> pull_request.id) OR EXISTS (SELECT 1 FROM stack_node AS node JOIN stack AS local_stack ON local_stack.id = node.stack_id JOIN repository AS local_repo ON local_repo.canonical_git_dir = local_stack.repository_identity JOIN repository_provider_link AS link ON link.provider_repository_id = pull_request.provider_repository_id WHERE node.branch_name = pull_request.base_ref_name AND link.local_repository_id = local_repo.id))";
-
-diesel::define_sql_function! {
-    #[sql_name = "lower"]
-    fn ascii_lower(value: diesel::sql_types::Text) -> diesel::sql_types::Text;
-}
-
-diesel::define_sql_function! {
-    fn instr(
-        haystack: diesel::sql_types::Text,
-        needle: diesel::sql_types::Text,
-    ) -> diesel::sql_types::Integer;
-}
-
-pub(crate) type FilterSource = InnerJoinQuerySource<
-    crate::sql::schema::pull_request::table,
-    crate::sql::schema::provider_repository::table,
->;
-pub(crate) type FilterPredicate = Box<dyn BoxableExpression<FilterSource, Sqlite, SqlType = Bool>>;
-
-#[derive(Clone, Copy)]
-enum GroupKind {
-    And,
-    Or,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPrViewMatches {
@@ -75,259 +43,332 @@ pub struct SavedPrViewMatchCount {
     pub truncated: bool,
 }
 
-pub(crate) struct PrQueryRepository;
-
-impl PrQueryRepository {
-    pub(crate) fn list_matching_scoped(
-        conn: &mut SqliteConnection,
-        scope: Option<&[RecordId]>,
-        filter: &PrQuery,
-    ) -> Result<SavedPrViewMatches> {
-        filter.validated()?;
-        if let Some(accounts) = scope
-            && accounts.is_empty()
-        {
-            return Ok(SavedPrViewMatches {
-                pull_requests: Vec::new(),
-                repositories: Vec::new(),
-                truncated: false,
-            });
-        }
-        let predicate = translate(filter)?;
-        let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT)
-            .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
-        let query_limit = PULL_REQUEST_LIST_LIMIT + 1;
-        let mut query = pull_request_dsl::pull_request
-            .inner_join(provider_repository_dsl::provider_repository)
-            .filter(predicate)
-            .into_boxed();
-
-        if let Some(accounts) = scope {
-            let account_ids: Vec<&str> = accounts.iter().map(RecordId::as_str).collect();
-            query = query.filter(provider_repository_dsl::provider_account_id.eq_any(account_ids));
-        }
-
-        let mut rows: Vec<(DbPullRequest, String, String)> = query
-            .select((
-                DbPullRequest::as_select(),
-                provider_repository_dsl::remote_repository_id,
-                provider_repository_dsl::full_path,
-            ))
-            .order(pull_request_dsl::number.desc())
-            .then_order_by(pull_request_dsl::id.desc())
-            .limit(query_limit)
-            .load(conn)
-            .map_err(|error| map_backend_error(LIST_OPERATION, PULL_REQUEST_TABLE, error))?;
-
-        let truncated = rows.len() > limit;
-        if truncated {
-            rows.truncate(limit);
-        }
-
-        let mut pull_requests = Vec::with_capacity(rows.len());
-        let mut repositories = Vec::with_capacity(rows.len());
-        for (row, remote_id, full_path) in rows {
-            pull_requests.push(row.into_record()?);
-            repositories.push(SavedPrViewRepository { remote_id, full_path });
-        }
-
-        Ok(SavedPrViewMatches { pull_requests, repositories, truncated })
-    }
-
-    pub(crate) fn count_matching_scoped(
-        conn: &mut SqliteConnection,
-        scope: Option<&[RecordId]>,
-        filter: &PrQuery,
-    ) -> Result<SavedPrViewMatchCount> {
-        let matches = Self::list_matching_scoped(conn, scope, filter)?;
-        let matched = i64::try_from(matches.pull_requests.len())
-            .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
-        Ok(SavedPrViewMatchCount { matched, truncated: matches.truncated })
-    }
+pub(crate) struct QueryEvaluator<'a> {
+    snapshot: &'a Snapshot,
+    local_branches: BTreeMap<RecordId, BTreeSet<String>>,
+    siblings: RefCell<BTreeMap<RecordId, Rc<Vec<PullRequestFilterView>>>>,
+    account_logins: BTreeMap<RecordId, Option<String>>,
 }
 
-pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
-    translate_polarity(query, true)
-}
+impl<'a> QueryEvaluator<'a> {
+    pub(crate) fn new(snapshot: &'a Snapshot) -> Result<Self> {
+        Ok(Self {
+            snapshot,
+            local_branches: local_stack_branches(snapshot)?,
+            siblings: RefCell::new(BTreeMap::new()),
+            account_logins: provider_account::list(snapshot)?
+                .into_iter()
+                .map(|account| (account.id, account.login))
+                .collect(),
+        })
+    }
 
-fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate> {
-    match query {
-        PrQuery::And(children) => {
-            combine(children, if positive { GroupKind::And } else { GroupKind::Or }, positive)
+    pub(crate) fn matches(
+        &self,
+        repository: &ProviderRepositoryRecord,
+        pull_request: &PullRequestFilterView,
+        query: &PrQuery,
+    ) -> Result<bool> {
+        self.evaluate(repository, pull_request, query, true)
+    }
+
+    fn siblings_of(&self, repository_id: &RecordId) -> Result<Rc<Vec<PullRequestFilterView>>> {
+        if let Some(cached) = self.siblings.borrow().get(repository_id) {
+            return Ok(Rc::clone(cached));
         }
-        PrQuery::Or(children) => {
-            combine(children, if positive { GroupKind::Or } else { GroupKind::And }, positive)
-        }
-        PrQuery::Not(inner) => translate_polarity(inner, !positive),
-        PrQuery::Author(name) => {
-            let matched = Box::new(pull_request_dsl::author.eq(name.clone()).assume_not_null());
-            let missing = Box::new(pull_request_dsl::author.is_null());
-            Ok(two_valued_nullable(matched, missing, positive))
-        }
-        PrQuery::State(state) => {
-            let stored = stored_pull_request_state(state);
-            let predicate = pull_request_dsl::state.eq(stored);
-            Ok(polarity(Box::new(predicate), positive))
-        }
-        PrQuery::Label(label) => {
-            let needle = label_needle(label)?;
-            let matched =
-                Box::new(instr(pull_request_dsl::labels_json.assume_not_null(), needle).gt(0));
-            let missing = Box::new(pull_request_dsl::labels_json.is_null());
-            Ok(two_valued_nullable(matched, missing, positive))
-        }
-        PrQuery::RepoPattern(text) => {
-            let needle = text.clone();
-            let predicate = instr(provider_repository_dsl::display_name, needle).gt(0);
-            Ok(polarity(Box::new(predicate), positive))
-        }
-        PrQuery::RepoIdEquals(text) => {
-            let predicate = provider_repository_dsl::id.eq(text.clone());
-            Ok(polarity(Box::new(predicate), positive))
-        }
-        PrQuery::TitleContains(text) => {
-            let needle = text.clone();
-            let predicate = instr(pull_request_dsl::title, needle).gt(0);
-            Ok(polarity(Box::new(predicate), positive))
-        }
-        PrQuery::HeadOidEquals(text) => {
-            let predicate = pull_request_dsl::head_oid.eq(text.clone());
-            Ok(polarity(Box::new(predicate), positive))
-        }
-        PrQuery::ReviewRequested(login) => {
-            if login == CURRENT_ACCOUNT_IDENTITY {
-                return Ok(polarity(
-                    Box::new(diesel::dsl::sql::<Bool>(REVIEW_REQUESTED_ME_SQL)),
+        let loaded = Rc::new(pull_request::filter_views_for_provider_repository(
+            self.snapshot,
+            repository_id,
+        )?);
+        self.siblings.borrow_mut().insert(repository_id.clone(), Rc::clone(&loaded));
+        Ok(loaded)
+    }
+
+    fn evaluate(
+        &self,
+        repository: &ProviderRepositoryRecord,
+        pull_request: &PullRequestFilterView,
+        query: &PrQuery,
+        positive: bool,
+    ) -> Result<bool> {
+        match query {
+            PrQuery::And(children) => {
+                self.group(repository, pull_request, children, positive, positive)
+            }
+            PrQuery::Or(children) => {
+                self.group(repository, pull_request, children, positive, !positive)
+            }
+            PrQuery::Not(inner) => self.evaluate(repository, pull_request, inner, !positive),
+            PrQuery::Author(name) => {
+                Ok(two_valued(pull_request.author.as_ref().map(|author| author == name), positive))
+            }
+            PrQuery::State(state) => {
+                Ok(polarity(pull_request.state == stored_pull_request_state(state), positive))
+            }
+            PrQuery::Label(label) => {
+                let needle = json_needle(label)?;
+                Ok(two_valued(
+                    pull_request.labels_json.as_ref().map(|labels| labels.contains(&needle)),
                     positive,
-                ));
+                ))
             }
-            // see NGG-339: the request must still be outstanding, or an
-            // answered review keeps reading as work the reviewer has yet to do.
-            let outstanding = || {
-                pull_request_reviewer_dsl::review_state
-                    .eq(PullRequestReviewerState::Requested)
-                    .or(pull_request_reviewer_dsl::review_state
-                        .eq(PullRequestReviewerState::Pending))
-            };
-            let requested_of = pull_request_reviewer_dsl::pull_request_reviewer
-                .filter(pull_request_reviewer_dsl::reviewer_login.eq(fold_login(login)))
-                .filter(pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::User))
-                .filter(outstanding())
-                .select(pull_request_reviewer_dsl::pull_request_id);
-            // see NGG-359
-            let requested_of_team = pull_request_reviewer_dsl::pull_request_reviewer
-                .inner_join(
-                    provider_account_team_dsl::provider_account_team
-                        .on(provider_account_team_dsl::team_slug
-                            .eq(pull_request_reviewer_dsl::reviewer_login)),
-                )
-                .filter(pull_request_reviewer_dsl::reviewer_kind.eq(PullRequestReviewerKind::Team))
-                .filter(outstanding())
-                .filter(
-                    provider_account_team_dsl::provider_account_id
-                        .eq(provider_repository_dsl::provider_account_id),
-                )
-                .filter(
-                    instr(
-                        ascii_lower(provider_repository_dsl::full_path),
-                        provider_account_team_dsl::organization_login.concat(FULL_PATH_SEPARATOR),
-                    )
-                    .eq(FULL_PATH_PREFIX_POSITION),
-                )
-                .select(pull_request_reviewer_dsl::pull_request_id);
-            let accounts_signed_in_as = provider_account_dsl::provider_account
-                .filter(provider_account_dsl::login.eq(fold_login(login)))
-                .select(provider_account_dsl::id);
-            let team_predicate = pull_request_dsl::id
-                .eq_any(requested_of_team)
-                .and(provider_repository_dsl::provider_account_id.eq_any(accounts_signed_in_as));
-            let predicate = pull_request_dsl::id.eq_any(requested_of).or(team_predicate);
-            Ok(polarity(Box::new(predicate), positive))
-        }
-        PrQuery::Assignee(login) => {
-            if login == CURRENT_ACCOUNT_IDENTITY {
-                let matched = Box::new(diesel::dsl::sql::<Bool>(ASSIGNED_TO_ME_SQL));
-                let missing = Box::new(pull_request_dsl::assignees_json.is_null());
-                return Ok(three_valued_nullable(matched, missing, positive));
+            PrQuery::RepoPattern(text) => {
+                Ok(polarity(repository.display_name.contains(text.as_str()), positive))
             }
-            let needle = label_needle(&fold_login(login))?;
-            let matched = Box::new(
-                instr(ascii_lower(pull_request_dsl::assignees_json.assume_not_null()), needle)
-                    .gt(0),
-            );
-            let missing = Box::new(pull_request_dsl::assignees_json.is_null());
-            Ok(three_valued_nullable(matched, missing, positive))
-        }
-        PrQuery::CiStatus(status) => {
-            let matched = Box::new(
-                pull_request_dsl::ci_status.eq(status.to_ascii_lowercase()).assume_not_null(),
-            );
-            let missing = Box::new(pull_request_dsl::ci_status.is_null());
-            Ok(three_valued_nullable(matched, missing, positive))
-        }
-        PrQuery::HasConflict(value) => {
-            let matched = Box::new(pull_request_dsl::has_conflict.eq(*value).assume_not_null());
-            let missing = Box::new(pull_request_dsl::has_conflict.is_null());
-            Ok(three_valued_nullable(matched, missing, positive))
-        }
-        PrQuery::IsStacked(value) => {
-            let matched = Box::new(pull_request_dsl::is_stacked.eq(*value).assume_not_null());
-            let missing = Box::new(pull_request_dsl::is_stacked.is_null());
-            Ok(three_valued_nullable(matched, missing, positive))
-        }
-        PrQuery::StackedOnMyBranches(login) => {
-            if login == CURRENT_ACCOUNT_IDENTITY {
-                let matched = Box::new(diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_ME_SQL));
-                let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
-                return Ok(three_valued_nullable(matched, missing, positive));
+            PrQuery::RepoIdEquals(text) => {
+                Ok(polarity(repository.id.as_str() == text.as_str(), positive))
             }
-            let matched = Box::new(
-                diesel::dsl::sql::<Bool>(STACKED_ON_MY_BRANCHES_SQL)
-                    .bind::<diesel::sql_types::Text, _>(fold_login(login))
-                    .sql(STACKED_ON_MY_BRANCHES_SQL_SUFFIX),
-            );
-            let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
-            Ok(three_valued_nullable(matched, missing, positive))
+            PrQuery::TitleContains(text) => {
+                Ok(polarity(pull_request.title.contains(text.as_str()), positive))
+            }
+            PrQuery::HeadOidEquals(text) => {
+                Ok(polarity(pull_request.head_oid.as_str() == text.as_str(), positive))
+            }
+            PrQuery::ReviewRequested(login) => {
+                Ok(polarity(self.review_requested(repository, pull_request, login)?, positive))
+            }
+            PrQuery::Assignee(login) => {
+                let Some(assignees) = pull_request.assignees_json.as_ref() else {
+                    return Ok(false);
+                };
+                let matched = match self.target_login(repository, login) {
+                    Some(target) => assignees.to_ascii_lowercase().contains(&json_needle(&target)?),
+                    None => false,
+                };
+                Ok(polarity(matched, positive))
+            }
+            PrQuery::CiStatus(status) => Ok(pull_request
+                .ci_status
+                .as_ref()
+                .is_some_and(|stored| polarity(*stored == status.to_ascii_lowercase(), positive))),
+            PrQuery::HasConflict(value) => Ok(pull_request
+                .has_conflict
+                .is_some_and(|stored| polarity(stored == *value, positive))),
+            PrQuery::IsStacked(value) => Ok(pull_request
+                .is_stacked
+                .is_some_and(|stored| polarity(stored == *value, positive))),
+            PrQuery::StackedOnMyBranches(login) => {
+                let Some(base) = pull_request.base_ref_name.as_deref() else {
+                    return Ok(false);
+                };
+                let matched = self.stacked_on(repository, pull_request, login, base)?;
+                Ok(polarity(matched, positive))
+            }
         }
+    }
+
+    fn group(
+        &self,
+        repository: &ProviderRepositoryRecord,
+        pull_request: &PullRequestFilterView,
+        children: &[PrQuery],
+        positive: bool,
+        all: bool,
+    ) -> Result<bool> {
+        if children.is_empty() {
+            return Err(Error::Validation { reason: PR_QUERY_EMPTY_GROUP.to_string() });
+        }
+        for child in children {
+            if self.evaluate(repository, pull_request, child, positive)? != all {
+                return Ok(!all);
+            }
+        }
+        Ok(all)
+    }
+
+    fn account_login(&self, repository: &ProviderRepositoryRecord) -> Option<String> {
+        self.account_logins.get(&repository.provider_account_id).cloned().flatten()
+    }
+
+    fn target_login(&self, repository: &ProviderRepositoryRecord, login: &str) -> Option<String> {
+        if login == CURRENT_ACCOUNT_IDENTITY {
+            self.account_login(repository)
+        } else {
+            Some(fold_login(login))
+        }
+    }
+
+    fn review_requested(
+        &self,
+        repository: &ProviderRepositoryRecord,
+        pull_request: &PullRequestFilterView,
+        login: &str,
+    ) -> Result<bool> {
+        let current = login == CURRENT_ACCOUNT_IDENTITY;
+        let target = self.target_login(repository, login);
+        let mut outstanding =
+            pull_request_reviewer::recorded_for_pull_request(self.snapshot, &pull_request.id)?;
+        outstanding.retain(|reviewer| {
+            matches!(
+                reviewer.state,
+                PullRequestReviewerState::Requested | PullRequestReviewerState::Pending
+            )
+        });
+        let user_requested = outstanding.iter().any(|reviewer| {
+            reviewer.kind == PullRequestReviewerKind::User
+                && target.as_deref() == Some(reviewer.login.as_str())
+        });
+        if user_requested || (!current && self.account_login(repository) != target) {
+            return Ok(user_requested);
+        }
+        let organizations = provider_account_teams::team_organizations(&repository.full_path);
+        for reviewer in &outstanding {
+            if reviewer.kind != PullRequestReviewerKind::Team {
+                continue;
+            }
+            for organization in &organizations {
+                if provider_account_teams::has_team(
+                    self.snapshot,
+                    &repository.provider_account_id,
+                    organization,
+                    &reviewer.login,
+                )? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn stacked_on(
+        &self,
+        repository: &ProviderRepositoryRecord,
+        pull_request: &PullRequestFilterView,
+        login: &str,
+        base: &str,
+    ) -> Result<bool> {
+        let current = login == CURRENT_ACCOUNT_IDENTITY;
+        if let Some(target) = self.target_login(repository, login) {
+            let siblings = self.siblings_of(&repository.id)?;
+            let on_open_parent = siblings.iter().any(|parent| {
+                parent.id != pull_request.id
+                    && parent.state == PullRequestState::Open
+                    && parent.head_ref_name.as_deref() == Some(base)
+                    && parent.author.as_ref().is_some_and(|author| fold_login(author) == target)
+            });
+            if on_open_parent {
+                return Ok(true);
+            }
+        }
+        Ok(current
+            && self
+                .local_branches
+                .get(&repository.id)
+                .is_some_and(|branches| branches.contains(base)))
     }
 }
 
-fn two_valued_nullable(
-    matched: FilterPredicate,
-    missing: FilterPredicate,
-    positive: bool,
-) -> FilterPredicate {
-    if positive { Box::new(not(missing).and(matched)) } else { Box::new(missing.or(not(matched))) }
-}
-
-fn three_valued_nullable(
-    matched: FilterPredicate,
-    missing: FilterPredicate,
-    positive: bool,
-) -> FilterPredicate {
-    Box::new(not(missing).and(polarity(matched, positive)))
-}
-
-fn polarity(predicate: FilterPredicate, positive: bool) -> FilterPredicate {
-    if positive { predicate } else { Box::new(not(predicate)) }
-}
-
-fn combine(children: &[PrQuery], kind: GroupKind, positive: bool) -> Result<FilterPredicate> {
-    let (first, rest) = children
-        .split_first()
-        .ok_or_else(|| Error::Validation { reason: PR_QUERY_EMPTY_GROUP.to_string() })?;
-    let mut accumulated = translate_polarity(first, positive)?;
-    for child in rest {
-        let next = translate_polarity(child, positive)?;
-        accumulated = match kind {
-            GroupKind::And => Box::new(accumulated.and(next)),
-            GroupKind::Or => Box::new(accumulated.or(next)),
+fn local_stack_branches(snapshot: &Snapshot) -> Result<BTreeMap<RecordId, BTreeSet<String>>> {
+    let by_identity = stack_group::branches_by_repository_identity(snapshot)?;
+    let mut branches: BTreeMap<RecordId, BTreeSet<String>> = BTreeMap::new();
+    for local in repository::list(snapshot)? {
+        let Some(stack_branches) = by_identity.get(local.canonical_git_dir.as_str()) else {
+            continue;
         };
+        if let Some(link) = repository_provider_link::find_by_local_repository(snapshot, &local.id)?
+        {
+            branches
+                .entry(link.provider_repository_id)
+                .or_default()
+                .extend(stack_branches.iter().cloned());
+        }
     }
-    Ok(accumulated)
+    Ok(branches)
 }
 
-fn label_needle(label: &str) -> Result<String> {
-    serde_json::to_string(label)
+fn two_valued(matched: Option<bool>, positive: bool) -> bool {
+    match matched {
+        Some(matched) => polarity(matched, positive),
+        None => !positive,
+    }
+}
+
+fn polarity(matched: bool, positive: bool) -> bool {
+    matched == positive
+}
+
+fn json_needle(value: &str) -> Result<String> {
+    serde_json::to_string(value)
         .map_err(|error| Error::Validation { reason: format!("{LABEL_ENCODE_FAILURE}: {error}") })
+}
+
+pub(crate) fn list_matching_scoped(
+    snapshot: &Snapshot,
+    scope: Option<&[RecordId]>,
+    filter: &PrQuery,
+) -> Result<SavedPrViewMatches> {
+    filter.validated()?;
+    if scope.is_some_and(<[RecordId]>::is_empty) {
+        return Ok(SavedPrViewMatches {
+            pull_requests: Vec::new(),
+            repositories: Vec::new(),
+            truncated: false,
+        });
+    }
+    let limit = list_limit()?;
+    let mut matched: Vec<(PullRequestFilterView, ProviderRepositoryRecord)> = Vec::new();
+    visit_matching(snapshot, scope, filter, |stored, repository| {
+        matched.push((stored.clone(), repository.clone()));
+        Ok(())
+    })?;
+    matched.sort_by(|(left, _), (right, _)| {
+        right.number.cmp(&left.number).then_with(|| right.id.cmp(&left.id))
+    });
+    let truncated = matched.len() > limit;
+    matched.truncate(limit);
+    let mut pull_requests = Vec::with_capacity(matched.len());
+    let mut repositories = Vec::with_capacity(matched.len());
+    for (stored, repository) in matched {
+        pull_requests.push(pull_request::indexed(snapshot, &stored.id)?.into_record()?);
+        repositories.push(SavedPrViewRepository {
+            remote_id: repository.remote_repository_id,
+            full_path: repository.full_path,
+        });
+    }
+    Ok(SavedPrViewMatches { pull_requests, repositories, truncated })
+}
+
+pub(crate) fn count_matching_scoped(
+    snapshot: &Snapshot,
+    scope: Option<&[RecordId]>,
+    filter: &PrQuery,
+) -> Result<SavedPrViewMatchCount> {
+    filter.validated()?;
+    let limit = list_limit()?;
+    let mut counted: usize = 0;
+    if !scope.is_some_and(<[RecordId]>::is_empty) {
+        visit_matching(snapshot, scope, filter, |_, _| {
+            counted += 1;
+            Ok(())
+        })?;
+    }
+    let matched = i64::try_from(counted.min(limit))
+        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
+    Ok(SavedPrViewMatchCount { matched, truncated: counted > limit })
+}
+
+fn list_limit() -> Result<usize> {
+    usize::try_from(PULL_REQUEST_LIST_LIMIT)
+        .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })
+}
+
+fn visit_matching(
+    snapshot: &Snapshot,
+    scope: Option<&[RecordId]>,
+    filter: &PrQuery,
+    mut visit: impl FnMut(&PullRequestFilterView, &ProviderRepositoryRecord) -> Result<()>,
+) -> Result<()> {
+    let evaluator = QueryEvaluator::new(snapshot)?;
+    for repository in provider_repository::list_active(snapshot)? {
+        if scope.is_some_and(|accounts| !accounts.contains(&repository.provider_account_id)) {
+            continue;
+        }
+        for stored in pull_request::filter_views_for_provider_repository(snapshot, &repository.id)?
+        {
+            if evaluator.matches(&repository, &stored, filter)? {
+                visit(&stored, &repository)?;
+            }
+        }
+    }
+    Ok(())
 }

@@ -1,0 +1,313 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
+
+use crate::atoms::{
+    ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge, caps_title,
+    icon_button, label_badge, markdown_text, meta_text, muted_text, press, surface,
+};
+use crate::copy;
+use crate::element_ids::{
+    PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
+    REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
+    REPO_PR_OPEN_BROWSER_ID,
+};
+use crate::model::{
+    CiInsightsBody, ComparisonView, ManagementConfirmation, PreviewPanelView, PreviewSide,
+    PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
+    RepositoryPullRequestsAction, ReviewTarget, control_block, initials, state_pill,
+};
+use crate::molecules::{assignee_stack, control_button, empty_state, pull_request_action_bar};
+use crate::organisms::{
+    RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, pr_preview_panel,
+    preview_comparison_panel, scrim_modal,
+};
+use crate::theme::{self, ThemeStyle};
+use gpui_base::v_flex;
+
+pub struct PullRequestDetail<'a> {
+    pub row: &'a PullRequestRowView,
+    pub ci: Option<&'a CiInsightsBody>,
+    pub preview: Option<&'a PreviewPanelView>,
+    pub comparison: Option<&'a ComparisonView>,
+    pub bar: PullRequestBarView,
+    pub confirmation: Option<ManagementConfirmation>,
+}
+
+fn section(title: &'static str, body: impl IntoElement) -> Div {
+    section_with_action(title, None, body)
+}
+
+fn section_with_action(
+    title: &'static str,
+    action: Option<AnyElement>,
+    body: impl IntoElement,
+) -> Div {
+    v_flex()
+        .gap_1()
+        .child(
+            div().flex().items_center().justify_between().child(caps_title(title)).children(action),
+        )
+        .child(div().min_w_0().child(body))
+}
+
+fn body_text(text: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(theme::TYPE_ROW_SECONDARY_PX))
+        .line_height(gpui::relative(theme::TYPE_BODY_LINE))
+        .text_color(rgb(theme::palette().text_secondary))
+        .child(text.into())
+}
+
+fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -> Div {
+    let state = row.detail.state.as_ref().map(state_pill);
+    v_flex()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(meta_text(copy::pr_number(row.number)))
+                .child(icon_button(
+                    REPO_PR_OPEN_BROWSER_ID,
+                    IconName::ExternalLink,
+                    copy::REPO_PR_OPEN_BROWSER,
+                    IconButtonKind::Compact,
+                    press(action_click(
+                        on_action,
+                        RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenInBrowser(
+                            ReviewTarget::from_row(row),
+                        )),
+                    )),
+                ))
+                .children(state.map(|pill| badge(pill.label, pill.tone)))
+                .children(row.pills.iter().map(|pill| badge(pill.label.clone(), pill.tone)))
+                .children(
+                    row.detail
+                        .mergeability
+                        .as_ref()
+                        .map(|pill| badge(pill.label.clone(), pill.tone)),
+                ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_size(px(theme::TYPE_TITLE_PX))
+                .line_height(gpui::relative(theme::DETAIL_SUBJECT_LINE_HEIGHT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(SharedString::from(row.title.clone())),
+        )
+}
+
+fn person_row(row: &PullRequestRowView) -> Option<Div> {
+    let author = row.author.as_deref()?;
+    let meta = [
+        row.detail.created.as_deref().map(copy::repo_pr_created),
+        row.updated.as_deref().map(copy::repo_pr_updated),
+        row.detail.comments.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(copy::REPO_PR_META_SEPARATOR);
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::INLINE_GROUP_GAP_PX))
+            .child(
+                avatar(initials(author), theme::AVATAR_DETAIL_PX).image(row.author_picture.clone()),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(theme::DETAIL_IDENTITY_NAME_TEXT_PX))
+                            .child(SharedString::from(author.to_owned())),
+                    )
+                    .when(!meta.is_empty(), |column| {
+                        column.child(
+                            div()
+                                .truncate()
+                                .text_size(px(theme::TEXT_DETAIL_PX))
+                                .text_color(rgb(theme::palette().text_muted))
+                                .child(SharedString::from(meta)),
+                        )
+                    }),
+            ),
+    )
+}
+
+fn sections(
+    row: &PullRequestRowView,
+    bar: &PullRequestBarView,
+    on_action: &RepositoryPullRequestsHandler,
+) -> Vec<Div> {
+    let detail = &row.detail;
+    let labels = detail.labels.as_ref().filter(|labels| !labels.is_empty());
+    let reviewers = detail.reviewers.as_ref().filter(|reviewers| !reviewers.is_empty());
+    let assignees = detail.assignees.as_ref().filter(|assignees| !assignees.is_empty());
+    [
+        detail
+            .branches
+            .clone()
+            .map(|branches| section(copy::REPO_PR_SECTION_BRANCHES, body_text(branches))),
+        detail.checks.clone().map(|checks| {
+            let rerun = PullRequestControl::RerunChecks;
+            let action = rerun.applies_to(row).then(|| {
+                control_button(
+                    rerun,
+                    ButtonKind::Ghost,
+                    control_block(rerun, row, bar),
+                    RepositoryPullRequestsAction::Bar,
+                    on_action,
+                )
+                .into_any_element()
+            });
+            section_with_action(copy::REPO_PR_SECTION_CHECKS, action, body_text(checks))
+        }),
+        labels.map(|labels| {
+            section(
+                copy::REPO_PR_SECTION_LABELS,
+                div().flex().flex_wrap().gap_2().children(
+                    labels.iter().map(|label| label_badge(label.name.clone(), label.color)),
+                ),
+            )
+        }),
+        reviewers.map(|reviewers| {
+            section(
+                copy::REPO_PR_SECTION_REVIEWERS,
+                v_flex().gap_1().children(reviewers.iter().map(|reviewer| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(muted_text(reviewer.login.clone()))
+                        .children(
+                            reviewer
+                                .state
+                                .as_ref()
+                                .map(|pill| badge(pill.label.clone(), pill.tone)),
+                        )
+                })),
+            )
+        }),
+        assignees.map(|assignees| {
+            section(copy::REPO_PR_SECTION_ASSIGNEES, assignee_stack(&row.key, assignees))
+        }),
+        detail
+            .stack_designation
+            .clone()
+            .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
+        detail.description.clone().map(|text| {
+            section(
+                copy::REPO_PR_SECTION_DESCRIPTION,
+                div().type_primary().child(markdown_text(REPO_PR_DESCRIPTION_ID, text)),
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub fn detail_frame(header: Div, body: Div) -> Stateful<Div> {
+    div()
+        .id(REPO_PR_DETAIL_ID)
+        .flex()
+        .flex_col()
+        .size_full()
+        .child(
+            header
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap_3()
+                .p(px(theme::SPACE_16_PX))
+                .border_b_1()
+                .border_color(rgb(theme::palette().border)),
+        )
+        .child(
+            body.id(REPO_PR_DETAIL_SCROLL_ID)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(px(theme::SPACE_12_PX))
+                .p(px(theme::SPACE_16_PX)),
+        )
+}
+
+pub fn pull_request_detail(
+    detail: &PullRequestDetail<'_>,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    let row = detail.row;
+    detail_frame(
+        div().child(header(row, on_action)).children(person_row(row)).child(
+            pull_request_action_bar(row, &detail.bar, RepositoryPullRequestsAction::Bar, on_action),
+        ),
+        div()
+            .children(sections(row, &detail.bar, on_action))
+            .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
+            .children(
+                detail
+                    .preview
+                    .map(|preview| pr_preview_panel(preview, PreviewSide::Head, on_action)),
+            )
+            .children(
+                detail.comparison.map(|comparison| preview_comparison_panel(comparison, on_action)),
+            ),
+    )
+    .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
+    .into_any_element()
+}
+
+fn action_confirmation(
+    text: &ManagementConfirmation,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    let confirm = Rc::clone(on_action);
+    let cancel = Rc::clone(on_action);
+    let panel = discard_confirmation(
+        PR_ACTION_CONFIRMATION,
+        text.title,
+        &text.subject,
+        text.warning,
+        text.confirm,
+        Box::new(move |_, _, cx| {
+            confirm(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Confirm), cx)
+        }),
+        Box::new(move |_, _, cx| {
+            cancel(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Cancel), cx)
+        }),
+    );
+    scrim_modal(panel)
+}
+
+pub fn pull_request_detail_empty() -> AnyElement {
+    div()
+        .p(px(theme::SPACE_16_PX))
+        .child(empty_state(
+            copy::REPO_PR_SELECT_PROMPT,
+            Some(copy::REPO_PR_SELECT_DETAIL),
+            REPO_PR_DETAIL_EMPTY_SELECTOR,
+        ))
+        .into_any_element()
+}
+
+pub fn pull_request_detail_pane(width_px: f32, body: AnyElement) -> Div {
+    surface(SurfaceVariant::Island)
+        .flex_none()
+        .h_full()
+        .w(px(width_px))
+        .debug_selector(|| REPO_PR_ASIDE_SELECTOR.to_owned())
+        .child(v_flex().flex_1().min_h_0().child(body))
+}

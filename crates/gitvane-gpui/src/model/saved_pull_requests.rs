@@ -1,0 +1,1006 @@
+use std::collections::{HashMap, HashSet};
+
+use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, dashboard_default_filter};
+use serde_json::Value;
+use shared_errors::{Error, Result};
+use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::pull_request_inbox::{
+    PrInboxFilter, SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterRejectionDto,
+};
+use shared_types::saved_pr_view_ipc::{
+    SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewRejectionDto,
+    SavedPrViewRejectionReason,
+};
+
+use super::{PrFacet, PrListSort, PullRequestStateFilter};
+use super::{form_focus::FieldFocus, invalid};
+use crate::copy;
+
+pub const SAVED_NAME_MAX_CHARS: usize = 120;
+const OR_KEY: &str = "or";
+const AND_KEY: &str = "and";
+
+const STATE_TOKENS: [(&str, PrQueryState); 4] = [
+    ("open", PrQueryState::Open),
+    ("merged", PrQueryState::Merged),
+    ("closed", PrQueryState::Closed),
+    ("locked", PrQueryState::Locked),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedViewEntry {
+    pub view: SavedPrViewDto,
+    pub matches: SavedPrViewMatchPreview,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SavedSnapshot {
+    pub filters: Vec<SavedPrInboxFilterDto>,
+    pub rejected_filters: Vec<SavedPrInboxFilterRejectionDto>,
+    pub accounts: Vec<String>,
+    pub owners: HashMap<String, String>,
+    pub views: Vec<SavedViewEntry>,
+    pub rejected_views: Vec<SavedPrViewRejectionDto>,
+    pub views_truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedAction {
+    ToggleDrafts,
+    ClearFilter,
+    BeginNaming,
+    SubmitNaming,
+    CancelNaming,
+    Type(SavedField, String),
+    Apply(SavedKind, String),
+    Edit(String),
+    AskDelete(SavedKind, String),
+    ConfirmDelete,
+    CancelDelete,
+    NewView,
+    SetRaw(bool),
+    SetAny(bool),
+    AddClause,
+    RemoveClause(usize),
+    OpenMenu(usize),
+    CloseMenu,
+    PickField(usize, ClauseField),
+    ToggleNegated(usize),
+    Preview,
+    SaveView,
+    CancelEditor,
+    MoveView(String, ViewMove),
+    RemoveInvalid(usize),
+    RepairInvalid(usize),
+    ToggleFilters,
+    CloseFilters,
+    ApplyFilter,
+    RemoveChip(FilterChipTarget),
+    SaveFilterAsView,
+    SetScope(DashboardPullRequestFilter),
+    OpenHeaderMenu(PrFacet),
+    SetSort(PrListSort),
+    SetState(PullRequestStateFilter),
+    CloseHeaderMenu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMove {
+    Up,
+    Down,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterChipTarget {
+    Clause(usize),
+    Drafts,
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterChip {
+    pub target: FilterChipTarget,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedKind {
+    Filter,
+    View,
+}
+
+impl SavedKind {
+    pub fn rejected(self, name: &str) -> String {
+        match self {
+            Self::Filter => copy::saved_filter_rejected(name),
+            Self::View => copy::saved_view_rejected(name),
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Filter => copy::SAVED_FILTER_SLUG,
+            Self::View => copy::SAVED_VIEW_SLUG,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedRow {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+    pub count: Option<String>,
+    pub applicable: bool,
+    pub editable: bool,
+    pub rejected: bool,
+    pub can_move_up: bool,
+    pub can_move_down: bool,
+}
+
+impl SavedRow {
+    fn listed(id: &str, name: &str, detail: String, editable: bool) -> Self {
+        Self {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            detail,
+            count: None,
+            applicable: true,
+            editable,
+            rejected: false,
+            can_move_up: false,
+            can_move_down: false,
+        }
+    }
+
+    fn rejected(id: &str, name: &str) -> Self {
+        Self { applicable: false, rejected: true, ..Self::listed(id, name, String::new(), false) }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SavedField {
+    List,
+    FilterName,
+    ViewName,
+    Raw,
+    ClauseValue(usize),
+    InvalidClause(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClauseField {
+    State,
+    Author,
+    Label,
+    TitleContains,
+    RepoPattern,
+    RepoId,
+    HeadOid,
+    Assignee,
+    ReviewRequested,
+    CiStatus,
+    HasConflict,
+    IsStacked,
+    StackedOnMyBranches,
+}
+
+impl ClauseField {
+    pub const ORDERED: [Self; 13] = [
+        Self::State,
+        Self::Author,
+        Self::Label,
+        Self::TitleContains,
+        Self::RepoPattern,
+        Self::RepoId,
+        Self::HeadOid,
+        Self::Assignee,
+        Self::ReviewRequested,
+        Self::CiStatus,
+        Self::HasConflict,
+        Self::IsStacked,
+        Self::StackedOnMyBranches,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::State => copy::SAVED_FIELD_STATE,
+            Self::Author => copy::PR_FACET_AUTHOR,
+            Self::Label => copy::PR_FACET_LABEL,
+            Self::TitleContains => copy::SAVED_FIELD_TITLE,
+            Self::RepoPattern => copy::SAVED_FIELD_REPO_PATTERN,
+            Self::RepoId => copy::SAVED_FIELD_REPO_ID,
+            Self::HeadOid => copy::SAVED_FIELD_HEAD,
+            Self::Assignee => copy::PR_FACET_ASSIGNEE,
+            Self::ReviewRequested => copy::PR_GROUP_REVIEW,
+            Self::CiStatus => copy::SAVED_FIELD_CI,
+            Self::HasConflict => copy::SAVED_FIELD_CONFLICT,
+            Self::IsStacked => copy::SAVED_FIELD_STACKED,
+            Self::StackedOnMyBranches => copy::SAVED_FIELD_STACKED_ON_MINE,
+        }
+    }
+
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::State => copy::SAVED_STATE_PLACEHOLDER,
+            Self::HasConflict | Self::IsStacked => copy::SAVED_BOOLEAN_PLACEHOLDER,
+            _ => copy::SAVED_VALUE_PLACEHOLDER,
+        }
+    }
+
+    fn of(query: &PrQuery) -> Option<(Self, String)> {
+        Some(match query {
+            PrQuery::State(state) => {
+                let token = STATE_TOKENS.iter().find(|(_, candidate)| candidate == state)?.0;
+                (Self::State, token.to_owned())
+            }
+            PrQuery::HasConflict(value) => (Self::HasConflict, value.to_string()),
+            PrQuery::IsStacked(value) => (Self::IsStacked, value.to_string()),
+            PrQuery::Author(value) => (Self::Author, value.clone()),
+            PrQuery::Label(value) => (Self::Label, value.clone()),
+            PrQuery::TitleContains(value) => (Self::TitleContains, value.clone()),
+            PrQuery::RepoPattern(value) => (Self::RepoPattern, value.clone()),
+            PrQuery::RepoIdEquals(value) => (Self::RepoId, value.clone()),
+            PrQuery::HeadOidEquals(value) => (Self::HeadOid, value.clone()),
+            PrQuery::Assignee(value) => (Self::Assignee, value.clone()),
+            PrQuery::ReviewRequested(value) => (Self::ReviewRequested, value.clone()),
+            PrQuery::CiStatus(value) => (Self::CiStatus, value.clone()),
+            PrQuery::StackedOnMyBranches(value) => (Self::StackedOnMyBranches, value.clone()),
+            PrQuery::And(_) | PrQuery::Or(_) | PrQuery::Not(_) => return None,
+        })
+    }
+
+    fn query(self, value: &str) -> Result<PrQuery> {
+        let text = value.to_owned();
+        Ok(match self {
+            Self::State => PrQuery::State(
+                STATE_TOKENS
+                    .iter()
+                    .find(|(token, _)| *token == value)
+                    .map(|(_, state)| state.clone())
+                    .ok_or_else(|| invalid(copy::SAVED_STATE_INVALID))?,
+            ),
+            Self::HasConflict => PrQuery::HasConflict(boolean(value)?),
+            Self::IsStacked => PrQuery::IsStacked(boolean(value)?),
+            Self::Author => PrQuery::Author(text),
+            Self::Label => PrQuery::Label(text),
+            Self::TitleContains => PrQuery::TitleContains(text),
+            Self::RepoPattern => PrQuery::RepoPattern(text),
+            Self::RepoId => PrQuery::RepoIdEquals(text),
+            Self::HeadOid => PrQuery::HeadOidEquals(text),
+            Self::Assignee => PrQuery::Assignee(text),
+            Self::ReviewRequested => PrQuery::ReviewRequested(text),
+            Self::CiStatus => PrQuery::CiStatus(text),
+            Self::StackedOnMyBranches => PrQuery::StackedOnMyBranches(text),
+        })
+    }
+}
+
+fn rejection_detail(reason: &SavedPrViewRejectionReason) -> String {
+    match reason {
+        SavedPrViewRejectionReason::UnsupportedPredicate { predicate } => predicate.clone(),
+        SavedPrViewRejectionReason::Undecodable { detail } => detail.clone(),
+    }
+}
+
+pub(super) fn checked_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(invalid(copy::SAVED_NAME_REQUIRED));
+    }
+    if name.chars().count() > SAVED_NAME_MAX_CHARS {
+        return Err(invalid(&copy::saved_name_too_long(SAVED_NAME_MAX_CHARS)));
+    }
+    Ok(name.to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvalidLabel {
+    Field(String),
+    Unnamed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidClause {
+    pub label: InvalidLabel,
+    pub json: String,
+}
+
+impl InvalidClause {
+    fn of(member: &Value) -> Self {
+        let field = member.as_object().and_then(|object| object.keys().next());
+        let label = match field {
+            Some(name) => InvalidLabel::Field(name.clone()),
+            None => InvalidLabel::Unnamed,
+        };
+        Self { label, json: member.to_string() }
+    }
+
+    fn unnamed(json: &str) -> Self {
+        Self { label: InvalidLabel::Unnamed, json: json.to_owned() }
+    }
+}
+
+fn boolean(value: &str) -> Result<bool> {
+    value.parse::<bool>().map_err(|_| invalid(copy::SAVED_BOOLEAN_INVALID))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clause {
+    pub field: ClauseField,
+    pub negated: bool,
+    pub value: String,
+}
+
+impl Clause {
+    fn blank() -> Self {
+        Self { field: ClauseField::Author, negated: false, value: String::new() }
+    }
+
+    fn query(&self) -> Result<PrQuery> {
+        let query = self.field.query(self.value.trim())?;
+        Ok(if self.negated { PrQuery::Not(Box::new(query)) } else { query })
+    }
+
+    fn from_query(query: &PrQuery) -> Option<Self> {
+        let (negated, leaf) = match query {
+            PrQuery::Not(inner) => (true, inner.as_ref()),
+            other => (false, other),
+        };
+        ClauseField::of(leaf).map(|(field, value)| Self { field, negated, value })
+    }
+
+    fn chip_label(&self) -> String {
+        copy::saved_chip_label(self.negated, self.field.label(), &self.value)
+    }
+}
+
+fn combine(any: bool, mut built: Vec<PrQuery>) -> Option<PrQuery> {
+    if built.len() > 1 {
+        return Some(if any { PrQuery::Or(built) } else { PrQuery::And(built) });
+    }
+    built.pop()
+}
+
+fn leaves(items: &[PrQuery]) -> Option<Vec<Clause>> {
+    items.iter().map(Clause::from_query).collect()
+}
+
+fn decompose(query: Option<&PrQuery>) -> Option<(bool, Vec<Clause>)> {
+    match query {
+        None => Some((false, Vec::new())),
+        Some(PrQuery::And(items)) => leaves(items).map(|clauses| (false, clauses)),
+        Some(PrQuery::Or(items)) => leaves(items).map(|clauses| (true, clauses)),
+        Some(single) => Clause::from_query(single).map(|clause| (false, vec![clause])),
+    }
+}
+
+pub fn filter_chips(filter: &PrInboxFilter) -> Vec<FilterChip> {
+    let Some((_, clauses)) = decompose(filter.query.as_ref()) else {
+        return vec![FilterChip {
+            target: FilterChipTarget::Unsupported,
+            label: copy::PR_FILTER_CHIP_UNSUPPORTED.to_owned(),
+        }];
+    };
+    let drafts = (!filter.include_drafts).then(|| FilterChip {
+        target: FilterChipTarget::Drafts,
+        label: copy::PR_FILTER_CHIP_DRAFTS_EXCLUDED.to_owned(),
+    });
+    clauses
+        .iter()
+        .enumerate()
+        .map(|(index, clause)| FilterChip {
+            target: FilterChipTarget::Clause(index),
+            label: clause.chip_label(),
+        })
+        .chain(drafts)
+        .collect()
+}
+
+pub fn without_chip(filter: &PrInboxFilter, target: FilterChipTarget) -> Result<PrInboxFilter> {
+    let (any, mut clauses) = match decompose(filter.query.as_ref()) {
+        Some(decomposed) if target != FilterChipTarget::Unsupported => decomposed,
+        _ => return Ok(dashboard_default_filter()),
+    };
+    let mut include_drafts = filter.include_drafts;
+    match target {
+        FilterChipTarget::Clause(index) if index < clauses.len() => {
+            clauses.remove(index);
+        }
+        FilterChipTarget::Clause(_) => return Err(invalid(copy::SAVED_CLAUSE_MISSING)),
+        FilterChipTarget::Drafts => include_drafts = true,
+        FilterChipTarget::Unsupported => {}
+    }
+    let built = clauses.iter().map(Clause::query).collect::<Result<Vec<PrQuery>>>()?;
+    Ok(PrInboxFilter { query: combine(any, built), include_drafts })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewEditor {
+    id: Option<String>,
+    sort_order: i32,
+    pub name: String,
+    pub raw: Option<String>,
+    pub any: bool,
+    pub clauses: Vec<Clause>,
+    pub menu: Option<usize>,
+    previewed: Option<(PrQuery, SavedPrViewMatchPreview)>,
+    pub invalid: Vec<InvalidClause>,
+}
+
+impl ViewEditor {
+    fn seeded(sort_order: i32, filter: &PrInboxFilter) -> Result<Self> {
+        let (any, mut clauses) = decompose(filter.query.as_ref())
+            .ok_or_else(|| invalid(copy::PR_FILTER_NOT_EDITABLE))?;
+        if clauses.is_empty() {
+            clauses.push(Clause::blank());
+        }
+        Ok(Self {
+            id: None,
+            sort_order,
+            name: String::new(),
+            raw: None,
+            any,
+            clauses,
+            menu: None,
+            previewed: None,
+            invalid: Vec::new(),
+        })
+    }
+
+    fn filled_clauses(&self) -> Result<Vec<PrQuery>> {
+        self.clauses
+            .iter()
+            .filter(|clause| !clause.value.trim().is_empty())
+            .map(Clause::query)
+            .collect()
+    }
+
+    pub fn filter(&self, include_drafts: bool) -> Result<PrInboxFilter> {
+        Ok(PrInboxFilter { query: combine(self.any, self.filled_clauses()?), include_drafts })
+    }
+
+    fn existing(view: &SavedPrViewDto) -> Result<Self> {
+        let raw = serde_json::to_string(&view.filter)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        Ok(Self {
+            id: Some(view.id.clone()),
+            sort_order: view.sort_order,
+            name: view.name.clone(),
+            raw: Some(raw),
+            any: false,
+            clauses: vec![Clause::blank()],
+            menu: None,
+            previewed: None,
+            invalid: Vec::new(),
+        })
+    }
+
+    fn repairing(rejected: &SavedPrViewRejectionDto) -> Result<(Self, Vec<Error>)> {
+        let text =
+            rejected.filter_json.as_deref().ok_or_else(|| invalid(copy::SAVED_RAW_UNAVAILABLE))?;
+        let mut editor = Self {
+            id: Some(rejected.id.clone()),
+            sort_order: rejected.sort_order,
+            name: rejected.name.clone(),
+            raw: None,
+            any: false,
+            clauses: Vec::new(),
+            menu: None,
+            previewed: None,
+            invalid: Vec::new(),
+        };
+        let root = match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(map)) => map,
+            Ok(_) => {
+                editor.raw = Some(text.to_owned());
+                editor.invalid.push(InvalidClause::unnamed(text));
+                return Ok((editor, Vec::new()));
+            }
+            Err(error) => return Err(Error::Validation { reason: error.to_string() }),
+        };
+        editor.any = root.contains_key(OR_KEY);
+        let members = match root.get(AND_KEY).or_else(|| root.get(OR_KEY)).cloned() {
+            Some(Value::Array(members)) => members,
+            Some(other) => {
+                editor.invalid.push(InvalidClause::of(&other));
+                Vec::new()
+            }
+            None => vec![Value::Object(root)],
+        };
+        let mut reasons = Vec::new();
+        for member in members {
+            let entry = InvalidClause::of(&member);
+            match serde_json::from_value::<PrQuery>(member) {
+                Ok(query) => match Clause::from_query(&query) {
+                    Some(clause) => editor.clauses.push(clause),
+                    None => {
+                        reasons.push(invalid(copy::SAVED_INVALID_CLAUSE));
+                        editor.invalid.push(entry);
+                    }
+                },
+                Err(error) => {
+                    reasons.push(Error::Validation { reason: error.to_string() });
+                    editor.invalid.push(entry);
+                }
+            }
+        }
+        Ok((editor, reasons))
+    }
+
+    pub fn remove_invalid(&mut self, index: usize) -> Result<()> {
+        if index >= self.invalid.len() {
+            return Err(invalid(copy::SAVED_CLAUSE_MISSING));
+        }
+        self.invalid.remove(index);
+        Ok(())
+    }
+
+    pub fn repair_invalid(&mut self, index: usize) -> Result<()> {
+        let entry = self.invalid.get(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING))?;
+        let query = serde_json::from_str::<PrQuery>(&entry.json)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        let clause =
+            Clause::from_query(&query).ok_or_else(|| invalid(copy::SAVED_INVALID_CLAUSE))?;
+        self.invalid.remove(index);
+        self.clauses.push(clause);
+        Ok(())
+    }
+
+    pub fn record_preview(&mut self, query: PrQuery, found: SavedPrViewMatchPreview) {
+        self.previewed = Some((query, found));
+    }
+
+    pub fn current_preview(&self) -> Option<SavedPrViewMatchPreview> {
+        let (query, found) = self.previewed.as_ref()?;
+        matches!(self.query(), Ok(ref current) if current == query).then_some(*found)
+    }
+
+    pub fn can_save(&self) -> bool {
+        self.invalid.is_empty() && self.current_preview().is_some()
+    }
+
+    pub fn set_raw(&mut self, raw: bool) -> Result<()> {
+        if raw == self.raw.is_some() {
+            return Ok(());
+        }
+        self.raw = match self.raw.take() {
+            Some(_) => None,
+            None => Some(
+                serde_json::to_string(&self.query()?)
+                    .map_err(|error| Error::Validation { reason: error.to_string() })?,
+            ),
+        };
+        Ok(())
+    }
+
+    pub fn add_clause(&mut self) {
+        self.clauses.push(Clause::blank());
+    }
+
+    fn clause_mut(&mut self, index: usize) -> Result<&mut Clause> {
+        self.clauses.get_mut(index).ok_or_else(|| invalid(copy::SAVED_CLAUSE_MISSING))
+    }
+
+    pub fn remove_clause(&mut self, index: usize) -> Result<()> {
+        self.clause_mut(index)?;
+        self.clauses.remove(index);
+        Ok(())
+    }
+
+    pub fn set_field(&mut self, index: usize, field: ClauseField) -> Result<()> {
+        self.clause_mut(index)?.field = field;
+        self.menu = None;
+        Ok(())
+    }
+
+    pub fn toggle_negated(&mut self, index: usize) -> Result<()> {
+        let clause = self.clause_mut(index)?;
+        clause.negated = !clause.negated;
+        Ok(())
+    }
+
+    pub fn query(&self) -> Result<PrQuery> {
+        if let Some(raw) = &self.raw {
+            return serde_json::from_str(raw)
+                .map_err(|error| Error::Validation { reason: error.to_string() });
+        }
+        let built = self.clauses.iter().map(Clause::query).collect::<Result<Vec<PrQuery>>>()?;
+        combine(self.any, built).ok_or_else(|| invalid(copy::SAVED_NO_CLAUSES))
+    }
+
+    fn input(&self) -> Result<SavedPrViewInput> {
+        if !self.invalid.is_empty() {
+            return Err(invalid(copy::SAVED_INVALID_CLAUSES_PENDING));
+        }
+        let filter = self.query()?;
+        if !matches!(self.previewed, Some((ref previewed, _)) if *previewed == filter) {
+            return Err(invalid(copy::SAVED_PREVIEW_REQUIRED));
+        }
+        Ok(SavedPrViewInput {
+            id: self.id.clone(),
+            name: checked_name(&self.name)?,
+            filter,
+            sort_order: self.sort_order,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SavedPullRequests {
+    snapshot: SavedSnapshot,
+    focus: FieldFocus<SavedField>,
+    naming: Option<String>,
+    confirming: Option<(SavedKind, String)>,
+    editor: Option<ViewEditor>,
+    draft: Option<ViewEditor>,
+    draft_includes_drafts: bool,
+    reported: HashSet<String>,
+    applied: Option<(SavedKind, String)>,
+    active: usize,
+}
+
+impl SavedPullRequests {
+    pub fn apply_snapshot(&mut self, snapshot: SavedSnapshot) -> Vec<(String, String)> {
+        let filters = snapshot
+            .rejected_filters
+            .iter()
+            .map(|rejected| (SavedKind::Filter, &rejected.id, &rejected.name, &rejected.reason));
+        let views = snapshot
+            .rejected_views
+            .iter()
+            .map(|rejected| (SavedKind::View, &rejected.id, &rejected.name, &rejected.reason));
+        let mut fresh = Vec::new();
+        let mut current = HashSet::new();
+        for (kind, id, name, reason) in filters.chain(views) {
+            let key = format!("{}-{id}", kind.slug());
+            if !self.reported.contains(&key) {
+                fresh.push((kind.rejected(name), rejection_detail(reason)));
+            }
+            current.insert(key);
+        }
+        self.reported = current;
+        self.snapshot = snapshot;
+        self.active = 0;
+        fresh
+    }
+
+    pub fn drop_stale_confirmation(&mut self) -> bool {
+        let stale =
+            self.confirming.as_ref().is_some_and(|(kind, id)| self.row_name(*kind, id).is_none());
+        if stale {
+            self.confirming = None;
+        }
+        stale
+    }
+
+    pub fn account_id(&self) -> Option<&str> {
+        self.snapshot.accounts.first().map(String::as_str)
+    }
+
+    pub fn account_for_view(&self, id: Option<&str>) -> Option<&str> {
+        match id {
+            Some(id) => self.snapshot.owners.get(id).map(String::as_str),
+            None => self.account_id(),
+        }
+    }
+
+    pub fn editing_view_id(&self) -> Option<&str> {
+        self.editor.as_ref().and_then(|editor| editor.id.as_deref())
+    }
+
+    pub fn focused(&self) -> Option<SavedField> {
+        self.focus.current()
+    }
+
+    pub fn focus(&mut self, field: Option<SavedField>) {
+        self.focus.set(field);
+    }
+
+    pub fn text(&self, field: SavedField) -> Option<&str> {
+        match (field, self.draft.as_ref().or(self.editor.as_ref())) {
+            (SavedField::List, _) => None,
+            (SavedField::FilterName, _) => self.naming.as_deref(),
+            (SavedField::ViewName, Some(editor)) => Some(&editor.name),
+            (SavedField::Raw, Some(editor)) => editor.raw.as_deref(),
+            (SavedField::ClauseValue(index), Some(editor)) => {
+                editor.clauses.get(index).map(|clause| clause.value.as_str())
+            }
+            (SavedField::InvalidClause(index), Some(editor)) => {
+                editor.invalid.get(index).map(|entry| entry.json.as_str())
+            }
+            (_, None) => None,
+        }
+    }
+
+    pub fn set_text(&mut self, field: SavedField, text: String) -> Result<()> {
+        let text = match field {
+            SavedField::FilterName | SavedField::ViewName => {
+                text.chars().take(SAVED_NAME_MAX_CHARS).collect()
+            }
+            _ => text,
+        };
+        let slot = match (field, self.draft.as_mut().or(self.editor.as_mut())) {
+            (SavedField::List, _) => None,
+            (SavedField::FilterName, _) => self.naming.as_mut(),
+            (SavedField::ViewName, Some(editor)) => Some(&mut editor.name),
+            (SavedField::Raw, Some(editor)) => editor.raw.as_mut(),
+            (SavedField::ClauseValue(index), Some(editor)) => {
+                editor.clauses.get_mut(index).map(|clause| &mut clause.value)
+            }
+            (SavedField::InvalidClause(index), Some(editor)) => {
+                editor.invalid.get_mut(index).map(|entry| &mut entry.json)
+            }
+            (_, None) => None,
+        };
+        *slot.ok_or_else(|| invalid(copy::SAVED_FIELD_MISSING))? = text;
+        Ok(())
+    }
+
+    pub fn rows(&self, kind: SavedKind) -> Vec<SavedRow> {
+        match kind {
+            SavedKind::Filter => self
+                .snapshot
+                .filters
+                .iter()
+                .map(|filter| {
+                    let detail = if filter.filter.include_drafts {
+                        String::new()
+                    } else {
+                        copy::SAVED_DRAFTS_HIDDEN.to_owned()
+                    };
+                    SavedRow::listed(&filter.id, &filter.name, detail, false)
+                })
+                .chain(
+                    self.snapshot
+                        .rejected_filters
+                        .iter()
+                        .map(|rejected| SavedRow::rejected(&rejected.id, &rejected.name)),
+                )
+                .collect(),
+            SavedKind::View => self.view_rows(),
+        }
+    }
+
+    fn view_rows(&self) -> Vec<SavedRow> {
+        let evaluable = self.snapshot.views.iter().map(|entry| {
+            let count = copy::saved_match_count(entry.matches.matched, entry.matches.truncated);
+            let row = SavedRow {
+                count: Some(count),
+                ..SavedRow::listed(&entry.view.id, &entry.view.name, String::new(), true)
+            };
+            (entry.view.sort_order, row)
+        });
+        let rejected = self.snapshot.rejected_views.iter().map(|rejected| {
+            let editable = rejected.filter_json.is_some();
+            let row = SavedRow { editable, ..SavedRow::rejected(&rejected.id, &rejected.name) };
+            (rejected.sort_order, row)
+        });
+        let mut ordered: Vec<(Option<usize>, i32, SavedRow)> = evaluable
+            .chain(rejected)
+            .map(|(order, row)| (self.owner_rank(&row.id), order, row))
+            .collect();
+        ordered.sort_by(|(left_rank, left_order, left), (right_rank, right_order, right)| {
+            left_rank
+                .cmp(right_rank)
+                .then_with(|| left_order.cmp(right_order))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        let reorderable = !self.snapshot.views_truncated;
+        let ranks: Vec<Option<usize>> = ordered.iter().map(|(rank, ..)| *rank).collect();
+        ordered
+            .into_iter()
+            .enumerate()
+            .map(|(index, (rank, _, row))| SavedRow {
+                can_move_up: reorderable
+                    && index.checked_sub(1).is_some_and(|before| ranks.get(before) == Some(&rank)),
+                can_move_down: reorderable && ranks.get(index + 1) == Some(&rank),
+                ..row
+            })
+            .collect()
+    }
+
+    fn owner_rank(&self, view_id: &str) -> Option<usize> {
+        let owner = self.snapshot.owners.get(view_id)?;
+        self.snapshot.accounts.iter().position(|account| account == owner)
+    }
+
+    pub fn moved_order(&self, id: &str, direction: ViewMove) -> Result<Vec<String>> {
+        let owner =
+            self.snapshot.owners.get(id).ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?;
+        let mut ids: Vec<String> = self
+            .view_rows()
+            .into_iter()
+            .map(|row| row.id)
+            .filter(|candidate| self.snapshot.owners.get(candidate) == Some(owner))
+            .collect();
+        if self.snapshot.views_truncated || ids.len() < 2 {
+            return Err(invalid(copy::SAVED_NOT_REORDERABLE));
+        }
+        let from = ids
+            .iter()
+            .position(|candidate| candidate == id)
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?;
+        let to = match direction {
+            ViewMove::Up => from.checked_sub(1),
+            ViewMove::Down => Some(from + 1).filter(|target| *target < ids.len()),
+        }
+        .ok_or_else(|| invalid(copy::SAVED_MOVE_OUT_OF_RANGE))?;
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        Ok(ids)
+    }
+
+    pub fn applied(&self) -> Option<&(SavedKind, String)> {
+        self.applied.as_ref()
+    }
+
+    pub fn set_applied(&mut self, applied: Option<(SavedKind, String)>) {
+        self.applied = applied;
+    }
+
+    pub fn view_count(&self) -> usize {
+        self.snapshot.views.len() + self.snapshot.rejected_views.len()
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn move_cursor_to(&mut self, id: &str) {
+        if let Some(index) = self.view_rows().iter().position(|row| row.id == id) {
+            self.active = index;
+        }
+    }
+
+    pub fn step_active(&mut self, direction: ViewMove) {
+        let last = self.view_count().saturating_sub(1);
+        self.active = match direction {
+            ViewMove::Up => self.active.saturating_sub(1),
+            ViewMove::Down => (self.active + 1).min(last),
+        };
+    }
+
+    pub fn active_row(&self) -> Option<SavedRow> {
+        self.view_rows().into_iter().nth(self.active)
+    }
+
+    pub fn row_name(&self, kind: SavedKind, id: &str) -> Option<String> {
+        self.rows(kind).into_iter().find(|row| row.id == id).map(|row| row.name)
+    }
+
+    pub fn filter_for(
+        &self,
+        kind: SavedKind,
+        id: &str,
+        include_drafts: bool,
+    ) -> Option<PrInboxFilter> {
+        match kind {
+            SavedKind::Filter => self
+                .snapshot
+                .filters
+                .iter()
+                .find(|filter| filter.id == id)
+                .map(|filter| filter.filter.clone()),
+            SavedKind::View => {
+                self.snapshot.views.iter().find(|entry| entry.view.id == id).map(|entry| {
+                    PrInboxFilter { query: Some(entry.view.filter.clone()), include_drafts }
+                })
+            }
+        }
+    }
+
+    pub fn naming(&self) -> Option<&str> {
+        self.naming.as_deref()
+    }
+
+    pub fn begin_naming(&mut self) {
+        self.editor = None;
+        self.naming = Some(String::new());
+        self.focus.set(Some(SavedField::FilterName));
+    }
+
+    pub fn cancel_naming(&mut self) {
+        self.naming = None;
+        self.focus.set(None);
+    }
+
+    pub fn filter_input(&self, filter: PrInboxFilter) -> Result<SavedPrInboxFilterInput> {
+        let name = checked_name(
+            self.naming.as_deref().ok_or_else(|| invalid(copy::SAVED_NAME_REQUIRED))?,
+        )?;
+        let sort_order = i32::try_from(self.snapshot.filters.len())
+            .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
+        Ok(SavedPrInboxFilterInput { id: None, name, filter, sort_order })
+    }
+
+    pub fn confirming(&self) -> Option<&(SavedKind, String)> {
+        self.confirming.as_ref()
+    }
+
+    pub fn ask_delete(&mut self, kind: SavedKind, id: String) {
+        self.confirming = Some((kind, id));
+    }
+
+    pub fn take_confirmed(&mut self) -> Option<(SavedKind, String)> {
+        self.confirming.take()
+    }
+
+    pub fn editor(&self) -> Option<&ViewEditor> {
+        self.editor.as_ref()
+    }
+
+    pub fn editor_required(&mut self) -> Result<&mut ViewEditor> {
+        self.editor.as_mut().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))
+    }
+
+    pub fn begin_view(&mut self, seed: &PrInboxFilter) -> Result<()> {
+        let sort_order = i32::try_from(self.snapshot.views.len())
+            .map_err(|_| invalid(copy::SAVED_ORDER_UNREPRESENTABLE))?;
+        self.editor = Some(ViewEditor::seeded(sort_order, seed)?);
+        self.naming = None;
+        self.focus.set(Some(SavedField::ViewName));
+        Ok(())
+    }
+
+    pub fn draft(&self) -> Option<&ViewEditor> {
+        self.draft.as_ref()
+    }
+
+    pub fn open_filters(&mut self, filter: &PrInboxFilter) -> Result<()> {
+        self.draft = Some(ViewEditor::seeded(0, filter)?);
+        self.draft_includes_drafts = filter.include_drafts;
+        Ok(())
+    }
+
+    pub fn draft_includes_drafts(&self) -> bool {
+        self.draft_includes_drafts
+    }
+
+    pub fn toggle_draft_drafts(&mut self) {
+        self.draft_includes_drafts = !self.draft_includes_drafts;
+    }
+
+    pub fn close_filters(&mut self) {
+        self.draft = None;
+    }
+
+    pub fn draft_filter(&self) -> Result<PrInboxFilter> {
+        self.draft
+            .as_ref()
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?
+            .filter(self.draft_includes_drafts)
+    }
+
+    pub fn clause_editor(&mut self) -> Result<&mut ViewEditor> {
+        self.draft
+            .as_mut()
+            .or(self.editor.as_mut())
+            .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))
+    }
+
+    pub fn edit_view(&mut self, id: &str) -> Result<Vec<Error>> {
+        let (editor, reasons) = match self.snapshot.views.iter().find(|entry| entry.view.id == id) {
+            Some(entry) => (ViewEditor::existing(&entry.view)?, Vec::new()),
+            None => ViewEditor::repairing(
+                self.snapshot
+                    .rejected_views
+                    .iter()
+                    .find(|rejected| rejected.id == id)
+                    .ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?,
+            )?,
+        };
+        self.editor = Some(editor);
+        self.focus.set(Some(SavedField::ViewName));
+        Ok(reasons)
+    }
+
+    pub fn close_editor(&mut self) {
+        self.editor = None;
+        self.focus.set(None);
+    }
+
+    pub fn view_input(&self) -> Result<SavedPrViewInput> {
+        self.editor.as_ref().ok_or_else(|| invalid(copy::SAVED_VIEW_MISSING))?.input()
+    }
+}

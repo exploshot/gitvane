@@ -1,0 +1,116 @@
+const FENCE_MARK: char = '`';
+const FENCE_MIN_LENGTH: usize = 3;
+const FENCE_MAX_INDENT: usize = 3;
+const SUGGESTION_INFO: &str = "suggestion";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BodySegment {
+    Markdown(String),
+    Suggestion { original: Vec<String>, suggested: Vec<String> },
+}
+
+fn fence_length(line: &str) -> usize {
+    line.chars().take_while(|mark| *mark == FENCE_MARK).count()
+}
+
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+fn opening_fence(line: &str) -> Option<usize> {
+    if indent(line) > FENCE_MAX_INDENT {
+        return None;
+    }
+    let trimmed = line.trim();
+    let length = fence_length(trimmed);
+    let info = trimmed.get(length..)?;
+    (length >= FENCE_MIN_LENGTH && info.trim() == SUGGESTION_INFO).then_some(length)
+}
+
+fn closes_fence(line: &str, opened: usize) -> bool {
+    let trimmed = line.trim();
+    let length = fence_length(trimmed);
+    indent(line) <= FENCE_MAX_INDENT && length >= opened && length == trimmed.len()
+}
+
+fn flush_prose(segments: &mut Vec<BodySegment>, prose: &mut Vec<&str>) {
+    if prose.iter().any(|line| !line.trim().is_empty()) {
+        segments.push(BodySegment::Markdown(prose.join("\n")));
+    }
+    prose.clear();
+}
+
+struct OpenFence<'a> {
+    length: usize,
+    opener: &'a str,
+    content: Vec<&'a str>,
+}
+
+pub fn body_segments(body: &str) -> Vec<BodySegment> {
+    let mut segments = Vec::new();
+    let mut prose: Vec<&str> = Vec::new();
+    let mut open: Option<OpenFence<'_>> = None;
+    for line in body.lines() {
+        match open.take() {
+            None => match opening_fence(line) {
+                Some(length) => {
+                    open = Some(OpenFence { length, opener: line, content: Vec::new() })
+                }
+                None => prose.push(line),
+            },
+            Some(mut fence) => {
+                if closes_fence(line, fence.length) {
+                    flush_prose(&mut segments, &mut prose);
+                    segments.push(BodySegment::Suggestion {
+                        original: Vec::new(),
+                        suggested: fence.content.into_iter().map(str::to_owned).collect(),
+                    });
+                } else {
+                    fence.content.push(line);
+                    open = Some(fence);
+                }
+            }
+        }
+    }
+    if let Some(fence) = open {
+        prose.push(fence.opener);
+        prose.extend(fence.content);
+    }
+    flush_prose(&mut segments, &mut prose);
+    segments
+}
+
+pub fn suggestion_block(lines: &[String]) -> String {
+    let fence = FENCE_MARK.to_string().repeat(
+        lines
+            .iter()
+            .map(|line| fence_length(line.trim()))
+            .max()
+            .map_or(FENCE_MIN_LENGTH, |longest| (longest + 1).max(FENCE_MIN_LENGTH)),
+    );
+    let mut block = format!("{fence}{SUGGESTION_INFO}\n");
+    for line in lines {
+        block.push_str(line);
+        block.push('\n');
+    }
+    block.push_str(&fence);
+    block
+}
+
+pub fn anchor_segments(
+    segments: Vec<BodySegment>,
+    anchored: Option<&[String]>,
+) -> Vec<BodySegment> {
+    let Some(anchored) = anchored else {
+        return segments;
+    };
+    segments
+        .into_iter()
+        .map(|segment| match segment {
+            BodySegment::Suggestion { suggested, .. } => {
+                BodySegment::Suggestion { original: anchored.to_vec(), suggested }
+            }
+            markdown => markdown,
+        })
+        .collect()
+}

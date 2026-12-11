@@ -1,8 +1,46 @@
 mod branch_integration;
+mod worktree_path;
+pub use worktree_path::WorktreePathState;
+use worktree_path::registered_worktree_message;
+mod merge_recovery;
+pub use merge_recovery::MergeRecoveryRejection;
 mod branch_upstream;
+mod conflict_agent;
+mod flow;
+mod insight_unavailability;
+mod multiplan;
+mod settings_edit;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
+pub use conflict_agent::ConflictAgentRefusal;
+pub use flow::FlowRejection;
+pub use insight_unavailability::InsightUnavailability;
+pub use multiplan::MultiplanRejection;
+pub use settings_edit::SettingsEditRejection;
 pub mod account_registry;
+mod agent_bus;
+pub use agent_bus::AgentBusRejection;
+mod rate_limit_kind;
+pub use rate_limit_kind::RateLimitKind;
+mod agent_run;
+pub use agent_run::{AgentRunError, AgentRunOutputInvalidCause, AgentRunRequestField};
+mod invalid_request_site;
+pub use invalid_request_site::InvalidRequestSite;
+mod agent_history;
+pub use agent_history::AgentHistoryRejection;
+mod agent_tooling;
+pub use agent_tooling::{
+    AgentStreamEnding, AgentStreamField, AgentStreamRecord, AgentStreamRejection,
+    AgentStreamTransition, AgentToolingRejection, CLI_EVENT_DIGEST_BYTES, CliEventDigest,
+};
+pub mod microvm;
+pub mod sidecar_manifest;
+pub use microvm::{
+    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, HostFailureCause, HostFailureSource,
+    HostFileType, HostMetadata, HostOperation, HostPredicate, MicroVmFailureCause, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
+};
+pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
 pub mod branch_removal;
 pub mod dependency_insights_rules;
@@ -20,6 +58,7 @@ pub mod stash;
 pub mod structural_identity;
 pub mod submodule;
 pub mod subtree;
+pub mod suggestion_apply;
 
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
@@ -39,8 +78,50 @@ pub use stash::StashMutationRefusal;
 pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
+pub use suggestion_apply::SuggestionApplyRejection;
 
 use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StagedDeletionCause {
+    StagedTreeDepth,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobCancellationCause {
+    RequestedByUser,
+    SupersededByNewerRequest,
+    SchedulerShutdown,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewSourceUnavailableReason {
+    NotFound,
+    PermissionDenied,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialSettlementCause {
+    #[error("its identity or bytes differ from the file GitVane created")]
+    Replaced,
+    #[error("its identity or bytes could not be verified")]
+    Unverifiable,
+    #[error("it could not be removed")]
+    Unremovable,
+}
+
+impl std::fmt::Display for PreviewSourceUnavailableReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NotFound => "not found",
+            Self::PermissionDenied => "permission denied",
+            Self::Other => "unavailable",
+        })
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushRejection {
@@ -69,7 +150,31 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
     }
 }
 
+fn hook_output_display(stderr: &str) -> String {
+    if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
+}
+
+fn checkout_coordination_holder(run_id: &Option<String>) -> &str {
+    match run_id {
+        Some(run_id) => run_id,
+        None => UNKNOWN_CHECKOUT_HOLDER,
+    }
+}
+
 const REJECTION_SEPARATOR: &str = "; ";
+const UNKNOWN_CHECKOUT_HOLDER: &str = "unknown";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitCause {
+    HookRejected,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RebaseCause {
+    CheckoutCollision,
+    Other,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportCause {
@@ -81,6 +186,30 @@ pub enum TransportCause {
     RepositoryNotFound,
     Protocol,
     Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CredentialStoreUnavailableReason {
+    Locked,
+    PromptPending,
+    Slow,
+    Denied,
+    ServiceMissing,
+    Unrecognised,
+}
+
+impl std::fmt::Display for CredentialStoreUnavailableReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Locked => "locked",
+            Self::PromptPending => "waiting for approval",
+            Self::Slow => "slow",
+            Self::Denied => "denied",
+            Self::ServiceMissing => "service missing",
+            Self::Unrecognised => "unrecognised failure",
+        })
+    }
 }
 
 impl std::fmt::Display for TransportCause {
@@ -105,8 +234,119 @@ pub enum DispatchPhase {
     PostSend,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum HistoryIndexRetry {
+    #[error("previous history index is stopping; retry shortly")]
+    PreviousStopping,
+    #[error("history index workers are busy; retry shortly")]
+    WorkersBusy,
+    #[error("history index capacity is full; retry shortly")]
+    CapacityFull,
+    #[error("repository references changed while capturing history; retry shortly")]
+    ReferencesChanged,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RunHostUnavailableReason {
+    #[error("run host is starting")]
+    Starting,
+    #[error("state store is busy")]
+    StoreBusy,
+    #[error("run host initialization failed")]
+    InitializationFailed,
+}
+
+#[derive(Debug, Clone)]
+pub struct MergeCleanupRecoveryCause(std::sync::Arc<std::io::Error>);
+impl From<std::io::Error> for MergeCleanupRecoveryCause {
+    fn from(error: std::io::Error) -> Self {
+        Self(std::sync::Arc::new(error))
+    }
+}
+impl std::fmt::Display for MergeCleanupRecoveryCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, formatter)
+    }
+}
+impl std::error::Error for MergeCleanupRecoveryCause {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self.0.get_ref() {
+            Some(source) => Some(source),
+            None => Some(self.0.as_ref()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
+    #[error("merge cleanup check '{check}' failed at {path}")]
+    MergeCleanupValidation { path: PathBuf, check: &'static str },
+    #[error("merge cleanup recovery check '{check}' failed at {path}: {source}")]
+    MergeCleanupRecovery {
+        path: PathBuf,
+        check: &'static str,
+        #[source]
+        source: MergeCleanupRecoveryCause,
+    },
+    #[error("model provider login is unavailable")]
+    ModelProviderLoginUnavailable,
+    #[error("model provider login failed")]
+    ModelProviderLoginFailed,
+    #[error("model provider login is already running")]
+    ModelProviderLoginBusy,
+    #[error("owned remote data is held by a live daemon")]
+    OwnedRemoteDataBusy,
+    #[error("preview draft changed since it was read")]
+    PreviewDraftStale,
+    #[error("preview proposal changed since it was reviewed")]
+    PreviewProposalStale,
+    #[error(
+        "multiplan {multiplan_id} changed since revision {expected_revision:?}; current revision {actual_revision:?}"
+    )]
+    MultiplanRevisionStale {
+        multiplan_id: String,
+        expected_revision: Option<i64>,
+        actual_revision: Option<i64>,
+    },
+    #[error("{reason}")]
+    HistoryIndexRetry { reason: HistoryIndexRetry },
+
+    #[error("history snapshot expired; reload history")]
+    HistorySnapshotExpired,
+
+    #[error("history indexing was cancelled")]
+    HistoryIndexCancelled,
+
+    #[error("history index service stopped")]
+    HistoryIndexServiceStopped,
+    #[error("microVM refused at {stage}: {reason}")]
+    MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
+    #[error("microVM failed at {stage} for session {session_id}: {cause:?}")]
+    MicroVmFailed {
+        stage: MicroVmStage,
+        session_id: MicroVmSessionId,
+        cause: Option<MicroVmFailureCause>,
+    },
+    #[error("host rejection: {cause:?}")]
+    MicroVmHostRejected { cause: Box<HostFailureCause> },
+    #[error("microVM teardown failed for session {session_id}: {residue:?}")]
+    MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
+    #[error("agent run refused: {reason}")]
+    AgentRun { reason: AgentRunError },
+    #[error("agent run host unavailable: {reason}")]
+    AgentRunHostUnavailable { reason: RunHostUnavailableReason },
+    #[error("flow refused: {reason}")]
+    Flow { reason: FlowRejection },
+    #[error("multiplan refused: {reason}")]
+    Multiplan { reason: MultiplanRejection },
+    #[error("conflict agent refused: {reason}")]
+    ConflictAgentRefused { reason: ConflictAgentRefusal },
+    #[error("agent history refused: {reason}")]
+    AgentHistory { reason: AgentHistoryRejection },
+    #[error("agent tooling refused: {reason}")]
+    AgentTooling { reason: AgentToolingRejection },
+    #[error("agent bus refused: {reason}")]
+    AgentBus { reason: AgentBusRejection },
     #[error("history purge refused: {reason}")]
     HistoryPurgeRefused { reason: String },
     #[error("history purge ref moved: {ref_name}")]
@@ -128,12 +368,37 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    #[error("pull request was created ({created}) but linking it to the plan failed: {source}")]
+    PullRequestCreatedLinkFailed {
+        created: String,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("review draft cleanup incomplete: {detail}: {source}")]
+    ReviewDraftCleanupIncomplete {
+        #[source]
+        source: Box<Error>,
+        detail: String,
+    },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
+    #[error(
+        "repository checkout coordination is busy; holder: {}",
+        checkout_coordination_holder(run_id)
+    )]
+    RepositoryCheckoutCoordinationBusy { run_id: Option<String> },
+    #[error("repository lease is busy; held by {owner} ({task_id}) in {worktree_path}")]
+    RepositoryLeaseBusy { worktree_path: String, owner: String, task_id: String },
     #[error("repository lease handoff refused")]
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]
     RepositoryScopeBusy,
+    #[error("agent lease advisory is busy")]
+    AgentLeaseAdvisoryBusy,
+    #[error("agent lease advisory is not a regular file")]
+    AgentLeaseAdvisoryInvalidFile,
+    #[error("an advisory corpus sync is already running")]
+    AdvisoryCorpusSyncBusy,
     #[error("repository lease state is unavailable")]
     RepositoryLeaseStateUnavailable,
     #[error("repository lease {lease_id} at fence {fence} is closed")]
@@ -144,6 +409,8 @@ pub enum Error {
     RepositoryLeaseFenced { reason: LeaseError },
     #[error("repository lease control record is malformed: {reason}")]
     RepositoryLeaseMalformedControlRecord { reason: &'static str },
+    #[error("repository lease control record belongs to another repository")]
+    RepositoryLeaseForeignControlRecord,
     #[error("repository lease was not found")]
     RepositoryLeaseNotFound,
     #[error("repository lease owner belongs to a different runtime")]
@@ -162,23 +429,59 @@ pub enum Error {
     AgentLeaseNotFound { lease_id: String },
     #[error("remote transport refused: {reason}")]
     RemoteTransport { reason: &'static str },
+    #[error(
+        "remote daemon closed the connection before the request completed; reopen the repository"
+    )]
+    RemotePeerClosed,
+    #[error("remote session is unavailable")]
+    RemoteSessionUnavailable,
+    #[error("agent lease owner is stale")]
+    AgentLeaseOwnerStale,
+    #[error("provider sign-in session is unavailable")]
+    OAuthSessionUnavailable,
+    #[error("{message}")]
+    RemoteConnection { message: String },
+    #[error("remote host specs request refused: {0}")]
+    RemoteHostSpecs(SshHostSpecsError),
+    #[error("{message}")]
+    RemoteCall { code: &'static str, class: code::ErrorClass, message: String },
     #[error("remote protocol refused: {reason}")]
     RemoteProtocol { reason: RemoteProtocolRefusal },
+    #[error("remote protocol version mismatch")]
+    RemoteProtocolVersionMismatch { server_version: u16, client_version: u16 },
     #[error("remote clone refused: {reason}")]
     RemoteClone { reason: RemoteCloneRefusal },
     #[error("account registry refused: {reason}")]
     AccountRegistry { reason: AccountRegistryRejection },
-    #[error("no gitvane daemon artifact is packaged for this build")]
-    RemoteDaemonArtifactUnavailable,
+    #[error("credential publication preserved {path:?} because {cause}")]
+    CredentialPublicationPreserved { path: PathBuf, cause: CredentialSettlementCause },
+    #[error("{search}")]
+    RemoteDaemonArtifactUnavailable { search: DaemonArtifactSearch },
+    #[error("no gitvane daemon is packaged for {target}")]
+    RemoteDaemonArtifactMissing { target: String },
+    #[error(
+        "the gitvane daemon bundle packaged for {target} was rejected: it is missing, unreadable, writable by other users, or built for another version; reinstall GitVane or rebuild the package"
+    )]
+    RemoteDaemonArtifactIncompatible {
+        target: String,
+        protocol_mismatch: Option<DaemonArtifactProtocolMismatch>,
+    },
     #[error("remote watcher failed after {attempts} attempts: {reason}")]
     RemoteWatchRetriesExhausted { attempts: u32, reason: String },
     #[error("remote cleanup mutex is poisoned")]
     RemoteCleanupLockPoisoned,
+    #[error("remote reopen guard mutex is poisoned")]
+    RemoteReopenGuardPoisoned,
+    #[error("remote repository grant was revoked")]
+    RemoteGrantRevoked,
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 
     #[error("CLI stdout pipe is closed")]
     CliOutputClosed,
+
+    #[error("store is closed and serves no further work")]
+    StoreClosed,
 
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
@@ -186,8 +489,17 @@ pub enum Error {
     #[error("git operation '{operation}' failed: {detail}")]
     Git { operation: &'static str, detail: String },
 
+    #[error("file inspection refused for '{path}': {reason}")]
+    FileInspectionRefused { path: String, reason: &'static str },
+
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
     GitSubprocessTimeout { operation: &'static str, timeout_milliseconds: u64 },
+
+    #[error("operation '{operation}' exceeded its {budget:?} budget")]
+    OperationTimedOut { operation: &'static str, budget: std::time::Duration },
+
+    #[error("the native file watch limit was reached")]
+    WatchBudgetExceeded,
 
     #[error("git operation '{operation}' exceeded its {limit}-byte output limit")]
     OutputLimitExceeded { operation: &'static str, limit: usize },
@@ -205,8 +517,17 @@ pub enum Error {
     #[error("git operation '{operation}' exited with status {exit_code}: {stderr}")]
     GitExit { operation: &'static str, exit_code: u8, stdout: String, stderr: String },
 
+    #[error("git configuration unreadable: {}; grant GitVane access in Privacy & Security", path.display())]
+    GitConfigurationUnreadable { path: PathBuf },
+
     #[error("structural merge helper at {path:?} is unavailable: {reason}")]
     StructuralHelperUnavailable { path: PathBuf, reason: &'static str },
+
+    #[error("gv release at {path:?} failed: {reason}")]
+    ReleaseLauncherUnavailable { path: PathBuf, reason: &'static str },
+
+    #[error("release lease was not acquired within {budget:?}")]
+    ReleaseLeaseTimedOut { budget: std::time::Duration },
 
     #[error("structural merge helper cleanup failed during {operation}: {detail}")]
     StructuralHelperCleanup { operation: &'static str, detail: String },
@@ -220,8 +541,11 @@ pub enum Error {
     #[error("staging operation '{operation}' failed: {detail}")]
     Staging { operation: &'static str, detail: String },
 
+    #[error("the hunk selection is stale: the diff changed after it was loaded")]
+    StaleHunkSelection,
+
     #[error("rebase step '{step}' failed: {detail}")]
-    Rebase { step: String, detail: String },
+    Rebase { step: String, detail: String, cause: RebaseCause },
 
     #[error("a rebase is already in progress in this repository")]
     RebaseInProgress,
@@ -241,13 +565,22 @@ pub enum Error {
     #[error("rebase plan illegally reorders commits around merge: {merge_oid}")]
     RebasePlanIllegalReorder { merge_oid: String },
 
-    #[error("rebase conflict while applying {commit_oid} in {sequencer_path:?}: {paths:?}")]
+    #[error("the selected commit range contains no commits")]
+    RebaseRangeEmpty,
+
+    #[error("rebase range contains merge commit {merge_oid}, which cannot be replayed")]
+    RebaseRangeContainsMerge { merge_oid: String },
+
+    #[error("rebase paused at {commit_oid} on conflicts in {}", .paths.join(", "))]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
     #[error(
         "merge paused on conflicts at HEAD {head_oid}; resolve conflicts and continue or abort"
     )]
     MergeConflict { head_oid: String },
+
+    #[error("merge recovery refused: {reason}")]
+    MergeRecovery { reason: MergeRecoveryRejection },
 
     #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
     StackRestackConflict { operation_id: String, branches: Vec<String> },
@@ -278,20 +611,91 @@ pub enum Error {
     #[error("store operation '{operation}' on table '{table}' failed: {detail}")]
     Store { operation: &'static str, table: String, detail: String },
 
+    #[error("store operation '{operation}' on table '{table}' is busy")]
+    StoreBusy { operation: &'static str, table: String },
+
+    #[error("store write to keyspace '{keyspace}' expected version {expected}, found {found}")]
+    StoreWriteConflict { keyspace: &'static str, expected: u64, found: u64 },
+
+    #[error("pull request snapshot head changed: expected {expected}, found {found}")]
+    SnapshotHeadMismatch { expected: String, found: String },
+
+    #[error("outbox idempotency key already enqueued: {idempotency_key}")]
+    OutboxDuplicateIdempotencyKey { idempotency_key: String },
+
+    #[error("outbox operation {idempotency_key} is {found}, expected {expected}")]
+    OutboxStateMismatch { idempotency_key: String, expected: String, found: String },
+
+    #[error("outbox operation {idempotency_key} is already finished")]
+    OutboxAlreadyFinished { idempotency_key: String },
+
+    #[error("outbox operation cannot move from {from} to {to}")]
+    OutboxTransitionRefused { from: String, to: String },
+
+    #[error("revision fence mismatch: current {current}, expected {expected}")]
+    PullRequestSyncRevisionFenced { current: i64, expected: i64 },
+
+    #[error("pull request sync generation superseded: current {current}, expected {expected}")]
+    PullRequestSyncSuperseded { current: i64, expected: i64 },
+
+    #[error("store file '{path}' is not on a supported local filesystem")]
+    StoreNetworkFilesystem { path: String },
+
+    #[error("store keyspace '{keyspace}' is reserved for the engine")]
+    StoreReservedKeyspace { keyspace: &'static str },
+
     #[error("{detail}")]
     RecordNotFound { table: &'static str, detail: String },
 
     #[error("on-disk schema mismatch: found version {version_found}, expected {version_expected}")]
     Migration { version_found: u32, version_expected: u32 },
 
+    #[error(
+        "binary is incompatible with the database schema (database schema {version_found}, binary-supported schema {version_expected}); drain active work, deploy compatible gv and gitvane-daemon binaries, then restart the daemon; do not downgrade the database"
+    )]
+    PeerDatabaseNewer { version_found: u32, version_expected: u32 },
+
+    #[error(
+        "gv/client {client_version}; daemon {daemon_version}; database schema {version_found}; supported schema {version_expected}. Drain active work; deploy compatible gv + gitvane-daemon; restart daemon. Do not downgrade DB."
+    )]
+    DaemonDatabaseNewer {
+        client_version: String,
+        daemon_version: String,
+        version_found: u32,
+        version_expected: u32,
+    },
+
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
+
+    #[error("issue #{number} is a pull request")]
+    ProviderIssueIsPullRequest { number: u64 },
+
+    #[error("provider conversation truncated: {subject} stopped after {retrieved} items")]
+    ProviderConversationTruncated { subject: &'static str, retrieved: usize },
+
+    #[error("the provider cannot serve this job log")]
+    ProviderJobLogUnavailable,
+
+    #[error(
+        "provider '{provider}': the token belongs to a different account than the linked connection"
+    )]
+    ProviderAccountMismatch { provider: String },
 
     #[error("provider '{provider}' returned HTTP {status_code}: {detail}")]
     ProviderResponse { provider: String, status_code: u16, detail: String },
 
+    #[error("provider '{provider}' refused HTTP {status_code}: {detail}")]
+    ProviderRefused { provider: String, status_code: u16, detail: String },
+
+    #[error("provider '{provider}' version {release} is below the supported minimum {minimum}")]
+    ProviderVersionBelowMinimum { provider: String, release: String, minimum: String },
+
+    #[error("the linked provider project no longer matches the origin remote '{full_path}'")]
+    ProviderRepositoryIdentityChanged { full_path: String },
+
     #[error("provider '{provider}' rate limit exceeded: {detail}")]
-    RateLimited { provider: String, detail: String },
+    RateLimited { provider: String, kind: RateLimitKind, detail: String, reset_at: Option<i64> },
 
     #[error("YouTrack issue rate limit exceeded; retry after {retry_after_seconds} seconds")]
     YouTrackRateLimited { retry_after_seconds: u64 },
@@ -302,20 +706,29 @@ pub enum Error {
     #[error("IPC boundary error: {detail}")]
     Ipc { detail: String },
 
+    #[error("job scheduler parallelism is unavailable: {detail}")]
+    SchedulerParallelismUnavailable { detail: String },
+
     #[error("transport to '{host}' failed: {cause}")]
     Transport { host: String, username: Option<String>, cause: TransportCause },
 
     #[error("authentication for '{host}' failed; check credentials and repository access")]
     Authentication { host: String, username: Option<String> },
 
+    #[error("{provider} denied access")]
+    ProviderPermissionDenied { provider: String },
+
     #[error("checkout of '{target}' refused: dirty worktree")]
     CheckoutRefused { target: String },
 
     #[error("commit failed: {detail}")]
-    Commit { detail: String },
+    Commit { detail: String, cause: CommitCause },
+    #[error("commit or tag signing failed: {detail}")]
+    Signing { detail: String },
 
     #[error(
-        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid})",
+        "push of '{branch_name}' to '{remote_name}' refused: non-fast-forward (remote {}, local {local_oid}); to overwrite deliberately pass --expected-remote-oid {}",
+        remote_oid_display(remote_oid),
         remote_oid_display(remote_oid)
     )]
     PushNonFastForward {
@@ -331,6 +744,9 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
+    #[error("the {hook} hook refused the push to '{remote_name}'{}", hook_output_display(stderr))]
+    PushHookRejected { remote_name: String, hook: String, stderr: String },
+
     #[error(
         "deletion of '{branch_name}' from '{remote_name}' refused: expected {expected_remote_oid}, advertised {}",
         remote_oid_display(advertised_remote_oid)
@@ -345,14 +761,44 @@ pub enum Error {
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
 
+    #[error("credential store unavailable: {reason}")]
+    CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason },
+
     #[error("credential file refused: {reason}")]
     CredentialFile { reason: &'static str },
+
+    #[error("feedback attachment is invalid: {reason}")]
+    FeedbackAttachmentInvalid { reason: &'static str },
+
+    #[error("feedback attachment limit exceeded: {reason}")]
+    FeedbackAttachmentLimit { reason: &'static str },
+
+    #[error("feedback feature is unsupported: {feature}")]
+    FeedbackUnsupported { feature: &'static str },
+
+    #[error("feedback log is unavailable: {reason}")]
+    FeedbackLogUnavailable { reason: &'static str },
+
+    #[error("feedback view capture failed: {reason}")]
+    FeedbackSnapshotFailed { reason: &'static str },
 
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 
+    #[error("setting '{key}' refused: {reason}")]
+    SettingsEdit { key: &'static str, reason: SettingsEditRejection },
+
+    #[error("settings file '{}' is invalid: {reason}", path.display())]
+    SettingsFile { path: PathBuf, line: Option<u32>, reason: String },
+
+    #[error("provider response field '{field_path}' is invalid")]
+    ProviderResponseField { field_path: String },
+
     #[error("revision '{revision}' was not found")]
     RevisionNotFound { revision: String },
+
+    #[error("path '{path}' was not found at revision '{revision}'")]
+    RevisionFileNotFound { revision: String, path: String },
 
     #[error(
         "revision '{revision}' is invalid; dependency analysis requires 4 to 40 hexadecimal commit ID characters"
@@ -377,11 +823,30 @@ pub enum Error {
     #[error("repository endpoint scheme '{scheme}' is not supported")]
     RepositoryEndpointUnsupported { scheme: &'static str },
 
-    #[error("repository is not open in this session; reopen it to grant access")]
+    #[error(
+        "Repository access is unavailable in this session. Reopen the repository to grant access."
+    )]
     RepositoryNotInSession { path: Option<PathBuf> },
+
+    #[error("repository identity changed at '{}'; run `gv repo grant regrant {}` to grant access", path.display(), path.display())]
+    RepositoryIdentityChanged { path: PathBuf },
+
+    #[error("The repository changed on disk; reopen it.")]
+    RepositoryMetadataChanged { role: &'static str, path: PathBuf },
+
+    #[error("provider repository {repository} is not admitted by the selected grant")]
+    ProviderRepositoryNotAdmitted { repository: String },
+
+    #[error(
+        "provider account {connection_id} already has an OAuth credential; disconnect it before signing in again"
+    )]
+    ProviderAccountInUse { connection_id: String },
 
     #[error("repository path '{}' is no longer available", path.display())]
     RepositoryPathUnavailable { path: PathBuf },
+
+    #[error("preview source path '{}' is unavailable: {reason}", path.display())]
+    PreviewSourceUnavailable { path: PathBuf, reason: PreviewSourceUnavailableReason },
 
     #[error("access to '{path}' refused: inside the git directory")]
     GitDirectoryAccessRefused { path: String },
@@ -395,14 +860,26 @@ pub enum Error {
     #[error("access to '{path}' refused: the working tree entry changed after it was validated")]
     WorkdirFileReplaced { path: String },
 
-    #[error("graph page cursor for snapshot '{snapshot_id}' is invalid or expired: {detail}")]
+    #[error("graph page cursor for snapshot '{snapshot_id}' is invalid: {detail}")]
     GraphCursorRejected { snapshot_id: String, detail: String },
 
+    #[error("graph page cursor for snapshot '{snapshot_id}' expired; rerun without --cursor")]
+    GraphCursorExpired { snapshot_id: String },
+
     #[error("job '{query_key}' sequence {sequence} was cancelled: {reason}")]
-    JobCancelled { query_key: String, sequence: u32, reason: String },
+    JobCancelled { query_key: String, sequence: u32, reason: String, cause: JobCancellationCause },
 
     #[error("review analysis was cancelled")]
     ReviewAnalysisCancelled,
+
+    #[error(
+        "review analysis request is stale for pull request {pull_request_id}: requested head {requested_head_oid}, current head {current_head_oid}; head or order rules changed"
+    )]
+    ReviewAnalysisStale {
+        pull_request_id: String,
+        requested_head_oid: String,
+        current_head_oid: String,
+    },
 
     #[error("review analysis inventory has {actual} files; maximum is {maximum}")]
     ReviewAnalysisInventoryLimitExceeded { actual: usize, maximum: usize },
@@ -410,8 +887,17 @@ pub enum Error {
     #[error("job '{query_key}' sequence {sequence} is unknown to the scheduler")]
     JobNotFound { query_key: String, sequence: u32 },
 
+    #[error("{state} is unavailable; owned by {owner}")]
+    ProcessStateUnavailable { state: &'static str, owner: &'static str },
+
     #[error("scheduler saturated: {queued} queued jobs at capacity {capacity}")]
     SchedulerSaturated { queued: u32, capacity: u32 },
+
+    #[error("job {query_key} waited {seconds}s for a scheduler slot and was abandoned")]
+    JobQueueDeadlineExceeded { query_key: String, seconds: u64 },
+
+    #[error("job {query_key} ran longer than {seconds}s and was abandoned")]
+    JobRunDeadlineExceeded { query_key: String, seconds: u64 },
 
     #[error("retired pin failures exceeded capacity {limit}; dropped {dropped}")]
     HistoryPinRetirementOverflow { limit: usize, dropped: usize },
@@ -461,11 +947,26 @@ pub enum Error {
     #[error("rename of branch '{branch_name}' refused: {detail}")]
     BranchRenameRefused { branch_name: String, detail: String },
 
+    #[error("fast-forward of branch '{branch_name}' refused: {detail}")]
+    BranchFastForwardRefused { branch_name: String, detail: String },
+
     #[error("branch '{branch_name}' refused: {detail}")]
     BranchMutationRefused { branch_name: String, detail: String },
 
+    #[error("bundle '{file}' refused: {detail}")]
+    BundleRefused { file: String, detail: String },
+
+    #[error("bundle fetch destination '{destination}' must stay under refs/remotes/bundle/")]
+    BundleDestinationRefused { destination: String },
+
     #[error("tag '{tag_name}' already exists")]
     TagExists { tag_name: String },
+
+    #[error("reference '{ref_name}' is protected; pass the explicit flag to write it")]
+    RefWriteProtected { ref_name: String },
+
+    #[error("reference '{ref_name}' is not at the expected value {expected}")]
+    RefOldValueMismatch { ref_name: String, expected: String, actual: Option<String> },
 
     #[error("tag '{tag_name}' target {target_oid} is invalid: {detail}")]
     TagTargetInvalid { tag_name: String, target_oid: String, detail: String },
@@ -494,6 +995,11 @@ pub enum Error {
     #[error("'{worktree_path}' contains modified or untracked files, use --force to delete it")]
     WorktreeRemoveDirty { worktree_path: String },
 
+    #[error(
+        "'{worktree_path}' contains {modified} modified and {untracked} untracked paths, use --force to delete it"
+    )]
+    WorktreeRemoveDirtyCounts { worktree_path: String, modified: usize, untracked: usize },
+
     #[error("'{worktree_path}' contains {count} ignored paths")]
     WorktreeRemoveIgnored { worktree_path: String, count: usize },
 
@@ -507,10 +1013,23 @@ pub enum Error {
     WorktreeRemoveSymlink { worktree_path: String },
 
     #[error("worktree was removed, but staged directory remains at {staging_path}: {detail}")]
-    WorktreeStagedDeletionFailed { staging_path: PathBuf, detail: String },
+    WorktreeStagedDeletionFailed {
+        staging_path: PathBuf,
+        detail: String,
+        cause: StagedDeletionCause,
+    },
 
     #[error("branch '{branch_name}' is already checked out in worktree '{worktree_path}'")]
     WorktreeBranchCheckedOut { branch_name: String, worktree_path: String },
+
+    #[error("{}", registered_worktree_message(operation, *state, worktree_path, branch_name.as_deref(), head_oid.as_deref()))]
+    WorktreePathRegistered {
+        operation: &'static str,
+        state: WorktreePathState,
+        worktree_path: String,
+        branch_name: Option<String>,
+        head_oid: Option<String>,
+    },
 
     #[error("revert of {commit_oid} refused: {detail}")]
     RevertRefused { commit_oid: String, detail: String },
@@ -536,6 +1055,9 @@ pub enum Error {
     #[error("review anchor rejected: {reason}")]
     ReviewAnchor { reason: ReviewAnchorRejection },
 
+    #[error("suggestion not applied: {reason}")]
+    SuggestionApply { reason: SuggestionApplyRejection },
+
     #[error("review capture rejected: {reason}")]
     ReviewCapture { reason: ReviewCaptureRejection },
 
@@ -547,6 +1069,9 @@ pub enum Error {
 
     #[error("start pull request refused: {reason}")]
     PullRequestStart { reason: PullRequestStartRejection },
+
+    #[error("the repository has no linked provider remote")]
+    RepositoryProviderNotLinked,
 
     #[error("{table_source} rejected: {reason}")]
     ReviewOrderRules { table_source: ReviewOrderRuleSource, reason: ReviewOrderRulesRejection },
@@ -596,6 +1121,11 @@ pub enum Error {
         reason: SubtreeMutationRefusal,
     },
 
+    #[error(
+        "subtree '{prefix}' cannot be pushed because its recorded history already belongs to subtree '{owner_prefix}'; push '{owner_prefix}' instead, or add '{prefix}' again from its own repository"
+    )]
+    SubtreeUpstreamShared { prefix: String, owner_prefix: String },
+
     #[error("subtree pull at '{prefix}' conflicted in {}", render_conflict_paths(paths))]
     SubtreeMergeConflict { prefix: String, paths: Vec<String> },
 
@@ -608,8 +1138,7 @@ pub enum Error {
     #[error("stash operation refused: {reason}")]
     StashMutationRefused { operation: &'static str, reason: StashMutationRefusal },
 
-    // see NGG-193: a rollback attempted after another failure also failed;
-    // both must reach the caller, not just the original error.
+    // see NGG-193
     #[error(
         "subtree {operation} at '{prefix}' failed ({original}); rollback also failed: {rollback_detail}"
     )]
@@ -630,9 +1159,40 @@ pub enum Error {
         primary: Box<Error>,
         cleanup: Box<Error>,
     },
+
+    #[error("operation failed ({primary}); cleanup also failed ({cleanup})")]
+    PrimaryCleanup {
+        #[source]
+        primary: Box<Error>,
+        cleanup: Box<Error>,
+    },
 }
 
 impl Error {
+    pub fn is_job_cancelled(&self) -> bool {
+        match self {
+            Self::JobCancelled { .. } => true,
+            Self::RemoteCall { code, .. } => *code == JOB_CANCELLED_CODE,
+            _ => false,
+        }
+    }
+
+    pub const fn is_repository_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::RepositoryNotFound { .. }
+                | Self::RepositoryPathUnavailable { .. }
+                | Self::PreviewSourceUnavailable {
+                    reason: PreviewSourceUnavailableReason::PermissionDenied,
+                    ..
+                }
+        )
+    }
+
+    pub const fn invalid_agent_run(site: InvalidRequestSite) -> Self {
+        Self::AgentRun { reason: AgentRunError::InvalidRequest { site } }
+    }
+
     pub fn with_dispatch_phase(self, phase: DispatchPhase) -> Self {
         match self {
             dispatch @ Self::Dispatch { .. } => dispatch,
@@ -642,15 +1202,30 @@ impl Error {
 
     pub fn primary(&self) -> Option<&Error> {
         match self {
-            Self::LeaseSettlement { primary, .. } => Some(primary),
+            Self::LeaseSettlement { primary, .. } | Self::PrimaryCleanup { primary, .. } => {
+                Some(primary)
+            }
             _ => None,
         }
     }
 
     pub fn cleanup(&self) -> Option<&Error> {
         match self {
-            Self::LeaseSettlement { cleanup, .. } => Some(cleanup),
+            Self::LeaseSettlement { cleanup, .. } | Self::PrimaryCleanup { cleanup, .. } => {
+                Some(cleanup)
+            }
             _ => None,
+        }
+    }
+
+    pub fn with_cleanup(self, cleanup: Error) -> Self {
+        Self::PrimaryCleanup { primary: Box::new(self), cleanup: Box::new(cleanup) }
+    }
+
+    pub fn root_cause(&self) -> &Error {
+        match self {
+            Self::PrimaryCleanup { primary, .. } => primary.root_cause(),
+            _ => self,
         }
     }
 }
@@ -667,16 +1242,25 @@ mod ssh_probe;
 pub use ssh_probe::SshProbeError;
 
 mod daemon_artifact;
-pub use daemon_artifact::DaemonArtifactError;
+pub use daemon_artifact::{
+    DaemonArtifactError, DaemonArtifactProtocolMismatch, DaemonArtifactSearch,
+    RESOURCE_DIRECTORY_ENV, ResourceDirectorySource, ResourceDirectoryUnresolved, ResourceLocation,
+    SearchedDirectory,
+};
 
 mod daemon_bootstrap;
-pub use daemon_bootstrap::DaemonBootstrapError;
+pub use daemon_bootstrap::{DAEMON_BOOTSTRAP_REFUSAL_MARKER, DaemonBootstrapError};
 
 mod remote_connect;
-pub use remote_connect::{RemoteConnectError, RemoteConnectPhase};
+pub use remote_connect::{
+    AppArmorCause, RemoteConnectDiagnostics, RemoteConnectError, RemoteConnectPhase,
+};
 
 mod ssh_config;
 pub use ssh_config::SshConfigError;
+
+mod stderr_tail;
+pub use stderr_tail::StderrTail;
 
 mod ssh_directory;
 pub use ssh_directory::SshDirectoryError;
@@ -692,8 +1276,13 @@ pub use worker::{
 mod agent_lease;
 pub use agent_lease::AgentLeaseAdvisoryError;
 
+mod user_message;
+pub use user_message::MessageAudience;
+
 mod code;
 pub use code::{
-    ERROR_CODES, ErrorClass, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
-    canonical_error_code, error_class_for_code,
+    BACKGROUND_RESERVE_CODE, ERROR_CODES, ErrorClass, JOB_CANCELLED_CODE, PEER_DATABASE_NEWER_CODE,
+    PROVIDER_FAILURE_CODE, PROVIDER_NOT_FOUND_CODE, PROVIDER_NOT_FOUND_STATUS,
+    PROVIDER_RESPONSE_FAILURE_CODE, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
+    canonical_error_code, error_class_for_code, is_repository_unavailable_code,
 };

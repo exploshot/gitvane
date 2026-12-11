@@ -1,6 +1,7 @@
 use shared_errors::Error;
 use shared_types::{
-    DiffContextRequest, DiffFileStats, DiffTarget, GraphPageRequest, WorkingFileRead,
+    DiffContextRequest, DiffFileStats, DiffTarget, GraphPageRequest, GraphRefsPageRequest,
+    WorkingFileRead,
 };
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,6 +21,207 @@ const SNAPSHOT_FILE: &str = "large.bin";
 const CANCEL_SNAPSHOT_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const CANCEL_CHECKPOINT_CALL: usize = 8;
 const CANCELLED_SNAPSHOT: &str = "snapshot checkpoint cancelled";
+const HEAD_FILE: &str = "HEAD";
+const RETAINED_LOG_PAGE_LIMIT: u32 = 1;
+const RETAINED_LOG_HISTORY_FLOOR: usize = 2;
+
+#[tokio::test]
+async fn retained_plain_log_cursor_round_trips_through_admitted_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let first = repo.commit(Some("HEAD"), &signature, &signature, "first", &tree, &[]).unwrap();
+    let parent = repo.find_commit(first).unwrap();
+    let second =
+        repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+    let mut walk = repo.revwalk().unwrap();
+    walk.push_head().unwrap();
+    let population = walk.count();
+    assert!(population >= RETAINED_LOG_HISTORY_FLOOR);
+
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap();
+    assert!(!pages.is_portable());
+    let services = ReadServices {
+        graph_cache: None,
+        graph_pages: Some(Arc::new(Mutex::new(pages))),
+        history_index: None,
+    };
+    let first_page = execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::LogPage {
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: RETAINED_LOG_PAGE_LIMIT,
+            },
+            positive_refs: vec![second.to_string()],
+            filter: git_engine::LogFilter::default(),
+            graph: false,
+            oneline: true,
+            cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap();
+    let ReadResult::LogPage { page, .. } = first_page else { panic!("expected plain log page") };
+    assert_eq!(page.nodes.len(), RETAINED_LOG_PAGE_LIMIT as usize);
+    assert_eq!(page.nodes[0].sha, second.to_string());
+    let cursor = page.next_cursor.expect("retained cursor");
+
+    let next_page = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        ReadOperation::LogPage {
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(cursor),
+                limit: RETAINED_LOG_PAGE_LIMIT,
+            },
+            positive_refs: Vec::new(),
+            filter: git_engine::LogFilter::default(),
+            graph: false,
+            oneline: true,
+            cursor_budget_bytes: git_engine::MAX_STREAMED_LOG_CURSOR_BYTES,
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap();
+    let ReadResult::LogPage { page, .. } = next_page else { panic!("expected resumed log page") };
+    assert_eq!(page.nodes.len(), RETAINED_LOG_PAGE_LIMIT as usize);
+    assert_eq!(page.nodes[0].sha, first.to_string());
+    assert!(page.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn graph_refs_page_dispatches_through_runtime_for_a_captured_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let head = repo
+        .commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[])
+        .unwrap();
+    repo.set_head("refs/heads/main").unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let services = ReadServices {
+        graph_pages: Some(Arc::new(Mutex::new(
+            git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
+        ))),
+        ..ReadServices::default()
+    };
+    let page = execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::GraphPage {
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: 1,
+            },
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_graph_page()
+    .unwrap();
+    assert_eq!(page.nodes.len(), 1);
+    let operation = ReadOperation::GraphRefsPage {
+        request: GraphRefsPageRequest { snapshot_id: page.snapshot_id.clone(), offset: 0 },
+    };
+    assert_eq!(operation.command_name(), "get_commit_graph_refs_page");
+    let result = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        operation,
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .unwrap()
+    .into_graph_refs_page()
+    .unwrap();
+    assert_eq!(result.snapshot_id, page.snapshot_id);
+    assert_eq!(result.total_refs, 1);
+    assert_eq!(result.refs.len(), 1);
+    assert_eq!(result.refs[0].target_sha, head.to_string());
+    assert!(result.refs[0].is_head);
+    assert!(result.next_offset.is_none());
+}
+
+#[tokio::test]
+async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repository");
+    let repo = git2::Repository::init(&path).unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree_id = repo.index().unwrap().write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let database = Arc::new(store::open_in_memory().unwrap());
+    let cache = Arc::new(GraphCacheService::new(database).unwrap());
+    let services =
+        ReadServices { graph_cache: Some(cache.clone()), graph_pages: None, history_index: None };
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let initial = execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        path.clone(),
+        ReadOperation::CommitGraph { seed_filter: None },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("graph cache can read the repository");
+    assert!(matches!(initial, ReadResult::CommitGraph(_)));
+    std::fs::remove_file(path.join(".git").join(HEAD_FILE)).unwrap();
+
+    let unavailable = execute_read(
+        scope,
+        &scheduler,
+        services,
+        path,
+        ReadOperation::CommitGraph { seed_filter: None },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await;
+    assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
+    cache.shutdown().unwrap();
+}
 
 #[tokio::test]
 async fn status_snapshot_bounds_paths_and_hash_bytes_and_checkpoints_during_hashing() {
@@ -48,7 +250,7 @@ async fn status_snapshot_bounds_paths_and_hash_bytes_and_checkpoints_during_hash
     let observed = Arc::clone(&checkpoints);
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
-        &GitScheduler::default(),
+        &GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
         ReadOperation::StatusSnapshot { paths: vec![SNAPSHOT_FILE.to_owned()] },
         None,
@@ -187,11 +389,31 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
+        ReadOperation::PrepareBranchCleanup {
+            base_ref: "HEAD".into(),
+            stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+            include_ignored: false,
+            fresh_grace: std::time::Duration::ZERO,
+            leased_paths: Default::default(),
+            dry_run: true,
+        },
+        ReadOperation::BranchHygiene {
+            base_ref: "HEAD".into(),
+            stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+        },
         ReadOperation::Tags {},
         ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::ResolveMergeBase {
             base_sha: commit_sha.clone(),
             head_sha: commit_sha.clone(),
+        },
+        ReadOperation::IsAncestor {
+            ancestor_sha: commit_sha.clone(),
+            descendant_sha: commit_sha.clone(),
+        },
+        ReadOperation::ContextTarget {
+            commit_oid: commit_sha.clone(),
+            branch_name: Some("main".into()),
         },
         ReadOperation::Status {},
         ReadOperation::WorktreeStates { paths: vec![path.to_str().unwrap().to_owned()] },
@@ -204,7 +426,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             tracked_only: false,
         },
         ReadOperation::DiffFile { target: target.clone(), path: "sample.txt".into() },
-        ReadOperation::DiffPath { target, path: "absent.txt".into() },
+        ReadOperation::DiffPath { target, path: "absent.txt".into(), ignore_whitespace: false },
         ReadOperation::DiffContext {
             request: DiffContextRequest { context, old_start: 1, new_start: 1, count: 3 },
         },
@@ -246,14 +468,27 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         .unwrap();
         assert!(result.matches(&operation));
         match result {
-            ReadResult::Remotes(_)
+            ReadResult::IssuePrefixSources(_)
+            | ReadResult::MessageInsights(_)
+            | ReadResult::MessageInsightsSample(_)
+            | ReadResult::Remotes(_)
+            | ReadResult::ResolveRepositoryProviderLink(_)
             | ReadResult::BuildRebase(_)
+            | ReadResult::RebaseAvailability(_)
+            | ReadResult::HistoryReorderPreflight(_)
             | ReadResult::ParseRebase(_)
+            | ReadResult::MergeRecovery(_)
             | ReadResult::MergeConflicts(_)
             | ReadResult::StructuralMergePaths(_)
             | ReadResult::RebaseRecoveries(_)
-            | ReadResult::NativeRebaseInProgress(_)
+            | ReadResult::InProgressOperations(_)
+            | ReadResult::PreviewBranchIntegration(_)
+            | ReadResult::PreviewBranchIntegrationUndo(_)
+            | ReadResult::BranchIntegrationSessions(_)
+            | ReadResult::BranchIntegrationMovedCommits(_)
+            | ReadResult::BranchIntegrationConflicts(_)
             | ReadResult::Worktrees(_)
+            | ReadResult::BranchRemoteContainment(_)
             | ReadResult::WorktreeState(_)
             | ReadResult::Submodules(_)
             | ReadResult::SubmoduleInspection(_)
@@ -262,13 +497,43 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::DestructivePreview(_)
             | ReadResult::CommitIndexStatus(_)
             | ReadResult::CommitIndexProgress(_)
+            | ReadResult::FirstWindowPreview(_)
             | ReadResult::CommitRange(_)
             | ReadResult::CommitPosition(_)
+            | ReadResult::RevealCommit(_)
+            | ReadResult::RepositoryActivity(_)
             | ReadResult::Stashes(_)
             | ReadResult::HistoryPurges(_)
+            | ReadResult::HistorySize(_)
+            | ReadResult::DependencyInventory(_)
+            | ReadResult::DependencyOrigin(_)
             | ReadResult::StatusSnapshot(_)
             | ReadResult::RemoteShow(_)
             | ReadResult::CommitPatch(_)
+            | ReadResult::FileHotspots(_)
+            | ReadResult::Coupling(_)
+            | ReadResult::OwnershipGaps(_)
+            | ReadResult::GraphDateMap(_)
+            | ReadResult::GraphDateSelection(_)
+            | ReadResult::GraphHeatRange(_)
+            | ReadResult::FileHistory(_)
+            | ReadResult::FileAtRevision(_)
+            | ReadResult::ListFiles(_)
+            | ReadResult::ReadObject(_)
+            | ReadResult::BundleVerify(_)
+            | ReadResult::ListTree(_)
+            | ReadResult::GrepTree(_)
+            | ReadResult::FileBlame(_)
+            | ReadResult::Changelog(_)
+            | ReadResult::ImageBlob(_)
+            | ReadResult::ReviewFileDiff(_)
+            | ReadResult::ReviewFiles(_)
+            | ReadResult::HistorySearch(_)
+            | ReadResult::LocalReviewSnapshot(_)
+            | ReadResult::LocalReviewDiff(_)
+            | ReadResult::GraphRefsPage(_)
+            | ReadResult::ConfiguredPushTarget(_)
+            | ReadResult::PushMappedRemote(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {
                 assert_eq!(refspecs.len(), 1);
@@ -276,6 +541,15 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             }
             ReadResult::ConfiguredPullPolicy(policy) => {
                 assert_eq!(policy, Some(shared_types::PullPolicy::Rebase));
+            }
+            ReadResult::ContextTarget(state) => {
+                assert!(state.rewrite_reachable);
+                assert!(!state.interactive_rebase_range);
+                assert!(!state.replay_blocked);
+                assert!(!state.has_parent);
+                assert!(!state.has_older_neighbor);
+                assert_eq!(state.branch_merged, Some(true));
+                assert_eq!(state.branch_checked_out, Some(true));
             }
             ReadResult::StashShowConfig(config) => {
                 assert!(config.stat);
@@ -288,11 +562,19 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             }
             ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
             ReadResult::Branches(branches) => assert!(!branches.is_empty()),
+            ReadResult::BranchHygiene(report) => assert_eq!(report.base_ref, "HEAD"),
+            ReadResult::PrepareBranchCleanup(preparation) => {
+                assert_eq!(preparation.report.base_ref, "HEAD");
+                assert_eq!(preparation.decisions.len(), 1);
+                assert!(preparation.measurement_errors.is_empty());
+                assert!(preparation.worktree_logical_bytes.is_empty());
+            }
             ReadResult::Tags(tags) => assert!(tags.is_empty()),
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
             }
             ReadResult::ResolveMergeBase(oid) => assert_eq!(oid, commit_sha),
+            ReadResult::IsAncestor(is_ancestor) => assert!(is_ancestor),
             ReadResult::Status(status) => assert_eq!(status.entries.len(), 1),
             ReadResult::WorktreeStates(states) => {
                 assert!(!states.is_empty());
@@ -397,6 +679,61 @@ async fn desktop_diff_stats_include_untracked_files() {
     .into_diff_stats()
     .unwrap();
     assert_eq!(tracked.len(), 0);
+}
+
+#[tokio::test]
+async fn stash_diff_targets_cover_the_untracked_files_of_a_stash() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("repo");
+    let repo = git2::Repository::init(&path).unwrap();
+    let mut config = repo.config().unwrap();
+    config.set_str("user.name", "Fixture").unwrap();
+    config.set_str("user.email", "fixture@example.test").unwrap();
+    std::fs::write(path.join("tracked.txt"), "base\n").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("tracked.txt")).unwrap();
+    index.write().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    std::fs::write(path.join("tracked.txt"), "changed\n").unwrap();
+    std::fs::write(path.join("untracked.txt"), "new\n").unwrap();
+    let request = shared_types::StashSaveRequest {
+        message: None,
+        include_untracked: true,
+        keep_index: false,
+    };
+    let stash = git_engine::save_stash(path.to_str().unwrap(), &request).unwrap();
+    let untracked_oid = stash.untracked_parent_oid.clone().unwrap();
+    let targets = workspace_runtime::commit_diff::stash_diff_targets(
+        &stash.parent_oid,
+        &stash.oid,
+        Some(&untracked_oid),
+    );
+    assert_eq!(targets.len(), 2);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
+    let mut paths = Vec::new();
+    for target in targets {
+        let files = execute_read(
+            scope.clone(),
+            &scheduler,
+            ReadServices::default(),
+            path.clone(),
+            ReadOperation::Diff { target },
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .unwrap()
+        .into_diff()
+        .unwrap();
+        paths.extend(files.into_iter().filter_map(|file| file.new_path));
+    }
+    assert!(!paths.is_empty());
+    assert_eq!(paths, ["tracked.txt", "untracked.txt"]);
 }
 
 #[test]

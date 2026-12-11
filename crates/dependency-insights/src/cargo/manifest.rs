@@ -1,5 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use glob::{MatchOptions, Pattern};
 use serde::Deserialize;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
@@ -14,6 +15,7 @@ const DEPENDENCY_TABLE_COUNT: usize = 3;
 
 type Dependencies = BTreeMap<Spanned<String>, Value>;
 type DependencySpans = BTreeMap<usize, std::ops::Range<usize>>;
+pub(super) type WorkspaceMembers = BTreeMap<String, (String, String, BTreeSet<String>)>;
 
 const MISSING_DEPENDENCY_SPAN: &str = "dependency has no source span";
 const INVALID_DEPENDENCY: &str = "dependency must be a version string or a dependency table";
@@ -116,6 +118,161 @@ struct Tables {
 struct Workspace {
     package: Option<WorkspacePackage>,
     dependencies: Option<Dependencies>,
+    members: Option<Vec<String>>,
+    exclude: Option<Vec<String>>,
+}
+
+pub(super) fn workspace_member_patterns(manifest: &Manifest) -> Option<(&[String], &[String])> {
+    let workspace = manifest.workspace.as_ref()?;
+    let exclude = match workspace.exclude.as_deref() {
+        Some(exclude) => exclude,
+        None => &[],
+    };
+    Some((workspace.members.as_deref()?, exclude))
+}
+
+pub(super) fn workspace_members(
+    root: &str,
+    members: &[String],
+    exclude: &[String],
+    revision_documents: Option<&BTreeMap<String, Vec<u8>>>,
+    parsed: &mut BTreeMap<String, ParsedCargoManifest>,
+    unreadable: &mut BTreeSet<String>,
+    parser: &mut impl CargoDocumentParser,
+) -> Result<Option<WorkspaceMembers>> {
+    let Some(documents) = revision_documents else {
+        return Ok(None);
+    };
+    if members.len() > crate::revision::MAX_REVISION_DOCUMENTS
+        || exclude.len() > crate::revision::MAX_REVISION_DOCUMENTS
+    {
+        return Ok(None);
+    }
+    let Some(patterns) =
+        members.iter().map(|member| member_pattern(member)).collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let Some(excluded) =
+        exclude.iter().map(|member| member_pattern(member)).collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let options = MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    let mut paths = BTreeSet::new();
+    for member in members {
+        if !member.contains(['*', '?', '[']) {
+            let path = root_manifest_path(&if root.is_empty() {
+                member.to_owned()
+            } else {
+                format!("{root}/{member}")
+            });
+            if !excluded.iter().any(|pattern| pattern.matches_with(member, options)) {
+                paths.insert(path);
+            }
+        }
+    }
+    for path in documents.keys() {
+        let Some(directory) = path.strip_suffix("/Cargo.toml") else {
+            continue;
+        };
+        let relative = if root.is_empty() {
+            directory
+        } else {
+            let Some(relative) =
+                directory.strip_prefix(root).and_then(|path| path.strip_prefix('/'))
+            else {
+                continue;
+            };
+            relative
+        };
+        if patterns.iter().any(|pattern| pattern.matches_with(relative, options))
+            && !excluded.iter().any(|pattern| pattern.matches_with(relative, options))
+        {
+            paths.insert(path.clone());
+        }
+    }
+    let mut identities = BTreeMap::new();
+    for path in paths {
+        if path.len() > MAX_DEPENDENCY_PATH_BYTES {
+            return Ok(None);
+        }
+        if unreadable.contains(&path) {
+            return Ok(None);
+        }
+        if !parsed.contains_key(&path) {
+            let Some(bytes) = documents.get(&path) else {
+                return Ok(None);
+            };
+            let text = match std::str::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(_) => {
+                    unreadable.insert(path);
+                    return Ok(None);
+                }
+            };
+            let manifest = match parser.parse_manifest(text, &path) {
+                Ok(manifest) => manifest,
+                Err(_) => {
+                    unreadable.insert(path);
+                    return Ok(None);
+                }
+            };
+            parsed.insert(path.clone(), manifest);
+        }
+        let Some(member) = parsed.get(&path).map(|document| &document.0) else {
+            return Ok(None);
+        };
+        let workspace = parsed.get(&root_manifest_path(root)).map(|document| &document.0);
+        let Some((name, Some(version))) = package_identity(member, workspace, &path)? else {
+            return Ok(None);
+        };
+        let mut inherited = BTreeSet::new();
+        for dependencies in
+            [&member.dependencies, &member.dev_dependencies, &member.build_dependencies]
+                .into_iter()
+                .flatten()
+        {
+            for (key, value) in dependencies {
+                if inheritance(value, &path)? {
+                    inherited.insert(key.get_ref().clone());
+                }
+            }
+        }
+        if let Some(targets) = &member.target {
+            for tables in targets.values() {
+                for dependencies in
+                    [&tables.dependencies, &tables.dev_dependencies, &tables.build_dependencies]
+                        .into_iter()
+                        .flatten()
+                {
+                    for (key, value) in dependencies {
+                        if inheritance(value, &path)? {
+                            inherited.insert(key.get_ref().clone());
+                        }
+                    }
+                }
+            }
+        }
+        identities.insert(path, (name.to_owned(), version.to_owned(), inherited));
+    }
+    Ok(Some(identities))
+}
+
+fn member_pattern(value: &str) -> Option<Pattern> {
+    if value.is_empty()
+        || value.len() > MAX_DEPENDENCY_PATH_BYTES
+        || value.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        || value.contains(['\\', ':'])
+        || value.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Pattern::new(value).ok()
 }
 
 #[derive(Debug, Deserialize)]
@@ -124,6 +281,7 @@ struct WorkspacePackage {
 }
 
 pub(super) struct Declaration {
+    pub alias: String,
     pub name: String,
     pub alias_of: Option<String>,
     pub package_source: PackageSource,
@@ -400,7 +558,15 @@ fn dependency(alias: &str, value: &Value, path: &str, span: SourceSpan) -> Resul
         constraint_kind(&requirement)
     };
     let alias_of = if alias == name { None } else { Some(name.clone()) };
-    Ok(Declaration { name, alias_of, package_source, requirement, kind, span })
+    Ok(Declaration {
+        alias: alias.to_owned(),
+        name,
+        alias_of,
+        package_source,
+        requirement,
+        kind,
+        span,
+    })
 }
 
 fn constraint_kind(requirement: &str) -> ConstraintKind {

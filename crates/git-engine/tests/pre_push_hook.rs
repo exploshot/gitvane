@@ -6,7 +6,7 @@ use std::{fs, path::Path};
 use common::script_fixture::body_path;
 use common::{
     bare_remote::{BareRemoteFixture, MAIN_REF, ORIGIN},
-    commit_all, install_pre_push_hook, write_file,
+    commit_all, install_pre_push_hook, test_signature, write_file,
 };
 use git_engine::{
     CredentialRequest, CredentialSource, DeleteRemoteBranchRequest, GitCredential,
@@ -23,10 +23,20 @@ const PUBLISHED_REF: &str = "refs/heads/published";
 const CODE_FILE: &str = "src/change.rs";
 const CONTENT: &str = "changed\n";
 const COMMIT_MESSAGE: &str = "change";
+#[cfg(unix)]
+const UNEXECUTABLE_HOOK_REASON: &str = "configured pre-push hook refused or could not run";
 const HOOK_INPUT: &str = "hook-input";
 const HOOK_ARGS: &str = "hook-args";
 const RECORDING_HOOK: &str = "#!/bin/sh\ncat > \"$PWD/hook-input\"\nprintf '%s\\n' \"$1\" \"$2\" > \"$PWD/hook-args\"\nexit 0\n";
 const REFUSING_HOOK: &str = "#!/bin/sh\ncat > \"$PWD/hook-input\"\nprintf '%s\\n' \"$1\" \"$2\" > \"$PWD/hook-args\"\nexit 1\n";
+
+const DIVERGED_MESSAGE: &str = "diverged";
+const HOOK_DIAGNOSTIC: &str = "blocked by policy";
+const DIAGNOSTIC_HOOK: &str =
+    "#!/bin/sh\ncat > /dev/null\nprintf 'blocked by policy\\033[31m\\n' >&2\nexit 1\n";
+const NOISY_HOOK: &str =
+    "#!/bin/sh\ncat > /dev/null\nhead -c 300000 /dev/zero | tr '\\0' x >&2\nexit 1\n";
+const STDERR_CAP_BYTES: usize = 2048;
 
 struct NoCredentials;
 
@@ -69,7 +79,7 @@ fn refused(fixture: &BareRemoteFixture, branch: &str, force: bool) {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("pre-push must refuse the update");
-    assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
+    assert!(matches!(error, Error::PushHookRejected { .. }));
 }
 
 #[test]
@@ -107,6 +117,7 @@ fn refspec_push_hook_receives_distinct_source_and_destination_refs() {
         source_branch: TOPIC.to_owned(),
         destination_branch: PUBLISHED.to_owned(),
         expected_remote_oid: None,
+        no_verify: false,
     };
     let outcome = push_refspec_with_checkpoint(
         repo_path(&fixture),
@@ -195,7 +206,14 @@ fn executable_directory_hook_refuses_like_git() {
     fs::remove_file(&hook).unwrap();
     fs::create_dir(&hook).unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    refused(&fixture, TOPIC, false);
+    let error = push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("an unexecutable hook must refuse the update");
+    assert!(matches!(error, Error::Validation { reason } if reason == UNEXECUTABLE_HOOK_REASON));
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
 
@@ -356,7 +374,7 @@ fn remote_branch_delete_is_refused_by_the_hook() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("deletion must be refused");
-    assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
+    assert!(matches!(error, Error::PushHookRejected { .. }));
     assert_eq!(
         fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
         format!("(delete) {} {MAIN_REF} {before}\n", "0".repeat(before.to_string().len()))
@@ -407,4 +425,84 @@ fn forced_non_fast_forward_is_refused_by_the_hook() {
     fixture.local.find_remote(ORIGIN).unwrap().fetch(&[TOPIC_REF], None, None).unwrap();
     refused(&fixture, TOPIC, true);
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), remote);
+}
+
+fn diverge_remote_topic(fixture: &BareRemoteFixture) -> git2::Oid {
+    let base = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    let parent = fixture.remote.find_commit(base).unwrap();
+    let signature = test_signature();
+    let oid = fixture
+        .remote
+        .commit(None, &signature, &signature, DIVERGED_MESSAGE, &parent.tree().unwrap(), &[&parent])
+        .unwrap();
+    fixture.remote.reference(TOPIC_REF, oid, true, DIVERGED_MESSAGE).unwrap();
+    oid
+}
+
+fn leased_request(expected: git2::Oid, no_verify: bool) -> PushRefspecRequest {
+    PushRefspecRequest {
+        remote_name: ORIGIN.to_owned(),
+        source_branch: TOPIC.to_owned(),
+        destination_branch: TOPIC.to_owned(),
+        expected_remote_oid: Some(expected.to_string()),
+        no_verify,
+    }
+}
+
+fn push_leased(
+    fixture: &BareRemoteFixture,
+    request: &PushRefspecRequest,
+) -> Result<shared_types::PushOutcome> {
+    push_refspec_with_checkpoint(
+        repo_path(fixture),
+        request,
+        &NoCredentials,
+        &|_| Ok(()),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+}
+
+#[test]
+fn leased_non_fast_forward_push_needs_no_verify_to_pass_a_refusing_hook() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    install_pre_push_hook(&fixture.local, DIAGNOSTIC_HOOK);
+    let diverged = diverge_remote_topic(&fixture);
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    let error = push_leased(&fixture, &leased_request(diverged, false))
+        .expect_err("the hook must refuse without no_verify");
+    let Error::PushHookRejected { remote_name, hook, stderr } = error else {
+        panic!("expected a hook refusal");
+    };
+    assert_eq!(remote_name, ORIGIN);
+    assert_eq!(hook, "pre-push");
+    assert_eq!(stderr, HOOK_DIAGNOSTIC);
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), diverged);
+    push_leased(&fixture, &leased_request(diverged, true)).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[test]
+fn lease_mismatch_still_refuses_with_no_verify() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    install_pre_push_hook(&fixture.local, DIAGNOSTIC_HOOK);
+    let diverged = diverge_remote_topic(&fixture);
+    let stale = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    assert_ne!(stale, diverged);
+    let error =
+        push_leased(&fixture, &leased_request(stale, true)).expect_err("a stale lease must refuse");
+    assert!(matches!(error, Error::PushRejected { .. }));
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), diverged);
+}
+
+#[test]
+fn hook_stderr_is_capped() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    install_pre_push_hook(&fixture.local, NOISY_HOOK);
+    let diverged = diverge_remote_topic(&fixture);
+    let error =
+        push_leased(&fixture, &leased_request(diverged, false)).expect_err("the hook must refuse");
+    let Error::PushHookRejected { stderr, .. } = error else {
+        panic!("expected a hook refusal");
+    };
+    assert_eq!(stderr.len(), STDERR_CAP_BYTES);
 }

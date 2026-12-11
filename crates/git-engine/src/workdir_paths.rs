@@ -2,7 +2,12 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
 
+#[cfg(unix)]
+use crate::validation::{reject_git_directory_path, validated_path};
 use crate::{repository::open_repository, validation::canonical_existing_repo_path};
+
+#[cfg(unix)]
+const GIT_DIRECTORY: &str = ".git";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ExecutablePolicy {
@@ -43,6 +48,63 @@ pub fn resolve_workdir_file_for_open(
     verified_workdir_file(repo_path, path, ExecutablePolicy::Refused)
 }
 
+#[cfg(unix)]
+pub fn resolve_workdir_file_at(
+    directory: &std::fs::File,
+    repo_path: &Path,
+    path: &str,
+) -> Result<VerifiedWorkdirFile, Error> {
+    verified_workdir_file_at(directory, repo_path, path, ExecutablePolicy::Allowed)
+}
+
+#[cfg(unix)]
+pub fn resolve_workdir_file_for_open_at(
+    directory: &std::fs::File,
+    repo_path: &Path,
+    path: &str,
+) -> Result<VerifiedWorkdirFile, Error> {
+    verified_workdir_file_at(directory, repo_path, path, ExecutablePolicy::Refused)
+}
+
+#[cfg(unix)]
+fn verified_workdir_file_at(
+    directory: &std::fs::File,
+    repo_path: &Path,
+    path: &str,
+    executable_policy: ExecutablePolicy,
+) -> Result<VerifiedWorkdirFile, Error> {
+    let relative = validated_path(path)?;
+    if relative
+        .components()
+        .any(|component| component.as_os_str() == std::ffi::OsStr::new(GIT_DIRECTORY))
+    {
+        return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
+    }
+    platform::confirm_directory_unchanged(directory, repo_path, path)?;
+    let target = repo_path
+        .canonicalize()
+        .map_err(|_| Error::WorkdirFileReplaced { path: path.to_string() })?
+        .join(&relative);
+    let repository_path = repo_path
+        .to_str()
+        .ok_or_else(|| Error::RepositoryPathUnavailable { path: repo_path.to_path_buf() })?;
+    let repo = open_repository(repository_path)?;
+    platform::confirm_directory_unchanged(directory, repo_path, path)?;
+    let handle = platform::open_verified_at(directory, &relative, path)?;
+    let resolved_target =
+        target.canonicalize().map_err(|_| Error::WorkdirFileReplaced { path: path.to_string() })?;
+    platform::confirm_unchanged(&handle, &resolved_target, path)?;
+    reject_git_directory_path(&repo, path, &resolved_target)?;
+    let verified = VerifiedWorkdirFile {
+        requested: path.to_string(),
+        path: target,
+        handle,
+        executable_policy,
+    };
+    verified.reverified_path()?;
+    Ok(verified)
+}
+
 fn verified_workdir_file(
     repo_path: &str,
     path: &str,
@@ -67,7 +129,7 @@ mod platform {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::path::Path;
 
-    use rustix::fs::{Mode, OFlags, open};
+    use rustix::fs::{Mode, OFlags, open, openat};
     use rustix::io::Errno;
     use shared_errors::Error;
 
@@ -78,6 +140,24 @@ mod platform {
         file: File,
         device: u64,
         inode: u64,
+    }
+
+    pub(super) fn confirm_directory_unchanged(
+        directory: &File,
+        repo_path: &Path,
+        requested: &str,
+    ) -> Result<(), Error> {
+        let replaced = || Error::WorkdirFileReplaced { path: requested.to_string() };
+        let held = directory.metadata().map_err(|_| replaced())?;
+        let named = std::fs::symlink_metadata(repo_path).map_err(|_| replaced())?;
+        if !held.is_dir()
+            || !named.is_dir()
+            || held.dev() != named.dev()
+            || held.ino() != named.ino()
+        {
+            return Err(replaced());
+        }
+        Ok(())
     }
 
     pub(super) fn open_verified(target: &Path, requested: &str) -> Result<Handle, Error> {
@@ -93,6 +173,30 @@ mod platform {
             return Err(Error::NonRegularFileAccessRefused { path: requested.to_string() });
         }
         Ok(Handle { file, device: metadata.dev(), inode: metadata.ino() })
+    }
+
+    pub(super) fn open_verified_at(
+        directory: &File,
+        relative: &Path,
+        requested: &str,
+    ) -> Result<Handle, Error> {
+        let mut parent = directory.try_clone().map_err(|error| unreadable(requested, &error))?;
+        let mut components = relative.components().peekable();
+        while let Some(component) = components.next() {
+            let flags = if components.peek().is_some() {
+                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+            } else {
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK
+            };
+            let descriptor = openat(&parent, component.as_os_str(), flags, Mode::empty())
+                .map_err(|error| open_failure(requested, error))?;
+            parent = File::from(descriptor);
+        }
+        let metadata = parent.metadata().map_err(|error| unreadable(requested, &error))?;
+        if !metadata.is_file() {
+            return Err(Error::NonRegularFileAccessRefused { path: requested.to_string() });
+        }
+        Ok(Handle { file: parent, device: metadata.dev(), inode: metadata.ino() })
     }
 
     pub(super) fn confirm_unchanged(

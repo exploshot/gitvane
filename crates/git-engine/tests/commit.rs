@@ -156,7 +156,8 @@ fn failed_commit_hook_preserves_stderr_after_oversized_stdout() {
     let error = create_commit(repo_path(repo), &request(), GitEnvironmentPolicy::ScrubInherited)
         .expect_err("hook refuses commit");
     match error {
-        Error::Commit { detail } => {
+        Error::Commit { detail, .. } => {
+            assert!(detail.contains("pre-commit hook exited with status 1"), "{detail}");
             assert!(detail.contains(HOOK_FAILURE_STDOUT), "{detail}");
             assert!(detail.contains(HOOK_FAILURE_STDERR), "{detail}");
         }

@@ -463,9 +463,10 @@ fn run_pty_session(root: &Path, stage: &str, ready: &str, input: Option<&[u8]>) 
         .stderr(unsafe { Stdio::from(File::from_raw_fd(error)) });
     unsafe {
         command.pre_exec(|| {
-            if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY, 0) == -1 {
+            if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
+            rustix::process::ioctl_tiocsctty(std::os::fd::BorrowedFd::borrow_raw(0))?;
             Ok(())
         });
     }

@@ -1,0 +1,86 @@
+use gpui::prelude::*;
+use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+
+use crate::atoms::{IconName, IconSize, icon, icon_sized, muted_text};
+use crate::copy;
+use crate::element_ids::AGENT_RUNS_EMPTY_SELECTOR;
+use crate::theme;
+
+pub fn empty_state(
+    line: impl Into<SharedString>,
+    detail: Option<&'static str>,
+    selector: impl Into<String>,
+) -> Div {
+    let selector = selector.into();
+    div()
+        .debug_selector(move || selector.clone())
+        .py_4()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(div().child(line.into()))
+        .children(detail.map(muted_text))
+}
+
+pub fn centred_notice_state(
+    line: &'static str,
+    detail: Option<SharedString>,
+    selector: impl Into<String>,
+) -> Div {
+    empty_state(line, None, selector).items_center().text_center().children(detail.map(muted_text))
+}
+
+pub fn centred_empty_state(
+    name: IconName,
+    title: &'static str,
+    detail: impl Into<SharedString>,
+    selector: &'static str,
+) -> Div {
+    div()
+        .debug_selector(move || selector.to_owned())
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .p_6()
+        .child(icon_sized(name, IconSize::Card, theme::palette().text_muted))
+        .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(SharedString::from(title)))
+        .child(muted_text(detail))
+}
+
+pub fn searched_empty_state(line: &'static str, selector: &'static str) -> Div {
+    div()
+        .debug_selector(move || selector.to_owned())
+        .py_4()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .child(icon(IconName::Search, theme::palette().text_muted))
+        .child(div().child(SharedString::from(line)))
+}
+
+pub fn icon_empty_state(name: IconName, line: &'static str, selector: &'static str) -> Div {
+    let palette = theme::palette();
+    div()
+        .debug_selector(move || selector.to_owned())
+        .flex()
+        .items_start()
+        .gap(px(theme::SPACE_12_PX))
+        .px(px(theme::SPACE_14_PX))
+        .py(px(theme::SPACE_12_PX))
+        .text_size(px(theme::TYPE_ROW_PRIMARY_PX))
+        .text_color(rgb(palette.text_secondary))
+        .child(icon_sized(name, IconSize::Row, palette.text_muted))
+        .child(div().flex_1().min_w_0().child(SharedString::from(line)))
+}
+
+pub fn agent_no_repository() -> Div {
+    centred_empty_state(
+        IconName::FolderGit2,
+        copy::AGENT_RUNS_NO_REPOSITORY_TITLE,
+        copy::AGENT_RUNS_NO_REPOSITORY,
+        AGENT_RUNS_EMPTY_SELECTOR,
+    )
+}

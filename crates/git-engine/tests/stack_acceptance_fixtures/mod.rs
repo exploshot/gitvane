@@ -70,6 +70,7 @@ impl GraphFixture {
             id: StackId::new(STACK_ID.to_string()),
             repository_identity: REPOSITORY_IDENTITY.to_string(),
             trunk_branch: MAIN_BRANCH.to_string(),
+            display_name: None,
             schema_version: STACK_SCHEMA_VERSION,
             provenance: StackProvenance::Native {},
             nodes,

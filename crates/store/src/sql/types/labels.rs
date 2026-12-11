@@ -16,11 +16,8 @@ macro_rules! labelled_enum {
             PartialOrd,
             Ord,
             Hash,
-            diesel::expression::AsExpression,
-            diesel::deserialize::FromSqlRow,
         )]
-        #[diesel(sql_type = diesel::sql_types::Text)]
-        pub enum $name {
+                pub enum $name {
             $($variant),+
         }
 
@@ -56,14 +53,6 @@ labelled_enum!(PullRequestState {
     Locked => "locked",
 });
 
-labelled_enum!(ReviewDraftState {
-    Drafting => "drafting",
-    Submitting => "submitting",
-    Submitted => "submitted",
-    Discarded => "discarded",
-    Unconfirmed => "unconfirmed",
-});
-
 labelled_enum!(ReviewDraftVerdict {
     Approved => "approved",
     ChangesRequested => "changes_requested",
@@ -95,7 +84,9 @@ const LEGACY_PROVIDER_FAILURE_MESSAGE: &str =
 const UNKNOWN_PROVIDER_FAILURE_CODE: &str = "unclassified_error";
 const UNKNOWN_PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct PullRequestProviderFailure {
     code: String,
     status_code: Option<u16>,
@@ -128,21 +119,12 @@ impl PullRequestProviderFailure {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    diesel::expression::AsExpression,
-    diesel::deserialize::FromSqlRow,
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
-#[diesel(sql_type = diesel::sql_types::Text)]
 pub enum PullRequestSyncFailure {
     Offline,
     Authentication,
-    RateLimited,
+    RateLimited { reset_at: Option<i64> },
     Provider(PullRequestProviderFailure),
     InvalidPage,
     PageCap,
@@ -157,7 +139,7 @@ impl PullRequestSyncFailure {
         match self {
             Self::Offline => "offline",
             Self::Authentication => "authentication",
-            Self::RateLimited => "rate_limited",
+            Self::RateLimited { .. } => "rate_limited",
             Self::Provider(_) => "provider",
             Self::InvalidPage => "invalid_page",
             Self::PageCap => "page_cap",
@@ -168,7 +150,7 @@ impl PullRequestSyncFailure {
         match raw {
             "offline" => Ok(Self::Offline),
             "authentication" => Ok(Self::Authentication),
-            "rate_limited" => Ok(Self::RateLimited),
+            "rate_limited" => Ok(Self::RateLimited { reset_at: None }),
             "provider" => Ok(Self::provider(
                 LEGACY_PROVIDER_FAILURE_CODE,
                 None,
@@ -187,7 +169,7 @@ impl PullRequestSyncFailure {
             Self::Provider(cause) => Some(cause),
             Self::Offline
             | Self::Authentication
-            | Self::RateLimited
+            | Self::RateLimited { .. }
             | Self::InvalidPage
             | Self::PageCap => None,
         }
@@ -196,7 +178,7 @@ impl PullRequestSyncFailure {
     pub fn is_resumable(&self) -> bool {
         match self {
             Self::Offline => true,
-            Self::RateLimited => true,
+            Self::RateLimited { .. } => true,
             Self::PageCap => true,
             Self::Authentication => false,
             Self::Provider(_) => false,

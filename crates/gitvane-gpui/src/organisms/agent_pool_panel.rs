@@ -1,0 +1,50 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, div};
+
+use crate::atoms::{IconName, muted_text, secondary_button};
+use crate::copy;
+use crate::element_ids::{AGENT_POOL_PANEL_SELECTOR, AGENT_POOL_SETTINGS_ID};
+use crate::model::AgentEnvironmentModel;
+use crate::molecules::{centred_empty_state, inspector_field_row, titled_section, value_row};
+use crate::shortcuts::OpenSettings;
+use crate::theme;
+use gpui_base::v_flex;
+
+fn settings_button() -> impl IntoElement {
+    secondary_button(AGENT_POOL_SETTINGS_ID, copy::PALETTE_ACTION_SETTINGS, |_, window, cx| {
+        window.dispatch_action(Box::new(OpenSettings), cx)
+    })
+}
+
+pub fn agent_pool_panel(model: &AgentEnvironmentModel) -> AnyElement {
+    let body = match model.pool.ready() {
+        None => div(),
+        Some((_, rows)) if rows.is_empty() => centred_empty_state(
+            IconName::Bot,
+            copy::AGENT_POOL_EMPTY_TITLE,
+            copy::AGENT_POOL_EMPTY,
+            AGENT_POOL_PANEL_SELECTOR,
+        )
+        .child(settings_button()),
+        Some((concurrency, rows)) => v_flex()
+            .gap_2()
+            .child(inspector_field_row(
+                copy::AGENT_POOL_FACT_CONCURRENCY,
+                concurrency.to_string(),
+                None,
+            ))
+            .child(titled_section(
+                copy::AGENT_POOL_ACCOUNTS_TITLE,
+                [],
+                rows.iter().map(value_row),
+                copy::AGENT_POOL_EMPTY,
+            ))
+            .child(muted_text(copy::AGENT_POOL_READ_ONLY))
+            .child(settings_button()),
+    };
+    v_flex()
+        .debug_selector(|| AGENT_POOL_PANEL_SELECTOR.to_owned())
+        .gap(gpui::px(theme::SPACE_16_PX))
+        .child(body)
+        .into_any_element()
+}

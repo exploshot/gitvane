@@ -87,6 +87,7 @@ fn candidate(identity: &str) -> Stack {
         id: StackId::new(STACK_ID.to_string()),
         repository_identity: identity.to_string(),
         trunk_branch: MAIN.to_string(),
+        display_name: None,
         schema_version: STACK_SCHEMA_VERSION,
         provenance: StackProvenance::Native {},
         nodes: vec![node(A, PR_A), node(B, PR_B), node(C, PR_C)],

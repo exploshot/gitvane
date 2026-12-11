@@ -1,12 +1,407 @@
+use shared_types::provider::ProviderKind;
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, JsonRpcVersion, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
     ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, RpcMethod, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
 };
-use shared_types::{CommitNode, CommitRange, HistoryIndexStatus, Signature};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use shared_types::repository_insights::{
+    ActivityDay, ActivityGrouping, ActivityPunch, ActivityQuery, ActivityVolume,
+    OwnershipGapDirectory, OwnershipGapFile, OwnershipGaps, RepositoryActivity,
+};
+use shared_types::{
+    CommitNode, CommitRange, ContextTargetState, HistoryIndexStatus, MessageAvailability,
+    MessageWarning, Signature,
+};
+use workspace_runtime::branch_hygiene::{
+    BranchCleanupPreparation, DEFAULT_FRESH_GRACE, DEFAULT_STALE_AFTER_DAYS, MAX_STALE_AFTER_DAYS,
+    MIN_STALE_AFTER_DAYS,
+};
+use workspace_runtime::file_hotspots::{FileHotspot, FileHotspots};
+use workspace_runtime::reads::{ReadOperation, ReadResult, RevealRead};
+
+const CURRENT_HOTSPOT_SINCE: i64 = 42;
+const MISMATCHED_HOTSPOT_SINCE: i64 = CURRENT_HOTSPOT_SINCE + 1;
+
+#[test]
+fn owner_gap_read_rejects_misleading_directories_and_duplicate_files() {
+    let request = ReadOperation::CurrentOwnershipGaps {
+        since: CURRENT_HOTSPOT_SINCE,
+        provider_kind: Some(ProviderKind::GitHub),
+    };
+    let file = OwnershipGapFile {
+        path: "src/hotspot.rs".to_owned(),
+        commit_count: 2,
+        insertions: 10,
+        deletions: 0,
+    };
+    let directory = OwnershipGapDirectory { path: "src/".to_owned(), uncovered_hotspot_files: 1 };
+    let valid = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some("CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![directory.clone()],
+    });
+    let ReadResult::OwnershipGaps(OwnershipGaps::Available { files, .. }) = &valid else {
+        panic!("owner gaps fixture unavailable");
+    };
+    assert!(!files.is_empty());
+    assert!(valid.validate_indexed_history(&request).is_ok());
+    let unknown_provider =
+        ReadOperation::CurrentOwnershipGaps { since: CURRENT_HOTSPOT_SINCE, provider_kind: None };
+    assert!(valid.validate_indexed_history(&unknown_provider).is_err());
+    let foreign_path = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some(".gitlab/CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![directory.clone()],
+    });
+    assert!(foreign_path.validate_indexed_history(&request).is_err());
+    let misleading = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: Some("CODEOWNERS".to_owned()),
+        files: vec![file.clone()],
+        directories: vec![OwnershipGapDirectory { path: "other/".to_owned(), ..directory }],
+    });
+    assert!(misleading.validate_indexed_history(&request).is_err());
+    let duplicate = ReadResult::OwnershipGaps(OwnershipGaps::Available {
+        since: CURRENT_HOTSPOT_SINCE,
+        codeowners_path: None,
+        files: vec![file.clone(), file],
+        directories: vec![OwnershipGapDirectory {
+            path: "src/".to_owned(),
+            uncovered_hotspot_files: 2,
+        }],
+    });
+    assert!(duplicate.validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn owner_gap_read_accepts_typed_repository_loss_with_valid_reason() {
+    let request = ReadOperation::CurrentOwnershipGaps {
+        since: CURRENT_HOTSPOT_SINCE,
+        provider_kind: Some(ProviderKind::GitHub),
+    };
+    let unavailable = ReadResult::OwnershipGaps(OwnershipGaps::RepositoryUnavailable {
+        reason: "repository is unavailable".to_owned(),
+    });
+    assert!(unavailable.validate_indexed_history(&request).is_ok());
+    let invalid =
+        ReadResult::OwnershipGaps(OwnershipGaps::RepositoryUnavailable { reason: "".to_owned() });
+    assert!(invalid.validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn non_indexed_remote_reads_preserve_their_typed_results() {
+    let report = shared_types::BranchHygieneReport {
+        base_ref: "HEAD".to_owned(),
+        base_ref_name: "refs/heads/main".to_owned(),
+        base_tip_oid: "tip".to_owned(),
+        entries: Vec::new(),
+        health: None,
+    };
+    let cases = [
+        (
+            ReadOperation::BranchHygiene {
+                base_ref: "HEAD".to_owned(),
+                stale_after_days: DEFAULT_STALE_AFTER_DAYS,
+            },
+            ReadResult::BranchHygiene(report.clone()),
+        ),
+        (
+            ReadOperation::PrepareBranchCleanup {
+                base_ref: "HEAD".to_owned(),
+                stale_after_days: DEFAULT_STALE_AFTER_DAYS,
+                include_ignored: true,
+                fresh_grace: DEFAULT_FRESH_GRACE,
+                leased_paths: std::collections::HashSet::new(),
+                dry_run: true,
+            },
+            ReadResult::PrepareBranchCleanup(BranchCleanupPreparation {
+                report,
+                decisions: Vec::new(),
+                worktree_logical_bytes: std::collections::HashMap::new(),
+                measurement_errors: std::collections::HashMap::new(),
+            }),
+        ),
+        (
+            ReadOperation::ConfiguredFetchRefspecs { remote_name: "origin".to_owned() },
+            ReadResult::ConfiguredFetchRefspecs(Vec::new()),
+        ),
+        (ReadOperation::ConfiguredPullPolicy {}, ReadResult::ConfiguredPullPolicy(None)),
+    ];
+    let population = cases.iter().filter(|(request, response)| response.matches(request)).count();
+    assert!(population > 0);
+    assert_eq!(population, cases.len());
+    for (request, response) in cases {
+        assert!(response.validate_indexed_history(&request).is_ok());
+        assert!(ReadResult::Tags(Vec::new()).validate_indexed_history(&request).is_err());
+        let remote_request = request.remote_history_request().unwrap();
+        assert_eq!(
+            serde_json::to_value(&remote_request).unwrap(),
+            serde_json::to_value(&request).unwrap()
+        );
+        let expected_response = serde_json::to_value(&response).unwrap();
+        let settled = response.settle_remote_history(&request).unwrap();
+        assert_eq!(serde_json::to_value(&settled).unwrap(), expected_response);
+    }
+}
+
+#[test]
+fn hotspot_read_rejects_mismatched_window_and_duplicate_paths() {
+    let request = ReadOperation::FileHotspots { snapshot: "snapshot".to_owned(), since: 1 };
+    let file = FileHotspot {
+        path: "src/file.rs".to_owned(),
+        insertions: 10,
+        deletions: 0,
+        commit_count: 2,
+        last_touch: 2,
+        hotspot: true,
+    };
+    let files = vec![file.clone()];
+    assert!(!files.is_empty());
+    let valid = ReadResult::FileHotspots(FileHotspots::Available { since: 1, files });
+    assert!(valid.validate_indexed_history(&request).is_ok());
+    let mismatch =
+        ReadResult::FileHotspots(FileHotspots::Available { since: 2, files: vec![file.clone()] });
+    assert!(mismatch.validate_indexed_history(&request).is_err());
+    let duplicates = ReadResult::FileHotspots(FileHotspots::Available {
+        since: 1,
+        files: vec![file.clone(), file],
+    });
+    assert!(duplicates.validate_indexed_history(&request).is_err());
+    let misleading = ReadResult::FileHotspots(FileHotspots::Available {
+        since: 1,
+        files: vec![FileHotspot {
+            path: "src/other.rs".to_owned(),
+            insertions: 10,
+            deletions: 0,
+            commit_count: 2,
+            last_touch: 2,
+            hotspot: false,
+        }],
+    });
+    assert!(misleading.validate_indexed_history(&request).is_err());
+    let control =
+        ReadResult::FileHotspots(FileHotspots::Unavailable { reason: "\u{1b}[31m".to_owned() });
+    assert!(control.validate_indexed_history(&request).is_err());
+    let states = [
+        (FileHotspots::IndexBuilding, "indexBuilding"),
+        (FileHotspots::SnapshotReplaced, "snapshotReplaced"),
+    ];
+    assert!(!states.is_empty());
+    for (state, wire_state) in states {
+        let json = serde_json::to_value(&state).expect("transient state serializes");
+        assert_eq!(json["state"], wire_state);
+        let transient = ReadResult::FileHotspots(state);
+        assert!(transient.validate_indexed_history(&request).is_ok());
+    }
+}
+
+#[test]
+fn current_hotspot_read_round_trips_and_validates_transient_states() {
+    let operation = ReadOperation::CurrentFileHotspots { since: CURRENT_HOTSPOT_SINCE };
+    let encoded = serde_json::to_value(&operation).expect("current hotspot request serializes");
+    assert_eq!(encoded["operation"], "currentFileHotspots");
+    assert_eq!(encoded["parameters"]["since"], CURRENT_HOTSPOT_SINCE);
+    let decoded: ReadOperation =
+        serde_json::from_value(encoded).expect("current hotspot request deserializes");
+    assert!(matches!(
+        &decoded,
+        ReadOperation::CurrentFileHotspots { since: CURRENT_HOTSPOT_SINCE }
+    ));
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::SnapshotReplaced)
+            .validate_indexed_history(&decoded)
+            .is_ok()
+    );
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::IndexBuilding)
+            .validate_indexed_history(&decoded)
+            .is_ok()
+    );
+    assert!(
+        ReadResult::FileHotspots(FileHotspots::Available {
+            since: MISMATCHED_HOTSPOT_SINCE,
+            files: Vec::new(),
+        })
+        .validate_indexed_history(&decoded)
+        .is_err()
+    );
+}
 use workspace_runtime::remote_codec::ProtocolBinding;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+#[test]
+fn remote_message_sample_matches_local_analysis_for_poisoned_input() {
+    use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, analyze};
+
+    let request = ReadOperation::MessageInsights { message: Some("plain subject".to_owned()) };
+    assert!(matches!(
+        request.remote_history_request().unwrap(),
+        ReadOperation::MessageInsightsSample {}
+    ));
+    let subjects = ["feat(editor): keep draft", "fix(api): repair call", "feat\nInjected: false"];
+    let nodes: Vec<_> = subjects
+        .iter()
+        .enumerate()
+        .map(|(index, subject)| {
+            let mut value = node(index as u32);
+            value.summary = (*subject).to_owned();
+            value
+        })
+        .collect();
+    assert!(!nodes.is_empty());
+    assert_eq!(nodes.len(), subjects.len());
+    let status = RepositoryStatus {
+        head: None,
+        head_sha: None,
+        detached: false,
+        merge_state: None,
+        entries: vec![StatusEntry {
+            path: "src/editor/composer.rs".to_owned(),
+            orig_path: None,
+            index_status: WorkingTreeStatus::Modified,
+            worktree_status: WorkingTreeStatus::Unmodified,
+        }],
+    };
+    let sample = MessageInsightsSample {
+        bound: SAMPLE_LIMIT,
+        history_complete: true,
+        subjects: subjects.iter().map(|subject| (*subject).to_owned()).collect(),
+        staged_paths: vec!["src/editor/composer.rs".to_owned()],
+    };
+    let wire = serde_json::to_value(ReadResult::MessageInsightsSample(sample)).unwrap();
+    let decoded: ReadResult = serde_json::from_value(wire).unwrap();
+    let settled = decoded.settle_remote_history(&request).unwrap().into_message_insights().unwrap();
+    let mut expected = analyze(&nodes, &status, Some("plain subject"));
+    expected.history_complete = true;
+    assert_eq!(serde_json::to_value(&settled).unwrap(), serde_json::to_value(&expected).unwrap());
+    assert_eq!(settled.scopes.len(), 2);
+    assert_eq!(settled.suggested_scope.as_deref(), Some("editor"));
+    assert_eq!(settled.warnings, vec![MessageWarning::ExpectedConventional]);
+}
+
+#[test]
+fn remote_message_sample_wire_rejects_derived_fields() {
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT};
+
+    let sample = MessageInsightsSample {
+        bound: SAMPLE_LIMIT,
+        history_complete: false,
+        subjects: vec!["feat(editor): draft".to_owned()],
+        staged_paths: vec!["src/editor/composer.rs".to_owned()],
+    };
+    let wire = serde_json::to_value(ReadResult::MessageInsightsSample(sample)).unwrap();
+    let data = wire["data"].as_object().unwrap();
+    let fields = [
+        "availability",
+        "unavailableReason",
+        "sampledCommits",
+        "conventionalPercent",
+        "conventional",
+        "scopes",
+        "ticketKeys",
+        "ticketPosition",
+        "subjectLengths",
+        "subjectLimit",
+        "suggestedType",
+        "suggestedScope",
+        "warnings",
+    ];
+    let mut checked = 0;
+    for field in fields {
+        checked += 1;
+        assert!(data.get(field).is_none(), "{field}");
+        let mut forged = wire.clone();
+        forged["data"][field] = serde_json::json!("poisoned");
+        assert!(serde_json::from_value::<ReadResult>(forged).is_err(), "{field}");
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, fields.len());
+}
+
+#[test]
+fn remote_message_sample_rejects_invalid_bounds() {
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT};
+
+    const INVALID_SUBJECT_BYTES: usize = 16_385;
+    const INVALID_STAGED_PATH_COUNT: usize = 10_001;
+    const INVALID_STAGED_PATH_BYTES: usize = 4097;
+    let request = ReadOperation::MessageInsightsSample {};
+    let sample = MessageInsightsSample {
+        bound: SAMPLE_LIMIT,
+        history_complete: true,
+        subjects: vec!["feat(editor): draft".to_owned()],
+        staged_paths: vec!["src/editor/composer.rs".to_owned()],
+    };
+    assert!(
+        ReadResult::MessageInsightsSample(sample.clone())
+            .validate_indexed_history(&request)
+            .is_ok()
+    );
+    let mut oversized = sample.clone();
+    oversized.subjects = vec!["feat(editor): draft".to_owned(); SAMPLE_LIMIT as usize + 1];
+    assert!(oversized.subjects.len() > SAMPLE_LIMIT as usize);
+    assert!(
+        ReadResult::MessageInsightsSample(oversized).validate_indexed_history(&request).is_err()
+    );
+    let mut false_bound = sample;
+    false_bound.bound += 1;
+    assert!(
+        ReadResult::MessageInsightsSample(false_bound).validate_indexed_history(&request).is_err()
+    );
+    let invalid = [
+        MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete: true,
+            subjects: vec!["x".repeat(INVALID_SUBJECT_BYTES)],
+            staged_paths: Vec::new(),
+        },
+        MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete: true,
+            subjects: Vec::new(),
+            staged_paths: vec!["x".to_owned(); INVALID_STAGED_PATH_COUNT],
+        },
+        MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete: true,
+            subjects: Vec::new(),
+            staged_paths: vec!["x".repeat(INVALID_STAGED_PATH_BYTES)],
+        },
+    ];
+    assert!(!invalid.is_empty());
+    for sample in invalid {
+        assert!(
+            ReadResult::MessageInsightsSample(sample).validate_indexed_history(&request).is_err()
+        );
+    }
+}
+
+#[test]
+fn remote_empty_message_sample_derives_indexing_and_no_history() {
+    use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT};
+
+    let request = ReadOperation::MessageInsights { message: None };
+    let states = [(false, MessageAvailability::Indexing), (true, MessageAvailability::NoHistory)];
+    assert!(!states.is_empty());
+    for (history_complete, expected) in states {
+        let sample = MessageInsightsSample {
+            bound: SAMPLE_LIMIT,
+            history_complete,
+            subjects: Vec::new(),
+            staged_paths: Vec::new(),
+        };
+        let report = ReadResult::MessageInsightsSample(sample)
+            .settle_remote_history(&request)
+            .unwrap()
+            .into_message_insights()
+            .unwrap();
+        assert_eq!(report.availability, expected);
+        assert_eq!(report.sampled_commits, 0);
+    }
+}
 
 fn welcome() -> (ClientHello, ServerWelcome) {
     let nonce = HandshakeNonce::try_from("history-nonce-fixture".to_owned()).unwrap();
@@ -57,8 +452,113 @@ fn node(number: u32) -> CommitNode {
         body: None,
     }
 }
+
+#[test]
+fn repository_activity_groups_calendar_punch_volume_and_largest_without_contributors() {
+    use shared_types::repository_insights::{
+        ActivityCommit, ActivityGrouping, ActivityQuery, RepositoryActivity,
+    };
+    use store::ActivityCachedDay;
+
+    let first = ActivityCommit {
+        sha: node(1).sha,
+        summary: "first".into(),
+        author: "Author".into(),
+        timestamp: 30 * 86_400 + 3_600,
+        additions: 3,
+        deletions: 2,
+    };
+    let second = ActivityCommit {
+        sha: node(2).sha,
+        summary: "second".into(),
+        author: "Author".into(),
+        timestamp: 31 * 86_400 + 7_200,
+        additions: 9,
+        deletions: 1,
+    };
+    let mut first_hours = [0; 24];
+    first_hours[1] = 1;
+    let mut second_hours = [0; 24];
+    second_hours[2] = 1;
+    let days = [
+        ActivityCachedDay {
+            day: 30,
+            commits: 1,
+            additions: 3,
+            deletions: 2,
+            hours: first_hours,
+            largest: vec![first],
+        },
+        ActivityCachedDay {
+            day: 31,
+            commits: 1,
+            additions: 9,
+            deletions: 1,
+            hours: second_hours,
+            largest: vec![second.clone()],
+        },
+    ];
+    assert_eq!(days.len(), 2);
+    let query = ActivityQuery {
+        from_day: 30,
+        through_day: 31,
+        grouping: ActivityGrouping::Month,
+        selection: None,
+    };
+    let result = workspace_runtime::repository_insights::summarize(
+        workspace_runtime::repository_insights::ActivityCoverage {
+            snapshot: "snapshot".into(),
+            indexed_count: 2,
+            is_complete: true,
+            counts_complete: true,
+            line_indexed_count: 2,
+            lines_complete: true,
+        },
+        &query,
+        &days,
+        None,
+    )
+    .expect("summary");
+    let RepositoryActivity::Ready { calendar, punch_card, volume, largest, .. } = result else {
+        panic!("expected activity");
+    };
+    assert_eq!(calendar.len(), 2);
+    assert_eq!(punch_card.len(), 7 * 24);
+    assert_eq!(punch_card[5 * 24 + 1].commits, 1);
+    assert_eq!(punch_card[6 * 24 + 2].commits, 1);
+    assert_eq!(volume.len(), 2);
+    assert_eq!(volume[0].start_day, 0);
+    assert_eq!(volume[1].start_day, 31);
+    assert_eq!(largest.len(), 2);
+    assert_eq!(largest[0].sha, second.sha);
+    let wire = serde_json::to_string(&largest).expect("wire");
+    assert!(wire.contains(r#""author":"Author""#));
+    let week = ActivityQuery { grouping: ActivityGrouping::Week, ..query };
+    let grouped = workspace_runtime::repository_insights::summarize(
+        workspace_runtime::repository_insights::ActivityCoverage {
+            snapshot: "snapshot".into(),
+            indexed_count: 2,
+            is_complete: true,
+            counts_complete: true,
+            line_indexed_count: 2,
+            lines_complete: true,
+        },
+        &week,
+        &days,
+        None,
+    )
+    .expect("week");
+    let RepositoryActivity::Ready { volume, .. } = grouped else {
+        panic!("expected week");
+    };
+    assert_eq!(volume.len(), 1);
+    assert_eq!(volume[0].commits, 2);
+    assert_eq!(volume[0].additions, 12);
+    assert_eq!(volume[0].deletions, 3);
+}
 fn cases() -> Vec<(ReadOperation, ReadResult)> {
     let status = HistoryIndexStatus {
+        refs: Vec::new(),
         snapshot: "snapshot".into(),
         indexed_count: 2,
         is_complete: true,
@@ -94,7 +594,62 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
             ReadOperation::CommitPosition { snapshot: "snapshot".into(), sha: node(2).sha },
             ReadResult::CommitPosition(Some(1)),
         ),
+        (
+            ReadOperation::RepositoryActivity {
+                snapshot: "snapshot".into(),
+                query: ActivityQuery {
+                    from_day: 0,
+                    through_day: 1,
+                    grouping: ActivityGrouping::Day,
+                    selection: None,
+                },
+            },
+            ReadResult::RepositoryActivity(RepositoryActivity::Ready {
+                snapshot: "snapshot".into(),
+                indexed_count: 2,
+                is_complete: true,
+                counts_complete: true,
+                line_indexed_count: 2,
+                lines_complete: true,
+                calendar: vec![ActivityDay { day: 0, commits: 2, additions: 0, deletions: 0 }],
+                punch_card: (0..7)
+                    .flat_map(|weekday| {
+                        (0..24).map(move |hour| ActivityPunch {
+                            weekday,
+                            hour,
+                            commits: if weekday == 3 && hour == 0 { 2 } else { 0 },
+                        })
+                    })
+                    .collect(),
+                volume: vec![ActivityVolume {
+                    start_day: 0,
+                    commits: 2,
+                    additions: 0,
+                    deletions: 0,
+                }],
+                largest: Vec::new(),
+                matches: None,
+            }),
+        ),
     ]
+}
+
+#[test]
+fn building_activity_remains_a_valid_indexed_read_response() {
+    let request = ReadOperation::RepositoryActivity {
+        snapshot: "snapshot".into(),
+        query: ActivityQuery {
+            from_day: 0,
+            through_day: 1,
+            grouping: ActivityGrouping::Day,
+            selection: None,
+        },
+    };
+    let response = ReadResult::RepositoryActivity(RepositoryActivity::Building);
+    response.validate_indexed_history(&request).expect("building response");
+    let wire = serde_json::to_value(&response).expect("building wire");
+    let decoded: ReadResult = serde_json::from_value(wire).expect("building decode");
+    assert!(matches!(decoded, ReadResult::RepositoryActivity(RepositoryActivity::Building)));
 }
 
 #[test]
@@ -118,8 +673,33 @@ fn commit_index_status_accepts_canonical_commit_seed() {
     };
     assert!(short.validate_indexed_history().is_err());
 }
+
 #[test]
-fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_envelope_ids() {
+fn changelog_is_not_an_indexed_history_read() {
+    ReadOperation::Changelog { from_ref: "v1.0".into(), to_ref: "main".into() }
+        .validate_indexed_history()
+        .unwrap();
+}
+#[test]
+fn context_target_request_and_response_pass_remote_read_validation() {
+    let operation =
+        ReadOperation::ContextTarget { commit_oid: node(1).sha, branch_name: Some("main".into()) };
+    let result = ReadResult::ContextTarget(ContextTargetState {
+        rewrite_reachable: true,
+        interactive_rebase_range: false,
+        replay_blocked: false,
+        has_parent: false,
+        has_older_neighbor: false,
+        branch_merged: Some(true),
+        branch_merge_target: Some("HEAD".into()),
+        branch_checked_out: Some(false),
+    });
+    operation.validate_indexed_history().unwrap();
+    result.validate_indexed_history(&operation).unwrap();
+    assert!(result.validate_indexed_history(&ReadOperation::CommitIdentity {}).is_err());
+}
+#[test]
+fn five_index_operations_round_trip_with_real_populated_payloads_and_decimal_envelope_ids() {
     let (hello, welcome) = welcome();
     let codec = ProtocolBinding::from_welcome(&hello, &welcome).unwrap();
     let mut names = std::collections::BTreeSet::new();
@@ -170,18 +750,22 @@ fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_env
                 assert_eq!(status.total_count, Some(2))
             }
             ReadResult::CommitPosition(position) => assert_eq!(position, Some(1)),
+            ReadResult::RepositoryActivity(RepositoryActivity::Ready { calendar, .. }) => {
+                assert_eq!(calendar.len(), 1)
+            }
             _ => panic!("unexpected operation"),
         }
         observed.push(decoded_operation.command_name());
     }
-    assert_eq!(observed.len(), 4);
+    assert_eq!(observed.len(), 5);
     assert_eq!(
         names,
         std::collections::BTreeSet::from([
             "get_commit_index_status",
             "get_commit_index_progress",
             "get_commit_range",
-            "get_commit_position"
+            "get_commit_position",
+            "get_repository_activity"
         ])
     );
     let pairs = cases();
@@ -196,11 +780,38 @@ fn four_index_operations_round_trip_with_real_populated_payloads_and_decimal_env
                 .map(move |(_, (_, result))| result.validate_indexed_history(operation))
         })
         .collect();
-    assert_eq!(mismatches.len(), 12);
+    assert_eq!(mismatches.len(), 20);
     assert!(mismatches.iter().all(Result::is_err));
 }
 #[test]
 fn indexed_request_limits_and_unknown_or_duplicate_fields_are_refused() {
+    let thresholds = [
+        (MIN_STALE_AFTER_DAYS - 1, false),
+        (MIN_STALE_AFTER_DAYS, true),
+        (DEFAULT_STALE_AFTER_DAYS, true),
+        (MAX_STALE_AFTER_DAYS, true),
+        (MAX_STALE_AFTER_DAYS + 1, false),
+    ];
+    let mut observed_thresholds = Vec::new();
+    for (stale_after_days, valid) in thresholds {
+        let operations = [
+            ReadOperation::BranchHygiene { base_ref: "HEAD".to_owned(), stale_after_days },
+            ReadOperation::PrepareBranchCleanup {
+                base_ref: "HEAD".to_owned(),
+                stale_after_days,
+                include_ignored: true,
+                fresh_grace: DEFAULT_FRESH_GRACE,
+                leased_paths: std::collections::HashSet::new(),
+                dry_run: true,
+            },
+        ];
+        for operation in operations {
+            assert_eq!(operation.validate_indexed_history().is_ok(), valid);
+            assert_eq!(operation.remote_history_request().is_ok(), valid);
+            observed_thresholds.push((operation.command_name(), stale_after_days));
+        }
+    }
+    assert_eq!(observed_thresholds.len(), 10);
     let raw = [
         r#"{"operation":"commitRange","parameters":{"snapshot":"snapshot","start":0,"count":0}}"#,
         r#"{"operation":"commitRange","parameters":{"snapshot":"snapshot","start":0,"count":5001}}"#,
@@ -251,6 +862,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         (
             requests[0].0.clone(),
             ReadResult::CommitIndexStatus(HistoryIndexStatus {
+                refs: Vec::new(),
                 snapshot: "snapshot".into(),
                 indexed_count: 2,
                 is_complete: true,
@@ -260,6 +872,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         (
             requests[1].0.clone(),
             ReadResult::CommitIndexProgress(HistoryIndexStatus {
+                refs: Vec::new(),
                 snapshot: "different".into(),
                 indexed_count: 2,
                 is_complete: false,
@@ -330,6 +943,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         })
         .expect("covered rows can still have provisional edges");
     let partial = ReadResult::CommitIndexStatus(HistoryIndexStatus {
+        refs: Vec::new(),
         snapshot: "snapshot".into(),
         indexed_count: 1,
         is_complete: false,
@@ -404,6 +1018,33 @@ fn remote_range_rejects_forged_parent_rows_and_unrelated_edges() {
     range.layout[0].edges[0].parent_row = 1;
     range.layout[0].edges[0].parent_sha = node(99).sha;
     assert!(ReadResult::CommitRange(range).validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn reveal_result_refuses_a_window_from_another_snapshot_or_with_duplicate_rows() {
+    let window = |numbers: [u32; 3], snapshot: &str| {
+        let nodes: Vec<_> = numbers.into_iter().map(node).collect();
+        CommitRange {
+            snapshot: snapshot.into(),
+            start: 0,
+            layout: git_engine::layout_commits(&nodes, None),
+            nodes,
+            indexed_count: numbers.len() as u64,
+            is_complete: true,
+            layout_pending: false,
+        }
+    };
+    let request =
+        ReadOperation::RevealCommit { snapshot: "snapshot".into(), revision: "HEAD".into() };
+    let reveal = |range: CommitRange| {
+        ReadResult::RevealCommit(RevealRead { sha: range.nodes[0].sha.clone(), range: Some(range) })
+    };
+    let accepted = reveal(window([1, 2, 3], "snapshot")).validate_indexed_history(&request);
+    assert!(accepted.is_ok());
+    let foreign = reveal(window([1, 2, 3], "other-snapshot")).validate_indexed_history(&request);
+    let duplicated = reveal(window([1, 2, 1], "snapshot")).validate_indexed_history(&request);
+    assert!(foreign.is_err());
+    assert!(duplicated.is_err());
 }
 
 #[test]

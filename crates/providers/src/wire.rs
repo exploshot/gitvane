@@ -1,7 +1,11 @@
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::repository_insights::CI_INSIGHT_MAX_NAME_BYTES;
+
+use shared_types::text_safety::is_bidi_control;
 
 pub const MAX_TEXT_BYTES: usize = 8_192;
+const MAX_FILE_MODE_DIGITS: usize = 6;
 pub const MAX_PROSE_BYTES: usize = 262_144;
 pub const MAX_PATCH_BYTES: usize = 1_048_576;
 pub const MAX_LIST_ITEMS: usize = 1_000;
@@ -80,10 +84,46 @@ pub fn bounded_text(raw: &str, field: &str) -> Result<String> {
     Ok(raw.to_owned())
 }
 
+pub fn file_mode(raw: &str, field: &str) -> Result<String> {
+    if raw.is_empty()
+        || raw.len() > MAX_FILE_MODE_DIGITS
+        || !raw.bytes().all(|byte| (b'0'..=b'7').contains(&byte))
+    {
+        return Err(rejected(field));
+    }
+    Ok(raw.to_owned())
+}
+
+pub fn optional_ci_name(value: &Value, field: &str) -> Result<Option<String>> {
+    let Some(raw) = optional_raw(value, field)? else {
+        return Ok(None);
+    };
+    let mut name = String::new();
+    for character in raw.chars().filter(|c| !c.is_control() && !is_bidi_control(*c)) {
+        if name.len() + character.len_utf8() > CI_INSIGHT_MAX_NAME_BYTES {
+            break;
+        }
+        name.push(character);
+    }
+    Ok(Some(name).filter(|name| !name.is_empty()))
+}
+
+pub fn ci_name(value: &Value, field: &str) -> Result<String> {
+    optional_ci_name(value, field)?.ok_or_else(|| rejected(field))
+}
+
 pub fn optional_text(value: &Value, field: &str) -> Result<Option<String>> {
     match value.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(raw)) => bounded_text(raw, field).map(Some),
+        Some(_) => Err(rejected(field)),
+    }
+}
+
+pub fn optional_raw<'a>(value: &'a Value, field: &str) -> Result<Option<&'a str>> {
+    match value.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => Ok(Some(raw)),
         Some(_) => Err(rejected(field)),
     }
 }
@@ -96,19 +136,23 @@ pub fn prose(value: &Value, field: &str) -> Result<String> {
     }
 }
 
-pub fn outgoing_prose(raw: &str, field: &str) -> Result<String> {
+pub fn prose_str(raw: &str, field: &str) -> Result<String> {
     bounded_prose(raw, field, MAX_PROSE_BYTES)
+}
+
+pub fn patch_text(raw: &str, field: &str) -> Result<String> {
+    bounded_prose(raw, field, MAX_PATCH_BYTES)
 }
 
 pub fn optional_patch(value: &Value, field: &str) -> Result<Option<String>> {
     match value.get(field) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(raw)) => bounded_prose(raw, field, MAX_PATCH_BYTES).map(Some),
+        Some(Value::String(raw)) => patch_text(raw, field).map(Some),
         Some(_) => Err(rejected(field)),
     }
 }
 
-fn bounded_prose(raw: &str, field: &str, limit: usize) -> Result<String> {
+pub(crate) fn bounded_prose(raw: &str, field: &str, limit: usize) -> Result<String> {
     let printable = raw.chars().all(|character| {
         !character.is_control()
             || character == LINE_FEED
@@ -236,6 +280,31 @@ pub fn ref_name(raw: &str, field: &str) -> Result<String> {
         return Err(rejected(field));
     }
     Ok(raw.to_owned())
+}
+
+pub struct OutgoingChangeRequest {
+    pub source_branch: String,
+    pub target_branch: String,
+    pub title: String,
+    pub body: String,
+}
+
+impl OutgoingChangeRequest {
+    pub fn new(
+        source_branch: &str,
+        target_branch: &str,
+        title: &str,
+        body: &str,
+        body_field: &str,
+    ) -> Result<Self> {
+        let pre_send = |error: Error| error.with_dispatch_phase(DispatchPhase::PreSend);
+        Ok(Self {
+            source_branch: ref_name(source_branch, "source_branch").map_err(pre_send)?,
+            target_branch: ref_name(target_branch, "target_branch").map_err(pre_send)?,
+            title: prose_str(title, "title").map_err(pre_send)?,
+            body: prose_str(body, body_field).map_err(pre_send)?,
+        })
+    }
 }
 
 pub fn ref_name_field(value: &Value, field: &str) -> Result<String> {

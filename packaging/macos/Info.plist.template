@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>@APP_ID@</string>
+	<key>CFBundleName</key>
+	<string>GitVane</string>
+	<key>CFBundleDisplayName</key>
+	<string>GitVane</string>
+	<key>CFBundleExecutable</key>
+	<string>gitvane-gpui</string>
+	<key>CFBundleIconFile</key>
+	<string>icon.icns</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>GitVaneSourceRevision</key>
+	<string>@REVISION@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>@MINIMUM_SYSTEM_VERSION@</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>GitVane reads Git repositories and Git configuration stored on network volumes.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>GitVane reads Git repositories and Git configuration stored on removable and external volumes.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

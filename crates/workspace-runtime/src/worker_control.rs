@@ -9,10 +9,13 @@ use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
+use std::thread;
+use std::time::{Duration, Instant};
 
 const ADVISORY: &str = "gitvane-lease.json";
 const ADVISORY_LOCK: &str = "gitvane-lease.lock";
 const OWNER_LOCK: &str = "gitvane-lease.owner.lock";
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const STOP_REQUEST: &str = "gitvane-lease-stop";
 const STOP_REQUEST_TEMP_PREFIX: &str = "gitvane-lease-stop-tmp";
 const STOP_REQUEST_RANDOM_BYTES: usize = 16;
@@ -20,28 +23,51 @@ const STATE_UNAVAILABLE: &str = "remote worker control is unavailable";
 const STOP_REQUEST_INVALID: &str = "remote worker stop request is malformed";
 const STOP_REQUEST_BYTES: usize = 32;
 const OWNER_LEASE_ID_BYTES: usize = STOP_REQUEST_BYTES;
+const PUBLICATION_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+const PUBLICATION_LOCK_RETRY: Duration = Duration::from_millis(10);
 
 pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
+    let result = listed_worker_pinned(admission);
+    verify_current_path_identity(admission)?;
+    result
+}
+
+pub fn worker_owner_present(admission: &RepositoryAdmission) -> Result<bool> {
     let directory = worker_metadata_directory(admission)?;
-    let publication_descriptor = match openat(
+    let owner = match openat(
         &directory,
-        ADVISORY_LOCK,
-        OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        OWNER_LOCK,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     ) {
-        Ok(descriptor) => descriptor,
-        Err(Errno::NOENT) => return Ok(None),
+        Ok(descriptor) => File::from(descriptor),
+        Err(Errno::NOENT) => {
+            verify_current_path_identity(admission)?;
+            return Ok(false);
+        }
         Err(_) => return Err(unavailable()),
     };
+    if !owner.metadata().map_err(|_| unavailable())?.is_file() {
+        return Err(unavailable());
+    }
+    verify_current_path_identity(admission)?;
+    Ok(true)
+}
+
+fn listed_worker_pinned(admission: &RepositoryAdmission) -> Result<Option<AgentWorktreeLease>> {
+    let directory = worker_metadata_directory(admission)?;
+    let publication_descriptor = openat(
+        &directory,
+        ADVISORY_LOCK,
+        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map_err(|_| unavailable())?;
     let publication_lock = File::from(publication_descriptor);
     if !publication_lock.metadata().map_err(|_| unavailable())?.is_file() {
         return Err(unavailable());
     }
-    match flock(&publication_lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => {}
-        Err(Errno::WOULDBLOCK) => return Ok(None),
-        Err(_) => return Err(unavailable()),
-    }
+    lock_publication(&publication_lock)?;
     let owner = match openat(
         &directory,
         OWNER_LOCK,
@@ -108,6 +134,23 @@ pub fn listed_worker(admission: &RepositoryAdmission) -> Result<Option<AgentWork
     }))
 }
 
+fn lock_publication(file: &File) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        match flock(file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(Errno::WOULDBLOCK) => {
+                let remaining = PUBLICATION_LOCK_TIMEOUT.saturating_sub(started.elapsed());
+                if remaining.is_zero() {
+                    return Err(unavailable());
+                }
+                thread::sleep(PUBLICATION_LOCK_RETRY.min(remaining));
+            }
+            Err(_) => return Err(unavailable()),
+        }
+    }
+}
+
 pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> Result<()> {
     validate_stop_request(lease_id.as_bytes())?;
     let directory = worker_metadata_directory(admission)?;
@@ -145,6 +188,7 @@ pub fn request_worker_stop(admission: &RepositoryAdmission, lease_id: &str) -> R
     let prepared = (|| -> Result<()> {
         file.write_all(lease_id.as_bytes()).map_err(|_| unavailable())?;
         file.sync_all().map_err(|_| unavailable())?;
+        verify_current_path_identity(admission)?;
         renameat(&directory, temporary.as_str(), &directory, STOP_REQUEST)
             .map_err(|_| unavailable())
     })();
@@ -194,15 +238,35 @@ fn validate_stop_request(bytes: &[u8]) -> Result<()> {
 }
 
 fn worker_metadata_directory(admission: &RepositoryAdmission) -> Result<File> {
-    let path = admission.canonical().to_str().ok_or_else(unavailable)?;
-    let directory = git_engine::worktree_metadata_directory(path)?;
-    let descriptor = open(
-        &directory,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|_| unavailable())?;
-    Ok(File::from(descriptor))
+    verify_current_path_identity(admission)?;
+    let gitdir = admission.gitdir();
+    let common = admission.common();
+    if gitdir != common && gitdir.parent() != Some(common.join(WORKTREE_ADMIN_DIRECTORY).as_path())
+    {
+        return Err(unavailable());
+    }
+    admission.pinned_gitdir().map_err(|_| unavailable())
+}
+
+fn verify_current_path_identity(admission: &RepositoryAdmission) -> Result<()> {
+    let current = admission.local().canonicalize().map_err(|_| unavailable())?;
+    if current != admission.canonical() {
+        return Err(unavailable());
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let directory = File::from(open(&current, flags, Mode::empty()).map_err(|_| unavailable())?);
+    if !admission.matches_directory(&directory).map_err(|_| unavailable())? {
+        return Err(unavailable());
+    }
+    let path = current.to_str().ok_or_else(unavailable)?;
+    if admission
+        .with_binding(|| git_engine::repository_metadata(path))
+        .map_err(|_| unavailable())?
+        != *admission.metadata()
+    {
+        return Err(unavailable());
+    }
+    Ok(())
 }
 
 fn unavailable() -> Error {

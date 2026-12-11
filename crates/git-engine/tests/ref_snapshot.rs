@@ -79,10 +79,15 @@ fn captured_reads_refuse_replaced_main_git_directory() {
     std::fs::rename(&gitdir, fixture.directory.path().join("old.git")).unwrap();
     std::fs::rename(replacement.join(".git"), &gitdir).unwrap();
     let result = with_repository_binding(fixture.directory.path(), &metadata, || {
-        assert!(matches!(get_commit_graph_from_snapshot(&graph), Err(Error::Validation { .. })));
+        assert!(matches!(
+            get_commit_graph_from_snapshot(&graph),
+            Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+                if path == gitdir
+        ));
         assert!(matches!(
             stream_commit_history(&history, 1, || Ok(()), |_, _| Ok(())),
-            Err(Error::Validation { .. })
+            Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+                if path == gitdir
         ));
         assert!(matches!(
             stream_first_parent_history(
@@ -92,7 +97,8 @@ fn captured_reads_refuse_replaced_main_git_directory() {
                 || Ok(()),
                 |_| Ok(()),
             ),
-            Err(Error::Validation { .. })
+            Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+                if path == gitdir
         ));
         assert!(matches!(
             GraphPageSession::capture(
@@ -101,7 +107,8 @@ fn captured_reads_refuse_replaced_main_git_directory() {
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || Ok(())
             ),
-            Err(Error::Validation { .. })
+            Err(Error::RepositoryMetadataChanged { role: "common directory", path })
+                if path == gitdir
         ));
         Ok(())
     });

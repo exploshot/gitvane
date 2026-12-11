@@ -1,0 +1,172 @@
+pub const ISSUES_TITLE: &str = "Issues";
+pub const ISSUES_NO_CONNECTION: &str = "No issue tracker connected";
+pub const ISSUES_CONNECT: &str = "Connect";
+pub const ISSUES_NO_RESULTS: &str = "No issues match the filters";
+pub const ISSUES_NO_ISSUES: &str = "No issues in this repository";
+pub const ISSUES_NO_ISSUES_DETAIL: &str = "No issues were returned for this repository.";
+
+pub fn issues_shown(total: usize) -> String {
+    format!("{total} shown")
+}
+
+pub fn issues_filtered_detail(total: usize) -> String {
+    format!("{total} loaded issues are hidden by the state, scope or source filter or the search.")
+}
+pub const ISSUES_LINK_HINT: &str =
+    "Not linked to a tracker: enter the issue key prefix, then link a connection";
+pub const ISSUES_PLACEHOLDER: &str = "Search issues";
+pub const ISSUES_PREFIX_PLACEHOLDER: &str = "Issue key prefix, for example NGG";
+pub const ISSUES_STALE: &str = "Showing cached issues; the tracker could not be reached";
+pub const ISSUE_OPEN: &str = "Open";
+pub const ISSUE_START_WORK: &str = "Start work";
+pub const ISSUE_LINK: &str = "Link";
+pub const ISSUE_NO_STATE: &str = "state unavailable";
+pub const ISSUE_NO_UPDATED: &str = "\u{2014}";
+pub const ISSUE_UNASSIGNED: &str = "unassigned";
+
+pub const ISSUES_SCOPE_OPEN: &str = "All open";
+pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
+pub const ISSUES_SCOPE_MENTIONED: &str = "Mentioned";
+pub const ISSUES_FILTER_OPEN: &str = "Open";
+pub const ISSUES_FILTER_IN_PROGRESS: &str = "In progress";
+pub const ISSUES_FILTER_CLOSED: &str = "Closed";
+pub const ISSUES_SCOPE_HEADING: &str = "Show";
+pub const ISSUES_SOURCE_HEADING: &str = "Source";
+pub const ISSUES_SORT_HEADING: &str = "Sort";
+pub const ISSUES_SORT_UPDATED: &str = "Updated";
+pub const ISSUES_SORT_TITLE: &str = "Title";
+pub const ISSUES_SORT_LABEL: &str = "Id";
+
+pub const JOB_LOADING_ISSUES: &str = "Loading issues";
+pub const JOB_OPENING_ISSUE: &str = "Opening issue";
+pub const JOB_LOADING_PROVIDER_ISSUES: &str = "Loading provider issues";
+pub const JOB_LOADING_PROVIDER_ISSUE_DETAIL: &str = "Loading provider issue details";
+pub const ISSUES_PROVIDER_DETAIL_FAILED: &str = "Could not load the provider issue details";
+pub const JOB_OPENING_PROVIDER_ISSUE: &str = "Opening provider issue";
+pub const JOB_LINKING_ISSUES: &str = "Linking issue tracker";
+pub const JOB_STARTING_ISSUE_WORK: &str = "Creating issue branch";
+pub const ISSUES_LOAD_FAILED: &str = "Could not load tracker issues";
+pub const ISSUE_OPEN_FAILED: &str = "Could not open the issue";
+pub const ISSUES_PROVIDER_LOAD_FAILED: &str = "Could not load provider issues";
+pub const ISSUES_UNAVAILABLE: &str = "Issues are unavailable";
+pub const ISSUES_PROVIDER_CURSOR_REPEATED: &str =
+    "The provider repeated a page cursor; some issues could not be loaded";
+pub const ISSUE_PROVIDER_URL_REFUSED: &str = "The provider returned an unsafe issue address";
+pub const ISSUES_LINK_FAILED: &str = "Could not link the issue tracker";
+pub const ISSUE_BRANCH_FAILED: &str = "Could not create the issue branch";
+pub const ISSUE_BRANCH_CREATED: &str = "Issue branch created.";
+pub const ISSUES_LINKED: &str = "Issue tracker linked.";
+pub const ISSUES_LIST_FAILURE: &str = "Some issues could not be listed";
+pub const ISSUES_FAILURE_UNKNOWN_SOURCE: &str = "An unknown tracker connection";
+pub const ISSUES_FAILURE_SEPARATOR: &str = "; ";
+pub const ISSUES_FAILURE_SIGN_IN: &str = "Sign in to the tracker";
+pub const ISSUES_FAILURE_PERMISSION: &str = "The tracker denied access";
+pub const ISSUES_FAILURE_NETWORK: &str = "The tracker could not be reached";
+pub const ISSUES_FAILURE_INVALID_RESPONSE: &str = "The tracker sent an unreadable response";
+pub const ISSUES_FAILURE_CONNECTION: &str = "The tracker connection is unavailable";
+
+pub fn issues_failure_read(cause: &str) -> String {
+    format!("The tracker could not be read ({cause})")
+}
+
+pub fn issues_failure_rate_limited(seconds: u64) -> String {
+    format!("The tracker rate limited the request; retry in {seconds} s")
+}
+
+pub fn issues_failure_field(path: &str) -> String {
+    format!("The tracker sent an unreadable response in {path}")
+}
+pub const ISSUE_DETAILS_CLOSE: &str = "Close details";
+pub const ISSUES_SOURCE_ALL: &str = "All sources";
+pub const ISSUES_SOURCE_GITHUB: &str = "GitHub";
+pub const ISSUES_SOURCE_GITLAB: &str = "GitLab";
+pub const ISSUES_SOURCE_YOUTRACK: &str = "YouTrack";
+pub const ISSUES_SOURCE_JIRA: &str = "Jira";
+pub const ISSUES_SOURCE_UNKNOWN: &str = "Unknown source";
+pub const ISSUE_FIELD_PROJECT: &str = "Project";
+pub const ISSUE_FIELD_STATE: &str = "State";
+pub const ISSUE_FIELD_TYPE: &str = "Type";
+pub const ISSUE_FIELD_REPORTER: &str = "Reporter";
+pub const ISSUE_FIELD_ASSIGNEES: &str = "Assignees";
+pub const ISSUE_LABELS: &str = "Labels";
+pub const ISSUE_BRANCHES: &str = "Branches";
+pub const ISSUE_LINKED_ISSUES: &str = "Linked issues";
+pub const ISSUE_LINKED_PULL_REQUESTS: &str = "Linked pull requests";
+pub const ISSUE_COMMENTS: &str = "Comments";
+pub const JIRA_ACTIONS: &str = "Jira actions";
+pub const JIRA_PREPARE_FLOW: &str = "Prepare agent flow";
+pub const JIRA_LOAD_TRANSITIONS: &str = "Load transitions";
+pub const JIRA_COMMENT_PLACEHOLDER: &str = "Comment on the Jira issue";
+pub const JIRA_COMMENT: &str = "Comment";
+pub const JIRA_PR_URL_PLACEHOLDER: &str = "Pull request URL (https)";
+pub const JIRA_PR_TITLE_PLACEHOLDER: &str = "Pull request title";
+pub const JIRA_LINK_PR: &str = "Link pull request";
+pub const JOB_LOADING_JIRA_TRANSITIONS: &str = "Loading Jira transitions";
+pub const JOB_APPLYING_JIRA_TRANSITION: &str = "Applying Jira transition";
+pub const JOB_COMMENTING_JIRA_ISSUE: &str = "Commenting on Jira issue";
+pub const JOB_LINKING_JIRA_PR: &str = "Linking pull request to Jira issue";
+pub const JIRA_TRANSITIONS_FAILED: &str = "Could not load Jira transitions";
+pub const JIRA_TRANSITION_FAILED: &str = "Could not apply the Jira transition";
+pub const JIRA_COMMENT_FAILED: &str = "Could not comment on the Jira issue";
+pub const JIRA_LINK_FAILED: &str = "Could not link the pull request to the Jira issue";
+pub const JIRA_TRANSITIONED: &str = "Jira transition applied.";
+pub const JIRA_COMMENTED: &str = "Jira comment posted.";
+pub const JIRA_PR_LINKED: &str = "Pull request linked to the Jira issue.";
+pub const ISSUES_COLUMN_ID: &str = "ID";
+pub const ISSUES_COLUMN_TITLE: &str = "Title";
+pub const ISSUES_COLUMN_STATE: &str = "State";
+pub const ISSUES_COLUMN_PRIORITY: &str = "Priority";
+pub const ISSUES_COLUMN_ASSIGNEE: &str = "Assignee";
+pub const ISSUES_COLUMN_SOURCE: &str = "Source";
+pub const ISSUES_COLUMN_UPDATED: &str = "Updated";
+pub const ISSUES_SHORTCUT_HINT: &str = "\u{2191}/\u{2193} select \u{b7} Enter details";
+pub const ISSUE_NO_PRIORITY: &str = "No priority";
+pub const ISSUE_MORE_ACTIONS: &str = "Issue actions";
+pub const ISSUE_DESCRIPTION_JOB: &str = "Loading issue description";
+pub const ISSUE_DESCRIPTION_FAILED: &str = "Could not load the issue description";
+pub const ISSUE_PILL_JOB: &str = "Loading issue";
+pub const ISSUE_PILL_FAILURE: &str = "Could not load the issue";
+pub const ISSUE_PILL_NOT_FOUND: &str = "The issue was not found in the tracker";
+pub const ISSUE_PILL_SIGN_IN: &str = "Sign in to the issue tracker to preview this issue";
+pub const ISSUE_PILL_UNAVAILABLE: &str = "The issue tracker could not be reached";
+pub const PROVIDER_REFERENCE_JOB: &str = "Opening provider reference";
+pub const PROVIDER_REFERENCE_FAILURE: &str = "Could not open the provider reference";
+pub const PROVIDER_LINK_JOB: &str = "Resolving the repository provider";
+pub const ACCOUNT_EMAILS_JOB: &str = "Resolving author profile pictures";
+pub const ACCOUNT_EMAILS_FAILURE: &str = "Could not resolve author profile pictures";
+pub const PROVIDER_LINK_FAILURE: &str = "Could not resolve the repository provider";
+pub const PROVIDER_CARD_OPEN: &str = "Open on provider";
+pub const PROVIDER_CARD_AUTHOR: &str = "Author";
+pub const PROVIDER_CARD_BRANCHES: &str = "Branches";
+pub const PROVIDER_CARD_CHECKS: &str = "Checks";
+pub const PROVIDER_CARD_NO_REVIEW: &str = "No review decision";
+
+pub fn issue_comment_line(author: Option<&str>, body: &str) -> String {
+    match author {
+        Some(author) => format!("{author}{}{body}", super::DETAIL_SEPARATOR),
+        None => body.to_owned(),
+    }
+}
+
+pub fn issue_linked_line(link_type: &str, id: &str, summary: &str) -> String {
+    format!("{link_type} {id}{}{summary}", super::DETAIL_SEPARATOR)
+}
+
+pub fn provider_card_checks(success: i64, failure: i64, neutral: i64, pending: i64) -> String {
+    format!("{success} passed, {failure} failed, {neutral} neutral or skipped, {pending} pending")
+}
+
+const ISSUE_SOURCE_CHOSEN_MARK: &str = "\u{2713}";
+
+pub fn issue_source_label(connection: &str, project: &str) -> String {
+    format!("{connection}{}{project}", super::DETAIL_SEPARATOR)
+}
+
+pub fn issue_source_chosen(label: &str) -> String {
+    format!("{ISSUE_SOURCE_CHOSEN_MARK} {label}")
+}
+
+pub fn provider_card_link(id: &str, title: &str) -> String {
+    format!("{id}{}{title}", super::DETAIL_SEPARATOR)
+}
+pub const JIRA_APPLY_TRANSITION: &str = "Transition";

@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use providers_remote::{
     AuthSecret, Cancellation, ClientWorkerOutput, ReadHandler, RemoteClient, RemoteServer,
-    TransportLimits, WORKER_OUTPUT_STREAM_CLOSED, WorkerFrameReceiver, WorkerFrameSink,
-    worker_frame_channel,
+    TransportLimits, WorkerFrameReceiver, WorkerFrameSink, worker_frame_channel,
 };
 use shared_errors::{Error, Result};
 use shared_types::remote_leases::RemoteLeaseId;
@@ -28,6 +27,7 @@ const PROFILE: &str = "echo";
 const TASK: &str = "task-one";
 const OTHER_TASK: &str = "task-two";
 const OCCUPIED_PATH: &str = "/fixture/worktree";
+const OCCUPIED_RELATIVE: &str = "worktree";
 const OCCUPIED_OWNER: &str = "remote:fixture-owner";
 const OCCUPIED_TASK: &str = "occupying-task";
 const UNBOUNDED_OWNER: &str = "remote:fixture\nowner";
@@ -210,14 +210,13 @@ async fn launched(harness: &mut Harness) -> Fallible<RequestId> {
 async fn assert_fails_closed(harness: Harness, reason: &str) -> TestResult {
     let Harness { client, mut output, serving, .. } = harness;
     let ended = timeout(WAIT, output.next()).await?;
-    let closed = WORKER_OUTPUT_STREAM_CLOSED;
     assert!(
-        matches!(&ended, Err(Error::RemoteTransport { reason }) if *reason == closed),
+        matches!(&ended, Err(Error::RemotePeerClosed)),
         "worker output must end after the refusal, got {ended:?}"
     );
     let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
     assert!(
-        matches!(refused, Err(Error::RemoteTransport { reason: "remote connection closed" })),
+        matches!(&refused, Err(Error::Validation { reason: actual }) if actual == reason),
         "a refused session must not accept another launch: {refused:?}"
     );
     let result = timeout(WAIT, client.shutdown()).await?;
@@ -225,14 +224,7 @@ async fn assert_fails_closed(harness: Harness, reason: &str) -> TestResult {
         matches!(&result, Err(Error::Validation { reason: actual }) if actual == reason),
         "expected {reason}, got {result:?}"
     );
-    let served = timeout(WAIT, serving).await??;
-    assert!(
-        matches!(
-            served,
-            Err(Error::RemoteTransport { reason: "unsupported or failed WebSocket frame" })
-        ),
-        "the rejecting client drops the invalid session; expected peer EOF failure, got {served:?}"
-    );
+    timeout(WAIT, serving).await???;
     Ok(())
 }
 
@@ -293,7 +285,7 @@ async fn replayed_terminal_fails_closed() -> TestResult {
     let Harness { client, serving, .. } = harness;
     let refused = timeout(WAIT, client.request(grant(GRANT)?, launch_operation()?)).await?;
     assert!(
-        matches!(refused, Err(Error::RemoteTransport { reason: "remote connection closed" })),
+        matches!(&refused, Err(Error::Validation { reason }) if reason == WORKER_OUTPUT_UNREGISTERED_LEASE),
         "a refused session must not accept another launch: {refused:?}"
     );
     let result = timeout(WAIT, client.shutdown()).await?;
@@ -302,14 +294,7 @@ async fn replayed_terminal_fails_closed() -> TestResult {
         matches!(&result, Err(Error::Validation { reason }) if reason == unregistered),
         "got {result:?}"
     );
-    let served = timeout(WAIT, serving).await??;
-    assert!(
-        matches!(
-            served,
-            Err(Error::RemoteTransport { reason: "unsupported or failed WebSocket frame" })
-        ),
-        "the rejecting client drops the invalid session; expected peer EOF failure, got {served:?}"
-    );
+    timeout(WAIT, serving).await???;
     Ok(())
 }
 
@@ -382,7 +367,7 @@ async fn occupied_refusal_keeps_its_typed_payload() -> TestResult {
     };
     assert_eq!(failure.error.code, RpcFailureCode::WorktreeOccupiedByAgent);
     let refusal = failure.error.data.ok_or("missing occupied payload")?;
-    assert_eq!(refusal.worktree, OCCUPIED_PATH);
+    assert_eq!(refusal.worktree, OCCUPIED_RELATIVE);
     assert_eq!(refusal.owner, OCCUPIED_OWNER);
     assert_eq!(refusal.task_id, OCCUPIED_TASK);
     let (_, delivered) = timeout(WAIT, harness.delivered.recv()).await?.ok_or("no delivery")?;

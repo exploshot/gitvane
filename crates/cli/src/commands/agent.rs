@@ -1,0 +1,1756 @@
+use crate::GlobalArgs;
+use crate::commands::revision::resolve_revision;
+use crate::commands::{agent_bus, agent_conflict, agent_tool};
+use crate::data_dir;
+use crate::reply::{Failure, Output};
+use crate::target::{Local, Remote, Target};
+use crate::views;
+use clap::Subcommand;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
+use gitvane_core::model_providers::{self, ModelProviderSnapshot};
+use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use shared_errors::{AgentRunError, Error, InvalidRequestSite};
+use shared_types::account_registry::{AccountId, AccountProfile};
+use shared_types::agent_history::AgentArtifactChunk;
+use shared_types::agent_history::{
+    AgentRunDetail, PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings,
+    PoolHistoryRetentionSweepStatus,
+};
+use shared_types::agent_runtime::{
+    AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest,
+    AgentWorktreeOwnershipSnapshot, IsolationClass, RunState,
+};
+use shared_types::agent_tooling::ModelField;
+use shared_types::microvm::SessionDescription;
+use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use std::path::Path;
+use std::sync::Arc;
+use store::{AccountRegistryMutation, SqlStore};
+use workspace_runtime::agent_author::publish_author_run;
+use workspace_runtime::agent_environment::{
+    EnvironmentTarget, environment_host_approval, environment_status, environment_target,
+    prune_environment, rebuild_environment,
+};
+use workspace_runtime::agent_run_credential::InjectedCredential;
+use workspace_runtime::agent_run_launch::RunLaunchConfig;
+use workspace_runtime::agent_run_ownership::{
+    MAX_AGENT_RUN_RESULT_BYTES, ownership_field, ownership_page,
+};
+pub use workspace_runtime::agent_run_ownership::{
+    OwnershipField, OwnershipFieldResult, OwnershipPage,
+};
+use workspace_runtime::agent_run_remote::{
+    AgentRunOperation, AgentRunResult, PERSISTENT_AGENT_RUN_HOST,
+};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::repository_lease_admin::repair_repository_lease;
+use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
+
+const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
+const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
+const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
+const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
+const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
+const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
+const INJECT_ACCOUNT_REQUIRED: &str = "credential injection requires an account pin in the request";
+const INJECT_REMOTE_ONLY: &str = "credential injection requires --remote";
+const REQUEST_INVALID: &str = "agent run request is invalid";
+const FAILURE_LABEL: &str = "\tfailure=";
+const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
+const PROFILE_INVALID: &str = "model account profile is invalid";
+const ORDER_INVALID: &str = "model account order is invalid";
+const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
+const RETENTION_UNSET: &str = "unset";
+const PAGE_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
+const SHOW_DETAIL_LIMIT: u32 = 1;
+const ARTIFACT_CHUNK_BYTES: u32 = workspace_runtime::agent_runs::AGENT_ARTIFACT_CHUNK_BYTES;
+const ARTIFACT_UTF8_LOOKAHEAD_BYTES: u32 = 4;
+const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
+const MAX_HUMAN_FIELD_CHARS: usize = 160;
+const MAX_HUMAN_OUTPUT_BYTES: usize = 1024;
+const MAX_JSON_RESULT_BYTES: usize = MAX_AGENT_RUN_RESULT_BYTES;
+const MAX_JSON_INPUT_BYTES: usize = 1024 * 1024;
+const MORE_CURSOR_PREFIX: &str = "more: --cursor ";
+const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
+const RUN_CURSOR_SEPARATOR: char = ':';
+const INPUT_TOO_LARGE: &str = "agent JSON input exceeds the size limit";
+const JSON_VALUE: &str = "JSON";
+const RUN_ABOUT: &str = "Inspect and control agent runs";
+const STATS_ABOUT: &str = "Summarize agent runs by type for this repository";
+const MODEL_ABOUT: &str = "Inspect and configure model accounts";
+const BUS_ABOUT: &str = "Read and send agent bus messages";
+const TOOL_ABOUT: &str = "Inspect and configure agent tools";
+const CONFLICT_ABOUT: &str = "Inspect and resolve agent conflict proposals";
+const ENV_ABOUT: &str = "Inspect and manage agent environment snapshots";
+const LAUNCH_PROFILE_ABOUT: &str = "Set or clear the local-task launch override";
+const LAUNCH_PROFILE_SET_ABOUT: &str = "Set the local-task launch override from JSON";
+const LAUNCH_PROFILE_CLEAR_ABOUT: &str = "Clear the local-task launch override";
+const LAUNCH_PROFILE_JSON_HELP: &str = "JSON local-task launch override";
+const LAUNCH_PROFILE_SET_COMMAND: &str = "agent.launch-profile.set";
+const LAUNCH_PROFILE_CLEAR_COMMAND: &str = "agent.launch-profile.clear";
+const LAUNCH_PROFILE_SET_TEXT: &str = "local-task launch override saved\n";
+const LAUNCH_PROFILE_CLEAR_TEXT: &str = "local-task launch override cleared\n";
+const ENV_STATUS_ABOUT: &str = "Show the current environment snapshot and cache budget";
+const ENV_REBUILD_ABOUT: &str = "Invalidate the current environment snapshot for the next run";
+const ENV_PRUNE_ABOUT: &str = "Remove cached agent environment snapshots";
+const ENV_HOSTS_ABOUT: &str = "Show repository setup and agent egress hosts and approval digest";
+const ENV_APPROVE_HOSTS_ABOUT: &str = "Approve the reviewed setup and agent egress host sets";
+const ENV_STATUS_COMMAND: &str = "agent.env.status";
+const ENV_HEAD_COMMAND: &str = "agent.env.head";
+const HEAD_REVISION: &str = "HEAD";
+const ENV_REBUILD_COMMAND: &str = "agent.env.rebuild";
+const ENV_PRUNE_COMMAND: &str = "agent.env.prune";
+const ENV_HOSTS_COMMAND: &str = "agent.env.hosts";
+const ENV_APPROVE_HOSTS_COMMAND: &str = "agent.env.approve-hosts";
+const START_ABOUT: &str = "Start an agent run from a JSON request";
+const SHOW_ABOUT: &str = "Show one agent run";
+const OUTPUT_ABOUT: &str = "Read and acknowledge validated run output";
+const DETAIL_ABOUT: &str = "Show bounded run steps and artifacts";
+const LIST_ABOUT: &str = "List agent runs for this repository";
+const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
+const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
+const AUTHOR_TITLE_HELP: &str = "Title of the new author task";
+const AUTHOR_TASK_HELP: &str = "Instructions for the new author task";
+const AUTHOR_ABOUT: &str =
+    "Show the author artifact for a run, or start a Feature author run with --title and --task";
+const UNBORN_HEAD: &str = "the repository has no commits to author against";
+const PUBLISH_ABOUT: &str = "Publish a completed Author run as a local pull request";
+const SESSION_ABOUT: &str = "Show the recorded microVM session";
+const OWNERS_ABOUT: &str = "List agent worktree ownership";
+const OWNER_FIELD_ABOUT: &str = "Read a bounded agent worktree ownership field chunk";
+const CANCEL_ABOUT: &str = "Cancel an agent run at an expected revision";
+const PAUSE_ABOUT: &str = "Pause an agent run at an expected revision";
+const RESUME_ABOUT: &str = "Resume an agent run at an expected revision";
+const SNAPSHOT_ABOUT: &str = "Show configured model accounts and capacity";
+const POOL_ABOUT: &str = "Show model pool history for a run";
+const ADD_ABOUT: &str = "Add a configured model account from JSON";
+const REMOVE_ABOUT: &str = "Remove a configured model account";
+const REORDER_ABOUT: &str = "Reorder model accounts from a JSON id array";
+const ENABLE_ABOUT: &str = "Enable or disable a model account";
+const CONCURRENCY_ABOUT: &str = "Set model account concurrency";
+const RETENTION_ABOUT: &str = "Inspect and configure model pool history retention";
+const RETENTION_SHOW_ABOUT: &str = "Show model pool history retention settings and sweep status";
+const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
+const START_COMMAND: &str = "agent.run.start";
+const SHOW_COMMAND: &str = "agent.run.show";
+const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
+const AGENT_CLI_EXITED_LABEL: &str = "agent-cli-exited";
+const CLI_EXIT_DIAGNOSTIC_LABEL: &str = "diagnostic";
+const CLI_STDERR_TAIL_LABEL: &str = "stderr-tail";
+const RELAY_END_LABEL: &str = "relay-end";
+const INBOX_RELAY_EXITED_LABEL: &str = "inbox-relay-exited";
+const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
+const EGRESS_ALLOWED_OVERFLOW_LABEL: &str = "egress-allowed-overflow";
+const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
+const EGRESS_DENIED_LABEL: &str = "egress-denied";
+const OUTPUT_COMMAND: &str = "agent.run.output";
+const DETAIL_COMMAND: &str = "agent.run.detail";
+const LIST_COMMAND: &str = "agent.run.list";
+const STATS_COMMAND: &str = "agent.stats";
+const STATS_REPOSITORY_UNAVAILABLE: &str = "repository unavailable";
+const STATS_AMOUNT_NOT_REPORTED: &str = "amount not reported";
+const STATS_TOKENS_NOT_REPORTED: &str = "not reported";
+const STATS_USD_MICROS: u64 = 1_000_000;
+const STATS_USD_MICRO_DIGITS: usize = 6;
+const REPLAY_COMMAND: &str = "agent.run.replay";
+const ARTIFACT_COMMAND: &str = "agent.run.artifact";
+const AUTHOR_COMMAND: &str = "agent.run.author";
+const AUTHOR_START_COMMAND: &str = "agent.run.author.start";
+const PUBLISH_COMMAND: &str = "agent.run.publish";
+const SESSION_COMMAND: &str = "agent.run.session";
+pub(crate) const OWNERS_COMMAND: &str = "agent.run.owners";
+const OWNER_FIELD_COMMAND: &str = "agent.run.owner-field";
+const OWNER_FIELD_UNAVAILABLE: &str = "unavailable";
+const OWNER_FIELD_ABSENT: &str = "field unavailable";
+const OWNER_FIELD_INVALID: &str = "invalid owner field";
+const OWNERSHIP_FIELDS: [(&str, OwnershipField); 6] = [
+    ("path", OwnershipField::Path),
+    ("branch-name", OwnershipField::BranchName),
+    ("head-oid", OwnershipField::HeadOid),
+    ("lock-reason", OwnershipField::LockReason),
+    ("owner-repository-id", OwnershipField::OwnerRepositoryId),
+    ("owner-worktree-path", OwnershipField::OwnerWorktreePath),
+];
+const CANCEL_COMMAND: &str = "agent.run.cancel";
+const PAUSE_COMMAND: &str = "agent.run.pause";
+const RESUME_COMMAND: &str = "agent.run.resume";
+const SNAPSHOT_COMMAND: &str = "agent.model.snapshot";
+const POOL_COMMAND: &str = "agent.model.pool";
+const ADD_COMMAND: &str = "agent.model.add";
+const REMOVE_COMMAND: &str = "agent.model.remove";
+const REORDER_COMMAND: &str = "agent.model.reorder";
+const ENABLE_COMMAND: &str = "agent.model.enable";
+const CONCURRENCY_COMMAND: &str = "agent.model.concurrency";
+const RETENTION_SHOW_COMMAND: &str = "agent.model.retention.show";
+const RETENTION_SET_COMMAND: &str = "agent.model.retention.set";
+const POOL_UNAVAILABLE: &str = "unavailable";
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum AgentCommand {
+    #[command(about = LAUNCH_PROFILE_ABOUT)]
+    LaunchProfile {
+        #[command(subcommand)]
+        command: LocalTaskLaunchCommand,
+    },
+    #[command(about = ENV_ABOUT)]
+    Env {
+        #[command(subcommand)]
+        command: AgentEnvCommand,
+    },
+    #[command(about = STATS_ABOUT)]
+    Stats,
+    #[command(about = LEASE_ABOUT)]
+    Lease {
+        #[command(subcommand)]
+        command: AgentLeaseCommand,
+    },
+    #[command(about = RUN_ABOUT)]
+    Run {
+        #[command(subcommand)]
+        command: RunCommand,
+    },
+    #[command(about = MODEL_ABOUT)]
+    Model {
+        #[command(subcommand)]
+        command: ModelCommand,
+    },
+    #[command(about = BUS_ABOUT)]
+    Bus {
+        #[command(subcommand)]
+        command: agent_bus::BusCommand,
+    },
+    #[command(about = TOOL_ABOUT)]
+    Tool {
+        #[command(subcommand)]
+        command: agent_tool::ToolCommand,
+    },
+    #[command(about = CONFLICT_ABOUT)]
+    Conflict {
+        #[command(subcommand)]
+        command: agent_conflict::ConflictCommand,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum LocalTaskLaunchCommand {
+    #[command(about = LAUNCH_PROFILE_SET_ABOUT)]
+    Set {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = LAUNCH_PROFILE_JSON_HELP)]
+        profile: String,
+    },
+    #[command(about = LAUNCH_PROFILE_CLEAR_ABOUT)]
+    Clear,
+}
+
+pub fn local_task_launch(command: LocalTaskLaunchCommand) -> Result<Output, Failure> {
+    let directory = data_dir::app_data_dir()?;
+    let store = store::open_peer_sql_store(&directory)?;
+    let (name, profile, text) = match command {
+        LocalTaskLaunchCommand::Set { profile } => (
+            LAUNCH_PROFILE_SET_COMMAND,
+            Some(workspace_runtime::agent_run_launch::parse_local_task_launch_override(&profile)?),
+            LAUNCH_PROFILE_SET_TEXT,
+        ),
+        LocalTaskLaunchCommand::Clear => {
+            (LAUNCH_PROFILE_CLEAR_COMMAND, None, LAUNCH_PROFILE_CLEAR_TEXT)
+        }
+    };
+    workspace_runtime::agent_run_launch::set_local_task_launch_override(&store, profile)?;
+    Output::new(name, &true, text.to_owned())
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum AgentEnvCommand {
+    #[command(about = ENV_STATUS_ABOUT)]
+    Status,
+    #[command(about = ENV_REBUILD_ABOUT)]
+    Rebuild,
+    #[command(about = ENV_PRUNE_ABOUT)]
+    Prune,
+    #[command(about = ENV_HOSTS_ABOUT)]
+    Hosts,
+    #[command(about = ENV_APPROVE_HOSTS_ABOUT)]
+    ApproveHosts {
+        #[arg(long, help = "Digest of the reviewed setup and agent egress host sets")]
+        digest: String,
+    },
+}
+
+fn host_approval_output(
+    name: &'static str,
+    environment: &EnvironmentTarget,
+    app_data: &Path,
+    approve: Option<&str>,
+) -> Result<Output, Failure> {
+    let approvals = store::open_peer_sql_store(app_data)?;
+    let approval = environment_host_approval(environment, app_data, &approvals, approve)?;
+    Output::new(
+        name,
+        &approval,
+        format!(
+            "approved={} digest={:?} setup_hosts={} agent_hosts={}",
+            approval.approved,
+            approval.host_set_digest.as_deref(),
+            approval.setup_hosts.join(","),
+            approval.hosts.join(",")
+        ),
+    )
+}
+
+async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Failure> {
+    let local = target.local()?;
+    let app_data = data_dir::app_data_dir()?;
+    if command == AgentEnvCommand::Prune {
+        let removed = prune_environment(&app_data)?;
+        return Output::new(ENV_PRUNE_COMMAND, &removed, format!("removed {removed} snapshots"));
+    }
+    let head = match resolve_revision(target, ENV_HEAD_COMMAND, HEAD_REVISION).await {
+        Ok(head) => Some(head),
+        Err(Failure::Local(Error::RevisionNotFound { .. })) => None,
+        Err(failure) => return Err(failure),
+    };
+    let environment = environment_target(local.path(), head)?;
+    match command {
+        AgentEnvCommand::Status => {
+            let result = environment_status(&environment, &app_data)?;
+            Output::new(
+                ENV_STATUS_COMMAND,
+                &result,
+                format!(
+                    "configured={} cached={} entries={} bytes={}",
+                    result.configured, result.cached, result.cache.entries, result.cache.bytes
+                ),
+            )
+        }
+        AgentEnvCommand::Rebuild => {
+            let key = rebuild_environment(&environment, &app_data)?;
+            Output::new(ENV_REBUILD_COMMAND, &key, format!("snapshot {key} invalidated"))
+        }
+        AgentEnvCommand::Hosts => {
+            host_approval_output(ENV_HOSTS_COMMAND, &environment, &app_data, None)
+        }
+        AgentEnvCommand::ApproveHosts { digest } => {
+            host_approval_output(ENV_APPROVE_HOSTS_COMMAND, &environment, &app_data, Some(&digest))
+        }
+        AgentEnvCommand::Prune => Err(command_unsupported()),
+    }
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum RunCommand {
+    #[command(about = STATS_ABOUT)]
+    Stats,
+    #[command(about = START_ABOUT)]
+    Start {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON request for this operation")]
+        request: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Model ID for this run; overrides the configured CLI default")]
+        model: Option<String>,
+        #[arg(
+            long,
+            help = "Send this machine's subscription credential to the remote daemon for this run only"
+        )]
+        inject_credential: bool,
+    },
+    #[command(about = SHOW_ABOUT)]
+    Show {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+    },
+    #[command(about = OUTPUT_ABOUT)]
+    Output {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+    },
+    #[command(about = DETAIL_ABOUT)]
+    Detail {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+        #[arg(long, help = "Return steps after this sequence number")]
+        after_step_sequence: Option<u64>,
+        #[arg(long, value_parser = crate::parse_text, help = "Return artifacts after this ID")]
+        after_artifact_id: Option<String>,
+        #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
+        limit: u32,
+    },
+    #[command(about = LIST_ABOUT)]
+    List {
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
+        cursor: Option<String>,
+        #[arg(long, default_value_t = PAGE_LIMIT, help = "Maximum number of entries to return")]
+        limit: u32,
+    },
+    #[command(about = REPLAY_ABOUT)]
+    Replay {
+        #[arg(long, default_value_t = 0, help = "Return events after this sequence number")]
+        since_sequence: u64,
+    },
+    #[command(about = ARTIFACT_ABOUT)]
+    Artifact {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+        #[arg(value_parser = crate::parse_text, help = "Run artifact to read")]
+        artifact_id: String,
+        #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
+        offset: u64,
+        #[arg(long, default_value_t = ARTIFACT_CHUNK_BYTES, help = "Maximum output bytes to return")]
+        max_bytes: u32,
+    },
+    #[command(about = AUTHOR_ABOUT)]
+    Author {
+        #[arg(value_parser = crate::parse_text, required_unless_present = "title", conflicts_with = "title", help = "Agent run to inspect or control")]
+        run_id: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "task", help = AUTHOR_TITLE_HELP)]
+        title: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, requires = "title", help = AUTHOR_TASK_HELP)]
+        task: Option<String>,
+    },
+    #[command(about = PUBLISH_ABOUT)]
+    Publish {
+        #[arg(value_parser = crate::parse_text, help = "Completed Author run to publish")]
+        run_id: String,
+    },
+    #[command(about = SESSION_ABOUT)]
+    Session {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+    },
+    #[command(about = OWNERS_ABOUT)]
+    Owners {
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
+        cursor: Option<String>,
+    },
+    #[command(about = OWNER_FIELD_ABOUT)]
+    OwnerField {
+        #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
+        cursor: String,
+        #[arg(long, value_parser = ownership_field_parser(), help = "Owner field to read")]
+        field: OwnershipField,
+        #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
+        offset: usize,
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
+        revision: Option<String>,
+    },
+    #[command(about = CANCEL_ABOUT)]
+    Cancel {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+        #[arg(long, help = "Revision to read or match")]
+        revision: u64,
+    },
+    #[command(about = PAUSE_ABOUT)]
+    Pause {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+        #[arg(long, help = "Revision to read or match")]
+        revision: u64,
+    },
+    #[command(about = RESUME_ABOUT)]
+    Resume {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+        #[arg(long, help = "Revision to read or match")]
+        revision: u64,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum ModelCommand {
+    #[command(about = SNAPSHOT_ABOUT)]
+    Snapshot,
+    #[command(about = POOL_ABOUT)]
+    Pool {
+        #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+    },
+    #[command(about = RETENTION_ABOUT)]
+    Retention {
+        #[command(subcommand)]
+        command: RetentionCommand,
+    },
+    #[command(about = ADD_ABOUT)]
+    Add {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON model account profile to add")]
+        profile: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
+        revision: String,
+    },
+    #[command(about = REMOVE_ABOUT)]
+    Remove {
+        #[arg(value_parser = crate::parse_text, help = "Model account to change")]
+        account_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
+        revision: String,
+    },
+    #[command(about = REORDER_ABOUT)]
+    Reorder {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON account IDs in priority order")]
+        account_ids: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
+        revision: String,
+    },
+    #[command(about = ENABLE_ABOUT)]
+    Enable {
+        #[arg(value_parser = crate::parse_text, help = "Model account to change")]
+        account_id: String,
+        #[arg(long, action = clap::ArgAction::Set, help = "Whether the model account is enabled")]
+        enabled: bool,
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
+        revision: String,
+    },
+    #[command(about = CONCURRENCY_ABOUT)]
+    Concurrency {
+        #[arg(value_parser = crate::parse_text, help = "Model account to change")]
+        account_id: String,
+        #[arg(long, help = "Maximum concurrent runs for this account")]
+        cap: usize,
+        #[arg(long, value_parser = crate::parse_text, help = "Revision to read or match")]
+        revision: String,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum RetentionCommand {
+    #[command(about = RETENTION_SHOW_ABOUT)]
+    Show,
+    #[command(about = RETENTION_SET_ABOUT)]
+    Set {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON model pool history retention settings")]
+        settings: String,
+    },
+}
+
+pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<Output, Failure> {
+    let command = match command {
+        AgentCommand::Env { command } => return run_env(command, target).await,
+        AgentCommand::Run { command } => command,
+        AgentCommand::Stats => RunCommand::Stats,
+        AgentCommand::Lease { command } => return run_lease(command, target).await,
+        AgentCommand::Tool { command } => return agent_tool::run(command, target).await,
+        AgentCommand::Conflict { command } => return agent_conflict::run(command, target).await,
+        AgentCommand::Bus { .. }
+        | AgentCommand::Model { .. }
+        | AgentCommand::LaunchProfile { .. } => {
+            return Err(Error::Validation { reason: AGENT_MODEL_ONLY.to_owned() }.into());
+        }
+    };
+    let Target::Local(local) = target else {
+        return run_remote(command, target, json).await;
+    };
+    if matches!(&command, RunCommand::Start { inject_credential: true, .. }) {
+        return Err(Error::Validation { reason: INJECT_REMOTE_ONLY.to_owned() }.into());
+    }
+    Box::pin(run_local(command, local, json)).await
+}
+
+async fn run_local(command: RunCommand, local: &Local, json: bool) -> Result<Output, Failure> {
+    if matches!(
+        &command,
+        RunCommand::Start { .. }
+            | RunCommand::Show { .. }
+            | RunCommand::Detail { .. }
+            | RunCommand::Output { .. }
+            | RunCommand::List { .. }
+            | RunCommand::Stats
+            | RunCommand::Replay { .. }
+            | RunCommand::Artifact { .. }
+            | RunCommand::Author { .. }
+            | RunCommand::Publish { .. }
+            | RunCommand::Session { .. }
+            | RunCommand::Owners { .. }
+            | RunCommand::OwnerField { .. }
+            | RunCommand::Pause { .. }
+            | RunCommand::Resume { .. }
+            | RunCommand::Cancel { .. }
+    ) {
+        let discovered = Remote::discover_for_repository(local.path()).await;
+        let discovered = match discovered {
+            Ok(discovered) => discovered,
+            Err(error) if matches!(&command, RunCommand::Stats) && stats_loss(&error) => {
+                return stats_unavailable();
+            }
+            Err(error) => return Err(error),
+        };
+        match discovered {
+            Some(remote) => {
+                return run_remote(command, &Target::Remote(Box::new(remote)), json).await;
+            }
+            None if matches!(&command, RunCommand::Stats) => {
+                return stats_unavailable();
+            }
+            None if matches!(
+                &command,
+                RunCommand::Start { .. }
+                    | RunCommand::Author { run_id: None, .. }
+                    | RunCommand::Show { .. }
+                    | RunCommand::Output { .. }
+                    | RunCommand::List { .. }
+                    | RunCommand::Replay { .. }
+            ) =>
+            {
+                return Err(host_unavailable());
+            }
+            None => {}
+        }
+    }
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    let queued_cancel = match &command {
+        RunCommand::Resume { run_id, .. } => {
+            admit_run(local, store.as_ref(), run_id.clone()).await?;
+            return Err(host_unavailable());
+        }
+        RunCommand::Cancel { run_id, revision } | RunCommand::Pause { run_id, revision } => {
+            let (_, record) = admit_run(local, store.as_ref(), run_id.clone()).await?;
+            let needs_live_handle = record.run.revision == *revision
+                && matches!(
+                    (&command, record.run.state),
+                    (RunCommand::Pause { .. }, RunState::Running | RunState::Pausing)
+                        | (
+                            RunCommand::Cancel { .. },
+                            RunState::Preparing
+                                | RunState::Running
+                                | RunState::Pausing
+                                | RunState::Cancelling
+                                | RunState::RecoveryBlocked
+                        )
+                );
+            if needs_live_handle
+                || record.run.revision == *revision
+                    && matches!(&command, RunCommand::Cancel { .. })
+                    && record.run.state == RunState::Queued
+                    && record.owner_instance_id.is_some()
+            {
+                return Err(host_unavailable());
+            }
+            if matches!(&command, RunCommand::Cancel { .. }) && record.run.state == RunState::Queued
+            {
+                Some(record)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+    let registry = store.load_configured_account_registry()?;
+    let leases =
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
+    let services = if registry.accounts().is_empty() {
+        RunServices::new_isolated_no_accounts(
+            local.scope(),
+            Arc::clone(&store),
+            GitScheduler::new(Default::default())?,
+            Arc::new(leases),
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )?
+    } else {
+        RunServices::new_isolated(
+            local.scope(),
+            Arc::clone(&store),
+            GitScheduler::new(Default::default())?,
+            Arc::new(leases),
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )?
+    }
+    .with_history_root(root);
+    if let (Some(record), RunCommand::Cancel { revision, .. }) = (queued_cancel, &command) {
+        let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
+        return run_output(CANCEL_COMMAND, &run);
+    }
+    run_with_services_mode(command, local, store, &services, json).await
+}
+
+fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
+    let mut request: AgentRunRequest = parse_payload(request, REQUEST_INVALID)?;
+    if let Some(model) = model {
+        request.input = request.input.with_provider_model(ModelField::new(model)?);
+    }
+    Ok(request)
+}
+
+async fn local_injected_credential(
+    request: &AgentRunRequest,
+) -> Result<InjectedCredential, Failure> {
+    let account_id = request
+        .input
+        .account_pin()
+        .ok_or_else(|| Error::Validation { reason: INJECT_ACCOUNT_REQUIRED.to_owned() })?;
+    let data_dir = crate::data_dir::app_data_dir()?;
+    let store = store::open_peer_sql_store(&data_dir)?;
+    let transport: Arc<dyn HttpTransport> =
+        Arc::new(ReqwestTransport::new(TransportConfig::default())?);
+    let profile = gitvane_core::agent_run_setup::selected_cli_profile_from_store(
+        &store, &data_dir, account_id, &transport,
+    )
+    .await?;
+    Ok(InjectedCredential::from_profile(&profile))
+}
+
+async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<Output, Failure> {
+    let (name, operation) = match command {
+        RunCommand::Start { request, model, inject_credential } => {
+            let request = Box::new(parse_run_request(&request, model)?);
+            let operation = if inject_credential {
+                AgentRunOperation::StartInjected {
+                    credential: local_injected_credential(&request).await?,
+                    request,
+                }
+            } else {
+                AgentRunOperation::Start(request)
+            };
+            (START_COMMAND, operation)
+        }
+        RunCommand::Show { run_id } => (
+            SHOW_COMMAND,
+            AgentRunOperation::Detail {
+                run_id: run_id_value(run_id)?,
+                after_step_sequence: None,
+                after_artifact_id: None,
+                limit: SHOW_DETAIL_LIMIT,
+            },
+        ),
+        RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => (
+            DETAIL_COMMAND,
+            AgentRunOperation::Detail {
+                run_id: run_id_value(run_id)?,
+                after_step_sequence,
+                after_artifact_id,
+                limit,
+            },
+        ),
+        RunCommand::Output { run_id } => {
+            (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
+        }
+        RunCommand::List { cursor, limit } => {
+            (LIST_COMMAND, AgentRunOperation::List { cursor, limit })
+        }
+        RunCommand::Stats => (STATS_COMMAND, AgentRunOperation::Stats),
+        RunCommand::Replay { since_sequence } => {
+            (REPLAY_COMMAND, AgentRunOperation::Replay { since_sequence })
+        }
+        RunCommand::Artifact { run_id, artifact_id, offset, max_bytes } => (
+            ARTIFACT_COMMAND,
+            AgentRunOperation::Artifact {
+                run_id: run_id_value(run_id)?,
+                artifact_id,
+                offset,
+                max_bytes,
+            },
+        ),
+        RunCommand::Author { run_id: Some(run_id), .. } => {
+            (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
+        }
+        RunCommand::Author { run_id: None, title: Some(title), task: Some(task) } => {
+            let head = target
+                .read(ReadOperation::Status {})
+                .await?
+                .into_status()?
+                .head_sha
+                .ok_or_else(|| Error::Validation { reason: UNBORN_HEAD.to_owned() })?;
+            (
+                AUTHOR_START_COMMAND,
+                AgentRunOperation::StartAuthor { head, title, instructions: task },
+            )
+        }
+        RunCommand::Author { run_id: None, .. } => return Err(command_unsupported()),
+        RunCommand::Publish { run_id } => {
+            (PUBLISH_COMMAND, AgentRunOperation::Publish { run_id: run_id_value(run_id)? })
+        }
+        RunCommand::Session { run_id } => {
+            (SESSION_COMMAND, AgentRunOperation::Session { run_id: run_id_value(run_id)? })
+        }
+        RunCommand::Owners { cursor } => (OWNERS_COMMAND, AgentRunOperation::Owners { cursor }),
+        RunCommand::OwnerField { cursor, field, offset, revision } => {
+            (OWNER_FIELD_COMMAND, AgentRunOperation::OwnerField { cursor, field, offset, revision })
+        }
+        RunCommand::Pause { run_id, revision } => (
+            PAUSE_COMMAND,
+            AgentRunOperation::Pause {
+                run_id: run_id_value(run_id)?,
+                revision,
+                expected_fence: None,
+            },
+        ),
+        RunCommand::Resume { run_id, revision } => (
+            RESUME_COMMAND,
+            AgentRunOperation::Resume {
+                run_id: run_id_value(run_id)?,
+                revision,
+                expected_fence: None,
+            },
+        ),
+        RunCommand::Cancel { run_id, revision } => (
+            CANCEL_COMMAND,
+            AgentRunOperation::Cancel {
+                run_id: run_id_value(run_id)?,
+                revision,
+                expected_fence: None,
+            },
+        ),
+    };
+    let artifact_run_id = match &operation {
+        AgentRunOperation::Artifact { run_id, .. } => Some(*run_id),
+        _ => None,
+    };
+    let result = match target.agent_run(operation).await {
+        Ok(result) => result,
+        Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
+        Err(error) => return Err(error),
+    };
+    match result {
+        AgentRunResult::Run(run) => run_output(name, &run),
+        AgentRunResult::Detail(detail) if name == SHOW_COMMAND => {
+            bounded_output(SHOW_COMMAND, &detail.run, run_detail_line(&detail))
+        }
+        AgentRunResult::Detail(detail) => {
+            bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
+        }
+        AgentRunResult::Output(output) => validated_output(&output),
+        AgentRunResult::List(page) => list_output(page),
+        AgentRunResult::Stats(stats) => stats_output(&stats),
+        AgentRunResult::Replay(replay) => replay_output(&replay),
+        AgentRunResult::Artifact(chunk) => {
+            if json {
+                return bounded_output(ARTIFACT_COMMAND, &chunk, String::new());
+            }
+            let continuation = if let Some(offset) = artifact_continuation_offset(&chunk)? {
+                let run_id = artifact_run_id.ok_or_else(artifact_continuation_invalid)?;
+                let operation = AgentRunOperation::Artifact {
+                    run_id,
+                    artifact_id: chunk.artifact_id.clone(),
+                    offset,
+                    max_bytes: ARTIFACT_UTF8_LOOKAHEAD_BYTES,
+                };
+                match target.agent_run(operation).await? {
+                    AgentRunResult::Artifact(next) => Some(next),
+                    _ => return Err(artifact_continuation_invalid()),
+                }
+            } else {
+                None
+            };
+            artifact_output(&chunk, continuation.as_ref())
+        }
+        AgentRunResult::Author(artifact) => debug_output(AUTHOR_COMMAND, &artifact),
+        AgentRunResult::Publish(outcome) => debug_output(PUBLISH_COMMAND, &outcome),
+        AgentRunResult::Session(session) => session_output(&session),
+        AgentRunResult::Owners(page) => ownership_page_output(page),
+        AgentRunResult::OwnerField(result) => owner_field_result_output(result),
+    }
+}
+
+fn list_output(page: AgentRunPage) -> Result<Output, Failure> {
+    let page = bounded_run_page(page)?;
+    let text = page.rows().iter().take(MAX_HUMAN_ROWS).map(run_line).collect::<Vec<_>>().join("\n");
+    bounded_output(LIST_COMMAND, &page, paged_text(text, page.next_cursor()))
+}
+
+fn stats_output(stats: &RepositoryAgentRunStatsOutcome) -> Result<Output, Failure> {
+    let text = match stats {
+        RepositoryAgentRunStatsOutcome::Ready(ready) => ready
+            .by_agent_type
+            .iter()
+            .map(|row| {
+                format!(
+                    "{:?}\t{} runs\t{} completed\t{} failed\t{} cancelled\t{} ms\t{} input tokens\t{} output tokens\t{} cached input tokens\t{} cache creation tokens\t{} / {} runs reported usage\t{}",
+                    row.kind,
+                    row.run_count,
+                    row.completed_count,
+                    row.failed_count,
+                    row.cancelled_count,
+                    row.total_duration_ms,
+                    reported_tokens(row.input_tokens),
+                    reported_tokens(row.output_tokens),
+                    reported_tokens(row.cached_input_tokens),
+                    reported_tokens(row.cache_creation_input_tokens),
+                    row.measured_usage_count,
+                    row.run_count,
+                    match row.cost_micros_usd {
+                        Some(cost) => format!(
+                            "${}.{:0width$} USD ({} / {} runs reported an amount)",
+                            cost / STATS_USD_MICROS,
+                            cost % STATS_USD_MICROS,
+                            row.measured_cost_count,
+                            row.run_count,
+                            width = STATS_USD_MICRO_DIGITS
+                        ),
+                        None => STATS_AMOUNT_NOT_REPORTED.to_owned(),
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        RepositoryAgentRunStatsOutcome::RepositoryUnavailable => {
+            STATS_REPOSITORY_UNAVAILABLE.to_owned()
+        }
+    };
+    bounded_output(STATS_COMMAND, stats, text)
+}
+
+fn reported_tokens(tokens: Option<u64>) -> String {
+    match tokens {
+        Some(tokens) => tokens.to_string(),
+        None => STATS_TOKENS_NOT_REPORTED.to_owned(),
+    }
+}
+
+pub(crate) fn stats_unavailable() -> Result<Output, Failure> {
+    stats_output(&RepositoryAgentRunStatsOutcome::RepositoryUnavailable)
+}
+
+pub fn stats_loss(error: &Failure) -> bool {
+    shared_errors::is_repository_unavailable_code(error.code())
+        || error.code() == Error::RemotePeerClosed.code()
+        || error.code() == Error::RemoteSessionUnavailable.code()
+}
+
+fn validated_output(output: &AgentRunOutput) -> Result<Output, Failure> {
+    Output::new(OUTPUT_COMMAND, output, output.text().as_str().to_owned())
+}
+
+fn replay_output(replay: &shared_types::agent_runtime::AgentRunReplay) -> Result<Output, Failure> {
+    let text = replay
+        .events
+        .iter()
+        .take(MAX_HUMAN_ROWS)
+        .map(|event| {
+            format!("{}\t{}\t{:?}\t{}", event.sequence, event.run_id, event.state, event.revision)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    bounded_output(REPLAY_COMMAND, replay, text)
+}
+
+pub async fn cancel_headless_queued(
+    record: store::AgentRunRecord,
+    store: &SqlStore,
+    services: &RunServices,
+    revision: u64,
+) -> Result<AgentRun, Failure> {
+    if record.run.state != RunState::Queued
+        || record.run.revision == revision && record.owner_instance_id.is_some()
+    {
+        return Err(host_unavailable());
+    }
+    let run_id = record.run.run_id;
+    match services.cancel(run_id, revision).await {
+        Ok(run) => Ok(run),
+        Err(error @ Error::AgentRun { reason: AgentRunError::LeaseOccupied { .. } })
+        | Err(error @ Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+        | Err(error @ Error::AgentRun { reason: AgentRunError::AlreadyAdmitted { .. } }) => {
+            let current = store.get_agent_run(run_id).await?;
+            if current.owner_instance_id.is_some() {
+                Err(host_unavailable())
+            } else {
+                Err(error.into())
+            }
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn run_with_services(
+    command: RunCommand,
+    local: &Local,
+    store: Arc<SqlStore>,
+    services: &RunServices,
+) -> Result<Output, Failure> {
+    run_with_services_mode(command, local, store, services, false).await
+}
+
+async fn run_with_services_mode(
+    command: RunCommand,
+    local: &Local,
+    store: Arc<SqlStore>,
+    services: &RunServices,
+    json: bool,
+) -> Result<Output, Failure> {
+    let repository = local.repository_path()?.to_owned();
+    match command {
+        RunCommand::Start { request, model, .. } => {
+            let request = parse_run_request(&request, model)?;
+            if request.repository_path != repository {
+                return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
+            }
+            let run = gitvane_core::agent_run_setup::submit_agent_run(services, request).await?;
+            run_output(START_COMMAND, &run)
+        }
+        RunCommand::Show { run_id } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            let detail = services.detail(run_id, None, None, SHOW_DETAIL_LIMIT).await?;
+            bounded_output(SHOW_COMMAND, &detail.run, run_detail_line(&detail))
+        }
+        RunCommand::Output { run_id } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            let output = services.read_validated_output(run_id).await?;
+            validated_output(&output)
+        }
+        RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            let detail =
+                services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
+            bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
+        }
+        RunCommand::List { cursor, limit } => {
+            let page = services.list(repository, cursor, limit).await?;
+            list_output(page)
+        }
+        RunCommand::Stats => {
+            let stats = workspace_runtime::agent_stats::repository_agent_run_stats(
+                services, repository, None,
+            )
+            .await?;
+            stats_output(&stats)
+        }
+        RunCommand::Replay { since_sequence } => {
+            let replay = services.replay_events_since(repository, since_sequence).await?;
+            replay_output(&replay)
+        }
+        RunCommand::Artifact { run_id, artifact_id, offset, max_bytes } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            let chunk =
+                services.read_artifact_chunk(run_id, artifact_id, offset, max_bytes).await?;
+            if json {
+                return bounded_output(ARTIFACT_COMMAND, &chunk, String::new());
+            }
+            let continuation = if let Some(offset) = artifact_continuation_offset(&chunk)? {
+                Some(
+                    services
+                        .read_artifact_chunk(
+                            run_id,
+                            chunk.artifact_id.clone(),
+                            offset,
+                            ARTIFACT_UTF8_LOOKAHEAD_BYTES,
+                        )
+                        .await?,
+                )
+            } else {
+                None
+            };
+            artifact_output(&chunk, continuation.as_ref())
+        }
+        RunCommand::Author { run_id: None, .. } => Err(command_unsupported()),
+        RunCommand::Author { run_id: Some(run_id), .. } => {
+            let run_id = run_id_value(run_id)?;
+            let record = store.get_agent_run(run_id).await?;
+            require_run_in(&record, local.common_directory())?;
+            let artifact = services.get_author_artifact(run_id).await?;
+            debug_output(AUTHOR_COMMAND, &artifact)
+        }
+        RunCommand::Publish { run_id } => {
+            let (_, record) = admit_run(local, store.as_ref(), run_id).await?;
+            let sql = Arc::clone(&store);
+            let outcome = local
+                .stack_mutation(
+                    workspace_runtime::jobs::MutationInterruption::Unsupported,
+                    move |path, context| {
+                        context.checkpoint()?;
+                        let repository_path = path.to_str().ok_or_else(|| Error::Validation {
+                            reason: REPOSITORY_PATH_INVALID.to_owned(),
+                        })?;
+                        gitvane_core::stack_journal::block_on(publish_author_run(
+                            repository_path,
+                            &record,
+                            sql.as_ref(),
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                        ))
+                    },
+                )
+                .await?;
+            debug_output(PUBLISH_COMMAND, &outcome)
+        }
+        RunCommand::Session { run_id } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            let session = services.get_session_description(run_id).await?;
+            session_output(&session)
+        }
+        RunCommand::Owners { cursor } => {
+            let owners = services.list_worktree_ownership(repository).await?;
+            owners_output(owners, cursor)
+        }
+        RunCommand::OwnerField { cursor, field, offset, revision } => {
+            let owners = services.list_worktree_ownership(repository).await?;
+            owner_field_output(owners, cursor, field, offset, revision)
+        }
+        RunCommand::Cancel { run_id, revision } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            run_output(CANCEL_COMMAND, &services.cancel(run_id, revision).await?)
+        }
+        RunCommand::Pause { run_id, revision } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            run_output(PAUSE_COMMAND, &services.pause(run_id, revision).await?)
+        }
+        RunCommand::Resume { run_id, revision } => {
+            let (run_id, _) = admit_run(local, store.as_ref(), run_id).await?;
+            run_output(RESUME_COMMAND, &services.resume(run_id, revision).await?)
+        }
+    }
+}
+
+pub async fn model(command: ModelCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if global.remote.is_some() {
+        return Err(remote_unavailable());
+    }
+    let target = if matches!(&command, ModelCommand::Pool { .. }) {
+        Some(Target::open(global).await?)
+    } else {
+        None
+    };
+    let local = match target.as_ref() {
+        Some(Target::Local(local)) => Some(local.as_ref()),
+        Some(Target::Remote(_)) => return Err(remote_unavailable()),
+        None => None,
+    };
+    let root = data_dir::app_data_dir()?;
+    let store = Arc::new(store::open_peer_sql_store(&root)?);
+    model_with_store(command, store, &root, local).await
+}
+
+pub(crate) fn host_unavailable() -> Failure {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable {
+            required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+            micro_vm_refusal: None,
+        },
+    }
+    .into()
+}
+
+async fn admit_run(
+    local: &Local,
+    store: &SqlStore,
+    run_id: String,
+) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
+    admit_parsed_run(local, store, run_id_value(run_id)?).await
+}
+
+async fn admit_parsed_run(
+    local: &Local,
+    store: &SqlStore,
+    run_id: AgentRunId,
+) -> Result<(AgentRunId, store::AgentRunRecord), Failure> {
+    let record = store.get_agent_run(run_id).await?;
+    require_run_in(&record, local.admission()?.common())?;
+    Ok((run_id, record))
+}
+
+fn require_run_in(record: &store::AgentRunRecord, common: &Path) -> Result<(), Failure> {
+    if Path::new(&record.run.repository_id) != common {
+        return Err(Error::RepositoryNotInSession { path: None }.into());
+    }
+    Ok(())
+}
+
+fn command_unsupported() -> Failure {
+    Error::invalid_agent_run(InvalidRequestSite::CliCommandUnsupported).into()
+}
+
+fn remote_unavailable() -> Failure {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable {
+            required: AGENT_REMOTE_UNAVAILABLE.to_owned(),
+            micro_vm_refusal: None,
+        },
+    }
+    .into()
+}
+
+pub async fn model_with_store(
+    command: ModelCommand,
+    store: Arc<SqlStore>,
+    root: &Path,
+    local: Option<&Local>,
+) -> Result<Output, Failure> {
+    let profile_root = model_providers::model_provider_profile_root(root);
+    let (name, snapshot) = match command {
+        ModelCommand::Snapshot => {
+            (SNAPSHOT_COMMAND, model_providers::snapshot_with_probe(store, &profile_root).await?)
+        }
+        ModelCommand::Pool { run_id } => {
+            let run_id = run_id_value(run_id)?;
+            let local = local.ok_or_else(host_unavailable)?;
+            admit_parsed_run(local, store.as_ref(), run_id).await?;
+            let pool = model_providers::pool_observability(store, run_id).await?;
+            let text = pool_text(&pool);
+            return bounded_output(POOL_COMMAND, &pool, text);
+        }
+        ModelCommand::Retention { command: RetentionCommand::Show } => {
+            let outcome = store.load_pool_history_retention_outcome()?;
+            return bounded_output(RETENTION_SHOW_COMMAND, &outcome, retention_text(&outcome));
+        }
+        ModelCommand::Retention { command: RetentionCommand::Set { settings } } => {
+            let settings: PoolHistoryRetentionSettings =
+                parse_payload(&settings, RETENTION_INVALID)?;
+            let settings = store::validate_pool_history_retention(settings)?;
+            let outcome =
+                workspace_runtime::agent_history::configure_pool_history_retention_and_wait(
+                    store,
+                    Ok(root.to_path_buf()),
+                    settings,
+                )
+                .await?;
+            return bounded_output(RETENTION_SET_COMMAND, &outcome, retention_text(&outcome));
+        }
+        ModelCommand::Add { profile, revision } => {
+            let profile: AccountProfile = parse_payload(&profile, PROFILE_INVALID)?;
+            (
+                ADD_COMMAND,
+                model_providers::mutate_with_probe(
+                    store,
+                    &profile_root,
+                    revision,
+                    AccountRegistryMutation::Add(profile),
+                )
+                .await?,
+            )
+        }
+        ModelCommand::Remove { account_id, revision } => (
+            REMOVE_COMMAND,
+            model_providers::mutate_with_probe(
+                store,
+                &profile_root,
+                revision,
+                AccountRegistryMutation::Remove(account_id_value(account_id)?),
+            )
+            .await?,
+        ),
+        ModelCommand::Reorder { account_ids, revision } => {
+            let ids: Vec<String> = parse_payload(&account_ids, ORDER_INVALID)?;
+            let ids = ids.into_iter().map(account_id_value).collect::<Result<Vec<_>, _>>()?;
+            (
+                REORDER_COMMAND,
+                model_providers::mutate_with_probe(
+                    store,
+                    &profile_root,
+                    revision,
+                    AccountRegistryMutation::Reorder(ids),
+                )
+                .await?,
+            )
+        }
+        ModelCommand::Enable { account_id, enabled, revision } => (
+            ENABLE_COMMAND,
+            model_providers::mutate_with_probe(
+                store,
+                &profile_root,
+                revision,
+                AccountRegistryMutation::SetEnabled {
+                    account: account_id_value(account_id)?,
+                    enabled,
+                },
+            )
+            .await?,
+        ),
+        ModelCommand::Concurrency { account_id, cap, revision } => (
+            CONCURRENCY_COMMAND,
+            model_providers::mutate_with_probe(
+                store,
+                &profile_root,
+                revision,
+                AccountRegistryMutation::SetConcurrency {
+                    account: account_id_value(account_id)?,
+                    concurrency_cap: cap,
+                },
+            )
+            .await?,
+        ),
+    };
+    bounded_output(name, &snapshot, model_text(&snapshot))
+}
+
+fn parse_payload<T: DeserializeOwned>(payload: &str, label: &str) -> Result<T, Failure> {
+    crate::commands::json_payload::parse(
+        payload,
+        label,
+        Some((MAX_JSON_INPUT_BYTES, INPUT_TOO_LARGE)),
+    )
+    .map_err(Failure::from)
+}
+
+fn run_id_value(value: String) -> Result<AgentRunId, Failure> {
+    AgentRunId::try_from(value).map_err(Failure::from)
+}
+
+fn account_id_value(value: String) -> Result<AccountId, Failure> {
+    AccountId::try_from(value).map_err(|reason| Error::AccountRegistry { reason }.into())
+}
+
+fn field(value: &str) -> String {
+    views::sanitize(&value.chars().take(MAX_HUMAN_FIELD_CHARS).collect::<String>())
+}
+
+fn run_line(run: &AgentRun) -> String {
+    let isolation = if run.required_isolation == IsolationClass::OsSandbox
+        || run.actual_isolation == Some(IsolationClass::OsSandbox)
+    {
+        OS_SANDBOX_WEAKER_LABEL
+    } else {
+        ""
+    };
+    let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
+        format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
+    });
+    format!(
+        "{}\t{:?}\t{:?}\t{}\t{}\t{:?}{}{}",
+        run.run_id,
+        run.kind,
+        run.state,
+        run.revision,
+        run.worktree_path.as_deref().map_or_else(String::new, field),
+        run.disposition,
+        isolation,
+        failure,
+    )
+}
+
+fn run_output(name: &'static str, run: &AgentRun) -> Result<Output, Failure> {
+    bounded_output(name, run, run_line(run))
+}
+
+fn artifact_continuation_offset(chunk: &AgentArtifactChunk) -> Result<Option<u64>, Failure> {
+    match std::str::from_utf8(&chunk.bytes) {
+        Err(error) if error.error_len().is_none() && !chunk.eof => chunk
+            .offset
+            .checked_add(error.valid_up_to() as u64)
+            .map(Some)
+            .ok_or_else(artifact_continuation_invalid),
+        _ => Ok(None),
+    }
+}
+
+fn artifact_text<'a>(
+    chunk: &'a AgentArtifactChunk,
+    continuation: Option<&AgentArtifactChunk>,
+) -> Result<&'a str, Failure> {
+    match std::str::from_utf8(&chunk.bytes) {
+        Ok(text) => Ok(text),
+        Err(error) if error.error_len().is_none() && !chunk.eof => {
+            let valid_up_to = error.valid_up_to();
+            let next = continuation.ok_or_else(artifact_continuation_invalid)?;
+            let offset = chunk
+                .offset
+                .checked_add(valid_up_to as u64)
+                .ok_or_else(artifact_continuation_invalid)?;
+            if next.offset != offset
+                || next.artifact_id != chunk.artifact_id
+                || next.bytes.len() > ARTIFACT_UTF8_LOOKAHEAD_BYTES as usize
+                || !next.bytes.starts_with(&chunk.bytes[valid_up_to..])
+            {
+                return Err(artifact_continuation_invalid());
+            }
+            let valid_character = match std::str::from_utf8(&next.bytes) {
+                Ok(text) => !text.is_empty(),
+                Err(error) => error.valid_up_to() > 0,
+            };
+            if !valid_character {
+                return Err(artifact_not_utf8(chunk, valid_up_to));
+            }
+            std::str::from_utf8(&chunk.bytes[..valid_up_to])
+                .map_err(|_| artifact_not_utf8(chunk, valid_up_to))
+        }
+        Err(error) => Err(artifact_not_utf8(chunk, error.valid_up_to())),
+    }
+}
+
+fn artifact_continuation_invalid() -> Failure {
+    Error::Validation { reason: ARTIFACT_CONTINUATION_INVALID.to_owned() }.into()
+}
+
+fn artifact_not_utf8(chunk: &AgentArtifactChunk, valid_up_to: usize) -> Failure {
+    let position = chunk.offset.saturating_add(valid_up_to as u64);
+    Error::Validation { reason: format!("{ARTIFACT_NOT_UTF8} {position}") }.into()
+}
+
+fn artifact_output(
+    chunk: &AgentArtifactChunk,
+    continuation: Option<&AgentArtifactChunk>,
+) -> Result<Output, Failure> {
+    let content = artifact_text(chunk, continuation)?;
+    let mut rendered = String::new();
+    let mut displayed_bytes = 0;
+    for character in content.chars() {
+        let escaped = views::sanitize(&character.to_string());
+        if rendered.len() + escaped.len() > ARTIFACT_CHUNK_BYTES as usize {
+            break;
+        }
+        rendered.push_str(&escaped);
+        displayed_bytes += character.len_utf8();
+    }
+    let header = format!(
+        "{}\t{}\t{} bytes\teof={}",
+        field(&chunk.artifact_id),
+        chunk.offset,
+        displayed_bytes,
+        chunk.eof && displayed_bytes == chunk.bytes.len()
+    );
+    let text = if rendered.is_empty() { header } else { format!("{header}\n{rendered}") };
+    if text.len() > ARTIFACT_CHUNK_BYTES as usize + MAX_HUMAN_OUTPUT_BYTES {
+        return Err(result_too_large());
+    }
+    bounded_output(ARTIFACT_COMMAND, chunk, text)
+}
+
+fn debug_output<T: Serialize + std::fmt::Debug>(
+    name: &'static str,
+    value: &T,
+) -> Result<Output, Failure> {
+    bounded_output(name, value, field(&format!("{value:?}")))
+}
+
+fn session_output(session: &SessionDescription) -> Result<Output, Failure> {
+    let text = format!("{}\t{:?}", session.run_id, session.state);
+    bounded_output(SESSION_COMMAND, session, text)
+}
+
+fn bounded_run_page(page: AgentRunPage) -> Result<AgentRunPage, Failure> {
+    let (mut rows, mut next_cursor) = page.into_parts();
+    loop {
+        let page = AgentRunPage::new(rows, next_cursor)?;
+        if serialized_result_size(&page)? <= MAX_JSON_RESULT_BYTES {
+            return Ok(page);
+        }
+        let (mut current, _) = page.into_parts();
+        current.pop();
+        let last = current.last().ok_or_else(result_too_large)?;
+        next_cursor = Some(format!("{}{RUN_CURSOR_SEPARATOR}{}", last.created_at_ms, last.run_id));
+        rows = current;
+    }
+}
+
+pub fn owners_output(
+    snapshot: AgentWorktreeOwnershipSnapshot,
+    cursor: Option<String>,
+) -> Result<Output, Failure> {
+    ownership_page_output(ownership_page(snapshot, cursor)?)
+}
+
+fn ownership_page_output(page: OwnershipPage) -> Result<Output, Failure> {
+    let text = match &page {
+        OwnershipPage::AvailablePage { rows, next_cursor } => {
+            let text = rows
+                .iter()
+                .map(|row| {
+                    format!(
+                        "{}\t{}",
+                        field(&row.ownership.worktree.path),
+                        row.ownership
+                            .owner
+                            .as_ref()
+                            .map_or_else(String::new, |owner| owner.run_id.to_hex())
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            paged_text(text, next_cursor.as_deref())
+        }
+        OwnershipPage::RepositoryUnavailable { repository_path } => {
+            format!("unavailable\t{}", field(repository_path))
+        }
+        OwnershipPage::CursorChanged => OWNER_FIELD_UNAVAILABLE.to_owned(),
+    };
+    bounded_output(OWNERS_COMMAND, &page, text)
+}
+
+pub fn owner_field_output(
+    snapshot: AgentWorktreeOwnershipSnapshot,
+    cursor: String,
+    selected_field: OwnershipField,
+    offset: usize,
+    revision: Option<String>,
+) -> Result<Output, Failure> {
+    owner_field_result_output(ownership_field(snapshot, cursor, selected_field, offset, revision)?)
+}
+
+fn owner_field_result_output(result: OwnershipFieldResult) -> Result<Output, Failure> {
+    let text = match &result {
+        OwnershipFieldResult::Available { chunk, .. } => field(chunk),
+        OwnershipFieldResult::RepositoryUnavailable { repository_path } => {
+            format!("{OWNER_FIELD_UNAVAILABLE}\t{}", field(repository_path))
+        }
+        OwnershipFieldResult::FieldUnavailable { .. } => OWNER_FIELD_ABSENT.to_owned(),
+        OwnershipFieldResult::WorktreeUnavailable | OwnershipFieldResult::Changed { .. } => {
+            OWNER_FIELD_UNAVAILABLE.to_owned()
+        }
+    };
+    bounded_output(OWNER_FIELD_COMMAND, &result, text)
+}
+
+fn ownership_field_parser() -> impl TypedValueParser<Value = OwnershipField> {
+    PossibleValuesParser::new(OWNERSHIP_FIELDS.map(|(name, _)| name))
+        .try_map(|value| parse_ownership_field(&value))
+}
+
+fn parse_ownership_field(value: &str) -> Result<OwnershipField, String> {
+    OWNERSHIP_FIELDS
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map(|(_, field)| *field)
+        .ok_or_else(|| OWNER_FIELD_INVALID.to_owned())
+}
+
+fn paged_text(text: String, next_cursor: Option<&str>) -> String {
+    match next_cursor {
+        Some(cursor) if text.is_empty() => format!("{MORE_CURSOR_PREFIX}{cursor}"),
+        Some(cursor) => format!("{text}\n{MORE_CURSOR_PREFIX}{cursor}"),
+        None => text,
+    }
+}
+
+fn serialized_result_size<T: Serialize>(value: &T) -> Result<usize, Failure> {
+    serde_json::to_vec(value)
+        .map(|encoded| encoded.len())
+        .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence }.into())
+}
+
+fn result_too_large() -> Failure {
+    Error::Validation { reason: RESULT_TOO_LARGE.to_owned() }.into()
+}
+
+fn bounded_output<T: Serialize>(
+    name: &'static str,
+    value: &T,
+    text: String,
+) -> Result<Output, Failure> {
+    let output = Output::new(name, value, text)?;
+    if serialized_result_size(&output.result)? > MAX_JSON_RESULT_BYTES {
+        return Err(result_too_large());
+    }
+    Ok(output)
+}
+
+fn run_detail_line(detail: &AgentRunDetail) -> String {
+    let mut line = run_line(&detail.run);
+    if let Some(conflict) = detail.repository_conflict_run_id {
+        line.push_str(&format!("\n{REPOSITORY_CONFLICT_LABEL}\t{conflict}"));
+    }
+    line
+}
+
+fn detail_text(detail: &AgentRunDetail) -> String {
+    let mut lines = vec![run_detail_line(detail)];
+    match detail.run.failure.as_ref() {
+        Some(shared_types::agent_runtime::RunFailure::AgentCliExited {
+            code,
+            diagnostic,
+            stderr_tail,
+            relay_reason,
+        }) => {
+            lines.push(format!("{AGENT_CLI_EXITED_LABEL}\t{code}"));
+            if let Some(diagnostic) = diagnostic {
+                lines.push(format!("{CLI_EXIT_DIAGNOSTIC_LABEL}\t{}", field(diagnostic.as_str())));
+            }
+            if let Some(stderr_tail) = stderr_tail {
+                lines.push(format!("{CLI_STDERR_TAIL_LABEL}\t{}", field(stderr_tail.as_str())));
+            }
+            if let Some(reason) = relay_reason {
+                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
+            }
+        }
+        Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
+            lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());
+            if let Some(reason) = reason {
+                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
+            }
+        }
+        _ => {}
+    }
+    if detail.egress_denial_overflow > 0 {
+        lines.push(format!("{EGRESS_DENIED_OVERFLOW_LABEL}\t{}", detail.egress_denial_overflow));
+    }
+    if detail.egress_allowed_overflow > 0 {
+        lines.push(format!("{EGRESS_ALLOWED_OVERFLOW_LABEL}\t{}", detail.egress_allowed_overflow));
+    }
+    let mut allowed_lines = detail.egress_allowed.iter().take(MAX_HUMAN_ROWS).map(|allowed| {
+        format!(
+            "{EGRESS_ALLOWED_LABEL}\t{}\t{}\t{}\t{}",
+            field(&allowed.host),
+            allowed.status,
+            allowed.elapsed_ms,
+            allowed.observed_at_ms
+        )
+    });
+    let mut denials: Vec<_> = detail.egress_denials.iter().collect();
+    denials.sort_by(|left, right| {
+        right.count.cmp(&left.count).then_with(|| left.host.cmp(&right.host))
+    });
+    let mut denial_lines = denials.into_iter().take(MAX_HUMAN_ROWS).map(|denial| {
+        let port = match denial.port {
+            Some(port) => port.to_string(),
+            None => "unknown".to_owned(),
+        };
+        format!(
+            "{EGRESS_DENIED_LABEL}\t{}\t{}\t{:?}\t{}\t{}\t{}",
+            field(&denial.host),
+            port,
+            denial.reason,
+            denial.count,
+            denial.first_seen_at_ms,
+            denial.last_seen_at_ms
+        )
+    });
+    if let Some(first_denial) = denial_lines.next() {
+        lines.push(first_denial);
+    }
+    if let Some(first_allowed) = allowed_lines.next() {
+        lines.push(first_allowed);
+    }
+    lines.extend(denial_lines);
+    lines.extend(allowed_lines);
+    lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
+        format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
+    }));
+    lines.extend(detail.artifacts.iter().take(MAX_HUMAN_ROWS).map(|artifact| {
+        format!(
+            "artifact\t{}\t{}\t{}",
+            field(&artifact.id),
+            field(&artifact.kind),
+            artifact.size_bytes
+        )
+    }));
+    while lines.join("\n").len() > MAX_HUMAN_OUTPUT_BYTES && lines.len() > 1 {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+fn model_text(snapshot: &ModelProviderSnapshot) -> String {
+    let mut lines = Vec::with_capacity(snapshot.accounts.len() + 1);
+    lines.push(format!(
+        "revision\t{}\tavailable={}\tcooling={}",
+        field(&snapshot.revision),
+        snapshot.available_capacity,
+        snapshot.cooling_capacity
+    ));
+    lines.extend(snapshot.accounts.iter().take(MAX_HUMAN_ROWS).map(|account| {
+        format!(
+            "{}\t{}\t{:?}\t{}\t{}\t{}",
+            field(&account.id),
+            field(&account.label),
+            account.tool,
+            account.enabled,
+            account.concurrency_cap,
+            account.running
+        )
+    }));
+    format!("{}\n", lines.join("\n"))
+}
+
+fn pool_text(pool: &ModelPoolObservability) -> String {
+    let ModelPoolObservability::Available { bindings, accounts, capacity } = pool else {
+        return POOL_UNAVAILABLE.to_owned();
+    };
+    let mut lines = Vec::with_capacity(MAX_HUMAN_ROWS + 1);
+    lines.push(format!(
+        "bindings={}	accounts={}	capacity={}",
+        bindings.len(),
+        accounts.len(),
+        capacity.len()
+    ));
+    lines.extend(accounts.iter().take(MAX_HUMAN_ROWS).map(|account| {
+        format!(
+            "{}	leases={}	rate={}	quota={}",
+            account.account_id, account.lease_count, account.rate_failures, account.quota_failures
+        )
+    }));
+    lines.join("\n")
+}
+
+fn retention_text(outcome: &PoolHistoryRetentionOutcome) -> String {
+    let settings = outcome.settings;
+    let sweep = match &outcome.sweep {
+        PoolHistoryRetentionSweepStatus::Completed => "completed".to_owned(),
+        PoolHistoryRetentionSweepStatus::Pending => "pending".to_owned(),
+        PoolHistoryRetentionSweepStatus::Failed { reason } => {
+            format!("failed: {}", field(reason))
+        }
+    };
+    format!(
+        "terminalRunAgeMs\t{}\nmaxTerminalRuns\t{}\nbindingAgeMs\t{}\nmaxBindings\t{}\ncapacitySampleLimit\t{}\nsweep\t{}",
+        settings.terminal_run_age_ms,
+        settings.max_terminal_runs,
+        retention_optional(settings.binding_age_ms),
+        retention_optional(settings.max_bindings),
+        settings.capacity_sample_limit,
+        sweep
+    )
+}
+
+fn retention_optional<T: std::fmt::Display>(value: Option<T>) -> String {
+    match value {
+        Some(value) => value.to_string(),
+        None => RETENTION_UNSET.to_owned(),
+    }
+}
+
+const LEASE_LIST_COMMAND: &str = "agent.lease.list";
+const LEASE_BREAK_COMMAND: &str = "agent.lease.break";
+const LEASE_REPAIR_COMMAND: &str = "agent.lease.repair";
+const LEASE_ABOUT: &str = "Inspect agent leases and repair local repository lease state";
+const BREAK_REQUESTED: &str = "lease break requested\n";
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum AgentLeaseCommand {
+    #[command(about = "List active agent leases")]
+    List,
+    #[command(about = "Break an agent lease")]
+    Break {
+        #[arg(value_parser = crate::parse_text, help = "Lease to break")]
+        lease_id: String,
+    },
+    #[command(about = "Diagnose and repair the repository lease control record")]
+    Repair {
+        #[arg(long, help = "Report the lease diagnosis without repairing the control record")]
+        dry_run: bool,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BrokenLease {
+    lease_id: String,
+}
+
+async fn run_lease(command: AgentLeaseCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        AgentLeaseCommand::List => {
+            let leases = target.agent_leases().await?;
+            let text = leases
+                .iter()
+                .map(|lease| {
+                    format!("{} {} {}\n", lease.lease_id, lease.worktree_path, lease.owner)
+                })
+                .collect();
+            Output::new(LEASE_LIST_COMMAND, &leases, text)
+        }
+        AgentLeaseCommand::Break { lease_id } => {
+            target.break_agent_lease(&lease_id).await?;
+            Output::new(LEASE_BREAK_COMMAND, &BrokenLease { lease_id }, BREAK_REQUESTED.to_owned())
+        }
+        AgentLeaseCommand::Repair { dry_run } => {
+            let local = target.local()?;
+            let admission = local.admission()?;
+            let outcome = repair_repository_lease(local.scope(), admission, dry_run)?;
+            let diagnosis = match outcome.diagnosis {
+                RepositoryLeaseDiagnosis::Healthy => "healthy",
+                RepositoryLeaseDiagnosis::Foreign => "foreign",
+                RepositoryLeaseDiagnosis::Malformed => "malformed",
+                RepositoryLeaseDiagnosis::HalfRemoved => "half_removed",
+            };
+            let action = if outcome.repaired { "repaired" } else { "unchanged" };
+            let mut line = format!("Lease control: {diagnosis}; {action}");
+            if let Some(backup) = &outcome.backup {
+                line.push_str(&format!("; backup: {}", backup.display()));
+            }
+            line.push('\n');
+            Output::new(LEASE_REPAIR_COMMAND, &outcome, line)
+        }
+    }
+}

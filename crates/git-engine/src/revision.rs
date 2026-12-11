@@ -1,14 +1,18 @@
-use git2::ErrorCode;
-use git2::Oid;
+use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 
 use crate::repository::{git_err, open_repository};
 
 const RESOLVE_REVISION: &str = "resolve_revision";
 const INVALID_REVISION: &str = "revision is invalid";
+const MAX_REVISION_BYTES: usize = 4096;
 const RESOLVE_MERGE_BASE: &str = "resolve_merge_base";
+const IS_ANCESTOR: &str = "is_ancestor";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 const OID_HEX_LENGTH: usize = 40;
+const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
+const FIRST_PARENT_WALK: &str = "first_parent_window";
+const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
 
 pub fn resolve_commit_oid_prefix(repo_path: &str, prefix: &str) -> Result<String, Error> {
     if !(MIN_OID_PREFIX_LENGTH..=OID_HEX_LENGTH).contains(&prefix.len())
@@ -31,29 +35,90 @@ pub fn resolve_commit_oid_prefix(repo_path: &str, prefix: &str) -> Result<String
     Ok(commit.id().to_string())
 }
 
-pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
+pub(crate) fn revparse_checked<'repo>(
+    repo: &'repo git2::Repository,
+    revision: &str,
+) -> Result<git2::Object<'repo>, Error> {
     if revision.is_empty()
-        || revision.as_bytes().contains(&0)
+        || revision.len() > MAX_REVISION_BYTES
         || revision.chars().any(char::is_control)
     {
         return Err(Error::Validation { reason: INVALID_REVISION.to_owned() });
     }
-    let repo = open_repository(repo_path)?;
-    let object = repo.revparse_single(revision).map_err(|error| match error.code() {
+    repo.revparse_single(revision).map_err(|error| match error.code() {
         ErrorCode::NotFound => Error::RevisionNotFound { revision: revision.to_owned() },
         ErrorCode::UnbornBranch | ErrorCode::InvalidSpec | ErrorCode::Invalid => {
             Error::Validation { reason: format!("{INVALID_REVISION}: {revision}") }
         }
         ErrorCode::Ambiguous => Error::RevisionAmbiguous { revision: revision.to_owned() },
         _ => git_err(RESOLVE_REVISION, error),
-    })?;
-    let commit = object.peel_to_commit().map_err(|error| match error.code() {
+    })
+}
+
+pub(crate) fn revparse_peeled<'repo>(
+    repo: &'repo git2::Repository,
+    revision: &str,
+    kind: ObjectType,
+) -> Result<git2::Object<'repo>, Error> {
+    revparse_checked(repo, revision)?.peel(kind).map_err(|error| match error.code() {
         ErrorCode::Peel | ErrorCode::NotFound | ErrorCode::InvalidSpec => {
             Error::RevisionNotCommit { revision: revision.to_owned() }
         }
         _ => git_err(RESOLVE_REVISION, error),
-    })?;
-    Ok(commit.id().to_string())
+    })
+}
+
+pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    Ok(revparse_peeled(&repo, revision, ObjectType::Commit)?.id().to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstParentCommit {
+    pub sha: String,
+    pub summary: String,
+    pub author_time: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstParentWindow {
+    pub commits: Vec<FirstParentCommit>,
+    pub truncated: bool,
+}
+
+pub fn first_parent_window(
+    repo_path: &str,
+    commit_sha: &str,
+    limit: usize,
+) -> Result<FirstParentWindow, Error> {
+    let oid = parse_oid(commit_sha)?;
+    let repo = open_repository(repo_path)?;
+    let mut walk = repo.revwalk().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+    walk.simplify_first_parent().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+    walk.push(oid).map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+    let mut commits = Vec::new();
+    let mut truncated = false;
+    for next in walk {
+        let id = next.map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+        if commits.len() == limit {
+            truncated = true;
+            break;
+        }
+        let commit = repo.find_commit(id).map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+        commits.push(FirstParentCommit {
+            sha: id.to_string(),
+            summary: String::from_utf8_lossy(
+                commit.summary_bytes().ok_or_else(|| Error::Validation {
+                    reason: MISSING_COMMIT_SUMMARY.to_owned(),
+                })?,
+            )
+            .chars()
+            .take(FIRST_PARENT_SUMMARY_CHARS)
+            .collect(),
+            author_time: commit.author().when().seconds(),
+        });
+    }
+    Ok(FirstParentWindow { commits, truncated })
 }
 
 pub fn resolve_merge_base(
@@ -61,14 +126,40 @@ pub fn resolve_merge_base(
     base_sha: &str,
     head_sha: &str,
 ) -> Result<String, Error> {
-    let base_oid = Oid::from_str(base_sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
-    let head_oid = Oid::from_str(head_sha)
-        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })?;
+    let base_oid = parse_oid(base_sha)?;
+    let head_oid = parse_oid(head_sha)?;
     let repo = open_repository(repo_path)?;
     let base = repo.find_commit(base_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
     let head = repo.find_commit(head_oid).map_err(|error| git_err(RESOLVE_MERGE_BASE, error))?;
     repo.merge_base(base.id(), head.id())
         .map(|oid| oid.to_string())
         .map_err(|error| git_err(RESOLVE_MERGE_BASE, error))
+}
+
+pub fn is_ancestor(
+    repo_path: &str,
+    ancestor_sha: &str,
+    descendant_sha: &str,
+) -> Result<bool, Error> {
+    let ancestor = parse_oid(ancestor_sha)?;
+    let descendant = parse_oid(descendant_sha)?;
+    let repo = open_repository(repo_path)?;
+    reachable_from_head(&repo, descendant, ancestor, IS_ANCESTOR)
+}
+
+fn parse_oid(sha: &str) -> Result<Oid, Error> {
+    Oid::from_str(sha)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_REVISION}: {error}") })
+}
+
+pub(crate) fn reachable_from_head(
+    repository: &Repository,
+    head: Oid,
+    target: Oid,
+    operation: &'static str,
+) -> Result<bool, Error> {
+    if head == target {
+        return Ok(true);
+    }
+    repository.graph_descendant_of(head, target).map_err(|err| git_err(operation, err))
 }

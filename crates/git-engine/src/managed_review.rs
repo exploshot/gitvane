@@ -89,7 +89,8 @@ const GITLAB_HEAD_PREFIX: &str = "refs/merge-requests/";
 const HEAD_SUFFIX: &str = "/head";
 const CONFIG_NAME: &str = "config";
 const HTTPS_PREFIX: &str = "https://";
-const HTTPS_PORT_SUFFIX: &str = ":443";
+const PORT_SEPARATOR: char = ':';
+const DEFAULT_HTTPS_PORT: u16 = 443;
 const GIT_SUFFIX: &str = ".git";
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
@@ -179,9 +180,13 @@ impl ManagedReviewRemote {
             url.strip_prefix(HTTPS_PREFIX).ok_or_else(|| refused(Rejection::UnsafeTransport))?;
         let (authority, path) =
             remainder.split_once('/').ok_or_else(|| refused(Rejection::InvalidLocator))?;
-        let host = match authority.strip_suffix(HTTPS_PORT_SUFFIX) {
-            Some(host) => host,
-            None => authority,
+        let (host, port) = match authority.split_once(PORT_SEPARATOR) {
+            Some((host, port)) => (
+                host,
+                Some(port.parse::<u16>().map_err(|_| refused(Rejection::UnsafeTransport))?)
+                    .filter(|port| *port != DEFAULT_HTTPS_PORT),
+            ),
+            None => (authority, None),
         };
         if host != expected_host {
             return Err(refused(Rejection::OriginMismatch));
@@ -200,7 +205,11 @@ impl ManagedReviewRemote {
         {
             return Err(refused(Rejection::InvalidLocator));
         }
-        Ok(Self { url: format!("{HTTPS_PREFIX}{host}/{path}"), host: host.to_owned() })
+        let authority = match port {
+            Some(port) => format!("{host}{PORT_SEPARATOR}{port}"),
+            None => host.to_owned(),
+        };
+        Ok(Self { url: format!("{HTTPS_PREFIX}{authority}/{path}"), host: host.to_owned() })
     }
     pub fn url(&self) -> &str {
         &self.url

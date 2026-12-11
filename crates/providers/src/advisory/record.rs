@@ -3,16 +3,24 @@ use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryRangeKind, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
     MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
-    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES, parse_advisory_version,
 };
 
 use super::invalid;
+use crate::json_bounds::{Budgets, Violation, check_depth, check_value};
 
 pub const MAX_ADVISORY_JSON_DEPTH: usize = 32;
 pub const MAX_ADVISORY_JSON_NODES: usize = 50_000;
 const MAX_RECORD_COLLECTION_ITEMS: usize = 4_096;
 const MAX_RECORD_STRING_BYTES: usize = 1024 * 1024;
+const ADVISORY_JSON_BUDGETS: Budgets = Budgets {
+    depth: MAX_ADVISORY_JSON_DEPTH,
+    nodes: MAX_ADVISORY_JSON_NODES,
+    collection: MAX_RECORD_COLLECTION_ITEMS,
+    string: MAX_RECORD_STRING_BYTES,
+};
 const MAX_IDENTIFIER_BYTES: usize = 256;
+const UNKNOWN_ADVISORY_IDENTIFIER: &str = "rejected-advisory-record";
 const MAX_TIMESTAMP_BYTES: usize = 64;
 const MAX_REFERENCE_BYTES: usize = 8_192;
 const MAX_SEVERITY_BYTES: usize = 512;
@@ -84,11 +92,12 @@ enum SeverityKind {
 }
 
 pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) -> Result<()> {
-    check_depth(name, bytes)?;
+    check_depth(bytes, ADVISORY_JSON_BUDGETS.depth)
+        .map_err(|violation| bounds_error(name, violation))?;
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
-    let mut nodes = 0;
-    check_value(name, &value, &mut nodes)?;
+    check_value(&value, ADVISORY_JSON_BUDGETS)
+        .map_err(|violation| bounds_error(name, violation))?;
     let record: Record = serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
     validate_licence(name, &record)?;
     identifier(name, &record.id)?;
@@ -119,17 +128,16 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         }
     }
     severity(name, record.severity)?;
-    if record.affected.is_empty() {
-        return Err(invalid(name, "advisory has no affected packages"));
-    }
+    let expected = match ecosystem {
+        Ecosystem::Npm => "npm",
+        Ecosystem::CratesIo => "crates.io",
+    };
+    let mut matching = 0;
     for affected in record.affected {
-        let expected = match ecosystem {
-            Ecosystem::Npm => "npm",
-            Ecosystem::CratesIo => "crates.io",
-        };
         if affected.package.ecosystem != expected {
-            return Err(invalid(name, "unexpected ecosystem"));
+            continue;
         }
+        matching += 1;
         text(name, &affected.package.name, MAX_DEPENDENCY_NAME_BYTES)?;
         severity(name, affected.severity)?;
         let mut version_evidence = 0;
@@ -160,6 +168,9 @@ pub(super) fn validate_record(name: &str, bytes: &[u8], ecosystem: Ecosystem) ->
         if version_evidence == 0 {
             return Err(invalid(name, "missing affected version evidence"));
         }
+    }
+    if matching == 0 {
+        return Err(invalid(name, "advisory has no affected packages in bundle ecosystem"));
     }
     Ok(())
 }
@@ -212,65 +223,28 @@ fn count(name: &str, value: usize, limit: usize) -> Result<()> {
     Ok(())
 }
 
-fn check_value(name: &str, value: &serde_json::Value, nodes: &mut usize) -> Result<()> {
-    *nodes += 1;
-    count(name, *nodes, MAX_ADVISORY_JSON_NODES)?;
-    match value {
-        serde_json::Value::Array(values) => {
-            count(name, values.len(), MAX_RECORD_COLLECTION_ITEMS)?;
-            for value in values {
-                check_value(name, value, nodes)?;
-            }
-        }
-        serde_json::Value::Object(values) => {
-            count(name, values.len(), MAX_RECORD_COLLECTION_ITEMS)?;
-            for (key, value) in values {
-                count(name, key.len(), MAX_RECORD_STRING_BYTES)?;
-                check_value(name, value, nodes)?;
-            }
-        }
-        serde_json::Value::String(value) => count(name, value.len(), MAX_RECORD_STRING_BYTES)?,
-        _ => {}
-    }
-    Ok(())
-}
-
-fn check_depth(name: &str, bytes: &[u8]) -> Result<()> {
-    let mut depth = 0_usize;
-    let mut string = false;
-    let mut escaped = false;
-    for byte in bytes {
-        if string {
-            if escaped {
-                escaped = false;
-            } else if *byte == b'\\' {
-                escaped = true;
-            } else if *byte == b'"' {
-                string = false;
-            }
-        } else {
-            match byte {
-                b'"' => string = true,
-                b'[' | b'{' => {
-                    depth += 1;
-                    count(name, depth, MAX_ADVISORY_JSON_DEPTH)?;
-                }
-                b']' | b'}' => {
-                    depth = depth
-                        .checked_sub(1)
-                        .ok_or_else(|| invalid(name, "invalid JSON nesting"))?;
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(())
+fn bounds_error(name: &str, violation: Violation) -> shared_errors::Error {
+    let detail = match violation {
+        Violation::Nesting => "invalid JSON nesting",
+        Violation::Depth
+        | Violation::Nodes
+        | Violation::Collection
+        | Violation::Key
+        | Violation::String => "record collection outside bounds",
+    };
+    invalid(name, detail)
 }
 
 const MAX_NORMALIZED_RANGES: usize = 256;
 const MAX_NORMALIZED_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LICENCE_BYTES: usize = 4_096;
 const MISSING_LICENCE: &str = "record has no explicit licence attribution";
+const GHSA_PREFIX: &str = "GHSA-";
+const RUSTSEC_PREFIX: &str = "RUSTSEC-";
+const MAL_PREFIX: &str = "MAL-";
+const GHSA_LICENCE: &str = "CC-BY-4.0";
+const RUSTSEC_LICENCE: &str = "CC0-1.0";
+const MAL_LICENCE: &str = "Apache-2.0";
 const INVALID_RANGE_EVENTS: &str = "invalid or unsupported advisory range events";
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
@@ -283,10 +257,67 @@ fn validate_licence(name: &str, record: &Record) -> Result<String> {
             return Err(invalid(name, "conflicting licence attribution"));
         }
         (Some(value), _) | (None, Some(value)) => value.clone(),
+        (None, None) if record.id.starts_with(GHSA_PREFIX) => GHSA_LICENCE.to_owned(),
+        (None, None) if record.id.starts_with(RUSTSEC_PREFIX) => RUSTSEC_LICENCE.to_owned(),
+        (None, None) if record.id.starts_with(MAL_PREFIX) => MAL_LICENCE.to_owned(),
         (None, None) => return Err(invalid(name, MISSING_LICENCE)),
     };
     text(name, &licence, MAX_LICENCE_BYTES)?;
     Ok(licence)
+}
+
+pub(super) fn rejected_packages(
+    bytes: &[u8],
+    ecosystem: Ecosystem,
+) -> Vec<shared_types::dependency_insights::RejectedAdvisoryPackage> {
+    use shared_types::dependency_insights::{AdvisoryRejectionCode, RejectedAdvisoryPackage};
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let identifier = match value.get("id").and_then(serde_json::Value::as_str) {
+        Some(value)
+            if !value.is_empty()
+                && value.len() <= MAX_IDENTIFIER_BYTES
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+                }) =>
+        {
+            value
+        }
+        _ => UNKNOWN_ADVISORY_IDENTIFIER,
+    };
+    let Some(affected) = value.get("affected").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let expected = match ecosystem {
+        Ecosystem::Npm => "npm",
+        Ecosystem::CratesIo => "crates.io",
+    };
+    let mut names = std::collections::BTreeSet::new();
+    for item in affected {
+        let Some(package) = item.get("package") else { continue };
+        if package.get("ecosystem").and_then(serde_json::Value::as_str) != Some(expected) {
+            continue;
+        }
+        let Some(name) = package.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if !name.is_empty()
+            && name.len() <= MAX_DEPENDENCY_NAME_BYTES
+            && !name.chars().any(char::is_control)
+        {
+            names.insert(name.to_owned());
+        }
+    }
+    names
+        .into_iter()
+        .map(|name| RejectedAdvisoryPackage {
+            ecosystem,
+            name,
+            identifier: identifier.to_owned(),
+            reason_code: AdvisoryRejectionCode::AdvisoryRecordInvalid,
+        })
+        .collect()
 }
 
 pub(super) fn normalize_record(
@@ -297,9 +328,18 @@ pub(super) fn normalize_record(
     use shared_types::dependency_insights::{AdvisoryFinding, AdvisoryIdentifier, AdvisoryPackage};
     validate_record(name, bytes, ecosystem)?;
     let record: Record = serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
-    let normalized_bound = record
+    let expected = match ecosystem {
+        Ecosystem::Npm => "npm",
+        Ecosystem::CratesIo => "crates.io",
+    };
+    let package_count = record
         .affected
-        .len()
+        .iter()
+        .filter(|affected| affected.package.ecosystem == expected)
+        .map(|affected| affected.package.name.as_str())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let normalized_bound = package_count
         .checked_mul(bytes.len())
         .ok_or_else(|| invalid(name, "normalized record size overflow"))?;
     count(name, normalized_bound, MAX_NORMALIZED_BATCH_BYTES)?;
@@ -312,11 +352,10 @@ pub(super) fn normalize_record(
     links.sort();
     links.dedup();
     let summary = record.summary.into_iter().collect::<String>();
-    let mut packages = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut packages = std::collections::BTreeMap::<String, AdvisoryFinding>::new();
     for affected in record.affected {
-        if !seen.insert(affected.package.name.clone()) {
-            return Err(invalid(name, "duplicate affected package"));
+        if affected.package.ecosystem != expected {
+            continue;
         }
         let affected_versions: Vec<_> = affected.versions.into_iter().flatten().collect();
         count(name, affected_versions.len(), MAX_ADVISORY_AFFECTED_VERSIONS)?;
@@ -337,32 +376,47 @@ pub(super) fn normalize_record(
         fixed_versions.sort();
         fixed_versions.dedup();
         let severity =
-            normalized_severity(name, affected.severity.as_ref().or(record.severity.as_ref()))?;
-        packages.push(AdvisoryPackage {
-            name: affected.package.name,
-            finding: AdvisoryFinding {
-                identifier: AdvisoryIdentifier {
-                    primary: record.id.clone(),
-                    aliases: aliases.clone(),
+            normalized_severity(affected.severity.as_deref().or(record.severity.as_deref()));
+        if let Some(existing) = packages.get_mut(&affected.package.name) {
+            existing.affected_ranges.extend(ranges);
+            existing.affected_versions.extend(affected_versions);
+            existing.fixed_versions.extend(fixed_versions);
+            count(name, existing.affected_ranges.len(), MAX_NORMALIZED_RANGES)?;
+            count(name, existing.affected_versions.len(), MAX_ADVISORY_AFFECTED_VERSIONS)?;
+            select_severity(&mut existing.severity, severity);
+        } else {
+            packages.insert(
+                affected.package.name,
+                AdvisoryFinding {
+                    identifier: AdvisoryIdentifier {
+                        primary: record.id.clone(),
+                        aliases: aliases.clone(),
+                    },
+                    affected_ranges: ranges,
+                    affected_versions,
+                    fixed_versions,
+                    severity,
+                    summary: summary.clone(),
+                    links: links.clone(),
+                    source_licence: licence.clone(),
+                    withdrawn: record.withdrawn.is_some(),
                 },
-                affected_ranges: ranges,
-                affected_versions,
-                fixed_versions,
-                severity,
-                summary: summary.clone(),
-                links: links.clone(),
-                source_licence: licence.clone(),
-                withdrawn: record.withdrawn.is_some(),
-            },
-        });
+            );
+        }
     }
-    Ok(packages)
+    Ok(packages
+        .into_iter()
+        .map(|(name, mut finding)| {
+            finding.affected_versions.sort();
+            finding.affected_versions.dedup();
+            finding.fixed_versions.sort();
+            finding.fixed_versions.dedup();
+            AdvisoryPackage { name, finding }
+        })
+        .collect())
 }
 
-fn normalized_severity(
-    name: &str,
-    values: Option<&Vec<Severity>>,
-) -> Result<shared_types::AdvisorySeverity> {
+fn normalized_severity(values: Option<&[Severity]>) -> shared_types::AdvisorySeverity {
     use shared_types::{AdvisorySeverity, AdvisorySeverityScale};
     let mut result = AdvisorySeverity::Unavailable;
     for value in values.into_iter().flatten() {
@@ -371,13 +425,30 @@ fn normalized_severity(
             "CVSS_V4" => AdvisorySeverityScale::Cvss4,
             _ => continue,
         };
-        let next = AdvisorySeverity::Known { scale, vector: value.score.clone() };
-        if result != AdvisorySeverity::Unavailable && result != next {
-            return Err(invalid(name, "multiple severity vectors cannot fit the shared contract"));
-        }
-        result = next;
+        select_severity(
+            &mut result,
+            AdvisorySeverity::Known { scale, vector: value.score.clone() },
+        );
     }
-    Ok(result)
+    result
+}
+
+fn select_severity(
+    current: &mut shared_types::AdvisorySeverity,
+    next: shared_types::AdvisorySeverity,
+) {
+    use shared_types::AdvisorySeverity;
+    let replace = match (&*current, &next) {
+        (AdvisorySeverity::Unavailable, AdvisorySeverity::Known { .. }) => true,
+        (
+            AdvisorySeverity::Known { scale: old_scale, vector: old_vector },
+            AdvisorySeverity::Known { scale: new_scale, vector: new_vector },
+        ) => new_scale > old_scale || (new_scale == old_scale && new_vector < old_vector),
+        _ => false,
+    };
+    if replace {
+        *current = next;
+    }
 }
 
 fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRange>> {
@@ -390,26 +461,31 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
     let mut events = Vec::new();
     let mut has_fixed = false;
     let mut has_last_affected = false;
-    for event in range.events {
-        if let Some(limit) = &event.limit {
-            if limit != OSV_UNBOUNDED_LIMIT {
-                semver::Version::parse(limit).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))?;
+    for mut event in range.events {
+        if let Some(limit) = &mut event.limit {
+            if limit.as_str() != OSV_UNBOUNDED_LIMIT {
+                *limit = parse_range_version(name, limit, kind)?.to_string();
+                text(name, limit, MAX_DEPENDENCY_VERSION_BYTES)?;
             }
-            limits.push(Some(limit.clone()));
+            limits.push(event.limit);
             continue;
         }
         has_fixed |= event.fixed.is_some();
         has_last_affected |= event.last_affected.is_some();
+        let all_versions = event.introduced.as_deref() == Some(OSV_ALL_VERSIONS);
         let raw = event
             .introduced
-            .as_ref()
-            .or(event.fixed.as_ref())
-            .or(event.last_affected.as_ref())
+            .as_mut()
+            .or(event.fixed.as_mut())
+            .or(event.last_affected.as_mut())
             .ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
-        let version = if event.introduced.as_deref() == Some(OSV_ALL_VERSIONS) {
+        let version = if all_versions {
             None
         } else {
-            Some(semver::Version::parse(raw).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))?)
+            let version = parse_range_version(name, raw, kind)?;
+            *raw = version.to_string();
+            text(name, raw, MAX_DEPENDENCY_VERSION_BYTES)?;
+            Some(version)
         };
         events.push((version, event));
     }
@@ -473,4 +549,8 @@ fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRang
         }
     }
     Ok(bounded)
+}
+
+fn parse_range_version(name: &str, raw: &str, kind: AdvisoryRangeKind) -> Result<semver::Version> {
+    parse_advisory_version(raw, kind).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))
 }

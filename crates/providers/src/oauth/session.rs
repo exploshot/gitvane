@@ -34,6 +34,10 @@ const REFRESH_TOO_SOON: &str =
 const REFRESH_SATURATED: &str = "the provider refresh limiter is saturated; retry shortly";
 
 pub type MetadataFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+pub type RefreshLockFuture<'a> = Pin<Box<dyn Future<Output = Result<Box<dyn Send>>> + Send + 'a>>;
+pub trait OAuthRefreshLock: Send + Sync {
+    fn acquire(&self, scope: &AccountScope) -> RefreshLockFuture<'_>;
+}
 pub trait OAuthMetadataSink: Send + Sync {
     fn record(&self, scope: AccountScope, record: ProviderOAuthGrantRecord) -> MetadataFuture<'_>;
 }
@@ -60,6 +64,7 @@ pub struct OAuthSessionParts {
     pub transport: Arc<dyn HttpTransport>,
     pub clock: Arc<dyn Clock>,
     pub refresh_limiter: Arc<RefreshLimiter>,
+    pub refresh_lock: Option<Arc<dyn OAuthRefreshLock>>,
 }
 
 pub struct PreparedSession {
@@ -147,6 +152,11 @@ impl OAuthSession {
     }
 
     pub async fn disconnect(&self) -> Result<()> {
+        let _serialized = self.rotation.lock().await;
+        let _account_lock = match &self.parts.refresh_lock {
+            Some(lock) => Some(lock.acquire(&self.parts.scope).await?),
+            None => None,
+        };
         let mut state = self.state.lock().await;
         self.parts.credentials.disconnect(&self.parts.scope)?;
         *state = SessionState::Disconnected;
@@ -192,14 +202,36 @@ impl OAuthSession {
         }
     }
 
-    async fn rotate(&self, seen: u64) -> Result<ApiToken> {
+    async fn rotate(&self, mut seen: u64) -> Result<ApiToken> {
         let _serialized = self.rotation.lock().await;
-        let refresh = {
+        {
             let mut state = self.state.lock().await;
             let active = self.active(&mut state)?;
             self.repair(active).await?;
+        }
+        let account_lock = match &self.parts.refresh_lock {
+            Some(lock) => Some(lock.acquire(&self.parts.scope).await?),
+            None => None,
+        };
+        let refresh = {
+            let mut state = self.state.lock().await;
+            let active = self.active(&mut state)?;
             if active.generation != seen {
                 return active.envelope.access().to_api_token();
+            }
+            if self.parts.refresh_lock.is_some() {
+                let current = self.parts.credentials.load(&self.parts.scope)?;
+                if current.binding() != &binding(&self.parts) {
+                    return Err(invalid_session());
+                }
+                if current != active.envelope {
+                    active.envelope = current;
+                    active.generation = active.generation.saturating_add(1);
+                    if !self.is_stale(active.envelope.expires_at())? {
+                        return active.envelope.access().to_api_token();
+                    }
+                    seen = active.generation;
+                }
             }
             active.envelope.refresh().cloned().ok_or_else(|| Error::Provider {
                 provider: self.parts.config.kind().label().to_owned(),
@@ -260,11 +292,21 @@ impl OAuthSession {
         active.generation = active.generation.saturating_add(1);
         active.credential_pending = true;
         active.metadata_pending = true;
-        self.repair(active).await?;
-        active.envelope.access().to_api_token()
+        self.repair_credential(active)?;
+        let token = active.envelope.access().to_api_token()?;
+        drop(state);
+        drop(account_lock);
+        let mut state = self.state.lock().await;
+        self.repair_metadata(self.active(&mut state)?).await?;
+        Ok(token)
     }
 
     async fn repair(&self, active: &mut ActiveSession) -> Result<()> {
+        self.repair_credential(active)?;
+        self.repair_metadata(active).await
+    }
+
+    fn repair_credential(&self, active: &mut ActiveSession) -> Result<()> {
         if active.credential_pending {
             self.parts.credentials.save(&self.parts.scope, &active.envelope).map_err(|_| {
                 Error::Provider {
@@ -274,6 +316,10 @@ impl OAuthSession {
             })?;
             active.credential_pending = false;
         }
+        Ok(())
+    }
+
+    async fn repair_metadata(&self, active: &mut ActiveSession) -> Result<()> {
         if active.metadata_pending {
             self.parts
                 .metadata

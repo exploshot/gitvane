@@ -1,4 +1,5 @@
 use shared_errors::Error;
+use shared_types::text_safety::is_bidi_control;
 use std::io::{self, Write};
 
 const OUTPUT_OPERATION: &str = "cli_output_write";
@@ -7,24 +8,19 @@ pub const CLOSED_OUTPUT_EXIT_CODE: u8 = 141;
 pub fn terminal_safe(output: &str) -> String {
     let mut safe = String::new();
     for character in output.chars() {
-        if character == '\n' {
+        if character == '\n' || character == '\t' {
             safe.push(character);
-        } else if character.is_control()
-            || matches!(
-                character,
-                '\u{061c}'
-                    | '\u{200e}'
-                    | '\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2066}'..='\u{2069}'
-            )
-        {
+        } else if character.is_control() || is_bidi_control(character) {
             safe.extend(character.escape_default());
         } else {
             safe.push(character);
         }
     }
     safe
+}
+
+pub fn terminal_safe_field(value: &str) -> String {
+    terminal_safe(value).replace('\n', "\\n").replace('\t', "\\t")
 }
 
 pub fn write_output(mut writer: impl Write, output: impl AsRef<[u8]>) -> Result<(), Error> {

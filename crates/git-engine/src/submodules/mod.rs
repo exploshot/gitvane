@@ -5,13 +5,17 @@ mod limits;
 mod metadata;
 mod safe_read;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use git2::build::CheckoutBuilder;
 use git2::{
-    Config, ConfigLevel, Index, ObjectType, Oid, Repository, RepositoryOpenFlags, Tree,
-    TreeWalkMode, TreeWalkResult,
+    Config, ConfigLevel, ErrorCode, FetchOptions, Index, ObjectType, Oid, Remote, RemoteCallbacks,
+    Repository, RepositoryOpenFlags, Submodule, SubmoduleIgnore, SubmoduleUpdateOptions, Tree,
+    TreeWalkResult,
 };
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
@@ -21,17 +25,22 @@ use shared_types::{
     SubmoduleUrl,
 };
 
-use crate::remotes::{RemoteEndpoint, classify_remote_url};
-use crate::repository::{git_err, open_repository};
+use crate::credentials::{CredentialSource, MissingCredentialSource, RemoteIntent};
+use crate::remotes::{
+    RemoteEndpoint, RemoteSession, TransportCheckpointPhase, classify_remote_url,
+    filesystem_remote_path,
+};
+use crate::repository::{git_err, open_repository, repository_directory_error};
+use crate::scan_checkpoint::{SCAN_TIME_BUDGET, deadline_only, is_budget_exhausted, with_deadline};
 use crate::submodules::dirty::scan_child_dirty;
 use crate::submodules::gitmodules::{read_gitmodules, sanitized_url};
 use crate::submodules::limits::{
-    CANCEL_CHECK_INTERVAL, GITLINK_MODE, MAX_GITFILE_BYTES, MAX_HEAD_TREE_DEPTH,
-    MAX_HEAD_TREE_ENTRIES, MAX_INDEX_ENTRIES_SCANNED, MAX_SUBMODULE_ENTRIES,
-    MAX_SUBMODULE_PATH_BYTES, MAX_SUBMODULE_PATH_DEPTH,
+    CANCEL_CHECK_INTERVAL, GITLINK_MODE, MAX_GITFILE_BYTES, MAX_HEAD_TREE_ENTRIES,
+    MAX_INDEX_ENTRIES_SCANNED, MAX_SUBMODULE_ENTRIES, MAX_SUBMODULE_PATH_BYTES,
+    MAX_SUBMODULE_PATH_DEPTH,
 };
 use crate::submodules::metadata::{
-    Head, IndexRead, MAX_TOTAL_TREE_BYTES, read_head, read_index, tree_size,
+    Head, IndexRead, TreeDepthPolicy, read_head, read_index, tree_size, walk_bounded_tree,
 };
 use crate::submodules::safe_read::{
     BoundedRead, Located, OpenMode, PATH_SEPARATOR, Resolver, read_bounded, safe_components,
@@ -42,8 +51,7 @@ const INDEX_STAGE_MASK: u16 = 0x3000;
 const INDEX_STAGE_SHIFT: u16 = 12;
 const NO_WORKDIR_REASON: &str = "repository has no working directory";
 const UNKNOWN_PATH_REASON: &str = "submodule path is not present in this repository";
-const OPERATION_TIME_BUDGET: Duration = Duration::from_secs(10);
-const SCAN_TIMEOUT_REASON: &str = "submodule scan exceeded its time budget";
+const SCAN_OPERATION: &str = "submodule scan";
 const GITDIR_PREFIX: &str = "gitdir:";
 const COMMONDIR_FILE: &str = "commondir";
 const CANONICAL_ROOT_REASON: &str = "repository root cannot be canonicalized";
@@ -51,6 +59,8 @@ const NOT_CONFIGURED_REASON: &str = "submodule is not declared in .gitmodules";
 const SUBMODULE_INIT_OPERATION: &str = "submodule_init";
 const SUBMODULE_SYNC_OPERATION: &str = "submodule_sync";
 const SUBMODULE_UPDATE_OPERATION: &str = "submodule_update";
+const SUBMODULE_CHECKOUT_OPERATION: &str = "submodule_checkout";
+const SUBMODULE_COMMIT_INVALID_REASON: &str = "submodule commit id is not a valid object id";
 const SUBMODULE_REMOVE_OPERATION: &str = "submodule_remove";
 const SUBMODULE_URL_MISSING_REASON: &str = "submodule has no configured URL";
 const SUBMODULE_DIRTY_REASON: &str = "submodule has uncommitted changes";
@@ -75,6 +85,22 @@ const SUBMODULE_WORKTREE_FOREIGN_REASON: &str =
 const SUBMODULE_WORKTREE_ESCAPES_REASON: &str =
     "submodule worktree resolves outside the repository";
 const SUBMODULE_HEAD_TREE_OPERATION: &str = "submodule_head_tree";
+const SUBMODULE_DEFAULT_REMOTE: &str = "origin";
+const SUBMODULE_URL_CONFIG_SUFFIX: &str = ".url";
+const SUBMODULE_REMOTE_NAME_INVALID: &str = "submodule remote name is not UTF-8";
+const SUBMODULE_INDEX_MISSING_REASON: &str = "submodule has no recorded commit";
+const SUBMODULE_SOURCE_REWRITTEN_REASON: &str = "submodule source URL was rewritten";
+const URL_CONFIG_PREFIX: &str = "url.";
+const URL_REWRITE_KEY: &str = "insteadof";
+const SUBMODULE_FETCH_REFS: [&str; 3] = [
+    "+refs/heads/*:refs/remotes/origin/*",
+    "+refs/tags/*:refs/tags/*",
+    "+HEAD:refs/remotes/origin/HEAD",
+];
+const SUBMODULE_FETCH_TIME_BUDGET: Duration = Duration::from_secs(10);
+const SUBMODULE_FETCH_TIMEOUT_REASON: &str = "submodule fetch exceeded its time budget";
+const SUBMODULE_GITDIR_UNOWNED_REASON: &str =
+    "submodule Git directory is not owned by this repository";
 
 struct Discovery<'repo> {
     configured: BTreeMap<String, Configured>,
@@ -105,15 +131,21 @@ pub fn list_submodules<F>(repo_path: &str, checkpoint: F) -> Result<SubmoduleLis
 where
     F: Fn() -> Result<(), Error>,
 {
-    let supplied = checkpoint;
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    let bounded = || {
-        supplied()?;
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    };
+    match scan_submodules(repo_path, &checkpoint) {
+        Err(error) if is_budget_exhausted(&error, SCAN_OPERATION) => Ok(SubmoduleListing {
+            entries: Vec::new(),
+            truncation: Some(SubmoduleTruncation::MetadataBudgetExhausted),
+            issues: Vec::new(),
+        }),
+        outcome => outcome,
+    }
+}
+
+fn scan_submodules(
+    repo_path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<SubmoduleListing, Error> {
+    let bounded = with_deadline(checkpoint, SCAN_TIME_BUDGET, SCAN_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repository = open_repository(repo_path)?;
@@ -158,15 +190,7 @@ pub fn inspect_submodule<F>(
 where
     F: Fn() -> Result<(), Error>,
 {
-    let supplied = checkpoint;
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    let bounded = || {
-        supplied()?;
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    };
+    let bounded = with_deadline(&checkpoint, SCAN_TIME_BUDGET, SCAN_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     checkpoint()?;
     let repository = open_repository(repo_path)?;
@@ -210,17 +234,6 @@ where
     Ok(SubmoduleInspection { entry, checkout })
 }
 
-// see NGG-193: bounds discover() to OPERATION_TIME_BUDGET.
-fn deadline_checkpoint() -> impl Fn() -> Result<(), Error> {
-    let deadline = Instant::now() + OPERATION_TIME_BUDGET;
-    move || {
-        if Instant::now() >= deadline {
-            return Err(Error::Validation { reason: SCAN_TIMEOUT_REASON.to_string() });
-        }
-        Ok(())
-    }
-}
-
 // see NGG-193: local metadata only; child clone/checkout is a later slice.
 pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let repository = open_repository(repo_path)?;
@@ -228,7 +241,7 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
@@ -237,6 +250,19 @@ pub fn init_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         .find_submodule(&configured.name)
         .map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))?;
     submodule.init(false).map_err(|error| git_err(SUBMODULE_INIT_OPERATION, error))
+}
+
+pub fn submodule_refusal_text(reason: SubmoduleRefusal) -> &'static str {
+    match reason {
+        SubmoduleRefusal::PathEscapesWorktree => "the path escapes the worktree",
+        SubmoduleRefusal::PathIsSymlink => "the path is a symbolic link",
+        SubmoduleRefusal::PathIsNotDirectory => "the path is not a directory",
+        SubmoduleRefusal::PathUnreadable => "the path could not be read",
+        SubmoduleRefusal::GitdirIsSymlink => "the Git directory is a symbolic link",
+        SubmoduleRefusal::GitdirEscapesRepository => "the Git directory escapes the repository",
+        SubmoduleRefusal::GitdirUnreadable => "the Git directory could not be read",
+        SubmoduleRefusal::WorkdirNotOwnedByChild => "the working directory is not owned",
+    }
 }
 
 fn configured_entry<'a>(discovery: &'a Discovery<'_>, path: &str) -> Result<&'a Configured, Error> {
@@ -266,7 +292,7 @@ fn configured_name(
     path: &str,
     operation: &'static str,
 ) -> Result<String, Error> {
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(repository, workdir, checkpoint)?;
     let configured = configured_entry(&discovery, path)?;
@@ -290,8 +316,62 @@ pub fn sync_submodule_url(repo_path: &str, path: &str) -> Result<(), Error> {
     submodule.sync().map_err(|error| git_err(SUBMODULE_SYNC_OPERATION, error))
 }
 
-// see NGG-193: local-path fixtures only; a network URL is a typed refusal.
-pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Result<(), Error> {
+pub fn checkout_submodule_commit(
+    repo_path: &str,
+    path: &str,
+    commit_oid: &str,
+) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_CHECKOUT_OPERATION)?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
+    let oid = Oid::from_str(commit_oid)
+        .map_err(|_| Error::Validation { reason: SUBMODULE_COMMIT_INVALID_REASON.to_owned() })?;
+    let child = repository
+        .find_submodule(&name)
+        .and_then(|submodule| submodule.open())
+        .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    let commit =
+        child.find_commit(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    child
+        .checkout_tree(commit.as_object(), Some(CheckoutBuilder::new().safe()))
+        .map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))?;
+    child.set_head_detached(oid).map_err(|error| git_err(SUBMODULE_CHECKOUT_OPERATION, error))
+}
+
+pub fn update_submodule_to_recorded_commit<F>(
+    repo_path: &str,
+    path: &str,
+    bound_source: Option<&str>,
+    checkpoint: F,
+) -> Result<(), Error>
+where
+    F: Fn() -> Result<(), Error>,
+{
+    update_submodule_with_credentials(
+        repo_path,
+        path,
+        bound_source,
+        &MissingCredentialSource,
+        |_| checkpoint(),
+    )
+}
+
+pub fn update_submodule_with_credentials<F>(
+    repo_path: &str,
+    path: &str,
+    bound_source: Option<&str>,
+    credentials: &dyn CredentialSource,
+    phase_checkpoint: F,
+) -> Result<(), Error>
+where
+    F: Fn(TransportCheckpointPhase) -> Result<(), Error>,
+{
+    phase_checkpoint(TransportCheckpointPhase::BeforeDispatch)?;
+    let checkpoint = || phase_checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate);
     let repository = open_repository(repo_path)?;
     let workdir = canonical_workdir(&repository)?;
     let Some(exact) = normalized_path(path) else {
@@ -301,21 +381,447 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
     let mut submodule = repository
         .find_submodule(&name)
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
     let url = submodule
         .url()
         .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
         .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?
         .to_string();
-    match classify_remote_url(&url)? {
-        RemoteEndpoint::Network(identity) => {
-            return Err(Error::MissingCredential {
-                host: identity.host().to_string(),
-                username: None,
-            });
+    let endpoint = classify_remote_url(&url)?;
+    match bound_source {
+        Some(source) => {
+            let status = repository
+                .submodule_status(&name, SubmoduleIgnore::Unspecified)
+                .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let child = workdir.join(&exact);
+            let missing_checkout = match child.symlink_metadata() {
+                Ok(_) => false,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                Err(error) => return Err(repository_directory_error(&child, error)),
+            };
+            update_submodule_from_bound_source(
+                &repository,
+                &mut submodule,
+                &workdir,
+                &exact,
+                source,
+                missing_checkout || status.is_wd_uninitialized(),
+                &checkpoint,
+            )
         }
-        RemoteEndpoint::Local => {}
+        None => {
+            require_parent_source_url(&repository, &url)?;
+            if matches!(endpoint, RemoteEndpoint::Local) {
+                let source_path = filesystem_remote_path(&url)?.ok_or_else(|| {
+                    Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() }
+                })?;
+                let source = source_path.to_str().ok_or_else(|| {
+                    Error::RepositoryPathUnavailable { path: source_path.clone() }
+                })?;
+                let status = repository
+                    .submodule_status(&name, SubmoduleIgnore::Unspecified)
+                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                let child = workdir.join(&exact);
+                let missing_checkout = match child.symlink_metadata() {
+                    Ok(_) => false,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(error) => return Err(repository_directory_error(&child, error)),
+                };
+                return update_submodule_from_bound_source(
+                    &repository,
+                    &mut submodule,
+                    &workdir,
+                    &exact,
+                    source,
+                    missing_checkout || status.is_wd_uninitialized(),
+                    &checkpoint,
+                );
+            }
+            if let Some(source) = submodule_update_source(repo_path, path)?
+                && source != url
+            {
+                return Err(source_rewritten());
+            }
+            match submodule.open() {
+                Ok(child) => {
+                    require_no_source_rewrite(&child, &url)?;
+                    download_missing_recorded_objects(&child, &submodule, &url, credentials)?;
+                    checkpoint()?;
+                    let mut options = SubmoduleUpdateOptions::new();
+                    options.allow_fetch(false);
+                    return submodule
+                        .update(false, Some(&mut options))
+                        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error));
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+            checkpoint()?;
+            let anonymous = submodule.update(false, None);
+            match anonymous {
+                Ok(()) => return Ok(()),
+                Err(error) => {
+                    let session = RemoteSession::open(&url, &MissingCredentialSource)?;
+                    let classified = session.error(SUBMODULE_UPDATE_OPERATION, error);
+                    if !matches!(classified, Error::Authentication { .. }) {
+                        return Err(classified);
+                    }
+                }
+            }
+            submodule.reload(true).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let session = RemoteSession::open(&url, credentials)?;
+            let callbacks = session.callbacks(RemoteIntent::Fetch);
+            let mut fetch = FetchOptions::new();
+            fetch.remote_callbacks(callbacks);
+            let mut options = SubmoduleUpdateOptions::new();
+            options.fetch(fetch);
+            submodule.update(false, Some(&mut options)).map_err(|error| {
+                let error = session.error(SUBMODULE_UPDATE_OPERATION, error);
+                match error {
+                    Error::Authentication { host, username } if !session.credential_attempted() => {
+                        Error::MissingCredential { host, username }
+                    }
+                    error => error,
+                }
+            })
+        }
     }
-    submodule.update(false, None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+pub fn submodule_credential_identity(
+    repo_path: &str,
+    path: &str,
+) -> Result<Option<crate::RemoteIdentity>, Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let exact = normalized_path(path)
+        .ok_or_else(|| Error::Validation { reason: UNKNOWN_PATH_REASON.to_owned() })?;
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_UPDATE_OPERATION)?;
+    let submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let url = submodule
+        .url()
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_owned() })?;
+    crate::remote_credential_identity(url)
+}
+
+fn require_owned_child_gitdir(
+    repository: &Repository,
+    workdir: &Path,
+    path: &str,
+) -> Result<(), Error> {
+    let child_path = workdir.join(path);
+    match child_path.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(repository_directory_error(&child_path, error)),
+    }
+    let child_workdir = match child_path.canonicalize() {
+        Ok(canonical) if canonical.starts_with(workdir) && canonical != workdir => Some(canonical),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(_) | Err(_) => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+    };
+    let marker = child_path.join(GIT_DIRECTORY);
+    match marker.symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(());
+        }
+        Err(_) => {
+            return Err(Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() });
+        }
+    }
+    let child_workdir = child_workdir
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
+    let mut resolver = Resolver::new(workdir);
+    let checkpoint = deadline_only(SCAN_TIME_BUDGET, SCAN_OPERATION);
+    validated_gitdir(repository, &child_workdir, path, &mut resolver, &checkpoint)?
+        .map_err(|_| Error::Validation { reason: SUBMODULE_GITDIR_UNOWNED_REASON.to_owned() })?;
+    Ok(())
+}
+
+fn update_submodule_from_bound_source(
+    repository: &Repository,
+    submodule: &mut Submodule<'_>,
+    workdir: &Path,
+    path: &str,
+    source: &str,
+    uninitialized: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    let source_path = Path::new(source);
+    let canonical = source_path
+        .canonicalize()
+        .map_err(|_| Error::RepositoryPathUnavailable { path: source_path.to_path_buf() })?;
+    if canonical != source_path {
+        return Err(Error::RepositoryPathUnavailable { path: source_path.to_path_buf() });
+    }
+    let recorded = submodule
+        .index_id()
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    checkpoint()?;
+    if uninitialized {
+        require_parent_source_url(repository, source)?;
+        let rewritten = Cell::new(false);
+        let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;
+        let failure = Rc::new(Cell::new(None));
+        let cloned = {
+            let mut builder = git2::build::RepoBuilder::new();
+            builder.clone_local(git2::build::CloneLocal::None);
+            let mut callbacks = RemoteCallbacks::new();
+            let transfer_failure = Rc::clone(&failure);
+            callbacks.transfer_progress(move |_| {
+                fetch_checkpoint(deadline, checkpoint, &transfer_failure)
+            });
+            let sideband_failure = Rc::clone(&failure);
+            callbacks.sideband_progress(move |_| {
+                fetch_checkpoint(deadline, checkpoint, &sideband_failure)
+            });
+            let mut options = FetchOptions::new();
+            options.remote_callbacks(callbacks);
+            builder.fetch_options(options);
+            builder.remote_create(|child, name, url| {
+                let remote = child.remote(name, url)?;
+                if url != source || remote.url()? != source {
+                    rewritten.set(true);
+                    return Err(git2::Error::from_str(SUBMODULE_SOURCE_REWRITTEN_REASON));
+                }
+                Ok(remote)
+            });
+            builder.clone(source, &workdir.join(path))
+        };
+        if rewritten.get() {
+            return Err(source_rewritten());
+        }
+        if let Some(error) = failure.take() {
+            return Err(error);
+        }
+        cloned.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        submodule.reload(true).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        checkpoint()?;
+        if Instant::now() >= deadline {
+            return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });
+        }
+    } else {
+        let child = submodule.open().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        match child.find_commit(recorded) {
+            Ok(_) => {}
+            Err(error) if error.code() == ErrorCode::NotFound => {
+                require_parent_source_url(repository, source)?;
+                require_no_source_rewrite(&child, source)?;
+                let mut remote = child
+                    .remote_anonymous(source)
+                    .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                require_bound_source_url(&remote, source)?;
+                download_bound_source(&mut remote, checkpoint)?;
+            }
+            Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+        }
+    }
+    let mut options = SubmoduleUpdateOptions::new();
+    options.allow_fetch(false);
+    checkpoint()?;
+    submodule
+        .update(false, Some(&mut options))
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
+}
+
+fn download_missing_recorded_objects(
+    child: &Repository,
+    submodule: &Submodule<'_>,
+    url: &str,
+    credentials: &dyn CredentialSource,
+) -> Result<(), Error> {
+    let recorded = submodule
+        .index_id()
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_INDEX_MISSING_REASON.to_owned() })?;
+    match child.find_commit(recorded) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.code() == ErrorCode::NotFound => {}
+        Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
+    let mut anonymous =
+        child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let Err(error) = anonymous.download(&SUBMODULE_FETCH_REFS, None) else {
+        return Ok(());
+    };
+    let classified = RemoteSession::open(url, &MissingCredentialSource)?
+        .error(SUBMODULE_UPDATE_OPERATION, error);
+    if !matches!(classified, Error::Authentication { .. }) {
+        return Err(classified);
+    }
+    let session = RemoteSession::open(url, credentials)?;
+    let mut fetch = FetchOptions::new();
+    fetch.remote_callbacks(session.callbacks(RemoteIntent::Fetch));
+    let mut authenticated =
+        child.remote_anonymous(url).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    authenticated.download(&SUBMODULE_FETCH_REFS, Some(&mut fetch)).map_err(|error| {
+        match session.error(SUBMODULE_UPDATE_OPERATION, error) {
+            Error::Authentication { host, username } if !session.credential_attempted() => {
+                Error::MissingCredential { host, username }
+            }
+            error => error,
+        }
+    })
+}
+
+fn download_bound_source(
+    remote: &mut Remote<'_>,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<(), Error> {
+    checkpoint()?;
+    let deadline = Instant::now() + SUBMODULE_FETCH_TIME_BUDGET;
+    let failure = Rc::new(Cell::new(None));
+    let mut callbacks = RemoteCallbacks::new();
+    let transfer_failure = Rc::clone(&failure);
+    callbacks.transfer_progress(move |_| fetch_checkpoint(deadline, checkpoint, &transfer_failure));
+    let sideband_failure = Rc::clone(&failure);
+    callbacks.sideband_progress(move |_| fetch_checkpoint(deadline, checkpoint, &sideband_failure));
+    let mut options = FetchOptions::new();
+    options.remote_callbacks(callbacks);
+    let outcome = remote.download(&SUBMODULE_FETCH_REFS, Some(&mut options));
+    if let Some(error) = failure.take() {
+        return Err(error);
+    }
+    outcome.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    checkpoint()?;
+    if Instant::now() >= deadline {
+        return Err(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() });
+    }
+    Ok(())
+}
+
+fn fetch_checkpoint(
+    deadline: Instant,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+    failure: &Cell<Option<Error>>,
+) -> bool {
+    match checkpoint() {
+        Err(error) => {
+            failure.set(Some(error));
+            false
+        }
+        Ok(()) if Instant::now() >= deadline => {
+            failure
+                .set(Some(Error::Validation { reason: SUBMODULE_FETCH_TIMEOUT_REASON.to_owned() }));
+            false
+        }
+        Ok(()) => true,
+    }
+}
+
+fn require_parent_source_url(repository: &Repository, source: &str) -> Result<(), Error> {
+    require_no_source_rewrite(repository, source)?;
+    let remote = repository
+        .remote_anonymous(source)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    require_bound_source_url(&remote, source)
+}
+
+fn require_no_source_rewrite(repository: &Repository, source: &str) -> Result<(), Error> {
+    let config = repository.config().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    let mut entries =
+        config.entries(None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        let name = entry.name().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        let Some((section, key)) = name.rsplit_once('.') else {
+            continue;
+        };
+        if !section.starts_with(URL_CONFIG_PREFIX) || !key.eq_ignore_ascii_case(URL_REWRITE_KEY) {
+            continue;
+        }
+        if !entry.has_value() {
+            return Err(source_rewritten());
+        }
+        let value = entry.value().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+        if source.starts_with(value) {
+            return Err(source_rewritten());
+        }
+    }
+    Ok(())
+}
+
+fn require_bound_source_url(remote: &Remote<'_>, source: &str) -> Result<(), Error> {
+    let resolved = remote.url().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    if resolved != source {
+        return Err(source_rewritten());
+    }
+    Ok(())
+}
+
+fn source_rewritten() -> Error {
+    Error::Validation { reason: SUBMODULE_SOURCE_REWRITTEN_REASON.to_owned() }
+}
+
+pub fn submodule_update_source(repo_path: &str, path: &str) -> Result<Option<String>, Error> {
+    let repository = open_repository(repo_path)?;
+    let workdir = canonical_workdir(&repository)?;
+    let Some(exact) = normalized_path(path) else {
+        return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
+    };
+    let name = configured_name(&repository, &workdir, &exact, SUBMODULE_UPDATE_OPERATION)?;
+    let submodule = repository
+        .find_submodule(&name)
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+    submodule
+        .url()
+        .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+        .ok_or_else(|| Error::Validation { reason: SUBMODULE_URL_MISSING_REASON.to_string() })?;
+    require_owned_child_gitdir(&repository, &workdir, &exact)?;
+    match submodule.open() {
+        Ok(child) => {
+            let remote_name = match child.head() {
+                Ok(head) if head.is_branch() => {
+                    let name = head.name().map_err(|_| Error::Validation {
+                        reason: SUBMODULE_REMOTE_NAME_INVALID.to_string(),
+                    })?;
+                    match child.branch_upstream_remote(name) {
+                        Ok(remote) => remote
+                            .as_str()
+                            .map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?
+                            .to_owned(),
+                        Err(error) if error.code() == ErrorCode::NotFound => {
+                            SUBMODULE_DEFAULT_REMOTE.to_owned()
+                        }
+                        Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+                    }
+                }
+                Ok(_) => SUBMODULE_DEFAULT_REMOTE.to_owned(),
+                Err(error) if error.code() == ErrorCode::UnbornBranch => {
+                    SUBMODULE_DEFAULT_REMOTE.to_owned()
+                }
+                Err(error) => return Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            };
+            match child.find_remote(&remote_name) {
+                Ok(remote) => {
+                    let url =
+                        remote.url().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+                    Ok(Some(url.to_owned()))
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+                Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            let config =
+                repository.config().map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))?;
+            let key = format!("{SUBMODULE_CONFIG_PREFIX}{name}{SUBMODULE_URL_CONFIG_SUFFIX}");
+            match config.get_string(&key) {
+                Ok(url) => Ok(Some(url)),
+                Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+                Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+            }
+        }
+        Err(error) => Err(git_err(SUBMODULE_UPDATE_OPERATION, error)),
+    }
 }
 
 fn missing_gitmodules_section(path: &str) -> Error {
@@ -576,7 +1082,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
     let Some(exact) = normalized_path(path) else {
         return Err(Error::Validation { reason: UNKNOWN_PATH_REASON.to_string() });
     };
-    let bounded = deadline_checkpoint();
+    let bounded = deadline_only(SCAN_TIME_BUDGET, SCAN_OPERATION);
     let checkpoint: &dyn Fn() -> Result<(), Error> = &bounded;
     let discovery = discover(&repository, &workdir, checkpoint)?;
     let configured = configured_entry(&discovery, &exact)?;
@@ -610,7 +1116,10 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         }
         SubmodulePresence::Refused { reason } => {
             return Err(Error::Validation {
-                reason: format!("{SUBMODULE_WORKTREE_REFUSED_REASON}: {reason:?}"),
+                reason: format!(
+                    "{SUBMODULE_WORKTREE_REFUSED_REASON}: {}",
+                    submodule_refusal_text(reason)
+                ),
             });
         }
         SubmodulePresence::Missing | SubmodulePresence::Empty => {}
@@ -645,9 +1154,12 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         .map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
     index.write().map_err(|error| git_err(SUBMODULE_REMOVE_OPERATION, error))?;
 
-    let modules_root = repository.commondir().join(SUBMODULE_MODULES_DIR);
-    let modules_dir = modules_root.join(&name);
-    if modules_dir.exists() {
+    let owning_modules = module_roots(&repository)
+        .map_err(|_| Error::Validation { reason: SUBMODULE_MODULES_ESCAPES_REASON.to_string() })?
+        .into_iter()
+        .map(|root| (root.join(&name), root))
+        .find(|(directory, _)| directory.exists());
+    if let Some((modules_dir, modules_root)) = owning_modules {
         let canonical_root = modules_root.canonicalize().map_err(|error| Error::Validation {
             reason: format!("{SUBMODULE_MODULES_REMOVE_REASON}: {error}"),
         })?;
@@ -804,65 +1316,33 @@ fn collect_head_gitlinks(
     gitlinks: &mut BTreeMap<String, Oid>,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<bool, Error> {
-    let mut visited = 0usize;
-    let mut bytes = 0usize;
     let mut overflowed = false;
-    let mut aborted_for_budget = false;
-    let mut failure = None;
-    let walked = tree.walk(TreeWalkMode::PreOrder, |root, entry| {
-        visited += 1;
-        if visited.is_multiple_of(CANCEL_CHECK_INTERVAL)
-            && let Err(error) = checkpoint()
-        {
-            failure = Some(error);
-            return TreeWalkResult::Abort;
-        }
-        if visited > MAX_HEAD_TREE_ENTRIES || gitlinks.len() >= MAX_SUBMODULE_ENTRIES {
-            overflowed = true;
-            aborted_for_budget = true;
-            return TreeWalkResult::Abort;
-        }
-        if root.matches(PATH_SEPARATOR).count() >= MAX_HEAD_TREE_DEPTH {
-            overflowed = true;
-            return TreeWalkResult::Skip;
-        }
-        if entry.kind() == Some(ObjectType::Tree) {
-            match tree_size(repository, entry.id()) {
-                Ok(Some(size)) if size <= MAX_TOTAL_TREE_BYTES.saturating_sub(bytes) => {
-                    bytes += size;
-                }
-                Ok(Some(_)) | Ok(None) => {
-                    overflowed = true;
-                    return TreeWalkResult::Skip;
-                }
-                Err(error) => {
-                    failure = Some(error);
-                    return TreeWalkResult::Abort;
-                }
+    let collected = Cell::new(gitlinks.len());
+    let complete = walk_bounded_tree(
+        repository,
+        tree,
+        MAX_HEAD_TREE_ENTRIES,
+        TreeDepthPolicy::Skip,
+        checkpoint,
+        || collected.get() >= MAX_SUBMODULE_ENTRIES,
+        |root, entry| {
+            if entry.filemode() != GITLINK_MODE {
+                return Ok(TreeWalkResult::Ok);
             }
-        }
-        if entry.filemode() != GITLINK_MODE {
-            return TreeWalkResult::Ok;
-        }
-        let Ok(name) = std::str::from_utf8(entry.name_bytes()) else {
-            overflowed = true;
-            return TreeWalkResult::Ok;
-        };
-        if let Some(path) = normalized_path(&format!("{root}{name}")) {
-            gitlinks.insert(path, entry.id());
-        } else {
-            overflowed = true;
-        }
-        TreeWalkResult::Ok
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if aborted_for_budget {
-        return Ok(false);
-    }
-    walked.map_err(|error| git_err(SUBMODULE_HEAD_TREE_OPERATION, error))?;
-    Ok(!overflowed)
+            let Ok(name) = std::str::from_utf8(entry.name_bytes()) else {
+                overflowed = true;
+                return Ok(TreeWalkResult::Ok);
+            };
+            if let Some(path) = normalized_path(&format!("{root}{name}")) {
+                gitlinks.insert(path, entry.id());
+                collected.set(gitlinks.len());
+            } else {
+                overflowed = true;
+            }
+            Ok(TreeWalkResult::Ok)
+        },
+    )?;
+    Ok(complete && !overflowed)
 }
 
 fn collect_index_gitlinks(
@@ -1140,9 +1620,9 @@ fn validated_gitdir(
         Ok(metadata) => metadata,
         Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
     };
-    let common = match parent.commondir().canonicalize() {
-        Ok(common) => common,
-        Err(_) => return Ok(Err(SubmoduleRefusal::GitdirUnreadable)),
+    let module_roots = match module_roots(parent) {
+        Ok(roots) => roots,
+        Err(reason) => return Ok(Err(reason)),
     };
     let target = if metadata.is_dir() {
         child_workdir.join(GIT_DIRECTORY)
@@ -1167,7 +1647,7 @@ fn validated_gitdir(
     } else {
         return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
     };
-    let target = match owned_git_directory(&target, child_workdir, &common) {
+    let target = match owned_git_directory(&target, child_workdir, &module_roots) {
         Ok(target) => target,
         Err(reason) => return Ok(Err(reason)),
     };
@@ -1188,10 +1668,11 @@ fn validated_gitdir(
             if value.is_empty() || value.chars().any(char::is_control) {
                 return Ok(Err(SubmoduleRefusal::GitdirUnreadable));
             }
-            config_root = match owned_git_directory(&target.join(value), child_workdir, &common) {
-                Ok(root) => root,
-                Err(reason) => return Ok(Err(reason)),
-            };
+            config_root =
+                match owned_git_directory(&target.join(value), child_workdir, &module_roots) {
+                    Ok(root) => root,
+                    Err(reason) => return Ok(Err(reason)),
+                };
         }
         Located::Absent => {}
         Located::Symlink | Located::Refused | Located::Unreadable => {
@@ -1230,7 +1711,7 @@ fn validated_gitdir(
 fn owned_git_directory(
     path: &Path,
     child: &Path,
-    common: &Path,
+    module_roots: &[PathBuf],
 ) -> Result<PathBuf, SubmoduleRefusal> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -1246,10 +1727,18 @@ fn owned_git_directory(
             Component::Prefix(_) => return Err(SubmoduleRefusal::GitdirEscapesRepository),
         }
     }
+    let owning_modules = module_roots
+        .iter()
+        .find(|modules| normalized.starts_with(modules) && normalized != **modules);
     let root = if normalized.starts_with(child) && normalized != child {
         child
-    } else if normalized.starts_with(common) && normalized != common {
-        common
+    } else if let Some(modules) = owning_modules {
+        let canonical_modules =
+            modules.canonicalize().map_err(|_| SubmoduleRefusal::GitdirEscapesRepository)?;
+        if canonical_modules != *modules {
+            return Err(SubmoduleRefusal::GitdirEscapesRepository);
+        }
+        modules.as_path()
     } else {
         return Err(SubmoduleRefusal::GitdirEscapesRepository);
     };
@@ -1273,10 +1762,25 @@ fn child_gitdir_contained(parent: &Repository, child: &Repository, child_workdir
     if gitdir.starts_with(child_workdir) {
         return true;
     }
-    match parent.commondir().canonicalize() {
-        Ok(common) => gitdir.starts_with(&common),
+    let Ok(roots) = module_roots(parent) else {
+        return false;
+    };
+    roots.iter().any(|modules| match modules.canonicalize() {
+        Ok(canonical) => canonical == *modules && gitdir.starts_with(&canonical),
         Err(_) => false,
-    }
+    })
+}
+
+fn module_roots(parent: &Repository) -> Result<Vec<PathBuf>, SubmoduleRefusal> {
+    [parent.commondir(), parent.path()]
+        .into_iter()
+        .map(|directory| {
+            directory
+                .canonicalize()
+                .map(|canonical| canonical.join(SUBMODULE_MODULES_DIR))
+                .map_err(|_| SubmoduleRefusal::GitdirUnreadable)
+        })
+        .collect()
 }
 
 fn child_head(child: &Repository) -> Result<SubmoduleHead, SubmoduleOpenFailure> {

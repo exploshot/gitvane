@@ -1,13 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_os = "macos"))]
 use git2::build::CheckoutBuilder;
 use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 use crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX;
-use crate::repository::git_err;
+use crate::repository::{LinkedWorktreeWriteGuard, git_err};
 use crate::stack_graph::rejected;
 use crate::validation::canonical_input_path;
 use crate::worktrees::{directory_missing, list_worktrees};
@@ -27,7 +28,7 @@ pub const STACK_RESTACK_CANCELLED_REF_PREFIX: &str = "refs/ngg/stack-cancelled/"
 pub const STACK_RESTACK_PROVISIONAL_REF_PREFIX: &str = "refs/ngg/stack-provisional/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
-const OPERATION: &str = "stack_restack_refs";
+pub(super) const OPERATION: &str = "stack_restack_refs";
 const REFLOG_MESSAGE: &str = "gitvane: stack restack";
 const OPERATION_ID_INVALID: &str =
     "stack operation id must be 1-64 ASCII letters, digits, '-' or '_'";
@@ -530,18 +531,25 @@ pub(super) fn checked_out_branches(
     let mut checkouts = Vec::new();
     for worktree in list_worktrees(repo_path)? {
         let Some(branch_name) = worktree.branch_name else {
+            if worktree.unavailable_reason.is_some() {
+                return Err(Error::RepositoryPathUnavailable {
+                    path: PathBuf::from(worktree.path),
+                });
+            }
             continue;
         };
         if !branch_names.contains(branch_name.as_str()) {
             continue;
         }
         let worktree_path = PathBuf::from(worktree.path);
-        let presence = if worktree.prunable {
-            CheckoutPresence::Prunable
-        } else if directory_missing(&worktree_path, OPERATION)? {
-            CheckoutPresence::Missing
-        } else {
-            CheckoutPresence::Present
+        let missing = directory_missing(&worktree_path, OPERATION)?;
+        if !missing && worktree.unavailable_reason.is_some() {
+            return Err(Error::RepositoryPathUnavailable { path: worktree_path });
+        }
+        let presence = match (worktree.prunable, missing) {
+            (true, true) => CheckoutPresence::Prunable,
+            (false, true) => CheckoutPresence::Missing,
+            (_, false) => CheckoutPresence::Present,
         };
         checkouts.push(CheckedOutBranch { branch_name, worktree_path, presence });
     }
@@ -565,7 +573,7 @@ fn open_checkout(checkout: &CheckedOutBranch) -> Result<Option<Repository>, Erro
         CheckoutPresence::Prunable => Ok(None),
         CheckoutPresence::Missing => Err(missing_checkout_rejection(checkout)),
         CheckoutPresence::Present => {
-            crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)
+            crate::repository::open_admitted_linked_worktree(&checkout.worktree_path, OPERATION)
                 .map(Some)
         }
     }
@@ -603,10 +611,17 @@ pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<
 
 pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
-        let Some(repository) = open_checkout(checkout)? else {
-            continue;
+        let (repository, guard) = match checkout.presence {
+            CheckoutPresence::Prunable => continue,
+            CheckoutPresence::Missing => return Err(missing_checkout_rejection(checkout)),
+            CheckoutPresence::Present => {
+                crate::repository::open_admitted_linked_worktree_for_write(
+                    &checkout.worktree_path,
+                    OPERATION,
+                )?
+            }
         };
-        force_checkout_head(&repository)?;
+        force_checkout_head(&repository, &guard)?;
     }
     Ok(())
 }
@@ -627,7 +642,7 @@ pub(super) fn stale_checkouts(
             continue;
         }
         let repository =
-            crate::repository::open_repository_worktree(&checkout.worktree_path, OPERATION)?;
+            crate::repository::open_admitted_linked_worktree(&checkout.worktree_path, OPERATION)?;
         if !holds_tree_of(&repository, *stale_oid)? {
             continue;
         }
@@ -665,14 +680,16 @@ fn canonical_workdir(workdir: &Path) -> Result<PathBuf, Error> {
 fn refreshable_checkout(
     caller_path: &Path,
     checkout: &StackRefreshedCheckout,
-) -> Result<Option<(Repository, PathBuf)>, Error> {
-    let repository =
-        crate::repository::open_repository_worktree(Path::new(&checkout.worktree_path), OPERATION)?;
+) -> Result<Option<(Repository, PathBuf, LinkedWorktreeWriteGuard)>, Error> {
+    let (repository, guard) = crate::repository::open_admitted_linked_worktree_for_write(
+        Path::new(&checkout.worktree_path),
+        OPERATION,
+    )?;
     let target_path = canonical_input_path(&checkout.worktree_path)?;
     if !repository.is_worktree() || target_path == caller_path {
         return Ok(None);
     }
-    Ok(Some((repository, target_path)))
+    Ok(Some((repository, target_path, guard)))
 }
 
 // see NGG-430: mirrors the refusals of refresh_stale_checkouts, so the
@@ -686,7 +703,7 @@ pub(crate) fn stale_checkouts_refreshable(
     };
     let caller_path = canonical_workdir(caller_workdir)?;
     for checkout in stale {
-        let Some((repository, _)) = refreshable_checkout(&caller_path, checkout)? else {
+        let Some((repository, _, _)) = refreshable_checkout(&caller_path, checkout)? else {
             return Ok(false);
         };
         match refuse_untracked_target_collisions(
@@ -715,7 +732,8 @@ pub(super) fn refresh_stale_checkouts(
     let caller_path = canonical_workdir(caller_workdir)?;
     let mut repositories = Vec::with_capacity(stale.len());
     for checkout in stale {
-        let Some((repository, target_path)) = refreshable_checkout(&caller_path, checkout)? else {
+        let Some((repository, target_path, guard)) = refreshable_checkout(&caller_path, checkout)?
+        else {
             return Err(rejected(StackRejection::StackCheckoutRefreshMainWorktree {
                 branch_name: checkout.branch_name.clone(),
                 worktree_path: checkout.worktree_path.clone(),
@@ -730,14 +748,14 @@ pub(super) fn refresh_stale_checkouts(
             .to_str()
             .ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?
             .to_string();
-        repositories.push((checkout, repository, canonical_path));
+        repositories.push((checkout, repository, canonical_path, guard));
     }
     repositories.sort_by(|left, right| left.2.cmp(&right.2));
     let mut completed_paths = Vec::with_capacity(repositories.len());
-    for (index, (checkout, repository, canonical_path)) in repositories.iter().enumerate() {
-        if let Err(source) = force_checkout_head(repository) {
+    for (index, (checkout, repository, canonical_path, guard)) in repositories.iter().enumerate() {
+        if let Err(source) = force_checkout_head(repository, guard) {
             let untouched_paths =
-                repositories[index + 1..].iter().map(|(_, _, path)| path.clone()).collect();
+                repositories[index + 1..].iter().map(|(_, _, path, _)| path.clone()).collect();
             return Err(Error::StackCheckoutRefreshFailed {
                 branch: checkout.branch_name.clone(),
                 path: canonical_path.clone(),
@@ -751,18 +769,47 @@ pub(super) fn refresh_stale_checkouts(
     Ok(())
 }
 
-fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
-    let mut builder = CheckoutBuilder::new();
-    builder.force();
-    repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+fn force_checkout_head(
+    repository: &Repository,
+    guard: &LinkedWorktreeWriteGuard,
+) -> Result<(), Error> {
+    force_checkout_head_with_step(repository, guard, || {})
+}
+
+fn force_checkout_head_with_step(
+    repository: &Repository,
+    guard: &LinkedWorktreeWriteGuard,
+    before_checkout: impl FnOnce(),
+) -> Result<(), Error> {
+    guard.verify()?;
+    guard.attach_index(repository)?;
+    #[cfg(target_os = "macos")]
+    super::checkout::checkout_head(repository, guard, before_checkout)?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = before_checkout;
+        let mut builder = CheckoutBuilder::new();
+        let checkout_path = guard.checkout_path()?;
+        builder.force().target_dir(&checkout_path);
+        guard.verify()?;
+        repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+        guard.confirm_checkout_path(&checkout_path)?;
+    }
+    guard.verify()?;
     let head_tree = repository
         .head()
         .and_then(|head| head.peel_to_tree())
         .map_err(|err| git_err(OPERATION, err))?;
     let mut index = repository.index().map_err(|err| git_err(OPERATION, err))?;
     index.read_tree(&head_tree).map_err(|err| git_err(OPERATION, err))?;
-    index.write().map_err(|err| git_err(OPERATION, err))
+    guard.verify()?;
+    index.write().map_err(|err| git_err(OPERATION, err))?;
+    guard.verify()
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/stack_restack_checkout.rs"]
+mod tests;
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
     let commit = match repository.find_commit(oid) {

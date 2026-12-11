@@ -1,12 +1,20 @@
 use super::*;
-use agents::MAX_WORKER_PROCESS_STOP_WINDOW;
+use agents::microvm::session::MicroVmWorkerBackend;
+use agents::{
+    ContainedWorkerBackend, GuestTask, MAX_WORKER_PROCESS_STOP_WINDOW, WorkerProcessLaunch,
+};
 use serde_json::{Value, json};
+use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError};
 use shared_types::remote_workers::MAX_WORKER_PROFILES;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
+use workspace_runtime::agent_run_microvm::MicroVmBundle;
 
-const HELPER: &str = "/bin/cat";
+const HELPER: &str = "codex";
+const HOST_ONLY_HELPER: &str = "/usr/bin/host-only-worker";
 const SEARCH_PATH: &str = "/usr/bin:/bin";
+const GROUP_WRITABLE_MODE: u32 = 0o775;
 
 struct Home {
     _temporary: tempfile::TempDir,
@@ -45,11 +53,11 @@ impl Home {
     }
 }
 
-fn entry(id: &str, executable: &str) -> Value {
+fn entry(id: &str, command: &str) -> Value {
     json!({
         "id": id,
         "label": format!("{id} label"),
-        "executable": executable,
+        "command": command,
         "arguments": ["--task", id],
         "environment": [
             {"name": "PATH", "value": SEARCH_PATH},
@@ -58,7 +66,7 @@ fn entry(id: &str, executable: &str) -> Value {
     })
 }
 fn catalog(profiles: Vec<Value>) -> Value {
-    json!({"version": 1, "profiles": profiles})
+    json!({"version": CATALOG_VERSION, "profiles": profiles})
 }
 fn bytes(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).unwrap()
@@ -80,7 +88,7 @@ fn nonempty_catalog_loads_public_profiles_and_private_processes() {
         assert_eq!(profile.profile_id.as_str(), declared["id"].as_str().unwrap());
         assert_eq!(profile.label.as_str(), declared["label"].as_str().unwrap());
         let private = format!("{process:?}");
-        assert!(private.contains(HELPER));
+        assert!(private.contains(GUEST_CODEX));
         assert!(private.contains(SEARCH_PATH));
         assert!(private.contains(declared["id"].as_str().unwrap()));
     }
@@ -102,6 +110,33 @@ fn missing_home_directory_or_catalog_means_no_profiles() {
     assert_eq!(outcomes.len(), 5);
     assert!(outcomes.iter().all(Vec::is_empty));
     WorkerHost::new(Vec::new(), LIMITS, LEASE_TTL, HEARTBEAT).unwrap();
+}
+
+#[test]
+fn absent_catalog_under_group_writable_config_loads_no_profiles() {
+    let home = Home::new();
+    fs::create_dir(home.config()).unwrap();
+    fs::set_permissions(home.config(), fs::Permissions::from_mode(GROUP_WRITABLE_MODE)).unwrap();
+    assert!(home.load().unwrap().is_empty());
+    fs::create_dir(home.directory()).unwrap();
+    fs::set_permissions(home.directory(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(home.load().unwrap().is_empty());
+}
+
+#[test]
+fn present_catalog_under_group_writable_config_reports_unsafe_ancestor() {
+    let home = Home::new();
+    home.provision(&bytes(&valid()));
+    fs::set_permissions(home.config(), fs::Permissions::from_mode(GROUP_WRITABLE_MODE)).unwrap();
+    let error = home.load().err().unwrap();
+    match error {
+        Error::UnsafeAncestry { path, reason, mode, .. } => {
+            assert_eq!(path, home.config());
+            assert!(reason.contains("writable"));
+            assert_eq!(mode, GROUP_WRITABLE_MODE);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
 }
 
 #[test]
@@ -190,7 +225,7 @@ fn malformed_catalogs_are_refused() {
     let mut unknown_variable = valid();
     unknown_variable["profiles"][0]["environment"][0]["secret"] = json!(false);
     let mut version = valid();
-    version["version"] = json!(2);
+    version["version"] = json!(CATALOG_VERSION + 1);
     let mut missing_arguments = valid();
     missing_arguments["profiles"][0].as_object_mut().unwrap().remove("arguments");
     let mut duplicate_environment = valid();
@@ -212,8 +247,8 @@ fn malformed_catalogs_are_refused() {
         assignment_name,
         empty_label,
         catalog(vec![entry("same", HELPER), entry("same", HELPER)]),
-        catalog(vec![entry("relative", "bin/cat")]),
-        catalog(vec![entry("parent", "/bin/../bin/cat")]),
+        catalog(vec![entry("relative", "bin/codex")]),
+        catalog(vec![entry("parent", "/bin/../bin/codex")]),
         catalog(vec![entry("", HELPER)]),
         catalog(oversized),
         json!({"version": 1}),
@@ -241,10 +276,82 @@ fn full_catalog_and_empty_catalog_are_accepted() {
 
 #[test]
 fn worker_limits_fit_the_agent_bounds() {
-    assert!(!LIMITS.termination_grace.is_zero());
-    assert!(!LIMITS.drain_deadline.is_zero());
-    assert!(LIMITS.termination_grace <= MAX_WORKER_PROCESS_STOP_WINDOW);
-    assert!(LIMITS.drain_deadline <= MAX_WORKER_PROCESS_STOP_WINDOW);
-    assert!(!HEARTBEAT.is_zero());
-    assert!(HEARTBEAT < LEASE_TTL);
+    const {
+        assert!(!LIMITS.termination_grace.is_zero());
+        assert!(!LIMITS.drain_deadline.is_zero());
+        assert!(LIMITS.termination_grace.as_nanos() <= MAX_WORKER_PROCESS_STOP_WINDOW.as_nanos());
+        assert!(LIMITS.drain_deadline.as_nanos() <= MAX_WORKER_PROCESS_STOP_WINDOW.as_nanos());
+        assert!(!HEARTBEAT.is_zero());
+        assert!(HEARTBEAT.as_nanos() < LEASE_TTL.as_nanos());
+    };
+}
+
+#[test]
+fn unsupported_host_executable_not_admitted() {
+    let legacy = json!({"id":"host","label":"Host","executable":"/bin/codex","arguments":[],"environment":[]});
+    assert!(parse(&bytes(&catalog(vec![legacy]))).is_err());
+    let commands = ["/bin/codex", HOST_ONLY_HELPER, "host-tool"];
+    assert!(!commands.is_empty());
+    for command in commands {
+        let error = parse(&bytes(&catalog(vec![entry(command, command)]))).err().unwrap();
+        match error {
+            Error::Io { source, .. } => assert!(matches!(
+                source.get_ref().and_then(|error| error.downcast_ref::<shared_errors::Error>()),
+                Some(shared_errors::Error::MicroVmRefused {
+                    stage: MicroVmStage::Preflight,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                })
+            )),
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+    let home = Home::new();
+    home.provision(&bytes(&catalog(vec![entry("host-only", HOST_ONLY_HELPER)])));
+    assert!(home.load().is_err());
+}
+
+#[test]
+fn missing_vm_bundle_refuses_launch() {
+    let home = Home::new();
+    assert!(!include_str!("../../../workspace-runtime/src/guest_image_pins.txt").is_empty());
+    assert!(matches!(
+        MicroVmBundle::locate(&home.root, &home.home),
+        Err(shared_errors::Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
+        })
+    ));
+    let profiles = parse(&bytes(&catalog(vec![entry("codex", HELPER)]))).unwrap();
+    assert_eq!(profiles.len(), 1);
+    let (_, process) = profiles.into_iter().next().unwrap();
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(process),
+        input: None,
+        limits: LIMITS,
+    })
+    .unwrap();
+    assert!(matches!(
+        MicroVmWorkerBackend::unavailable(shared_errors::Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
+        .preflight(&task),
+        Err(WorkerError::Operation(shared_errors::Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        }))
+    ));
+}
+
+#[test]
+fn supported_profile_resolves_to_guest_command() {
+    let commands = [("codex", GUEST_CODEX), ("claude", GUEST_CLAUDE), ("git", GUEST_GIT)];
+    assert!(!commands.is_empty());
+    for (command, guest_path) in commands {
+        let profiles = parse(&bytes(&catalog(vec![entry(command, command)]))).unwrap();
+        assert_eq!(profiles.len(), 1);
+        let (listed, process) = &profiles[0];
+        assert_eq!(listed.profile_id.as_str(), command);
+        assert_eq!(process.executable(), Path::new(guest_path));
+    }
 }

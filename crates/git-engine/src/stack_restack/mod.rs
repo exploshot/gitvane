@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod checkout;
 mod pause;
 mod refs;
 mod replay;
@@ -18,6 +20,7 @@ use shared_types::{
     StackStepAction, StackStepState,
 };
 
+use crate::StructuralPolicy;
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{ValidatedStack, rejected};
 use crate::structural_replay::DroppedEntity;
@@ -35,9 +38,10 @@ use refs::{
     stale_checkouts, tip_mismatch, write_backups, write_cancelled_pause, write_restore_point,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
+pub(crate) use replay::advanced_fork;
 use replay::{
-    Carry, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine, SecondaryParent, Seed, Stop,
-    adopted_commits, drive, drive_seeded, restack_lines,
+    Carry, DriveOptions, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
+    SecondaryParent, Seed, Stop, adopted_commits, drive, drive_seeded, restack_lines,
 };
 use synthetic_anchor::Anchors;
 
@@ -51,6 +55,7 @@ pub use refs::{
     STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
+pub(crate) use replay::{commit_like, conflicted_paths};
 
 pub const STACK_RESTACK_SCOPE_EXCLUDED_REF_PREFIX: &str = "refs/ngg/stack-scope-excluded/";
 
@@ -246,6 +251,7 @@ pub struct StackRestackContext<'a> {
     pub worktree_root: &'a Path,
     pub now_unix_ms: i64,
     pub synthetic_anchor_max_commits: usize,
+    pub structural_policy: StructuralPolicy,
 }
 
 enum Target {
@@ -289,8 +295,9 @@ pub fn preview_restack(
     repo_path: &str,
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
+    policy: StructuralPolicy,
 ) -> Result<StackPreview, Error> {
-    preview_subtree_restack(repo_path, validated, synthetic_anchor_max_commits, None)
+    preview_subtree_restack(repo_path, validated, synthetic_anchor_max_commits, None, policy)
 }
 
 pub fn preview_subtree_restack(
@@ -298,9 +305,16 @@ pub fn preview_subtree_restack(
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
     root_branch: Option<&str>,
+    policy: StructuralPolicy,
 ) -> Result<StackPreview, Error> {
     capture_dropped_entities(|| {
-        preview_restack_inner(repo_path, validated, synthetic_anchor_max_commits, root_branch)
+        preview_restack_inner(
+            repo_path,
+            validated,
+            synthetic_anchor_max_commits,
+            root_branch,
+            policy,
+        )
     })
     .0
 }
@@ -310,6 +324,7 @@ fn preview_restack_inner(
     validated: &ValidatedStack,
     synthetic_anchor_max_commits: usize,
     root_branch: Option<&str>,
+    policy: StructuralPolicy,
 ) -> Result<StackPreview, Error> {
     let repository = open_repository(repo_path)?;
     let odb = repository.odb().map_err(|err| git_err(OPERATION, err))?;
@@ -323,8 +338,7 @@ fn preview_restack_inner(
         synthetic_anchor_max_commits,
         validated,
         &lines,
-        &(),
-        root_branch,
+        TrunkDriveOptions { cancellation: &(), root_branch, policy },
     )?;
     let mut preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
     preview.root_branch = root_branch.map(str::to_string);
@@ -361,8 +375,11 @@ fn apply_restack_inner<J: StackOperationJournal + ?Sized>(
         context.synthetic_anchor_max_commits,
         validated,
         &lines,
-        cancellation,
-        preview.root_branch.as_deref(),
+        TrunkDriveOptions {
+            cancellation,
+            root_branch: preview.root_branch.as_deref(),
+            policy: context.structural_policy,
+        },
     )?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
@@ -527,11 +544,14 @@ fn continue_restack_inner<J: StackOperationJournal + ?Sized>(
     let target = match resolve(
         &session.repository,
         &mut anchors,
-        context.worktree_root,
-        &session.operation.id,
-        &session.lines,
-        &line,
-        reason,
+        pause::PauseResolution {
+            worktree_root: context.worktree_root,
+            operation_id: &session.operation.id,
+            lines: &session.lines,
+            line: &line,
+            reason,
+            policy: context.structural_policy,
+        },
         &mut *session.journal,
     )? {
         Resolution::Resolved { tip, tier } => Target::Resolved { tip, tier },
@@ -764,7 +784,7 @@ pub fn refresh_stack_restore_checkouts(
 }
 
 // see NGG-417: enumerates operation ids that currently hold a restore point,
-// for retention pruning and stack-deletion cleanup decisions in src-tauri.
+// for retention pruning and stack-deletion cleanup decisions.
 pub fn list_restore_point_operations(repo_path: &str) -> Result<BTreeSet<String>, Error> {
     let repository = open_repository(repo_path)?;
     restore_point_operation_ids(&repository)
@@ -1149,6 +1169,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             self.validated,
             &self.lines,
             seeds,
+            self.context.structural_policy,
         )?;
         let mut moves = self.branch_moves(&outcomes, target_line, &target, &blocked)?;
         let staged = provisional_targets(&self.repository, &self.operation.id)?;
@@ -1834,6 +1855,7 @@ fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
         | StackStepAction::RetargetBase { .. }
         | StackStepAction::RecordImport { .. }
         | StackStepAction::LeasePush { .. }
+        | StackStepAction::CreateChangeRequest { .. }
         | StackStepAction::SubmissionRetargetBase { .. }
         | StackStepAction::UnstackPullRequest { .. }
         | StackStepAction::AddToNativeStack { .. }
@@ -1950,22 +1972,37 @@ fn recorded_tips(validated: &ValidatedStack) -> Result<BTreeMap<String, Oid>, Er
         .collect()
 }
 
+struct TrunkDriveOptions<'a> {
+    cancellation: &'a dyn StackRestackCancellation,
+    root_branch: Option<&'a str>,
+    policy: StructuralPolicy,
+}
+
 fn drive_from_trunk<'l>(
     repository: &Repository,
     repo_path: &str,
     synthetic_anchor_max_commits: usize,
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
-    cancellation: &dyn StackRestackCancellation,
-    root_branch: Option<&str>,
+    options: TrunkDriveOptions<'_>,
 ) -> Result<(replay::Driven<'l>, BTreeMap<String, StackMergeBaseCollapse>), Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors =
         Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
-    let selected = crate::stack_subtree_branches(validated, root_branch)?;
-    let driven =
-        drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation, &selected)?;
+    let selected = crate::stack_subtree_branches(validated, options.root_branch)?;
+    let driven = drive(
+        repository,
+        &mut anchors,
+        trunk_branch,
+        trunk_tip,
+        lines,
+        DriveOptions {
+            cancellation: options.cancellation,
+            selected: &selected,
+            policy: options.policy,
+        },
+    )?;
     Ok((driven, anchors.take_collapses()))
 }
 
@@ -1976,12 +2013,13 @@ fn drive_seeded_from_trunk<'l>(
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     seeds: BTreeMap<String, Seed>,
+    policy: StructuralPolicy,
 ) -> Result<Driven<'l>, Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors =
         Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
-    drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
+    drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds, policy)
 }
 
 fn descendants(lines: &[RestackLine], branch_name: &str) -> Vec<String> {

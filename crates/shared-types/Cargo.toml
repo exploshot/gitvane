@@ -10,11 +10,13 @@ name = "shared_types"
 path = "src/lib.rs"
 
 [dependencies]
+semver = { workspace = true }
+getrandom = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 shared-errors = { workspace = true }
-specta = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
 syn = { workspace = true }
@@ -22,6 +24,12 @@ tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = { workspace = true }
 
 [[test]]
 name = "shared_types_integration"

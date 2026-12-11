@@ -10,6 +10,11 @@ use git2::{Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::{RebaseAction, RebasePause, RebasePlan};
 
+const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
+const REFLOG_MESSAGE_FIELD: &str = "reflog_message";
+const SOURCE_BRANCH_FIELD: &str = "source_branch";
+const LEGACY_REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
+const REBASE_FINISH_REFLOG: &str = "rebase (finish): apply sequencer result";
 const USER_NAME_KEY: &str = "user.name";
 const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Test Author";
@@ -116,6 +121,9 @@ fn assert_plan_population(plan: &RebasePlan) {
         population >= MINIMUM_PLAN_POPULATION,
         "expected a non-empty rebase plan, got {population} steps"
     );
+    let attributed =
+        plan.steps.iter().filter(|step| step.author.is_some() && step.timestamp.is_some());
+    assert_eq!(attributed.count(), population);
 }
 
 fn blob_contents(repository: &Repository, commit_oid: Oid, path: &str) -> Vec<u8> {
@@ -178,7 +186,7 @@ fn assert_session_cleanup_rejected(
     let error = git_engine::cleanup_rebase_session(fixture_path(fixture), pause_for(input))
         .expect_err("invalid retained sequencer path must be rejected");
     match error {
-        Error::Rebase { step, detail } => {
+        Error::Rebase { step, detail, .. } => {
             assert_eq!(step, REBASE_EXECUTE_STEP, "unexpected rejecting rebase step");
             assert!(detail.contains(expected_detail), "unexpected rejection detail: {detail}");
         }
@@ -292,6 +300,7 @@ fn execute_rebase_plan_persists_squash_fixup_and_reword_results() {
         fixture_path(&fixture),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("durable rebase execution must succeed");
     assert_eq!(execution.applied_step_count, EXPECTED_EXECUTED_STEP_COUNT);
@@ -327,6 +336,7 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
         fixture_path(&fixture),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("edit action must pause the rebase");
     assert_eq!(paused.applied_step_count, 1, "only the edit step may be applied before pause");
@@ -353,6 +363,7 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
         fixture_path(&fixture),
         pause.clone(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect("continuation must replay the remaining steps");
     assert!(completed.pause.is_none(), "completed continuation must not retain a pause");
@@ -375,6 +386,61 @@ fn execute_rebase_plan_pauses_for_edit_then_continues_from_its_durable_session()
 }
 
 #[test]
+fn resumed_session_persisted_with_the_legacy_reflog_message_writes_the_current_message() {
+    let fixture = linear_fixture("legacy-reflog-resume");
+    let mut plan = git_engine::build_rebase_plan(
+        fixture_path(&fixture),
+        &fixture.base.to_string(),
+        &fixture.head.to_string(),
+    )
+    .expect("edit plan must build");
+    plan.steps[FIRST_STEP_POSITION].action = RebaseAction::Edit;
+    let paused = git_engine::execute_rebase_plan(
+        fixture_path(&fixture),
+        plan,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("edit action must pause the rebase");
+    let pause = paused.pause.expect("edit action must return a continuation pause");
+    let sequencer =
+        Repository::open(&pause.sequencer_path).expect("sequencer must remain openable");
+    let sequencer_workdir = sequencer.workdir().expect("sequencer must have a workdir");
+    write_file(sequencer_workdir, "edited.txt", "amended during edit pause\n");
+    stage_file(&sequencer, "edited.txt");
+    let session_path = sequencer.path().join(REBASE_SESSION_FILE);
+    let mut session: serde_json::Value =
+        serde_json::from_slice(&fs::read(&session_path).expect("session file must exist"))
+            .expect("session must be json");
+    assert_eq!(session[REFLOG_MESSAGE_FIELD], REBASE_FINISH_REFLOG);
+    session[REFLOG_MESSAGE_FIELD] = LEGACY_REBASE_REFLOG.into();
+    let source_branch = session[SOURCE_BRANCH_FIELD]
+        .as_str()
+        .expect("session must name its source branch")
+        .to_owned();
+    fs::write(&session_path, serde_json::to_vec(&session).expect("session bytes"))
+        .expect("legacy session must persist");
+    drop(sequencer);
+
+    git_engine::continue_rebase_plan(
+        fixture_path(&fixture),
+        pause,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect("legacy session must resume");
+
+    let reflog = fixture.repository.reflog(&source_branch).expect("source branch reflog");
+    let messages: Vec<String> = reflog
+        .iter()
+        .map(|entry| entry.message().expect("utf8 message").expect("message").to_owned())
+        .collect();
+    assert!(!messages.is_empty(), "reflog population");
+    assert_eq!(messages[0], REBASE_FINISH_REFLOG, "{messages:?}");
+    assert!(messages.iter().all(|message| message != LEGACY_REBASE_REFLOG), "{messages:?}");
+}
+
+#[test]
 fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
     let fixture = linear_fixture("conflict-state");
     let mut plan = git_engine::build_rebase_plan(
@@ -394,6 +460,7 @@ fn execute_rebase_plan_retains_a_conflict_sequencer_until_explicit_cleanup() {
         fixture_path(&fixture),
         plan,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .expect_err("reordered conflicting commit must report conflict state");
     match error {
@@ -680,8 +747,8 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
         &merge.to_string(),
     )
     .expect_err("merge-containing ranges must be rejected explicitly");
-    assert!(matches!(error, Error::Rebase { detail, .. }
-        if detail.contains("merge commit replay is unsupported") && detail.contains(&merge.to_string())));
+    assert!(matches!(error, Error::RebaseRangeContainsMerge { merge_oid }
+        if merge_oid == merge.to_string()));
     let mut plan = git_engine::build_rebase_plan(
         fixture_path(&fixture),
         &fixture.base.to_string(),
@@ -694,15 +761,61 @@ fn build_rebase_plan_rejects_unsupported_merge_semantics() {
         action: RebaseAction::Pick,
         commit_oid: side.id().to_string(),
         message: None,
+        author: None,
+        timestamp: None,
+        offset_minutes: 0,
     });
     plan.steps.push(shared_types::RebaseStep {
         action: RebaseAction::Drop,
         commit_oid: merge.to_string(),
         message: None,
+        author: None,
+        timestamp: None,
+        offset_minutes: 0,
     });
     let error = git_engine::parse_rebase_plan(fixture_path(&fixture), plan).unwrap_err();
-    assert!(matches!(error, Error::Rebase { detail, .. }
-        if detail.contains("merge commit replay is unsupported") && detail.contains(&merge.to_string())));
+    assert!(matches!(error, Error::RebaseRangeContainsMerge { merge_oid }
+        if merge_oid == merge.to_string()));
+}
+
+#[test]
+fn rebase_availability_reports_merge_commits_in_range() {
+    let fixture = linear_fixture("availability-merge");
+    let first = fixture.repository.find_commit(fixture.first).unwrap();
+    let main = fixture.repository.find_commit(fixture.head).unwrap();
+    let signature = signature();
+    let side = fixture
+        .repository
+        .commit(None, &signature, &signature, "side", &first.tree().unwrap(), &[&first])
+        .unwrap();
+    let side = fixture.repository.find_commit(side).unwrap();
+    let merge = fixture
+        .repository
+        .commit(None, &signature, &signature, "merge", &main.tree().unwrap(), &[&main, &side])
+        .unwrap();
+    let base = fixture.base.to_string();
+    let merge_oid = merge.to_string();
+
+    let linear =
+        git_engine::rebase_availability(fixture_path(&fixture), &base, &fixture.head.to_string())
+            .unwrap();
+    assert_eq!(linear, shared_types::RebaseAvailability::Available);
+
+    let blocked =
+        git_engine::rebase_availability(fixture_path(&fixture), &base, &merge_oid).unwrap();
+    assert_eq!(
+        blocked,
+        shared_types::RebaseAvailability::BlockedByMergeCommit { merge_oid: merge_oid.clone() }
+    );
+
+    let above_merge =
+        git_engine::rebase_availability(fixture_path(&fixture), &merge_oid, &merge_oid).unwrap();
+    assert_eq!(above_merge, shared_types::RebaseAvailability::Available);
+
+    let build_error =
+        git_engine::build_rebase_plan(fixture_path(&fixture), &base, &merge_oid).unwrap_err();
+    assert!(matches!(build_error, Error::RebaseRangeContainsMerge { merge_oid: reported }
+        if reported == merge_oid));
 }
 
 fn configure_committer(repository: &Repository) {

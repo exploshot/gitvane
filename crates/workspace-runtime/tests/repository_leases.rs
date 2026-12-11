@@ -21,6 +21,33 @@ use workspace_runtime::repository_scope::{
 };
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+#[cfg(feature = "lease-test-support")]
+use crate::stored_devices::{CONTROL_HEADER_SIZE, LOCK_SLOT_SIZE, rewrite_stored_devices};
+
+#[cfg(feature = "lease-test-support")]
+type LeaseTestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[cfg(feature = "lease-test-support")]
+fn change_lease_device_records(path: &std::path::Path) -> LeaseTestResult<()> {
+    let repository =
+        path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
+    let common = git_engine::repository_identity(repository)?;
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(common.join("gitvane-lease.lock"))?;
+    for offset in [0, LOCK_SLOT_SIZE] {
+        rewrite_stored_devices(&lock, offset, LOCK_SLOT_SIZE, 2)?;
+    }
+    let control = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(common.join("gitvane-lease-control"))?;
+    rewrite_stored_devices(&control, 0, CONTROL_HEADER_SIZE, 1)?;
+    lock.sync_all()?;
+    control.sync_all()?;
+    Ok(())
+}
 
 #[test]
 fn journal_slot_io_error_refuses_stale_slot_while_malformed_slot_recovers() {
@@ -93,13 +120,13 @@ fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
     (root, scope, path)
 }
 
-fn linked_worktree(path: &std::path::Path) -> PathBuf {
-    let linked = path.join("linked");
+fn linked_worktree(path: &std::path::Path, name: &str) -> PathBuf {
+    let linked = path.join(name);
     git_engine::add_worktree(
         path.to_str().unwrap(),
-        "linked",
-        "linked",
-        "linked",
+        name,
+        name,
+        name,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
@@ -153,6 +180,7 @@ fn phase_name(
         BeforeRotationSlotWrite => "rotation-slot-written",
         BeforeRotationFileSync => "rotation-file-synced",
         BeforeRotationRename => "rotation-rename",
+        AfterRunLeaseCheck => "after-run-lease-check",
     }
 }
 
@@ -188,6 +216,7 @@ fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::Reposit
         "rotation-slot-written" => BeforeRotationSlotWrite,
         "rotation-file-synced" => BeforeRotationFileSync,
         "rotation-rename" => BeforeRotationRename,
+        "after-run-lease-check" => AfterRunLeaseCheck,
         _ => panic!("unknown phase"),
     }
 }
@@ -344,6 +373,82 @@ fn request(path: &std::path::Path) -> RepositoryLeaseAcquire {
     .unwrap()
 }
 
+#[cfg(feature = "lease-test-support")]
+fn current_status(
+    backend: &RepositoryLocalLeaseBackend,
+    path: &std::path::Path,
+) -> LeaseTestResult<agents::RepositoryLeaseStatus> {
+    let repository =
+        path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
+    let common = git_engine::repository_identity(repository)?;
+    let inspected = backend.inspect(&common)?.status();
+    let current = backend
+        .current_record()?
+        .ok_or_else(|| std::io::Error::other("repository lease record missing"))?
+        .status();
+    assert_eq!(inspected, current);
+    Ok(current)
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn stale_stored_device_is_foreign_and_auto_repairs() -> LeaseTestResult<()> {
+    let (_root, scope, path) = setup();
+    let original = lease_backend(scope.clone(), &path);
+    original.try_acquire(request(&path))?.release()?;
+    drop(original);
+    change_lease_device_records(&path)?;
+
+    let backend = lease_backend(scope, &path);
+    assert_eq!(
+        backend.diagnose()?,
+        workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Foreign
+    );
+    let permit = backend.try_acquire(request(&path))?;
+    assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Active);
+    let publication = permit.enter_publication()?;
+    publication.checkpoint()?;
+    drop(publication);
+    permit.release()?;
+    assert_eq!(current_status(&backend, &path)?, agents::RepositoryLeaseStatus::Released);
+    Ok(())
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn byte_identical_control_replacement_with_different_inode_is_malformed() -> LeaseTestResult<()> {
+    let (_root, scope, path) = setup();
+    let original = lease_backend(scope.clone(), &path);
+    original.try_acquire(request(&path))?.release()?;
+    drop(original);
+
+    let repository =
+        path.to_str().ok_or_else(|| std::io::Error::other("repository path is not UTF-8"))?;
+    let common = git_engine::repository_identity(repository)?;
+    let control = common.join("gitvane-lease-control");
+    let retained = std::fs::File::open(&control)?;
+    let original_ino = retained.metadata()?.ino();
+    let bytes = std::fs::read(&control)?;
+    std::fs::remove_file(&control)?;
+    std::fs::write(&control, bytes)?;
+    assert_ne!(original_ino, std::fs::metadata(&control)?.ino());
+
+    let backend = lease_backend(scope, &path);
+    assert!(matches!(
+        backend.inspect(&common),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert!(matches!(
+        backend.current_record(),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert!(matches!(
+        backend.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    Ok(())
+}
+
 #[test]
 fn repository_backends_contend_and_successor_fence_advances() {
     let (_root, scope, path) = setup();
@@ -398,7 +503,7 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
         return;
     }
     let (_root, scope, path) = setup();
-    let linked = linked_worktree(&path);
+    let linked = linked_worktree(&path, "linked");
     scope
         .grant_repository_identity(
             repository_identity_from_directory(&linked).unwrap(),
@@ -427,6 +532,49 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
     assert!(status.success(), "{output}");
     child.finished = true;
+}
+
+#[test]
+fn separate_scope_recognizes_released_lease_from_another_worktree_without_repair() {
+    let (_root, _, path) = setup();
+    let worktree_a = linked_worktree(&path, "linked-a");
+    let worktree_b = linked_worktree(&path, "linked-b");
+    let scope_a = Arc::new(RepositoryScope::default());
+    scope_a
+        .grant_repository_identity(
+            repository_identity_from_directory(&worktree_a).unwrap(),
+            &worktree_a,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let backend_a = lease_backend(scope_a, &worktree_a);
+    let first = backend_a.try_acquire(request(&worktree_a)).unwrap();
+    let first_fence = first.grant().record().fence().get();
+    first.release().unwrap();
+
+    let scope_b = Arc::new(RepositoryScope::default());
+    scope_b
+        .grant_repository_identity(
+            repository_identity_from_directory(&worktree_b).unwrap(),
+            &worktree_b,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let backend_b = lease_backend(scope_b, &worktree_b);
+    let common = git_engine::repository_identity(worktree_b.to_str().unwrap()).unwrap();
+    let control = common.join("gitvane-lease-control");
+    let before = std::fs::metadata(&control).unwrap();
+    assert_eq!(
+        backend_b.diagnose().unwrap(),
+        workspace_runtime::repository_leases::RepositoryLeaseDiagnosis::Healthy
+    );
+    let repair = backend_b.repair(false).unwrap();
+    assert!(!repair.repaired);
+    let successor = backend_b.try_acquire(request(&worktree_b)).unwrap();
+    let after = std::fs::metadata(&control).unwrap();
+    assert_eq!((before.dev(), before.ino()), (after.dev(), after.ino()));
+    assert!(successor.grant().record().fence().get() > first_fence);
+    successor.release().unwrap();
 }
 
 #[test]

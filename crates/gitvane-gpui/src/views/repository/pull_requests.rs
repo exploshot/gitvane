@@ -1,0 +1,907 @@
+use std::ops::Range;
+use std::time::SystemTime;
+
+use gitvane_core::pull_request_sync::SyncProgress;
+use gitvane_core::repository_pull_requests::FIRST_PAGE;
+use gpui::{
+    App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
+};
+use shared_errors::Result;
+use shared_types::provider::ProviderRepository;
+use shared_types::{BranchRef, RefKind};
+
+use super::operations::{push_failure, push_note};
+use super::{RepositoryEvent, RepositoryView};
+use crate::atoms::{SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows};
+use crate::copy;
+use crate::element_ids::{
+    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
+};
+use crate::jobs::retry_superseded;
+use crate::messages::{MessageKey, MessageKind, MessageSeverity};
+use crate::model::times::epoch_seconds;
+use crate::model::{
+    AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
+    sync_outcome,
+};
+use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
+use crate::organisms::{
+    PullRequestDetail, RepositoryHeaderInputs, RepositoryPullRequestsHandler,
+    RepositoryPullRequestsView, pull_request_detail, pull_request_detail_empty,
+    pull_request_detail_pane, repository_pull_request_header, repository_pull_requests_panel,
+};
+use crate::pull_requests::ProviderRequestMode;
+use crate::pull_requests::now_seconds;
+use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
+use providers::avatar::AvatarOrigin;
+
+impl RepositoryView {
+    pub(super) fn pull_requests_action(
+        &mut self,
+        action: RepositoryPullRequestsAction,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(
+            action,
+            RepositoryPullRequestsAction::SetFacetMenu(_)
+                | RepositoryPullRequestsAction::ToggleFacet(..)
+        ) {
+            self.repository_pull_requests.set_facet_menu(None);
+        }
+        match action {
+            RepositoryPullRequestsAction::Sync => {
+                if self.repository_pull_requests.syncing() {
+                    return;
+                }
+                match self.repository_pull_requests.begin_sync() {
+                    Some(repository) => self.sync_repository_pull_requests(
+                        repository,
+                        ProviderRequestMode::Interactive,
+                        cx,
+                    ),
+                    None => self.load_repository_pull_requests(true, cx),
+                }
+            }
+            RepositoryPullRequestsAction::Select(number) => {
+                if let Some((repository, number)) = self.repository_pull_requests.select(number) {
+                    self.load_ci_insights(repository, number, cx);
+                }
+            }
+            RepositoryPullRequestsAction::Preview(side, action) => {
+                self.preview_action(side, action, cx)
+            }
+            RepositoryPullRequestsAction::Comparison(action) => self.comparison_action(action, cx),
+            RepositoryPullRequestsAction::RefreshCi => {
+                if let Some((repository, number)) = self.repository_pull_requests.refresh_ci() {
+                    self.load_ci_insights(repository, number, cx);
+                }
+            }
+            RepositoryPullRequestsAction::EditLocal(field, text) => {
+                let form = self.repository_pull_requests.local_form_mut();
+                form.set_menu(None);
+                form.set_text(field, text);
+            }
+            RepositoryPullRequestsAction::SetStateFilter(state) => {
+                if self.repository_pull_requests.set_state_filter(state) {
+                    self.reload_repository_pull_requests(cx);
+                } else {
+                    self.walk_repository_pull_request_search(cx);
+                }
+            }
+            RepositoryPullRequestsAction::SelectView(query, state) => {
+                if self.repository_pull_requests.select_view(query, state) {
+                    self.reload_repository_pull_requests(cx);
+                } else {
+                    self.walk_repository_pull_request_search(cx);
+                }
+            }
+            RepositoryPullRequestsAction::StartViewNaming => {
+                if let Err(error) = self.repository_pull_requests.begin_view_naming() {
+                    self.report_operation_error(copy::SAVED_INVALID, &error, cx);
+                }
+            }
+            RepositoryPullRequestsAction::EditViewName(text) => {
+                self.repository_pull_requests.edit_view_name(text);
+            }
+            RepositoryPullRequestsAction::CancelViewName => {
+                self.repository_pull_requests.cancel_view_naming();
+            }
+            RepositoryPullRequestsAction::SubmitViewName => self.submit_pull_request_view(cx),
+            RepositoryPullRequestsAction::RemoveView(id) => self.remove_pull_request_view(id, cx),
+            RepositoryPullRequestsAction::PlanStack => self.open_stack_plan(cx),
+            RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
+            RepositoryPullRequestsAction::CancelLocal => {
+                self.repository_pull_requests.local_form_mut().clear();
+            }
+            RepositoryPullRequestsAction::SetLocalMenu(menu) => {
+                self.repository_pull_requests.local_form_mut().set_menu(menu);
+            }
+            RepositoryPullRequestsAction::PickLocal(field, branch) => {
+                self.repository_pull_requests.local_form_mut().pick(field, branch);
+            }
+            RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(action, cx),
+            RepositoryPullRequestsAction::OpenLocal(id) => self.open_local_review(id, cx),
+            RepositoryPullRequestsAction::PickSuggestion(label) => {
+                if self.repository_pull_requests.accept_suggestion(&label) {
+                    self.walk_repository_pull_request_search(cx);
+                    self.focus_search(REPO_PR_SEARCH_ID, cx);
+                }
+            }
+            RepositoryPullRequestsAction::ReplaceToken { span, original, fix } => {
+                self.replace_pull_request_token(span, &original, &fix, cx);
+            }
+            RepositoryPullRequestsAction::SetQuery(query) => {
+                self.set_pull_request_query(query, cx);
+                self.focus_search(REPO_PR_SEARCH_ID, cx);
+            }
+            RepositoryPullRequestsAction::CloseSuggestions => {
+                self.repository_pull_requests.close_suggestions();
+            }
+            RepositoryPullRequestsAction::SetFacetMenu(facet) => {
+                self.repository_pull_requests.set_facet_menu(facet);
+                if facet.is_some_and(PrFacet::filterable) {
+                    self.focus_search(REPO_PR_FACET_FILTER_ID, cx);
+                }
+            }
+            RepositoryPullRequestsAction::ToggleFacet(option, value) => {
+                match self.repository_pull_requests.toggle_facet(option, &value) {
+                    Ok(()) => self.walk_repository_pull_request_search(cx),
+                    Err(refusal) => {
+                        push_note(&self.messages, copy::facet_edit_refused(refusal), None, cx);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn pull_requests_body(&self) -> Option<&RepositoryPullRequestsBody> {
+        self.repository_pull_requests.body()
+    }
+
+    pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if !crate::runtime::is_remote_path(&self.path) {
+            self.resolve_picture_origin(cx);
+        }
+        self.load_repository_pull_requests(self.subview == RepositorySubview::PullRequests, cx);
+        if self.settings.tab() == Some(RepositorySettingsTab::Integrations) {
+            self.load_integrations(cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn resolve_picture_origin(&mut self, cx: &mut Context<Self>) {
+        let generation = self.graph.begin_picture_origin();
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
+        self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(linked) => {
+                    let origin = linked
+                        .map(|(repository, kind)| {
+                            AvatarOrigin::for_connection(kind, &repository.web_url)
+                        })
+                        .filter(AvatarOrigin::is_github);
+                    let github = origin.is_some();
+                    if view.graph.set_picture_origin(generation, origin) {
+                        cx.notify();
+                        if github {
+                            view.resolve_account_emails(generation, cx);
+                        }
+                    }
+                }
+                Err(error) => {
+                    if view.graph.set_picture_origin(generation, None) {
+                        view.report_operation_error(copy::PROVIDER_LINK_FAILURE, &error, cx);
+                    }
+                }
+            }
+        });
+    }
+
+    fn resolve_account_emails(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let resolving = retry_superseded(move || runtime.linked_account_emails(path.clone()));
+        self.spawn_tracked(copy::ACCOUNT_EMAILS_JOB, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some(outcome)) => {
+                    if !view.graph.set_email_logins(generation, outcome.logins) {
+                        return;
+                    }
+                    cx.notify();
+                    for failure in &outcome.failures {
+                        view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, failure, cx);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    if view.graph.admits_picture(generation) {
+                        view.report_operation_error(copy::ACCOUNT_EMAILS_FAILURE, &error, cx);
+                    }
+                }
+            }
+        });
+    }
+
+    pub(super) fn load_repository_pull_requests(
+        &mut self,
+        auto_sync: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.repository_pull_requests.begin_load();
+        self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
+    }
+
+    pub fn reload_linked_pull_requests(
+        &mut self,
+        repository: &ProviderRepository,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repository_pull_requests.is_linked_to(repository) {
+            self.reload_repository_pull_requests(cx);
+        }
+    }
+
+    pub(super) fn reload_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+        let generation = self.repository_pull_requests.begin_reload();
+        self.spawn_repository_pull_requests_load(generation, false, cx);
+    }
+
+    fn spawn_repository_pull_requests_load(
+        &mut self,
+        generation: u64,
+        auto_sync: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let state = self.repository_pull_requests.filter().state;
+        let loading = retry_superseded(move || {
+            runtime.repository_pull_requests(path.clone(), Some(state.query_state()))
+        });
+        let accounts = self.runtime.provider_accounts();
+        let teams = self.runtime.viewer_teams();
+        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?, teams.await)) };
+        self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(loaded, accounts, now, teams)| {
+                if view.repository_pull_requests.admits(generation) {
+                    match teams {
+                        Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
+                        Err(error) => {
+                            view.repository_pull_requests.set_viewer_teams(Vec::new());
+                            view.report_operation_error(
+                                copy::REPO_PR_TEAMS_UNAVAILABLE,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                }
+                match &accounts {
+                    Ok(viewers) => view.repository_pull_requests.set_viewers(viewers),
+                    Err(error) => {
+                        view.repository_pull_requests.set_viewers(&[]);
+                        view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
+                    }
+                }
+                view.repository_pull_requests.apply_loaded(generation, &loaded, now)
+            });
+            match applied {
+                Err(error) => {
+                    if view.repository_pull_requests.fail_load(generation) {
+                        view.repository_pull_requests.preview_mut().cancel_request();
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                    }
+                }
+                Ok(()) => {
+                    view.announce_pull_request_notices(cx);
+                    view.backfill_open_count(cx);
+                    view.reload_pull_request_views(cx);
+                    view.sync_context_review(cx);
+                    view.start_requested_preview(cx);
+                    if auto_sync
+                        && view.subview == RepositorySubview::PullRequests
+                        && let Some(repository) = view.repository_pull_requests.begin_auto_sync()
+                    {
+                        view.sync_repository_pull_requests(
+                            repository,
+                            ProviderRequestMode::Background,
+                            cx,
+                        );
+                    }
+                    view.walk_repository_pull_request_search(cx);
+                }
+            }
+        });
+    }
+
+    fn announce_pull_request_notices(&self, cx: &mut Context<Self>) {
+        let (stale, truncated) = match self.repository_pull_requests.body() {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                (view.stale_remote.clone(), view.truncated)
+            }
+            _ => (None, false),
+        };
+        let notices = [
+            (copy::REPO_PR_STALE_REMOTE_CODE, stale),
+            (copy::REPO_PR_TRUNCATED_CODE, truncated.then(|| copy::PR_NOTICE_TRUNCATED.to_owned())),
+        ];
+        self.messages.update(cx, |messages, cx| {
+            for (code, text) in notices {
+                let key = MessageKey {
+                    code: Some(code.to_owned()),
+                    ..MessageKey::bare(copy::PR_NOTICE_GROUP, MessageKind::PullRequestNotice)
+                };
+                match text {
+                    Some(text) => {
+                        messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx)
+                    }
+                    None => messages.dismiss_key(&key, cx),
+                }
+            }
+        });
+    }
+
+    fn backfill_open_count(&mut self, cx: &mut Context<Self>) {
+        let Some(generation) = self.repository_pull_requests.begin_open_backfill() else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let loading = retry_superseded(move || {
+            runtime.repository_pull_requests(
+                path.clone(),
+                Some(PullRequestStateFilter::Open.query_state()),
+            )
+        });
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(loaded, now)| {
+                view.repository_pull_requests.apply_open_backfill(generation, &loaded, now)
+            });
+            if let Err(error) = applied
+                && view.repository_pull_requests.fail_open_backfill(generation)
+            {
+                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    fn apply_pull_request_views(
+        &mut self,
+        outcome: Result<Option<AccountViews>>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(loaded) => {
+                if let Some(skipped) = self.repository_pull_requests.apply_account_views(loaded) {
+                    push_note(&self.messages, copy::pr_views_not_shown(&skipped), None, cx);
+                }
+            }
+            Err(error) => self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
+        }
+    }
+
+    fn reload_pull_request_views(&mut self, cx: &mut Context<Self>) {
+        let Some((generation, connection_id)) = self.repository_pull_requests.views_request()
+        else {
+            return;
+        };
+        let loading = self.runtime.pr_views(connection_id);
+        self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, move |view, outcome, cx| {
+            if view.repository_pull_requests.admits(generation) {
+                view.apply_pull_request_views(outcome, cx);
+            }
+        });
+    }
+
+    fn submit_pull_request_view(&mut self, cx: &mut Context<Self>) {
+        match self.repository_pull_requests.prepare_view_save() {
+            Ok((account, input)) => {
+                let saving = self.runtime.save_pr_view(account, input);
+                self.spawn_tracked(copy::JOB_SAVING_VIEW, saving, cx, |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => {
+                            view.repository_pull_requests.cancel_view_naming();
+                            view.reload_pull_request_views(cx);
+                        }
+                        Err(error) => {
+                            view.report_operation_error(copy::SAVED_SAVE_FAILED, &error, cx)
+                        }
+                    }
+                });
+            }
+            Err(error) => self.report_operation_error(copy::SAVED_INVALID, &error, cx),
+        }
+    }
+
+    fn remove_pull_request_view(&mut self, id: String, cx: &mut Context<Self>) {
+        match self.repository_pull_requests.view_account() {
+            Ok(account) => {
+                let deleting = self.runtime.delete_pr_view(account, id);
+                self.spawn_tracked(copy::JOB_DELETING_SAVED, deleting, cx, |view, outcome, cx| {
+                    match outcome {
+                        Ok(()) => view.reload_pull_request_views(cx),
+                        Err(error) => {
+                            view.report_operation_error(copy::SAVED_DELETE_FAILED, &error, cx)
+                        }
+                    }
+                });
+            }
+            Err(error) => self.report_operation_error(copy::SAVED_INVALID, &error, cx),
+        }
+    }
+
+    pub fn open_preview(&mut self, number: u64, cx: &mut Context<Self>) {
+        self.repository_pull_requests.preview_mut().request(number);
+        if self.repository_pull_requests.body().is_none()
+            && !self.repository_pull_requests.is_loading()
+        {
+            self.load_repository_pull_requests(false, cx);
+        }
+        self.start_requested_preview(cx);
+    }
+
+    fn start_requested_preview(&mut self, cx: &mut Context<Self>) {
+        if self.repository_pull_requests.is_loading() {
+            return;
+        }
+        if let Some(number) = self.repository_pull_requests.preview_mut().take_requested() {
+            self.preview_action(PreviewSide::Head, PreviewAction::Open(number), cx);
+        }
+    }
+
+    pub fn refresh_pull_requests_on_focus(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::PullRequests {
+            return;
+        }
+        if let Some((generation, auto_sync)) = self.repository_pull_requests.begin_focus_reload() {
+            self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn load_more_pull_requests_when_scrolled(&mut self, cx: &mut Context<Self>) {
+        let offset = f32::from(self.pull_requests_scroll.offset().y);
+        self.repository_pull_requests.rearm_search_on_scroll(offset);
+        let total = self.repository_pull_requests.visible_count();
+        let row_height_px = PrDensity::current().row_height_px();
+        let window = scrolled_rows(&self.pull_requests_scroll, total, row_height_px);
+        let viewport = viewport_rows(&self.pull_requests_scroll, row_height_px);
+        if !near_end(total, window.end, viewport) {
+            return;
+        }
+        if let Some(next) = self.repository_pull_requests.begin_scroll_page() {
+            self.spawn_repository_pull_requests_page(next, cx);
+        }
+    }
+
+    fn replace_pull_request_token(
+        &mut self,
+        span: Range<usize>,
+        original: &str,
+        replacement: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match self.repository_pull_requests.replace_token(span, original, replacement) {
+            Ok(()) => {
+                self.walk_repository_pull_request_search(cx);
+                self.focus_search(REPO_PR_SEARCH_ID, cx);
+            }
+            Err(error) => push_failure(&self.messages, copy::PR_QUERY_EDIT_REFUSED, &error, cx),
+        }
+    }
+
+    fn set_pull_request_query(&mut self, query: String, cx: &mut Context<Self>) {
+        self.repository_pull_requests.set_query(query);
+        self.walk_repository_pull_request_search(cx);
+    }
+
+    pub(super) fn walk_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(next) = self.repository_pull_requests.begin_search_walk() {
+            self.spawn_repository_pull_requests_page(next, cx);
+        }
+    }
+
+    fn spawn_repository_pull_requests_page(
+        &mut self,
+        (generation, repository, page): (u64, ProviderRepository, u32),
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.repository_pull_requests.filter().state.query_state();
+        let loading = self.runtime.repository_pull_requests_page(repository, Some(state), page);
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(copy::JOB_LOADING_MORE_REPO_PRS, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(loaded, now)| {
+                view.repository_pull_requests.apply_page(generation, &loaded, now)
+            });
+            match applied {
+                Ok(()) => {
+                    view.announce_pull_request_notices(cx);
+                    view.walk_repository_pull_request_search(cx)
+                }
+                Err(error) => {
+                    view.repository_pull_requests.fail_page(generation);
+                    view.report_operation_error(copy::REPO_PR_LOAD_MORE_FAILED, &error, cx);
+                }
+            }
+        });
+    }
+
+    fn sync_repository_pull_requests(
+        &mut self,
+        repository: ProviderRepository,
+        mode: ProviderRequestMode,
+        cx: &mut Context<Self>,
+    ) {
+        let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
+        let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender), mode);
+        self.follow_sync_progress(progress, cx);
+        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
+            let resync = view.repository_pull_requests.finish_sync();
+            match outcome {
+                Ok(summary) => {
+                    let outcome = sync_outcome(&summary);
+                    view.repository_pull_requests.record_sync(outcome.failed);
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
+                    });
+                    if outcome.reload && view.subview == RepositorySubview::PullRequests {
+                        view.load_repository_pull_requests(false, cx);
+                    }
+                }
+                Err(error) => {
+                    view.repository_pull_requests.record_sync(true);
+                    view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx);
+                    if view.subview == RepositorySubview::PullRequests {
+                        view.load_repository_pull_requests(false, cx);
+                    }
+                }
+            }
+            if let Some(repository) = resync {
+                view.sync_repository_pull_requests(repository, ProviderRequestMode::Background, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    fn refresh_synced_rows(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::PullRequests {
+            return;
+        }
+        let Some((generation, repository)) = self.repository_pull_requests.sync_refresh_target()
+        else {
+            return;
+        };
+        let state = self.repository_pull_requests.filter().state;
+        let loading = self.runtime.repository_pull_requests_page(
+            repository,
+            Some(state.query_state()),
+            FIRST_PAGE,
+        );
+        let work = async move { Ok((loading.await?, now_seconds()?)) };
+        self.spawn_tracked(Option::<&'static str>::None, work, cx, move |view, outcome, cx| {
+            let applied = outcome.and_then(|(page, now)| {
+                view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
+            });
+            match applied {
+                Ok(()) => view.announce_pull_request_notices(cx),
+                Err(error) => {
+                    if view.repository_pull_requests.first_sync_refresh_failure(generation) {
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                    }
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn follow_sync_progress(
+        &mut self,
+        mut progress: tokio::sync::mpsc::UnboundedReceiver<SyncProgress>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(event) = progress.recv().await {
+                let Some(view) = this.upgrade() else { return };
+                view.update(cx, |view, cx| match event {
+                    SyncProgress::PageDegraded { page_size } => {
+                        let line = format!("{}{page_size}", copy::MESSAGE_SYNC_PAGE_SMALLER_RETRY);
+                        view.messages.update(cx, |messages, cx| messages.push_warning(line, cx));
+                    }
+                    SyncProgress::PageIngested => view.refresh_synced_rows(cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {
+        let draft = match self.repository_pull_requests.local_form_mut().begin_create() {
+            Ok(Some(draft)) => draft,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_operation_error(copy::REPO_PR_LOCAL_CREATE_FAILED, &error, cx);
+                return;
+            }
+        };
+        let creating = self.runtime.create_local_pull_request(self.path.clone(), draft);
+        self.spawn_tracked(copy::JOB_CREATING_LOCAL_PR, creating, cx, move |view, outcome, cx| {
+            view.repository_pull_requests.local_form_mut().finish_create();
+            match outcome {
+                Ok(()) => {
+                    view.repository_pull_requests.local_form_mut().clear();
+                    view.load_repository_pull_requests(false, cx);
+                }
+                Err(error) => {
+                    view.report_operation_error(copy::REPO_PR_LOCAL_CREATE_FAILED, &error, cx)
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn pull_request_search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.searches
+            .get(REPO_PR_SEARCH_ID)
+            .is_some_and(|search| search.state().focus_handle(cx).is_focused(window))
+    }
+
+    fn pull_requests_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pull_request_search_focused(window, cx) {
+            if self.suggestion_key(event.keystroke.key.as_str(), cx) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            let query_empty = self.repository_pull_requests.filter().query.is_empty();
+            match search_key(event.keystroke.key.as_str(), query_empty) {
+                SearchKey::Release => window.focus(&self.pull_requests_focus, cx),
+                SearchKey::Clear => {
+                    self.repository_pull_requests.set_query(String::new());
+                    self.walk_repository_pull_request_search(cx);
+                }
+                SearchKey::Ignore => {}
+            }
+            cx.notify();
+            return;
+        }
+        if !typing_in_field(window, cx) {
+            self.list_key(event, cx);
+        }
+    }
+
+    fn suggestion_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let model = &mut self.repository_pull_requests;
+        if !model.suggestions_open() {
+            return false;
+        }
+        match key {
+            KEY_DOWN => model.step_suggestion(HighlightStep::Next),
+            KEY_UP => model.step_suggestion(HighlightStep::Previous),
+            KEY_ENTER | KEY_TAB if model.accept_highlighted_suggestion() => {
+                self.walk_repository_pull_request_search(cx);
+                self.focus_search(REPO_PR_SEARCH_ID, cx);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+            return;
+        };
+        match key {
+            PullRequestKey::Escape
+                if self.repository_pull_requests.local_form().menu().is_some() =>
+            {
+                self.repository_pull_requests.local_form_mut().set_menu(None);
+            }
+            PullRequestKey::Escape => {
+                let has_query = !self.repository_pull_requests.filter().query.is_empty();
+                let has_selection = self.repository_pull_requests.selected_row().is_some();
+                match escape_step(has_query, has_selection) {
+                    EscapeStep::ClearQuery => self.set_pull_request_query(String::new(), cx),
+                    EscapeStep::ClearSelection => self.repository_pull_requests.clear_selection(),
+                    EscapeStep::Leave => self.show_history(cx),
+                }
+            }
+            PullRequestKey::Open => {
+                if let Some(target) = self.repository_pull_requests.selected_review_target() {
+                    cx.emit(RepositoryEvent::OpenReview(target));
+                }
+            }
+            PullRequestKey::Move(movement) => {
+                let forward = movement == CardMove::Next;
+                if let Some((repository, number)) =
+                    self.repository_pull_requests.select_adjacent(forward)
+                {
+                    self.load_ci_insights(repository, number, cx);
+                }
+            }
+            PullRequestKey::FocusSearch => self.focus_surface_search(cx),
+        }
+        cx.notify();
+    }
+
+    fn load_ci_insights(
+        &mut self,
+        repository: ProviderRepository,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let loading = self.runtime.repository_ci_insights(repository, number);
+        spawn_ci_insights(
+            self.jobs.clone(),
+            self.messages.clone(),
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(body) => view.repository_pull_requests.apply_ci(number, body),
+                Err(error) => {
+                    view.repository_pull_requests.fail_ci(number);
+                    view.report_operation_error(copy::REPO_PR_CI_FAILED, &error, cx);
+                }
+            },
+        );
+    }
+
+    pub(super) fn pull_requests_panel(
+        &self,
+        branches: &[BranchRef],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let model = &self.repository_pull_requests;
+        let now_seconds = epoch_seconds(SystemTime::now());
+        let handler = self.pull_requests_handler(cx);
+        repository_pull_requests_panel(
+            &RepositoryPullRequestsView {
+                body: model.body(),
+                syncing: model.syncing(),
+                selected: model.selected_row().map(|row| row.key.as_str()),
+                local_form: model.local_form(),
+                filter: model.filter(),
+                density: PrDensity::current(),
+                scroll: &self.pull_requests_scroll,
+                now_seconds,
+                branches: branches
+                    .iter()
+                    .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+                    .map(|branch| branch.name.as_str())
+                    .collect(),
+            },
+            repository_pull_request_header(
+                RepositoryHeaderInputs {
+                    model,
+                    search: pr_query_box(
+                        self.search_field(REPO_PR_SEARCH_ID),
+                        QueryBoxProps {
+                            suggestions: model.suggestions(),
+                            suggestions_open: model.suggestions_open(),
+                            highlighted: model.highlighted_suggestion(),
+                            hint: model.filter().parsed.hint(&model.filter().query),
+                        },
+                        QueryBoxActions {
+                            pick: RepositoryPullRequestsAction::PickSuggestion,
+                            dismiss: RepositoryPullRequestsAction::CloseSuggestions,
+                            replace: |span, original, fix| {
+                                RepositoryPullRequestsAction::ReplaceToken { span, original, fix }
+                            },
+                        },
+                        &handler,
+                    ),
+                    filter_input: self.search_field(REPO_PR_FACET_FILTER_ID),
+                    now_seconds,
+                },
+                &handler,
+            ),
+            &handler,
+        )
+        .track_focus(&self.pull_requests_focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                window.focus(&this.pull_requests_focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            this.pull_requests_key(event, window, cx);
+            if event.keystroke.key == KEY_ESCAPE {
+                cx.stop_propagation();
+            }
+        }))
+    }
+
+    fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
+        let Some(row) = self.repository_pull_requests.selected_row().cloned() else {
+            return;
+        };
+        let local_open = true;
+        match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
+            PullRequestBarEffect::None => {}
+            PullRequestBarEffect::OpenReview(target) => {
+                cx.emit(RepositoryEvent::OpenReview(target))
+            }
+            PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
+            PullRequestBarEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text))
+            }
+            PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
+            PullRequestBarEffect::Refused(reason) => {
+                self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
+            }
+            PullRequestBarEffect::Failed(error) => {
+                push_failure(&self.messages, copy::PR_ACTION_FAILED_TO_START, &error, cx)
+            }
+        }
+        cx.notify();
+    }
+
+    fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
+        match pull_request_command_work(&self.runtime, Some(&self.path), command.clone()) {
+            Ok(work) => spawn_pull_request_command(
+                &command,
+                work,
+                self.jobs.clone(),
+                self.messages.clone(),
+                |view: &mut Self, delivered, cx| {
+                    view.repository_pull_requests.bar_mut().finish();
+                    if delivered {
+                        view.load_repository_pull_requests(true, cx);
+                    }
+                },
+                cx,
+            ),
+            Err(error) => {
+                self.repository_pull_requests.bar_mut().finish();
+                push_failure(&self.messages, command.failure_summary(), &error, cx);
+            }
+        }
+    }
+
+    pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
+        let model = &self.repository_pull_requests;
+        let preview = model.preview_panel();
+        let comparison = model.comparison_view();
+        let body = match model.selected_row() {
+            Some(row) => pull_request_detail(
+                &PullRequestDetail {
+                    row,
+                    ci: model.ci(),
+                    preview: preview.as_ref(),
+                    comparison: comparison.as_ref(),
+                    bar: model.bar().view(true),
+                    confirmation: model.bar().confirmation(row),
+                },
+                &self.pull_requests_handler(cx),
+            ),
+            None => pull_request_detail_empty(),
+        };
+        pull_request_detail_pane(self.pull_request_detail.width(), body)
+    }
+
+    fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
+        Self::comparison_handler(&cx.entity())
+    }
+
+    pub fn comparison_handler(entity: &Entity<Self>) -> RepositoryPullRequestsHandler {
+        Self::bind(entity, Self::pull_requests_action)
+    }
+
+    pub fn review_comparison(&self, number: u64) -> Option<ComparisonView> {
+        self.repository_pull_requests.comparison_view_for(number)
+    }
+}

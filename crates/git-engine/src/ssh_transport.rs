@@ -74,12 +74,14 @@ const HOOK_ALLOW_ENV: &str = "GITVANE_HOOK_ALLOW";
 const HOOK_DENY_ENV: &str = "GITVANE_HOOK_DENY";
 const HOOK_DONE_ENV: &str = "GITVANE_HOOK_DONE";
 const HOOK_FAILED_ENV: &str = "GITVANE_HOOK_FAILED";
+const HOOK_STDERR_ENV: &str = "GITVANE_HOOK_STDERR";
 const USER_HOOK_ENV: &str = "GITVANE_USER_PRE_PUSH";
 const HOOK_READY_FILE: &str = "ready";
 const HOOK_ALLOW_FILE: &str = "allow";
 const HOOK_DENY_FILE: &str = "deny";
 const HOOK_DONE_FILE: &str = "done";
 const HOOK_FAILED_FILE: &str = "failed";
+const HOOK_STDERR_FILE: &str = "stderr";
 const HOOK_EXECUTABLE_MODE: u32 = 0o700;
 const HOOK_EXECUTABLE_BITS: u32 = 0o111;
 const NO_PRUNE_FLAG: &str = "--no-prune";
@@ -148,8 +150,7 @@ const SSH_IDENTITY_KEY: &str = "identityfile ";
 const MAX_SSH_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_ADVERTISEMENT_BYTES: u64 = 4096;
 const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
-const SSH_AGENT_COMMAND_PREFIX: &str = "ssh -o IdentityAgent=";
-const SSH_AGENT_COMMAND_SUFFIX: &str = " -o BatchMode=yes";
+const SSH_BATCH_COMMAND: &str = "ssh -o BatchMode=yes";
 const GIT_SSH_VARIANT: &str = "GIT_SSH_VARIANT";
 const OPENSSH_VARIANT: &str = "ssh";
 const NO_FOLLOW_TAGS_FLAG: &str = "--no-follow-tags";
@@ -187,9 +188,7 @@ const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const UPLOAD_PACK_FLAG: &str = "--upload-pack=";
 const ADVERTISEMENT_SEPARATOR: char = '\t';
 const PATH_SEPARATOR: char = '/';
-const SHELL_QUOTE: char = '\'';
-const SHELL_ESCAPED_QUOTE: &str = "'\\''";
-const STAGING_LOCK_WAIT: Duration = Duration::from_secs(2);
+const STAGING_LOCK_WAIT: Duration = Duration::from_secs(15);
 
 pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
     Ok(
@@ -197,6 +196,7 @@ pub(super) fn is_ssh(url: &str) -> Result<bool, Error> {
     )
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct TransportTarget<'a> {
     pub(super) repo_path: &'a str,
     pub(super) url: &'a str,
@@ -625,7 +625,7 @@ impl HookGate {
         let hook = directory.path().join(PRE_PUSH_HOOK);
         let hook_poll_seconds = POLL_INTERVAL.as_secs_f64();
         let script = format!(
-            "#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" >{SSH_EMPTY_CONFIG} 2>&1 || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n"
+            "#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" >{SSH_EMPTY_CONFIG} 2>\"${HOOK_STDERR_ENV}\" || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n"
         );
         std::fs::write(&hook, script).map_err(|_| hook_gate_failed())?;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
@@ -639,8 +639,10 @@ impl HookGate {
         repo: &Repository,
         command: &mut Command,
         environment: crate::GitEnvironmentPolicy,
+        skip_user_hook: bool,
     ) -> Result<Option<PushWarning>, Error> {
         let (user_hook, warning) = user_pre_push_hook(repo, environment)?;
+        let user_hook = if skip_user_hook { None } else { user_hook };
         let mut hooks_path = OsString::from(HOOKS_PATH_CONFIG);
         hooks_path.push(CONFIG_ASSIGNMENT);
         hooks_path.push(self.directory.path().as_os_str());
@@ -650,6 +652,7 @@ impl HookGate {
         command.env(HOOK_DENY_ENV, self.directory.path().join(HOOK_DENY_FILE));
         command.env(HOOK_DONE_ENV, self.directory.path().join(HOOK_DONE_FILE));
         command.env(HOOK_FAILED_ENV, self.directory.path().join(HOOK_FAILED_FILE));
+        command.env(HOOK_STDERR_ENV, self.directory.path().join(HOOK_STDERR_FILE));
         if let Some(user_hook) = user_hook {
             command.env(USER_HOOK_ENV, user_hook);
         } else {
@@ -684,6 +687,12 @@ impl HookGate {
 
     fn user_hook_failed(&self) -> bool {
         self.directory.path().join(HOOK_FAILED_FILE).exists()
+    }
+
+    fn user_hook_stderr(&self) -> Result<String, Error> {
+        let file = File::open(self.directory.path().join(HOOK_STDERR_FILE))
+            .map_err(|_| hook_gate_failed())?;
+        crate::command_failure::bounded_hook_output(file).map_err(|_| hook_gate_failed())
     }
 }
 
@@ -798,6 +807,7 @@ fn user_pre_push_hook(
 
 fn run_push(
     gate: &HookGate,
+    remote_name: &str,
     command: &mut Command,
     interactive: bool,
     expect_hook: bool,
@@ -809,7 +819,11 @@ fn run_push(
         gate.deny()?;
     }
     if gate.user_hook_failed() {
-        return Err(Error::Validation { reason: crate::pre_push_hook::FAILED.to_owned() });
+        return Err(Error::PushHookRejected {
+            remote_name: remote_name.to_owned(),
+            hook: PRE_PUSH_HOOK.to_owned(),
+            stderr: gate.user_hook_stderr()?,
+        });
     }
     result?;
     if expect_hook && !gate.completed.get() {
@@ -842,23 +856,14 @@ pub(super) fn push(
     let TransportTarget { repo_path, url, environment } = target;
     let PushRefs { local_oid, source_ref, destination_ref, is_tag } = refs;
     let branch_name = push_target.destination_branch;
-    let policy = authorize(source, url, RemoteIntent::Push)?;
-    if matches!(&policy, SshTransport::UserConfig) {
-        prepare(repo, url)?;
-    }
-    sweep_stale_staging_if_idle(repo)?;
-    let interactive = source.interactive_credentials();
-    let advertised_oid = advertised(
+    let (policy, interactive, advertised_oid) = advertise_prepared(
         repo,
-        repo_path,
+        target,
         remote_name,
-        url,
         AdvertisedRef { name: destination_ref, is_tag },
-        interactive,
-        &policy,
-        environment,
+        RemoteIntent::Push,
+        source,
     )?;
-    source.authenticated();
     if push_target.expected_oid.is_some() && advertised_oid != push_target.expected_oid {
         return Err(Error::PushRejected {
             remote_name: remote_name.to_owned(),
@@ -876,6 +881,7 @@ pub(super) fn push(
                     branch_name: branch_name.to_owned(),
                     local_oid: local_oid.to_string(),
                     advertised_remote_oid: Some(remote_oid.to_string()),
+                    remote_oid: remote_oid.to_string(),
                     warnings: Vec::new(),
                 });
             }
@@ -901,9 +907,13 @@ pub(super) fn push(
             local_oid: local_oid.to_string(),
         });
     }
+    let up_to_date = advertised_oid == Some(local_oid);
+    if up_to_date {
+        checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
+    }
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
-    let warning = gate.configure(repo, &mut command, environment)?;
+    let warning = gate.configure(repo, &mut command, environment, push_target.no_verify)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
     if push_target.force && push_target.expected_oid.is_none() {
         command.arg(FORCE_FLAG);
@@ -917,8 +927,9 @@ pub(super) fn push(
         .arg(ARGUMENT_END)
         .arg(remote_name)
         .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{destination_ref}"));
-    run_push(&gate, &mut command, interactive, advertised_oid != Some(local_oid), checkpoint)
-        .map_err(|error| {
+    let expect_hook = !up_to_date;
+    run_push(&gate, remote_name, &mut command, interactive, expect_hook, checkpoint).map_err(
+        |error| {
             classify_push_error(
                 error,
                 url,
@@ -928,14 +939,55 @@ pub(super) fn push(
                 local_oid,
                 advertised_oid,
             )
-        })?;
+        },
+    )?;
     Ok(PushOutcome {
         remote_name: remote_name.to_owned(),
         branch_name: branch_name.to_owned(),
         local_oid: local_oid.to_string(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+        remote_oid: local_oid.to_string(),
         warnings: warning.into_iter().collect(),
     })
+}
+
+fn advertise_prepared(
+    repo: &Repository,
+    target: TransportTarget<'_>,
+    remote_name: &str,
+    advertised_ref: AdvertisedRef<'_>,
+    intent: RemoteIntent,
+    source: &dyn CredentialSource,
+) -> Result<(SshTransport, bool, Option<Oid>), Error> {
+    let policy = authorize(source, target.url, intent)?;
+    if matches!(&policy, SshTransport::UserConfig) {
+        prepare(repo, target.url)?;
+    }
+    if intent == RemoteIntent::Push {
+        sweep_stale_staging_if_idle(repo)?;
+    }
+    let interactive = source.interactive_credentials();
+    let observed = advertised(repo, target, remote_name, advertised_ref, interactive, &policy)?;
+    source.authenticated();
+    Ok((policy, interactive, observed))
+}
+
+pub(super) fn tip(
+    repo: &Repository,
+    target: TransportTarget<'_>,
+    remote_name: &str,
+    branch_ref: &str,
+    source: &dyn CredentialSource,
+) -> Result<Option<Oid>, Error> {
+    let (_, _, observed) = advertise_prepared(
+        repo,
+        target,
+        remote_name,
+        AdvertisedRef { name: branch_ref, is_tag: false },
+        RemoteIntent::Push,
+        source,
+    )?;
+    Ok(observed)
 }
 
 pub(super) fn delete(
@@ -951,23 +1003,14 @@ pub(super) fn delete(
     let branch_name = branch_ref
         .strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX)
         .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
-    let policy = authorize(source, url, RemoteIntent::Push)?;
-    if matches!(&policy, SshTransport::UserConfig) {
-        prepare(repo, url)?;
-    }
-    sweep_stale_staging_if_idle(repo)?;
-    let interactive = source.interactive_credentials();
-    let observed = advertised(
+    let (policy, interactive, observed) = advertise_prepared(
         repo,
-        repo_path,
+        target,
         remote_name,
-        url,
         AdvertisedRef { name: branch_ref, is_tag: false },
-        interactive,
-        &policy,
-        environment,
+        RemoteIntent::Push,
+        source,
     )?;
-    source.authenticated();
     if let Some(expected) = expected_oid
         && observed != Some(expected)
     {
@@ -982,21 +1025,19 @@ pub(super) fn delete(
         .ok_or_else(|| Error::GitRefNotFound { operation: PUSH, git_ref: branch_ref.to_owned() })?;
     let mut command = git(repo_path, interactive, &policy, environment)?;
     let gate = HookGate::new(repo)?;
-    let warning = gate.configure(repo, &mut command, environment)?;
+    let warning = gate.configure(repo, &mut command, environment, false)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
     command.arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{deleted_oid}"));
     command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{REFSPEC_SEPARATOR}{branch_ref}"));
-    if let Err(error) = run_push(&gate, &mut command, interactive, true, checkpoint) {
+    if let Err(error) = run_push(&gate, remote_name, &mut command, interactive, true, checkpoint) {
         if matches!(&error, Error::Git { .. } | Error::RemoteTransport { .. }) {
             let current_oid = advertised(
                 repo,
-                repo_path,
+                target,
                 remote_name,
-                url,
                 AdvertisedRef { name: branch_ref, is_tag: false },
                 interactive,
                 &policy,
-                environment,
             )?;
             if current_oid != Some(deleted_oid) {
                 return Err(Error::RemoteBranchDeleteRefused {
@@ -1017,11 +1058,18 @@ pub(super) fn delete(
             observed,
         ));
     }
+    let mut warnings: Vec<_> = warning.into_iter().collect();
+    if !matches!(
+        super::tracking_refs_match(repo, remote_name, branch_ref, None, environment),
+        Ok(true)
+    ) {
+        warnings.push(PushWarning::TrackingRefStale);
+    }
     Ok(DeleteRemoteBranchOutcome {
         remote_name: remote_name.to_owned(),
         branch_name: branch_name.to_owned(),
         deleted_remote_oid: deleted_oid.to_string(),
-        warnings: warning.into_iter().collect(),
+        warnings,
     })
 }
 
@@ -1059,10 +1107,6 @@ fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
     (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
 }
 
-fn shell_quoted(value: &str) -> String {
-    format!("{SHELL_QUOTE}{}{SHELL_QUOTE}", value.replace(SHELL_QUOTE, SHELL_ESCAPED_QUOTE))
-}
-
 fn git(
     repo_path: &str,
     interactive: bool,
@@ -1083,10 +1127,7 @@ fn git(
         command.env(SSH_AGENT_VARIABLE, socket);
         command.env_remove(GIT_SSH);
         command.env(GIT_SSH_VARIANT, OPENSSH_VARIANT);
-        command.env(
-            GIT_SSH_COMMAND,
-            format!("{SSH_AGENT_COMMAND_PREFIX}{}{SSH_AGENT_COMMAND_SUFFIX}", shell_quoted(socket)),
-        );
+        command.env(GIT_SSH_COMMAND, SSH_BATCH_COMMAND);
     }
     Ok(command)
 }
@@ -1178,7 +1219,12 @@ fn classify_failure(operation: &'static str, stderr: &[u8]) -> Error {
         NO_SUCH_REMOTE,
     ];
     let Some(detail) = markers.iter().find(|marker| local.contains(**marker)).copied() else {
-        return transport_failed();
+        let tail = shared_errors::StderrTail::from_stderr(stderr);
+        return if tail.as_str().is_empty() {
+            transport_failed()
+        } else {
+            Error::Git { operation, detail: tail.to_string() }
+        };
     };
     Error::Git { operation, detail: detail.to_owned() }
 }
@@ -1195,7 +1241,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
                 Some(TransportCause::HostKey)
             }
             REPOSITORY_NOT_FOUND => Some(TransportCause::RepositoryNotFound),
-            _ => Some(TransportCause::Protocol),
+            _ => return error,
         },
         Error::RemoteTransport { reason } if *reason == SSH_TRANSPORT_FAILED => {
             Some(TransportCause::Protocol)
@@ -1511,17 +1557,15 @@ fn drain(
     Ok(progress)
 }
 
-#[expect(clippy::too_many_arguments, reason = "the host states the git environment policy")]
 fn advertised(
     repo: &Repository,
-    repo_path: &str,
+    target: TransportTarget<'_>,
     remote_name: &str,
-    url: &str,
     advertised_ref: AdvertisedRef<'_>,
     interactive: bool,
     policy: &SshTransport,
-    environment: crate::GitEnvironmentPolicy,
 ) -> Result<Option<Oid>, Error> {
+    let TransportTarget { repo_path, url, environment } = target;
     let AdvertisedRef { name: branch_ref, is_tag } = advertised_ref;
     let mut command = git(repo_path, interactive, policy, environment)?;
     command.arg(LS_REMOTE).arg(if is_tag { TAGS_FLAG } else { HEADS_FLAG });

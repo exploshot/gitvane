@@ -26,7 +26,7 @@ fn git(path: &Path, args: &[&str]) {
 }
 
 #[test]
-fn commits_in_distinct_linked_worktrees_wait_and_both_succeed() {
+fn commits_in_distinct_linked_worktrees_do_not_contend_and_both_succeed() {
     let fixture = repository();
     let first = fixture.temp.path().join("first-worktree");
     let second = fixture.temp.path().join("second-worktree");
@@ -86,13 +86,13 @@ fn commits_in_distinct_linked_worktrees_wait_and_both_succeed() {
         .spawn()
         .unwrap();
     let deadline = Instant::now() + HOOK_WAIT;
-    while !contended.is_file() && Instant::now() < deadline {
-        if let Some(status) = second_child.try_wait().unwrap() {
-            panic!("second commit exited before contending for the lease: {status}");
-        }
+    let mut second_exit = None;
+    while second_exit.is_none() && Instant::now() < deadline {
+        second_exit = second_child.try_wait().unwrap();
         thread::yield_now();
     }
-    assert!(contended.is_file(), "second commit did not contend for the held lease");
+    assert!(second_exit.is_some(), "second commit waited on the other worktree's lease");
+    assert!(!contended.exists(), "distinct worktree leases must not contend");
     fs::write(&release, "").unwrap();
     let first_status = first_child.wait_with_output().unwrap();
     let second_status = second_child.wait_with_output().unwrap();

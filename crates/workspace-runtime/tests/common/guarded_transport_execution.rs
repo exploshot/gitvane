@@ -15,7 +15,7 @@ const LEASE_CAPACITY: usize = 2;
 
 fn gate(scope: Arc<RepositoryScope>) -> Result<Arc<dyn MutationAdmission>, Error> {
     let leases = Arc::new(
-        LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock))
             .map_err(|reason| Error::Validation { reason: reason.to_string() })?,
     );
     Ok(Arc::new(LeaseMutationAdmission::new(scope, leases)))
@@ -31,7 +31,12 @@ pub async fn execute_transport(
 ) -> Result<TransportResult, Error> {
     let admission = Arc::new(scope.admit(&path)?);
     let gate = gate(scope.clone())?;
-    let authority = TransportAuthority::new(scope, admission, credentials);
+    let authority = TransportAuthority::new(
+        scope,
+        admission,
+        credentials,
+        workspace_runtime::app_data::app_data_dir().unwrap(),
+    );
     execute_admitted_guarded_transport(
         authority,
         scheduler,

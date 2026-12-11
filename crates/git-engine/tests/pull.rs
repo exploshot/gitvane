@@ -21,6 +21,15 @@ const CALLER_PULL_REBASE_CASE: &str = "GITVANE_CALLER_PULL_REBASE_CASE";
 const CALLER_PULL_UPSTREAM_CASE: &str = "GITVANE_CALLER_PULL_UPSTREAM_CASE";
 const CALLER_PULL_REMOTE_CONFIG: &str = "branch.main.remote";
 const PULL_CONFIG_OUTPUT_LIMIT_BYTES: usize = 64 * 1024;
+const FAST_FORWARD_REFLOG: &str = "pull: Fast-forward";
+const PULL_REBASE_FINISH_REFLOG_PREFIX: &str = "pull --rebase (finish)";
+const START_MARKER_SUBJECT: &str = "note (start) marker";
+const HEAD_REFERENCE: &str = "HEAD";
+const START_MARKER_FILE: &str = "start-marker.txt";
+const RESOLVED_CONTENT: &str = "resolved conflict\n";
+const TICKET_ID_MARKER: &str = "NGG-";
+const UNTRACKED_FILE: &str = "untracked-note.txt";
+const UNTRACKED_CONTENT: &str = "untracked\n";
 
 #[test]
 fn caller_pull_upstream_and_refspec_match_stock_git() {
@@ -66,6 +75,7 @@ fn caller_pull_upstream_and_refspec_match_stock_git() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::HonourCaller,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, PullStatus::FastForwarded);
@@ -137,6 +147,7 @@ fn pull(fixture: &BareRemoteFixture, policy: PullPolicy) -> shared_types::PullOu
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap()
 }
@@ -434,6 +445,7 @@ fn dirty_fast_forward_uses_the_checked_commit_when_tracking_advances() {
             false
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(later.get().is_some());
@@ -476,6 +488,7 @@ fn dirty_fast_forward_refuses_a_branch_switch_after_preflight() {
             false
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(switched.get());
@@ -574,6 +587,7 @@ fn native_rebase_run_refuses_a_paused_rebase_without_losing_staged_resolution() 
         &upstream.to_string(),
         &head.to_string(),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(result, Err(Error::RebaseInProgress)), "{result:?}");
@@ -605,6 +619,7 @@ fn gui_pull_conflict_restores_original_checkout() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(result, Err(Error::RebaseConflict { .. })), "{result:?}");
@@ -1024,6 +1039,7 @@ fn cancellation_before_and_after_fetch_never_moves_head() {
         &source,
         &|| true,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(cancelled.status, PullStatus::Cancelled);
@@ -1037,6 +1053,7 @@ fn cancellation_before_and_after_fetch_never_moves_head() {
             fixture.local.refname_to_id("refs/remotes/origin/main").unwrap() == target
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(outcome.status, PullStatus::Cancelled);
@@ -1057,6 +1074,7 @@ fn remote_failure_is_reported_without_resetting_the_checkout() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Transport { .. }), "expected typed transport error: {error:?}");
@@ -1093,6 +1111,7 @@ fn fast_forward_respects_concurrent_head_lock_and_can_retry_publication() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1107,6 +1126,7 @@ fn fast_forward_respects_concurrent_head_lock_and_can_retry_publication() {
         path(&fixture),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, target.to_string());
@@ -1136,6 +1156,7 @@ fn checkout_switch_during_fetch_cannot_publish_into_the_other_branch() {
             false
         },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert!(switched.get());
@@ -1165,6 +1186,7 @@ fn fast_forward_ref_publication_failure_retains_a_discoverable_retry() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1185,6 +1207,7 @@ fn fast_forward_ref_publication_failure_retains_a_discoverable_retry() {
         path(&fixture),
         pause,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, target.to_string());
@@ -1243,6 +1266,7 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap_err();
     assert!(matches!(error, Error::Rebase { .. }));
@@ -1258,6 +1282,7 @@ fn fast_forward_refuses_to_overwrite_a_colliding_ignored_file() {
         &Credentials::default(),
         &|| false,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let target_oid = target.to_string();
@@ -1332,4 +1357,143 @@ fn caller_pull_remote_name_rejects_oversized_config_output() {
             limit: PULL_CONFIG_OUTPUT_LIMIT_BYTES,
         }
     ));
+}
+
+fn branch_reflog_messages(fixture: &BareRemoteFixture) -> Vec<String> {
+    let reflog = fixture.local.reflog(MAIN_REF).unwrap();
+    reflog.iter().map(|entry| entry.message().unwrap().unwrap().to_owned()).collect()
+}
+
+fn assert_no_ticket_ids(messages: &[String]) {
+    assert!(!messages.is_empty());
+    assert!(messages.iter().all(|message| !message.contains(TICKET_ID_MARKER)), "{messages:?}");
+}
+
+#[test]
+fn clean_fast_forward_pull_writes_git_compatible_reflog_message() {
+    let fixture = BareRemoteFixture::new("pull-reflog-fast-forward");
+    let entries_before = branch_reflog_messages(&fixture).len();
+    fixture.advance_remote();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages.len() > entries_before);
+    assert_eq!(messages[0], FAST_FORWARD_REFLOG);
+    assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn dirty_fast_forward_pull_writes_git_compatible_reflog_message() {
+    let fixture = BareRemoteFixture::new("pull-reflog-dirty-fast-forward");
+    let entries_before = branch_reflog_messages(&fixture).len();
+    write_file(fixture.local.workdir().unwrap(), UNTRACKED_FILE, UNTRACKED_CONTENT);
+    fixture.advance_remote();
+    assert_eq!(pull(&fixture, PullPolicy::FastForwardOnly).status, PullStatus::FastForwarded);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages.len() > entries_before);
+    assert_eq!(messages[0], FAST_FORWARD_REFLOG);
+    assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn rebase_pull_writes_git_style_pull_rebase_finish_reflog_message() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase");
+    configure_committer(&fixture.local);
+    let before = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    write_file(fixture.local.workdir().unwrap(), "local.txt", "local\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new("local.txt")).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, "local", Some(before));
+    let entries_before = branch_reflog_messages(&fixture).len();
+    fixture.advance_remote();
+    assert_eq!(pull(&fixture, PullPolicy::Rebase).status, PullStatus::Rebased);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages.len() > entries_before);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
+}
+
+fn pause_on_conflicting_pull_rebase(fixture: &BareRemoteFixture) {
+    configure_committer(&fixture.local);
+    fixture.diverge();
+    assert_eq!(pull(fixture, PullPolicy::Rebase).status, PullStatus::Paused);
+    assert_eq!(fixture.local.state(), git2::RepositoryState::RebaseInteractive);
+    assert!(!git_engine::get_merge_conflicts(path(fixture)).unwrap().is_empty());
+}
+
+#[test]
+fn continuing_a_conflicted_pull_rebase_keeps_the_pull_reflog_action() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase-continue");
+    pause_on_conflicting_pull_rebase(&fixture);
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, RESOLVED_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    git_engine::continue_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn skipping_a_conflicted_pull_rebase_commit_keeps_the_pull_reflog_action() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase-skip");
+    pause_on_conflicting_pull_rebase(&fixture);
+    git_engine::skip_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
+}
+
+#[test]
+fn replayed_subject_containing_the_start_marker_keeps_the_pull_reflog_action() {
+    let fixture = BareRemoteFixture::new("pull-reflog-rebase-start-marker-subject");
+    configure_committer(&fixture.local);
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    write_file(fixture.local.workdir().unwrap(), START_MARKER_FILE, "marker\n");
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(START_MARKER_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, START_MARKER_SUBJECT, Some(parent));
+    pause_on_conflicting_pull_rebase(&fixture);
+    let paused_messages = head_reflog_messages(&fixture);
+    assert!(
+        paused_messages.iter().any(|message| message.contains(START_MARKER_SUBJECT)),
+        "{paused_messages:?}"
+    );
+    write_file(fixture.local.workdir().unwrap(), TRACKED_FILE, RESOLVED_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(TRACKED_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    git_engine::continue_native_rebase(
+        path(&fixture),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    let messages = branch_reflog_messages(&fixture);
+    assert!(messages[0].starts_with(PULL_REBASE_FINISH_REFLOG_PREFIX), "{messages:?}");
+    assert_no_ticket_ids(&messages);
+}
+
+fn head_reflog_messages(fixture: &BareRemoteFixture) -> Vec<String> {
+    let reflog = fixture.local.reflog(HEAD_REFERENCE).unwrap();
+    reflog.iter().map(|entry| entry.message().unwrap().unwrap().to_owned()).collect()
 }

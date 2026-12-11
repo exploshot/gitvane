@@ -1,13 +1,25 @@
 #!/usr/bin/env python3
 import argparse
+import copy
+import contextvars
+from contextlib import ExitStack, contextmanager
+import ctypes
+import errno
 import fcntl
+import hashlib
+import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
+import select
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -15,15 +27,63 @@ from urllib.parse import urlparse
 
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
-PROBE_DEFAULT_SECONDS = 5
+PROBE_DEFAULT_SECONDS = 120
+CONTAINER_INSPECT_FIELDS = ('{{.State.Running}}', '{{.HostConfig.NetworkMode}}', '{{len .NetworkSettings.Networks}}')
+CONTAINER_INSPECT_FORMAT = ' '.join(CONTAINER_INSPECT_FIELDS)
+NO_NETWORK_MODE = 'none'
+SHARED_NETWORK_PREFIX = 'container:'
+ENGINE_RESOLVE_NAME = 'registry.dagger.io'
+ENGINE_RESOLVER = ('getent', 'hosts', ENGINE_RESOLVE_NAME)
+EXEC_UNAVAILABLE_STATUSES = (126, 127)
+SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
+SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
+SIGNAL_WAKEUP_FD = contextvars.ContextVar('gate_signal_wakeup_fd', default=None)
 POLL_SECONDS = 1
+SILENCE_POLL_DIVISOR = 4
+BUSY_STATUS = 17
 STOP_SECONDS = 3
+KILL_WAIT_SECONDS = 0.2
+POST_VERDICT_TERM_SECONDS = 0.2
+POST_EXIT_DRAIN_SECONDS = 1
+DIAGNOSTIC_WRITE_SECONDS = 0.2
+NESTED_CLEANUP_SECONDS = (DIAGNOSTIC_WRITE_SECONDS + POST_VERDICT_TERM_SECONDS
+                          + POST_EXIT_DRAIN_SECONDS)
+PIPE_LINK_FORMAT = 'pipe:[{}]'
 OUTPUT_CHUNK_BYTES = 65536
+FILE_PERMISSION_MASK = 0o777
+AT_FDCWD = -100
+RENAME_EXCHANGE = 2
 RED = 'GATE RED'
-STALLED = 'GATE STALLED'
+GREEN = 'GATE GREEN'
 ROOT = Path(__file__).resolve().parents[2]
+GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
 EXECUTABLE_GIT_MODE = '100755'
+GITLINK_MODE = b'160000'
+GATE_MODULE = 'ci'
+LINUX_PROC = Path('/proc')
+LINUX_PROC_STATE_FIELD = 0
+LINUX_PROC_PARENT_FIELD = 1
+LINUX_PROC_GROUP_FIELD = 2
+LINUX_PROC_SESSION_FIELD = 3
+LINUX_PROC_NUMERIC_FIELDS = (LINUX_PROC_PARENT_FIELD, LINUX_PROC_GROUP_FIELD,
+                             LINUX_PROC_SESSION_FIELD)
+DEAD_PROCESS_STATES = {b'Z', b'X', b'x'}
+UNKNOWN_LINUX_MEMBER = object()
+MODULE_FLAGS = ('-m', '--mod')
+SOURCE_ARGUMENT = '--source=.'
+FAST_GATE_LOG = '.gate.fast.log'
+FAST_GATE_STAMP = '.gate.fast.sha'
+ENV_FILES = ('.env.dagger', '.env.dagger.local')
+ENV_READER = ROOT / 'tools/ci/read_dagger_var.py'
+FLAKE = ROOT / 'flake.nix'
+ENGINE_VERSION = re.compile(r'^\s*daggerVersion = "([^"]+)";\s*$', re.MULTILINE)
+PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
+CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
+CACHE_SLOT_OPTION = '--cache-slot='
+VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=')
+VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
+VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', *VERIFY_LANE_OPTIONS)
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -34,18 +94,229 @@ def verdict(path, state, message):
 
 def probe_seconds():
     seconds = float(os.environ.get('GATE_PROBE_SECONDS', PROBE_DEFAULT_SECONDS))
-    if seconds <= 0:
-        raise ValueError('GATE_PROBE_SECONDS must be positive')
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError('GATE_PROBE_SECONDS must be a finite positive number')
     return seconds
+
+
+class GateSilenceTimeout(Exception):
+    pass
+
+
+class GateInterrupted(Exception):
+    def __init__(self, signum):
+        self.signum = signum
+
+
+class GitRepositoryUnavailable(RuntimeError):
+    pass
+
+
+def bounded_seconds():
+    deadline = SILENCE_DEADLINE.get()
+    seconds = probe_seconds()
+    if deadline is not None:
+        seconds = min(seconds, deadline - time.monotonic())
+    if seconds <= 0:
+        raise GateSilenceTimeout('Gate silence bound expired during preflight')
+    return seconds
+
+
+def bounded_probe_seconds():
+    seconds = probe_seconds()
+    deadline = SILENCE_DEADLINE.get()
+    if deadline is None:
+        return seconds, False
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise GateSilenceTimeout('Gate silence bound expired during preflight')
+    if remaining < seconds:
+        timeout = (max(0, remaining - KILL_WAIT_SECONDS)
+                   if remaining < 2 * KILL_WAIT_SECONDS else remaining)
+        return timeout, True
+    return seconds, False
+
+
+@contextmanager
+def alarm_blocked():
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    try:
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
+@contextmanager
+def preparation_deadline():
+    deadline = SILENCE_DEADLINE.get()
+    if deadline is None:
+        raise ValueError('Verification preparation requires a silence deadline')
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    previous_timer = signal.getitimer(signal.ITIMER_REAL)
+    started = time.monotonic()
+    preparing = True
+
+    def expired(_signum, _frame):
+        if preparing:
+            raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
+
+    def finish():
+        nonlocal preparing
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        preparing = False
+        if time.monotonic() >= deadline:
+            raise GateSilenceTimeout('Gate silence bound expired during verification preparation')
+
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
+    try:
+        yield finish
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_timer[0] > 0:
+            elapsed = time.monotonic() - started
+            signal.setitimer(signal.ITIMER_REAL,
+                             max(previous_timer[0] - elapsed, 0.000001), previous_timer[1])
+
+
+def start_child(command, **options):
+    bounded_seconds()
+    process = None
+    try:
+        record_session = options.pop('record_session', True)
+        environment = options.get('env')
+        child_environment = os.environ if environment is None else environment
+        sessions = child_environment.get('GATE_CHILD_SESSIONS') if record_session else None
+        if sessions is not None:
+            command = [sys.executable, str(Path(__file__).resolve()), 'session-exec',
+                       '--sessions', sessions, '--', *command]
+        with alarm_blocked():
+            process = subprocess.Popen(command, start_new_session=True, **options)
+        return process
+    except BaseException:
+        if process is not None:
+            stop(process)
+        raise
+
+
+def stop_probe(process, error, outer_limited):
+    try:
+        if isinstance(error, subprocess.TimeoutExpired) and outer_limited:
+            stop(process, deadline=time.monotonic())
+        elif isinstance(error, subprocess.TimeoutExpired) and process.poll() is not None:
+            stop(process, deadline=time.monotonic() + STOP_SECONDS)
+        else:
+            stop(process)
+    finally:
+        if process.stdout is not None:
+            process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+
+
+@alarm_blocked()
+def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
+                  text=False, check=False):
+    process = None
+    outer_limited = False
+    try:
+        process = start_child(command, stdout=stdout, stderr=subprocess.PIPE,
+                              env=environment, cwd=cwd, text=text)
+        timeout, outer_limited = bounded_probe_seconds()
+        stdout, stderr = process.communicate(timeout=timeout)
+        result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+        if check:
+            result.check_returncode()
+        return result
+    except BaseException as error:
+        if process is not None:
+            try:
+                if isinstance(error, subprocess.TimeoutExpired) and outer_limited:
+                    log = SILENCE_LOG.get()
+                    if log is not None:
+                        verdict(log, RED, 'Gate silence bound expired during preflight')
+            finally:
+                stop_probe(process, error, outer_limited)
+        if isinstance(error, subprocess.TimeoutExpired) and (outer_limited or
+                (SILENCE_DEADLINE.get() is not None
+                 and time.monotonic() >= SILENCE_DEADLINE.get())):
+            raise GateSilenceTimeout('Gate silence bound expired during preflight') from error
+        raise
+
+
+def dagger_variable(name):
+    try:
+        result = probe_command([sys.executable, str(ENV_READER), name, *ENV_FILES], check=True)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(f'Cannot read {name} from Dagger settings') from error
+    value = result.stdout.decode().strip()
+    if value in {'__INVALID_DAGGER_VAR__', '__MISSING_DAGGER_MAIN_WORKTREE__'}:
+        raise ValueError(f'Invalid Dagger settings for {name}: {value}')
+    return value
+
+
+def routed_engine(args):
+    environment = os.environ
+    engine = args.engine or environment.get('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
+    optional_empty = environment.get('DAGGER_ENGINE_OPTIONAL') == 'yes' and not engine
+    settings_available = (ROOT / '.git').exists() or any((ROOT / name).exists() for name in ENV_FILES)
+    if not engine and settings_available and not optional_empty:
+        engine = dagger_variable('_EXPERIMENTAL_DAGGER_RUNNER_HOST')
+    docker_host = args.docker_host
+    if not args.engine and not docker_host:
+        docker_host = environment.get('DOCKER_HOST')
+        if not docker_host and settings_available:
+            docker_host = dagger_variable('DOCKER_HOST')
+    if not engine and not optional_empty:
+        version = ENGINE_VERSION.search(FLAKE.read_text())
+        if version is None:
+            raise ValueError('Cannot read daggerVersion from flake.nix')
+        engine = f'docker-image://registry.dagger.io/engine:v{version.group(1)}'
+        docker_host = ''
+    return engine, docker_host
+
+
+def managed_environment(args):
+    environment = os.environ.copy()
+    engine, docker_host = routed_engine(args)
+    if not docker_host:
+        environment.pop('DOCKER_HOST', None)
+    if docker_host:
+        environment['DOCKER_HOST'] = docker_host
+    environment['_EXPERIMENTAL_DAGGER_RUNNER_HOST'] = engine
+    if getattr(args, 'action', None) in ('verify', 'run'):
+        failure = hook_index_check() or nix_check() or engine_check(engine, docker_host, environment)
+    elif engine.startswith('docker-image://'):
+        failure = engine_check(engine, docker_host, environment)
+    else:
+        failure = None
+    if failure:
+        raise ValueError(failure)
+    shell = probe_command(['nix', 'develop', '--command', 'env', '-0'], environment)
+    if shell.returncode:
+        raise ValueError(f'Nix dev shell failed ({shell.stderr.decode(errors="replace")})')
+    entries = shell.stdout.split(b'\0')
+    if not entries or entries[-1] != b'':
+        raise ValueError('Nix dev shell returned invalid environment')
+    result = {}
+    for entry in entries[:-1]:
+        key, separator, value = entry.partition(b'=')
+        if not separator or not key:
+            raise ValueError('Nix dev shell returned invalid environment')
+        result[os.fsdecode(key)] = os.fsdecode(value)
+    return result
 
 
 def nix_check(socket_path=NIX_SOCKET):
     if not socket_path.is_socket():
         return f'Nix daemon socket {socket_path} is unavailable; recover: {NIX_RECOVERY}'
     try:
-        result = subprocess.run(['nix', 'store', 'ping', '--store', 'daemon'],
-                                capture_output=True, text=True, timeout=probe_seconds(),
-                                check=False)
+        result = probe_command(['nix', 'store', 'ping', '--store', 'daemon'])
     except (OSError, subprocess.SubprocessError) as error:
         return f'Nix daemon protocol probe failed ({error}); recover: {NIX_RECOVERY}'
     if result.returncode:
@@ -53,14 +324,13 @@ def nix_check(socket_path=NIX_SOCKET):
     return None
 
 
-def engine_check(engine, docker_host):
+def engine_check(engine, docker_host, environment=None):
     parsed = urlparse(engine)
     if not engine or parsed.scheme in {'docker-container', 'docker-image'}:
         if shutil.which('docker') is None:
             return 'Dagger engine unreachable: docker is missing; recover: start Docker and run docker info'
         try:
-            result = subprocess.run(['docker', 'info'], capture_output=True, text=True,
-                                    timeout=probe_seconds(), check=False)
+            result = probe_command(['docker', 'info'], environment)
         except (OSError, subprocess.SubprocessError) as error:
             return f'Dagger engine unreachable at {docker_host or "local Docker"} ({error}); recover: start Docker and run docker info'
         if result.returncode:
@@ -68,26 +338,59 @@ def engine_check(engine, docker_host):
         if parsed.scheme == 'docker-container':
             name = parsed.netloc or parsed.path.lstrip('/')
             try:
-                result = subprocess.run(['docker', 'inspect', '--format', '{{.State.Running}}', name],
-                                        capture_output=True, text=True, timeout=probe_seconds(),
-                                        check=False)
+                result = probe_command(
+                    ['docker', 'inspect', '--format', CONTAINER_INSPECT_FORMAT, name], environment)
             except (OSError, subprocess.SubprocessError) as error:
                 return f'Dagger engine unreachable at {engine} ({error}); recover: docker ps -a'
             if result.returncode:
                 return f'Dagger engine unreachable at {engine}; recover: docker ps -a'
-            if result.stdout.strip() != 'true':
+            fields = result.stdout.decode().split()
+            if len(fields) != len(CONTAINER_INSPECT_FIELDS):
+                return f'Dagger engine inspect of {name} returned unexpected output {fields!r}; recover: docker inspect {name}'
+            running, network_mode, network_count = fields
+            if running != 'true':
                 return f'Dagger engine unreachable at {engine}; recover: docker start {name}'
+            if network_mode == NO_NETWORK_MODE:
+                return f'Dagger engine container {name} has network mode none at {engine}; recover: recreate the container with a network'
+            if network_count == '0' and not network_mode.startswith(SHARED_NETWORK_PREFIX):
+                return f'Dagger engine container {name} has no network attached at {engine}; recover: docker network connect bridge {name}'
+            try:
+                result = probe_command(
+                    ['docker', 'exec', name, *ENGINE_RESOLVER], environment)
+            except (OSError, subprocess.SubprocessError) as error:
+                return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({error}); recover: check the container DNS'
+            if result.returncode in EXEC_UNAVAILABLE_STATUSES:
+                return f'Dagger engine container {name} cannot run {ENGINE_RESOLVER[0]} (exit {result.returncode}: {result.stderr.decode(errors="replace").strip()}); recover: docker exec {name} which {ENGINE_RESOLVER[0]}'
+            if result.returncode:
+                return f'Dagger engine container {name} cannot resolve {ENGINE_RESOLVE_NAME} ({result.stderr.decode(errors="replace").strip()}); recover: check the container DNS'
         return None
     if parsed.scheme in {'tcp', 'http', 'https'}:
         try:
-            with socket.create_connection((parsed.hostname, parsed.port), probe_seconds()):
-                return None
+            timeout = bounded_seconds()
+            completed = threading.Event()
+            failures = []
+
+            def connect():
+                try:
+                    with socket.create_connection((parsed.hostname, parsed.port), timeout):
+                        pass
+                except BaseException as error:
+                    failures.append(error)
+                finally:
+                    completed.set()
+
+            threading.Thread(target=connect, daemon=True).start()
+            if not completed.wait(timeout):
+                raise GateSilenceTimeout('Gate silence bound expired during engine resolution')
+            if failures:
+                raise failures[0]
+            return None
         except (OSError, ValueError, TypeError) as error:
             return f'Dagger engine unreachable at {engine} ({error}); recover: verify the runner host and restart the engine'
     if parsed.scheme == 'unix':
         try:
             with socket.socket(socket.AF_UNIX) as connection:
-                connection.settimeout(probe_seconds())
+                connection.settimeout(bounded_seconds())
                 connection.connect(parsed.path)
         except OSError as error:
             return f'Dagger engine unreachable at {engine} ({error}); recover: start the engine at {parsed.path}'
@@ -99,10 +402,10 @@ def hook_index_check(root=ROOT):
     hooks_dir = root / GIT_HOOKS_PATH
     try:
         hooks = {str(path.relative_to(root)) for path in hooks_dir.iterdir() if path.is_file()}
-        result = subprocess.run(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
-                                cwd=root, capture_output=True, check=True,
-                                timeout=probe_seconds())
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        result = probe_command(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
+                               cwd=root, check=True)
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
+            GateSilenceTimeout) as error:
         return f'Cannot inspect tracked git hooks at {hooks_dir} ({error})'
     if not hooks:
         return f'No git hooks found under {GIT_HOOKS_PATH}; expected at least one'
@@ -131,13 +434,199 @@ def hook_index_check(root=ROOT):
 def preflight(args):
     try:
         failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host)
-    except (OSError, subprocess.SubprocessError, ValueError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
         failure = f'Gate preflight failed ({error}); recover: check the Nix daemon and Dagger engine'
     if failure:
         verdict(args.log, RED, failure)
         print(f'gate-preflight: {failure}', file=sys.stderr)
         return 1
     return 0
+
+
+def cache_slot(value):
+    if value and CACHE_SLOT_PATTERN.fullmatch(value) is None:
+        raise ValueError('DAGGER_CACHE_SLOT must be empty or match [a-z0-9]{1,8}')
+    return value
+
+
+def cache_slot_argument(value):
+    try:
+        return cache_slot(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def lock_path(args):
+    slot = cache_slot(args.cache_slot)
+    try:
+        result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GitRepositoryUnavailable('Cannot resolve gate lock without a Git repository') from error
+    if not result.stdout.strip():
+        raise GitRepositoryUnavailable('Git repository returned an empty common directory')
+    common_dir = Path(result.stdout.strip()).resolve()
+    if not common_dir.is_dir():
+        raise GitRepositoryUnavailable(f'Git common directory is unavailable: {common_dir}')
+    docker_host = args.docker_host if urlparse(args.engine).scheme in {
+        'docker-container', 'docker-image',
+    } else ''
+    identity = f'{args.engine}\0{docker_host}'
+    if slot:
+        identity += f'\0{slot}'
+    key = hashlib.sha256(identity.encode()).hexdigest()
+    print(common_dir / f'gate.{key}.lock')
+    return 0
+
+
+def locked_shell(args):
+    if args.wait < 0:
+        print('gate-lock: TE_GATE_LOCK_WAIT must be nonnegative', file=sys.stderr)
+        return 1
+    descriptors = []
+    previous = {}
+    supervised = None
+    silence_token = None
+    log_token = None
+    session_directory = None
+    deadline = time.monotonic() + args.wait
+    owner_identity = f'{os.getpid()}:{uuid.uuid4().hex}'
+    try:
+        for path in (args.evidence_lock, args.lock):
+            descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW,
+                                 0o600)
+            descriptors.append(descriptor)
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise OSError(f'Lock path is not a regular file: {path}')
+            while True:
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                        raise
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        print(f'gate-lock: another build/verification owns the lock at {path} '
+                              f'(busy after {args.wait}s, not retrying)', file=sys.stderr)
+                        print(f'gate-lock: to wait for it, retry with: '
+                              f'TE_GATE_LOCK_WAIT=1800 make {args.goal}', file=sys.stderr)
+                        return BUSY_STATUS
+                    time.sleep(min(POLL_SECONDS, remaining))
+            metadata = (f'owner={owner_identity} worktree={Path.cwd().resolve()} '
+                        f'target={args.goal} started={time.time()}\n').encode()
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, metadata)
+        command = args.command[1:] if args.command[:1] == ['--'] else args.command
+        if not command:
+            raise ValueError('Missing shell command')
+        environment = os.environ.copy()
+        environment['GATE_LOCK_OWNER'] = owner_identity
+        environment['GATE_INHERITED_FDS'] = ','.join(map(str, descriptors))
+        session_directory = tempfile.TemporaryDirectory(prefix='gate-sessions-')
+        sessions = Path(session_directory.name) / 'children'
+        sessions.touch(mode=0o600)
+        environment['GATE_CHILD_SESSIONS'] = str(sessions)
+
+        def interrupted(signum, _frame):
+            raise GateInterrupted(signum)
+
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[signum] = signal.signal(signum, interrupted)
+        selected_log = getattr(args, 'log', None)
+        log = Path(selected_log) if selected_log else Path(f'{args.lock}.verdict.log')
+        raw = Path(f'{args.lock}.raw.log')
+        wrapper_log = Path(f'{args.lock}.supervisor.log')
+        silence_token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+        log_token = SILENCE_LOG.set(wrapper_log)
+        make_options = os.environ.get('MAKEFLAGS', '').split(' ', 1)[0]
+        dry_run = not make_options.startswith('-') and 'n' in make_options
+        if selected_log and not dry_run and args.goal in ('verify', 'verify-fast'):
+            stamp = Path('.gate.fast.sha' if args.goal == 'verify-fast' else '.gate.sha')
+            stamp.unlink(missing_ok=True)
+            verdict(log, RED, 'Gate verification has not completed')
+        supervised = argparse.Namespace(log=wrapper_log, raw=raw,
+                                        silence_seconds=getattr(args, 'silence_seconds',
+                                                                PROBE_DEFAULT_SECONDS),
+                                        stream=True, preserve_stderr=True, managed=False,
+                                        nested_gate=True, command=['bash', *command], environment=environment,
+                                        sessions=sessions, pass_fds=tuple(descriptors),
+                                        record_session=False)
+        status = run(supervised)
+        if getattr(supervised, 'process', None) is not None and not supervised.timed_out:
+            stop(supervised.process)
+        if supervised.timed_out:
+            verdict(log, RED, wrapper_log.read_text().splitlines()[1])
+        if status == 0:
+            raw.unlink(missing_ok=True)
+            wrapper_log.unlink(missing_ok=True)
+        return status
+    except GateInterrupted as error:
+        return 128 + error.signum
+    except GateSilenceTimeout as error:
+        selected_log = getattr(args, 'log', None)
+        log = Path(selected_log) if selected_log else Path(f'{args.lock}.verdict.log')
+        verdict(log, RED, str(error))
+        print(f'gate-silence: {RED}: {error}', file=sys.stderr)
+        return 1
+    except PermissionError as error:
+        selected_log = getattr(args, 'log', None)
+        log = Path(selected_log) if selected_log else Path(f'{args.lock}.verdict.log')
+        verdict(log, RED, str(error))
+        if supervised is not None and getattr(supervised, 'process_pid', None) is not None:
+            print(f'gate-lock: failed to stop process group {supervised.process_pid}: {error}',
+                  file=sys.stderr)
+        else:
+            print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as error:
+        print(f'gate-lock: failed at {path}: {error}', file=sys.stderr)
+        return 1
+    finally:
+        if session_directory is not None:
+            session_directory.cleanup()
+        if log_token is not None:
+            SILENCE_LOG.reset(log_token)
+        if silence_token is not None:
+            SILENCE_DEADLINE.reset(silence_token)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+        for descriptor in reversed(descriptors):
+            os.close(descriptor)
+
+
+def lock_held(args):
+    if 'GATE_LOCK_OWNER' not in os.environ:
+        return 1
+    try:
+        identity = os.environ['GATE_LOCK_OWNER']
+        pid_text, token = identity.split(':', 1)
+        pid = int(pid_text)
+        if pid <= 0 or not token or not alive(pid):
+            return 1
+        for path in (args.evidence_lock, args.lock):
+            independent = os.open(path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
+            try:
+                if not stat.S_ISREG(os.fstat(independent).st_mode):
+                    return 1
+                metadata = os.read(independent, 4096).decode()
+                if f'owner={identity}' not in metadata.split():
+                    print(f'gate-lock: owner identity does not match {path}', file=sys.stderr)
+                    return 1
+                try:
+                    fcntl.flock(independent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                        raise
+                else:
+                    fcntl.flock(independent, fcntl.LOCK_UN)
+                    print(f'gate-lock: owner does not hold {path}', file=sys.stderr)
+                    return 1
+            finally:
+                os.close(independent)
+        return 0
+    except (KeyError, OSError, ValueError) as error:
+        print(f'gate-lock: cannot inspect lock owner ({error})', file=sys.stderr)
+        return 1
 
 
 def owner_file(lock):
@@ -170,7 +659,59 @@ def group_alive(pgid):
         return False
     except PermissionError:
         return True
+    if sys.platform == 'linux':
+        found = False
+        try:
+            entries = tuple(LINUX_PROC.iterdir())
+        except OSError:
+            return True
+        for entry in entries:
+            if not entry.name.isdecimal():
+                continue
+            member = linux_member(entry)
+            if member is UNKNOWN_LINUX_MEMBER:
+                return True
+            if member is None or member[0] != pgid:
+                continue
+            found = True
+            if member[1] not in DEAD_PROCESS_STATES:
+                return True
+        if found:
+            return False
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
     return True
+
+
+def linux_member(entry):
+    try:
+        raw = (entry / 'stat').read_bytes()
+    except OSError:
+        return linux_unknown_or_gone(entry)
+    identity, separator, remainder = raw.rpartition(b') ')
+    if not separator or not identity.startswith(entry.name.encode() + b' ('):
+        return linux_unknown_or_gone(entry)
+    fields = remainder.split()
+    if (len(fields) <= LINUX_PROC_SESSION_FIELD or
+            len(fields[LINUX_PROC_STATE_FIELD]) != 1 or
+            any(not fields[index].isdigit() for index in LINUX_PROC_NUMERIC_FIELDS)):
+        return linux_unknown_or_gone(entry)
+    try:
+        return int(fields[LINUX_PROC_GROUP_FIELD]), fields[LINUX_PROC_STATE_FIELD]
+    except ValueError:
+        return linux_unknown_or_gone(entry)
+
+
+def linux_unknown_or_gone(entry):
+    try:
+        entry.stat()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    except OSError:
+        return UNKNOWN_LINUX_MEMBER
+    return UNKNOWN_LINUX_MEMBER
 
 
 def record_group(lock, token, pgid):
@@ -228,105 +769,820 @@ def release(args):
     return 0
 
 
-def stop(group):
+def session_exec(args):
+    command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    if not command:
+        raise ValueError('Missing session command')
+    descriptor = os.open(args.sessions, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
     try:
-        os.killpg(group.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        with os.fdopen(descriptor, 'r+', closefd=False) as registry:
+            if 'closed' in registry.read().splitlines():
+                return 1
+            registry.write(f'{os.getpid()}\n')
+            registry.flush()
+    finally:
+        os.close(descriptor)
+    os.execvpe(command[0], command, os.environ)
+
+
+def stop_registered_sessions(path, close=False):
+    descriptor = os.open(path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
     try:
-        group.wait(timeout=STOP_SECONDS)
-    except subprocess.TimeoutExpired:
-        pass
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        with os.fdopen(descriptor, 'r+', closefd=False) as registry:
+            lines = registry.read().splitlines()
+            if close and 'closed' not in lines:
+                registry.write('closed\n')
+                registry.flush()
+    finally:
+        os.close(descriptor)
+    groups = {int(line) for line in lines if line != 'closed'}
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        for group in groups:
+            try:
+                os.killpg(group, signum)
+            except ProcessLookupError:
+                pass
+
+
+@alarm_blocked()
+def stop(group, deadline=None, red_written=False):
+    if deadline is None:
+        deadline = SILENCE_DEADLINE.get()
+    grace = (STOP_SECONDS if deadline is None else
+             min(STOP_SECONDS, max(0, deadline - time.monotonic())))
+    if red_written:
+        grace = max(grace, POST_VERDICT_TERM_SECONDS)
+    if grace > 0:
+        try:
+            os.killpg(group.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            if group.poll() is None:
+                raise
+        try:
+            group.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            pass
+    expired = deadline is not None and time.monotonic() >= deadline
+    log = SILENCE_LOG.get()
+    if expired and log is not None and not red_written:
+        verdict(log, RED, 'Gate silence bound expired during process cleanup')
     try:
         os.killpg(group.pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
-    group.wait()
+    except PermissionError:
+        if group.poll() is None:
+            raise
+    try:
+        group.wait(timeout=STOP_SECONDS if red_written or deadline is None
+                   else KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired as error:
+        raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
+    if expired and not red_written:
+        raise GateSilenceTimeout('Gate silence bound expired during process cleanup')
+
+
+def run_failure(args, message):
+    if getattr(args, 'live_log', False) and Path(args.log).exists():
+        with Path(args.log).open('a') as output:
+            output.write(message + '\n')
+    else:
+        verdict(args.log, RED, message)
+
+
+def silence_seconds(value):
+    try:
+        seconds = float(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError('GATE_SILENCE_SECONDS must be a finite positive number') from error
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError('GATE_SILENCE_SECONDS must be a finite positive number')
+    return seconds
+
+
+def export_sizes(path):
+    sizes = {}
+    pending = [path]
+    while pending:
+        current = pending.pop()
+        try:
+            metadata = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(metadata.st_mode):
+            sizes[current] = metadata.st_size
+        elif stat.S_ISDIR(metadata.st_mode):
+            try:
+                pending.extend(current.iterdir())
+            except FileNotFoundError:
+                continue
+    return sizes
+
+
+@contextmanager
+def signal_wakeup():
+    with ExitStack() as descriptors:
+        reader, writer = os.pipe()
+        descriptors.callback(os.close, reader)
+        descriptors.callback(os.close, writer)
+        os.set_blocking(reader, False)
+        os.set_blocking(writer, False)
+        previous = signal.set_wakeup_fd(writer)
+        token = SIGNAL_WAKEUP_FD.set(reader)
+        try:
+            yield reader
+        finally:
+            signal.set_wakeup_fd(previous)
+            SIGNAL_WAKEUP_FD.reset(token)
+
+
+def flush_terminal(terminal):
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, 'buffer', None) is terminal and hasattr(stream, 'flush'):
+            stream.flush()
+    terminal.flush()
+
+
+def write_terminal(terminal, chunk, deadline, received):
+    descriptor = terminal.fileno()
+    blocking = os.get_blocking(descriptor)
+    pending = memoryview(chunk)
+    flushed = False
+    wakeup = SIGNAL_WAKEUP_FD.get()
+    signals = [] if wakeup is None else [wakeup]
+    try:
+        with alarm_blocked():
+            os.set_blocking(descriptor, False)
+        while (pending or not flushed) and not received:
+            remaining = deadline - time.monotonic()
+            ready, writable, _ = select.select(signals, [descriptor], [],
+                                               max(0, min(POLL_SECONDS, remaining)))
+            if ready:
+                os.read(wakeup, OUTPUT_CHUNK_BYTES)
+            if received:
+                break
+            if not writable:
+                if remaining <= 0:
+                    raise GateSilenceTimeout('Gate terminal output stalled while forwarding command output')
+                continue
+            if not flushed:
+                try:
+                    flush_terminal(terminal)
+                except BlockingIOError:
+                    continue
+                flushed = True
+                continue
+            try:
+                written = os.write(descriptor, pending)
+            except BlockingIOError:
+                continue
+            if written <= 0:
+                raise OSError('Gate terminal output accepted no bytes')
+            pending = pending[written:]
+    finally:
+        with alarm_blocked():
+            os.set_blocking(descriptor, blocking)
+
+
+def pipe_holders(inodes, proc):
+    targets = {PIPE_LINK_FORMAT.format(inode) for inode in inodes}
+    own = os.getpid()
+    holders = set()
+    for entry in proc.iterdir():
+        if not entry.name.isdecimal() or int(entry.name) == own:
+            continue
+        try:
+            descriptors = tuple((entry / 'fd').iterdir())
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        for descriptor in descriptors:
+            try:
+                target = os.readlink(descriptor)
+            except OSError:
+                continue
+            if target in targets:
+                holders.add(int(entry.name))
+                break
+    return holders
+
+
+def stop_pipe_holders(streams):
+    if sys.platform != 'linux':
+        return set()
+    holders = pipe_holders({os.fstat(stream.fileno()).st_ino for stream in streams},
+                           LINUX_PROC)
+    for pid in holders:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return holders
+
+
+def nests_lane(command):
+    return (len(command) > 2 and Path(command[1]).name == Path(__file__).name
+            and command[2] == 'lane')
+
+
+def report_failure(args, message):
+    try:
+        write_terminal(sys.stderr, f'gate-silence: {message}\n'.encode(),
+                       time.monotonic() + DIAGNOSTIC_WRITE_SECONDS, [])
+    except (GateSilenceTimeout, OSError, ValueError) as error:
+        with Path(args.log).open('a') as output:
+            output.write(f'Gate diagnostic delivery failed ({error})\n')
 
 
 def run(args):
-    if args.silence_seconds <= 0:
-        verdict(args.log, RED, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a positive number')
+    args.timed_out = False
+    if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
+        run_failure(args, 'Invalid silence bound; recover: set GATE_SILENCE_SECONDS to a finite positive number')
         return 1
+    silence = args.silence_seconds + (
+        NESTED_CLEANUP_SECONDS if getattr(args, 'nested_gate', False) else 0)
+    deadline = SILENCE_DEADLINE.get()
+    token = None
+    if deadline is None:
+        deadline = time.monotonic() + silence
+        token = SILENCE_DEADLINE.set(deadline)
+    log_token = SILENCE_LOG.set(args.log)
     raw = Path(args.raw)
-    with raw.open('wb') as output:
+    with raw.open('wb') as output, ExitStack() as readers, signal_wakeup() as wakeup:
         received = []
         previous = {}
         process = None
-        def forward(signum, _frame):
+        termination_complete = False
+        def interrupted(signum, _frame):
             received.append(signum)
-            if process is not None:
-                try:
-                    os.killpg(process.pid, signum)
-                except ProcessLookupError:
-                    pass
 
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            previous[signum] = signal.signal(signum, forward)
+            previous[signum] = signal.signal(signum, interrupted)
         try:
             if received:
-                verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
+                run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
-            process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
-            if getattr(args, 'lock', None):
-                record_group(args.lock, args.token, process.pid)
-            if received:
-                try:
-                    os.killpg(process.pid, received[0])
-                except ProcessLookupError:
-                    pass
-            def copy_output():
-                with process.stdout:
-                    while chunk := process.stdout.read1(OUTPUT_CHUNK_BYTES):
-                        output.write(chunk)
-                        output.flush()
-                        if args.stream:
-                            sys.stdout.buffer.write(chunk)
-                            sys.stdout.buffer.flush()
-
-            copier = threading.Thread(target=copy_output, daemon=True)
-            copier.start()
+            if getattr(args, 'managed', False):
+                args.environment = managed_environment(args)
+            bounded_seconds()
+            with alarm_blocked():
+                stderr = (subprocess.PIPE if getattr(args, 'preserve_stderr', False)
+                          else subprocess.STDOUT)
+                pass_fds = getattr(args, 'pass_fds', ())
+                process = start_child(args.command, stdout=subprocess.PIPE,
+                                      stderr=stderr, cwd=getattr(args, 'cwd', None),
+                                      env=getattr(args, 'environment', None), pass_fds=pass_fds,
+                                      record_session=getattr(args, 'record_session', True))
+                args.process = process
+                args.process_pid = process.pid
+            streams = {readers.enter_context(process.stdout): sys.stdout.buffer}
+            if getattr(args, 'preserve_stderr', False):
+                streams[readers.enter_context(process.stderr)] = getattr(
+                    sys.stderr, 'buffer', sys.stdout.buffer)
+            live = (readers.enter_context(Path(args.log).open('ab'))
+                    if getattr(args, 'live_log', False) else None)
+            bounded_seconds()
             last_size = 0
             last_growth = time.monotonic()
-            while process.poll() is None and not received:
-                size = raw.stat().st_size
-                if size > last_size:
-                    last_size = size
-                    last_growth = time.monotonic()
-                if time.monotonic() - last_growth >= args.silence_seconds:
-                    stop(process)
-                    message = (f'No gate.raw.log growth for {args.silence_seconds:g}s; '
-                               'recover: check the Nix daemon and Dagger engine, then run make verify')
-                    verdict(args.log, STALLED, message)
-                    print(f'gate: {STALLED}: {message}', file=sys.stderr)
-                    return 1
-                time.sleep(POLL_SECONDS)
-            copier.join(timeout=STOP_SECONDS)
+            deadline = last_growth + silence
+            SILENCE_DEADLINE.set(deadline)
+            last_export_sizes = {}
+            activity_path = getattr(args, 'activity_path', None)
+            drain_deadline = None
+            while not received:
+                status = process.poll()
+                if received:
+                    break
+                if status is not None:
+                    if drain_deadline is None:
+                        drain_deadline = time.monotonic() + POST_EXIT_DRAIN_SECONDS
+                        sessions = getattr(args, 'sessions', None)
+                        if sessions is not None:
+                            stop_registered_sessions(sessions, close=True)
+                        stop(process, deadline=time.monotonic() + STOP_SECONDS)
+                        termination_complete = True
+                    remaining = drain_deadline - time.monotonic()
+                    if not streams or remaining <= 0:
+                        break
+                else:
+                    size = raw.stat().st_size
+                    current_export_sizes = (export_sizes(activity_path)
+                                            if activity_path is not None else {})
+                    output_grew = size > last_size
+                    export_grew = any(file_size > last_export_sizes.get(path, 0)
+                                      for path, file_size in current_export_sizes.items())
+                    if output_grew or export_grew:
+                        last_size = size
+                        last_growth = time.monotonic()
+                        deadline = last_growth + silence
+                        SILENCE_DEADLINE.set(deadline)
+                        if export_grew:
+                            progress = (f'gate-export: {sum(current_export_sizes.values())} '
+                                        'bytes transferred\n').encode()
+                            write_terminal(sys.stdout.buffer, progress, deadline, received)
+                    last_export_sizes = current_export_sizes
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        if process.poll() is not None:
+                            continue
+                        args.timed_out = True
+                        activity = ('command output or export growth' if activity_path is not None
+                                    else 'command output')
+                        message = (f'No {activity} for {args.silence_seconds:g}s; '
+                                   f'command pid={process.pid} still running; '
+                                   f'open output streams={len(streams)}; '
+                                   'recover: check the Nix daemon and Dagger engine')
+                        verdict(args.log, RED, message)
+                        report_failure(args, f'{RED}: {message}')
+                        sessions = getattr(args, 'sessions', None)
+                        if sessions is not None:
+                            stop_registered_sessions(sessions, close=True)
+                        try:
+                            stop(process, deadline=deadline, red_written=True)
+                        except GateSilenceTimeout as error:
+                            report_failure(args, f'{RED}: {error}')
+                            return 1
+                        termination_complete = True
+                        drain_deadline = time.monotonic() + POST_EXIT_DRAIN_SECONDS
+                        continue
+                ready, _, _ = select.select([*streams, wakeup], [], [], min(
+                    POLL_SECONDS, silence / SILENCE_POLL_DIVISOR, remaining))
+                if wakeup in ready:
+                    os.read(wakeup, OUTPUT_CHUNK_BYTES)
+                    ready.remove(wakeup)
+                if received:
+                    break
+                for stream in ready:
+                    chunk = stream.read1(OUTPUT_CHUNK_BYTES)
+                    if not chunk:
+                        del streams[stream]
+                        continue
+                    output.write(chunk)
+                    output.flush()
+                    if drain_deadline is None:
+                        last_size = output.tell()
+                        last_growth = time.monotonic()
+                        deadline = last_growth + silence
+                        SILENCE_DEADLINE.set(deadline)
+                    if live is not None:
+                        live.write(chunk)
+                        live.flush()
+                    if args.stream:
+                        write_terminal(streams[stream], chunk,
+                                       deadline if drain_deadline is None else drain_deadline,
+                                       received)
+            if streams and not received and process.poll() is not None:
+                stop_pipe_holders(streams)
+            if args.timed_out:
+                return 1
             if received:
-                stop(process)
-                verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
+                run_failure(args, f'Gate command interrupted by signal {received[0]}')
+                stop(process, red_written=True)
+                termination_complete = True
                 return 128 + received[0]
             if process.returncode:
-                verdict(args.log, RED, f'Gate command exited {process.returncode}; inspect {raw}')
+                run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
             return process.returncode
-        except (OSError, ValueError) as error:
+        except GateSilenceTimeout as error:
+            args.timed_out = True
+            verdict(args.log, RED, str(error))
+            if process is not None and not termination_complete:
+                try:
+                    stop(process, deadline=deadline, red_written=True)
+                except GateSilenceTimeout as stop_error:
+                    error = stop_error
+            report_failure(args, f'{RED}: {error}')
+            return 1
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
             if process is not None:
-                stop(process)
-            verdict(args.log, RED, f'Gate command could not start ({error})')
+                try:
+                    stop(process)
+                except GateSilenceTimeout as stop_error:
+                    verdict(args.log, RED, str(stop_error))
+                    report_failure(args, f'{RED}: {stop_error}')
+                    return 1
+            if time.monotonic() >= deadline:
+                args.timed_out = True
+                verdict(args.log, RED, f'Gate silence bound expired during preflight ({error})')
+                report_failure(args, f'{RED}: {error}')
+                return 1
+            failure = 'could not start' if process is None else 'failed'
+            message = f'Gate command {failure} ({error})'
+            run_failure(args, message)
+            report_failure(args, message)
             return 1
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
+            if token is not None:
+                SILENCE_DEADLINE.reset(token)
+            SILENCE_LOG.reset(log_token)
+
+
+def git(*arguments):
+    command = ['git', *arguments]
+    try:
+        result = probe_command(command, cwd=ROOT, text=True, check=True)
+    except subprocess.TimeoutExpired as error:
+        if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
+            raise GateSilenceTimeout(f'Gate silence bound expired during Git {arguments[0]}') from error
+        raise ValueError(f'Git {arguments[0]} timed out') from error
+    return result.stdout.strip()
+
+
+def precommand(args):
+    command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    token = SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
+    result = None
+    try:
+        result = probe_command(command, check=True)
+    except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
+        stderr = result.stderr if result is not None else getattr(error, 'stderr', None)
+        if stderr:
+            sys.stderr.buffer.write(stderr)
+        print(f'gate-precommand: {args.label} failed ({error})', file=sys.stderr)
+        if args.sentinel:
+            print(args.sentinel)
+        return 1
+    finally:
+        SILENCE_DEADLINE.reset(token)
+    sys.stdout.buffer.write(result.stdout)
+    return 0
+
+
+def exchange_paths(source, target):
+    library = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        operation = getattr(library, 'renamex_np', None)
+        operation_args = (os.fsencode(source), os.fsencode(target), RENAME_EXCHANGE)
+        operation_types = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    elif sys.platform == 'linux':
+        operation = getattr(library, 'renameat2', None)
+        operation_args = (AT_FDCWD, os.fsencode(source), AT_FDCWD,
+                          os.fsencode(target), RENAME_EXCHANGE)
+        operation_types = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                           ctypes.c_char_p, ctypes.c_uint)
+    else:
+        raise OSError(errno.ENOTSUP, f'Atomic artifact exchange is unsupported on {sys.platform}')
+    if operation is None:
+        raise OSError(errno.ENOTSUP, f'Atomic artifact exchange is unavailable on {sys.platform}')
+    operation.argtypes = operation_types
+    operation.restype = ctypes.c_int
+    if operation(*operation_args) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), os.fspath(target))
+
+
+def explain_engine_cache(raw, engine):
+    try:
+        message = probe_command([sys.executable, str(GATE_SUMMARY), 'engine-cache', str(raw),
+                                 '--engine', engine or ''], check=True).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        message = f'Cannot classify lane failure ({error})\n'.encode()
+    sys.stderr.buffer.write(message)
+
+
+def lane_run(args):
+    status = run(args)
+    if status and not args.timed_out:
+        explain_engine_cache(args.raw, args.engine)
+    return status
+
+
+def lane(args):
+    with tempfile.TemporaryDirectory(prefix='gitvane-lane-') as temporary:
+        args.raw = Path(temporary) / 'raw.log'
+        args.log = Path(temporary) / 'verdict.log'
+        args.stream = True
+        if len(args.command) < 2 or args.command[-2] != 'export':
+            return lane_run(args)
+        option = args.command[-1]
+        if not option.startswith('--path='):
+            return lane_run(args)
+        destination = Path(os.path.abspath(option.partition('=')[2]))
+        dist_path = Path.cwd() / 'dist'
+        dist_root = dist_path.resolve()
+        dist_destination = dist_path.parent.resolve() / dist_path.name
+        destination_parent = destination.parent.resolve()
+        destination = destination_parent / destination.name
+        if destination != dist_destination and not destination_parent.is_relative_to(dist_root):
+            return lane_run(args)
+        staging = None
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix='.export.', dir=destination.parent))
+            artifact = staging / 'artifact'
+            args.command = [*args.command[:-1], f'--path={artifact}']
+            args.activity_path = artifact
+            result = lane_run(args)
+            if result:
+                return result
+            if not artifact.exists() and not artifact.is_symlink():
+                raise FileNotFoundError(f'Export produced no artifact at {artifact}')
+            if destination.exists() or destination.is_symlink():
+                exchange_paths(artifact, destination)
+            else:
+                os.replace(artifact, destination)
+            return 0
+        except (OSError, ValueError) as error:
+            print(f'gate-export: {RED}: {error}', file=sys.stderr)
+            return 1
+        finally:
+            if staging is not None:
+                shutil.rmtree(staging)
+
+
+def revision_probe(command, repository, stdout=subprocess.PIPE):
+    try:
+        return probe_command(command, cwd=repository, stdout=stdout, check=True)
+    except subprocess.TimeoutExpired as error:
+        if SILENCE_DEADLINE.get() is not None and time.monotonic() >= SILENCE_DEADLINE.get():
+            raise GateSilenceTimeout(f'Gate silence bound expired during Git {command[1]}') from error
+        raise ValueError(f'Git {command[1]} timed out') from error
+
+
+def export_revision(revision, source, repository=ROOT, prefix=''):
+    archive = source.parent / 'source.tar'
+    options = [f'--prefix={prefix}'] if prefix else []
+    with archive.open('wb') as output:
+        revision_probe(['git', 'archive', '--format=tar', *options, revision], repository, output)
+    extract_archive(archive, source)
+    listing = revision_probe(['git', 'ls-tree', '-r', '-z', revision], repository).stdout
+    for entry in filter(None, listing.split(b'\0')):
+        metadata, path = entry.split(b'\t', 1)
+        mode, _, commit = metadata.split(b' ')
+        if mode == GITLINK_MODE:
+            name = os.fsdecode(path)
+            export_revision(commit.decode(), source, repository / name, f'{prefix}{name}/')
+
+
+def extract_archive(archive, source):
+    with tarfile.open(archive) as contents:
+        members = contents.getmembers()
+        seen = set()
+        root = source.resolve()
+        for member in members:
+            path = PurePosixPath(member.name)
+            if (path.is_absolute() or not path.parts or '..' in path.parts
+                    or member.name in seen
+                    or not (member.isdir() or member.isfile() or member.issym())):
+                raise ValueError(f'Unsafe archive member: {member.name}')
+            seen.add(member.name)
+            if member.issym():
+                target = Path(member.linkname)
+                if (target.is_absolute() or
+                        not (root.joinpath(*path.parts).parent / target).resolve().is_relative_to(root)):
+                    raise ValueError(f'Unsafe archive link: {member.name}')
+        for member in members:
+            path = PurePosixPath(member.name)
+            destination = root.joinpath(*path.parts)
+            parent = destination.parent
+            while parent != root:
+                if parent.is_symlink():
+                    raise ValueError(f'Archive member traverses a link: {member.name}')
+                parent = parent.parent
+            if member.isdir():
+                if destination.is_symlink():
+                    raise ValueError(f'Archive directory is a link: {member.name}')
+                destination.mkdir(parents=True, exist_ok=True)
+            elif member.isfile():
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                data = contents.extractfile(member)
+                if data is None:
+                    raise tarfile.ExtractError(f'Archive file has no data: {member.name}')
+                with data, destination.open('xb') as output:
+                    shutil.copyfileobj(data, output)
+                destination.chmod(member.mode & FILE_PERMISSION_MASK)
+            else:
+                target = Path(member.linkname)
+                if not (destination.parent / target).resolve().is_relative_to(root):
+                    raise ValueError(f'Unsafe archive link: {member.name}')
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.symlink_to(member.linkname)
+
+
+def summarize_failure(log, raw, retain_raw=False):
+    try:
+        summary = probe_command([sys.executable, str(GATE_SUMMARY), 'summary', str(raw)],
+                                check=True).stdout
+        log.write_bytes(summary + b'---\n' + raw.read_bytes())
+        if not retain_raw:
+            raw.unlink()
+    except (OSError, subprocess.SubprocessError, GateSilenceTimeout) as error:
+        message = f'Cannot summarize gate failure ({error})'
+        if log.exists():
+            with log.open('a') as output:
+                output.write(message + '\n')
+        else:
+            verdict(log, RED, message)
+
+
+def command_with_source(command, source):
+    sources = [index for index, argument in enumerate(command)
+               if argument == '--source' or argument.startswith('--source=')]
+    if len(sources) != 1 or command[sources[0]] != SOURCE_ARGUMENT:
+        raise ValueError(f'verify requires exactly one {SOURCE_ARGUMENT} argument')
+    modules = [index for index, argument in enumerate(command)
+               if argument in MODULE_FLAGS or any(argument.startswith(flag + '=') for flag in MODULE_FLAGS)]
+    if (len(modules) != 1 or command[modules[0]] not in MODULE_FLAGS
+            or modules[0] + 1 >= len(command) or command[modules[0] + 1] != GATE_MODULE):
+        raise ValueError(f'verify requires exactly one module flag selecting {GATE_MODULE}')
+    result = command.copy()
+    result[sources[0]] = f'--source={source}'
+    result[modules[0] + 1] = str(source / GATE_MODULE)
+    return result
+
+
+def validate_verify_command(args):
+    command = args.command
+    if tuple(command[:len(PINNED_DAGGER)]) != PINNED_DAGGER:
+        raise ValueError('Verification requires the pinned Dagger command')
+    options = command[len(PINNED_DAGGER):]
+    if options and options[0].startswith(CACHE_SLOT_OPTION):
+        cache_slot(options[0][len(CACHE_SLOT_OPTION):])
+        options = options[1:]
+    if options[:1] != ['verify']:
+        raise ValueError('Verification requires the pinned Dagger command')
+    options = options[1:]
+    if options.count(SOURCE_ARGUMENT) != 1:
+        raise ValueError('Verification requires exactly one source argument')
+    seen = set()
+    for option in options:
+        if option == SOURCE_ARGUMENT:
+            continue
+        if option == '--tests=false' and Path(args.stamp).name != '.gate.sha':
+            continue
+        if option == '--report-all=true':
+            continue
+        key = next((prefix for prefix in VERIFY_NUMERIC_OPTIONS + VERIFY_OPTIONAL_FLAGS
+                    if option.startswith(prefix)), None)
+        if key is None or key in seen:
+            raise ValueError(f'Unsupported verification argument: {option}')
+        if key in VERIFY_NUMERIC_OPTIONS and not re.fullmatch(r'[1-9][0-9]*', option[len(key):]):
+            raise ValueError(f'Invalid verification argument: {option}')
+        seen.add(key)
+
+
+def canonical_verify_command(command, source=None, fast=False):
+    module = GATE_MODULE if source is None else str(source / GATE_MODULE)
+    tree = SOURCE_ARGUMENT if source is None else f'--source={source}'
+    expected = ['dagger', 'call', '--progress', 'plain', '-m', module]
+    if command[:len(expected)] != expected:
+        raise ValueError('verify requires the canonical Dagger command')
+    position = len(expected)
+    if command[position:position + 1] and command[position].startswith(CACHE_SLOT_OPTION):
+        cache_slot(command[position][len(CACHE_SLOT_OPTION):])
+        position += 1
+    expected = ['verify', tree]
+    if command[position:position + len(expected)] != expected:
+        raise ValueError('verify requires the canonical Dagger command')
+    remaining = command[position + len(expected):]
+    if fast and remaining[:1] == ['--tests=false']:
+        remaining = remaining[1:]
+    elif fast:
+        raise ValueError('fast verification requires disabled tests')
+    if not remaining or not remaining[0].startswith('--run-id='):
+        raise ValueError('verify requires a Dagger run ID argument')
+    remaining = remaining[1:]
+    for option in ('--cargo-jobs=', '--lane-concurrency='):
+        if remaining and remaining[0].startswith(option):
+            remaining = remaining[1:]
+    for option in VERIFY_LANE_OPTIONS:
+        if remaining and remaining[0].startswith(option):
+            remaining = remaining[1:]
+    if remaining[:1] == ['--report-all=true']:
+        remaining = remaining[1:]
+    if remaining and remaining[0].startswith('--macos-sdk='):
+        remaining = remaining[1:]
+    if remaining:
+        raise ValueError('verify received a noncanonical Dagger argument')
+
+
+def verify(args):
+    token = SILENCE_DEADLINE.set(time.monotonic() + getattr(args, 'silence_seconds', PROBE_DEFAULT_SECONDS))
+    log_token = SILENCE_LOG.set(args.log)
+    try:
+        with preparation_deadline() as finish_preparation:
+            return verify_revision(args, finish_preparation)
+    except GateSilenceTimeout as error:
+        verdict(args.log, RED, str(error))
+        print(f'gate-silence: {RED}: {error}', file=sys.stderr)
+        return 1
+    finally:
+        SILENCE_LOG.reset(log_token)
+        SILENCE_DEADLINE.reset(token)
+
+
+def verify_revision(args, finish_preparation):
+    stamp = Path(args.stamp)
+    log = Path(args.log)
+    raw = Path(args.raw)
+    stamp.unlink(missing_ok=True)
+    verdict(log, RED, f'Gate verification has not completed; inspect {raw}')
+    if getattr(args, 'managed', False):
+        try:
+            validate_verify_command(args)
+        except ValueError as error:
+            verdict(log, RED, str(error))
+            print(f'verify: {error}', file=sys.stderr)
+            return 1
+    try:
+        fast = getattr(args, 'fast', False)
+        if fast and (stamp.name != FAST_GATE_STAMP or log.name != FAST_GATE_LOG):
+            raise ValueError('fast verification requires fast evidence paths')
+        canonical_verify_command(args.command, fast=fast)
+        revision = git('rev-parse', '--verify', 'HEAD^{commit}')
+        tree = git('rev-parse', '--verify', revision + '^{tree}')
+        if git('status', '--porcelain', '--untracked-files=all'):
+            raise ValueError('verify refuses a dirty tree: commit or stash first')
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        verdict(log, RED, str(error))
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+
+    raw_cleared = False
+    try:
+        with tempfile.TemporaryDirectory(prefix='gitvane-gate-source-') as temporary:
+            source = Path(temporary) / 'source'
+            source.mkdir()
+            export_revision(revision, source)
+            gated = copy.copy(args)
+            gated.cwd = source
+            gated.command = command_with_source(args.command, source)
+            gated.live_log = True
+            raw.unlink(missing_ok=True)
+            raw_cleared = True
+            finish_preparation()
+            status = run(gated)
+    except KeyboardInterrupt:
+        if raw_cleared and raw.exists():
+            summarize_failure(log, raw, retain_raw=True)
+        else:
+            verdict(log, RED, 'Gate verification interrupted before command output was created')
+        raise
+    except (OSError, subprocess.CalledProcessError, tarfile.TarError, ValueError) as error:
+        verdict(log, RED, f'Cannot export gated revision ({error})')
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+    if status:
+        if getattr(gated, 'timed_out', False):
+            return status
+        summarize_failure(log, raw)
+        print(RED)
+        return status
+
+    try:
+        if (git('rev-parse', '--verify', 'HEAD^{commit}') != revision
+                or git('rev-parse', '--verify', 'HEAD^{tree}') != tree
+                or git('status', '--porcelain', '--untracked-files=all')):
+            raise ValueError('HEAD or working tree changed during verification')
+        output = raw.read_bytes()
+        log.write_bytes(f'{GREEN}\nfailing tests: none\n'.encode() + output)
+        stamp.write_text(revision + '\n')
+        raw.unlink()
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        stamp.unlink(missing_ok=True)
+        verdict(log, RED, f'Verification evidence rejected ({error})')
+        print(f'verify: {error}', file=sys.stderr)
+        return 1
+    print(GREEN)
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='action', required=True)
+    before = commands.add_parser('precommand')
+    before.add_argument('--label', required=True)
+    before.add_argument('--sentinel', default='')
+    before.add_argument('--silence-seconds', required=True, type=silence_seconds)
+    before.add_argument('command', nargs=argparse.REMAINDER)
     check = commands.add_parser('preflight')
     check.add_argument('--engine', required=True)
     check.add_argument('--docker-host', default='')
     check.add_argument('--log', required=True)
+    path = commands.add_parser('lock-path')
+    path.add_argument('--engine', required=True)
+    path.add_argument('--docker-host', default='')
+    path.add_argument('--cache-slot', default='', type=cache_slot_argument)
+    hold = commands.add_parser('locked-shell')
+    hold.add_argument('--lock', required=True)
+    hold.add_argument('--evidence-lock', required=True)
+    hold.add_argument('--wait', required=True, type=int)
+    hold.add_argument('--goal', required=True)
+    hold.add_argument('--log')
+    hold.add_argument('--silence-seconds', type=silence_seconds,
+                      default=PROBE_DEFAULT_SECONDS)
+    hold.add_argument('command', nargs=argparse.REMAINDER)
+    inherited = commands.add_parser('lock-held')
+    inherited.add_argument('--lock', required=True)
+    inherited.add_argument('--evidence-lock', required=True)
+    session = commands.add_parser('session-exec')
+    session.add_argument('--sessions', required=True)
+    session.add_argument('command', nargs=argparse.REMAINDER)
     for action in ('owner', 'stale', 'release'):
         sub = commands.add_parser(action)
         sub.add_argument('--lock', required=True)
@@ -334,22 +1590,42 @@ def main():
             sub.add_argument('--pid', required=True, type=int)
         if action != 'stale':
             sub.add_argument('--token', required=True)
-    supervise = commands.add_parser('run')
-    supervise.add_argument('--log', required=True)
-    supervise.add_argument('--raw', required=True)
-    supervise.add_argument('--silence-seconds', required=True, type=float)
-    supervise.add_argument('--lock')
-    supervise.add_argument('--token')
-    supervise.add_argument('--stream', action='store_true')
-    supervise.add_argument('command', nargs=argparse.REMAINDER)
+    for action in ('run', 'verify', 'lane'):
+        supervise = commands.add_parser(action)
+        supervise.add_argument('--managed', action='store_true')
+        supervise.add_argument('--engine', default='')
+        supervise.add_argument('--docker-host', default='')
+        if action != 'lane':
+            supervise.add_argument('--log', required=True)
+            supervise.add_argument('--raw', required=True)
+        supervise.add_argument('--silence-seconds', required=True, type=silence_seconds)
+        if action != 'lane':
+            supervise.add_argument('--lock')
+            supervise.add_argument('--token')
+            supervise.add_argument('--stream', action='store_true')
+        if action == 'verify':
+            supervise.add_argument('--stamp', required=True)
+            supervise.add_argument('--fast', action='store_true')
+        supervise.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if args.action == 'run':
+    if args.action in ('run', 'verify', 'lane'):
         if args.command[:1] == ['--']:
             args.command = args.command[1:]
         if not args.command:
-            parser.error('run requires a command')
-    return {'preflight': preflight, 'owner': owner, 'stale': stale,
-            'release': release, 'run': run}[args.action](args)
+            parser.error(f'{args.action} requires a command')
+        if args.command[:2] == ['dagger', 'call']:
+            for argument in args.command:
+                if argument.startswith(CACHE_SLOT_OPTION):
+                    try:
+                        cache_slot(argument[len(CACHE_SLOT_OPTION):])
+                    except ValueError as error:
+                        parser.error(str(error))
+    if args.action == 'run':
+        args.nested_gate = nests_lane(args.command)
+    return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
+            'release': release, 'lock-path': lock_path, 'locked-shell': locked_shell,
+            'lock-held': lock_held, 'session-exec': session_exec, 'run': run,
+            'verify': verify, 'lane': lane}[args.action](args)
 
 
 if __name__ == '__main__':

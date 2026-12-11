@@ -1,7 +1,8 @@
 {
-  description = "NGG dev shell: Rust, node/pnpm, Tauri deps, Dagger, watchexec";
+  description = "NGG dev shell: Rust, node/pnpm, GPUI deps, Dagger, watchexec";
 
   inputs = {
+    self.submodules = true;
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     rust-overlay.url = "github:oxalica/rust-overlay";
@@ -85,27 +86,73 @@
             '';
           };
 
-          linuxTauriDeps = with pkgs;
+          linuxGpuiDeps = with pkgs;
             lib.optionals stdenv.isLinux [
-              webkitgtk_4_1
-              gtk3
-              cairo
-              gdk-pixbuf
-              glib
-              dbus
-              openssl
-              librsvg
-              libsoup_3
-              patchelf
-              desktop-file-utils
-              shared-mime-info
-              gsettings-desktop-schemas
+              libxkbcommon
+              wayland
+              libxcb
+              libx11
+              vulkan-loader
+              fontconfig
+              freetype
             ];
 
-          darwinTauriDeps = with pkgs;
+          darwinDeps = with pkgs;
             lib.optionals stdenv.isDarwin [ apple-sdk_15 ];
         in
         {
+          packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+            gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs; };
+            gitvane-resources = import ./nix/gitvane-resources.nix {
+              inherit pkgs;
+              daemonBundle = self.packages.${system}.gitvane-daemon;
+              cloudHypervisor = self.packages.${system}.cloud-hypervisor-sidecar;
+              virtiofsd = self.packages.${system}.virtiofsd-sidecar;
+            };
+            gitvane-gpui = import ./nix/gitvane-gpui.nix {
+              inherit pkgs rustToolchain;
+              resources = self.packages.${system}.gitvane-resources;
+              runtimeLibraries = linuxGpuiDeps;
+              buildCommit = self.shortRev or (pkgs.lib.removeSuffix "-dirty" (self.dirtyShortRev or ""));
+            };
+            agent-guest-image = import ./nix/agent-guest-image.nix {
+              inherit pkgs pkgsUnstable rustToolchain system;
+              nixpkgsRevision = nixpkgs.rev;
+            };
+            guest-image-report-python = pkgs.python3;
+            cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {
+              inherit pkgs;
+              name = "cloud-hypervisor";
+              package = pkgs.pkgsStatic.cloud-hypervisor.overrideAttrs (previous: {
+                cargoTestFlags = previous.cargoTestFlags ++ [
+                  "--skip=raw_async_aio::unit_tests::test_punch_hole"
+                  "--skip=raw_async_aio::unit_tests::test_punch_hole_multiple_operations"
+                  "--skip=raw_async_aio::unit_tests::test_write_zeroes"
+                  "--skip=raw_disk::unit_tests::aio_backend_disables_batch_requests"
+                  "--skip=raw_disk::unit_tests::try_clone_preserves_aio_backend"
+                ];
+              });
+            };
+            virtiofsd-sidecar = import ./nix/agent-sidecars.nix {
+              inherit pkgs;
+              name = "virtiofsd";
+              package = if pkgs.stdenv.hostPlatform.isAarch64 then
+                pkgs.pkgsStatic.virtiofsd.override {
+                  libcap_ng = pkgs.pkgsStatic.libcap_ng.overrideAttrs (previous: {
+                    env = (previous.env or { }) // {
+                      NIX_CFLAGS_COMPILE = "-mno-outline-atomics";
+                    };
+                  });
+                }
+              else pkgs.pkgsStatic.virtiofsd;
+            };
+          };
+
+          apps = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux rec {
+            gitvane-gpui = flake-utils.lib.mkApp { drv = self.packages.${system}.gitvane-gpui; };
+            default = gitvane-gpui;
+          };
+
           devShells.default = pkgs.mkShell {
             buildInputs = [
               rustToolchain
@@ -118,7 +165,9 @@
               pkgs.openssl
               pkgs.direnv
               pkgs.python3
-            ] ++ linuxTauriDeps ++ darwinTauriDeps
+              pkgs.oras
+              pkgs.cosign
+            ] ++ linuxGpuiDeps ++ darwinDeps
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
@@ -127,7 +176,10 @@
               NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
               export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
-              export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
+              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath linuxGpuiDeps}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              export __EGL_VENDOR_LIBRARY_FILENAMES="${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json"
+              export LIBGL_DRIVERS_PATH="${pkgs.mesa}/lib/dri"
+              export GBM_BACKENDS_PATH="${pkgs.mesa}/lib/gbm"
             '';
           };
         });

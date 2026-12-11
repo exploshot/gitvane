@@ -2,7 +2,10 @@ use providers::contract::identity::{
     Deployment, ProviderInstance, ProviderKind, RepositoryLocator,
 };
 use providers::issue_sources;
-use providers::provider_issues::{github_issue, gitlab_issue, issue_browser_url};
+use providers::provider_issues::{
+    complete_comments, github_comment, github_issue, github_reference, github_reference_is_pull,
+    gitlab_comment, gitlab_issue, gitlab_relation, issue_browser_url,
+};
 use providers::transport::origin::InstanceOrigin;
 use serde_json::json;
 
@@ -154,4 +157,87 @@ fn closed_issue_outside_first_page_preserves_state_and_assignee() {
     assert_eq!(issue_sources::provider(&gitlab_issue).state, "closed");
     assert_eq!(github_issue.assignee.as_deref(), Some("bob"));
     assert_eq!(gitlab_issue.assignee.as_deref(), Some("bob"));
+}
+
+#[test]
+fn issue_detail_comments_and_links_preserve_provider_identity() {
+    let github = instance(ProviderKind::GitHub);
+    let gitlab = instance(ProviderKind::GitLab);
+    let github_comment = github_comment(
+        &json!({"body":"**review**","user":{"login":"alice"},"created_at":"2026-10-07T09:30:00Z"}),
+    )
+    .unwrap();
+    assert_eq!(github_comment.body, "**review**");
+    assert_eq!(github_comment.author.as_deref(), Some("alice"));
+    assert_eq!(github_comment.created_at_millis, 1_791_365_400_000);
+    let note = gitlab_comment(&json!({"body":"note","author":{"username":"bob"},"created_at":"2026-10-07T09:30:00Z","system":false})).unwrap().unwrap();
+    assert_eq!(note.author.as_deref(), Some("bob"));
+    assert!(gitlab_comment(&json!({"system":true})).unwrap().is_none());
+    let event = json!({"event":"cross-referenced","source":{"type":"issue","issue":{"number":19,"title":"Fix","html_url":"https://github.com/acme/repo/pull/19","pull_request":{}}}});
+    let reference = github_reference(&event, &github).unwrap().unwrap();
+    assert!(github_reference_is_pull(&event).unwrap());
+    assert_eq!(reference.source, shared_types::IssueSource::GitHub);
+    assert_eq!(reference.id, "https://github.com/acme/repo/pull/19");
+    let relation = gitlab_relation(&json!({"iid":20,"title":"Blocker","web_url":"https://gitlab.com/acme/repo/-/issues/20","link_type":"blocks"}), &gitlab, false).unwrap();
+    assert_eq!(relation.source, shared_types::IssueSource::GitLab);
+    assert_eq!(relation.relationship, "blocks");
+    assert_eq!(relation.id, "https://gitlab.com/acme/repo/-/issues/20");
+    assert!(github_reference(&json!({"event":"cross-referenced","source":{"type":"issue","issue":{"number":19,"title":"Bad","html_url":"https://evil.example/19"}}}), &github).is_err());
+}
+
+#[test]
+fn provider_comment_count_mismatch_is_not_presented_as_complete() {
+    let comment = github_comment(
+        &json!({"body":"Reply","user":{"login":"alice"},"created_at":"2026-10-07T09:30:00Z"}),
+    )
+    .unwrap();
+    assert!(complete_comments(Some(2), vec![comment.clone()]).is_none());
+    let complete = complete_comments(Some(1), vec![comment]).unwrap();
+    assert_eq!(complete.len(), 1);
+}
+
+#[test]
+fn provider_issue_preserves_update_description_and_comment_count() {
+    let cases = [
+        (
+            ProviderKind::GitHub,
+            json!({"number": 17, "state": "open", "title": "Review", "user": {"login": "alice"},
+            "html_url": "https://github.com/acme/repo/issues/17", "updated_at": "2026-10-07T09:30:00Z",
+            "body": "Github **details**", "comments": 4}),
+            "Github **details**",
+            4,
+        ),
+        (
+            ProviderKind::GitLab,
+            json!({"iid": 17, "state": "opened", "title": "Review", "author": {"username": "alice"},
+            "web_url": "https://gitlab.com/acme/repo/-/issues/17", "updated_at": "2026-10-07T09:30:00Z",
+            "description": "GitLab **details**", "user_notes_count": 6}),
+            "GitLab **details**",
+            6,
+        ),
+    ];
+    assert_eq!(cases.len(), 2);
+    for (kind, row, description, count) in cases {
+        let provider = instance(kind);
+        let locator = RepositoryLocator::parse("acme/repo").unwrap();
+        let issue = match kind {
+            ProviderKind::GitHub => github_issue(&row, &provider, &locator).unwrap().unwrap(),
+            ProviderKind::GitLab => gitlab_issue(&row, &provider, &locator).unwrap(),
+        };
+        assert_eq!(issue.updated_at_millis, Some(1_791_365_400_000));
+        assert_eq!(issue.description.as_deref(), Some(description));
+        assert_eq!(issue.comment_count, Some(count));
+    }
+}
+
+#[test]
+fn provider_issue_rejects_invalid_update_and_comment_count() {
+    let provider = instance(ProviderKind::GitHub);
+    let locator = RepositoryLocator::parse("acme/repo").unwrap();
+    let mut row = json!({"number": 17, "state": "open", "title": "Review", "user": {"login": "alice"},
+        "html_url": "https://github.com/acme/repo/issues/17", "updated_at": "invalid", "comments": 1});
+    assert!(github_issue(&row, &provider, &locator).is_err());
+    row["updated_at"] = json!("2026-10-07T09:30:00Z");
+    row["comments"] = json!(-1);
+    assert!(github_issue(&row, &provider, &locator).is_err());
 }

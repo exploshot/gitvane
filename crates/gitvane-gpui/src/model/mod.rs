@@ -1,0 +1,626 @@
+mod account_form;
+mod agent_channels;
+mod agent_environment;
+mod agent_map;
+mod agent_metrics;
+mod agent_runs;
+mod agent_task_draft;
+mod blame;
+mod branch_contains;
+mod check_log;
+mod check_log_parse;
+mod ci_insights;
+mod code_search;
+mod command_palette;
+mod comment_body;
+mod commit_card;
+mod commit_selection;
+mod compare_files;
+mod compare_form;
+mod composer;
+mod conflicts;
+mod consequence;
+mod constellation;
+mod context_menu;
+mod coupling;
+mod dependency_compare;
+mod dependency_config;
+mod dependency_facets;
+mod dependency_insights;
+mod dependency_policy_form;
+mod dependency_tokens;
+mod detail;
+mod diff;
+mod diff_context;
+mod diff_pane;
+mod diff_range;
+mod diff_syntax;
+mod diff_threads;
+mod edge_router;
+mod engine;
+mod feedback;
+mod file_tree;
+mod find;
+mod flow_canvas;
+mod flow_edits;
+mod flow_library;
+mod flow_panes;
+mod flow_runs;
+mod flow_workspace;
+mod footer;
+mod form_focus;
+mod graph;
+mod graph_columns;
+mod graph_heat;
+mod graph_hover;
+mod graph_insights;
+mod graph_refs;
+mod graph_worktrees;
+mod history_purge;
+mod history_reorder;
+mod insights;
+mod insights_axis;
+mod inspection;
+mod inspector;
+mod issue_pill;
+mod issue_ranges;
+mod issues;
+mod lane_geometry;
+mod layer_form;
+mod live_effect;
+mod load_gate;
+mod local_pull_request_form;
+mod local_pull_requests;
+mod local_review;
+mod managed;
+mod management;
+mod menu_highlight;
+mod message_rows;
+mod model_form;
+mod multiplan;
+mod multiplan_approval;
+mod multiplan_panel;
+mod node_canvas;
+mod operations;
+mod ownership_gaps;
+mod person_picture;
+mod pr_list_query;
+mod pr_saved_views;
+mod preview_comparison;
+mod preview_runtime;
+mod provider_card;
+mod provider_review;
+mod pull_request_actions;
+mod pull_request_keys;
+mod pull_request_preview;
+mod pull_requests;
+mod queue;
+mod rebase;
+mod ref_folders;
+mod release;
+mod remote_host;
+mod remote_workers;
+mod repository;
+mod repository_commands;
+mod repository_pull_requests;
+mod repository_settings;
+mod review_actions;
+mod review_drafts;
+mod review_insight;
+mod review_marks;
+mod review_timeline;
+mod revision_browser;
+mod rows;
+mod saved_pull_requests;
+mod selection_check;
+mod settings;
+mod shell_chrome;
+mod shell_entries;
+mod sidebar_focus;
+mod sidebar_layout;
+mod source_dialog;
+mod source_edit;
+mod stack;
+mod stack_lanes;
+mod stack_operation;
+mod stack_plan;
+mod stash_preview;
+mod submodule_history;
+mod tab_drag;
+mod tab_model;
+mod text_flow;
+mod thread_anchor;
+mod thread_ui;
+pub mod times;
+mod tooltip;
+mod working_tree;
+mod worktree_health;
+mod worktree_modal;
+
+use std::fmt::Display;
+
+use chrono::TimeZone;
+use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
+use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
+
+pub use account_form::{
+    AccountAction, AccountField, AccountForm, AccountMenu, AccountRequest, DEPLOYMENTS,
+    IntegrationKind, SIGN_IN_KINDS, SignInAvailability, TOKEN_KINDS, TrackerRequest,
+    deployment_text, sign_in_descriptor, sign_in_failure_detail, sign_in_finished, sign_in_line,
+    token_kind_text,
+};
+pub use agent_channels::{
+    APPROVAL_SCOPES, AgentChannelsModel, ChannelAction, DETAIL_TAB_BUS, DETAIL_TAB_TOOLING,
+    MAILBOX_MODES, RunBusSnapshot, RunToolingSnapshot,
+};
+pub use agent_environment::{
+    AgentEnvironmentModel, DETAIL_TAB_ENVIRONMENT, DETAIL_TAB_POOL, EnvironmentAction, host_rows,
+};
+pub use agent_map::{AgentMap, AgentMapSession, MapNode, MapTarget};
+pub use agent_metrics::{
+    DayRow, KindRow, MetricsReady, MetricsView, Share, TILE_LABELS, metrics_view,
+    throughput_window_start_ms,
+};
+pub use agent_runs::{
+    AgentRunAction, AgentRunsModel, AgentsMode, ConsoleTab, ControlRequest, DETAIL_TAB_CONSOLE,
+    DETAIL_TAB_OVERVIEW, LineBuffer, ReplayOutcome, RunControl, RunGroup, RunRow, Selection,
+    run_controls, run_kind_label, run_state_label, run_state_tone, run_title,
+};
+pub use agent_task_draft::{
+    AgentTaskDraft, REVIEW_TARGET_KINDS, ReviewTargetKind, ReviewTargetOption, TASK_FIELD_COUNT,
+    TASK_KINDS, TaskBase, TaskField, TaskKind, TaskKindOption, TaskSubmission,
+};
+pub use blame::{BlameCommit, BlameLine, BlameModel};
+pub use branch_contains::{BRANCH_CONTAINS_DEBOUNCE, ContainsFilter, contains_revision};
+pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
+pub use check_log_parse::{
+    CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,
+};
+pub use ci_insights::{
+    CiCard, CiCheckRow, CiInsightsBody, CiRunPoint, CiSlowRow, ci_job_outcome, ci_percent,
+    ci_seconds, ci_unavailable_line,
+};
+pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus, commit_range};
+pub use command_palette::{
+    CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
+    PaletteTarget, palette_entries,
+};
+pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_block};
+pub use commit_card::{
+    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
+    scroll_into_view,
+};
+pub use commit_selection::{CommitSelection, SelectionGesture};
+pub use compare_files::{CompareFiles, RangeSummary};
+pub use compare_form::{CompareField, CompareForm};
+pub use composer::{
+    AmendState, CommitDrafts, CommitMoment, ComposerAction, ComposerField, ComposerModel,
+    ComposerRefusal, commit_prefix, message_notices,
+};
+pub use conflicts::{
+    ConflictCase, ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine,
+    PaneText, ResultEditor,
+};
+pub use consequence::{ConsequenceRead, ConsequenceView};
+pub use constellation::{
+    AnalysisState, CARD_GUTTERS, CardNote, CardRows, CardThread, Constellation,
+    ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress,
+    ReviewMode, diff_text,
+};
+pub use context_menu::{
+    BranchContext, BranchWorktree, ContextAction, ContextCommand, ContextEffect, ContextItem,
+    ContextMenu, ContextTarget, Inspection, Picker, PrimaryRef, RefView, TipCommit,
+    apply_patch_plan, effect, items, submit,
+};
+pub use coupling::{Notice, coupling_notices};
+pub use dependency_compare::{
+    DeltaKind, DependencyCompareSummary, DependencyDeltaDetailView, DependencyDeltaRowView,
+    DependencyRefsView, RefSide,
+};
+pub use dependency_config::{
+    DependencyConfigDialog, config_note_copy, config_tool_label, config_tool_version,
+};
+pub use dependency_facets::{
+    CHIP_FACETS, DependencyPolicyView, FacetGroup, FacetGroupView, FacetRowView, FacetValue,
+    PackageId, PolicyExpiry, RelationFacet, StatusFacet,
+};
+pub use dependency_insights::{
+    BannerSurface, DependencyAction, DependencyBannerView, DependencyColumn, DependencyCompareLoad,
+    DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
+    DependencyFindingView, DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody,
+    DependencyInventoryLoad, DependencyInventoryRowView, DependencyInventoryView,
+    DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
+    DependencySelection, DependencySettled, DependencySort, DependencyStatus, DependencyStep,
+    RiskGroup, SeverityBand, StatusNote, ecosystem_tone, read_omission, severity_style,
+};
+pub use dependency_policy_form::{
+    AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
+    POLICY_MIN_DAYS, POLICY_SCOPES, PackageFactsView, PolicyCardView, PolicyField, PolicyFormView,
+    TimelineEntryView, VersionRowView,
+};
+pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
+pub use detail::{
+    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
+    StatCells, StatsTruncation, StatusCode, Unavailable, initials,
+};
+pub use diff::{
+    Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
+    DiffModel, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths, GapRow,
+    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, flatten, image_change_line,
+    image_preview, is_image_path,
+};
+pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
+pub use diff_pane::DiffPane;
+pub use diff_range::{LineRange, RangeGesture, RangeSource};
+pub use diff_syntax::{
+    Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
+    syntax_ranges, text_runs, word_emphasis,
+};
+pub use diff_threads::{ThreadBlock, card_thread_block};
+pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
+pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
+pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
+pub use file_tree::DetailRow;
+pub use find::{FindState, next_hit};
+pub use flow_canvas::{
+    DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,
+};
+pub use flow_edits::{FLOW_NODE_KINDS, FlowStepper, StepperState, flow_kind_label, stepper_state};
+pub use flow_library::{
+    FlowAction, FlowField, FlowLibraryModel, FlowListing, flow_state_name, flow_version_label,
+};
+pub use flow_panes::{FlowPanes, FlowSection};
+pub use flow_runs::{
+    DecisionRequest, ExecutionRow, FlowDecision, FlowRunsModel, FlowTab, RunFilter, TimelineRow,
+    allowed_flow_decisions, execution_detail_rows, execution_event_lines, execution_output_lines,
+    execution_state_label, execution_step_rows, execution_tone, is_failure, node_state_label,
+    node_state_tone, run_duration_label, run_started_label,
+};
+pub use flow_workspace::{
+    FlowDetailRow, RepositoryChoice, RunDraft, RunField, StepCard, edge_target, flow_detail_rows,
+    step_cards,
+};
+pub use footer::{FooterBranch, FooterHead};
+pub use graph::{
+    CommitRowView, GraphModel, GraphRow, GraphRowKey, GraphStatus, PageEffect, PageRequest,
+    row_scroll_offset_px,
+};
+pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
+pub use graph_heat::{GRAPH_HEAT_CHOICES, GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
+pub use graph_hover::GraphHover;
+pub use graph_insights::{
+    BinRange, GRAPH_INSIGHTS_BAR_MIN_FRACTION, GraphInsights, bar_fraction, bin_bounds,
+};
+pub use graph_refs::{
+    BranchCardView, GraphRefAction, GraphRefView, RefTone, RefTracking, short_ref_label,
+};
+pub use graph_worktrees::{
+    WorktreeDescription, WorktreeReadout, WorktreeRowView, current_worktree, describe_worktree,
+    middle_ellipsis, worktree_rows, worktree_status_targets, worktree_tooltip,
+};
+pub use history_purge::{
+    HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
+    literal_path, purge_job_id, repository_name,
+};
+pub use history_reorder::{
+    CommitDrag, HistoryFingerprint, HistoryReorder, ReorderGate, ReorderOutcome, ReorderReason,
+    drag_line, reorder_block,
+};
+pub use insights::{
+    BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
+    InsightsModel, InsightsPick, InsightsPreset, InsightsReady, POLL_INTERVAL, PUNCH_HOURS,
+    PunchCell, StatTile, StatTone, day_label, epoch_day, group_thousands, grouping_label,
+    grouping_slug, heat_level, parse_day, period_through, weekday_row,
+};
+pub use insights_axis::{Axis, AxisTick, SPARK_BUCKETS, axis_fraction, nice_axis, sparkline};
+pub use inspection::{
+    Before, InspectionEffect, InspectionModel, InspectionRequest, InspectionRow, InspectionStatus,
+};
+pub use inspector::{SplitDrag, SplitLayout, SplitSide};
+pub use issue_pill::IssuePill;
+pub use issue_ranges::{issue_key_texts, issue_ranges};
+pub use issues::{
+    IssueEntry, IssueFilter, IssueOrigin, IssueRow, IssueSort, IssueStateFilter, IssueTarget,
+    IssueView, IssuesAction, IssuesBody, IssuesModel, assignee_label, failure_detail, hover_key,
+    source_name,
+};
+pub use lane_geometry::{
+    Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
+    lane_x, level_y, node_shape, overflows, pass_through, spans,
+};
+pub use layer_form::{LayerAction, LayerField, LayerForm};
+pub use live_effect::{EffectCard, EffectInputs, SavedSession, live_effect};
+pub use load_gate::Begin;
+pub use local_pull_request_form::{
+    LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
+};
+pub use local_pull_requests::{LocalPullRequestGroup, local_pull_request_count};
+pub use local_review::{
+    AgentReviewDigest, AgentSuggestionRow, CheckRowView, CheckSeverity, LocalReviewAction,
+    LocalReviewField, LocalReviewMeta, LocalReviewModel, LocalReviewSnapshot, LocalReviewTab,
+    LocalReviewView, MergeChoice, ThreadCommentView, ThreadView,
+};
+pub use managed::{
+    CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
+    ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
+    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, tracker_rows,
+};
+pub use management::{
+    BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
+    InspectorField, ManagementAction, ManagementBatch, ManagementBody, ManagementConfirmation,
+    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
+    ManagementTab, PRIMARY_FIELD, SubmoduleInspectorView, SubtreeDraft, SubtreeMode,
+    SubtreePushPlan, SubtreeSubmission, branch_busy_blocker, remove_worktree_plan, stash_label,
+    worktree_unavailable_line,
+};
+pub use menu_highlight::{HighlightStep, MenuHighlight};
+pub use message_rows::{MessageRow, group_messages, unread_rows};
+pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
+pub use multiplan::{
+    GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanBoardView,
+    MultiplanChoice, MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanNextView,
+    MultiplanPopover, MultiplanRepositoryLabel, MultiplanRowView, MultiplanSection, MultiplanTab,
+    WindowField, available_stacks,
+};
+pub use multiplan_approval::{
+    MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,
+    ensure_build_started, ensure_pull_request_created,
+};
+pub use multiplan_panel::{
+    AskAction, AskDraft, AskField, MultiplanDetailState, MultiplanOptionView, MultiplanPanelInput,
+    MultiplanPanelView, MultiplanQuestionView, MultiplanRepositoryNotice, MultiplanVerifyCheckView,
+    QuestionAction, RepositoryAction,
+};
+pub use node_canvas::{
+    Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test,
+    minimap_frame, route_bounds, step_target, visible_indices,
+};
+pub use operations::{
+    INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,
+    OperationAction, OperationContext, OperationOutcome, OperationPlan, OperationRefusal,
+    OperationsModel, RebaseTyped, RecoveryRow, SessionRow, UndoOffer, block_line, classify_results,
+    finish_plan, integration_commits_line, integration_label, integration_slug, recovery_plan,
+    recovery_rows, session_from_outcome, session_rows, submit_plan, undo_offer,
+};
+pub use ownership_gaps::{
+    OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
+    ownership_window_start,
+};
+pub use pr_list_query::{
+    Adornment, CiBucket, FacetKey, FacetOption, FacetRefusal, HintProblem, PrFacet, PrListQuery,
+    PrListSort, QueryHint, QueryTerm, ReviewBucket, RowFacts, Suggestion, TermKey, TokenFix,
+    Validity, open_only_query, suggestions,
+};
+pub use pr_saved_views::{AccountViews, ViewChipView, ViewScope};
+pub use preview_comparison::{ComparisonAction, ComparisonView};
+pub use preview_runtime::PreviewRuntimeState;
+pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
+pub use provider_review::{
+    BranchSide, CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability,
+    ReviewCheck, ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
+    ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
+    patch_download_name,
+};
+pub use pull_request_actions::{
+    MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
+    PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
+    control_block, merge_button_label, merge_method_label,
+};
+pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
+pub use pull_request_preview::{
+    PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
+};
+pub use pull_requests::{
+    CiCounts, LabelView, MergeabilityView, PillView, PullRequestBarAction, PullRequestCardState,
+    PullRequestCardView, PullRequestGroupView, PullRequestHead, PullRequestNotice,
+    PullRequestRowDetail, PullRequestRowView, ReviewSummary, ReviewerView, RowChange, RowCi,
+    ViewerSignals, filter_label, is_browsable, notice_text, pull_request_notices, state_pill,
+    sync_failure_detail, updated_ago,
+};
+pub use queue::{
+    PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
+    agent_items, check_items, plan_items, review_item,
+};
+pub use rebase::{
+    BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebasePreviewRow, RebaseRow,
+    StepMove, action_label, short_oid,
+};
+pub use ref_folders::{RefEntry, RefFolder, fold_rows, folder_scope, group_entries, names_folder};
+pub use release::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel, ReleaseRefusal};
+pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
+pub use remote_workers::{
+    MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
+    WorkerLog, WorkerRefusal, WorkerRun, outcome_label,
+};
+pub use repository::{
+    BranchDrag, DivergenceKey, DropPlan, HeadChip, Listing, LoadEffect, LoadGate, OperationKind,
+    RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, SectionStates, StashDropStep,
+    StashRowAction, StickySection, WatchStartEffect, local_branch_row_id,
+    mutation_unavailable_reason, names_remote, remote_branch_row_id, remote_name_row_id,
+    saved_view_id, sidebar_sections, stash_index, sticky_section, unavailable_line,
+    unavailable_reason, watch_start_effect, with_saved_views, with_worktree_readouts,
+};
+pub use repository::{TrackerIndex, tracker_index};
+pub use repository_commands::{
+    CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
+    MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
+    policy_hint, policy_label, push_warning_lines,
+};
+pub use repository_pull_requests::{
+    FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
+    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
+    needs_sync, not_linked_line, sync_outcome,
+};
+pub use repository_settings::{
+    DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,
+    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
+};
+pub(crate) use review_actions::refused;
+pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
+pub use review_drafts::{
+    ComposerSurface, DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery,
+    DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit,
+    PendingControls, PendingRow, ReviewDrafts, SubmitRoute,
+};
+pub use review_insight::{
+    ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,
+};
+pub use review_marks::{MarkChange, ReviewMarks, ReviewMarksSnapshot, node_file};
+pub use revision_browser::{BrowserRow, FileState, RevisionBrowserAction, RevisionBrowserModel};
+pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
+pub use saved_pull_requests::{
+    Clause, ClauseField, FilterChip, FilterChipTarget, InvalidClause, InvalidLabel, SavedAction,
+    SavedField, SavedKind, SavedPullRequests, SavedRow, SavedSnapshot, SavedViewEntry, ViewEditor,
+    ViewMove, filter_chips, without_chip,
+};
+pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
+pub use settings::{
+    RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
+    ShellNavigation, ShellPage, appearance_draft, category_group, page_group, setting_enabled,
+};
+pub use shell_chrome::{
+    ChromeAction, HostLookupReports, RemoteHealth, RemoteHealthBoard, ShellHistory, TabStatus,
+    WindowControlAction,
+};
+pub use shell_entries::{
+    RepositoryDisplay, ShellEntry, ShellEntryKind, repository_display, shell_entries,
+};
+pub use sidebar_focus::{
+    SidebarFocus, SidebarKey, SidebarRow, SidebarStep, SidebarStop, SidebarTarget, sidebar_rows,
+    sidebar_stops,
+};
+pub use sidebar_layout::{ARRANGEABLE_SECTIONS, SectionDrag, SidebarEdit, SidebarLayout};
+pub use source_dialog::{
+    CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
+    clone_directory_name, cloned_remote_uri,
+};
+pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
+pub use stack::{
+    AttentionKind, StackAction, StackAttention, StackBody, StackBranchRow, StackCandidateRow,
+    StackCard, StackChip, StackCommitLine, StackEmpty, StackEntry, StackFold, StackGraphRow,
+    StackGrid, StackInspector, StackMode, StackModeTab, StackModel, StackOutcome,
+    StackOverviewGroup, StackPlan, StackPreviewGraph, StackRefusal, StackRestoreRow, StackSections,
+    StackTableRow, StackTitle, StackTrunkRow, import_issues, stack_label, submission_notice,
+};
+pub use stack_lanes::stack_rails;
+pub use stack_operation::{AgentLane, AgentTrack, agent_entries};
+pub use stack_plan::{
+    PLAN_COMMIT_CANDIDATES, PlacedCommit, PlanCommit, PlanContext, PlanEffect, PlanLayerView,
+    PlanSourceKind, SaveNext, StackPlanAction, StackPlanModel, StackPlanView,
+};
+pub use stash_preview::{StashCommand, StashPart, StashPreview};
+pub use submodule_history::{SubmoduleHistory, SubmoduleModalAction};
+pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
+pub use tab_model::{TabEntry, TabKey, TabModel};
+pub use text_flow::{HOffset, RowHeights, TextFlow, WrappedText, char_count};
+pub use thread_anchor::{
+    HunkLine, ThreadAnchor, ThreadSlot, anchored_lines, anchored_original, draft_anchor,
+    draft_lines, hunk_tail, parse_hunk, place,
+};
+pub use thread_ui::{
+    CommentPrompt, CommentPromptKind, CommentRef, MINIMIZE_CLASSIFIERS, REACTIONS, StateGroup,
+    ThreadCompose, ThreadComposeKind, ThreadDisplay, ThreadUi, ThreadWrite, WriteKey,
+    grouped_threads, thread_slot,
+};
+pub use tooltip::{TooltipCard, TooltipRow};
+pub use working_tree::{
+    ChangeCounts, HunkAction, SECTION_COUNT, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingRow, WorkingSection, WorkingSelection, WorkingStatus, WorkingTreeModel,
+};
+pub use workspace_runtime::repository_insights::period_start;
+pub use worktree_health::{WorktreeFailure, WorktreeHealth};
+pub use worktree_modal::{
+    WorktreeCreateDraft, WorktreeEntry, WorktreeGroup, WorktreeListRow, WorktreeModalAction,
+    WorktreeModalModel, worktree_entries, worktree_list_rows,
+};
+
+fn invalid(reason: &str) -> shared_errors::Error {
+    shared_errors::Error::Validation { reason: reason.to_owned() }
+}
+
+fn failure_text(failure: &DashboardFailure) -> String {
+    format!("{}: {}", failure.code, failure.detail)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardModel {
+    pub rows: Vec<RowView>,
+    pub queue: Vec<QueueItem>,
+    pub refreshing: bool,
+    pub checking: bool,
+    pub recent_failure: Option<String>,
+    pub watch_failure: Option<String>,
+    pub rows_loaded: bool,
+    pub empty: Option<EmptyReason>,
+    pub total_rows: usize,
+    pub preview_truncated: bool,
+    pub preview_expanded: bool,
+    pub queue_settled: bool,
+}
+
+impl DashboardModel {
+    pub fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            queue: Vec::new(),
+            refreshing: false,
+            checking: false,
+            recent_failure: None,
+            watch_failure: None,
+            rows_loaded: false,
+            empty: Some(EmptyReason::Loading),
+            total_rows: 0,
+            preview_truncated: false,
+            preview_expanded: false,
+            queue_settled: false,
+        }
+    }
+
+    pub fn every_row<Tz: TimeZone>(snapshot: &DashboardSnapshot, zone: &Tz) -> Vec<RowView>
+    where
+        Tz::Offset: Display,
+    {
+        snapshot.rows.iter().map(|row| rows::row_view(row, snapshot, None, &[], zone)).collect()
+    }
+
+    pub fn from_snapshot<Tz: TimeZone>(
+        snapshot: &DashboardSnapshot,
+        filter: &RecentFilter,
+        zone: &Tz,
+    ) -> Self
+    where
+        Tz::Offset: Display,
+    {
+        let selection = select_recents(snapshot, filter);
+        let rows: Vec<RowView> = selection
+            .rows
+            .iter()
+            .map(|row| rows::row_view(row, snapshot, filter.current.as_deref(), &filter.open, zone))
+            .collect();
+        let has_local_rows = snapshot.rows.iter().any(|row| !row.is_remote());
+        let queue_settled = snapshot.generation > 0 && !snapshot.checking();
+        Self {
+            rows,
+            queue: queue::repository_items(&Self::every_row(snapshot, zone)),
+            refreshing: snapshot.refreshing,
+            checking: snapshot.checking(),
+            recent_failure: snapshot.recent_failure.as_ref().map(failure_text),
+            watch_failure: snapshot.watch_failure.as_ref().map(failure_text),
+            rows_loaded: queue_settled && has_local_rows,
+            empty: selection.empty,
+            total_rows: selection.total,
+            preview_truncated: selection.preview_truncated,
+            preview_expanded: selection.preview_expanded,
+            queue_settled,
+        }
+    }
+
+    pub fn row(&self, path: &str) -> Option<&RowView> {
+        self.rows.iter().find(|row| row.path == path)
+    }
+}

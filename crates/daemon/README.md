@@ -1,6 +1,6 @@
 # GitVane daemon
 
-This headless executable serves authenticated typed repository reads and mutations over a private, same-user Unix socket. It does not start SSH, register hosts, access the desktop keyring, or accept repository paths from clients.
+This headless executable serves authenticated typed repository reads, mutations, and agent run controls over a private, same-user Unix socket. It does not start SSH, register hosts, or access the desktop keyring. Agent run requests must target the selected repository grant.
 
 Pass one absolute runtime-directory path to `gitvane-daemon`. Every directory component must be a real directory, not a symlink. The final directory must belong to the current user and have mode `0700`. It contains:
 
@@ -23,6 +23,8 @@ At most 64 repositories can be configured for automatic watching. Every configur
 
 Standalone serving prints `GitVane daemon ready` only after binding successfully. `SIGINT`, `SIGTERM` and `SIGHUP` stop admission, cancel sessions, wait for tracked backend workers to finish, then close connections and remove the owned socket. Native watch startup and cleanup also drain before the scheduler stops. Repository data is never deleted during shutdown.
 
+A local daemon's agent runs use the same SQL app data directory as the GUI and `gv`, including the `GITVANE_DATA_DIR` override. An owned SSH-launched daemon keeps run data in `gitvane-data` under its private runtime base, beside the worker data. The daemon serves start, show, list, replay, pause, resume, and cancel through repository grants. Run records share durable SQL state; repository leases and fence checks prevent two hosts from controlling a live run. `gv --remote <runtime-directory> --grant <label> agent run ...` uses this host; an absent socket reports a typed unavailable run host. Bare `gv agent run` commands discover a local daemon for the selected repository under the private runtime base. `GITVANE_DAEMON_RUNTIME_BASE` selects another base; `GITVANE_DAEMON_RUNTIME_DIR` selects one runtime directory. A verified guest bundle from `GITVANE_RESOURCE_DIR` enables isolated run execution. Its guest gateway uses configured provider profiles.
+
 The process tests exercise a real child executable and authenticated transport. The dependency test traverses the resolved normal/build Cargo graph, including external packages and selected features, and rejects desktop/keyring packages. CI must execute these tests before claiming release acceptance. SSH bootstrap, remote deployment and GUI host connection remain separate work.
 
 ## Finite bootstrap preparation
@@ -37,7 +39,7 @@ A permanent installation lock refuses concurrent preparation immediately. The ev
 
 ## Serving for a connection owner
 
-`--serve-owned <absolute runtime directory>` serves a prepared runtime while its owner keeps a dedicated pipe or socket on stdin open. Regular files, devices and a closed stdin are refused before runtime ownership is claimed. EOF requests graceful shutdown; unexpected input reports a typed error and also shuts down. Readiness requires an authenticated catalog or repository read; this mode emits no stdout readiness marker.
+`--serve-owned <absolute runtime directory>` serves a prepared runtime while its owner keeps a dedicated pipe or socket on stdin open. Regular files, devices and a closed stdin are refused before runtime ownership is claimed. EOF requests graceful shutdown; unexpected input reports a typed error and also shuts down. It writes readiness on stdout after binding the authenticated listener. SSH launch supplies a fresh nonce in `GITVANE_READY_NONCE`, and the owner waits for that exact nonce in the readiness line before forwarding a connection.
 
 Both serving modes hold an exclusive lock on the retained token inode, so competing launches refuse without deleting the active runtime. Owned mode requires private ancestry and exactly the original config and token before claiming the directory. It retains ownership through backend drain and executor shutdown, then removes only the matching socket, config, token and empty runtime. Replaced files, unexpected children or uncertain drain preserve recovery state and report failure. A retained socket prevents automatic reuse of that runtime; recovery must first establish that its previous owner is gone. Standalone serving retains its supplied config, token and directory.
 

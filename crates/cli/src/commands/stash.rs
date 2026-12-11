@@ -1,4 +1,6 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{
+    Failure, OperationResult, Output, expect_mutation, expect_read, result_mismatch,
+};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
@@ -6,12 +8,13 @@ use git_engine::{MAX_STATUS_SNAPSHOT_PATHS, StatusIdentity, StatusSnapshot};
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
-    DiffFile, DiffFileStats, DiffTarget, StashApplyRequest, StashDropRequest, StashEntry,
-    StashPopRequest, StashSaveRequest, StatusEntry,
+    DiffFile, DiffFileStats, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    StashSaveRequest, StatusEntry,
 };
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::commit_diff::stash_diff_targets;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LIST_ABOUT: &str = "List stashes";
@@ -50,12 +53,6 @@ struct AppliedStash {
 struct ShownStash {
     stats: Vec<DiffFileStats>,
     files: Vec<DiffFile>,
-}
-
-#[derive(Serialize)]
-struct OperationResult<T> {
-    operation: &'static str,
-    data: T,
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -114,9 +111,7 @@ pub async fn run(command: StashCommand, target: &Target) -> Result<Output, Failu
 
 async fn list(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::Stashes {}).await?;
-    let ReadResult::Stashes(listing) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Stashes(listing), LIST_COMMAND);
     Output::new(LIST_COMMAND, &result, views::stashes(listing))
 }
 
@@ -127,9 +122,7 @@ async fn save(
 ) -> Result<Output, Failure> {
     let request = StashSaveRequest { message, include_untracked, keep_index: false };
     let result = target.mutate(MutationOperation::SaveStash { request }).await?;
-    let MutationResult::SaveStash(entry) = &result else {
-        return Err(result_mismatch(SAVE_COMMAND));
-    };
+    expect_mutation!(&result, SaveStash(entry), SAVE_COMMAND);
     Output::new(SAVE_COMMAND, &result, views::stash_saved(entry))
 }
 
@@ -139,9 +132,7 @@ async fn apply(target: &Target, reference: Option<&str>) -> Result<Output, Failu
     let before = status_snapshot(target, &paths, APPLY_COMMAND).await?;
     let request = StashApplyRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::ApplyStash { request }).await?;
-    let MutationResult::ApplyStash(_) = &result else {
-        return Err(result_mismatch(APPLY_COMMAND));
-    };
+    expect_mutation!(&result, ApplyStash(_), APPLY_COMMAND);
     applied_output(target, APPLY_COMMAND, APPLY_RESULT_OPERATION, &before, &paths).await
 }
 
@@ -151,9 +142,7 @@ async fn pop(target: &Target, reference: Option<&str>) -> Result<Output, Failure
     let before = status_snapshot(target, &paths, POP_COMMAND).await?;
     let request = StashPopRequest { index: entry.index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::PopStash { request }).await?;
-    let MutationResult::PopStash(_) = &result else {
-        return Err(result_mismatch(POP_COMMAND));
-    };
+    expect_mutation!(&result, PopStash(_), POP_COMMAND);
     applied_output(target, POP_COMMAND, POP_RESULT_OPERATION, &before, &paths).await
 }
 
@@ -162,21 +151,14 @@ async fn stash_paths(
     entry: &StashEntry,
     command: &'static str,
 ) -> Result<Vec<String>, Failure> {
-    let mut targets = vec![DiffTarget::TreeToTree {
-        old_sha: entry.parent_oid.clone(),
-        new_sha: entry.oid.clone(),
-    }];
-    if let Some(oid) = &entry.untracked_parent_oid {
-        targets.push(DiffTarget::EmptyTreeToTree { new_sha: oid.clone() });
-    }
+    let targets =
+        stash_diff_targets(&entry.parent_oid, &entry.oid, entry.untracked_parent_oid.as_deref());
     let mut paths = BTreeSet::new();
     for diff_target in targets {
         let result = target
             .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true })
             .await?;
-        let ReadResult::DiffFiles(files) = result else {
-            return Err(result_mismatch(command));
-        };
+        expect_read!(result, DiffFiles(files), command);
         for file in files {
             if file.old_path.is_none() && file.new_path.is_none() {
                 return Err(result_mismatch(command));
@@ -196,9 +178,7 @@ async fn show(
     include_untracked: bool,
 ) -> Result<Output, Failure> {
     let config_result = target.read(ReadOperation::StashShowConfig {}).await?;
-    let ReadResult::StashShowConfig(config) = config_result else {
-        return Err(result_mismatch(SHOW_COMMAND));
-    };
+    expect_read!(config_result, StashShowConfig(config), SHOW_COMMAND);
     let entry = resolve_entry(target, reference, SHOW_OPERATION).await?;
     let (show_stat, show_patch) =
         if stat || patch { (stat, patch) } else { (config.stat, config.patch) };
@@ -207,13 +187,7 @@ async fn show(
     } else {
         None
     };
-    let mut targets = vec![DiffTarget::TreeToTree {
-        old_sha: entry.parent_oid.clone(),
-        new_sha: entry.oid.clone(),
-    }];
-    if let Some(oid) = &untracked_oid {
-        targets.push(DiffTarget::EmptyTreeToTree { new_sha: oid.clone() });
-    }
+    let targets = stash_diff_targets(&entry.parent_oid, &entry.oid, untracked_oid.as_deref());
     let mut stats = Vec::new();
     let mut files = Vec::new();
     let mut text = String::new();
@@ -226,9 +200,7 @@ async fn show(
                     tracked_only: true,
                 })
                 .await?;
-            let ReadResult::DiffStats(entries) = result else {
-                return Err(result_mismatch(SHOW_COMMAND));
-            };
+            expect_read!(result, DiffStats(entries), SHOW_COMMAND);
             stats.extend(entries);
         }
         stats.sort_by(|left, right| compare_paths(stat_path(left), stat_path(right)));
@@ -245,15 +217,13 @@ async fn show(
                 untracked_sha: untracked_oid,
             })
             .await?;
-        let ReadResult::StashShowPatch(patch_text) = result else {
-            return Err(result_mismatch(SHOW_COMMAND));
-        };
+        expect_read!(result, StashShowPatch(patch_text), SHOW_COMMAND);
         text.push_str(&patch_text);
         for diff_target in &targets {
-            let result = target.read(ReadOperation::Diff { target: diff_target.clone() }).await?;
-            let ReadResult::Diff(entries) = result else {
-                return Err(result_mismatch(SHOW_COMMAND));
-            };
+            let result = target
+                .read_diff_with_progress(ReadOperation::Diff { target: diff_target.clone() })
+                .await?;
+            expect_read!(result, Diff(entries), SHOW_COMMAND);
             files.extend(entries);
         }
         files.sort_by(|left, right| {
@@ -344,9 +314,7 @@ async fn status_snapshot_chunk(
     command: &'static str,
 ) -> Result<StatusSnapshot, Failure> {
     let result = target.read(ReadOperation::StatusSnapshot { paths: paths.to_vec() }).await?;
-    let ReadResult::StatusSnapshot(snapshot) = result else {
-        return Err(result_mismatch(command));
-    };
+    expect_read!(result, StatusSnapshot(snapshot), command);
     Ok(snapshot)
 }
 
@@ -376,9 +344,7 @@ async fn drop_stash(target: &Target, reference: Option<&str>) -> Result<Output, 
     let entry = resolve_entry(target, reference, DROP_OPERATION).await?;
     let request = StashDropRequest { index: entry.index, oid: entry.oid };
     let result = target.mutate(MutationOperation::DropStash { request }).await?;
-    let MutationResult::DropStash(listing) = &result else {
-        return Err(result_mismatch(DROP_COMMAND));
-    };
+    expect_mutation!(&result, DropStash(listing), DROP_COMMAND);
     Output::new(DROP_COMMAND, &result, views::stashes(listing))
 }
 
@@ -392,9 +358,7 @@ async fn resolve_entry(
         None => LATEST_STASH_INDEX,
     };
     let result = target.read(ReadOperation::Stashes {}).await?;
-    let ReadResult::Stashes(listing) = &result else {
-        return Err(result_mismatch(LIST_COMMAND));
-    };
+    expect_read!(&result, Stashes(listing), LIST_COMMAND);
     let index_reference = match reference.strip_prefix("stash@{") {
         Some(suffix) => suffix
             .strip_suffix('}')

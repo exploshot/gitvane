@@ -1,0 +1,298 @@
+use gpui::{AsyncApp, Context, Div, SharedString, WeakEntity};
+use shared_errors::Result;
+
+use super::operations::push_note;
+use super::{RepositoryState, RepositoryView};
+
+const GRANTS_MESSAGE_GROUP: &str = "repository-grants";
+const INTEGRATIONS_MESSAGE_GROUP: &str = "repository-integrations";
+use crate::copy;
+use crate::jobs::{is_endpoint_unsupported, track};
+use crate::messages::{
+    MessageKey, MessageKind, MessageSeverity, failure_detail, toast_dropped_pin,
+};
+use crate::model::{
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab, repository_name,
+};
+use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
+use crate::picker::{directory_options, picked_paths};
+use crate::runtime::RuntimeFuture;
+
+pub(super) fn stored<T>(
+    store: fn(&mut RepositorySettingsModel, T),
+) -> impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> {
+    move |model, value| {
+        store(model, value);
+        Ok(())
+    }
+}
+
+impl RepositoryView {
+    pub(super) fn settings_action(
+        &mut self,
+        action: RepositorySettingsAction,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            RepositorySettingsAction::Select(tab) => self.select_settings_tab(tab, cx),
+            RepositorySettingsAction::Close => {
+                self.settings.close();
+                self.management.close();
+            }
+            RepositorySettingsAction::ToggleStructuralMerge
+            | RepositorySettingsAction::ToggleOsSandbox => {
+                if let Some(operation) = self.settings.toggle_operation(action) {
+                    let saving = self.runtime.set_repository_setting(self.path.clone(), operation);
+                    self.spawn_settings_read(
+                        copy::JOB_SAVING_REPOSITORY_SETTING,
+                        copy::SETTING_SAVE_FAILED,
+                        saving,
+                        stored(RepositorySettingsModel::set_settings),
+                        cx,
+                    );
+                }
+            }
+            RepositorySettingsAction::RevokeGrant(identity) => {
+                let open = self.path.display().to_string();
+                if let Err(refusal) = self.settings.request_revoke(&identity, &open) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            RepositorySettingsAction::ConfirmRevoke => match self.settings.confirm_revoke() {
+                Ok(Some(PendingChange::Revoke(identity))) => {
+                    self.spawn_grant_revocation(identity, cx)
+                }
+                Ok(Some(PendingChange::Disconnect(remote))) => self.disconnect_remote(&remote, cx),
+                Ok(Some(PendingChange::RemoveTracker(id))) => self.remove_tracker(&id, cx),
+                Ok(None) => {}
+                Err(error) => {
+                    self.report_operation_error(copy::REPO_SETTINGS_CHANGE_FAILED, &error, cx)
+                }
+            },
+            RepositorySettingsAction::CancelRevoke => self.settings.cancel_revoke(),
+            RepositorySettingsAction::Authorize => self.authorize_grant(cx),
+            RepositorySettingsAction::ConnectRemote(remote) => self.connect_remote(&remote, cx),
+            RepositorySettingsAction::DisconnectRemote(remote) => {
+                self.settings.request_disconnect(&remote)
+            }
+            RepositorySettingsAction::EditTracker(id) => self.edit_tracker(&id, cx),
+            RepositorySettingsAction::RemoveTracker(id) => {
+                self.settings.request_tracker_removal(&id)
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn select_settings_tab(
+        &mut self,
+        tab: RepositorySettingsTab,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_panels();
+        self.settings.open(tab);
+        match tab {
+            RepositorySettingsTab::General | RepositorySettingsTab::Agents => {
+                let reading = self.runtime.repository_settings(self.path.clone());
+                self.spawn_settings_read(
+                    copy::JOB_LOADING_SETTINGS,
+                    copy::SETTINGS_LOAD_FAILED,
+                    reading,
+                    stored(RepositorySettingsModel::set_settings),
+                    cx,
+                );
+            }
+            RepositorySettingsTab::Integrations => {
+                self.load_integrations(cx);
+            }
+            RepositorySettingsTab::Access => self.load_grants(cx),
+            RepositorySettingsTab::Rules => {}
+        }
+        self.management.close();
+    }
+
+    fn load_grants(&mut self, cx: &mut Context<Self>) {
+        let reading = self.runtime.repository_grants();
+        self.spawn_settings_read(
+            copy::JOB_LOADING_GRANTS,
+            copy::GRANTS_LOAD_FAILED,
+            reading,
+            RepositorySettingsModel::set_grants,
+            cx,
+        );
+    }
+
+    pub(super) fn spawn_settings_read<T: Send + 'static>(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        reading: RuntimeFuture<T>,
+        apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_guarded_settings_read(job, failure, reading, apply, |_| false, cx);
+    }
+
+    pub(super) fn spawn_guarded_settings_read<T: 'static>(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        reading: impl Future<Output = Result<T>> + 'static,
+        apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
+        stale: impl FnOnce(&Self) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(job, reading, cx, move |view, outcome, cx| {
+            if stale(view) {
+                return;
+            }
+            match outcome {
+                Ok(value) => match apply(&mut view.settings, value) {
+                    Ok(()) => {
+                        view.report_unreadable_grants(cx);
+                        view.report_lookup_failures(cx);
+                        view.report_identity_changes(cx);
+                    }
+                    Err(error) => view.report_operation_error(failure, &error, cx),
+                },
+                Err(error) if is_endpoint_unsupported(&error) => view.settings.mark_unavailable(),
+                Err(error) => view.report_operation_error(failure, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+
+    fn report_lookup_failures(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.settings.take_lookup_report() {
+            push_note(&self.messages, copy::TRACKER_PROJECT_LOOKUP_FAILED, Some(detail), cx);
+        }
+    }
+
+    fn report_unreadable_grants(&mut self, cx: &mut Context<Self>) {
+        if let Some(count) = self.settings.take_unreadable_report() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::grants_unreadable(count),
+                    None,
+                    None,
+                    cx,
+                )
+            });
+        }
+    }
+
+    fn report_identity_changes(&mut self, cx: &mut Context<Self>) {
+        if let Some(paths) = self.settings.take_identity_change_report() {
+            let key = MessageKey {
+                group: GRANTS_MESSAGE_GROUP.to_owned(),
+                kind: MessageKind::IdentityNotice,
+                code: Some(paths.join(copy::DETAIL_SEPARATOR)),
+            };
+            self.messages.update(cx, |messages, cx| {
+                messages.push_keyed_lines_in(
+                    key,
+                    MessageSeverity::Warning,
+                    None,
+                    copy::GRANTS_IDENTITY_CHANGED,
+                    &paths,
+                    cx,
+                )
+            });
+        }
+    }
+
+    fn spawn_grant_revocation(&mut self, identity: String, cx: &mut Context<Self>) {
+        let revoking = self.runtime.revoke_repository_grant(identity);
+        self.spawn_tracked(copy::JOB_REVOKING_GRANT, revoking, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(_) => view.load_grants(cx),
+                Err(error) => view.report_operation_error(copy::GRANT_REVOKE_FAILED, &error, cx),
+            }
+            cx.notify();
+        });
+    }
+
+    pub(super) fn settings_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let tab = self.settings.tab()?;
+        let path = self.path.display().to_string();
+        let context = RepositorySettingsContext {
+            path: &path,
+            head: match data.current_branch() {
+                Some(name) => RepositoryHead::Branch(name),
+                None => RepositoryHead::Detached,
+            },
+            remotes: &data.remotes,
+        };
+        let body = match self.settings.body(context) {
+            Ok(body) => body,
+            Err(error) => {
+                let key = MessageKey::bare(INTEGRATIONS_MESSAGE_GROUP, MessageKind::SettingsFailed);
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_keyed(
+                        key,
+                        copy::ACCOUNTS_LOAD_FAILED,
+                        Some(failure_detail(&error)),
+                        cx,
+                    )
+                });
+                None
+            }
+        };
+        let sections =
+            body.as_ref().and_then(|body| self.integrations_sections(body.row_count(), cx));
+        Some(repository_settings_panel(
+            tab,
+            repository_name(&self.path).map(SharedString::from),
+            body.as_ref(),
+            self.settings.confirmation(),
+            sections,
+            &self.settings_handler(cx),
+        ))
+    }
+
+    fn authorize_grant(&mut self, cx: &mut Context<Self>) {
+        self.settings.set_authorizing(true);
+        let picked = cx.prompt_for_paths(directory_options(copy::REPO_SETTINGS_AUTHORIZE_PROMPT));
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let chosen = picked_paths(picked, &messages, cx).await.into_iter().next();
+            let outcome = match chosen {
+                Some(path) => {
+                    let granting = runtime.authorize_repository(path);
+                    let outcome =
+                        track(&jobs, &messages, copy::JOB_AUTHORIZING_GRANT, granting, cx).await;
+                    runtime.refresh_recents();
+                    if let Ok((_, dropped)) = &outcome {
+                        toast_dropped_pin(dropped.clone(), &messages, cx);
+                    }
+                    Some(outcome)
+                }
+                None => None,
+            };
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.settings.set_authorizing(false);
+                    match outcome {
+                        Some(Ok(_)) => view.load_grants(cx),
+                        Some(Err(error)) => {
+                            view.report_operation_error(copy::GRANT_AUTHORIZE_FAILED, &error, cx)
+                        }
+                        None => {}
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {
+        Self::bind(&cx.entity(), Self::settings_action)
+    }
+}

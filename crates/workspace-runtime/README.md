@@ -1,17 +1,15 @@
 # Workspace runtime
 
-Shared in-process execution services for GitVane desktop and the planned headless
-workspace daemon (NGG-241). This crate currently provides the commit graph cache
-and bounded Git job scheduler. It does not provide a daemon or remote transport.
+Shared in-process execution services for the GPUI desktop app (`crates/gitvane-gpui`),
+the headless `gitvane-daemon` and the `gv` CLI. The crate provides the commit graph
+cache, the bounded Git job scheduler, repository and agent leases, and the typed
+repository read and mutation operations the three binaries share. It has no
+transport of its own; the daemon serves these operations over its Unix socket.
 
-The desktop adapters in `src-tauri/src/graph_cache.rs` and
-`src-tauri/src/ipc/dispatch/jobs.rs` retain their existing public interfaces. The
-scheduler requires an active Tokio runtime and returns typed `shared-errors`;
-only the desktop adapter converts failures to `IpcError`.
+The scheduler requires an active Tokio runtime and returns typed `shared-errors`.
 
-Repository enrollment and execution-time grant checks remain in the desktop
-repository dispatcher. The generic scheduler is not an authorization boundary.
-A future daemon router must authenticate sessions and enforce repository grants
+Repository enrollment and execution-time grant checks belong to the caller. The generic scheduler is not an authorization boundary.
+A daemon router must authenticate sessions and enforce repository grants
 before submitting work, then recheck those grants when queued work starts.
 Never expose the scheduler directly as an arbitrary remote operation executor.
 

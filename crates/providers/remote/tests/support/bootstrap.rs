@@ -57,6 +57,14 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         fs::create_dir(&home).unwrap();
+        fs::create_dir_all(root.path().join("trusted-resources/sidecars")).unwrap();
+        for name in ["cloud-hypervisor", "virtiofsd", "manifest.json"] {
+            let path = root.path().join("trusted-resources/sidecars").join(name);
+            fs::write(&path, b"packaged sidecar fixture").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fs::write(root.path().join("shim-sidecar-fixture"), b"").unwrap();
+        fs::write(root.path().join("apparmor-enabled"), b"N\n").unwrap();
         for directory in [root.path(), home.as_path()] {
             fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
         }
@@ -234,6 +242,14 @@ pub fn helper() {
             b"started",
         )
         .unwrap();
+        let mut output = unsafe { fs::File::from_raw_fd(3) };
+        let ready_line = match std::env::var(providers_remote::DAEMON_READY_NONCE_ENV) {
+            Ok(nonce) => providers_remote::daemon_ready_line(&nonce),
+            Err(std::env::VarError::NotPresent) => providers_remote::DAEMON_READY_LINE.to_vec(),
+            Err(error) => panic!("invalid readiness nonce: {error}"),
+        };
+        assert!(output.write_all(&ready_line).is_ok());
+        output.flush().unwrap();
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes).unwrap();
         assert!(bytes.is_empty());
@@ -288,6 +304,13 @@ pub fn helper() {
     fs::write(root.join("runtime-path"), runtime.to_str().unwrap()).unwrap();
     let executable = PathBuf::from(request.executable_path());
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    let mut directory = root.join("home/.gitvane");
+    for name in [None, Some("bin"), Some(request.artifact().sha256())] {
+        if let Some(name) = name {
+            directory.push(name);
+        }
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
     fs::copy(root.join("bundle/gitvane-daemon"), &executable).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(root.join("prepared"), b"created").unwrap();

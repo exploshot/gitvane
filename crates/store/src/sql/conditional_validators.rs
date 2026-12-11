@@ -1,33 +1,33 @@
 // see NGG-336
-use diesel::prelude::*;
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES,
     MAX_CONDITIONAL_REQUEST_KEY_BYTES, MAX_CONDITIONAL_VALIDATORS,
 };
 
-use crate::sql::db_models::DbConditionalRequestValidator;
-use crate::sql::error::{SqlTransactionError, map_backend_error, unwrap_transaction};
-use crate::sql::schema::conditional_request_validator::dsl as validator_dsl;
-use crate::sql::tables::CONDITIONAL_REQUEST_VALIDATOR_TABLE;
-
-pub const UPSERT_CONDITIONAL_VALIDATOR_OPERATION: &str = "conditional_validator_upsert";
-pub const LOAD_CONDITIONAL_VALIDATORS_OPERATION: &str = "conditional_validator_load";
-pub const DELETE_CONDITIONAL_VALIDATOR_OPERATION: &str = "conditional_validator_delete";
-pub const DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION: &str =
-    "conditional_validator_delete_scope";
+use crate::engine::{CONDITIONAL_REQUEST_VALIDATORS, Engine, RecordKey, Snapshot, WriteSet};
 
 const NEGATIVE_STORED_AT: &str = "conditional validator stored_at must not be negative";
-const CAPACITY_UNREPRESENTABLE: &str = "conditional validator capacity is unrepresentable as i64";
-const COUNT_UNREPRESENTABLE: &str = "conditional validator count is unrepresentable as usize";
-const EVICTION_MISMATCH: &str = "conditional validator eviction removed an unexpected row count";
 const OVER_CAPACITY: &str = "stored conditional validators exceed their per-scope capacity";
 const INVALID_ACCOUNT_SCOPE: &str = "conditional validator account scope is empty or too long";
 const INVALID_REQUEST_KEY: &str = "conditional validator request key is empty or too long";
 
-fn capacity() -> Result<i64> {
-    i64::try_from(MAX_CONDITIONAL_VALIDATORS)
-        .map_err(|_| Error::Validation { reason: CAPACITY_UNREPRESENTABLE.to_string() })
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredConditionalValidator {
+    account_scope: String,
+    request_key: String,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    stored_at: i64,
+}
+
+fn scope_prefix(account_scope: &str) -> RecordKey {
+    RecordKey::new().text(account_scope)
+}
+
+fn validator_key(account_scope: &str, request_key: &str) -> RecordKey {
+    scope_prefix(account_scope).text(request_key)
 }
 
 fn require_bounded(value: &str, max_bytes: usize, reason: &str) -> Result<()> {
@@ -41,8 +41,16 @@ fn require_account_scope(account_scope: &str) -> Result<()> {
     require_bounded(account_scope, MAX_CONDITIONAL_ACCOUNT_SCOPE_BYTES, INVALID_ACCOUNT_SCOPE)
 }
 
+fn scope_rows(snapshot: &Snapshot, account_scope: &str) -> Result<Vec<StoredConditionalValidator>> {
+    Ok(snapshot
+        .scan_prefix(&CONDITIONAL_REQUEST_VALIDATORS, &scope_prefix(account_scope))?
+        .into_iter()
+        .map(|(_, record)| record.value)
+        .collect())
+}
+
 pub fn upsert_conditional_validator(
-    connection: &mut SqliteConnection,
+    engine: &Engine,
     record: &ConditionalValidatorRecord,
 ) -> Result<usize> {
     if record.stored_at() < 0 {
@@ -50,49 +58,53 @@ pub fn upsert_conditional_validator(
             reason: format!("{NEGATIVE_STORED_AT}: {}", record.stored_at()),
         });
     }
-    let encoded = DbConditionalRequestValidator {
+    let encoded = StoredConditionalValidator {
         account_scope: record.account_scope().to_string(),
         request_key: record.request_key().to_string(),
         etag: record.etag().map(str::to_string),
         last_modified: record.last_modified().map(str::to_string),
         stored_at: record.stored_at(),
     };
-    let limit = capacity()?;
-    unwrap_transaction(
-        UPSERT_CONDITIONAL_VALIDATOR_OPERATION,
-        CONDITIONAL_REQUEST_VALIDATOR_TABLE,
-        connection.transaction::<usize, SqlTransactionError, _>(|conn| {
-            let evicted = upsert_and_evict(conn, &encoded, limit)?;
-            Ok(evicted)
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        writes.put(
+            &CONDITIONAL_REQUEST_VALIDATORS,
+            &validator_key(&encoded.account_scope, &encoded.request_key),
+            &encoded,
+        )?;
+        let mut rows = scope_rows(snapshot, &encoded.account_scope)?;
+        rows.retain(|row| row.request_key != encoded.request_key);
+        rows.push(encoded.clone());
+        rows.sort_by(|left, right| {
+            left.stored_at
+                .cmp(&right.stored_at)
+                .then_with(|| left.request_key.cmp(&right.request_key))
+        });
+        let excess = rows.len().saturating_sub(MAX_CONDITIONAL_VALIDATORS);
+        for evicted in rows.iter().take(excess) {
+            writes.delete(
+                &CONDITIONAL_REQUEST_VALIDATORS,
+                &validator_key(&evicted.account_scope, &evicted.request_key),
+            )?;
+        }
+        Ok((writes, excess))
+    })
 }
 
 pub fn load_conditional_validators(
-    connection: &mut SqliteConnection,
+    engine: &Engine,
     account_scope: &str,
 ) -> Result<Vec<ConditionalValidatorRecord>> {
     require_account_scope(account_scope)?;
-    let limit = capacity()?;
-    let rows: Vec<DbConditionalRequestValidator> = validator_dsl::conditional_request_validator
-        .filter(validator_dsl::account_scope.eq(account_scope))
-        .select(DbConditionalRequestValidator::as_select())
-        .order(validator_dsl::stored_at.desc())
-        .then_order_by(validator_dsl::request_key.asc())
-        .limit(limit + 1)
-        .load(connection)
-        .map_err(|error| {
-            map_backend_error(
-                LOAD_CONDITIONAL_VALIDATORS_OPERATION,
-                CONDITIONAL_REQUEST_VALIDATOR_TABLE,
-                error,
-            )
-        })?;
+    let mut rows = scope_rows(&engine.snapshot()?, account_scope)?;
     if rows.len() > MAX_CONDITIONAL_VALIDATORS {
         return Err(Error::Validation {
             reason: format!("{OVER_CAPACITY}: more than {MAX_CONDITIONAL_VALIDATORS}"),
         });
     }
+    rows.sort_by(|left, right| {
+        right.stored_at.cmp(&left.stored_at).then_with(|| left.request_key.cmp(&right.request_key))
+    });
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
         if row.stored_at < 0 {
@@ -112,109 +124,32 @@ pub fn load_conditional_validators(
 }
 
 pub fn delete_conditional_validator(
-    connection: &mut SqliteConnection,
+    engine: &Engine,
     account_scope: &str,
     request_key: &str,
 ) -> Result<usize> {
     require_account_scope(account_scope)?;
     require_bounded(request_key, MAX_CONDITIONAL_REQUEST_KEY_BYTES, INVALID_REQUEST_KEY)?;
-    diesel::delete(
-        validator_dsl::conditional_request_validator
-            .find((account_scope.to_string(), request_key.to_string())),
-    )
-    .execute(connection)
-    .map_err(|error| {
-        map_backend_error(
-            DELETE_CONDITIONAL_VALIDATOR_OPERATION,
-            CONDITIONAL_REQUEST_VALIDATOR_TABLE,
-            error,
-        )
+    engine.commit_optimistic(|snapshot| {
+        let key = validator_key(account_scope, request_key);
+        let mut writes = WriteSet::new();
+        let present = snapshot.get(&CONDITIONAL_REQUEST_VALIDATORS, &key)?.is_some();
+        if present {
+            writes.delete(&CONDITIONAL_REQUEST_VALIDATORS, &key)?;
+        }
+        Ok((writes, usize::from(present)))
     })
 }
 
 pub fn delete_conditional_validators_for_scope(
-    connection: &mut SqliteConnection,
+    engine: &Engine,
     account_scope: &str,
 ) -> Result<usize> {
     require_account_scope(account_scope)?;
-    diesel::delete(
-        validator_dsl::conditional_request_validator
-            .filter(validator_dsl::account_scope.eq(account_scope)),
-    )
-    .execute(connection)
-    .map_err(|error| {
-        map_backend_error(
-            DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
-            CONDITIONAL_REQUEST_VALIDATOR_TABLE,
-            error,
-        )
+    engine.commit_optimistic(|snapshot| {
+        let removed = scope_rows(snapshot, account_scope)?.len();
+        let mut writes = WriteSet::new();
+        writes.delete_prefix(&CONDITIONAL_REQUEST_VALIDATORS, &scope_prefix(account_scope))?;
+        Ok((writes, removed))
     })
-}
-
-fn upsert_and_evict(
-    conn: &mut SqliteConnection,
-    encoded: &DbConditionalRequestValidator,
-    limit: i64,
-) -> Result<usize> {
-    let backend = |error: diesel::result::Error| {
-        map_backend_error(
-            UPSERT_CONDITIONAL_VALIDATOR_OPERATION,
-            CONDITIONAL_REQUEST_VALIDATOR_TABLE,
-            error,
-        )
-    };
-
-    let updated = diesel::update(
-        validator_dsl::conditional_request_validator
-            .find((&encoded.account_scope, &encoded.request_key)),
-    )
-    .set((
-        validator_dsl::etag.eq(&encoded.etag),
-        validator_dsl::last_modified.eq(&encoded.last_modified),
-        validator_dsl::stored_at.eq(encoded.stored_at),
-    ))
-    .execute(conn)
-    .map_err(backend)?;
-    if updated == 0 {
-        diesel::insert_into(validator_dsl::conditional_request_validator)
-            .values(encoded)
-            .execute(conn)
-            .map_err(backend)?;
-    }
-
-    let stored: i64 = validator_dsl::conditional_request_validator
-        .filter(validator_dsl::account_scope.eq(&encoded.account_scope))
-        .count()
-        .get_result(conn)
-        .map_err(backend)?;
-    let excess = stored - limit;
-    if excess <= 0 {
-        return Ok(0);
-    }
-
-    let oldest: Vec<String> = validator_dsl::conditional_request_validator
-        .filter(validator_dsl::account_scope.eq(&encoded.account_scope))
-        .select(validator_dsl::request_key)
-        .order(validator_dsl::stored_at.asc())
-        .then_order_by(validator_dsl::request_key.asc())
-        .limit(excess)
-        .load(conn)
-        .map_err(backend)?;
-    let mut evicted = 0usize;
-    for request_key in &oldest {
-        evicted += diesel::delete(
-            validator_dsl::conditional_request_validator
-                .find((&encoded.account_scope, request_key)),
-        )
-        .execute(conn)
-        .map_err(backend)?;
-    }
-    let expected = usize::try_from(excess)
-        .map_err(|_| Error::Validation { reason: COUNT_UNREPRESENTABLE.to_string() })?;
-    if evicted != expected {
-        return Err(Error::Validation {
-            reason: format!("{EVICTION_MISMATCH}: evicted {evicted}, expected {expected}"),
-        });
-    }
-    Ok(evicted)
 }

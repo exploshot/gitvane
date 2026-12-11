@@ -1,0 +1,514 @@
+use shared_errors::{Error, Result};
+use shared_types::{
+    LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
+    LocalPullRequestState, LocalReviewAuthor, LocalReviewThread,
+};
+use workspace_runtime::local_agent_review::ReviewCancel;
+
+use super::detail::FileEntry;
+use super::provider_review::ReviewAvailability;
+use super::rebase::short_oid;
+use super::repository::LoadGate;
+use crate::copy;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalReviewSnapshot {
+    pub record: LocalPullRequestRecord,
+    pub threads: Vec<LocalReviewThread>,
+    pub check: Option<LocalCheckRun>,
+    pub agent: Option<AgentReviewDigest>,
+    pub history: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSuggestionRow {
+    pub id: String,
+    pub file_path: String,
+    pub line: u32,
+    pub old_side: bool,
+    pub body: String,
+    pub replacement: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentReviewDigest {
+    pub api_audit: String,
+    pub dependency_audit: String,
+    pub suggestions: Vec<AgentSuggestionRow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeChoice {
+    Merge,
+    Squash,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalReviewField {
+    Head,
+    Target,
+    Reply,
+}
+
+impl LocalReviewField {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Head => copy::LOCAL_REVIEW_HEAD_LABEL,
+            Self::Target => copy::LOCAL_REVIEW_TARGET_LABEL,
+            Self::Reply => copy::LOCAL_REVIEW_REPLY_LABEL,
+        }
+    }
+
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::Head => copy::LOCAL_REVIEW_HEAD_PLACEHOLDER,
+            Self::Target => copy::LOCAL_REVIEW_TARGET_PLACEHOLDER,
+            Self::Reply => copy::LOCAL_REVIEW_REPLY_PLACEHOLDER,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LocalReviewTab {
+    #[default]
+    Comments,
+    Agent,
+    Checks,
+}
+
+impl LocalReviewTab {
+    pub const ORDERED: [Self; 3] = [Self::Comments, Self::Agent, Self::Checks];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Comments => copy::LOCAL_REVIEW_TAB_COMMENTS,
+            Self::Agent => copy::LOCAL_REVIEW_TAB_AGENT,
+            Self::Checks => copy::LOCAL_REVIEW_TAB_CHECKS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalReviewAction {
+    SelectTab(LocalReviewTab),
+    Close,
+    Edit(LocalReviewField, String),
+    AdvanceHead,
+    RunChecks,
+    Ask(MergeChoice),
+    ConfirmMerge,
+    CancelMerge,
+    SelectThread(String),
+    ToggleResolved(String),
+    SendReply,
+    SelectFile(usize),
+    ReviseWithAgent,
+    CancelAgentRun,
+    SettleSuggestion(String, bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadCommentView {
+    pub author: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadView {
+    pub id: String,
+    pub location: String,
+    pub resolved: bool,
+    pub selected: bool,
+    pub comments: Vec<ThreadCommentView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalReviewMeta {
+    pub base: String,
+    pub head: String,
+    pub state: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckSeverity {
+    Passed,
+    Caution,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRowView {
+    pub name: String,
+    pub status: String,
+    pub severity: CheckSeverity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalReviewView<'a> {
+    pub header: String,
+    pub meta: LocalReviewMeta,
+    pub tab: LocalReviewTab,
+    pub check_line: String,
+    pub checks: Vec<CheckRowView>,
+    pub threads: Vec<ThreadView>,
+    pub files: Option<Vec<FileEntry>>,
+    pub selected_file: Option<usize>,
+    pub head: &'a str,
+    pub target: &'a str,
+    pub reply: &'a str,
+    pub pending: Option<MergeChoice>,
+    pub agent: Option<&'a AgentReviewDigest>,
+    pub history: &'a [String],
+    pub busy: bool,
+    pub agent_running: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct LocalReviewModel {
+    gate: LoadGate,
+    id: Option<String>,
+    snapshot: Option<LocalReviewSnapshot>,
+    head: String,
+    target: String,
+    reply: String,
+    selected: Option<String>,
+    file: Option<usize>,
+    tab: LocalReviewTab,
+    failed: bool,
+    pending: Option<MergeChoice>,
+    busy: bool,
+    agent_run: Option<ReviewCancel>,
+}
+
+fn required(text: &str, reason: &'static str) -> Result<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Validation { reason: reason.to_owned() });
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn check_line(check: Option<&LocalCheckRun>) -> String {
+    match check.map(|run| &run.verdict) {
+        None => copy::LOCAL_REVIEW_CHECK_NONE.to_owned(),
+        Some(LocalCheckVerdict::NotRun) => copy::LOCAL_REVIEW_CHECK_NOT_RUN.to_owned(),
+        Some(LocalCheckVerdict::Green) => copy::LOCAL_REVIEW_CHECK_GREEN.to_owned(),
+        Some(LocalCheckVerdict::Red { failed }) => format!(
+            "{}{}",
+            copy::LOCAL_REVIEW_CHECK_RED_PREFIX,
+            failed.join(copy::LOCAL_REVIEW_FAILED_SEPARATOR)
+        ),
+    }
+}
+
+fn check_row(name: &str, status: &LocalCheckStatus) -> CheckRowView {
+    let (label, severity) = match status {
+        LocalCheckStatus::Passed => {
+            (copy::LOCAL_REVIEW_CHECK_PASSED.to_owned(), CheckSeverity::Passed)
+        }
+        LocalCheckStatus::Failed { exit_code } => (
+            format!("{}{}", copy::LOCAL_REVIEW_CHECK_FAILED_EXIT_PREFIX, exit_code),
+            CheckSeverity::Failed,
+        ),
+        LocalCheckStatus::TeardownFailed { .. } => {
+            (copy::LOCAL_REVIEW_CHECK_TEARDOWN_FAILED.to_owned(), CheckSeverity::Failed)
+        }
+        LocalCheckStatus::TimedOut => {
+            (copy::LOCAL_REVIEW_CHECK_TIMED_OUT.to_owned(), CheckSeverity::Caution)
+        }
+        LocalCheckStatus::Unavailable { .. } => {
+            (copy::LOCAL_REVIEW_CHECK_UNAVAILABLE.to_owned(), CheckSeverity::Caution)
+        }
+        LocalCheckStatus::LaunchFailed { .. } => {
+            (copy::LOCAL_REVIEW_CHECK_LAUNCH_FAILED.to_owned(), CheckSeverity::Failed)
+        }
+    };
+    CheckRowView { name: name.to_owned(), status: label, severity }
+}
+
+fn state_label(state: LocalPullRequestState) -> &'static str {
+    match state {
+        LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
+        LocalPullRequestState::Closed => copy::LOCAL_REVIEW_STATE_CLOSED,
+    }
+}
+
+fn author_label(author: &LocalReviewAuthor) -> String {
+    match author {
+        LocalReviewAuthor::Human => copy::LOCAL_REVIEW_AUTHOR_YOU.to_owned(),
+        LocalReviewAuthor::Agent { name } => name.clone(),
+    }
+}
+
+fn thread_view(thread: &LocalReviewThread, selected: bool) -> ThreadView {
+    ThreadView {
+        id: thread.id.clone(),
+        location: format!(
+            "{}{}{}",
+            thread.anchor.file_path,
+            copy::LOCAL_REVIEW_LINE_SEPARATOR,
+            thread.anchor.line_start
+        ),
+        resolved: thread.resolved,
+        selected,
+        comments: thread
+            .comments
+            .iter()
+            .map(|comment| ThreadCommentView {
+                author: author_label(&comment.author),
+                body: comment.body.clone(),
+            })
+            .collect(),
+    }
+}
+
+impl LocalReviewModel {
+    pub fn open(&mut self, id: String) -> u64 {
+        let generation = self.gate.begin();
+        *self = Self {
+            gate: std::mem::take(&mut self.gate),
+            id: Some(id),
+            busy: self.busy,
+            agent_run: self.agent_run.take(),
+            ..Self::default()
+        };
+        generation
+    }
+
+    pub fn close(&mut self) {
+        self.gate.begin();
+        *self = Self {
+            gate: std::mem::take(&mut self.gate),
+            busy: self.busy,
+            agent_run: self.agent_run.take(),
+            ..Self::default()
+        };
+    }
+
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.id.is_some()
+    }
+
+    pub fn begin_reload(&mut self) -> Option<(u64, String)> {
+        let id = self.id.clone()?;
+        self.failed = false;
+        Some((self.gate.begin(), id))
+    }
+
+    pub fn apply(&mut self, generation: u64, snapshot: LocalReviewSnapshot) -> bool {
+        if !self.gate.admits(generation) {
+            return false;
+        }
+        self.selected = self
+            .selected
+            .take()
+            .filter(|id| snapshot.threads.iter().any(|thread| thread.id == *id));
+        self.snapshot = Some(snapshot);
+        true
+    }
+
+    pub fn fail(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        self.failed = self.failed || admitted;
+        admitted
+    }
+
+    pub fn availability(&self) -> ReviewAvailability {
+        match (&self.snapshot, self.failed) {
+            (Some(_), _) => ReviewAvailability::Ready,
+            (None, true) => ReviewAvailability::Unavailable,
+            (None, false) => ReviewAvailability::Loading,
+        }
+    }
+
+    pub fn begin_busy(&mut self) -> bool {
+        let available = self.snapshot.is_some() && !self.busy;
+        if available {
+            self.busy = true;
+        }
+        available
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn finish_busy(&mut self) {
+        self.busy = false;
+    }
+
+    pub fn begin_agent_run(&mut self) -> Option<ReviewCancel> {
+        if self.snapshot.is_none() || self.agent_run.is_some() {
+            return None;
+        }
+        let cancel = ReviewCancel::default();
+        self.agent_run = Some(cancel.clone());
+        Some(cancel)
+    }
+
+    pub fn finish_agent_run(&mut self) {
+        self.agent_run = None;
+    }
+
+    pub fn cancel_agent_run(&self) {
+        if let Some(cancel) = &self.agent_run {
+            cancel.cancel();
+        }
+    }
+
+    pub fn text(&self, field: LocalReviewField) -> &str {
+        match field {
+            LocalReviewField::Head => &self.head,
+            LocalReviewField::Target => &self.target,
+            LocalReviewField::Reply => &self.reply,
+        }
+    }
+
+    pub fn set_text(&mut self, field: LocalReviewField, text: String) {
+        match field {
+            LocalReviewField::Head => self.head = text,
+            LocalReviewField::Target => self.target = text,
+            LocalReviewField::Reply => self.reply = text,
+        }
+    }
+
+    pub fn select_thread(&mut self, id: String) {
+        self.selected = Some(id);
+    }
+
+    pub fn select_file(&mut self, index: Option<usize>) {
+        self.file = index;
+    }
+
+    pub fn select_tab(&mut self, tab: LocalReviewTab) {
+        self.tab = tab;
+    }
+
+    pub fn selected_file(&self) -> Option<usize> {
+        self.file
+    }
+
+    pub fn ask(&mut self, choice: MergeChoice) {
+        self.pending = Some(choice);
+    }
+
+    pub fn cancel_ask(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn take_ask(&mut self) -> Option<MergeChoice> {
+        self.pending.take()
+    }
+
+    pub fn pending_suggestions(&self) -> &[AgentSuggestionRow] {
+        match self.snapshot.as_ref().and_then(|snapshot| snapshot.agent.as_ref()) {
+            Some(digest) => &digest.suggestions,
+            None => &[],
+        }
+    }
+
+    pub fn record(&self) -> Option<&LocalPullRequestRecord> {
+        self.snapshot.as_ref().map(|snapshot| &snapshot.record)
+    }
+
+    pub fn advance_draft(&self) -> Result<(LocalPullRequestRecord, String)> {
+        let head = required(&self.head, copy::LOCAL_REVIEW_HEAD_REQUIRED)?;
+        Ok((self.record_or_missing()?, head))
+    }
+
+    pub fn merge_draft(&self) -> Result<(LocalPullRequestRecord, String)> {
+        let target = required(&self.target, copy::LOCAL_REVIEW_TARGET_REQUIRED)?;
+        Ok((self.record_or_missing()?, target))
+    }
+
+    pub fn reply_draft(&self) -> Result<(LocalPullRequestRecord, String, String)> {
+        let thread = self.thread_or_required(self.selected.as_deref())?;
+        let body = required(&self.reply, copy::LOCAL_REVIEW_REPLY_REQUIRED)?;
+        Ok((self.record_or_missing()?, thread.id.clone(), body))
+    }
+
+    pub fn resolve_draft(&self, id: &str) -> Result<(LocalPullRequestRecord, String, bool)> {
+        let thread = self.thread_or_required(Some(id))?;
+        Ok((self.record_or_missing()?, thread.id.clone(), !thread.resolved))
+    }
+
+    pub fn settle_draft(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<(LocalPullRequestRecord, String, bool)> {
+        let suggestion = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                snapshot.agent.as_ref()?.suggestions.iter().find(|suggestion| suggestion.id == id)
+            })
+            .ok_or_else(|| Error::Validation {
+                reason: copy::LOCAL_REVIEW_AGENT_SUGGESTION_UNAVAILABLE.to_owned(),
+            })?;
+        Ok((self.record_or_missing()?, suggestion.id.clone(), accept))
+    }
+
+    pub fn checks_draft(&self) -> Result<LocalPullRequestRecord> {
+        self.record_or_missing()
+    }
+
+    fn record_or_missing(&self) -> Result<LocalPullRequestRecord> {
+        self.record()
+            .cloned()
+            .ok_or_else(|| Error::Validation { reason: copy::LOCAL_REVIEW_MISSING.to_owned() })
+    }
+
+    fn thread_or_required(&self, id: Option<&str>) -> Result<&LocalReviewThread> {
+        id.and_then(|id| self.snapshot.as_ref()?.threads.iter().find(|thread| thread.id == id))
+            .ok_or_else(|| Error::Validation {
+                reason: copy::LOCAL_REVIEW_THREAD_REQUIRED.to_owned(),
+            })
+    }
+
+    pub fn view(&self, files: Option<Vec<FileEntry>>) -> Option<LocalReviewView<'_>> {
+        let snapshot = self.snapshot.as_ref()?;
+        Some(LocalReviewView {
+            header: format!(
+                "{}{}{}",
+                snapshot.record.title,
+                copy::LOCAL_REVIEW_HEADER_SEPARATOR,
+                snapshot.record.id.as_str()
+            ),
+            meta: LocalReviewMeta {
+                base: short_oid(snapshot.record.base_oid.as_str()),
+                head: short_oid(snapshot.record.head_oid.as_str()),
+                state: state_label(snapshot.record.state),
+            },
+            tab: self.tab,
+            check_line: check_line(snapshot.check.as_ref()),
+            checks: snapshot
+                .check
+                .iter()
+                .flat_map(|run| run.checks.iter())
+                .map(|result| check_row(&result.name, &result.status))
+                .collect(),
+            threads: snapshot
+                .threads
+                .iter()
+                .map(|thread| {
+                    thread_view(thread, self.selected.as_deref() == Some(thread.id.as_str()))
+                })
+                .collect(),
+            files,
+            selected_file: self.file,
+            head: &self.head,
+            target: &self.target,
+            reply: &self.reply,
+            pending: self.pending,
+            agent: snapshot.agent.as_ref(),
+            history: &snapshot.history,
+            busy: self.busy,
+            agent_running: self.agent_run.is_some(),
+        })
+    }
+}

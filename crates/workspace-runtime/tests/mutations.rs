@@ -1,37 +1,304 @@
 use crate::guarded_mutation_execution::execute_mutation;
-use shared_errors::Error;
+use shared_errors::{Error, MultiplanRejection};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
-    DiffTarget, JobId, JobPhase, Signature,
+    DiffTarget, JobId, JobPhase, LocalCheckVerdict, LocalCommitOid, LocalMergeStrategy,
+    LocalPullRequestId, MergeLocalPullRequestRequest, Signature, SubtreeAddRequest,
+    SubtreePullRequest,
 };
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::{
+    MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const DEADLINE: Duration = Duration::from_secs(5);
+const SUBTREE_REVOKE_CHECKPOINT: usize = 6;
+const SUBTREE_PREFIX: &str = "vendor/source";
+const SUBTREE_FILE: &str = "source.txt";
+const SUBTREE_AUTHOR: &str = "Runtime Test";
+const SUBTREE_EMAIL: &str = "runtime@example.test";
+const HELD_JOB_COUNT: usize = 1;
+const QUEUED_SUBMISSION_COUNT: usize = 2;
+
+#[tokio::test]
+async fn generic_mutation_cannot_merge_a_local_pull_request() {
+    let (_root, path, scope, scheduler) = fixture();
+    let request = MergeLocalPullRequestRequest {
+        repository_path: path.to_str().expect("repository path").to_owned(),
+        id: LocalPullRequestId::new("local-pr"),
+        strategy: LocalMergeStrategy::Merge,
+        expected_head_oid: LocalCommitOid::new("head"),
+        expected_base_oid: LocalCommitOid::new("base"),
+        target_branch: "refs/heads/main".to_owned(),
+        squash_message: None,
+    };
+    let result = execute_mutation(
+        scope,
+        &scheduler,
+        path,
+        MutationOperation::MergeLocalPullRequest {
+            request,
+            checks: LocalCheckVerdict::Green,
+            unresolved_threads: 0,
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::Multiplan { reason: MultiplanRejection::ApprovalRequired })
+    ));
+}
+
+async fn submit_repeated_stage(
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    admission: Arc<workspace_runtime::repository_scope::RepositoryAdmission>,
+    gate: Arc<dyn MutationAdmission>,
+) -> Result<MutationResult, Error> {
+    execute_admitted_guarded_mutation(
+        scope,
+        &scheduler,
+        admission,
+        gate,
+        workspace_runtime::mutations::AdmittedMutationRequest {
+            operation: MutationOperation::StagePathspec {
+                paths: vec!["file.txt".to_owned()],
+                force: false,
+            },
+            job: None,
+            environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+            submodule_source: None,
+            data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+        },
+        || Ok(()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn separate_default_repository_mutations_both_complete_after_queueing() {
+    use agents::{LeaseService, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let (_root, path, scope, scheduler) = fixture();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let common = admission.common().to_path_buf();
+    let leases =
+        Arc::new(LeaseService::new(QUEUED_SUBMISSION_COUNT, Arc::new(SystemLeaseClock)).unwrap());
+    let gate: Arc<dyn MutationAdmission> =
+        Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = std::sync::mpsc::channel();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("repository-mutation-holder").unwrap()),
+                move |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let first = tokio::spawn(submit_repeated_stage(
+        Arc::clone(&scope),
+        scheduler.clone(),
+        Arc::clone(&admission),
+        Arc::clone(&gate),
+    ));
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.submitted_job_count() < HELD_JOB_COUNT + 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let second = tokio::spawn(submit_repeated_stage(scope, scheduler.clone(), admission, gate));
+    tokio::time::timeout(DEADLINE, async {
+        while scheduler.submitted_job_count() < HELD_JOB_COUNT + QUEUED_SUBMISSION_COUNT {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    release.send(()).unwrap();
+    held.await.unwrap().unwrap();
+    assert!(matches!(first.await.unwrap(), Ok(MutationResult::StagePathspec(_))));
+    assert!(matches!(second.await.unwrap(), Ok(MutationResult::StagePathspec(_))));
+    assert_eq!(scheduler.submitted_job_count(), HELD_JOB_COUNT + QUEUED_SUBMISSION_COUNT);
+}
+
+fn subtree_commit(repo: &git2::Repository, file: &str, body: &str) {
+    let workdir = repo.workdir().unwrap();
+    std::fs::write(workdir.join(file), body).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new(file)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(SUBTREE_AUTHOR, SUBTREE_EMAIL).unwrap();
+    let parents = match repo.head() {
+        Ok(head) => vec![head.peel_to_commit().unwrap()],
+        Err(_) => Vec::new(),
+    };
+    let parents: Vec<_> = parents.iter().collect();
+    repo.commit(Some("HEAD"), &signature, &signature, file, &tree, &parents).unwrap();
+}
+
+#[tokio::test]
+async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
+    use agents::{LeaseService, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = git2::Repository::init(source_dir.path()).unwrap();
+    subtree_commit(&source, SUBTREE_FILE, "first\n");
+    let source_path = source_dir.path().canonicalize().unwrap();
+    let source_url = source_path.to_str().unwrap().to_owned();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+
+    for pull in [false, true] {
+        let destination_dir = tempfile::tempdir().unwrap();
+        let destination = git2::Repository::init(destination_dir.path()).unwrap();
+        let mut config = destination.config().unwrap();
+        config.set_str("user.name", SUBTREE_AUTHOR).unwrap();
+        config.set_str("user.email", SUBTREE_EMAIL).unwrap();
+        drop(config);
+        subtree_commit(&destination, "root.txt", "root\n");
+        let destination_path = destination_dir.path().canonicalize().unwrap();
+        let destination_url = destination_path.to_str().unwrap();
+        if pull {
+            git_engine::add_subtree(destination_url, SUBTREE_PREFIX, &source_url, "HEAD", true)
+                .unwrap();
+            subtree_commit(&source, SUBTREE_FILE, "second\n");
+        }
+        let original_head = destination.head().unwrap().target();
+        let original_file = if pull {
+            Some(std::fs::read(destination_path.join(SUBTREE_PREFIX).join(SUBTREE_FILE)).unwrap())
+        } else {
+            None
+        };
+        let scope = Arc::new(RepositoryScope::default());
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(&destination_path).unwrap(),
+                &destination_path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+        let admission = Arc::new(scope.admit(&destination_path).unwrap());
+        let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
+        let gate: Arc<dyn MutationAdmission> =
+            Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), leases));
+        let operation = if pull {
+            MutationOperation::PullSubtree {
+                request: SubtreePullRequest {
+                    prefix: SUBTREE_PREFIX.to_owned(),
+                    remote_url: source_url.clone(),
+                    git_ref: "HEAD".to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+            }
+        } else {
+            MutationOperation::AddSubtree {
+                request: SubtreeAddRequest {
+                    prefix: SUBTREE_PREFIX.to_owned(),
+                    remote_url: source_url.clone(),
+                    git_ref: "HEAD".to_owned(),
+                    squash: true,
+                    configured_remote: None,
+                },
+            }
+        };
+        let calls = Arc::new(AtomicUsize::new(0));
+        let checkpoint_calls = Arc::clone(&calls);
+        let rejected_source = source_path.clone();
+        let result = execute_admitted_guarded_mutation(
+            scope,
+            &scheduler,
+            admission,
+            gate,
+            workspace_runtime::mutations::AdmittedMutationRequest {
+                operation,
+                job: None,
+                environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
+                submodule_source: None,
+                data_dir: workspace_runtime::app_data::app_data_dir().unwrap(),
+            },
+            move || {
+                let call = checkpoint_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                if call >= SUBTREE_REVOKE_CHECKPOINT {
+                    Err(Error::RepositoryNotInSession { path: Some(rejected_source.clone()) })
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .await;
+        assert!(
+            matches!(&result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == &source_path),
+            "{result:?}"
+        );
+        assert!(calls.load(Ordering::SeqCst) >= SUBTREE_REVOKE_CHECKPOINT);
+        assert_eq!(destination.head().unwrap().target(), original_head);
+        match original_file {
+            Some(bytes) => assert_eq!(
+                std::fs::read(destination_path.join(SUBTREE_PREFIX).join(SUBTREE_FILE)).unwrap(),
+                bytes
+            ),
+            None => assert!(!destination_path.join(SUBTREE_PREFIX).exists()),
+        }
+    }
+}
 
 #[test]
 fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
-    let source = include_str!("../../git-engine/src/merge_cleanup.rs");
-    let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
-    let rename = body.find("std::fs::rename(&staging, &recovery)").unwrap();
-    let verify = body.find("verify_snapshot_checkout(&recovery, &backup").unwrap();
-    let delete = body.find("remove_snapshot_checkout(&recovery, &entries)").unwrap();
-    assert!(source.contains("files_equal(&path, &snapshot_path)?"));
-    assert!(rename < verify && verify < delete);
+    const EXPECTED_VERIFICATIONS: usize = 2;
+
+    let source: String = include_str!("../../git-engine/src/merge_cleanup.rs")
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let body = source.split_once("fncleanup_branch_inner(").unwrap().1;
+    let unix_move =
+        body.find("move_merge_cleanup_recovery_with(&staging,&backup,after_move_phase)").unwrap();
+    let rename = body.find("std::fs::rename(&staging,&recovery)").unwrap();
+    let verifications: Vec<_> =
+        body.match_indices("verify_snapshot_checkout(").map(|(offset, _)| offset).collect();
+    let unix_delete = body.find("remove_merge_cleanup_snapshot_with(&recovery,").unwrap();
+    let other_platform_delete =
+        body.find("remove_snapshot_directory(&recovery,&deletion_entries)").unwrap();
+    assert!(source.contains("files_equal(&path,&snapshot_path)?"));
+    assert_eq!(verifications.len(), EXPECTED_VERIFICATIONS);
+    for verify in verifications {
+        assert!(body[verify..].starts_with(concat!(
+            "verify_snapshot_checkout(&linked,&recovery,&backup,&entries,",
+            "&candidate.branch_name,allow_ignored,)?;"
+        )));
+        assert!(unix_move < verify && rename < verify);
+        assert!(verify < unix_delete && verify < other_platform_delete);
+    }
 }
 
 #[test]
 fn merge_cleanup_removes_recovery_before_branch_and_registration() {
     let source = include_str!("../../git-engine/src/merge_cleanup.rs");
     let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
-    let checkout = body.find("remove_snapshot_checkout(&recovery, &entries)").unwrap();
+    let checkout = body.find("remove_snapshot_directory(&recovery, &deletion_entries)").unwrap();
     let branch = body.find(".arg(UPDATE_REF)").unwrap();
     let registration = body.find("registration.prune(None)").unwrap();
     assert!(checkout < branch && branch < registration);
@@ -88,6 +355,7 @@ fn merge_cleanup_ignores_an_unrelated_missing_worktree() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -124,6 +392,7 @@ fn merge_cleanup_prunes_a_missing_target_worktree() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -159,6 +428,7 @@ async fn merge_cleanup_mutation_deletes_only_the_merged_local_ref() {
         MutationOperation::StartMerge {
             revision: "finished".into(),
             no_ff: false,
+            ff_only: false,
             message: None,
             cleanup: true,
         },
@@ -205,6 +475,7 @@ fn merge_cleanup_hook_rejection_preserves_branch_and_linked_worktree() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let hook = repo.path().join("hooks/reference-transaction");
@@ -245,6 +516,7 @@ fn merge_cleanup_removes_clean_linked_checkout_without_unborn_head() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -261,7 +533,7 @@ fn merge_cleanup_removes_clean_linked_checkout_without_unborn_head() {
 }
 
 #[test]
-fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
+fn hygiene_cleanup_removes_ignored_paths_while_general_cleanup_preserves_them() {
     let (_root, path, _, _) = fixture();
     let repo = git2::Repository::open(&path).unwrap();
     branch_with_new_commit(&repo, "finished");
@@ -283,9 +555,10 @@ fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
     git_engine::start_merge(
         path_text,
         "refs/heads/finished",
-        false,
+        true,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
 
@@ -302,16 +575,8 @@ fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
         base_ref: report.base_ref.clone(),
         base_tip_oid: report.base_tip_oid.clone(),
         verdict: Box::new(finished.verdict.clone()),
+        include_ignored: true,
     };
-    let hygiene_error = git_engine::cleanup_branch(
-        path_text,
-        &candidate,
-        &hygiene_condition,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .unwrap_err();
-    assert!(matches!(hygiene_error, Error::WorktreeRemoveIgnored { count: 2, .. }));
-
     let error = git_engine::cleanup_merged_branch(
         path_text,
         &candidate,
@@ -319,12 +584,22 @@ fn merge_cleanup_and_worktree_remove_preserve_ignored_paths() {
     )
     .unwrap_err();
     assert!(matches!(error, Error::WorktreeRemoveIgnored { count: 2, .. }));
-    let removal = git_engine::remove_worktree(path_text, &linked.worktree.path, 0).unwrap_err();
-    assert!(matches!(removal, Error::WorktreeRemoveIgnored { count: 2, .. }));
     assert!(ignored.is_file());
     assert!(second_ignored.is_file());
     assert!(repo.find_reference("refs/heads/finished").is_ok());
     assert!(git2::Repository::open(&linked.worktree.path).is_ok());
+
+    let hygiene_result = git_engine::cleanup_branch(
+        path_text,
+        &candidate,
+        &hygiene_condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    assert!(hygiene_result.branch_deleted);
+    assert_eq!(hygiene_result.worktree_removed, Some(linked.worktree.path.clone()));
+    assert!(!ignored.exists());
+    assert!(!second_ignored.exists());
 }
 
 #[cfg(unix)]
@@ -349,6 +624,7 @@ fn merge_cleanup_preserves_untracked_file_created_by_reference_hook() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     repo.config().unwrap().set_str("status.showUntrackedFiles", "no").unwrap();
@@ -395,6 +671,7 @@ fn merge_cleanup_keeps_linked_checkout_registered_when_directory_removal_fails()
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let checkout = std::path::Path::new(&linked.worktree.path);
@@ -433,6 +710,7 @@ fn merge_cleanup_refuses_locked_registration_before_removing_checkout() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let registration = repo.find_worktree("finished-worktree").unwrap();
@@ -478,6 +756,7 @@ fn merge_cleanup_refuses_unremovable_admin_before_removing_checkout() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let admin = repo.path().join("worktrees/finished-worktree");
@@ -527,6 +806,7 @@ fn merge_cleanup_preserves_checkout_when_a_tracked_file_is_immutable() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let checkout = std::path::Path::new(&linked.worktree.path);
@@ -550,7 +830,7 @@ fn merge_cleanup_preserves_checkout_when_a_tracked_file_is_immutable() {
         git2::Repository::open(checkout).unwrap().head().unwrap().name().unwrap(),
         "refs/heads/finished"
     );
-    assert!(repo.worktrees().unwrap().len() >= 1);
+    assert!(!repo.worktrees().unwrap().is_empty());
 }
 
 #[cfg(unix)]
@@ -575,6 +855,7 @@ fn merge_cleanup_accepts_disabled_reference_transaction_hook() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let hook = repo.path().join("hooks/reference-transaction");
@@ -614,6 +895,7 @@ fn merge_cleanup_refuses_hook_before_detaching_linked_checkout() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     )
     .unwrap();
     let hook = repo.path().join("hooks/reference-transaction");
@@ -659,6 +941,7 @@ async fn merge_cleanup_does_not_force_delete_the_branch() {
         MutationOperation::StartMerge {
             revision: "finished".into(),
             no_ff: false,
+            ff_only: false,
             message: None,
             cleanup: true,
         },
@@ -689,6 +972,7 @@ async fn merge_cleanup_merges_the_validated_branch_when_tag_has_same_name() {
         MutationOperation::StartMerge {
             revision: "finished".into(),
             no_ff: false,
+            ff_only: false,
             message: None,
             cleanup: true,
         },
@@ -771,7 +1055,7 @@ fn fixture() -> (tempfile::TempDir, std::path::PathBuf, Arc<RepositoryScope>, Gi
             GrantSource::UserDialog,
         )
         .unwrap();
-    (root, path, scope, GitScheduler::default())
+    (root, path, scope, GitScheduler::new(Default::default()).unwrap())
 }
 fn commit(message: &str) -> CommitRequest {
     CommitRequest {
@@ -786,6 +1070,67 @@ fn commit(message: &str) -> CommitRequest {
         committer_date: None,
         no_verify: false,
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn active_run_lease_allows_other_worktree_creation_stage_and_commit() {
+    use agents::{LeaseService, RepositoryLeasePermit, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let (root, path, scope, scheduler) = fixture();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap());
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let run_id = shared_types::agent_runtime::AgentRunId::generate().unwrap();
+    let run_path = git_engine::agent_worktree_path(path.to_str().unwrap(), run_id).unwrap();
+    let mut run =
+        gate.acquire_run_lease(admission, "agent-run", "fixture-task", &run_path).unwrap();
+    run.release_checkout_coordination().unwrap();
+
+    let created = execute_mutation(
+        Arc::clone(&scope),
+        &scheduler,
+        path,
+        MutationOperation::AddWorktree {
+            name: "parallel".into(),
+            worktree_path: "parallel".into(),
+            branch_name: "parallel".into(),
+            placement: git_engine::WorktreePlacement::OutsideRepository,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    let other = root.path().join("parallel");
+    assert_eq!(created.worktree.path, other.to_str().unwrap());
+    std::fs::write(other.join("file.txt"), "parallel change\n").unwrap();
+    let staged = execute_mutation(
+        Arc::clone(&scope),
+        &scheduler,
+        other.clone(),
+        MutationOperation::StageFile { path: "file.txt".into() },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(staged, MutationResult::StageFile(())));
+    let committed = execute_mutation(
+        scope,
+        &scheduler,
+        other.clone(),
+        MutationOperation::CreateCommit { request: commit("parallel commit") },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_create_commit()
+    .unwrap();
+    let repository = git2::Repository::open(&other).unwrap();
+    assert_eq!(repository.head().unwrap().target().unwrap().to_string(), committed.commit_oid);
+    run.release().unwrap();
 }
 
 #[tokio::test]
@@ -874,7 +1219,11 @@ async fn all_ten_mutations_preserve_real_git_effects() {
     assert_eq!(checkout.branch_name.as_deref(), Some("renamed"));
     run!(MutationOperation::Checkout { request: CheckoutRequest { target: "main".into() } });
     run!(MutationOperation::DeleteBranch {
-        request: BranchDeleteRequest { branch_name: "renamed".into(), force: false }
+        request: BranchDeleteRequest {
+            branch_name: "renamed".into(),
+            force: false,
+            expected_tip_oid: None
+        }
     });
     assert!(
         git2::Repository::open(&path)
@@ -914,11 +1263,16 @@ async fn queued_same_directory_regrant_cannot_authorize_stale_mutation() {
     let held_scheduler = scheduler.clone();
     let held = tokio::spawn(async move {
         held_scheduler
-            .run(GitOperationKind::Mutation, Some(common), None, move |_| {
-                entered.send(()).unwrap();
-                wait.recv_timeout(DEADLINE).unwrap();
-                Ok(())
-            })
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    Ok(())
+                },
+            )
             .await
     });
     tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();

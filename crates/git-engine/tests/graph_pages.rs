@@ -9,14 +9,26 @@ use git_engine::{
 use git2::{ObjectType, Oid, Repository};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
-use shared_types::{GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
+use shared_types::{
+    GraphCursor, GraphPage, GraphPageRequest, GraphRefsPageRequest, GraphSeedFilter,
+    GraphTruncation,
+};
 use tempfile::TempDir;
+
+const UNMATCHED_AUTHOR_PATTERN: &str = r"\(";
 
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
 const NEGATIVE_ONLY_LOG_CHECKPOINTS: usize = 2;
 const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
 const WIDE_GRAPH_BRANCHES: usize = 600;
 const WIDE_GRAPH_PAGE_NODES: u32 = 300;
+const STREAMED_WIDE_GRAPH_PARENTS: usize = 800;
+const STREAMED_NEGOTIATED_GRAPH_PARENTS: usize = 96;
+const STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES: usize =
+    shared_types::remote_protocol::MIN_FRAME_BYTES * 4;
+const STREAMED_CURSOR_STATE_EXPIRY_SECONDS: u64 = 600;
+const STREAMED_CURSOR_STATE_DIR: &str = "gitvane-log-cursor-state";
+const STREAMED_OLD_CURSOR_RESERVE_DIVISOR: usize = 8;
 const GRAPH_RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const OVERSIZED_LOG_COMMITS: usize = 50;
 const OVERSIZED_LOG_MESSAGE_BYTES: usize = 800 * 1024;
@@ -75,6 +87,10 @@ const RANDOM_GRAPH_MERGE_PARENTS: usize = 2;
 const RANDOM_GRAPH_OCTOPUS_PARENTS: usize = 3;
 const RANDOM_GRAPH_EXTRA_PARENT_MODULUS: u64 = 3;
 const RANDOM_GRAPH_DATE_SKEW_INTERVAL: usize = 3;
+const DENSE_REF_HISTORY_NODES: usize = 30;
+const DENSE_REF_COUNT: usize = 100;
+const DENSE_REF_NAME_PADDING: usize = 80;
+const DENSE_REF_RESPONSE_BYTES: usize = 8 * 1024;
 
 struct Fixture {
     directory: TempDir,
@@ -356,6 +372,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
     let commits = fixture.chain(INCREMENTAL_GRAPH_POPULATION);
     assert_eq!(commits.len(), INCREMENTAL_GRAPH_POPULATION);
     assert!(commits.len() > MAX_FIRST_GRAPH_CHECKPOINTS);
+    fixture.repo.set_head("refs/heads/main").unwrap();
     let mut store = GraphPageStore::new(test_limits()).unwrap();
     let mut checkpoints = 0;
     let mut page = store
@@ -375,6 +392,17 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
         )
         .unwrap();
     assert_eq!(page.nodes.len(), INCREMENTAL_GRAPH_PAGE_LIMIT as usize);
+    assert!(page.refs.is_empty());
+    let refs_page = store
+        .desktop_graph_refs_page(
+            fixture.path(),
+            &GraphRefsPageRequest { snapshot_id: page.snapshot_id.clone(), offset: 0 },
+        )
+        .unwrap();
+    assert_eq!(refs_page.refs.len(), 1);
+    assert_eq!(refs_page.refs[0].target_sha, commits[commits.len() - 1].to_string());
+    assert!(refs_page.refs[0].is_head);
+    assert!(refs_page.next_offset.is_none());
     assert!(page.has_more);
     assert!(checkpoints >= page.nodes.len());
     assert!(checkpoints <= MAX_FIRST_GRAPH_CHECKPOINTS);
@@ -399,6 +427,7 @@ fn desktop_graph_first_page_walks_only_its_boundary_and_resumes_captured_tips() 
                 || Ok(()),
             )
             .unwrap();
+        assert!(page.refs.is_empty());
     }
     assert_eq!(actual.len(), commits.len());
     assert_eq!(actual, commits.iter().rev().map(Oid::to_string).collect::<Vec<_>>());
@@ -1299,6 +1328,89 @@ fn desktop_graph_cursor_budget_includes_retained_references() {
 }
 
 #[test]
+fn desktop_graph_pages_with_many_refs_stay_within_the_response_budget() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(DENSE_REF_HISTORY_NODES);
+    assert_eq!(commits.len(), DENSE_REF_HISTORY_NODES);
+    let tip = *commits.last().unwrap();
+    for index in 0..DENSE_REF_COUNT {
+        fixture
+            .tip(&format!("refs/heads/branch-{index}-{}", "x".repeat(DENSE_REF_NAME_PADDING)), tip);
+    }
+    let searched_tag = "refs/tags/search-target";
+    fixture.tip(searched_tag, tip);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let snapshot = git_engine::capture_commit_graph_refs(fixture.path()).unwrap();
+    let captured_refs = snapshot.graph_refs();
+    assert_eq!(captured_refs.len(), DENSE_REF_COUNT + 2);
+    assert!(serde_json::to_vec(&captured_refs).unwrap().len() > DENSE_REF_RESPONSE_BYTES);
+    let limits = GraphPageLimits { max_response_bytes: DENSE_REF_RESPONSE_BYTES, ..test_limits() };
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let mut cursor = None;
+    let mut snapshot_id = None;
+    let mut actual = Vec::new();
+    let mut pages = 0;
+    loop {
+        let page = store
+            .desktop_graph_page(
+                fixture.path(),
+                &GraphPageRequest {
+                    seed_filter: None,
+                    pinned_sha: None,
+                    cursor,
+                    limit: DENSE_REF_HISTORY_NODES as u32,
+                },
+                git_engine::GitEnvironmentPolicy::ScrubInherited,
+                || Ok(()),
+            )
+            .unwrap();
+        assert!(!page.nodes.is_empty());
+        assert!(page.refs.is_empty());
+        if let Some(id) = &snapshot_id {
+            assert_eq!(&page.snapshot_id, id);
+        } else {
+            snapshot_id = Some(page.snapshot_id.clone());
+        }
+        assert!(serde_json::to_vec(&page).unwrap().len() <= DENSE_REF_RESPONSE_BYTES);
+        actual.extend(page.nodes.iter().map(|node| node.sha.clone()));
+        pages += 1;
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(pages > 1);
+    assert_eq!(actual.len(), DENSE_REF_HISTORY_NODES);
+    assert_eq!(actual, commits.into_iter().rev().map(|oid| oid.to_string()).collect::<Vec<_>>());
+    let snapshot_id = snapshot_id.unwrap();
+    let mut offset = Some(0);
+    let mut refs = Vec::new();
+    let mut ref_pages = 0;
+    while let Some(next) = offset {
+        let page = store
+            .desktop_graph_refs_page(
+                fixture.path(),
+                &GraphRefsPageRequest { snapshot_id: snapshot_id.clone(), offset: next },
+            )
+            .unwrap();
+        assert!(!page.refs.is_empty());
+        assert_eq!(page.snapshot_id, snapshot_id);
+        assert!(serde_json::to_vec(&page).unwrap().len() <= DENSE_REF_RESPONSE_BYTES);
+        refs.extend(page.refs);
+        ref_pages += 1;
+        offset = page.next_offset;
+        if let Some(next) = offset {
+            assert_eq!(next as usize, refs.len());
+        }
+    }
+    assert!(ref_pages > 1);
+    assert_eq!(refs.len(), captured_refs.len());
+    assert_eq!(refs, captured_refs);
+    assert!(refs.iter().any(|reference| reference.full_name == searched_tag));
+    assert!(refs.iter().any(|reference| reference.is_head));
+}
+
+#[test]
 fn desktop_graph_returns_an_empty_page_for_an_unborn_repository() {
     let fixture = Fixture::new();
     let mut store = GraphPageStore::new(test_limits()).unwrap();
@@ -1453,6 +1565,26 @@ fn log_order_does_not_seed_an_unused_frontier() {
             .contains("let mut frontier = if log_exclusions {\n            None\n        } else {")
     );
     assert_eq!(capture.matches("CommitFrontier::seeded(").count(), 1);
+}
+
+#[test]
+fn git_log_child_failure_is_a_typed_git_error() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(2);
+    assert_eq!(commits.len(), 2);
+    let positive = vec![commits[1].to_string()];
+    let filter =
+        LogFilter { author: Some(UNMATCHED_AUTHOR_PATTERN.to_owned()), ..LogFilter::default() };
+    let result = GraphPageSession::capture_for_log(
+        fixture.path(),
+        test_limits(),
+        1,
+        None,
+        LogPageSelection { positive_refs: &positive, filter: &filter, graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
+    );
+    assert!(matches!(result, Err(Error::Git { detail, .. }) if detail.contains("fatal:")));
 }
 
 #[test]
@@ -1808,7 +1940,7 @@ fn opening_rails_shrink_a_wide_page_before_the_response_budget_is_exceeded() {
             + serde_json::to_vec(&page.layout).unwrap().len()
             + serde_json::to_vec(&Vec::<Option<usize>>::new()).unwrap().len()
     };
-    let budget = estimated_size(&first).max(estimated_size(&second));
+    let budget = serde_json::to_vec(&first).unwrap().len().max(estimated_size(&second));
     assert!(serde_json::to_vec(&first).unwrap().len() <= budget);
     assert!(serde_json::to_vec(&second).unwrap().len() > budget);
     let limits = GraphPageLimits { max_response_bytes: budget, ..test_limits() };
@@ -1863,9 +1995,11 @@ fn streamed_log_limits_retained_nodes_before_materializing_the_window() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 12 },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -1886,9 +2020,11 @@ fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -1897,6 +2033,241 @@ fn streamed_log_oversized_first_commit_returns_an_empty_truncated_page() {
     assert!(!page.has_more);
     assert!(page.next_cursor.is_none());
     assert!(matches!(page.truncation, Some(GraphTruncation::ResponseSizeBudgetExhausted)));
+}
+
+#[test]
+fn streamed_log_terminal_commit_uses_the_full_response_budget() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], &"m".repeat(RESPONSE_BOUND_FIRST_MESSAGE_BYTES));
+    let tip = fixture.commit(2, &[root], "tip");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let reference = GraphPageStore::new_portable(test_limits()).unwrap();
+    let first =
+        streamed_page(&reference, &fixture, &positive, &LogFilter::default(), false, None, 1);
+    let terminal = streamed_page(
+        &reference,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        first.next_cursor,
+        1,
+    );
+    assert_eq!(page_shas(&terminal), vec![root.to_string()]);
+    let terminal_bytes = serde_json::to_vec(&terminal).unwrap().len();
+    let budget = terminal_bytes + GRAPH_RESPONSE_ENVELOPE_BYTES;
+    assert!(terminal_bytes > budget - budget / STREAMED_OLD_CURSOR_RESERVE_DIVISOR);
+    let limits = GraphPageLimits { max_response_bytes: budget, ..test_limits() };
+    let store = GraphPageStore::new_portable(limits).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
+    assert_eq!(page_shas(&first), vec![tip.to_string()]);
+    let terminal = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        false,
+        first.next_cursor,
+        1,
+    );
+    assert_eq!(page_shas(&terminal), vec![root.to_string()]);
+    assert!(!terminal.has_more);
+    assert!(terminal.next_cursor.is_none());
+    assert!(serde_json::to_vec(&terminal).unwrap().len() <= budget);
+}
+
+#[test]
+fn streamed_graph_externalizes_state_at_the_negotiated_cursor_budget() {
+    let fixture = Fixture::new();
+    let parents = (0..STREAMED_NEGOTIATED_GRAPH_PARENTS)
+        .map(|index| fixture.commit(index as i64, &[], &format!("root {index}")))
+        .collect::<Vec<_>>();
+    assert!(parents.len() > 1);
+    let tip = fixture.commit(STREAMED_NEGOTIATED_GRAPH_PARENTS as i64, &parents, "wide merge");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let store = GraphPageStore::new_portable(test_limits()).unwrap();
+    let unbounded =
+        streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, 1);
+    let unbounded_cursor = unbounded.next_cursor.as_ref().unwrap();
+    assert!(unbounded_cursor.position.len() > STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES);
+    assert!(unbounded_cursor.position.len() < git_engine::MAX_STREAMED_LOG_CURSOR_BYTES);
+    let bounded = store
+        .streamed_log_page_with_cursor_budget(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
+            STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(()),
+        )
+        .unwrap();
+    assert_eq!(page_shas(&bounded), vec![tip.to_string()]);
+    let cursor = bounded.next_cursor.unwrap();
+    assert!(cursor.position.len() <= STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES);
+    assert!(cursor_state(&cursor)["state_file"].is_string());
+    let resumed = store
+        .streamed_log_page_with_cursor_budget(
+            fixture.path(),
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(cursor),
+                limit: 1,
+            },
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
+            STREAMED_NEGOTIATED_CURSOR_BUDGET_BYTES,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(()),
+        )
+        .unwrap();
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), true);
+    assert!(expected.len() > 2);
+    assert_eq!(page_shas(&resumed), vec![expected[1].clone()]);
+}
+
+#[test]
+fn streamed_wide_graph_externalizes_state_and_renders_across_pages() {
+    let fixture = Fixture::new();
+    let parents = (0..STREAMED_WIDE_GRAPH_PARENTS)
+        .map(|index| fixture.commit(index as i64, &[], &format!("root {index}")))
+        .collect::<Vec<_>>();
+    assert_eq!(parents.len(), STREAMED_WIDE_GRAPH_PARENTS);
+    let tip = fixture.commit(STREAMED_WIDE_GRAPH_PARENTS as i64, &parents, "wide merge");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let expected = expected_log(&fixture, &positive, &LogFilter::default(), true);
+    assert_eq!(expected.len(), STREAMED_WIDE_GRAPH_PARENTS + 1);
+    let store = GraphPageStore::new_portable(test_limits()).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, 1);
+    assert_eq!(page_shas(&first), vec![tip.to_string()]);
+    let cursor = first.next_cursor.as_ref().unwrap();
+    assert!(cursor_state(cursor)["state_file"].is_string());
+    let first_text = git_engine::render_graph_page(
+        fixture.path(),
+        None,
+        &first,
+        true,
+        &[],
+        &LogFilter::default(),
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert!(first_text.contains("wide merge"));
+    let resumed = GraphPageStore::new_portable(test_limits()).unwrap();
+    let second = streamed_page(
+        &resumed,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        true,
+        first.next_cursor.clone(),
+        WIDE_GRAPH_PAGE_NODES,
+    );
+    assert!(!second.nodes.is_empty());
+    let second_text = git_engine::render_graph_page(
+        fixture.path(),
+        first.next_cursor.as_ref(),
+        &second,
+        true,
+        &[],
+        &LogFilter::default(),
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert!(second_text.contains("root"));
+    let mut actual = page_shas(&first);
+    actual.extend(page_shas(&second));
+    actual.extend(collect_filtered_from_cursor(
+        &resumed,
+        &fixture,
+        &LogCase {
+            positive,
+            hidden: Vec::new(),
+            filter: LogFilter::default(),
+            commits: expected.len(),
+        },
+        true,
+        second.next_cursor,
+        WIDE_GRAPH_PAGE_NODES,
+    ));
+    assert_eq!(actual.len(), STREAMED_WIDE_GRAPH_PARENTS + 1);
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn delayed_streamed_graph_render_retains_state_and_resume_reports_expiry() {
+    let fixture = Fixture::new();
+    let parents = (0..STREAMED_WIDE_GRAPH_PARENTS)
+        .map(|index| fixture.commit(index as i64, &[], &format!("root {index}")))
+        .collect::<Vec<_>>();
+    assert_eq!(parents.len(), STREAMED_WIDE_GRAPH_PARENTS);
+    let tip = fixture.commit(STREAMED_WIDE_GRAPH_PARENTS as i64, &parents, "wide merge");
+    fixture.tip("refs/heads/main", tip);
+    let positive = vec![tip.to_string()];
+    let store = GraphPageStore::new_portable(test_limits()).unwrap();
+    let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, 1);
+    let cursor = first.next_cursor.unwrap();
+    let name = cursor_state(&cursor)["state_file"].as_str().unwrap().to_owned();
+    let state_file = fixture.repo.commondir().join(STREAMED_CURSOR_STATE_DIR).join(name);
+    assert!(state_file.is_file());
+    let input = git_engine::capture_graph_render_state(fixture.path(), Some(&cursor)).unwrap();
+    let second = streamed_page(
+        &store,
+        &fixture,
+        &positive,
+        &LogFilter::default(),
+        true,
+        Some(cursor.clone()),
+        1,
+    );
+    let modified = std::time::SystemTime::now()
+        - Duration::from_secs(STREAMED_CURSOR_STATE_EXPIRY_SECONDS + 1);
+    std::fs::File::open(&state_file)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    let other_selection = vec![tip.to_string(), tip.to_string()];
+    let other =
+        streamed_page(&store, &fixture, &other_selection, &LogFilter::default(), true, None, 1);
+    assert!(other.next_cursor.is_some());
+    assert!(!state_file.exists());
+    let text = git_engine::render_graph_page_with_input_state(
+        fixture.path(),
+        input.as_ref(),
+        &second,
+        true,
+        &[],
+        &LogFilter::default(),
+        test_limits().parent_walk_options(git_engine::GitEnvironmentPolicy::ScrubInherited),
+    )
+    .unwrap();
+    assert!(text.contains("root"));
+    let selection = git_engine::capture_streamed_log_selection(fixture.path(), &cursor);
+    let Err(expiry) = selection else { panic!("expected expired selection") };
+    assert!(matches!(&expiry, Error::GraphCursorExpired { .. }));
+    assert_eq!(expiry.code(), "graph_cursor_expired");
+    assert_eq!(expiry.class(), shared_errors::ErrorClass::Unavailable);
+    assert!(expiry.to_string().contains("rerun without --cursor"));
+    let render = git_engine::capture_graph_render_state(fixture.path(), Some(&cursor));
+    assert!(matches!(render, Err(Error::GraphCursorExpired { .. })));
+    let resumed = store.streamed_log_page(
+        fixture.path(),
+        &GraphPageRequest { seed_filter: None, pinned_sha: None, cursor: Some(cursor), limit: 1 },
+        LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: true },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
+    );
+    assert!(matches!(resumed, Err(Error::GraphCursorExpired { .. })));
 }
 
 #[test]
@@ -1910,9 +2281,11 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -1931,9 +2304,11 @@ fn streamed_log_layout_continues_rows_and_edges_across_pages() {
                 cursor: first.next_cursor,
                 limit: 1,
             },
-            &[tip.to_string()],
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &[tip.to_string()],
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2024,9 +2399,7 @@ fn page_log(
                 .streamed_log_page(
                     fixture.path(),
                     &request,
-                    &case.positive,
-                    &case.filter,
-                    graph,
+                    LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
                     git_engine::GitEnvironmentPolicy::ScrubInherited,
                     || Ok(()),
                 )
@@ -2244,9 +2617,11 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &positive,
-            &LogFilter::default(),
-            true,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2262,9 +2637,11 @@ fn streamed_log_cursor_rejects_a_tampered_position() {
                 cursor: Some(cursor),
                 limit: 1,
             },
-            &positive,
-            &LogFilter::default(),
-            true,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: true,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2282,9 +2659,11 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2315,9 +2694,7 @@ fn streamed_log_cursor_rejects_a_recomputed_public_checksum() {
     let result = store.streamed_log_page(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: Some(cursor), limit: 1 },
-        &positive,
-        &LogFilter::default(),
-        false,
+        LogPageSelection { positive_refs: &positive, filter: &LogFilter::default(), graph: false },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     );
@@ -2336,8 +2713,19 @@ fn cursor_state(cursor: &GraphCursor) -> serde_json::Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-fn frontier_queue(cursor: &GraphCursor) -> Vec<String> {
+// see NGG-1828
+fn resolved_cursor_state(fixture: &Fixture, cursor: &GraphCursor) -> serde_json::Value {
     let state = cursor_state(cursor);
+    let Some(name) = state["state_file"].as_str() else {
+        return state;
+    };
+    let path = fixture.repo.commondir().join(STREAMED_CURSOR_STATE_DIR).join(name);
+    serde_json::from_slice(&std::fs::read(path).expect("stored cursor state"))
+        .expect("decoded cursor state")
+}
+
+fn frontier_queue(fixture: &Fixture, cursor: &GraphCursor) -> Vec<String> {
+    let state = resolved_cursor_state(fixture, cursor);
     assert!(state.get("next_oid").is_none());
     let walk = &state["walk"];
     let frontier =
@@ -2365,9 +2753,7 @@ fn streamed_page(
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit },
-            positive,
-            filter,
-            graph,
+            LogPageSelection { positive_refs: positive, filter, graph },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -2405,7 +2791,7 @@ fn streamed_linear_cursor_carries_the_walk_frontier_instead_of_an_anchor() {
     let positive = vec![commits[3].to_string()];
     let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor), vec![commits[2].to_string()]);
+    assert_eq!(frontier_queue(&fixture, &cursor), vec![commits[2].to_string()]);
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
     assert_eq!(page_shas(&second), vec![commits[2].to_string()]);
@@ -2484,7 +2870,7 @@ fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
             .iter()
             .position(|oid| oid.to_string() == first.nodes.last().unwrap().sha)
             .unwrap();
-        assert_eq!(frontier_queue(&cursor), vec![commits[last - 1].to_string()]);
+        assert_eq!(frontier_queue(&fixture, &cursor), vec![commits[last - 1].to_string()]);
         for &walked in &commits[last..CHAIN_LENGTH - 1] {
             remove_loose_commit(&fixture, walked);
         }
@@ -2499,7 +2885,10 @@ fn deep_log_pages_resume_from_the_frontier_without_walking_emitted_history() {
                     .iter()
                     .position(|oid| oid.to_string() == page.nodes.last().unwrap().sha)
                     .unwrap();
-                assert_eq!(frontier_queue(following), vec![commits[head - 1].to_string()]);
+                assert_eq!(
+                    frontier_queue(&fixture, following),
+                    vec![commits[head - 1].to_string()]
+                );
             }
             shas.extend(page_shas(&page));
             cursor = page.next_cursor;
@@ -2539,7 +2928,7 @@ fn deep_multi_tip_log_page_resumes_from_both_frontier_lanes() {
         [right_tip, left_tip, right[LANE_LENGTH - 1]].map(|oid| oid.to_string())
     );
     let cursor = first.next_cursor.clone().unwrap();
-    let mut queue = frontier_queue(&cursor);
+    let mut queue = frontier_queue(&fixture, &cursor);
     queue.sort();
     let mut expected_queue =
         vec![left[LANE_LENGTH - 1].to_string(), right[LANE_LENGTH - 2].to_string()];
@@ -2578,7 +2967,7 @@ fn multi_lane_topo_cursor_resumes_after_the_emitted_tip_is_removed() {
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), true, None, PAGE_LENGTH);
     assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), EXPECTED_FRONTIER);
     remove_loose_commit(&fixture, left);
     let second = streamed_page(
         &store,
@@ -2611,8 +3000,8 @@ fn cursor_preserves_a_frontier_larger_than_the_old_limit() {
     let first = streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, None, 1);
     assert_eq!(page_shas(&first), expected[..1]);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), EXPECTED_FRONTIER);
-    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), EXPECTED_FRONTIER);
+    assert!(resolved_cursor_state(&fixture, &cursor)["walk"].get("dated").is_some());
     remove_loose_commit(&fixture, Oid::from_str(&expected[0]).unwrap());
     let second =
         streamed_page(&store, &fixture, &positive, &LogFilter::default(), false, Some(cursor), 1);
@@ -2689,8 +3078,8 @@ fn full_dated_page_with_a_wide_frontier_uses_one_bounded_reachability_walk() {
     assert_eq!(first.nodes.len(), FULL_WIDE_PAGE as usize);
     assert_eq!(page_shas(&first), expected[..FULL_WIDE_PAGE as usize]);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), FULL_WIDE_FRONTIER);
-    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), FULL_WIDE_FRONTIER);
+    assert!(resolved_cursor_state(&fixture, &cursor)["walk"].get("dated").is_some());
 }
 
 #[test]
@@ -2726,9 +3115,11 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
                     cursor,
                     limit: ROOT_BOUND_PAGE,
                 },
-                &positive,
-                &LogFilter::default(),
-                false,
+                LogPageSelection {
+                    positive_refs: &positive,
+                    filter: &LogFilter::default(),
+                    graph: false,
+                },
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
@@ -2741,7 +3132,7 @@ fn wide_dated_frontier_does_not_rescan_an_unrelated_deep_chain() {
         cursor = page.next_cursor.clone();
         let next = cursor.as_ref().unwrap();
         assert!(next.position.len() < CURSOR_INPUT_BOUND);
-        assert!(cursor_state(next)["walk"].get("dated").is_some());
+        assert!(resolved_cursor_state(&fixture, next)["walk"].get("dated").is_some());
         if page_index == 0 {
             assert!(walk_steps >= ROOT_BOUND_CHAIN);
         } else {
@@ -2787,9 +3178,11 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
                     cursor,
                     limit: PAGE_LENGTH,
                 },
-                &positive,
-                &LogFilter::default(),
-                false,
+                LogPageSelection {
+                    positive_refs: &positive,
+                    filter: &LogFilter::default(),
+                    graph: false,
+                },
                 git_engine::GitEnvironmentPolicy::ScrubInherited,
                 || {
                     walk_steps += 1;
@@ -2802,9 +3195,13 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
             assert!(walk_steps <= MAX_RESUMED_ROOT_CHECKPOINTS);
         }
         cursor = page.next_cursor;
-        assert!(cursor_state(cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+        assert!(
+            resolved_cursor_state(&fixture, cursor.as_ref().unwrap())["walk"]
+                .get("dated")
+                .is_some()
+        );
     }
-    let roots = cursor_state(cursor.as_ref().unwrap())["walk"]["dated"]["roots"]
+    let roots = resolved_cursor_state(&fixture, cursor.as_ref().unwrap())["walk"]["dated"]["roots"]
         .as_array()
         .unwrap()
         .clone();
@@ -2816,9 +3213,11 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
         .streamed_log_page(
             fixture.path(),
             &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: PAGE_LENGTH },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -2828,7 +3227,11 @@ fn resumed_merge_keeps_each_parent_lane_root_separate() {
         .unwrap();
     assert_eq!(page_shas(&page), vec![independent.to_string()]);
     assert!(walk_steps <= MAX_RESUMED_ROOT_CHECKPOINTS);
-    assert!(cursor_state(page.next_cursor.as_ref().unwrap())["walk"].get("dated").is_some());
+    assert!(
+        resolved_cursor_state(&fixture, page.next_cursor.as_ref().unwrap())["walk"]
+            .get("dated")
+            .is_some()
+    );
 }
 
 #[test]
@@ -2862,7 +3265,7 @@ fn deep_merge_chain_keeps_one_commit_pages_resumable() {
         );
         assert_eq!(page_shas(&page), expected[index..index + PAGE_LENGTH as usize]);
         let next = page.next_cursor.as_ref().unwrap();
-        let state = cursor_state(next);
+        let state = resolved_cursor_state(&fixture, next);
         let dated = state["walk"]["dated"].as_object().unwrap();
         let frontier = dated["queue"].as_array().unwrap();
         let roots = dated["roots"].as_array().unwrap();
@@ -2895,9 +3298,11 @@ fn root_walk_over_the_commit_budget_uses_replay() {
                 cursor: None,
                 limit: PAGE_LENGTH,
             },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -2909,7 +3314,7 @@ fn root_walk_over_the_commit_budget_uses_replay() {
     assert!(first.has_more);
     let cursor = first.next_cursor.unwrap();
     assert!(walk_steps >= ROOT_WALK_BUDGET);
-    assert_eq!(cursor_state(&cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, &cursor)["walk"], "replay");
     let second = streamed_page(
         &store,
         &fixture,
@@ -2951,9 +3356,11 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
                 cursor: None,
                 limit: PAGE_LENGTH,
             },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -2965,8 +3372,8 @@ fn root_walk_shares_a_deep_ancestor_across_frontier_tips() {
     assert_eq!(page_shas(&first), vec![unrelated.to_string()]);
     assert!(first.has_more);
     let cursor = first.next_cursor.as_ref().unwrap();
-    assert_eq!(frontier_queue(cursor).len(), SHARED_ROOT_TIPS);
-    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, cursor).len(), SHARED_ROOT_TIPS);
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("dated").is_some());
     assert!(walk_steps >= SHARED_ROOT_CHAIN);
     assert!(walk_steps <= MAX_SHARED_ROOT_STEPS);
 }
@@ -2985,8 +3392,8 @@ fn rooted_walk_at_the_frontier_tip_limit_stays_resumable() {
     assert_eq!(first.nodes.len(), PAGE_LENGTH as usize);
     assert!(first.has_more);
     let cursor = first.next_cursor.unwrap();
-    assert_eq!(frontier_queue(&cursor).len(), MAX_DATED_FRONTIER_TIPS);
-    assert!(cursor_state(&cursor)["walk"].get("dated").is_some());
+    assert_eq!(frontier_queue(&fixture, &cursor).len(), MAX_DATED_FRONTIER_TIPS);
+    assert!(resolved_cursor_state(&fixture, &cursor)["walk"].get("dated").is_some());
     let second = streamed_page(
         &store,
         &fixture,
@@ -3028,9 +3435,11 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
                 cursor: None,
                 limit: PAGE_LENGTH,
             },
-            &positive,
-            &LogFilter::default(),
-            false,
+            LogPageSelection {
+                positive_refs: &positive,
+                filter: &LogFilter::default(),
+                graph: false,
+            },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || {
                 walk_steps += 1;
@@ -3042,7 +3451,7 @@ fn rooted_walk_replays_before_its_encoded_cursor_exceeds_the_input_bound() {
     assert_eq!(page_shas(&first), expected[..PAGE_LENGTH as usize]);
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, cursor)["walk"], "replay");
     let second = streamed_page(
         &store,
         &fixture,
@@ -3082,7 +3491,7 @@ fn rooted_walk_replays_before_its_page_exceeds_the_response_bound() {
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() <= CURSOR_INPUT_BOUND);
     assert!(serde_json::to_vec(&first).unwrap().len() <= CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, cursor)["walk"], "replay");
     let second = streamed_page(
         &store,
         &fixture,
@@ -3135,7 +3544,7 @@ fn topo_frontier_over_the_old_budget_resumes_to_completion() {
     let first = case_page(&store, &fixture, &case, true, None, 1).unwrap();
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert!(cursor_state(cursor)["walk"].get("topo").is_some());
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("topo").is_some());
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,
@@ -3316,6 +3725,7 @@ fn cancellation_stops_capture_before_returning_a_session() {
                     query_key: "graph".to_string(),
                     sequence: 1,
                     reason: "requested".to_string(),
+                    cause: shared_errors::JobCancellationCause::RequestedByUser,
                 });
             }
             Ok(())
@@ -3615,9 +4025,7 @@ fn case_page(
     store.streamed_log_page(
         fixture.path(),
         &GraphPageRequest { pinned_sha: None, seed_filter: case.seed_filter(), cursor, limit },
-        &case.positive,
-        &case.filter,
-        graph,
+        LogPageSelection { positive_refs: &case.positive, filter: &case.filter, graph },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         || Ok(()),
     )
@@ -3660,7 +4068,7 @@ fn page_without_emitted_history(
         assert!(pages <= case.commits);
         assert_eq!(shas, expected[..shas.len()], "graph={graph} page={pages}");
         let Some(next) = page.next_cursor else { break };
-        let needed = reachable_commits(fixture, &frontier_queue(&next));
+        let needed = reachable_commits(fixture, &frontier_queue(fixture, &next));
         for sha in &shas {
             if !kept.contains(sha) && !needed.contains(sha) && deleted.insert(sha.clone()) {
                 remove_loose_commit(fixture, Oid::from_str(sha).unwrap());
@@ -4363,9 +4771,7 @@ fn counted_filtered_graph_page_worker() {
                 cursor: None,
                 limit: BATCHED_GRAPH_PAGE_LIMIT,
             },
-            &positive,
-            &filter,
-            true,
+            LogPageSelection { positive_refs: &positive, filter: &filter, graph: true },
             git_engine::GitEnvironmentPolicy::ScrubInherited,
             || Ok(()),
         )
@@ -4432,10 +4838,10 @@ fn counted_dated_page_worker() {
     let store = GraphPageStore::new_portable(test_limits()).unwrap();
     let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
     let cursor = first.next_cursor.unwrap();
-    let state = cursor_state(&cursor);
+    let state = resolved_cursor_state(&fixture, &cursor);
     assert!(state["walk"].get("dated").is_some());
     assert!(state["walk"]["dated"]["seen"].as_array().unwrap().len() <= MAX_TEST_SEEN);
-    let frontier = frontier_queue(&cursor).len();
+    let frontier = frontier_queue(&fixture, &cursor).len();
     assert_eq!(frontier, 1);
     let directory = tempfile::tempdir().unwrap();
     let wrapper = directory.path().join("git");
@@ -4597,9 +5003,9 @@ fn skewed_frontier_keeps_an_older_emitted_ancestor() {
     let first = case_page(&store, &fixture, &case, false, None, FIRST_PAGE).unwrap();
     assert_eq!(page_shas(&first), expected[..FIRST_PAGE as usize]);
     let cursor = first.next_cursor.as_ref().unwrap();
-    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("dated").is_some());
     assert!(
-        cursor_state(cursor)["walk"]["dated"]["seen"]
+        resolved_cursor_state(&fixture, cursor)["walk"]["dated"]["seen"]
             .as_array()
             .unwrap()
             .iter()
@@ -4639,8 +5045,13 @@ fn equal_timestamp_walk_beyond_the_old_seen_budget_stays_resumable() {
     assert!(first.next_cursor.is_some());
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert!(cursor_state(cursor)["walk"].get("dated").is_some());
-    assert!(cursor_state(cursor)["walk"]["dated"]["seen"].as_array().unwrap().is_empty());
+    assert!(resolved_cursor_state(&fixture, cursor)["walk"].get("dated").is_some());
+    assert!(
+        resolved_cursor_state(&fixture, cursor)["walk"]["dated"]["seen"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,
@@ -4673,7 +5084,7 @@ fn frontier_over_the_cursor_budget_replays_to_completion() {
     let first = case_page(&store, &fixture, &case, false, None, 1).unwrap();
     let cursor = first.next_cursor.as_ref().unwrap();
     assert!(cursor.position.len() < CURSOR_INPUT_BOUND);
-    assert_eq!(cursor_state(cursor)["walk"], "replay");
+    assert_eq!(resolved_cursor_state(&fixture, cursor)["walk"], "replay");
     let mut actual = page_shas(&first);
     actual.extend(collect_filtered_from_cursor(
         &store,

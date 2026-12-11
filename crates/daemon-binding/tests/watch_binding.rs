@@ -7,6 +7,7 @@ use daemon_binding::{
     DaemonReadBinding, RepositoryOperation, RepositoryResult, watch_binding::DaemonWatchHub,
 };
 use providers_remote::{AuthSecret, ReadHandler, RemoteClient, RemoteServer, TransportLimits};
+use shared_types::remote_events::{InvalidationKind, InvalidationOrder};
 use shared_types::remote_protocol::*;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::ReadServices;
@@ -37,12 +38,10 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
     }
     let binding = DaemonReadBinding::with_repositories_and_watches(
         Arc::clone(&scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
-        Arc::new(agents::LeaseService::new(
-            LEASE_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )?),
+        Arc::new(agents::LeaseService::new(LEASE_CAPACITY, Arc::new(agents::SystemLeaseClock))?),
+        std::env::temp_dir(),
         vec![(
             ProtocolText::try_from("Initial".to_owned())?,
             Arc::new(scope.admit(initial.path())?),
@@ -117,12 +116,13 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         root.path(),
         GrantSource::UserDialog,
     )?;
-    let scheduler = GitScheduler::default();
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&scope),
         scheduler.clone(),
         ReadServices::default(),
-        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default()))?),
+        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock))?),
+        std::env::temp_dir(),
         vec![(ProtocolText::try_from("Fixture".to_owned())?, Arc::new(scope.admit(root.path())?))],
     )?;
     let server = RemoteServer::new(
@@ -161,6 +161,8 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
     assert_eq!(first.grant_id, grant);
     assert_eq!(first.sequence.value(), 1);
     assert!(first.head_oid.is_none());
+    let mut order = InvalidationOrder::default();
+    order.accept(&first, &owner.session, &owner.incarnation)?;
     let objects = repo.path().join("objects");
     let object_directories_before: Vec<_> = std::fs::read_dir(&objects)?
         .map(|entry| entry.map(|entry| entry.file_name()))
@@ -169,7 +171,6 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
     let signature = git2::Signature::now("Fixture", "fixture@example.test")?;
     let mut index = repo.index()?;
     let mut parent = None;
-    let mut sequence = first.sequence;
     let mut latencies = Vec::with_capacity(COMMIT_SAMPLES);
     for sample in 0..COMMIT_SAMPLES {
         std::fs::write(root.path().join("source.txt"), format!("change {sample}\n"))?;
@@ -181,21 +182,26 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         let committed_at = Instant::now();
         let oid =
             repo.commit(Some("HEAD"), &signature, &signature, "agent commit", &tree, &parents)?;
+        let mut saw_resync = false;
         let changed = tokio::time::timeout(WAIT, async {
             loop {
                 let event = events.next().await?;
-                if event.head_oid == Some(oid.to_string()) {
+                assert_eq!(event.grant_id, grant);
+                order.accept(&event, &owner.session, &owner.incarnation)?;
+                saw_resync |= event.kind == InvalidationKind::ResyncRequired;
+                if event.kind == InvalidationKind::Changed
+                    && event.head_oid == Some(oid.to_string())
+                {
                     return Ok::<_, shared_errors::Error>(event);
                 }
             }
         })
         .await??;
         latencies.push(committed_at.elapsed());
-        assert!(changed.sequence > sequence);
-        assert_eq!(changed.epoch, first.epoch);
         assert_eq!(changed.dirty_worktrees, vec![grant.clone()]);
-        assert!(changed.updated_refs.iter().any(|name| name.starts_with("refs/heads/")));
-        sequence = changed.sequence;
+        assert!(
+            changed.updated_refs.iter().any(|name| name.starts_with("refs/heads/")) || saw_resync
+        );
         parent = Some(oid);
     }
     assert!(!latencies.is_empty());

@@ -1,6 +1,5 @@
 use crate::{config, owned_runtime};
 use providers_remote::HostSshAgent;
-use rustix::fs::{AtFlags, statat};
 use serde::Deserialize;
 use shared_errors::{DaemonBootstrapError, Error};
 use std::path::PathBuf;
@@ -11,6 +10,8 @@ const CONFIG_VERSION: u16 = 1;
 const INVALID_CONFIG: &str = "host transport credential configuration is invalid";
 const AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 const HOME_VARIABLE: &str = "HOME";
+const CONFIG_DIRECTORY: &str = ".config/gitvane";
+const CONFIG_OPERATION: &str = "host_transport_config";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -31,20 +32,11 @@ fn prepare_with_home(home: Option<std::ffi::OsString>) -> owned_runtime::Result<
     if !home.is_absolute() {
         return Err(DaemonBootstrapError::InvalidPath);
     }
-    let directory = match owned_runtime::private_parent(&home.join(".config/gitvane")) {
-        Ok(directory) => directory,
-        Err(DaemonBootstrapError::Io { source, .. })
-            if source.kind() == std::io::ErrorKind::NotFound =>
-        {
-            return Ok(HostSshAgent::disabled());
-        }
-        Err(error) => return Err(error),
-    };
-    match statat(&directory, CONFIG_FILE, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(_) => {}
-        Err(error) if error == rustix::io::Errno::NOENT => return Ok(HostSshAgent::disabled()),
-        Err(error) => return Err(owned_runtime::io("host_transport_config", error.into())),
+    let path = home.join(CONFIG_DIRECTORY);
+    if !owned_runtime::optional_config_present(&path, CONFIG_FILE, CONFIG_OPERATION)? {
+        return Ok(HostSshAgent::disabled());
     }
+    let directory = owned_runtime::private_parent(&path)?;
     let mut file =
         config::private_file(&directory, CONFIG_FILE).map_err(owned_runtime::lifecycle)?;
     let bytes = config::read_bounded(&mut file, CONFIG_LIMIT).map_err(owned_runtime::lifecycle)?;

@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 pub const FILE_SCHEME: &str = "file";
 pub const REMOTE_SCHEME: &str = "remote";
@@ -43,6 +42,8 @@ const SCHEME_SEPARATOR: &str = "://";
 const PATH_SEPARATOR: char = '/';
 const PATH_SEPARATOR_TEXT: &str = "/";
 const PORT_SEPARATOR: char = ':';
+const IPV6_OPEN: char = '[';
+const IPV6_CLOSE: char = ']';
 const PARENT_SEGMENT: &str = "..";
 const CURRENT_SEGMENT: &str = ".";
 const PERCENT_CHARACTER: char = '%';
@@ -56,7 +57,7 @@ const SCHEME_EXTRA_CHARACTERS: [char; 3] = ['+', '-', '.'];
 const HOST_EXTRA_CHARACTERS: [char; 3] = ['.', '_', '-'];
 const PERCENT_ENCODED_CHARACTERS: [char; 4] = ['%', '#', '?', ' '];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RepositoryEndpoint {
     Local { path: PathBuf },
@@ -84,13 +85,22 @@ pub fn parse_repository_endpoint(input: &str) -> shared_errors::Result<Repositor
     }
 }
 
+pub fn is_remote_endpoint(input: &str) -> bool {
+    split_scheme(input).is_some_and(|(scheme, _)| scheme == REMOTE_SCHEME)
+}
+
 pub fn repository_endpoint_uri(endpoint: &RepositoryEndpoint) -> shared_errors::Result<String> {
     match endpoint {
         RepositoryEndpoint::Local { path } => local_endpoint_uri(path),
         RepositoryEndpoint::Remote { host, port, path } => {
+            let host = if host.contains(PORT_SEPARATOR) {
+                format!("{IPV6_OPEN}{host}{IPV6_CLOSE}")
+            } else {
+                host.clone()
+            };
             let authority = match port {
                 Some(port) => format!("{host}{PORT_SEPARATOR}{port}"),
-                None => host.clone(),
+                None => host,
             };
             Ok(format!("{REMOTE_SCHEME}{SCHEME_SEPARATOR}{authority}{}", percent_encode(path)))
         }
@@ -167,17 +177,13 @@ fn split_authority_and_path(rest: &str) -> (&str, &str) {
 }
 
 fn parse_authority(input: &str, authority: &str) -> shared_errors::Result<(String, Option<u16>)> {
+    if let Some(bracketed) = authority.strip_prefix(IPV6_OPEN) {
+        return parse_bracketed_authority(input, bracketed);
+    }
     let (host, port) = match authority.rfind(PORT_SEPARATOR) {
         Some(separator) => {
             let (host, port) = authority.split_at(separator);
-            let port = port
-                .strip_prefix(PORT_SEPARATOR)
-                .ok_or_else(|| refusal(input, REASON_PORT_INVALID))?;
-            let port = port.parse::<u16>().map_err(|_| refusal(input, REASON_PORT_INVALID))?;
-            if port < MINIMUM_PORT {
-                return Err(refusal(input, REASON_PORT_INVALID));
-            }
-            (host, Some(port))
+            (host, Some(parse_port(input, port)?))
         }
         None => (authority, None),
     };
@@ -190,6 +196,29 @@ fn parse_authority(input: &str, authority: &str) -> shared_errors::Result<(Strin
     Ok((host.to_ascii_lowercase(), port))
 }
 
+fn parse_bracketed_authority(
+    input: &str,
+    bracketed: &str,
+) -> shared_errors::Result<(String, Option<u16>)> {
+    let (address, rest) =
+        bracketed.split_once(IPV6_CLOSE).ok_or_else(|| refusal(input, REASON_HOST_INVALID))?;
+    let address =
+        address.parse::<std::net::Ipv6Addr>().map_err(|_| refusal(input, REASON_HOST_INVALID))?;
+    let port = if rest.is_empty() { None } else { Some(parse_port(input, rest)?) };
+    Ok((address.to_string(), port))
+}
+
+fn parse_port(input: &str, separated: &str) -> shared_errors::Result<u16> {
+    let port = separated
+        .strip_prefix(PORT_SEPARATOR)
+        .ok_or_else(|| refusal(input, REASON_PORT_INVALID))?;
+    let port = port.parse::<u16>().map_err(|_| refusal(input, REASON_PORT_INVALID))?;
+    if port < MINIMUM_PORT {
+        return Err(refusal(input, REASON_PORT_INVALID));
+    }
+    Ok(port)
+}
+
 fn is_host_alias(host: &str) -> bool {
     let mut characters = host.chars();
     match characters.next() {
@@ -199,6 +228,10 @@ fn is_host_alias(host: &str) -> bool {
     characters.all(|character| {
         character.is_ascii_alphanumeric() || HOST_EXTRA_CHARACTERS.contains(&character)
     })
+}
+
+pub fn percent_decode_component(value: &str) -> shared_errors::Result<String> {
+    percent_decode(value, value)
 }
 
 fn percent_decode(input: &str, value: &str) -> shared_errors::Result<String> {

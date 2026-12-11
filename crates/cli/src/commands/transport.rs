@@ -1,22 +1,24 @@
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation, expect_read, expect_variant};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
 use providers::token_credentials::EnvFileCredentialSource;
+use serde::Serialize;
 use shared_errors::Error;
 use shared_errors::ErrorClass;
 use shared_types::{
-    BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRefusalReason,
-    PullRequest, PullStatus, RefKind,
+    BranchRef, BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy,
+    PullRefusalReason, PullRequest, PullStatus, PushRefspecRequest, RefKind,
 };
 use std::path::PathBuf;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::reads::{ReadOperation, ReadResult};
+use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 const FETCH_COMMAND: &str = "fetch";
 const PULL_COMMAND: &str = "pull";
 const PUSH_COMMAND: &str = "push";
+const PUSH_ALL_REMOTES_COMMAND: &str = "push.all_remotes";
 const PUSH_DELETE_COMMAND: &str = "push.delete";
 const SET_UPSTREAM_COMMAND: &str = "push.set_upstream";
 const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
@@ -25,8 +27,25 @@ const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
 const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
+const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PushRemoteRow {
+    remote_name: String,
+    outcome: Option<serde_json::Value>,
+    error: Option<PushRemoteError>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PushRemoteError {
+    code: String,
+    exit_code: u8,
+    message: String,
+}
 
 enum UpstreamSetupOutcome {
     Skipped,
@@ -68,10 +87,17 @@ impl TokenArgs {
         &self,
         profile: &shared_types::provider::ProviderProfile,
     ) -> Result<Option<providers::contract::auth::ApiToken>, Failure> {
+        self.provider_token_for_origin(&profile.account.web_origin)
+    }
+
+    pub fn provider_token_for_origin(
+        &self,
+        web_origin: &str,
+    ) -> Result<Option<providers::contract::auth::ApiToken>, Failure> {
         if !self.selected() {
             return Ok(None);
         }
-        let remote = git_engine::RemoteIdentity::parse(&profile.account.web_origin)?;
+        let remote = git_engine::RemoteIdentity::parse(web_origin)?;
         Ok(Some(
             self.source(remote.clone(), git_engine::RemoteIntent::Fetch)?
                 .provider_token_for(&remote)?,
@@ -98,25 +124,25 @@ impl From<PullPolicyArg> for PullPolicy {
 
 pub async fn fetch(
     target: &Target,
-    remote: String,
+    remote: Option<String>,
     prune: bool,
     no_tags: bool,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
+    let remote = match remote {
+        Some(remote) => remote,
+        None => target.configured_fetch_remote()?,
+    };
     let configured =
         target.read(ReadOperation::ConfiguredFetchRefspecs { remote_name: remote.clone() }).await?;
-    let ReadResult::ConfiguredFetchRefspecs(refspecs) = configured else {
-        return Err(result_mismatch(FETCH_COMMAND));
-    };
+    expect_read!(configured, ConfiguredFetchRefspecs(refspecs), FETCH_COMMAND);
     if refspecs.is_empty() {
         return Err(Error::Validation { reason: FETCH_REFSPEC_REQUIRED.to_owned() }.into());
     }
     let request = FetchRequest { remote_name: remote, refspecs, prune, download_tags: !no_tags };
     let response = target.transport(TransportOperation::Fetch { request }, token).await?;
     let result = &response.result;
-    let TransportResult::Fetch(outcome) = result else {
-        return Err(result_mismatch(FETCH_COMMAND));
-    };
+    expect_variant!(result, TransportResult::Fetch(outcome), FETCH_COMMAND);
     Ok(Output::new(FETCH_COMMAND, result, views::fetch(outcome))?.with_warning(response.warning))
 }
 
@@ -129,9 +155,7 @@ pub async fn pull(
         Some(policy) => (policy.into(), false),
         None => {
             let configured = target.read(ReadOperation::ConfiguredPullPolicy {}).await?;
-            let ReadResult::ConfiguredPullPolicy(configured_policy) = configured else {
-                return Err(result_mismatch(PULL_COMMAND));
-            };
+            expect_read!(configured, ConfiguredPullPolicy(configured_policy), PULL_COMMAND);
             match configured_policy {
                 Some(policy) => (policy, false),
                 None => (PullPolicy::FastForwardOnly, true),
@@ -141,9 +165,7 @@ pub async fn pull(
     let request = PullRequest { policy };
     let response = target.transport(TransportOperation::Pull { request }, token).await?;
     let result = &response.result;
-    let TransportResult::Pull(outcome) = result else {
-        return Err(result_mismatch(PULL_COMMAND));
-    };
+    expect_variant!(result, TransportResult::Pull(outcome), PULL_COMMAND);
     if policy_missing
         && outcome.status == PullStatus::Refused
         && outcome.refusal_reason == Some(PullRefusalReason::Diverged)
@@ -164,60 +186,191 @@ pub async fn pull(
     }
 }
 
+pub struct PushOptions {
+    pub set_upstream: bool,
+    pub delete: bool,
+    pub expected_remote_oid: Option<String>,
+    pub no_verify: bool,
+}
+
 pub async fn push(
     target: &Target,
-    remote: String,
-    branch: String,
-    set_upstream: bool,
-    delete: bool,
-    expected_remote_oid: Option<String>,
+    remote: Option<String>,
+    branch: Option<String>,
+    options: PushOptions,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    match delete {
-        true => delete_remote_branch(target, remote, branch, expected_remote_oid, token).await,
-        false => publish(target, remote, branch, set_upstream, expected_remote_oid, token).await,
+    let PushOptions { set_upstream, delete, expected_remote_oid, no_verify } = options;
+    let (request, local_branches) = match (remote, branch) {
+        (Some(remote), Some(branch)) if delete => {
+            return delete_remote_branch(target, remote, branch, expected_remote_oid, token).await;
+        }
+        (Some(remote_name), Some(branch)) => {
+            let (source_branch, destination_branch) = split_push_refspec(branch)?;
+            let request = PushRefspecRequest {
+                remote_name,
+                source_branch,
+                destination_branch,
+                expected_remote_oid,
+                no_verify,
+            };
+            (request, Some(push_branch_refs(target).await?))
+        }
+        _ => {
+            let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
+            expect_read!(configured, ConfiguredPushTarget(configured), PUSH_COMMAND);
+            let request = PushRefspecRequest {
+                remote_name: configured.remote_name,
+                source_branch: configured.source_branch,
+                destination_branch: configured.destination_branch,
+                expected_remote_oid,
+                no_verify,
+            };
+            (request, None)
+        }
+    };
+    publish(target, request, local_branches, set_upstream, token).await
+}
+
+pub async fn push_all_remotes(
+    target: &Target,
+    expected_remote_oid: Option<String>,
+    no_verify: bool,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let remotes = target.read(ReadOperation::Remotes {}).await?;
+    expect_read!(remotes, Remotes(remotes), PUSH_ALL_REMOTES_COMMAND);
+    if remotes.is_empty() {
+        return Err(Error::Validation { reason: NO_PUSH_REMOTES.to_owned() }.into());
     }
+    let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
+    expect_read!(configured, ConfiguredPushTarget(configured), PUSH_ALL_REMOTES_COMMAND);
+    let token_identity =
+        if token.selected() { target.push_identity(&configured.remote_name)? } else { None };
+    let no_token = TokenArgs::default();
+    let mut rows = Vec::with_capacity(remotes.len());
+    let mut text = String::new();
+    let mut stderr = String::new();
+    let mut warning = None;
+    let mut first_failure = None;
+    for remote in remotes {
+        let destination_branch = if remote.name == configured.remote_name {
+            configured.destination_branch.clone()
+        } else {
+            configured.source_branch.clone()
+        };
+        let request = PushRefspecRequest {
+            remote_name: remote.name.clone(),
+            source_branch: configured.source_branch.clone(),
+            destination_branch,
+            expected_remote_oid: expected_remote_oid.clone(),
+            no_verify,
+        };
+        let attempt = async {
+            if remote.name != configured.remote_name {
+                let checked = target
+                    .read(ReadOperation::PushMappedRemote { remote_name: remote.name.clone() })
+                    .await?;
+                expect_read!(checked, PushMappedRemote(()), PUSH_ALL_REMOTES_COMMAND);
+            }
+            let remote_token = match &token_identity {
+                Some(identity)
+                    if target.push_identity(&remote.name)?.as_ref() == Some(identity) =>
+                {
+                    token
+                }
+                _ => &no_token,
+            };
+            publish(target, request, None, false, remote_token).await
+        }
+        .await;
+        let (outcome, error) = match attempt {
+            Ok(output) => {
+                text.push_str(&output.text);
+                warning = merge_warnings(warning, output.warning().map(str::to_owned));
+                (Some(output.result), None)
+            }
+            Err(failure) => {
+                let message = failure.message();
+                stderr.push_str(&views::error(&format!("{}: {message}", remote.name)));
+                first_failure.get_or_insert((failure.class(), failure.exit_code()));
+                let error = PushRemoteError {
+                    code: failure.code().to_owned(),
+                    exit_code: failure.exit_code(),
+                    message,
+                };
+                (None, Some(error))
+            }
+        };
+        rows.push(PushRemoteRow { remote_name: remote.name, outcome, error });
+    }
+    let output = Output::new(PUSH_ALL_REMOTES_COMMAND, &rows, text)?.with_warning(warning);
+    Ok(match first_failure {
+        Some((class, status)) => {
+            output.with_stderr(stderr).with_exit_class(class).with_exit_status(status)
+        }
+        None => output,
+    })
+}
+
+fn merge_warnings(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
+        (first, second) => first.or(second),
+    }
+}
+
+fn split_push_refspec(branch: String) -> Result<(String, String), Failure> {
+    match branch.split_once(':') {
+        Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
+            Ok((source.to_owned(), destination.to_owned()))
+        }
+        Some(_) => Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into()),
+        None => Ok((branch.clone(), branch)),
+    }
+}
+
+async fn push_branch_refs(target: &Target) -> Result<Vec<BranchRef>, Failure> {
+    let result = target.read(ReadOperation::BranchRefs {}).await?;
+    expect_read!(result, Branches(branches), PUSH_COMMAND);
+    Ok(branches.into_iter().filter(|branch| matches!(branch.kind, RefKind::LocalBranch)).collect())
+}
+
+fn bare_target(target: &Target) -> bool {
+    matches!(target, Target::Local(local) if local.path() == local.common_directory())
 }
 
 async fn publish(
     target: &Target,
-    remote: String,
-    branch: String,
+    request: PushRefspecRequest,
+    local_branches: Option<Vec<BranchRef>>,
     set_upstream: bool,
-    expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let (source_branch, destination_branch) = match branch.split_once(':') {
-        Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
-            (source.to_owned(), destination.to_owned())
-        }
-        Some(_) => {
-            return Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into());
-        }
-        None => (branch.clone(), branch),
+    let source_branch_name = match request.source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        Some(name) => name,
+        None => &request.source_branch,
     };
-    let operation = TransportOperation::PushRefspec {
-        request: shared_types::PushRefspecRequest {
-            remote_name: remote.clone(),
-            source_branch: source_branch.clone(),
-            destination_branch: destination_branch.clone(),
-            expected_remote_oid,
-        },
+    let (source_is_local, off_head_source) = match local_branches {
+        None => (true, None),
+        Some(branches) => {
+            let source_is_head =
+                branches.iter().find(|branch| branch.name == source_branch_name).map(|b| b.is_head);
+            let head = (source_is_head == Some(false) && !bare_target(target))
+                .then(|| branches.into_iter().find(|branch| branch.is_head))
+                .flatten();
+            (source_is_head.is_some(), head)
+        }
     };
+    let operation = TransportOperation::PushRefspec { request: request.clone() };
     let response = target.transport(operation, token).await?;
     let result = &response.result;
-    let TransportResult::PushRefspec(outcome) = result else {
-        return Err(result_mismatch(PUSH_COMMAND));
-    };
-    let source_branch_name = match source_branch.strip_prefix(LOCAL_BRANCH_PREFIX) {
-        Some(name) => name,
-        None => &source_branch,
-    };
+    expect_variant!(result, TransportResult::PushRefspec(outcome), PUSH_COMMAND);
     let upstream_warning = async {
-        if set_upstream && source_names_a_local_branch(target, source_branch_name).await? {
+        if set_upstream && source_is_local {
             set_branch_upstream_after_push(
                 target,
-                &remote,
+                &request.remote_name,
                 source_branch_name,
                 &outcome.branch_name,
                 token,
@@ -228,7 +381,16 @@ async fn publish(
         }
     }
     .await;
-    let output = Output::new(PUSH_COMMAND, result, views::push(outcome))?;
+    let mut text = views::push(outcome);
+    if let Some(head) = &off_head_source {
+        text.push_str(&views::push_worktree_note(
+            outcome,
+            head,
+            source_branch_name,
+            &request.destination_branch,
+        ));
+    }
+    let output = Output::new(PUSH_COMMAND, result, text)?;
     let upstream_warning = match upstream_warning {
         Ok(UpstreamSetupOutcome::Skipped) => None,
         Ok(UpstreamSetupOutcome::Configured(warning)) => warning,
@@ -241,26 +403,7 @@ async fn publish(
                 .with_partial_failure(Failure::PushUpstream { source: Box::new(failure) }));
         }
     };
-    let warning = match (response.warning, upstream_warning) {
-        (Some(first), Some(second)) => Some(format!("{first}; {second}")),
-        (Some(first), None) => Some(first),
-        (None, Some(second)) => Some(second),
-        (None, None) => None,
-    };
-    Ok(output.with_warning(warning))
-}
-
-async fn source_names_a_local_branch(
-    target: &Target,
-    source_branch: &str,
-) -> Result<bool, Failure> {
-    let result = target.read(ReadOperation::Branches {}).await?;
-    let ReadResult::Branches(branches) = &result else {
-        return Err(result_mismatch(PUSH_COMMAND));
-    };
-    Ok(branches
-        .iter()
-        .any(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == source_branch))
+    Ok(output.with_warning(merge_warnings(response.warning, upstream_warning)))
 }
 
 async fn set_branch_upstream_after_push(
@@ -297,9 +440,7 @@ async fn set_branch_upstream_after_push(
             },
         })
         .await?;
-    let MutationResult::SetBranchUpstream(()) = result else {
-        return Err(result_mismatch(SET_UPSTREAM_COMMAND));
-    };
+    expect_mutation!(result, SetBranchUpstream(()), SET_UPSTREAM_COMMAND);
     Ok(UpstreamSetupOutcome::Configured(response.warning))
 }
 
@@ -315,9 +456,7 @@ async fn delete_remote_branch(
     let response =
         target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
     let result = &response.result;
-    let TransportResult::DeleteRemoteBranch(outcome) = result else {
-        return Err(result_mismatch(PUSH_DELETE_COMMAND));
-    };
+    expect_variant!(result, TransportResult::DeleteRemoteBranch(outcome), PUSH_DELETE_COMMAND);
     Ok(Output::new(PUSH_DELETE_COMMAND, result, views::push_delete(outcome))?
         .with_warning(response.warning))
 }

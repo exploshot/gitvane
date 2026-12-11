@@ -1,0 +1,24 @@
+query PullRequestInboxProbe($search: String!, $cursor: String, $pageSize: Int!) {
+  search(query: $search, type: ISSUE, first: $pageSize, after: $cursor) {
+    nodes {
+      __typename
+      ... on PullRequest {
+        number
+        state
+        isDraft
+        headRefOid
+        baseRefOid
+        headRefName
+        baseRefName
+        mergeable
+        reviewDecision
+        updatedAt
+        statusCheckRollup { state }
+        stackEntry { __typename }
+        repository { databaseId nameWithOwner isArchived }
+      }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+  rateLimit { cost }
+}

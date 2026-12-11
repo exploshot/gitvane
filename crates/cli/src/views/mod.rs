@@ -9,21 +9,29 @@ mod lease;
 mod log;
 mod merge;
 mod pr;
+mod provider_compatibility;
 mod rebase;
+mod refs;
 mod remote;
 mod reset;
 mod revert;
+mod review_comments;
 pub mod stack;
 mod stage;
 mod stash;
 mod status;
+mod submodule;
+mod subtree;
 mod tag;
 mod transport;
 mod worktrees;
 
+pub use branch::containment as branch_containment;
 pub use branch::created as branch_created;
 pub use branch::deleted as branch_deleted;
+pub use branch::fast_forwarded as branch_fast_forwarded;
 pub use branch::hygiene as branch_hygiene;
+pub use branch::ordered_by_kind;
 pub use branch::renamed as branch_renamed;
 pub use branch::render as branches;
 pub use branch::upstream_set as branch_upstream_set;
@@ -41,28 +49,57 @@ pub use history::{
 pub use lease::render as leases;
 pub use log::render as log;
 pub use merge::render as merge;
-pub use pr::{pull_request_list, pull_request_show};
-pub use rebase::{
-    abort as rebase_abort, execution as rebase_execution, plan as rebase_plan,
-    recoveries as rebase_recoveries,
+pub use pr::{
+    branch_review as pr_branch_review, inbox as pr_inbox, inbox_filters as pr_inbox_filters,
+    link as pr_link, local_repository as pr_local_repository, reverse_link as pr_reverse_link,
+    review_tab as pr_review_tab, saved_view_matches as pr_saved_view_matches,
+    saved_views as pr_saved_views, stale_remote_url as pr_stale_remote_url,
+    sync_skipped as pr_sync_skipped,
 };
+pub use pr::{provider_review, provider_timeline};
+pub use pr::{pull_request_list, pull_request_show};
+pub use provider_compatibility::render as provider_compatibility;
+pub use rebase::{
+    abort as rebase_abort, availability as rebase_availability, execution as rebase_execution,
+    plan as rebase_plan, recoveries as rebase_recoveries,
+};
+pub use refs::{deleted as ref_deleted, set as ref_set};
 pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;
-pub use stage::{staged, unstaged};
+pub use review_comments::lines as provider_comment_lines;
+use shared_types::text_safety::is_bidi_control;
+pub use stage::{intent_to_add, render as path_action, staged, unstaged};
 pub use stash::applied as stash_applied;
 pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
-pub use status::render as status;
+pub use status::{RENAME_ARROW, engine_metrics, letter, profile_writer, render as status};
+pub use submodule::{inspect as submodule_inspect, list as submodules};
+pub use subtree::{entry as subtree_entry, list as subtrees, pushed as subtree_pushed};
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
-pub use transport::{fetch, pull, push, push_delete};
+pub use transport::{fetch, pull, push, push_delete, push_worktree_note};
 use unicode_width::UnicodeWidthStr;
+pub use worktrees::overview as worktree_overview;
+pub use worktrees::recovery as merge_cleanup_recovery;
+pub use worktrees::recovery_hinting as merge_cleanup_recovery_hinting;
 pub use worktrees::render as worktrees;
 pub use worktrees::render_state as worktree_state;
 
 const ERROR_PREFIX: &str = "error: ";
 const COLUMN_GAP: &str = "  ";
+const REPORT_TRUNCATION_NOTICE: &str =
+    "\n[report truncated; use --json to inspect the structured result]\n";
+
+const SHORT_SHA_LEN: usize = 7;
+
+pub fn short_sha(sha: &str) -> String {
+    sha.chars().take(SHORT_SHA_LEN).collect()
+}
+
+pub fn sanitized_line<const N: usize>(fields: [&str; N]) -> String {
+    format!("{}\n", fields.map(sanitize).join(" "))
+}
 
 pub fn sanitize(value: &str) -> String {
     let mut safe = String::new();
@@ -71,16 +108,32 @@ pub fn sanitize(value: &str) -> String {
             '\n' => safe.push_str("\\n"),
             '\r' => safe.push_str("\\r"),
             '\t' => safe.push_str("\\t"),
-            value
-                if value.is_control()
-                    || matches!(value, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') =>
-            {
+            value if value.is_control() || is_bidi_control(value) => {
                 safe.extend(value.escape_unicode());
             }
             value => safe.push(value),
         }
     }
     safe
+}
+
+pub fn bounded_report(value: &str, limit_bytes: usize) -> String {
+    let mut safe = sanitize(value);
+    if safe.len() <= limit_bytes {
+        return safe;
+    }
+    let notice = &REPORT_TRUNCATION_NOTICE[..REPORT_TRUNCATION_NOTICE.len().min(limit_bytes)];
+    let mut end = limit_bytes - notice.len();
+    while !safe.is_char_boundary(end) {
+        end -= 1;
+    }
+    safe.truncate(end);
+    safe.push_str(notice);
+    safe
+}
+
+pub fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
 pub fn error(message: &str) -> String {

@@ -1,0 +1,1310 @@
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{Image, ImageFormat, SharedString, SvgRenderer};
+use shared_errors::{Error, Result};
+use shared_types::provider::ProviderThreadAnchor;
+use shared_types::{
+    DiffBlob, DiffContextRequest, DiffEncoding, DiffFile, DiffFileStatus, DiffHunk, DiffLine,
+    DiffLineOrigin, DiffSide, DiffTarget, HunkLineSelection, HunkSelection, ImageBlobRead,
+};
+use workspace_runtime::mutations::MutationOperation;
+
+use super::detail::{FileEntry, FileStats, LineCounts, StatusCode};
+use crate::copy;
+use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
+use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
+use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
+use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
+use crate::model::file_tree::PATH_SEPARATOR;
+use crate::model::{
+    CommentPrompt, ConsequenceView, HunkLine, LoadGate, ManagementConfirmation, ReviewThread,
+    RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadSlot, ThreadUi,
+    anchored_lines, char_count,
+};
+use crate::theme;
+
+const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Anchoring {
+    #[default]
+    Staging,
+    Commenting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommentTarget {
+    pub path: String,
+    pub side: shared_types::DiffSide,
+    pub first: u32,
+    pub line: u32,
+}
+
+impl CommentTarget {
+    pub fn thread_kind(&self) -> ThreadComposeKind {
+        let (start, end) = (self.first.min(self.line), self.first.max(self.line));
+        ThreadComposeKind::NewThread {
+            path: self.path.clone(),
+            anchor: ProviderThreadAnchor::Line {
+                side: self.side,
+                line: u64::from(end),
+                start_line: (start != end).then_some(u64::from(start)),
+                start_side: (start != end).then_some(self.side),
+            },
+        }
+    }
+
+    pub fn anchor(&self) -> ThreadAnchor {
+        ThreadAnchor {
+            path: self.path.clone(),
+            slot: ThreadSlot::spanning(self.side, self.first, self.line),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffLayout {
+    #[default]
+    Unified,
+    Split,
+}
+
+impl DiffLayout {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unified => copy::DIFF_LAYOUT_UNIFIED,
+            Self::Split => copy::DIFF_LAYOUT_SPLIT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffMode {
+    #[default]
+    Diff,
+    File,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffStatus {
+    Idle,
+    Loading,
+    Failed,
+    Unavailable,
+    TooLarge,
+    Ready,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileLocation {
+    Row(usize),
+    Pending,
+    Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHeader {
+    pub title: SharedString,
+    pub status: &'static str,
+    pub encoding: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilePaths<'a> {
+    pub directory: &'a str,
+    pub name: &'a str,
+    pub renamed_from: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LineAnchor {
+    pub file: usize,
+    pub hunk: usize,
+    pub index: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLineView {
+    pub file: usize,
+    pub anchor: Option<LineAnchor>,
+    pub old_lineno: Option<u32>,
+    pub new_lineno: Option<u32>,
+    pub origin: DiffLineOrigin,
+    pub text: SharedString,
+    pub emphasis: Emphasis,
+    pub run_head: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GapRow {
+    pub file: usize,
+    pub gap: usize,
+    pub count: u32,
+    pub allow_up: bool,
+    pub allow_down: bool,
+    pub loading: bool,
+    pub expanded: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContextLoad {
+    pub generation: u64,
+    pub token: u64,
+    pub file: usize,
+    pub gap: usize,
+    pub direction: ContextDirection,
+    pub request: DiffContextRequest,
+}
+
+fn row_chars(row: &DiffRow) -> usize {
+    match row {
+        DiffRow::Unified(view) => char_count(&view.text),
+        DiffRow::Split { old, new } => [old, new]
+            .into_iter()
+            .flatten()
+            .fold(0, |longest, view| longest.max(char_count(&view.text))),
+        _ => 0,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffRow {
+    File(FileHeader),
+    Gap(GapRow),
+    Hunk { file: usize, hunk: usize, header: SharedString },
+    Unified(DiffLineView),
+    Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
+    Binary,
+    ImageSlice { slice: usize, before: Option<String>, after: Option<String> },
+    Thread { slice: usize, block: Arc<ThreadBlock> },
+    OutdatedHeading { count: usize },
+    Composer { slice: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffEffect {
+    Stale,
+    Applied,
+    TooLarge,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageNotice {
+    Loading,
+    TooLarge { bytes: u64 },
+    Unsupported { bytes: u64 },
+    Unreadable { bytes: u64 },
+    Unavailable,
+}
+
+impl ImageNotice {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::TooLarge { .. } => copy::IMAGE_TOO_LARGE,
+            Self::Unsupported { .. } => copy::IMAGE_UNSUPPORTED,
+            Self::Loading | Self::Unreadable { .. } | Self::Unavailable => copy::IMAGE_ABSENT,
+        }
+    }
+
+    pub fn bytes(self) -> Option<u64> {
+        match self {
+            Self::TooLarge { bytes } | Self::Unsupported { bytes } | Self::Unreadable { bytes } => {
+                Some(bytes)
+            }
+            Self::Loading | Self::Unavailable => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageDimensions {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ImageDimensions {
+    pub fn measure(image: &Arc<Image>, renderer: SvgRenderer) -> Result<Self> {
+        let data = image
+            .to_image_data(renderer)
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        let extent = data.size(0);
+        Ok(Self { width: u32::from(extent.width), height: u32::from(extent.height) })
+    }
+}
+
+#[derive(Clone)]
+pub struct ReadyImage {
+    pub image: Arc<Image>,
+    pub bytes: u64,
+    pub dimensions: ImageDimensions,
+}
+
+#[derive(Clone)]
+pub enum ImagePreview {
+    Ready(ReadyImage),
+    Notice(ImageNotice),
+}
+
+fn image_info(dimensions: Option<ImageDimensions>, bytes: u64) -> String {
+    let extent = match dimensions {
+        Some(found) => copy::image_dimensions(found.width, found.height),
+        None => copy::IMAGE_MISSING.to_owned(),
+    };
+    format!("{extent} {}", copy::image_bytes(bytes))
+}
+
+impl ImagePreview {
+    pub fn info(&self) -> Option<String> {
+        match self {
+            Self::Ready(ready) => Some(image_info(Some(ready.dimensions), ready.bytes)),
+            Self::Notice(notice) => notice.bytes().map(|bytes| image_info(None, bytes)),
+        }
+    }
+}
+
+pub fn image_change_line(
+    before: Option<&ImagePreview>,
+    after: Option<&ImagePreview>,
+) -> Option<String> {
+    let before = ready(before);
+    let after = ready(after);
+    if before.is_none() && after.is_none() {
+        return None;
+    }
+    let total = |side: Option<&ReadyImage>, measure: fn(&ReadyImage) -> i64| -> i64 {
+        side.into_iter().map(measure).sum()
+    };
+    let change = |measure: fn(&ReadyImage) -> i64| total(after, measure) - total(before, measure);
+    Some(format!(
+        "{} {}",
+        copy::image_size_change(change(|side| side.bytes as i64)),
+        copy::image_dimension_change(
+            change(|side| i64::from(side.dimensions.width)),
+            change(|side| i64::from(side.dimensions.height)),
+        )
+    ))
+}
+
+fn ready(preview: Option<&ImagePreview>) -> Option<&ReadyImage> {
+    match preview? {
+        ImagePreview::Ready(image) => Some(image),
+        ImagePreview::Notice(_) => None,
+    }
+}
+
+fn image_format(mime: &str) -> Option<ImageFormat> {
+    match mime {
+        "image/png" => Some(ImageFormat::Png),
+        "image/jpeg" => Some(ImageFormat::Jpeg),
+        "image/gif" => Some(ImageFormat::Gif),
+        "image/webp" => Some(ImageFormat::Webp),
+        "image/bmp" => Some(ImageFormat::Bmp),
+        "image/x-icon" => Some(ImageFormat::Ico),
+        "image/svg+xml" => Some(ImageFormat::Svg),
+        _ => None,
+    }
+}
+
+pub fn image_preview(
+    read: ImageBlobRead,
+    measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
+) -> (ImagePreview, Option<Error>) {
+    let notice = |notice| (ImagePreview::Notice(notice), None);
+    match read {
+        ImageBlobRead::Ready { mime_type, bytes, size } => match image_format(&mime_type) {
+            Some(format) => {
+                let image = Arc::new(Image::from_bytes(format, bytes));
+                match measure(&image) {
+                    Ok(dimensions) => {
+                        (ImagePreview::Ready(ReadyImage { image, bytes: size, dimensions }), None)
+                    }
+                    Err(error) => {
+                        (ImagePreview::Notice(ImageNotice::Unreadable { bytes: size }), Some(error))
+                    }
+                }
+            }
+            None => notice(ImageNotice::Unsupported { bytes: size }),
+        },
+        ImageBlobRead::TooLarge { size } => notice(ImageNotice::TooLarge { bytes: size }),
+        ImageBlobRead::Unsupported { size } => notice(ImageNotice::Unsupported { bytes: size }),
+        ImageBlobRead::Unavailable => notice(ImageNotice::Unavailable),
+    }
+}
+
+pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
+    match (old_path, new_path) {
+        (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::SPACED_ARROW),
+        _ => current_path(old_path, new_path),
+    }
+}
+
+pub(super) fn current_path(old_path: &Option<String>, new_path: &Option<String>) -> String {
+    match (old_path, new_path) {
+        (_, Some(path)) | (Some(path), None) => path.clone(),
+        (None, None) => String::new(),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscardTarget {
+    pub subject: String,
+    pub header: String,
+    pub selection: HunkSelection,
+}
+
+impl DiscardTarget {
+    pub fn selected_lines(&self) -> Option<usize> {
+        match &self.selection.lines {
+            HunkLineSelection::Lines { line_indices } => Some(line_indices.len()),
+            HunkLineSelection::WholeHunk => None,
+        }
+    }
+
+    pub fn confirmation(&self) -> ManagementConfirmation {
+        let lines = self.selected_lines().is_some();
+        ManagementConfirmation {
+            title: if lines { copy::DISCARD_LINES_TITLE } else { copy::DISCARD_TITLE },
+            warning: if lines { copy::DISCARD_LINES_WARNING } else { copy::DISCARD_WARNING },
+            confirm: if lines { copy::ACTION_DISCARD_LINES } else { copy::ACTION_DISCARD },
+            subject: self.subject.clone(),
+        }
+    }
+
+    pub fn consequence(&self) -> ConsequenceView {
+        let count = self.selected_lines().map(copy::discard_lines_selected);
+        ConsequenceView {
+            lines: std::iter::once(self.header.clone())
+                .chain(count)
+                .map(SharedString::from)
+                .collect(),
+            ..ConsequenceView::none()
+        }
+    }
+}
+
+fn file_title(file: &DiffFile) -> String {
+    path_title(&file.old_path, &file.new_path)
+}
+
+fn file_entry(file: &DiffFile) -> FileEntry {
+    FileEntry {
+        title: SharedString::from(file_title(file)),
+        path: SharedString::from(current_path(&file.old_path, &file.new_path)),
+        status: StatusCode::from(file.status),
+        stats: file_stats(file),
+        stats_reason: None,
+    }
+}
+
+fn file_stats(file: &DiffFile) -> FileStats {
+    if file.binary {
+        return FileStats::Binary;
+    }
+    let count = |origin: DiffLineOrigin| {
+        let lines = file.hunks.iter().flat_map(|hunk| &hunk.lines);
+        lines.filter(|line| line.origin == origin).count() as u32
+    };
+    FileStats::Ready(LineCounts {
+        additions: count(DiffLineOrigin::Addition),
+        deletions: count(DiffLineOrigin::Deletion),
+    })
+}
+
+fn line_text(line: &DiffLine) -> &str {
+    line.content.trim_end_matches(['\r', '\n'])
+}
+
+pub fn is_image_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        IMAGE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
+    })
+}
+
+fn previewable(file: &DiffFile) -> bool {
+    let moved = matches!(file.status, DiffFileStatus::Renamed | DiffFileStatus::Copied);
+    (file.binary || (moved && file.hunks.is_empty()))
+        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
+}
+
+fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
+    blob.as_ref()?.oid.as_ref()
+}
+
+fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
+    [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
+}
+
+fn line_view(
+    file: usize,
+    line: &DiffLine,
+    anchor: Option<LineAnchor>,
+    emphasis: &Emphasis,
+) -> DiffLineView {
+    DiffLineView {
+        file,
+        emphasis: emphasis.clone(),
+        anchor,
+        old_lineno: line.old_lineno,
+        new_lineno: line.new_lineno,
+        origin: line.origin,
+        text: SharedString::from(line_text(line).to_owned()),
+        run_head: false,
+    }
+}
+
+fn flush_pairs(
+    rows: &mut Vec<DiffRow>,
+    removed: &mut Vec<DiffLineView>,
+    added: &mut Vec<DiffLineView>,
+) {
+    for slot in 0..removed.len().max(added.len()) {
+        rows.push(DiffRow::Split {
+            old: removed.get(slot).cloned(),
+            new: added.get(slot).cloned(),
+        });
+    }
+    removed.clear();
+    added.clear();
+}
+
+fn anchors(
+    file: usize,
+    hunk: usize,
+    body: &DiffHunk,
+    anchoring: Anchoring,
+) -> Vec<Option<LineAnchor>> {
+    (0u32..)
+        .zip(&body.lines)
+        .map(|(index, line)| {
+            let anchored = match anchoring {
+                Anchoring::Staging => {
+                    body.selection.is_some() && line.origin != DiffLineOrigin::Context
+                }
+                Anchoring::Commenting => comment_line(line).is_some(),
+            };
+            anchored.then_some(LineAnchor { file, hunk, index })
+        })
+        .collect()
+}
+
+pub(super) fn comment_line(line: &DiffLine) -> Option<(shared_types::DiffSide, u32)> {
+    match line.origin {
+        DiffLineOrigin::Deletion => {
+            line.old_lineno.map(|number| (shared_types::DiffSide::Old, number))
+        }
+        DiffLineOrigin::Addition | DiffLineOrigin::Context => {
+            line.new_lineno.map(|number| (shared_types::DiffSide::New, number))
+        }
+    }
+}
+
+fn language(file: &DiffFile) -> Option<SyntaxLanguage> {
+    [&file.new_path, &file.old_path].into_iter().flatten().find_map(|path| syntax_language(path))
+}
+
+fn emphases(file: &DiffFile, body: &DiffHunk) -> Vec<Emphasis> {
+    let language = language(file);
+    word_emphasis(body).into_iter().map(|changed| Emphasis { language, changed }).collect()
+}
+
+fn push_split(
+    rows: &mut Vec<DiffRow>,
+    file: usize,
+    body: &DiffHunk,
+    anchors: &[Option<LineAnchor>],
+    emphases: &[Emphasis],
+) {
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for ((entry, anchor), emphasis) in body.lines.iter().zip(anchors).zip(emphases) {
+        let view = line_view(file, entry, *anchor, emphasis);
+        match entry.origin {
+            DiffLineOrigin::Context => {
+                flush_pairs(rows, &mut removed, &mut added);
+                rows.push(DiffRow::Split { old: Some(view.clone()), new: Some(view) });
+            }
+            DiffLineOrigin::Deletion => removed.push(view),
+            DiffLineOrigin::Addition => added.push(view),
+        }
+    }
+    flush_pairs(rows, &mut removed, &mut added);
+}
+
+fn push_context(
+    rows: &mut Vec<DiffRow>,
+    file: usize,
+    lines: &[DiffLine],
+    emphasis: &Emphasis,
+    layout: DiffLayout,
+) {
+    rows.extend(lines.iter().map(|line| {
+        let view = line_view(file, line, None, emphasis);
+        match layout {
+            DiffLayout::Unified => DiffRow::Unified(view),
+            DiffLayout::Split => DiffRow::Split { old: Some(view.clone()), new: Some(view) },
+        }
+    }));
+}
+
+fn push_gap(
+    rows: &mut Vec<DiffRow>,
+    file: &DiffFile,
+    position: (usize, usize),
+    gap: &ContextGap,
+    layout: DiffLayout,
+) {
+    if !gap.visible() {
+        return;
+    }
+    let emphasis = Emphasis { language: language(file), changed: None };
+    push_context(rows, position.0, &gap.head, &emphasis, layout);
+    rows.push(DiffRow::Gap(GapRow {
+        file: position.0,
+        gap: position.1,
+        count: gap.count,
+        allow_up: gap.allow_up,
+        allow_down: gap.allow_down,
+        loading: gap.is_loading(),
+        expanded: gap.expanded(),
+    }));
+    push_context(rows, position.0, &gap.tail, &emphasis, layout);
+}
+
+fn encoding_label(encoding: DiffEncoding) -> &'static str {
+    match encoding {
+        DiffEncoding::Utf8 => copy::ENCODING_UTF8,
+        DiffEncoding::Utf8Bom => copy::ENCODING_UTF8_BOM,
+        DiffEncoding::Utf16Le => copy::ENCODING_UTF16_LE,
+        DiffEncoding::Utf16Be => copy::ENCODING_UTF16_BE,
+        DiffEncoding::Unknown => copy::ENCODING_UNKNOWN,
+    }
+}
+
+pub fn flatten(
+    files: &[DiffFile],
+    contexts: &[Option<Vec<ContextGap>>],
+    layout: DiffLayout,
+    anchoring: Anchoring,
+) -> Vec<DiffRow> {
+    let mut rows = Vec::new();
+    for (file, entry) in files.iter().enumerate() {
+        rows.push(DiffRow::File(FileHeader {
+            title: SharedString::from(file_title(entry)),
+            status: StatusCode::from(entry.status).label(),
+            encoding: entry.encoding.map(encoding_label),
+        }));
+        if previewable(entry) && blob_oids(entry).next().is_some() {
+            rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
+                slice,
+                before: blob_oid(&entry.old_blob).cloned(),
+                after: blob_oid(&entry.new_blob).cloned(),
+            }));
+        } else if entry.binary {
+            rows.push(DiffRow::Binary);
+        }
+        let gaps = contexts.get(file).and_then(Option::as_ref);
+        let push_gap_at = |rows: &mut Vec<DiffRow>, index: usize| {
+            if let Some(gap) = gaps.and_then(|gaps| gaps.get(index)) {
+                push_gap(rows, entry, (file, index), gap, layout);
+            }
+        };
+        for (hunk, body) in entry.hunks.iter().enumerate() {
+            push_gap_at(&mut rows, hunk);
+            rows.push(DiffRow::Hunk {
+                file,
+                hunk,
+                header: SharedString::from(body.header.trim_end().to_owned()),
+            });
+            let anchors = anchors(file, hunk, body, anchoring);
+            let emphases = emphases(entry, body);
+            match layout {
+                DiffLayout::Unified => {
+                    rows.extend(body.lines.iter().zip(&anchors).zip(&emphases).map(
+                        |((line, anchor), shown)| {
+                            DiffRow::Unified(line_view(file, line, *anchor, shown))
+                        },
+                    ))
+                }
+                DiffLayout::Split => push_split(&mut rows, file, body, &anchors, &emphases),
+            }
+        }
+        push_gap_at(&mut rows, entry.hunks.len());
+    }
+    mark_runs(&mut rows);
+    rows
+}
+
+fn mark_runs(rows: &mut [DiffRow]) {
+    let mut prior = None;
+    for row in rows {
+        prior = match row {
+            DiffRow::Unified(view) | DiffRow::Split { new: Some(view), .. } => {
+                view.run_head = prior != Some(view.origin);
+                Some(view.origin).filter(|origin| *origin != DiffLineOrigin::Deletion)
+            }
+            _ => None,
+        };
+    }
+}
+
+pub struct DiffModel {
+    gate: LoadGate,
+    layout: DiffLayout,
+    mode: DiffMode,
+    ignore_whitespace: bool,
+    anchoring: Anchoring,
+    status: DiffStatus,
+    files: Vec<DiffFile>,
+    entries: Vec<FileEntry>,
+    rows: Vec<DiffRow>,
+    images: HashMap<String, ImagePreview>,
+    subject: Option<String>,
+    chosen: HashMap<(usize, usize), BTreeSet<u32>>,
+    contexts: Vec<Option<Vec<ContextGap>>>,
+    context_token: u64,
+    threads: Vec<Arc<ReviewThread>>,
+    composer: Option<ThreadAnchor>,
+    draft_marks: Vec<ThreadAnchor>,
+    revealed: Option<ThreadAnchor>,
+    marked: HashSet<LineKey>,
+    thread_ui: ThreadUi,
+    flow: TextFlow,
+    gutter_px: Cell<f32>,
+    range: LineRange,
+}
+
+impl Default for DiffModel {
+    fn default() -> Self {
+        Self {
+            gate: LoadGate::default(),
+            layout: DiffLayout::default(),
+            mode: DiffMode::default(),
+            ignore_whitespace: false,
+            anchoring: Anchoring::default(),
+            status: DiffStatus::Idle,
+            files: Vec::new(),
+            entries: Vec::new(),
+            rows: Vec::new(),
+            images: HashMap::new(),
+            subject: None,
+            chosen: HashMap::new(),
+            contexts: Vec::new(),
+            context_token: 0,
+            threads: Vec::new(),
+            composer: None,
+            draft_marks: Vec::new(),
+            revealed: None,
+            marked: HashSet::new(),
+            thread_ui: ThreadUi::default(),
+            flow: TextFlow::default(),
+            gutter_px: Cell::new(0.0),
+            range: LineRange::default(),
+        }
+    }
+}
+
+impl RangeSource for DiffModel {
+    fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
+        let file = self.files.get(anchor.file)?;
+        let path = file.new_path.as_ref().or(file.old_path.as_ref())?;
+        Some((path.as_str(), Cow::Borrowed(file.hunks.get(anchor.hunk)?.lines.as_slice())))
+    }
+}
+
+impl DiffModel {
+    pub fn new_side_lines(&self, path: &str, first: u32, last: u32) -> Option<Vec<String>> {
+        let file = self.files.iter().find(|file| file.new_path.as_deref() == Some(path))?;
+        file.hunks.iter().find_map(|hunk| {
+            let lines: Vec<HunkLine> = hunk.lines.iter().map(HunkLine::from_diff).collect();
+            let end = lines.iter().position(|line| {
+                line.origin != DiffLineOrigin::Deletion && line.new_lineno == Some(last)
+            })?;
+            let anchored = anchored_lines(DiffSide::New, (first, last), lines.get(..=end)?, last)?;
+            Some(anchored.into_iter().map(|line| line.raw.to_string()).collect())
+        })
+    }
+
+    pub fn hunk_selection(&self, file: usize, hunk: usize) -> Option<HunkSelection> {
+        let selection = self.files.get(file)?.hunks.get(hunk)?.selection.clone()?;
+        match self.chosen.get(&(file, hunk)) {
+            Some(indices) if !indices.is_empty() => Some(HunkSelection {
+                id: selection.id,
+                lines: HunkLineSelection::Lines { line_indices: indices.iter().copied().collect() },
+            }),
+            _ => Some(selection),
+        }
+    }
+
+    pub fn revert_operation(
+        &self,
+        target: &DiffTarget,
+        file: usize,
+        hunk: usize,
+    ) -> Option<MutationOperation> {
+        let entry = self.files.get(file)?;
+        let path = entry.new_path.as_ref().or(entry.old_path.as_ref())?.clone();
+        let range = entry.hunks.get(hunk)?;
+        Some(MutationOperation::RevertHunk {
+            target: target.clone(),
+            path,
+            old_start: range.old_start,
+            old_lines: range.old_lines,
+            new_start: range.new_start,
+            new_lines: range.new_lines,
+        })
+    }
+
+    pub fn set_anchoring(&mut self, anchoring: Anchoring) {
+        self.anchoring = anchoring;
+    }
+
+    pub fn range_gesture(&mut self, gesture: RangeGesture) -> Option<CommentTarget> {
+        self.with_range(|range, source| range.apply(source, gesture))
+    }
+
+    fn with_range<T>(&mut self, act: impl FnOnce(&mut LineRange, &Self) -> T) -> T {
+        let mut range = self.range;
+        let out = act(&mut range, &*self);
+        self.range = range;
+        out
+    }
+
+    pub fn range_held(&self) -> bool {
+        self.range.held()
+    }
+
+    pub fn extend_range_to_row(&mut self, row: usize) -> bool {
+        self.range_anchor_at(row)
+            .is_some_and(|anchor| self.with_range(|range, source| range.extend(source, anchor)))
+    }
+
+    pub fn finish_range_at_row(&mut self, row: usize) -> Option<CommentTarget> {
+        let anchor = self.range_anchor_at(row)?;
+        self.with_range(|range, source| range.finish(source, anchor))
+    }
+
+    fn range_anchor_at(&self, row: usize) -> Option<LineAnchor> {
+        let side = self.range.side()?;
+        let line_anchor = |row: &DiffRow| match row {
+            DiffRow::Unified(view) => view.anchor,
+            DiffRow::Split { old, new } => {
+                let (first, second) = match side {
+                    shared_types::DiffSide::Old => (old, new),
+                    shared_types::DiffSide::New => (new, old),
+                };
+                first.as_ref().or(second.as_ref()).and_then(|view| view.anchor)
+            }
+            _ => None,
+        };
+        let last = row.min(self.rows.len().checked_sub(1)?);
+        self.rows[..=last]
+            .iter()
+            .rev()
+            .find_map(line_anchor)
+            .or_else(|| self.rows[last..].iter().find_map(line_anchor))
+    }
+
+    pub fn clear_range(&mut self) {
+        self.range.clear();
+    }
+
+    pub fn abandon_range(&mut self) {
+        self.range.abandon();
+    }
+
+    pub fn range_marked(&self, view: &DiffLineView, cell: Option<shared_types::DiffSide>) -> bool {
+        view.anchor.is_some_and(|anchor| {
+            self.range.marks(anchor, view.origin, view.old_lineno, view.new_lineno, cell)
+        })
+    }
+
+    pub fn draft_marked(&self, view: &DiffLineView, cell: Option<shared_types::DiffSide>) -> bool {
+        [
+            (shared_types::DiffSide::Old, view.old_lineno),
+            (shared_types::DiffSide::New, view.new_lineno),
+        ]
+        .into_iter()
+        .filter(|(side, _)| cell.is_none_or(|cell| cell == *side))
+        .any(|(side, number)| {
+            number.is_some_and(|number| {
+                self.marked.contains(&(view.file, side == shared_types::DiffSide::Old, number))
+            })
+        })
+    }
+
+    pub fn toggle_line(&mut self, anchor: LineAnchor) {
+        let selectable = self
+            .files
+            .get(anchor.file)
+            .and_then(|file| file.hunks.get(anchor.hunk))
+            .filter(|hunk| hunk.selection.is_some())
+            .and_then(|hunk| hunk.lines.get(anchor.index as usize))
+            .is_some_and(|line| line.origin != DiffLineOrigin::Context);
+        if !selectable {
+            return;
+        }
+        let indices = self.chosen.entry((anchor.file, anchor.hunk)).or_default();
+        if !indices.remove(&anchor.index) {
+            indices.insert(anchor.index);
+        }
+    }
+
+    pub fn is_chosen(&self, anchor: LineAnchor) -> bool {
+        self.chosen
+            .get(&(anchor.file, anchor.hunk))
+            .is_some_and(|indices| indices.contains(&anchor.index))
+    }
+
+    pub fn chosen_count(&self, file: usize, hunk: usize) -> usize {
+        self.chosen.get(&(file, hunk)).into_iter().map(BTreeSet::len).sum()
+    }
+
+    pub fn discard_target(&self, file: usize, hunk: usize) -> Option<DiscardTarget> {
+        let selection = self.hunk_selection(file, hunk)?;
+        let entry = self.files.get(file)?;
+        let header = entry.hunks.get(hunk)?.header.trim_end().to_owned();
+        Some(DiscardTarget { subject: file_title(entry), header, selection })
+    }
+
+    pub fn begin(&mut self, subject: &str) -> u64 {
+        let generation = self.clear(DiffStatus::Loading);
+        self.subject = Some(subject.to_owned());
+        generation
+    }
+
+    pub fn reset(&mut self) {
+        self.clear(DiffStatus::Idle);
+    }
+
+    pub fn fail(&mut self) {
+        self.status = DiffStatus::Failed;
+    }
+
+    pub fn mark_unavailable(&mut self) {
+        self.status = DiffStatus::Unavailable;
+    }
+
+    fn clear(&mut self, status: DiffStatus) -> u64 {
+        self.status = status;
+        self.subject = None;
+        self.files.clear();
+        self.entries.clear();
+        self.set_rows(Vec::new());
+        self.revealed = None;
+        self.refresh_marked();
+        self.flow.reset_scroll();
+        self.images.clear();
+        self.chosen.clear();
+        self.range.clear();
+        self.contexts.clear();
+        self.gate.begin()
+    }
+
+    pub fn apply(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
+        if !self.gate.admits(generation) {
+            return DiffEffect::Stale;
+        }
+        match outcome {
+            Ok(files) => {
+                self.images = files
+                    .iter()
+                    .flat_map(blob_oids)
+                    .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
+                    .collect();
+                self.contexts = files.iter().map(initial_gaps).collect();
+                let rows = self.laid_out(&files);
+                self.set_rows(rows);
+                self.entries = files.iter().map(file_entry).collect();
+                self.files = files;
+                self.refresh_marked();
+                self.chosen.clear();
+                self.range.clear();
+                self.status = DiffStatus::Ready;
+                DiffEffect::Applied
+            }
+            Err(Error::OutputLimitExceeded { .. }) => {
+                self.status = DiffStatus::TooLarge;
+                DiffEffect::TooLarge
+            }
+            Err(error) => {
+                self.status = DiffStatus::Failed;
+                DiffEffect::Failed(error.to_string())
+            }
+        }
+    }
+
+    pub fn apply_image(
+        &mut self,
+        generation: u64,
+        oid: &str,
+        outcome: Result<ImageBlobRead>,
+        measure: impl FnOnce(&Arc<Image>) -> Result<ImageDimensions>,
+    ) -> DiffEffect {
+        if !self.gate.admits(generation) {
+            return DiffEffect::Stale;
+        }
+        match outcome {
+            Ok(read) => {
+                let (preview, unreadable) = image_preview(read, measure);
+                self.images.insert(oid.to_owned(), preview);
+                match (unreadable, self.images.get(oid)) {
+                    (Some(error), _) => DiffEffect::Failed(error.to_string()),
+                    (None, Some(ImagePreview::Notice(ImageNotice::Unavailable))) => {
+                        DiffEffect::Failed(oid.to_owned())
+                    }
+                    (None, _) => DiffEffect::Applied,
+                }
+            }
+            Err(error) => {
+                self.images.insert(oid.to_owned(), ImagePreview::Notice(ImageNotice::Unavailable));
+                DiffEffect::Failed(error.to_string())
+            }
+        }
+    }
+
+    pub fn pending_images(&self) -> Vec<String> {
+        self.images.keys().cloned().collect()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
+    pub fn layout(&self) -> DiffLayout {
+        self.layout
+    }
+
+    pub fn set_layout(&mut self, layout: DiffLayout) {
+        self.layout = layout;
+        self.reflow();
+    }
+
+    pub fn mode(&self) -> DiffMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: DiffMode) {
+        self.mode = mode;
+    }
+
+    pub fn ignore_whitespace(&self) -> bool {
+        self.ignore_whitespace
+    }
+
+    pub fn toggle_ignore_whitespace(&mut self) {
+        self.ignore_whitespace = !self.ignore_whitespace;
+    }
+
+    fn set_rows(&mut self, rows: Vec<DiffRow>) {
+        self.flow.set_lines(rows.iter().map(row_chars).collect());
+        self.rows = rows;
+    }
+
+    pub fn flow(&self) -> &TextFlow {
+        &self.flow
+    }
+
+    pub fn toggle_wrap(&mut self) {
+        self.flow.toggle_wrap();
+    }
+
+    pub fn set_gutter_px(&self, gutter_px: f32) {
+        self.gutter_px.set(gutter_px);
+    }
+
+    pub fn text_width_px(&self, list_px: f32) -> f32 {
+        let fixed = theme::DIFF_BAR_WIDTH_PX
+            + theme::DIFF_GUTTER_WIDTH_PX
+            + theme::DIFF_MARKER_WIDTH_PX
+            + self.gutter_px.get();
+        match self.layout {
+            DiffLayout::Unified => list_px - fixed - theme::DIFF_GUTTER_WIDTH_PX,
+            DiffLayout::Split => list_px / 2.0 - fixed,
+        }
+    }
+
+    pub fn wrap_columns(&self, list_px: f32) -> Option<usize> {
+        self.flow.columns(self.text_width_px(list_px), theme::TYPE_ROW_SECONDARY_PX)
+    }
+
+    pub fn row_heights(&self, list_px: f32) -> Rc<RowHeights> {
+        self.flow.heights(theme::ROW_H_DENSE_PX, self.wrap_columns(list_px))
+    }
+
+    pub fn max_hscroll(&self, list_px: f32) -> f32 {
+        self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
+    }
+
+    fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {
+        let rows = flatten(files, &self.contexts, self.layout, self.anchoring);
+        weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref())
+    }
+
+    pub fn set_threads(&mut self, threads: Vec<Arc<ReviewThread>>) {
+        self.thread_ui = self.thread_ui.carried_over(&self.threads, &threads);
+        self.threads = threads;
+        self.set_revealed(None);
+        self.reflow();
+    }
+
+    pub fn set_composer(&mut self, composer: Option<ThreadAnchor>) {
+        if self.composer != composer {
+            self.composer = composer;
+            self.reflow();
+        }
+    }
+
+    pub fn set_draft_marks(&mut self, marks: Vec<ThreadAnchor>) {
+        self.draft_marks = marks;
+        self.refresh_marked();
+    }
+
+    pub fn set_revealed(&mut self, anchor: Option<ThreadAnchor>) {
+        self.revealed = anchor;
+        self.refresh_marked();
+    }
+
+    fn refresh_marked(&mut self) {
+        let marks = self.draft_marks.iter().chain(self.revealed.iter());
+        self.marked = marked_lines(&self.rows, &self.files, marks);
+    }
+
+    pub fn thread_ui(&self) -> &ThreadUi {
+        &self.thread_ui
+    }
+
+    pub fn expand_thread(&mut self, thread: usize) {
+        let open = self
+            .threads
+            .get(thread)
+            .is_some_and(|candidate| self.thread_ui.is_open(candidate, thread));
+        if !open {
+            self.toggle_thread(thread);
+        }
+    }
+
+    pub fn toggle_thread(&mut self, thread: usize) {
+        self.thread_ui.flip(thread);
+        self.reflow();
+    }
+
+    pub fn toggle_minimized(&mut self, thread: usize, comment: usize) {
+        self.thread_ui.toggle_expanded(thread, comment);
+        self.reflow();
+    }
+
+    pub fn ask_comment(&mut self, thread: usize, prompt: CommentPrompt) {
+        self.thread_ui.ask(thread, prompt);
+        self.reflow();
+    }
+
+    pub fn dismiss_prompt(&mut self) {
+        self.thread_ui.dismiss();
+        self.reflow();
+    }
+
+    fn reflow(&mut self) {
+        let rows = self.laid_out(&self.files);
+        self.set_rows(rows);
+        self.refresh_marked();
+    }
+
+    fn gap_mut(&mut self, file: usize, gap: usize) -> Option<&mut ContextGap> {
+        self.contexts.get_mut(file)?.as_mut()?.get_mut(gap)
+    }
+
+    pub fn begin_context(
+        &mut self,
+        file: usize,
+        gap: usize,
+        direction: ContextDirection,
+    ) -> Result<ContextLoad> {
+        let context =
+            self.files.get(file).and_then(|entry| entry.context.clone()).ok_or_else(refusal)?;
+        let request = self.gap_mut(file, gap).ok_or_else(refusal)?.request(&context, direction)?;
+        self.context_token += 1;
+        let token = self.context_token;
+        self.gap_mut(file, gap).ok_or_else(refusal)?.loading = Some(token);
+        self.reflow();
+        Ok(ContextLoad { generation: self.gate.current(), token, file, gap, direction, request })
+    }
+
+    pub fn apply_context(
+        &mut self,
+        load: &ContextLoad,
+        outcome: Result<Vec<DiffLine>>,
+    ) -> DiffEffect {
+        if !self.gate.admits(load.generation) {
+            return DiffEffect::Stale;
+        }
+        let Some(gap) =
+            self.gap_mut(load.file, load.gap).filter(|gap| gap.loading == Some(load.token))
+        else {
+            return DiffEffect::Stale;
+        };
+        gap.loading = None;
+        let settled =
+            match outcome.and_then(|lines| gap.extend(&load.request, load.direction, lines)) {
+                Ok(()) => DiffEffect::Applied,
+                Err(error) => DiffEffect::Failed(error.to_string()),
+            };
+        self.reflow();
+        settled
+    }
+
+    pub fn less_context(&mut self, file: usize, gap: usize) -> Result<()> {
+        let original = self
+            .files
+            .get(file)
+            .and_then(initial_gaps)
+            .and_then(|mut gaps| (gap < gaps.len()).then(|| gaps.swap_remove(gap)))
+            .ok_or_else(refusal)?;
+        *self.gap_mut(file, gap).ok_or_else(refusal)? = original;
+        self.reflow();
+        Ok(())
+    }
+
+    pub fn less_all_context(&mut self) {
+        self.contexts = self.files.iter().map(initial_gaps).collect();
+        self.reflow();
+    }
+
+    pub fn has_expanded_context(&self) -> bool {
+        self.contexts.iter().flatten().flatten().any(ContextGap::expanded)
+    }
+
+    pub fn status(&self) -> DiffStatus {
+        self.status
+    }
+
+    pub fn subject(&self) -> Option<&str> {
+        self.subject.as_deref()
+    }
+
+    pub fn old_path(&self, file: usize) -> Option<&str> {
+        self.files.get(file)?.old_path.as_deref()
+    }
+
+    pub fn new_path(&self, file: usize) -> Option<&str> {
+        self.files.get(file)?.new_path.as_deref()
+    }
+
+    pub fn new_paths(&self) -> Vec<String> {
+        self.files.iter().filter_map(|file| file.new_path.clone()).collect()
+    }
+
+    pub fn file_titles(&self) -> impl Iterator<Item = &SharedString> {
+        self.rows.iter().filter_map(|row| match row {
+            DiffRow::File(header) => Some(&header.title),
+            _ => None,
+        })
+    }
+
+    pub fn file_entries(&self) -> &[FileEntry] {
+        &self.entries
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn pinned_header(&self, top: usize) -> Option<&SharedString> {
+        if matches!(self.rows.get(top)?, DiffRow::Hunk { .. }) {
+            return None;
+        }
+        for row in self.rows.get(..=top)?.iter().rev() {
+            match row {
+                DiffRow::Hunk { file, header, .. } => {
+                    let hunks = self.files.get(*file)?.hunks.len();
+                    return (hunks >= theme::DIFF_STICKY_MIN_HUNKS).then_some(header);
+                }
+                DiffRow::File(_) => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn hunk_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row, DiffRow::Hunk { .. }))
+            .map(|(index, _)| index)
+    }
+
+    fn file_index_at(&self, top: usize) -> Option<usize> {
+        let end = top.min(self.rows.len().checked_sub(1)?);
+        let file =
+            self.rows.get(..=end)?.iter().filter(|row| matches!(row, DiffRow::File(_))).count();
+        file.checked_sub(1)
+    }
+
+    pub fn file_stats_at(&self, top: usize) -> Option<FileStats> {
+        Some(self.entries.get(self.file_index_at(top)?)?.stats)
+    }
+
+    pub fn file_paths_at(&self, top: usize) -> Option<FilePaths<'_>> {
+        let index = self.file_index_at(top)?;
+        let (old, new) = (self.old_path(index), self.new_path(index));
+        let current = new.or(old)?;
+        let name_start = current.rfind(PATH_SEPARATOR).map_or(0, |at| at + PATH_SEPARATOR.len());
+        let (directory, name) = current.split_at(name_start);
+        Some(FilePaths {
+            directory,
+            name,
+            renamed_from: old.filter(|old| new.is_some_and(|new| new != *old)),
+        })
+    }
+
+    pub fn hunk_step(&self, top: usize, forward: bool) -> Option<usize> {
+        let mut rows = self.hunk_rows();
+        if forward { rows.find(|row| *row > top) } else { rows.take_while(|row| *row < top).last() }
+    }
+
+    pub fn hunk_position(&self, top: usize) -> Option<(usize, usize)> {
+        let total = self.hunk_rows().count();
+        if total == 0 {
+            return None;
+        }
+        Some((self.hunk_rows().take_while(|row| *row <= top).count().max(1), total))
+    }
+
+    pub fn thread_row(&self, thread: usize) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| matches!(row, DiffRow::Thread { block, .. } if block.id == thread))
+    }
+
+    pub fn locate_file(&self, title: &str) -> FileLocation {
+        let row = self
+            .rows
+            .iter()
+            .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title));
+        match (row, self.status) {
+            (Some(row), _) => FileLocation::Row(row),
+            (None, DiffStatus::Loading | DiffStatus::TooLarge) => FileLocation::Pending,
+            (None, _) => FileLocation::Missing,
+        }
+    }
+
+    pub fn visible(&self, window: Range<usize>) -> &[DiffRow] {
+        let end = window.end.min(self.rows.len());
+        let start = window.start.min(end);
+        &self.rows[start..end]
+    }
+
+    pub fn preview(&self, oid: Option<&str>) -> Option<&ImagePreview> {
+        self.images.get(oid?)
+    }
+}

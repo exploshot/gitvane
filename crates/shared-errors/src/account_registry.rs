@@ -1,5 +1,11 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AccountRegistryRejection {
+    #[error("account registry changed since it was read")]
+    RevisionConflict,
+    #[error("account {account} has a live model lease")]
+    AccountInUse { account: String },
+    #[error("account registry field '{field}' has an invalid concurrency cap")]
+    InvalidConcurrencyCap { field: &'static str },
     #[error("account registry schema {found} is not the supported schema {expected}")]
     UnsupportedSchemaVersion { found: u16, expected: u16 },
     #[error("account registry field '{field}' is not a canonical lowercase uuid")]

@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    StackProjectedChain, StackProviderBinding, StackProviderProjection, StackSubmissionAction,
-    StackSubmissionLayer, StackSubmissionObservedTip, StackSubmissionPreview,
-    StackSubmissionRemoteTip,
+    ProviderRepositoryKey, StackProjectedChain, StackProviderBinding, StackProviderProjection,
+    StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
+    StackSubmissionPreview, StackSubmissionRemoteTip,
 };
 
 use crate::{
@@ -21,6 +21,12 @@ const DUPLICATE_REMOTE_TIP: &str = "submission preview has duplicate remote obse
 const INVALID_REMOTE_TIP: &str = "submission preview remote tip is not a canonical object ID";
 const MISSING_PROJECTED_BASE: &str = "submission sync step has no projected base";
 const MISSING_PROJECTED_CHAIN: &str = "submission sync step has no projected native chain";
+
+#[derive(Clone)]
+pub struct SubmissionCreateTarget {
+    pub account_id: String,
+    pub repository: ProviderRepositoryKey,
+}
 
 pub fn plan_stack_submission(
     validated: &ValidatedStack,
@@ -39,6 +45,26 @@ pub fn plan_stack_subtree_submission(
     remote_name: &str,
     remote_tips: &[StackSubmissionObservedTip],
     root_branch: Option<&str>,
+) -> Result<StackSubmissionPreview, Error> {
+    plan_stack_subtree_submission_for_creation(
+        validated,
+        projection,
+        sync,
+        remote_name,
+        remote_tips,
+        root_branch,
+        None,
+    )
+}
+
+pub fn plan_stack_subtree_submission_for_creation(
+    validated: &ValidatedStack,
+    projection: &StackProviderProjection,
+    sync: &StackProviderSyncPlan,
+    remote_name: &str,
+    remote_tips: &[StackSubmissionObservedTip],
+    root_branch: Option<&str>,
+    creation: Option<&SubmissionCreateTarget>,
 ) -> Result<StackSubmissionPreview, Error> {
     let selected = stack_subtree_branches(validated, root_branch)?;
     if let Some(reason) = sync.rejections.iter().find(|reason| match reason {
@@ -84,6 +110,21 @@ pub fn plan_stack_subtree_submission(
                 lease_fence: (*lease_fence).clone(),
             });
         }
+        if layer.provider_binding.is_none()
+            && let Some(target) = creation
+        {
+            let parent = stack
+                .edges
+                .iter()
+                .find(|edge| edge.primary && edge.child_branch == layer.branch_name)
+                .ok_or_else(|| stale(validated))?;
+            planned_actions.push(StackSubmissionAction::CreateChangeRequest {
+                branch_name: layer.branch_name.clone(),
+                target_branch: parent.parent_branch.clone(),
+                account_id: target.account_id.clone(),
+                repository: target.repository.clone(),
+            });
+        }
     }
     validate_existing_chain_bases(validated, projection, &selected, &tips)?;
     let mut provider_sync_steps = Vec::new();
@@ -122,6 +163,26 @@ pub fn verify_submission_preview_is_current(
     preview: &StackSubmissionPreview,
     expected_remote_name: &str,
 ) -> Result<(), Error> {
+    verify_submission_preview_is_current_for_creation(
+        repo_path,
+        validated,
+        projection,
+        current_sync,
+        preview,
+        expected_remote_name,
+        None,
+    )
+}
+
+pub fn verify_submission_preview_is_current_for_creation(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    projection: &StackProviderProjection,
+    current_sync: &StackProviderSyncPlan,
+    preview: &StackSubmissionPreview,
+    expected_remote_name: &str,
+    creation: Option<&SubmissionCreateTarget>,
+) -> Result<(), Error> {
     if preview.remote_name != expected_remote_name {
         return Err(stale(validated));
     }
@@ -150,13 +211,14 @@ pub fn verify_submission_preview_is_current(
             return Err(stale(validated));
         }
     }
-    let rebuilt = plan_stack_subtree_submission(
+    let rebuilt = plan_stack_subtree_submission_for_creation(
         validated,
         projection,
         current_sync,
         &preview.remote_name,
         &preview.observed_remote_tips,
         preview.root_branch.as_deref(),
+        creation,
     )
     .map_err(|_| stale(validated))?;
     if rebuilt != *preview {
@@ -233,6 +295,9 @@ fn scoped_action(
         }
         StackSubmissionAction::LeasePush { ref layer, .. } => {
             Ok(selected.contains(&layer.branch_name).then(|| (action, step.clone())))
+        }
+        StackSubmissionAction::CreateChangeRequest { ref branch_name, .. } => {
+            Ok(selected.contains(branch_name).then(|| (action, step.clone())))
         }
         StackSubmissionAction::RetargetBase { ref branch_name, .. }
         | StackSubmissionAction::UnstackPullRequest { ref branch_name, .. }

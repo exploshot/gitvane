@@ -1,0 +1,874 @@
+use std::sync::Arc;
+
+use gitvane_core::dashboard_pull_requests::{
+    DashboardInboxFailure, DashboardPullRequestAccount, DashboardPullRequestCounts,
+    DashboardPullRequestFilter, DashboardPullRequestGroup, DashboardPullRequestNotice,
+    DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
+};
+use providers::avatar::{AvatarOrigin, AvatarUnavailable};
+use shared_errors::{
+    BACKGROUND_RESERVE_CODE, ErrorClass, RATE_LIMITED_CODE, SECONDARY_RATE_LIMITED_CODE,
+    error_class_for_code,
+};
+use shared_types::ViewerTeams;
+use shared_types::pr_query::PrQueryState;
+use shared_types::provider::ProviderMergeMethod;
+use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxStateCounts};
+use shared_types::pull_request_ipc::{
+    NormalizedPullRequest, PrReviewDecision, PullRequestMergeability, PullRequestReviewerDisplay,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
+};
+use store::team_organizations;
+
+use crate::atoms::{AvatarSource, BadgeTone};
+use crate::copy;
+use crate::model::TooltipCard;
+use crate::model::person_picture::login_picture;
+use crate::model::pr_list_query::{PrListSort, RowFacts, has_reviewed};
+use crate::model::repository_pull_requests::{PullRequestStateFilter, StateCounts, count_text};
+use crate::model::stack::{CiState, ci_state};
+use crate::model::times::{
+    MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
+};
+use crate::model::{FilterChip, ReviewTarget};
+use crate::theme;
+
+const LABEL_COLOR_HEX_DIGITS: usize = 6;
+const HEX_RADIX: u32 = 16;
+const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
+
+pub fn is_browsable(url: &str) -> bool {
+    BROWSABLE_SCHEMES.iter().any(|scheme| url.starts_with(scheme))
+}
+
+pub fn updated_ago(now_seconds: i64, updated_seconds: i64) -> String {
+    let elapsed = now_seconds.saturating_sub(updated_seconds).max(0);
+    if elapsed < SECONDS_PER_MINUTE {
+        copy::AGO_NOW.to_owned()
+    } else if elapsed < SECONDS_PER_HOUR {
+        format!("{}{}", elapsed / SECONDS_PER_MINUTE, copy::AGO_MINUTES)
+    } else if elapsed < SECONDS_PER_DAY {
+        format!("{}{}", elapsed / SECONDS_PER_HOUR, copy::AGO_HOURS)
+    } else {
+        format!("{}{}", elapsed / SECONDS_PER_DAY, copy::AGO_DAYS)
+    }
+}
+
+pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
+    match notice {
+        DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT.to_owned(),
+        DashboardPullRequestNotice::NeverSynced => copy::PR_NOTICE_NEVER_SYNCED.to_owned(),
+        DashboardPullRequestNotice::Incomplete(_) => copy::PR_NOTICE_INCOMPLETE.to_owned(),
+        DashboardPullRequestNotice::Truncated => copy::PR_NOTICE_TRUNCATED.to_owned(),
+        DashboardPullRequestNotice::TeamUnavailable => copy::PR_NOTICE_TEAM_UNAVAILABLE.to_owned(),
+        DashboardPullRequestNotice::TeamCurrent { teams } => copy::pr_notice_team_current(teams),
+        DashboardPullRequestNotice::TeamRefreshed { teams } => {
+            copy::pr_notice_team_refreshed(teams)
+        }
+    }
+}
+
+fn notice_reason(notice: DashboardPullRequestNotice) -> Option<&'static str> {
+    match notice {
+        DashboardPullRequestNotice::Incomplete(failure) => Some(match failure {
+            DashboardInboxFailure::Authentication => copy::PR_NOTICE_REASON_AUTHENTICATION,
+            DashboardInboxFailure::RateLimited => copy::PR_NOTICE_REASON_RATE_LIMITED,
+            DashboardInboxFailure::Offline => copy::PR_NOTICE_REASON_OFFLINE,
+            DashboardInboxFailure::Other => copy::PR_NOTICE_REASON_OTHER,
+        }),
+        DashboardPullRequestNotice::Reconnect
+        | DashboardPullRequestNotice::NeverSynced
+        | DashboardPullRequestNotice::Truncated
+        | DashboardPullRequestNotice::TeamUnavailable
+        | DashboardPullRequestNotice::TeamCurrent { .. }
+        | DashboardPullRequestNotice::TeamRefreshed { .. } => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestNotice {
+    pub text: String,
+    pub login: Option<String>,
+    pub reason: Option<&'static str>,
+}
+
+impl PullRequestNotice {
+    pub fn detail(&self) -> Option<String> {
+        let parts: Vec<&str> = self.login.as_deref().into_iter().chain(self.reason).collect();
+        (!parts.is_empty()).then(|| parts.join(copy::PR_NOTICE_DETAIL_SEPARATOR))
+    }
+
+    pub fn identity(&self) -> String {
+        match self.detail() {
+            Some(detail) => format!("{detail}: {}", self.text),
+            None => self.text.clone(),
+        }
+    }
+}
+
+fn collect_notices<'a>(
+    groups: impl Iterator<Item = &'a DashboardPullRequestGroup>,
+    informational: bool,
+) -> Vec<PullRequestNotice> {
+    let mut notices = Vec::new();
+    for group in groups {
+        let group_notice = group.notice.map(|notice| (notice, None));
+        let account_notices =
+            group.account_notices.iter().map(|account| (account.notice, account.login.clone()));
+        for (notice, login) in group_notice
+            .into_iter()
+            .chain(account_notices)
+            .filter(|(notice, _)| notice.is_informational() == informational)
+        {
+            let notice = PullRequestNotice {
+                text: notice_text(notice),
+                login,
+                reason: notice_reason(notice),
+            };
+            if !notices.contains(&notice) {
+                notices.push(notice);
+            }
+        }
+    }
+    notices
+}
+
+pub fn pull_request_notices(pull_requests: &DashboardPullRequests) -> Vec<PullRequestNotice> {
+    collect_notices(pull_requests.groups.iter(), false)
+}
+
+pub fn filter_label(filter: DashboardPullRequestFilter) -> &'static str {
+    match filter {
+        DashboardPullRequestFilter::All => copy::PR_FILTER_ALL,
+        DashboardPullRequestFilter::ReviewRequested => copy::PR_FILTER_REVIEW,
+        DashboardPullRequestFilter::Authored => copy::PR_FILTER_AUTHORED,
+    }
+}
+
+fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
+    match bucket {
+        PrInboxBucket::ReviewRequested => copy::PR_GROUP_REVIEW,
+        PrInboxBucket::Authored => copy::PR_GROUP_AUTHORED,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewerView {
+    pub login: String,
+    pub team: bool,
+    pub avatar: Option<AvatarSource>,
+    pub state: Option<PillView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PillView {
+    pub label: String,
+    pub tone: BadgeTone,
+}
+
+impl PillView {
+    pub fn new(label: impl Into<String>, tone: BadgeTone) -> Self {
+        Self { label: label.into(), tone }
+    }
+}
+
+pub(super) fn author_text(author: Option<&str>) -> String {
+    match author {
+        Some(login) => login.to_owned(),
+        None => copy::PR_UNKNOWN_AUTHOR.to_owned(),
+    }
+}
+
+pub(super) fn ci_pill(label: String) -> PillView {
+    let tone =
+        if ci_tone(&label) == BadgeTone::Danger { BadgeTone::Danger } else { BadgeTone::Neutral };
+    PillView::new(label, tone)
+}
+
+pub(super) fn change_pill(additions: i64, deletions: i64) -> PillView {
+    PillView::new(copy::pr_change_size(additions, deletions), BadgeTone::Neutral)
+}
+
+pub(super) fn ci_tone(rollup: &str) -> BadgeTone {
+    match ci_state(&rollup.to_lowercase()) {
+        CiState::Success => BadgeTone::Success,
+        CiState::Failure => BadgeTone::Danger,
+        CiState::Running => BadgeTone::Info,
+        CiState::Neutral | CiState::Pending | CiState::Unknown => BadgeTone::Neutral,
+    }
+}
+
+fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
+    let title = TooltipCard::titled(rollup.clone());
+    let card = match counts {
+        Some(CiCounts { passed, failed, pending, .. }) => title
+            .row(copy::REPO_PR_CHECKS_PASSED, passed.to_string())
+            .row(copy::REPO_PR_CHECKS_FAILED, failed.to_string())
+            .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string()),
+        None => title,
+    };
+    RowCi { tone: ci_tone(&rollup), pill: ci_pill(rollup), card, counts }
+}
+
+fn label_color(color: &str) -> Option<u32> {
+    let digits = match color.as_bytes() {
+        [b'#', ..] => &color[1..],
+        _ => color,
+    };
+    (digits.len() == LABEL_COLOR_HEX_DIGITS && digits.chars().all(|c| c.is_ascii_hexdigit()))
+        .then_some(digits)
+        .and_then(|digits| u32::from_str_radix(digits, HEX_RADIX).ok())
+}
+
+fn is_self_reviewed(pull_request: &NormalizedPullRequest) -> bool {
+    pull_request.author.as_deref().is_some_and(|author| {
+        pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+            reviewer.state == Some(PullRequestReviewerDisplayState::Approved)
+                && reviewer.login.eq_ignore_ascii_case(author)
+        })
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestBarAction {
+    OpenReview(ReviewTarget),
+    OpenInBrowser(ReviewTarget),
+    SetOverflow(bool),
+    Copy(String),
+    Merge(ProviderMergeMethod),
+    Close,
+    Reopen,
+    MarkReady,
+    Checkout,
+    RerunChecks,
+    SetMergeMenu(bool),
+    Confirm,
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestHead {
+    pub branch: String,
+    pub oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestRowView {
+    pub key: String,
+    pub connection_id: String,
+    pub repository_remote_id: String,
+    pub title: String,
+    pub repository: String,
+    pub number: u64,
+    pub reference: String,
+    pub pills: Vec<PillView>,
+    pub author: Option<String>,
+    pub author_picture: Option<AvatarSource>,
+    pub avatar_origin: AvatarOrigin,
+    pub account: Option<String>,
+    pub account_unavailable: bool,
+    pub updated: Option<String>,
+    pub web_url: Option<String>,
+    pub repository_web_url: Option<String>,
+    pub repository_can_write: Option<bool>,
+    pub head: Option<PullRequestHead>,
+    pub detail: PullRequestRowDetail,
+    pub viewer: ViewerSignals,
+    pub facts: RowFacts,
+}
+
+pub(super) struct TeamScope<'a> {
+    organizations: Vec<String>,
+    teams: Option<&'a ViewerTeams>,
+}
+
+impl<'a> TeamScope<'a> {
+    pub(super) fn of(teams: Option<&'a ViewerTeams>, repository_path: &str) -> Self {
+        Self { organizations: team_organizations(repository_path), teams }
+    }
+
+    fn contains(&self, team_slug: &str) -> bool {
+        self.teams.is_some_and(|teams| {
+            teams.iter().any(|team| {
+                team.team_slug() == team_slug
+                    && self
+                        .organizations
+                        .iter()
+                        .any(|organization| team.organization_login() == organization)
+            })
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ViewerSignals {
+    pub review_requested: bool,
+    pub team_review_requested: bool,
+    pub authored: bool,
+    pub reviewed: bool,
+    pub assigned: bool,
+}
+
+impl ViewerSignals {
+    pub(super) fn of(
+        pull_request: &NormalizedPullRequest,
+        viewer: Option<&str>,
+        scope: &TeamScope<'_>,
+    ) -> Self {
+        let Some(viewer) = viewer else {
+            return Self::default();
+        };
+        let is_viewer = |login: &str| login.eq_ignore_ascii_case(viewer);
+        let requested = || {
+            pull_request.display.reviewers.iter().flatten().filter(|reviewer| {
+                reviewer.state == Some(PullRequestReviewerDisplayState::Requested)
+            })
+        };
+        let team_review_requested = requested().any(|reviewer| {
+            reviewer.kind == Some(PullRequestReviewerDisplayKind::Team)
+                && scope.contains(&reviewer.login)
+        });
+        Self {
+            review_requested: team_review_requested
+                || requested().any(|reviewer| {
+                    reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                        && is_viewer(&reviewer.login)
+                }),
+            team_review_requested,
+            authored: pull_request.author.as_deref().is_some_and(is_viewer),
+            reviewed: pull_request.display.reviewers.iter().flatten().any(|reviewer| {
+                reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+                    && is_viewer(&reviewer.login)
+                    && has_reviewed(reviewer.state)
+            }),
+            assigned: pull_request
+                .display
+                .assignees
+                .iter()
+                .flatten()
+                .any(|assignee| is_viewer(&assignee.login)),
+        }
+    }
+}
+
+impl PullRequestRowView {
+    pub fn matches(&self, query: &str) -> bool {
+        let needle = query.to_lowercase();
+        [self.title.clone(), self.repository.clone(), self.reference.clone()]
+            .into_iter()
+            .chain(self.author.clone())
+            .any(|haystack| haystack.to_lowercase().contains(&needle))
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.detail.state == Some(PrQueryState::Open)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelView {
+    pub name: String,
+    pub color: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowCi {
+    pub pill: PillView,
+    pub tone: BadgeTone,
+    pub card: TooltipCard,
+    pub counts: Option<CiCounts>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CiCounts {
+    pub passed: i64,
+    pub failed: i64,
+    pub pending: i64,
+    pub cells: [usize; 3],
+}
+
+impl CiCounts {
+    fn new(passed: i64, failed: i64, pending: i64) -> Self {
+        let parts = [passed, failed, pending].map(|part| u128::from(part.max(0).unsigned_abs()));
+        Self { passed, failed, pending, cells: bar_cells(parts) }
+    }
+}
+
+fn bar_cells(parts: [u128; 3]) -> [usize; 3] {
+    let total: u128 = parts.iter().sum();
+    let cells = theme::STAT_BAR_CELLS;
+    if total == 0 {
+        return [0; 3];
+    }
+    let mut out = parts.map(|part| match part {
+        0 => 0,
+        _ => (((part * cells as u128 + total / 2) / total) as usize).max(1),
+    });
+    if let Some(largest) = (0..parts.len()).max_by_key(|index| parts[*index]) {
+        let others = out.iter().sum::<usize>() - out[largest];
+        out[largest] = cells.saturating_sub(others).max(1);
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowChange {
+    pub additions: i64,
+    pub deletions: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestRowDetail {
+    pub state: Option<PrQueryState>,
+    pub checks: Option<String>,
+    pub comments: Option<String>,
+    pub branches: Option<String>,
+    pub labels: Option<Vec<LabelView>>,
+    pub reviewers: Option<Vec<ReviewerView>>,
+    pub assignees: Option<Vec<ReviewerView>>,
+    pub created: Option<String>,
+    pub created_absolute: Option<String>,
+    pub mergeability: Option<PillView>,
+    pub decision: Option<PillView>,
+    pub description: Option<String>,
+    pub draft: bool,
+    pub failed_checks: Option<i64>,
+    pub stack_designation: Option<String>,
+    pub ci: Option<RowCi>,
+    pub change: Option<RowChange>,
+    pub self_reviewed: bool,
+    pub summary: Option<Arc<ReviewSummary>>,
+}
+
+impl PullRequestRowDetail {
+    pub fn is_inline_pill(&self, pill: &PillView) -> bool {
+        self.ci.as_ref().is_some_and(|ci| &ci.pill == pill)
+            || self
+                .change
+                .is_some_and(|change| *pill == change_pill(change.additions, change.deletions))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewSummary {
+    pub created: Option<String>,
+    pub created_absolute: Option<String>,
+    pub mergeability: Option<MergeabilityView>,
+    pub labels: Option<Vec<LabelView>>,
+    pub reviewers: Option<Vec<ReviewerView>>,
+    pub ci: Option<RowCi>,
+    pub change: Option<RowChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeabilityView {
+    pub pill: PillView,
+    pub card: TooltipCard,
+}
+
+impl ReviewSummary {
+    pub fn from_detail(detail: &PullRequestRowDetail) -> Self {
+        Self {
+            created: detail.created.clone(),
+            created_absolute: detail.created_absolute.clone(),
+            mergeability: detail.mergeability.as_ref().map(|pill| MergeabilityView {
+                pill: pill.clone(),
+                card: mergeability_card(detail, pill),
+            }),
+            labels: detail.labels.clone(),
+            reviewers: detail.reviewers.clone(),
+            ci: detail.ci.clone(),
+            change: detail.change,
+        }
+    }
+}
+
+fn mergeability_card(detail: &PullRequestRowDetail, pill: &PillView) -> TooltipCard {
+    let mut card = TooltipCard::titled(pill.label.clone());
+    if detail.draft {
+        card = card.row(copy::REVIEW_MERGE_BLOCKER, copy::REVIEW_MERGE_BLOCKER_DRAFT);
+    }
+    if let Some(ci) = detail.ci.as_ref().filter(|ci| ci.tone == BadgeTone::Danger) {
+        let reason = match detail.failed_checks.filter(|failed| *failed > 0) {
+            Some(failed) => copy::review_merge_blocker_checks(failed),
+            None => ci.pill.label.clone(),
+        };
+        card = card.row(copy::REVIEW_MERGE_BLOCKER, reason);
+    }
+    match detail.decision.as_ref().filter(|pill| pill.tone == BadgeTone::Danger) {
+        Some(decision) => card.row(copy::REVIEW_MERGE_BLOCKER, decision.label.clone()),
+        None => card,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestGroupView {
+    pub bucket: PrInboxBucket,
+    pub heading: &'static str,
+    pub rows: Vec<PullRequestRowView>,
+    pub shows_empty_line: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestCardView {
+    pub filter: DashboardPullRequestFilter,
+    pub state: PullRequestStateFilter,
+    pub state_counts: StateCounts,
+    pub counts: DashboardPullRequestCounts,
+    pub groups: Vec<PullRequestGroupView>,
+    pub chips: Vec<FilterChip>,
+    pub hidden: Option<usize>,
+    pub team_lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestCardState {
+    Loading,
+    Hidden,
+    Unavailable,
+    Ready(PullRequestCardView),
+}
+
+pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {
+    let (label, tone) = match decision {
+        PrReviewDecision::Approved => (copy::PR_FACET_REVIEW_APPROVED, BadgeTone::Neutral),
+        PrReviewDecision::ChangesRequested => (copy::PR_FACET_REVIEW_CHANGES, BadgeTone::Danger),
+        PrReviewDecision::ReviewRequired => (copy::PR_FACET_REVIEW_REQUIRED, BadgeTone::Warning),
+    };
+    PillView::new(label, tone)
+}
+
+fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
+    let inbox = &row.inbox_row;
+    let draft = inbox.is_draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
+    let decision = inbox.pull_request.review_decision.map(decision_pill);
+    let ci = inbox.ci_status.clone().map(ci_pill);
+    let size = if let Some((additions, deletions)) = inbox.additions.zip(inbox.deletions) {
+        Some(change_pill(additions, deletions))
+    } else if inbox.change_size_too_large {
+        Some(PillView::new(copy::PR_CHANGE_SIZE_TOO_LARGE, BadgeTone::Warning))
+    } else {
+        inbox
+            .changes_count
+            .map(|count| PillView::new(copy::pr_file_count(count), BadgeTone::Neutral))
+    };
+    [draft, decision, ci, size].into_iter().flatten().collect()
+}
+
+pub(super) fn row_view(
+    row: &DashboardPullRequestRow,
+    shows_account_login: bool,
+    now_seconds: i64,
+) -> PullRequestRowView {
+    let (account, account_unavailable, web_url) = match &row.account {
+        DashboardPullRequestAccount::Connected { login, web_url } => {
+            (shows_account_login.then(|| login.clone()), false, Some(web_url.clone()))
+        }
+        DashboardPullRequestAccount::Unavailable => {
+            (Some(copy::PR_ACCOUNT_UNAVAILABLE.to_owned()), true, None)
+        }
+    };
+    let inbox = &row.inbox_row;
+    let origin = match web_url.as_deref() {
+        Some(url) => AvatarOrigin::for_connection(inbox.provider_kind, url),
+        None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+    };
+    PullRequestRowView {
+        key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
+        connection_id: inbox.connection_id.clone(),
+        repository_remote_id: inbox.repository_remote_id.clone(),
+        title: inbox.pull_request.title.clone(),
+        repository: inbox.repository_full_path.clone(),
+        number: row.number,
+        reference: format!("{} #{}", inbox.repository_full_path, row.number),
+        pills: pills(row),
+        author: Some(author_text(inbox.pull_request.author.as_deref())),
+        author_picture: author_picture(&inbox.pull_request, &origin),
+        account,
+        account_unavailable,
+        updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
+        web_url,
+        repository_web_url: row.repository_web_url.clone(),
+        repository_can_write: None,
+        head: row_head(&inbox.pull_request),
+        facts: RowFacts::of(&inbox.pull_request),
+        detail: row_detail(&inbox.pull_request, &origin, now_seconds),
+        avatar_origin: origin,
+        viewer: ViewerSignals::default(),
+    }
+}
+
+pub(super) fn row_detail(
+    pull_request: &NormalizedPullRequest,
+    origin: &AvatarOrigin,
+    now_seconds: i64,
+) -> PullRequestRowDetail {
+    let display = &pull_request.display;
+    let counts = display
+        .ci_success_count
+        .zip(display.ci_failure_count)
+        .zip(display.ci_pending_count)
+        .map(|((passed, failed), pending)| CiCounts::new(passed, failed, pending));
+    let checks =
+        counts.map(|counts| copy::repo_pr_checks(counts.passed, counts.failed, counts.pending));
+    let branches = display
+        .head_branch
+        .as_ref()
+        .zip(display.base_branch.as_ref())
+        .map(|(head, base)| copy::repo_pr_branches(head, base));
+    let labels = display.labels.as_ref().map(|labels| {
+        labels
+            .iter()
+            .map(|label| LabelView {
+                name: label.name.clone(),
+                color: label.color.as_deref().and_then(label_color),
+            })
+            .collect()
+    });
+    let reviewers = display.reviewers.as_ref().map(|reviewers| {
+        reviewers.iter().map(|reviewer| reviewer_view(reviewer, origin)).collect()
+    });
+    let assignees = display.assignees.as_ref().map(|assignees| {
+        assignees.iter().map(|assignee| reviewer_view(assignee, origin)).collect()
+    });
+    let blocked = display.draft == Some(true)
+        || display.ci_rollup.as_ref().is_some_and(|rollup| ci_tone(rollup) == BadgeTone::Danger)
+        || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
+    let mut detail = PullRequestRowDetail {
+        created: display.created_at.map(|created| updated_ago(now_seconds, created)),
+        created_absolute: display
+            .created_at
+            .and_then(|created| created.checked_mul(MILLIS_PER_SECOND))
+            .and_then(absolute_label),
+        mergeability: Some(mergeability_pill(display.mergeability, blocked)),
+        state: Some(pull_request.state.clone()),
+        checks,
+        comments: display.comment_count.map(copy::repo_pr_comments),
+        branches,
+        labels,
+        reviewers,
+        assignees,
+        decision: pull_request.review_decision.map(decision_pill),
+        description: display.description.clone().filter(|text| !text.trim().is_empty()),
+        draft: display.draft == Some(true),
+        failed_checks: display.ci_failure_count,
+        stack_designation: gitvane_core::pull_requests::stack_designation(
+            display.stack_name.as_deref(),
+            display.stack_position,
+            display.stack_size,
+        ),
+        ci: display.ci_rollup.clone().map(|rollup| row_ci(rollup, counts)),
+        change: display
+            .additions
+            .zip(display.deletions)
+            .map(|(additions, deletions)| RowChange { additions, deletions }),
+        self_reviewed: is_self_reviewed(pull_request),
+        summary: None,
+    };
+    detail.summary = Some(Arc::new(ReviewSummary::from_detail(&detail)));
+    detail
+}
+
+fn mergeability_pill(mergeability: Option<PullRequestMergeability>, blocked: bool) -> PillView {
+    let (label, tone) = match mergeability {
+        Some(PullRequestMergeability::Mergeable) if blocked => {
+            (copy::REPO_PR_NO_CONFLICTS, BadgeTone::Neutral)
+        }
+        Some(PullRequestMergeability::Mergeable) => (copy::REPO_PR_MERGEABLE, BadgeTone::Success),
+        Some(PullRequestMergeability::Conflicting) => {
+            (copy::REPO_PR_CONFLICTING, BadgeTone::Danger)
+        }
+        None => (copy::REPO_PR_MERGEABILITY_UNKNOWN, BadgeTone::Neutral),
+    };
+    PillView::new(label, tone)
+}
+
+fn reviewer_view(reviewer: &PullRequestReviewerDisplay, origin: &AvatarOrigin) -> ReviewerView {
+    let state = reviewer.state.map(|state| {
+        let (label, tone) = match state {
+            PullRequestReviewerDisplayState::Requested => {
+                (copy::REPO_PR_REVIEWER_REQUESTED, BadgeTone::Neutral)
+            }
+            PullRequestReviewerDisplayState::Pending => {
+                (copy::REPO_PR_REVIEWER_PENDING, BadgeTone::Warning)
+            }
+            PullRequestReviewerDisplayState::Commented => {
+                (copy::REPO_PR_REVIEWER_COMMENTED, BadgeTone::Info)
+            }
+            PullRequestReviewerDisplayState::Approved => {
+                (copy::REPO_PR_REVIEWER_APPROVED, BadgeTone::Success)
+            }
+            PullRequestReviewerDisplayState::ChangesRequested => {
+                (copy::REPO_PR_REVIEWER_CHANGES_REQUESTED, BadgeTone::Danger)
+            }
+            PullRequestReviewerDisplayState::Dismissed => {
+                (copy::REPO_PR_REVIEWER_DISMISSED, BadgeTone::Neutral)
+            }
+        };
+        PillView::new(label, tone)
+    });
+    ReviewerView {
+        login: reviewer.login.clone(),
+        team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
+        avatar: reviewer
+            .avatar_url
+            .as_ref()
+            .map(|url| AvatarSource { url: url.clone(), origin: origin.clone() }),
+        state,
+    }
+}
+
+pub(super) fn author_picture(
+    pull_request: &NormalizedPullRequest,
+    origin: &AvatarOrigin,
+) -> Option<AvatarSource> {
+    let author = pull_request.author.as_deref()?;
+    let listed = pull_request
+        .display
+        .reviewers
+        .iter()
+        .chain(&pull_request.display.assignees)
+        .flatten()
+        .find(|person| person.login.eq_ignore_ascii_case(author));
+    listed
+        .and_then(|person| person.avatar_url.as_ref())
+        .map(|url| AvatarSource { url: url.clone(), origin: origin.clone() })
+        .or_else(|| login_picture(origin, author))
+}
+
+pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullRequestHead> {
+    pull_request
+        .display
+        .head_branch
+        .clone()
+        .map(|branch| PullRequestHead { branch, oid: pull_request.head_oid.clone() })
+}
+
+fn group_view(
+    group: &DashboardPullRequestGroup,
+    shows_account_login: bool,
+    now_seconds: i64,
+) -> PullRequestGroupView {
+    PullRequestGroupView {
+        bucket: group.bucket,
+        heading: bucket_heading(group.bucket),
+        rows: group
+            .rows
+            .iter()
+            .map(|row| row_view(row, shows_account_login, now_seconds))
+            .collect(),
+        shows_empty_line: group.shows_empty_line(),
+    }
+}
+
+fn state_counts(counts: &PrInboxStateCounts) -> StateCounts {
+    [counts.open, counts.closed, counts.merged].map(|count| Some(count_text(count, false)))
+}
+
+impl PullRequestCardState {
+    pub fn from_pull_requests(
+        pull_requests: &DashboardPullRequests,
+        filter: DashboardPullRequestFilter,
+        now_seconds: i64,
+    ) -> Self {
+        if !pull_requests.accounts_exist {
+            return Self::Hidden;
+        }
+        Self::Ready(PullRequestCardView {
+            filter,
+            state: PullRequestStateFilter::default(),
+            state_counts: state_counts(&pull_requests.state_counts),
+            counts: pull_requests.counts,
+            groups: pull_requests
+                .groups_for(filter)
+                .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
+                .collect(),
+            chips: Vec::new(),
+            team_lines: collect_notices(pull_requests.groups_for(filter), true)
+                .iter()
+                .map(PullRequestNotice::identity)
+                .collect(),
+            hidden: match pull_requests.hidden_by_filter {
+                HiddenByFilter::Count(count) => Some(count),
+                HiddenByFilter::NotFiltered | HiddenByFilter::Unavailable(_) => None,
+            },
+        })
+    }
+
+    pub fn with_sort(mut self, sort: PrListSort) -> Self {
+        if let Self::Ready(view) = &mut self {
+            view.groups.iter_mut().for_each(|group| sort.sort_rows(&mut group.rows));
+        }
+        self
+    }
+
+    pub fn with_state(mut self, state: PullRequestStateFilter) -> Self {
+        if let Self::Ready(view) = &mut self {
+            view.state = state;
+        }
+        self
+    }
+
+    pub fn with_chips(mut self, chips: Vec<FilterChip>) -> Self {
+        if let Self::Ready(view) = &mut self {
+            view.chips = chips;
+        }
+        self
+    }
+}
+
+fn sync_failure_reason(code: &str) -> Option<&'static str> {
+    if code == RATE_LIMITED_CODE {
+        return Some(copy::PR_SYNC_REASON_RATE_LIMITED);
+    }
+    if code == BACKGROUND_RESERVE_CODE {
+        return Some(copy::PR_SYNC_REASON_BACKGROUND_RESERVE);
+    }
+    if code == SECONDARY_RATE_LIMITED_CODE {
+        return Some(copy::PR_SYNC_REASON_SECONDARY_RATE_LIMITED);
+    }
+    match error_class_for_code(code) {
+        Some(ErrorClass::Credential) => Some(copy::PR_SYNC_REASON_CREDENTIAL),
+        Some(ErrorClass::NotFound) => Some(copy::PR_SYNC_REASON_NOT_FOUND),
+        Some(ErrorClass::Transport) => Some(copy::PR_SYNC_REASON_TRANSPORT),
+        Some(ErrorClass::Refused) => Some(copy::PR_SYNC_REASON_REFUSED),
+        Some(ErrorClass::Busy | ErrorClass::Unavailable) => Some(copy::PR_SYNC_REASON_UNAVAILABLE),
+        Some(ErrorClass::InvalidInput | ErrorClass::Conflict | ErrorClass::Internal) | None => None,
+    }
+}
+
+pub fn sync_failure_detail(
+    pull_requests: Option<&DashboardPullRequests>,
+    provider_account_id: &str,
+    repository: Option<&str>,
+    code: Option<&str>,
+    cause: Option<&str>,
+) -> String {
+    let account =
+        match pull_requests.and_then(|loaded| loaded.account_identities.get(provider_account_id)) {
+            Some(identity) => copy::pr_sync_account(identity.kind.label(), &identity.login),
+            None => copy::PR_SYNC_ACCOUNT_UNKNOWN.to_owned(),
+        };
+    let account = match repository {
+        Some(repository) => copy::pr_sync_remote(&account, repository),
+        None => account,
+    };
+    let Some(code) = code else {
+        return account;
+    };
+    let reason = match (sync_failure_reason(code), cause) {
+        (Some(reason), _) | (None, Some(reason)) => reason,
+        (None, None) => copy::PR_SYNC_REASON_UNEXPECTED,
+    };
+    copy::pr_sync_failure_detail(&account, reason)
+}
+
+pub fn state_pill(state: &PrQueryState) -> PillView {
+    let (label, tone) = match state {
+        PrQueryState::Open => (copy::REPO_PR_STATE_OPEN, BadgeTone::Success),
+        PrQueryState::Merged => (copy::REPO_PR_STATE_MERGED, BadgeTone::Neutral),
+        PrQueryState::Closed => (copy::REPO_PR_STATE_CLOSED, BadgeTone::Neutral),
+        PrQueryState::Locked => (copy::REPO_PR_STATE_LOCKED, BadgeTone::Neutral),
+    };
+    PillView::new(label, tone)
+}

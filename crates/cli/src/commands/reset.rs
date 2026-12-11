@@ -1,17 +1,21 @@
 use crate::commands::revision::resolve_revision;
+use crate::commands::stage;
 use crate::parse_text;
-use crate::reply::{Failure, Output, result_mismatch};
+use crate::reply::{Failure, Output, expect_mutation};
 use crate::target::Target;
 use crate::views;
 use clap::{Args, ValueEnum};
 use shared_errors::Error;
 use shared_types::{ResetMode, ResetRequest, RevertRequest};
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 
 const RESET_COMMAND: &str = "reset";
 const REVERT_COMMAND: &str = "revert";
-const BRANCH_HELP: &str = "Branch to reset";
-const REV_HELP: &str = "Target commit, branch name or full object id";
+const OPERANDS_HELP: &str = "With --mode: the branch to reset and the target commit, branch name or full object id; without: paths to remove from the index, leaving the worktree";
+const MODE_REQUIRED: &str =
+    "operand resolves as a revision; to reset a branch pass --mode <soft|mixed|hard> BRANCH REV";
+const BRANCH_REV_REQUIRED: &str = "--mode requires exactly a branch and a revision";
+const EXPECTED_OID_HELP: &str = "Require this branch tip and a clean worktree; resets the branch in whichever worktree holds it";
 const MODE_HELP: &str = "Reset mode";
 const REVERT_REV_HELP: &str = "Commit to revert";
 const MAINLINE_HELP: &str = "1-based parent index to use as the mainline for a merge commit";
@@ -19,6 +23,7 @@ const REVERT_REV_REQUIRED: &str = "a revision or revert control flag is required
 const REVERT_CONTINUE_HELP: &str = "Continue a paused revert after resolving conflicts";
 const REVERT_ABORT_HELP: &str = "Abort a paused revert and restore the original state";
 const REVERT_NO_COMMIT_HELP: &str = "Stage the inverse changes without creating a commit";
+const REVERT_ABORT_ON_CONFLICT_HELP: &str = "Abort the revert if it conflicts, as the GUI does";
 const REVERT_NO_COMMIT_TEXT: &str = "Revert staged; HEAD remains at";
 const REVERT_CONTINUE_TEXT: &str = "Revert completed at";
 const REVERT_ABORT_TEXT: &str = "Revert aborted at";
@@ -42,12 +47,12 @@ impl From<ResetModeArg> for ResetMode {
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct ResetArgs {
-    #[arg(value_name = "BRANCH", help = BRANCH_HELP, value_parser = parse_text)]
-    pub branch: String,
-    #[arg(value_name = "REV", help = REV_HELP, value_parser = parse_text)]
-    pub rev: String,
+    #[arg(value_name = "BRANCH REV | PATH", required = true, help = OPERANDS_HELP, value_parser = parse_text)]
+    pub operands: Vec<String>,
     #[arg(long, value_enum, value_name = "MODE", help = MODE_HELP)]
-    pub mode: ResetModeArg,
+    pub mode: Option<ResetModeArg>,
+    #[arg(long, value_name = "OID", requires = "mode", help = EXPECTED_OID_HELP, value_parser = parse_text)]
+    pub expected_oid: Option<String>,
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -62,39 +67,57 @@ pub struct RevertArgs {
     pub abort_revert: bool,
     #[arg(short = 'n', long, help = REVERT_NO_COMMIT_HELP, conflicts_with_all = ["continue_revert", "abort_revert"])]
     pub no_commit: bool,
+    #[arg(long, help = REVERT_ABORT_ON_CONFLICT_HELP, conflicts_with_all = ["continue_revert", "abort_revert", "no_commit"])]
+    pub abort_on_conflict: bool,
 }
 
 pub async fn reset(args: ResetArgs, target: &Target) -> Result<Output, Failure> {
-    let target_oid = resolve_revision(target, RESET_COMMAND, &args.rev).await?;
-    let branch_name = args.branch.clone();
+    let Some(mode) = args.mode else {
+        return reset_paths(&args.operands, target).await;
+    };
+    let [branch, rev] = <[String; 2]>::try_from(args.operands)
+        .map_err(|_| Error::Validation { reason: BRANCH_REV_REQUIRED.to_owned() })?;
+    let target_oid = resolve_revision(target, RESET_COMMAND, &rev).await?;
+    let branch_name = branch.clone();
     let request = ResetRequest {
-        branch_name: args.branch,
+        branch_name: branch,
         target_oid,
-        target_expression: Some(args.rev),
-        mode: args.mode.into(),
+        target_expression: Some(rev),
+        mode: mode.into(),
+        expected_oid: args.expected_oid,
     };
     let result = target.mutate(MutationOperation::ResetBranch { request }).await?;
-    let MutationResult::ResetBranch(outcome) = &result else {
-        return Err(result_mismatch(RESET_COMMAND));
-    };
+    expect_mutation!(&result, ResetBranch(outcome), RESET_COMMAND);
     let text = views::reset(&branch_name, outcome);
     Output::new(RESET_COMMAND, &result, text)
+}
+
+async fn reset_paths(operands: &[String], target: &Target) -> Result<Output, Failure> {
+    match stage::unstage_paths(RESET_COMMAND, operands, target).await {
+        Err(failure) if failure.code() == stage::PATHSPEC_UNMATCHED_CODE => {
+            match operands.first() {
+                Some(revision)
+                    if resolve_revision(target, RESET_COMMAND, revision).await.is_ok() =>
+                {
+                    Err(Error::Validation { reason: MODE_REQUIRED.to_owned() }.into())
+                }
+                _ => Err(failure),
+            }
+        }
+        outcome => outcome,
+    }
 }
 
 pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure> {
     if args.continue_revert || args.abort_revert {
         if args.continue_revert {
             let result = target.mutate(MutationOperation::ContinueRevert {}).await?;
-            let MutationResult::ContinueRevert(outcome) = &result else {
-                return Err(result_mismatch(REVERT_COMMAND));
-            };
+            expect_mutation!(&result, ContinueRevert(outcome), REVERT_COMMAND);
             let text = format!("{REVERT_CONTINUE_TEXT} {}\n", outcome.commit_oid);
             return Output::new(REVERT_COMMAND, &result, text);
         }
         let result = target.mutate(MutationOperation::AbortRevert {}).await?;
-        let MutationResult::AbortRevert(outcome) = &result else {
-            return Err(result_mismatch(REVERT_COMMAND));
-        };
+        expect_mutation!(&result, AbortRevert(outcome), REVERT_COMMAND);
         let text = format!("{REVERT_ABORT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(REVERT_COMMAND, &result, text);
     }
@@ -104,16 +127,18 @@ pub async fn revert(args: RevertArgs, target: &Target) -> Result<Output, Failure
     let request = RevertRequest { commit_oid, mainline_parent_index: args.mainline };
     if args.no_commit {
         let result = target.mutate(MutationOperation::RevertNoCommit { request }).await?;
-        let MutationResult::RevertNoCommit(outcome) = &result else {
-            return Err(result_mismatch(REVERT_COMMAND));
-        };
+        expect_mutation!(&result, RevertNoCommit(outcome), REVERT_COMMAND);
         let text = format!("{REVERT_NO_COMMIT_TEXT} {}\n", outcome.commit_oid);
         return Output::new(REVERT_COMMAND, &result, text);
     }
+    if args.abort_on_conflict {
+        let result = target.mutate(MutationOperation::RevertCommit { request }).await?;
+        expect_mutation!(&result, RevertCommit(outcome), REVERT_COMMAND);
+        let text = views::revert(outcome);
+        return Output::new(REVERT_COMMAND, &result, text);
+    }
     let result = target.mutate(MutationOperation::RevertCommitRecoverable { request }).await?;
-    let MutationResult::RevertCommitRecoverable(outcome) = &result else {
-        return Err(result_mismatch(REVERT_COMMAND));
-    };
+    expect_mutation!(&result, RevertCommitRecoverable(outcome), REVERT_COMMAND);
     let text = views::revert(outcome);
     Output::new(REVERT_COMMAND, &result, text)
 }

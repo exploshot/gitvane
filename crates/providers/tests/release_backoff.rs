@@ -66,8 +66,7 @@ async fn registry_429_without_retry_after_delays_the_next_request() {
         .find(|identity| identity.source.is_public_registry())
         .expect("public identity");
     let settings = DependencyInsightSettings {
-        offline_only: false,
-        online_scan_enabled: true,
+        network_mode: shared_types::DependencyNetworkMode::Online,
         ..DependencyInsightSettings::default()
     };
     let requests = Arc::new(AtomicUsize::new(0));
@@ -113,8 +112,7 @@ async fn crates_rate_limit_does_not_delay_npm_request() {
         .find(|identity| identity.ecosystem == Ecosystem::Npm)
         .expect("public npm package");
     let settings = DependencyInsightSettings {
-        offline_only: false,
-        online_scan_enabled: true,
+        network_mode: shared_types::DependencyNetworkMode::Online,
         ..DependencyInsightSettings::default()
     };
     let requests = Arc::new(AtomicUsize::new(0));

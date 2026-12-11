@@ -7,6 +7,7 @@ use shared_types::{CommitNode, Signature};
 const CHILD_ROOT: &str = "NGG473_CACHE_CHILD_ROOT";
 const CHILD_ROLE: &str = "NGG473_CACHE_CHILD_ROLE";
 const CHILD_OPERATION: &str = "NGG473_CACHE_CHILD_OPERATION";
+const FOREIGN_HEADER_BYTES: usize = 4_096;
 const UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT: usize = 4_096;
 const MIN_UNRELATED_CACHE_DIRECTORY_ENTRY_COUNT: usize = 1_024;
 
@@ -235,6 +236,7 @@ fn cache_roles_are_process_scoped_and_cleanup_retains_live_owner() {
     assert_eq!(cli_files, 2, "same-role live instances require independent files");
     finish_child(&mut second);
     drop(first_database);
+    crate::pr_flow_insights_cache::assert_pr_flow_cache_is_scoped_to_repository_generation_and_revision();
 }
 
 #[test]
@@ -285,7 +287,12 @@ fn cold_rebuild_matches_warm_graph_and_removes_closed_instance() {
     assert_graph_matches(&cold.nodes, &expected);
     assert_eq!(cold.diagnostics.len(), 1, "a distinct cache file must reconstruct cold state");
     assert_eq!(store::CACHE_RETENTION_POLICY, "drop-inactive");
-    assert_eq!(store::CACHE_FILE_LOGICAL_BUDGET_BYTES, 1536 * 1024 * 1024 + 64 * 1024 * 1024);
+    assert_eq!(
+        store::CACHE_FILE_LOGICAL_BUDGET_BYTES,
+        store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+            + store::GLOBAL_CACHE_BUDGET_BYTES as u64
+            + store::GRAPH_INSIGHTS_CACHE_BUDGET_BYTES
+    );
     assert_eq!(
         store::cache_aggregate_logical_budget_bytes(3).unwrap(),
         3 * store::CACHE_FILE_LOGICAL_BUDGET_BYTES
@@ -430,97 +437,140 @@ fn cleanup_removes_closed_cache_left_in_quarantine_after_an_interrupted_claim() 
 }
 
 #[test]
-fn gui_adoption_recovers_same_inode_and_keeps_foreign_destination_created_before_publication() {
-    let source_only = tempfile::tempdir().unwrap();
-    let source = source_only.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(source_only.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    let database = store::open_gui_cache_store(source_only.path(), &sql).unwrap();
-    assert!(!source.exists());
-    assert!(source_only.path().join("cache-gui.redb").is_file());
-    assert_eq!(store::store_identity(&database, &sql).unwrap().file_name, "cache-gui.redb");
+fn gui_open_rebuilds_a_cache_the_format_rejects_and_removes_the_retired_state_file() {
+    let root = tempfile::tempdir().unwrap();
+    let retired = root.path().join(store::STORE_FILE_NAME);
+    let cache = root.path().join("cache-gui.redb");
+    std::fs::write(&retired, b"retired").unwrap();
+    std::fs::write(&cache, vec![0xFF_u8; FOREIGN_HEADER_BYTES]).unwrap();
+    let database = store::open_gui_cache_store(root.path()).unwrap();
+    assert!(!retired.exists());
+    assert!(cache.is_file());
     drop(database);
+    assert!(std::fs::read(&cache).unwrap() != vec![0xFF_u8; FOREIGN_HEADER_BYTES]);
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+}
 
-    let recovered = tempfile::tempdir().unwrap();
-    let source = recovered.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(recovered.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    std::fs::hard_link(&source, recovered.path().join("cache-gui.redb")).unwrap();
-    let database = store::open_gui_cache_store(recovered.path(), &sql).unwrap();
-    assert!(!source.exists());
-    assert!(recovered.path().join("cache-gui.redb").is_file());
-    drop(database);
-    drop(store::open_gui_cache_store(recovered.path(), &sql).unwrap());
+const REDB2_FIXTURE: &[u8] = include_bytes!("fixtures/redb2-cache.redb");
+const REDB2_FILE_FORMAT_BYTE_OFFSET: usize = 64;
+const REDB2_FILE_FORMAT: u8 = 2;
+const OUTDATED_SCHEMA_VERSION: u32 = 24;
 
-    let missing = tempfile::tempdir().unwrap();
-    let missing_source = missing.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(missing.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &missing_source).unwrap();
-    assert!(store::open_gui_cache_store(missing.path(), &sql).is_err());
+fn stored_schema_version(cache: &std::path::Path) -> Option<u32> {
+    use redb::ReadableDatabase;
+    let database = redb::Database::open(cache).unwrap();
+    let read = database.begin_read().unwrap();
+    let table = read.open_table(store::META_TABLE).unwrap();
+    table.get(store::SCHEMA_VERSION_KEY).unwrap().map(|guard| guard.value())
+}
 
-    let foreign = tempfile::tempdir().unwrap();
-    let foreign_source = foreign.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(foreign.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &foreign_source).unwrap();
-    drop(store::open_or_create(&foreign_source).unwrap());
-    let foreign_destination = foreign.path().join("cache-gui.redb");
-    drop(store::open_or_create(&foreign_destination).unwrap());
-    let before = std::fs::read(&foreign_destination).unwrap();
-    assert!(store::open_gui_cache_store(foreign.path(), &sql).is_err());
-    assert!(foreign_source.exists());
-    assert_eq!(std::fs::read(foreign_destination).unwrap(), before);
-
-    let wrong_marker = tempfile::tempdir().unwrap();
-    let source = wrong_marker.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(wrong_marker.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &wrong_marker.path().join("other.redb")).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    assert!(store::open_gui_cache_store(wrong_marker.path(), &sql).is_err());
-    assert!(source.exists());
+fn set_stored_schema_version(cache: &std::path::Path, version: Option<u32>) {
+    let database = redb::Database::open(cache).unwrap();
+    let write = database.begin_write().unwrap();
+    {
+        let mut table = write.open_table(store::META_TABLE).unwrap();
+        match version {
+            Some(version) => {
+                table.insert(store::SCHEMA_VERSION_KEY, version).unwrap();
+            }
+            None => {
+                table.remove(store::SCHEMA_VERSION_KEY).unwrap();
+            }
+        }
+    }
+    write.commit().unwrap();
 }
 
 #[test]
-fn gui_first_launch_and_marker_crash_seams_are_explicit() {
-    let fresh = tempfile::tempdir().unwrap();
-    let source = fresh.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(fresh.path()).unwrap();
-    let database = store::open_gui_cache_store(fresh.path(), &sql).unwrap();
-    assert!(!source.exists());
-    assert!(store::has_valid_legacy_durable_completion(&sql, &source).unwrap());
-    assert_eq!(store::store_identity(&database, &sql).unwrap().file_name, "cache-gui.redb");
-    drop(database);
-    drop(store::open_gui_cache_store(fresh.path(), &sql).unwrap());
+fn gui_open_rebuilds_a_real_redb2_cache() {
+    assert_eq!(REDB2_FIXTURE[REDB2_FILE_FORMAT_BYTE_OFFSET], REDB2_FILE_FORMAT);
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    std::fs::write(&cache, REDB2_FIXTURE).unwrap();
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert!(std::fs::read(&cache).unwrap() != REDB2_FIXTURE);
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+}
 
-    let incomplete = tempfile::tempdir().unwrap();
-    let source = incomplete.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(incomplete.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&incomplete.path().join("cache-gui.redb")).unwrap());
-    let error = store::open_gui_cache_store(incomplete.path(), &sql).unwrap_err();
-    assert!(matches!(error, shared_errors::Error::Store { operation: "cache_identity", .. }));
-    assert!(!source.exists());
-    assert!(store::has_valid_legacy_durable_completion(&sql, &source).unwrap());
+#[test]
+fn gui_open_rebuilds_a_cache_stored_with_an_older_schema_version() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    {
+        let database = redb::Database::open(&cache).unwrap();
+        let write = database.begin_write().unwrap();
+        write
+            .open_table(store::META_TABLE)
+            .unwrap()
+            .insert(store::SCHEMA_VERSION_KEY, OUTDATED_SCHEMA_VERSION)
+            .unwrap();
+        write.commit().unwrap();
+    }
+    assert_eq!(stored_schema_version(&cache), Some(OUTDATED_SCHEMA_VERSION));
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
+}
+
+#[test]
+fn gui_open_rebuilds_a_cache_stored_with_a_newer_schema_version() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    set_stored_schema_version(&cache, Some(store::SCHEMA_VERSION + 1));
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION + 1));
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
+}
+
+#[test]
+fn gui_open_rebuilds_a_cache_with_tables_and_no_schema_version() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = root.path().join("cache-gui.redb");
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    set_stored_schema_version(&cache, None);
+    assert_eq!(stored_schema_version(&cache), None);
+    drop(store::open_gui_cache_store(root.path()).unwrap());
+    assert_eq!(stored_schema_version(&cache), Some(store::SCHEMA_VERSION));
 }
 
 #[cfg(unix)]
 #[test]
-fn gui_adoption_rejects_symlinked_candidates() {
+fn cleanup_removes_inactive_cache_whose_meta_table_has_the_wrong_type() {
     let root = tempfile::tempdir().unwrap();
-    let target = tempfile::tempdir().unwrap();
-    let source = root.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(root.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    std::os::unix::fs::symlink(target.path(), &source).unwrap();
-    assert!(store::open_gui_cache_store(root.path(), &sql).is_err());
+    let name = format!("cache-cli-{}.redb", "c".repeat(32));
+    let wrong_type: redb::MultimapTableDefinition<&str, u32> =
+        redb::MultimapTableDefinition::new("meta");
+    {
+        let database = redb::Database::create(root.path().join(&name)).unwrap();
+        let write = database.begin_write().unwrap();
+        write.open_multimap_table(wrong_type).unwrap();
+        write.commit().unwrap();
+    }
+    let instance = store::CacheInstance::cli().unwrap();
+    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
+    assert_eq!(cleanup.removed_inactive + cleanup.retained_invalid, 1);
+}
 
+#[cfg(unix)]
+#[test]
+fn cleanup_removes_inactive_redb2_caches_of_every_role() {
     let root = tempfile::tempdir().unwrap();
-    let source = root.path().join(store::STORE_FILE_NAME);
-    let sql = store::open_app_sql_store(root.path()).unwrap();
-    store::initialize_fresh_durable_state(&sql, &source).unwrap();
-    drop(store::open_or_create(&source).unwrap());
-    std::os::unix::fs::symlink(target.path(), root.path().join("cache-gui.redb")).unwrap();
-    assert!(store::open_gui_cache_store(root.path(), &sql).is_err());
-    assert!(source.exists());
+    let names = [
+        format!("cache-cli-{}.redb", "a".repeat(32)),
+        format!("cache-daemon-{}.redb", "b".repeat(32)),
+    ];
+    for name in &names {
+        std::fs::write(root.path().join(name), REDB2_FIXTURE).unwrap();
+    }
+    assert_eq!(cache_files(root.path()).len(), names.len());
+    let instance = store::CacheInstance::cli().unwrap();
+    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
+    assert_eq!(cleanup.removed_inactive, names.len());
+    assert_eq!(cleanup.retained_invalid, 0);
+    assert!(cleanup.residues.is_empty());
+    for name in &names {
+        assert!(!root.path().join(name).exists());
+    }
 }

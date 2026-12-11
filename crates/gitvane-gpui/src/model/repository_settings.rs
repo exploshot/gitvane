@@ -1,0 +1,606 @@
+use std::rc::Rc;
+
+use gitvane_core::issue_references::ReferenceBinding;
+use gitvane_core::remote_integrations::{
+    RemoteIntegration, RemoteIntegrationStatus, remote_integrations,
+};
+use shared_errors::{Error, Result};
+use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
+use shared_types::repository_settings::{RepositorySettings, RepositorySettingsOperation};
+use shared_types::{
+    RemoteEntry, RepositoryTrackerBinding, TrackerConnection, TrackerProjectLookupFailure,
+};
+use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
+
+use crate::copy;
+use crate::element_ids;
+
+use super::ManagementConfirmation;
+use super::issues::lookup_failure_detail;
+use super::managed::tracker_detail;
+use super::times::grant_time_label;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositorySettingsTab {
+    General,
+    Integrations,
+    Agents,
+    Rules,
+    Access,
+}
+
+impl RepositorySettingsTab {
+    pub const ALL: [Self; 5] =
+        [Self::General, Self::Integrations, Self::Agents, Self::Rules, Self::Access];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::General => copy::REPO_SETTINGS_TAB_GENERAL,
+            Self::Integrations => copy::REPO_SETTINGS_TAB_INTEGRATIONS,
+            Self::Agents => copy::REPO_SETTINGS_TAB_AGENTS,
+            Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
+            Self::Access => copy::REPO_SETTINGS_TAB_ACCESS,
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::General => copy::REPO_SETTINGS_DESCRIPTION_GENERAL,
+            Self::Integrations => copy::REPO_SETTINGS_DESCRIPTION_INTEGRATIONS,
+            Self::Agents => copy::REPO_SETTINGS_DESCRIPTION_AGENTS,
+            Self::Rules => copy::REPO_SETTINGS_DESCRIPTION_RULES,
+            Self::Access => copy::REPO_SETTINGS_DESCRIPTION_ACCESS,
+        }
+    }
+
+    pub fn group_title(self) -> &'static str {
+        match self {
+            Self::General => copy::REPO_SETTINGS_GROUP_OVERVIEW,
+            Self::Integrations => copy::REPO_SETTINGS_GROUP_REMOTES,
+            Self::Agents => copy::REPO_SETTINGS_GROUP_SANDBOX,
+            Self::Rules => copy::REPO_SETTINGS_TAB_RULES,
+            Self::Access => copy::REPO_SETTINGS_GROUP_GRANTS,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::General => element_ids::REPO_SETTINGS_SLUG_GENERAL,
+            Self::Integrations => element_ids::REPO_SETTINGS_SLUG_INTEGRATIONS,
+            Self::Agents => element_ids::REPO_SETTINGS_SLUG_AGENTS,
+            Self::Rules => element_ids::REPO_SETTINGS_SLUG_RULES,
+            Self::Access => element_ids::REPO_SETTINGS_SLUG_ACCESS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositorySettingsAction {
+    Select(RepositorySettingsTab),
+    Close,
+    Authorize,
+    ToggleStructuralMerge,
+    ToggleOsSandbox,
+    RevokeGrant(String),
+    ConfirmRevoke,
+    CancelRevoke,
+    ConnectRemote(String),
+    DisconnectRemote(String),
+    RemoveTracker(String),
+    EditTracker(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevokeRefusal {
+    OpenRepository,
+    Stale,
+}
+
+impl RevokeRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::OpenRepository => copy::REPO_SETTINGS_REVOKE_OPEN_REPOSITORY,
+            Self::Stale => copy::REPO_SETTINGS_REVOKE_STALE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositorySettingsRow {
+    pub label: String,
+    pub detail: String,
+    pub actions: Vec<(RepositorySettingsAction, &'static str)>,
+    pub toggled: Option<bool>,
+}
+
+impl RepositorySettingsRow {
+    fn plain(label: &str, detail: impl Into<String>) -> Self {
+        Self { label: label.to_owned(), detail: detail.into(), actions: Vec::new(), toggled: None }
+    }
+
+    fn toggle(label: &str, detail: &str, enabled: bool, action: RepositorySettingsAction) -> Self {
+        let verb = if enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE };
+        Self {
+            label: label.to_owned(),
+            detail: detail.to_owned(),
+            actions: vec![(action, verb)],
+            toggled: Some(enabled),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryGrantRow {
+    pub identity: String,
+    pub path: String,
+    pub granted: String,
+    pub active: bool,
+    pub identity_changed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryAccessBody {
+    pub authorizing: bool,
+    pub grants: Option<Rc<[RepositoryGrantRow]>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositorySettingsBody {
+    Notice(&'static str),
+    Rows(Vec<RepositorySettingsRow>),
+    Access(RepositoryAccessBody),
+}
+
+impl RepositorySettingsBody {
+    pub fn row_count(&self) -> usize {
+        match self {
+            Self::Rows(rows) => rows.len(),
+            Self::Notice(_) | Self::Access(_) => 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryHead<'a> {
+    Branch(&'a str),
+    Detached,
+}
+
+impl<'a> RepositoryHead<'a> {
+    fn label(self) -> &'a str {
+        match self {
+            Self::Branch(name) => name,
+            Self::Detached => copy::DETACHED_HEAD,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RepositorySettingsContext<'a> {
+    pub path: &'a str,
+    pub head: RepositoryHead<'a>,
+    pub remotes: &'a [RemoteEntry],
+}
+
+#[derive(Default)]
+pub struct DetectedTrackerBindings {
+    pub detected: Vec<RepositoryTrackerBinding>,
+    pub lookup_failures: Vec<TrackerProjectLookupFailure>,
+}
+
+#[derive(Default)]
+pub struct RepositorySettingsModel {
+    tab: Option<RepositorySettingsTab>,
+    settings: Option<RepositorySettings>,
+    accounts: Option<Vec<ProviderAccount>>,
+    trackers: Vec<TrackerConnection>,
+    bindings: Vec<RepositoryTrackerBinding>,
+    issue_prefixes: Vec<String>,
+    lookup_report: Option<String>,
+    provider: Option<ProviderRepository>,
+    grants: Option<Rc<[RepositoryGrantRow]>>,
+    unreadable: usize,
+    reported_unreadable: usize,
+    reported_identity_changes: Vec<String>,
+    pending_change: Option<PendingChange>,
+    authorizing: bool,
+    unavailable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingChange {
+    Revoke(String),
+    Disconnect(String),
+    RemoveTracker(String),
+}
+
+fn provider_label(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::GitHub => copy::REPO_SETTINGS_PROVIDER_GITHUB,
+        ProviderKind::GitLab => copy::REPO_SETTINGS_PROVIDER_GITLAB,
+    }
+}
+
+fn integration_line(status: &RemoteIntegrationStatus) -> String {
+    match status {
+        RemoteIntegrationStatus::Unknown => copy::REPO_SETTINGS_PROVIDER_UNKNOWN.to_owned(),
+        RemoteIntegrationStatus::Unchecked(kind) => provider_label(*kind).to_owned(),
+        RemoteIntegrationStatus::NotConnected(kind) => {
+            [provider_label(*kind), copy::REPO_SETTINGS_NOT_CONNECTED].join(copy::DETAIL_SEPARATOR)
+        }
+        RemoteIntegrationStatus::Connected { kind, logins } => {
+            let connected = format!(
+                "{} {}",
+                copy::REPO_SETTINGS_CONNECTED_AS,
+                logins.join(copy::REPO_SETTINGS_LOGIN_SEPARATOR)
+            );
+            [provider_label(*kind), connected.as_str()].join(copy::DETAIL_SEPARATOR)
+        }
+    }
+}
+
+fn state_text(enabled: bool) -> &'static str {
+    if enabled { copy::EFFECT_ENABLED } else { copy::EFFECT_DISABLED }
+}
+
+fn grant_entry(grant: &RepositoryGrantView) -> Result<RepositoryGrantRow> {
+    let granted = grant_time_label(grant.granted_at_unix_seconds, &grant.canonical_path)?;
+    Ok(RepositoryGrantRow {
+        identity: grant.identity.clone(),
+        path: grant.canonical_path.clone(),
+        granted: format!("{}: {}", copy::REPO_SETTINGS_GRANT_GRANTED, granted),
+        active: grant.active,
+        identity_changed: grant.identity_changed,
+    })
+}
+
+impl RepositorySettingsModel {
+    pub fn tab(&self) -> Option<RepositorySettingsTab> {
+        self.tab
+    }
+
+    pub fn open(&mut self, tab: RepositorySettingsTab) {
+        self.tab = Some(tab);
+        self.pending_change = None;
+    }
+
+    pub fn close(&mut self) {
+        self.tab = None;
+        self.pending_change = None;
+    }
+
+    pub fn set_authorizing(&mut self, authorizing: bool) {
+        self.authorizing = authorizing;
+    }
+
+    pub fn mark_unavailable(&mut self) {
+        self.unavailable = true;
+    }
+
+    pub fn set_settings(&mut self, settings: RepositorySettings) {
+        self.settings = Some(settings);
+    }
+
+    pub fn set_accounts(&mut self, accounts: Vec<ProviderAccount>) {
+        self.accounts = Some(accounts);
+    }
+
+    pub fn set_trackers(&mut self, trackers: Vec<TrackerConnection>) {
+        self.trackers = trackers;
+    }
+
+    pub fn set_bindings(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
+        for prefix in bindings.iter().flat_map(|binding| &binding.prefixes) {
+            if !self.issue_prefixes.contains(prefix) {
+                self.issue_prefixes.push(prefix.clone());
+            }
+        }
+        self.bindings = bindings;
+    }
+
+    pub fn set_detected(&mut self, loaded: DetectedTrackerBindings) {
+        self.issue_prefixes =
+            loaded.detected.iter().flat_map(|binding| binding.prefixes.iter().cloned()).collect();
+        self.lookup_report = lookup_failure_detail(&loaded.lookup_failures);
+    }
+
+    pub fn take_lookup_report(&mut self) -> Option<String> {
+        self.lookup_report.take()
+    }
+
+    pub fn set_provider(&mut self, provider: Option<ProviderRepository>) {
+        self.provider = provider;
+    }
+
+    pub fn issue_binding(&self) -> ReferenceBinding<'_> {
+        ReferenceBinding {
+            prefixes: &self.issue_prefixes,
+            provider_path: self.provider.as_ref().map(|provider| provider.full_path.as_str()),
+        }
+    }
+
+    pub fn binding(&self, connection_id: &str) -> Option<&RepositoryTrackerBinding> {
+        self.bindings.iter().find(|binding| binding.connection_id == connection_id)
+    }
+
+    pub fn tracker(&self, connection_id: &str) -> Option<&TrackerConnection> {
+        self.trackers.iter().find(|tracker| tracker.connection_id == connection_id)
+    }
+
+    pub fn disconnect_targets(&self, remotes: &[RemoteEntry], remote: &str) -> Result<Vec<String>> {
+        let not_connected = || Error::Validation { reason: copy::remote_not_connected(remote) };
+        let integration = self
+            .integrations(remotes)?
+            .into_iter()
+            .find(|integration| integration.name == remote)
+            .ok_or_else(not_connected)?;
+        let RemoteIntegrationStatus::Connected { kind, logins } = integration.status else {
+            return Err(not_connected());
+        };
+        let targets: Vec<String> = self
+            .accounts
+            .iter()
+            .flatten()
+            .filter(|account| account.kind == kind && logins.contains(&account.login))
+            .map(|account| account.connection_id.clone())
+            .collect();
+        if targets.is_empty() {
+            return Err(not_connected());
+        }
+        Ok(targets)
+    }
+
+    pub fn connect_kind(
+        &self,
+        remotes: &[RemoteEntry],
+        remote: &str,
+    ) -> Result<Option<ProviderKind>> {
+        Ok(self.integrations(remotes)?.into_iter().find_map(|integration| {
+            match (integration.name == remote, integration.status) {
+                (true, RemoteIntegrationStatus::NotConnected(kind)) => Some(kind),
+                _ => None,
+            }
+        }))
+    }
+
+    pub fn set_grants(&mut self, grants: RepositoryGrantList) -> Result<()> {
+        let entries = grants.grants.iter().map(grant_entry).collect::<Result<Vec<_>>>()?;
+        self.pending_change = None;
+        self.grants = Some(entries.into());
+        self.unreadable = grants.unreadable_count;
+        Ok(())
+    }
+
+    pub fn take_unreadable_report(&mut self) -> Option<usize> {
+        if self.unreadable == self.reported_unreadable {
+            return None;
+        }
+        self.reported_unreadable = self.unreadable;
+        (self.unreadable > 0).then_some(self.unreadable)
+    }
+
+    pub fn take_identity_change_report(&mut self) -> Option<Vec<String>> {
+        let changed: Vec<String> = self
+            .grants
+            .iter()
+            .flat_map(|rows| rows.iter())
+            .filter(|row| row.identity_changed)
+            .map(|row| row.path.clone())
+            .collect();
+        if changed == self.reported_identity_changes {
+            return None;
+        }
+        self.reported_identity_changes = changed.clone();
+        (!changed.is_empty()).then_some(changed)
+    }
+
+    pub fn toggle_operation(
+        &self,
+        action: RepositorySettingsAction,
+    ) -> Option<RepositorySettingsOperation> {
+        let settings = self.settings?;
+        match action {
+            RepositorySettingsAction::ToggleStructuralMerge => {
+                Some(RepositorySettingsOperation::SetStructuralMergeEnabled(
+                    !settings.structural_merge(),
+                ))
+            }
+            RepositorySettingsAction::ToggleOsSandbox => {
+                Some(RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+                    !settings.os_sandbox_agents(),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn grant(&self, identity: &str) -> Option<&RepositoryGrantRow> {
+        self.grants.as_ref()?.iter().find(|entry| entry.identity == identity)
+    }
+
+    pub fn request_revoke(
+        &mut self,
+        identity: &str,
+        open_path: &str,
+    ) -> std::result::Result<(), RevokeRefusal> {
+        let entry = self.grant(identity).ok_or(RevokeRefusal::Stale)?;
+        if entry.path == open_path {
+            return Err(RevokeRefusal::OpenRepository);
+        }
+        self.pending_change = Some(PendingChange::Revoke(identity.to_owned()));
+        Ok(())
+    }
+
+    pub fn request_disconnect(&mut self, remote: &str) {
+        self.pending_change = Some(PendingChange::Disconnect(remote.to_owned()));
+    }
+
+    pub fn request_tracker_removal(&mut self, connection_id: &str) {
+        self.pending_change = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
+    }
+
+    pub fn cancel_revoke(&mut self) {
+        self.pending_change = None;
+    }
+
+    pub fn confirm_revoke(&mut self) -> Result<Option<PendingChange>> {
+        let Some(change) = self.pending_change.take() else {
+            return Ok(None);
+        };
+        let present = match &change {
+            PendingChange::Revoke(identity) => self.grant(identity).is_some(),
+            PendingChange::Disconnect(_) => true,
+            PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
+        };
+        if present {
+            Ok(Some(change))
+        } else {
+            Err(Error::Validation { reason: copy::REPO_SETTINGS_TARGET_VANISHED.to_owned() })
+        }
+    }
+
+    pub fn confirmation(&self) -> Option<ManagementConfirmation> {
+        match self.pending_change.as_ref()? {
+            PendingChange::Revoke(identity) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_REVOKE_TITLE,
+                warning: copy::REPO_SETTINGS_REVOKE_WARNING,
+                confirm: copy::ACTION_REVOKE,
+                subject: self.grant(identity)?.path.clone(),
+            }),
+            PendingChange::Disconnect(remote) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_DISCONNECT_TITLE,
+                warning: copy::REPO_SETTINGS_DISCONNECT_WARNING,
+                confirm: copy::ACTION_DISCONNECT,
+                subject: remote.clone(),
+            }),
+            PendingChange::RemoveTracker(id) => {
+                Some(ManagementConfirmation::remove_tracker(self.tracker(id)?.label.clone()))
+            }
+        }
+    }
+
+    pub fn integrations(&self, remotes: &[RemoteEntry]) -> Result<Vec<RemoteIntegration>> {
+        remote_integrations(remotes, self.accounts.as_deref())
+    }
+
+    pub fn body(
+        &self,
+        context: RepositorySettingsContext<'_>,
+    ) -> Result<Option<RepositorySettingsBody>> {
+        let Some(tab) = self.tab else {
+            return Ok(None);
+        };
+        Ok(match tab {
+            RepositorySettingsTab::General => self.general(context),
+            RepositorySettingsTab::Integrations => Some(self.integrations_body(context.remotes)?),
+            RepositorySettingsTab::Agents => self.agents(),
+            RepositorySettingsTab::Rules => {
+                Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
+            }
+            RepositorySettingsTab::Access => Some(RepositorySettingsBody::Access(self.access())),
+        })
+    }
+
+    fn general(&self, context: RepositorySettingsContext<'_>) -> Option<RepositorySettingsBody> {
+        let Some(settings) = self.settings else {
+            return self.unavailable_notice();
+        };
+        let remotes = if context.remotes.is_empty() {
+            copy::REPO_SETTINGS_NO_REMOTES.to_owned()
+        } else {
+            context
+                .remotes
+                .iter()
+                .map(|remote| remote.name.as_str())
+                .collect::<Vec<_>>()
+                .join(copy::REPO_SETTINGS_REMOTE_SEPARATOR)
+        };
+        let enabled = settings.structural_merge();
+        Some(RepositorySettingsBody::Rows(vec![
+            RepositorySettingsRow::plain(copy::REPO_SETTINGS_PATH, context.path),
+            RepositorySettingsRow::plain(copy::REPO_SETTINGS_BRANCH, context.head.label()),
+            RepositorySettingsRow::plain(copy::REPO_SETTINGS_REMOTES, remotes),
+            RepositorySettingsRow::toggle(
+                copy::REPO_SETTINGS_STRUCTURAL_MERGE,
+                state_text(enabled),
+                enabled,
+                RepositorySettingsAction::ToggleStructuralMerge,
+            ),
+        ]))
+    }
+
+    pub fn tracker_rows(&self) -> Vec<RepositorySettingsRow> {
+        self.trackers
+            .iter()
+            .map(|tracker| RepositorySettingsRow {
+                label: tracker.label.clone(),
+                detail: tracker_detail(tracker, self.binding(&tracker.connection_id)),
+                actions: vec![
+                    (
+                        RepositorySettingsAction::EditTracker(tracker.connection_id.clone()),
+                        copy::REPO_SETTINGS_EDIT,
+                    ),
+                    (
+                        RepositorySettingsAction::RemoveTracker(tracker.connection_id.clone()),
+                        copy::ACTION_DISCONNECT,
+                    ),
+                ],
+                toggled: None,
+            })
+            .collect()
+    }
+
+    fn integrations_body(&self, remotes: &[RemoteEntry]) -> Result<RepositorySettingsBody> {
+        let remote_rows = self.integrations(remotes)?.into_iter().map(|integration| {
+            let action = match &integration.status {
+                RemoteIntegrationStatus::NotConnected(_) => Some((
+                    RepositorySettingsAction::ConnectRemote(integration.name.clone()),
+                    copy::REPO_SETTINGS_CONNECT,
+                )),
+                RemoteIntegrationStatus::Connected { .. } => Some((
+                    RepositorySettingsAction::DisconnectRemote(integration.name.clone()),
+                    copy::ACTION_DISCONNECT,
+                )),
+                RemoteIntegrationStatus::Unknown | RemoteIntegrationStatus::Unchecked(_) => None,
+            };
+            RepositorySettingsRow {
+                label: integration.name.clone(),
+                detail: integration_line(&integration.status),
+                actions: action.into_iter().collect(),
+                toggled: None,
+            }
+        });
+        let rows: Vec<RepositorySettingsRow> = remote_rows.collect();
+        if rows.is_empty() {
+            return Ok(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES));
+        }
+        Ok(RepositorySettingsBody::Rows(rows))
+    }
+
+    fn unavailable_notice(&self) -> Option<RepositorySettingsBody> {
+        self.unavailable
+            .then_some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_ENDPOINT_UNAVAILABLE))
+    }
+
+    fn agents(&self) -> Option<RepositorySettingsBody> {
+        let Some(settings) = self.settings else {
+            return self.unavailable_notice();
+        };
+        let enabled = settings.os_sandbox_agents();
+        let state = if enabled {
+            copy::REPO_SETTINGS_AGENTS_ENABLED
+        } else {
+            copy::REPO_SETTINGS_AGENTS_DISABLED
+        };
+        Some(RepositorySettingsBody::Rows(vec![RepositorySettingsRow::toggle(
+            copy::REPO_SETTINGS_AGENTS_SANDBOX,
+            &[state, copy::REPO_SETTINGS_AGENTS_DESCRIPTION].join(copy::DETAIL_SEPARATOR),
+            enabled,
+            RepositorySettingsAction::ToggleOsSandbox,
+        )]))
+    }
+
+    fn access(&self) -> RepositoryAccessBody {
+        RepositoryAccessBody { authorizing: self.authorizing, grants: self.grants.clone() }
+    }
+}

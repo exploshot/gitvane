@@ -4,6 +4,7 @@ export PATH
 umask 077
 mode_mask=4095
 fail() { exit 125; }
+git_missing_exit=71
 safe_path() {
     case "$1" in /?*) ;; *) fail ;; esac
     case "$1" in *[!a-zA-Z0-9/._-]*|*//*|*/./*|*/../*|*/.|*/..|*/) fail ;; esac
@@ -22,6 +23,20 @@ metadata() {
     mode=$((0$2 & mode_mask))
     identity="$3:$4"
     links=$5
+}
+digest_hex_bytes=64
+require_hex() {
+    [ "${#1}" = "$2" ] || fail
+    case "$1" in *[!0-9a-f]*) fail ;; esac
+}
+file_matches() {
+    size=$(wc -c < "$1") || return 1
+    [ "$size" -eq "$2" ] || return 1
+    case "$os" in
+        linux) found=$(sha256sum < "$1") || return 1 ;;
+        macos) found=$(shasum -a 256 < "$1") || return 1 ;;
+    esac
+    [ "$found" = "$3  -" ]
 }
 private_directory() {
     [ -d "$1" ] || fail
@@ -62,7 +77,7 @@ inspect_host() {
         Darwin) os=macos; checksum_tool=shasum; temporary=/private/tmp ;;
         *) fail ;;
     esac
-    for tool in stat "$checksum_tool" wc cat chmod mkdir rmdir rm id uname; do
+    for tool in stat "$checksum_tool" wc cat chmod mkdir rmdir rm mv id uname; do
         command -v "$tool" >/dev/null 2>&1 || fail
     done
     arch=$(uname -m)

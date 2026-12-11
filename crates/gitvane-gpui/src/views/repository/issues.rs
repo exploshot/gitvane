@@ -1,0 +1,586 @@
+use std::rc::Rc;
+use std::time::SystemTime;
+
+use gitvane_core::issue_intake::{IssueCursor, IssueListing};
+use gitvane_core::issue_trackers::JiraIssueAction;
+use gpui::prelude::*;
+use gpui::{Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, Window, div};
+use shared_errors::Error;
+use shared_types::provider::ProviderRepository;
+use shared_types::{BranchRef, RefKind, TrackerIssueOutcome};
+use workspace_runtime::mutations::MutationOperation;
+
+use super::issue_pill::refusal_line;
+use super::{RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView};
+use crate::atoms::{reveal_row, scrolled_rows, viewport_rows};
+use crate::copy;
+use crate::element_ids::{
+    ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
+    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
+};
+use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
+use crate::model::times::epoch_seconds;
+use crate::model::{
+    CardKey, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable,
+    near_end,
+};
+use crate::organisms::{
+    CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
+    issues_panel,
+};
+use crate::runtime::RuntimeFuture;
+use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
+use crate::theme;
+
+type JiraWritten = (&'static str, fn(&mut IssuesModel));
+
+fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
+    branches
+        .iter()
+        .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+        .map(|branch| branch.name.clone())
+        .collect()
+}
+
+impl RepositoryView {
+    pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
+        if action.writes() && self.issues.write_busy() {
+            return;
+        }
+        self.sync_issue_branches();
+        match action {
+            IssuesAction::Refresh => self.refresh_issues(cx),
+            IssuesAction::OpenAccounts => cx.emit(RepositoryEvent::OpenAccountSettings),
+            IssuesAction::SetState(state) => {
+                self.issues.set_state(state);
+                if let Some((generation, cursor)) = self.issues.begin_provider() {
+                    self.load_provider_issues(generation, cursor, cx);
+                }
+            }
+            IssuesAction::SetSort(sort) => self.issues.set_sort(sort),
+            IssuesAction::SetSource(source) if source != self.issues.source() => {
+                self.issues.set_source(source);
+                if let Some((generation, cursor)) = self.issues.begin_provider() {
+                    self.load_provider_issues(generation, cursor, cx);
+                }
+            }
+            IssuesAction::SetScope(filter) if filter != self.issues.filter() => {
+                self.issues.set_scope(filter);
+                self.refresh_issues(cx);
+            }
+            IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
+            IssuesAction::SelectIssue(index) => {
+                self.issue_card.dismiss();
+                if let Some((generation, target)) = self.issues.select(index) {
+                    self.load_issue_description(generation, target, cx);
+                }
+                self.load_provider_issue_detail(index, cx);
+            }
+            IssuesAction::CloseDetail => self.issues.deselect(),
+            IssuesAction::LoadTransitions => self.start_jira(
+                copy::JOB_LOADING_JIRA_TRANSITIONS,
+                copy::JIRA_TRANSITIONS_FAILED,
+                None,
+                Some(JiraIssueAction::Transitions),
+                cx,
+            ),
+            IssuesAction::ChooseTransition(index) => self.issues.choose_transition(index),
+            IssuesAction::ApplyTransition => self.start_jira(
+                copy::JOB_APPLYING_JIRA_TRANSITION,
+                copy::JIRA_TRANSITION_FAILED,
+                Some((copy::JIRA_TRANSITIONED, IssuesModel::clear_transitions)),
+                self.issues.chosen_transition_id().map(JiraIssueAction::Transition),
+                cx,
+            ),
+            IssuesAction::PostComment => self.start_jira(
+                copy::JOB_COMMENTING_JIRA_ISSUE,
+                copy::JIRA_COMMENT_FAILED,
+                Some((copy::JIRA_COMMENTED, IssuesModel::clear_comment)),
+                self.issues.comment_body().map(JiraIssueAction::Comment),
+                cx,
+            ),
+            IssuesAction::LinkPullRequest => self.start_jira(
+                copy::JOB_LINKING_JIRA_PR,
+                copy::JIRA_LINK_FAILED,
+                Some((copy::JIRA_PR_LINKED, IssuesModel::clear_pull_request)),
+                self.issues
+                    .pull_request_link()
+                    .map(|(url, title)| JiraIssueAction::RemotePrLink { url, title }),
+                cx,
+            ),
+            IssuesAction::OpenIssue(index) => {
+                if let Some((repository, number)) = self.issues.provider_target(index) {
+                    let resolving = self.runtime.provider_issue_url(repository, number);
+                    self.spawn_issue_write(
+                        copy::JOB_OPENING_PROVIDER_ISSUE,
+                        copy::ISSUE_OPEN_FAILED,
+                        resolving,
+                        |view, url, cx| {
+                            if is_browsable(&url) {
+                                cx.open_url(&url);
+                            } else {
+                                view.warn(copy::ISSUE_PROVIDER_URL_REFUSED, None, cx);
+                            }
+                        },
+                        cx,
+                    );
+                } else if let Some(target) = self.issues.target(index) {
+                    let opening = self.runtime.open_issue(
+                        self.path.clone(),
+                        target.connection_id,
+                        target.issue_id,
+                    );
+                    self.spawn_issue_write(
+                        copy::JOB_OPENING_ISSUE,
+                        copy::ISSUE_OPEN_FAILED,
+                        opening,
+                        |_, (), _| {},
+                        cx,
+                    );
+                }
+            }
+            IssuesAction::StartWork(index) => match self.issues.start_work(index) {
+                Some(Ok(operation)) => self.start_issue_work(operation, cx),
+                Some(Err(error)) => {
+                    self.report_operation_error(copy::ISSUE_BRANCH_FAILED, &error, cx)
+                }
+                None => {}
+            },
+            IssuesAction::PrepareFlow(index) => {
+                if let Some(draft) = self.issues.flow_draft(index, self.path.clone()) {
+                    cx.emit(RepositoryEvent::PrepareAgentFlow(draft));
+                }
+            }
+            IssuesAction::Link(index) => match self.issues.link_target(index) {
+                Some(Ok((connection_id, prefix))) => {
+                    let linking =
+                        self.runtime.link_issues(self.path.clone(), connection_id, prefix);
+                    self.spawn_issue_write(
+                        copy::JOB_LINKING_ISSUES,
+                        copy::ISSUES_LINK_FAILED,
+                        linking,
+                        |view, (), cx| {
+                            view.announce(copy::ISSUES_LINKED, cx);
+                            view.issues.clear_prefix();
+                            view.refresh_issues(cx);
+                        },
+                        cx,
+                    );
+                }
+                Some(Err(error)) => {
+                    self.report_operation_error(copy::ISSUES_LINK_FAILED, &error, cx)
+                }
+                None => {}
+            },
+        }
+        cx.notify();
+    }
+
+    pub(super) fn load_more_issues_when_scrolled(&mut self, cx: &mut Context<Self>) {
+        let total = self.issues.visible_count();
+        let window = scrolled_rows(&self.issues_scroll, total, theme::ROW_H_PX);
+        let viewport = viewport_rows(&self.issues_scroll, theme::ROW_H_PX);
+        if !near_end(total, window.end, viewport) {
+            return;
+        }
+        if let Some((generation, cursor)) = self.issues.begin_more() {
+            self.load_issues(generation, cursor, cx);
+        }
+        if let Some((generation, cursor)) = self.issues.next_provider_page() {
+            self.load_provider_issues(generation, cursor, cx);
+        }
+    }
+
+    pub(super) fn observe_issue_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.issues_activation.is_some() {
+            return;
+        }
+        self.issues_activation = Some(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.subview == RepositorySubview::Issues {
+                this.refresh_issues(cx);
+                cx.notify();
+            }
+        }));
+    }
+
+    pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+        self.issue_pill.refresh();
+        self.sync_issue_branches();
+        let generation = self.issues.begin_refresh();
+        self.load_issues(generation, IssueCursor::new(), cx);
+        if let Some((generation, cursor)) = self.issues.begin_provider() {
+            self.load_provider_issues(generation, cursor, cx);
+        }
+    }
+
+    fn sync_issue_branches(&mut self) {
+        if let RepositoryState::Ready(data) = &self.state {
+            self.issues.set_branches(local_branch_names(&data.branches));
+        }
+    }
+
+    fn load_provider_issues(
+        &mut self,
+        generation: u64,
+        cursor: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        match (cursor, self.issues.provider_repository()) {
+            (Some(cursor), Some(repository)) => {
+                self.read_provider_page(generation, repository, Some(cursor), cx);
+            }
+            _ => self.resolve_provider(generation, cx),
+        }
+    }
+
+    fn resolve_provider(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let resolving = retry_superseded(move || runtime.linked_provider(path.clone()));
+        self.spawn_tracked(copy::PROVIDER_LINK_JOB, resolving, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(Some((repository, kind))) if view.issues.provider_current(generation) => {
+                    view.issues.set_provider_origin(kind);
+                    view.read_provider_page(generation, repository, None, cx);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    view.issues.apply_provider(generation, None, false);
+                }
+                Err(error) => {
+                    view.provider_read_failed(generation, copy::PROVIDER_LINK_FAILURE, &error, cx);
+                }
+            }
+        });
+    }
+
+    fn read_provider_page(
+        &mut self,
+        generation: u64,
+        repository: ProviderRepository,
+        cursor: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let appended = cursor.is_some();
+        let runtime = self.runtime.clone();
+        let source = repository.clone();
+        let state = self.issues.provider_state();
+        let reading = retry_superseded(move || {
+            runtime.provider_issue_page(source.clone(), cursor.clone(), state)
+        });
+        self.spawn_tracked(
+            copy::JOB_LOADING_PROVIDER_ISSUES,
+            reading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(page) => {
+                    if view.issues.apply_provider(generation, Some((repository, page)), appended) {
+                        view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
+                    }
+                }
+                Err(error) => view.provider_read_failed(
+                    generation,
+                    copy::ISSUES_PROVIDER_LOAD_FAILED,
+                    &error,
+                    cx,
+                ),
+            },
+        );
+    }
+
+    fn provider_read_failed(
+        &mut self,
+        generation: u64,
+        summary: &'static str,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        if is_endpoint_unsupported(error) {
+            self.issues.mark_unavailable();
+        }
+        if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
+            self.report_read_error(summary, error, cx);
+        }
+    }
+
+    fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
+        let appended = !cursor.is_empty();
+        let scope = self.issues.scope();
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let reading =
+            retry_superseded(move || runtime.issue_listing(path.clone(), scope, cursor.clone()));
+        self.spawn_tracked(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(listing) => view.apply_issues(generation, listing, appended, cx),
+                Err(error) => {
+                    if is_endpoint_unsupported(&error) {
+                        view.issues.mark_unavailable();
+                    }
+                    if view.issues.apply_failed(generation, is_user_cancelled(&error)) {
+                        view.report_read_error(copy::ISSUES_LOAD_FAILED, &error, cx);
+                    }
+                }
+            }
+        });
+    }
+
+    fn apply_issues(
+        &mut self,
+        generation: u64,
+        mut listing: IssueListing,
+        appended: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let stale = listing.stale;
+        let failures = std::mem::take(&mut listing.failures);
+        let connections = listing.connections.clone();
+        if !self.issues.apply(generation, listing, appended) {
+            return;
+        }
+        let (report_stale, fresh) = self.issues.unreported(stale, failures);
+        if report_stale {
+            self.warn(copy::ISSUES_STALE, None, cx);
+        }
+        if let Some(detail) = failure_detail(&fresh, &connections) {
+            self.warn(copy::ISSUES_LIST_FAILURE, Some(detail), cx);
+        }
+    }
+
+    fn load_provider_issue_detail(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((generation, repository, number)) = self.issues.begin_provider_detail(index)
+        else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        let reading =
+            retry_superseded(move || runtime.provider_issue_detail(repository.clone(), number));
+        self.spawn_tracked(
+            copy::JOB_LOADING_PROVIDER_ISSUE_DETAIL,
+            reading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(issue) => {
+                    view.issues.apply_provider_detail(generation, &issue);
+                    cx.notify();
+                }
+                Err(error) if is_user_cancelled(&error) => {}
+                Err(error) => {
+                    view.report_read_error(copy::ISSUES_PROVIDER_DETAIL_FAILED, &error, cx)
+                }
+            },
+        );
+    }
+
+    fn load_issue_description(
+        &mut self,
+        generation: u64,
+        target: IssueTarget,
+        cx: &mut Context<Self>,
+    ) {
+        let working =
+            self.runtime.issue_preview(self.path.clone(), target.issue_id, target.connection_id);
+        self.spawn_tracked(copy::ISSUE_DESCRIPTION_JOB, working, cx, move |view, outcome, cx| {
+            let (text, refusal) = match &outcome {
+                Ok(TrackerIssueOutcome::Found { issue }) => {
+                    (issue.description_excerpt.clone(), None)
+                }
+                Ok(refused) => (None, Some(refusal_line(refused))),
+                Err(_) => (None, None),
+            };
+            if view.issues.settle_description(generation, text) {
+                match (outcome, refusal) {
+                    (Err(error), _) if !is_user_cancelled(&error) => {
+                        view.report_read_error(copy::ISSUE_DESCRIPTION_FAILED, &error, cx)
+                    }
+                    (_, Some(line)) => view.warn(line, None, cx),
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    fn spawn_issue_write<T: 'static>(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        working: RuntimeFuture<T>,
+        on_done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.issues.set_write_busy(true);
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.issues.set_write_busy(false);
+            match outcome {
+                Ok(value) => on_done(view, value, cx),
+                Err(error) => view.report_operation_error(failure, &error, cx),
+            }
+        });
+    }
+
+    fn start_jira(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        written: Option<JiraWritten>,
+        action: Option<JiraIssueAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(target), Some(action)) = (self.issues.selected().cloned(), action) else {
+            return;
+        };
+        let running = self.runtime.jira_action(
+            self.path.clone(),
+            target.connection_id.clone(),
+            target.issue_id.clone(),
+            action,
+        );
+        self.spawn_issue_write(
+            job,
+            failure,
+            running,
+            move |view, transitions, cx| match written {
+                Some((line, clear)) => {
+                    view.announce(line, cx);
+                    if view.issues.selected() == Some(&target) {
+                        clear(&mut view.issues);
+                    }
+                    view.refresh_issues(cx);
+                }
+                None => view.issues.set_transitions(&target, transitions),
+            },
+            cx,
+        );
+    }
+
+    fn start_issue_work(&mut self, operation: MutationOperation, cx: &mut Context<Self>) {
+        let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
+        self.spawn_issue_write(
+            copy::JOB_STARTING_ISSUE_WORK,
+            copy::ISSUE_BRANCH_FAILED,
+            working,
+            |view, _, cx| {
+                view.announce(copy::ISSUE_BRANCH_CREATED, cx);
+                view.reload(cx);
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn issues_panel(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
+        let body = self.issues.body();
+        let input = self.search_field(if matches!(body, IssuesBody::Unlinked(_)) {
+            ISSUES_PREFIX_INPUT_ID
+        } else {
+            ISSUES_INPUT_ID
+        });
+        let names = local_branch_names(branches);
+        let visible = self.issues.visible();
+        let indexed_view =
+            |index: usize| Some((index, self.issues.view(index, &names)?, *visible.get(index)?));
+        let card_view =
+            self.issue_card.open().and_then(|id| self.issues.index_of(id)).and_then(indexed_view);
+        let detail_view = self.issues.selected_index().and_then(indexed_view);
+        let jira = self.issue_jira_inputs();
+        let props = IssuesPanel {
+            body: &body,
+            previews: &visible,
+            now: epoch_seconds(SystemTime::now()),
+            states: self.issues.offered_states(),
+            state: self.issues.state(),
+            sort: self.issues.sort(),
+            source: self.issues.source(),
+            scope: self.issues.filter(),
+            input,
+            list: self.issues_list(cx),
+            scroll: &self.issues_scroll,
+            show_source: self.issues.multiple_sources(),
+            card: card_view.as_ref().map(|(index, view, issue)| IssueCard {
+                index: *index,
+                view,
+                issue,
+                anchor: self.issue_card.anchor(),
+            }),
+            detail: detail_view.as_ref().map(|(index, view, issue)| IssueDetail {
+                index: *index,
+                view,
+                issue,
+                transitions: self.issues.transitions(),
+                chosen_transition: self.issues.transition_choice(),
+                jira,
+            }),
+        };
+        let entity = cx.entity();
+        let on_hover: CardHover = Self::hover_action(&entity, Self::hover_issue_card);
+        let on_context: IssueContext = Rc::new(move |index, position, cx| {
+            entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
+        });
+        issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
+    }
+
+    fn issues_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let target = self.issues_list_focus.clone();
+        div()
+            .id(ISSUES_LIST_ID)
+            .track_focus(&self.issues_list_focus)
+            .key_context(ISSUES_LIST_CONTEXT)
+            .on_action(cx.listener(|this, _: &IssueStartWork, _, cx| {
+                this.cursor_issue_action(IssuesAction::StartWork, cx)
+            }))
+            .on_action(cx.listener(|this, _: &IssueOpenInProvider, _, cx| {
+                this.cursor_issue_action(IssuesAction::OpenIssue, cx)
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
+            )
+            .on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, _, cx| this.issues_key(event, cx)),
+            )
+    }
+
+    fn cursor_issue_action(&mut self, action: fn(usize) -> IssuesAction, cx: &mut Context<Self>) {
+        if let Some(index) = self.issues.cursor_index() {
+            self.issues_action(action(index), cx);
+        }
+    }
+
+    fn issues_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        match CardKey::of(&event.keystroke) {
+            Some(CardKey::Move(movement)) => {
+                self.issue_card.dismiss();
+                self.issues.move_cursor(movement);
+                if let Some(index) = self.issues.cursor_index() {
+                    reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
+                }
+                cx.notify();
+            }
+            Some(CardKey::Select) => {
+                if let Some(index) = self.issues.cursor_index() {
+                    reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
+                    self.issues_action(IssuesAction::SelectIssue(index), cx);
+                }
+            }
+            Some(CardKey::Dismiss) => {
+                self.issue_card.dismiss();
+                self.issues_action(IssuesAction::CloseDetail, cx);
+            }
+            Some(CardKey::Open) | None => {}
+        }
+    }
+
+    fn issue_jira_inputs(&self) -> JiraInputs {
+        JiraInputs {
+            comment: self.search_field(JIRA_COMMENT_INPUT_ID),
+            pull_request_url: self.search_field(JIRA_PR_URL_INPUT_ID),
+            busy: self.issues.write_busy(),
+            can_comment: self.issues.comment_body().is_some(),
+            can_link: self.issues.pull_request_link().is_some(),
+            pull_request_title: self.search_field(JIRA_PR_TITLE_INPUT_ID),
+        }
+    }
+
+    fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {
+        Self::bind(&cx.entity(), Self::issues_action)
+    }
+}

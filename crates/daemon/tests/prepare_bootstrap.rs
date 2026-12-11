@@ -143,6 +143,10 @@ mod supported {
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::PathBuf;
 
+    const MANAGED_INSTALL_ROOT: &str = "home/.gitvane";
+    const BOOTSTRAP_LOCK_FILE: &str = ".bootstrap.lock";
+    const STALE_LOCK_GARBAGE: &[u8] = b"pid=999999 host=gone \xff\x00 not-an-owner-record";
+
     const EXECUTABLE_MODE: u32 = 0o700;
 
     fn stage_executable(destination: &Path, image: &[u8]) {
@@ -483,6 +487,29 @@ mod supported {
     }
 
     #[test]
+    fn stale_bootstrap_lock_with_garbage_and_no_live_holder_does_not_block_preparation() {
+        let fixture = Fixture::new();
+        let managed = fixture.root.join(MANAGED_INSTALL_ROOT);
+        fs::create_dir(&managed).unwrap();
+        fs::set_permissions(&managed, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = managed.join(BOOTSTRAP_LOCK_FILE);
+        fs::write(&path, STALE_LOCK_GARBAGE).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let inode = fs::metadata(&path).unwrap().ino();
+        let holder = File::open(&path).unwrap();
+        rustix::fs::flock(&holder, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        let refused = fixture.run();
+        assert!(!refused.status.success());
+        assert!(refused.stdout.is_empty());
+        assert!(!Path::new(&fixture.request().runtime_directory()).exists());
+        drop(holder);
+        let receipt = fixture.success();
+        assert!(Path::new(receipt.runtime_directory()).is_dir());
+        assert_eq!(fs::read(&path).unwrap(), STALE_LOCK_GARBAGE);
+        assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+    }
+
+    #[test]
     fn preparation_refuses_unsafe_cached_binary_objects_without_repair() {
         let mut outcomes = Vec::new();
         for kind in ["symlink", "hardlink", "directory", "fifo", "mode", "corrupt"] {
@@ -495,8 +522,7 @@ mod supported {
                 "symlink" => symlink(&backup, executable).unwrap(),
                 "hardlink" => fs::hard_link(&backup, executable).unwrap(),
                 "directory" => fs::create_dir(executable).unwrap(),
-                "fifo" => rustix::fs::mkfifoat(rustix::fs::CWD, executable, rustix::fs::Mode::RWXU)
-                    .unwrap(),
+                "fifo" => make_fifo(executable),
                 "mode" => {
                     fs::copy(&backup, executable).unwrap();
                     fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
@@ -648,5 +674,13 @@ mod supported {
         assert!(output.stderr.is_empty());
         let receipt = decode_bootstrap_receipt(&output.stdout, &fixture.request()).unwrap();
         assert_eq!(fs::read(receipt.executable_path()).unwrap(), fixture.image);
+    }
+
+    const FIFO_PERMISSIONS: libc::mode_t = 0o700;
+
+    fn make_fifo(path: &std::path::Path) {
+        let path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
+            .expect("fifo path");
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), FIFO_PERMISSIONS) }, 0);
     }
 }

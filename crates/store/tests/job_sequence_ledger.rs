@@ -1,176 +1,200 @@
-use shared_errors::Error;
-use store::JobSequenceLedger;
+use store::engine::{
+    DEFAULT_COMMIT_LIMITS, Engine, LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER, LEDGER_MARKS,
+    RecordKey,
+};
+use store::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
 
-const PREVIOUS_MARK_CAPACITY: usize = 65_536;
-const PRODUCTION_MARK_CAPACITY: usize = 131_072;
-const FIRST_KEY: &str = "first";
-const DISTINCT_KEY_PREFIX: &str = "key-";
-const TEST_MARK_CAPACITY: usize = 2;
-const STRESS_KEY_COUNT: usize = 1_024;
-const STRESS_KEY_BYTES: usize = 256;
-const STRESS_DATABASE_BYTES: u64 = 64 * 1_024;
-const HISTORY_PAGE_LIMIT: i64 = 32_768;
-const OVERFLOW_KEY_BYTES: usize = 16 * 1_024;
-const LEDGER_WRITE_OPERATION: &str = "write";
+const LEDGER_DIRECTORY: &str = "job-sequences";
+const DATABASE_FILE: &str = "sequences.redb";
+const KEY_COUNT: u32 = 1_024;
+
+struct LedgerCounts {
+    active: usize,
+    archived: usize,
+    water: LedgerHighWater,
+}
+
+fn ledger_path(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(LEDGER_DIRECTORY).join(DATABASE_FILE)
+}
+
+fn counts(root: &std::path::Path) -> LedgerCounts {
+    let engine = Engine::open(&ledger_path(root), DEFAULT_COMMIT_LIMITS).unwrap();
+    let snapshot = engine.snapshot().unwrap();
+    let counts = LedgerCounts {
+        active: snapshot.scan_prefix(&LEDGER_MARKS, &RecordKey::new()).unwrap().len(),
+        archived: snapshot.scan_prefix(&LEDGER_ARCHIVED_MARKS, &RecordKey::new()).unwrap().len(),
+        water: snapshot.get(&LEDGER_HIGH_WATER, &RecordKey::new()).unwrap().unwrap().value,
+    };
+    drop(snapshot);
+    engine.close().unwrap();
+    counts
+}
 
 #[test]
-fn fresh_keys_remain_available_after_previous_mark_capacity() {
+fn reserves_a_global_sequence_without_a_key_capacity() {
     let mut ledger = JobSequenceLedger::new().unwrap();
-    ledger.put(FIRST_KEY, 1).unwrap();
-    for index in 0..PREVIOUS_MARK_CAPACITY {
-        ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
+    for sequence in 1..=KEY_COUNT {
+        assert_eq!(ledger.reserve_next(0).unwrap(), sequence);
     }
+    assert_eq!(ledger.max_sequence().unwrap(), KEY_COUNT);
+    assert_eq!(ledger.reserve_next(KEY_COUNT + 1).unwrap(), KEY_COUNT + 2);
+    for index in 0..=MAX_ADMITTED_QUERY_KEYS {
+        assert!(ledger.accept(&format!("unissued:{index}"), u32::MAX).unwrap());
+    }
+    assert_eq!(ledger.max_sequence().unwrap(), KEY_COUNT + 2);
+    assert_eq!(ledger.reserve_next(0).unwrap(), KEY_COUNT + 3);
+}
 
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
+#[test]
+fn reopening_skips_every_sequence_issued_before_shutdown() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut first = JobSequenceLedger::open(directory.path()).unwrap();
+    assert_eq!(first.reserve_next(0).unwrap(), 1);
+    assert_eq!(first.reserve_next(0).unwrap(), 2);
+    drop(first);
+
+    let mut second = JobSequenceLedger::open(directory.path()).unwrap();
+    assert_eq!(second.max_sequence().unwrap(), 2);
+    assert_eq!(second.reserve_next(0).unwrap(), 3);
+}
+
+#[test]
+fn admitted_sequences_remain_rejected_after_reopening() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut first = JobSequenceLedger::open(directory.path()).unwrap();
+    for _ in 0..10 {
+        first.reserve_next(0).unwrap();
+    }
+    assert!(matches!(
+        first.accept("repository:unissued", u32::MAX),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+    assert!(first.accept("repository:key", 9).unwrap());
+    drop(first);
+
+    let mut second = JobSequenceLedger::open(directory.path()).unwrap();
+    assert_eq!(second.last_sequence("repository:key").unwrap(), Some(9));
+    assert!(!second.accept("repository:key", 9).unwrap());
+    assert!(!second.accept("repository:key", 8).unwrap());
+    assert!(second.accept("repository:key", 10).unwrap());
+    assert!(second.accept("repository:other", 1).unwrap());
+}
+
+#[test]
+fn a_first_read_issued_before_pruning_is_admitted_and_pruned_keys_stay_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    for _ in 0..MAX_ADMITTED_QUERY_KEYS + 3 {
+        ledger.reserve_next(0).unwrap();
+    }
+    assert!(matches!(
+        ledger.accept("window:unissued", u32::MAX),
+        Err(shared_errors::Error::Validation { .. })
+    ));
+    for sequence in 2..=MAX_ADMITTED_QUERY_KEYS + 2 {
+        assert!(ledger.accept(&format!("window:{sequence}"), sequence as u32).unwrap());
+    }
+    drop(ledger);
+    assert_eq!(counts(directory.path()).active, MAX_ADMITTED_QUERY_KEYS as usize);
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    assert!(ledger.accept("window:pending", 1).unwrap());
+    assert_eq!(ledger.last_sequence("window:2").unwrap(), Some(2));
+    assert!(!ledger.accept("window:2", 2).unwrap());
+    drop(ledger);
+
+    let mut reopened = JobSequenceLedger::open(directory.path()).unwrap();
+    assert!(!reopened.accept("window:2", 2).unwrap());
+    assert!(!reopened.accept("window:pending", 1).unwrap());
+    assert!(reopened.accept("window:2", (MAX_ADMITTED_QUERY_KEYS + 3) as u32).unwrap());
     assert_eq!(
-        ledger.get(&format!("{DISTINCT_KEY_PREFIX}{}", PREVIOUS_MARK_CAPACITY - 1)).unwrap(),
-        Some(1)
+        reopened.last_sequence("window:2").unwrap(),
+        Some((MAX_ADMITTED_QUERY_KEYS + 3) as u32)
     );
-    ledger.put(FIRST_KEY, 2).unwrap();
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(2));
 }
 
 #[test]
-fn full_ledger_accepts_fresh_keys_and_archives_evicted_sequence_marks() {
-    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
-    ledger.put("oldest", 1).unwrap();
-    ledger.put("retained", 2).unwrap();
+fn archive_stays_bounded_and_expired_keys_remain_rejected() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    let total = MAX_ADMITTED_QUERY_KEYS * 2 + 1;
+    assert_eq!(ledger.reserve_next((total - 1) as u32).unwrap(), total as u32);
+    for sequence in 1..=total {
+        assert!(ledger.accept(&format!("window:{sequence}"), sequence as u32).unwrap());
+    }
+    assert!(!ledger.accept("window:1", 1).unwrap());
+    assert!(!ledger.accept("window:2", 2).unwrap());
+    drop(ledger);
+    let stored = counts(directory.path());
+    assert_eq!(stored.active, MAX_ADMITTED_QUERY_KEYS as usize);
+    assert_eq!(stored.archived, MAX_ADMITTED_QUERY_KEYS as usize);
+    assert_eq!(stored.water.rejection_floor, 1);
 
-    ledger.put("fresh", 1).unwrap();
-    assert_eq!(ledger.get("oldest").unwrap(), Some(1));
-    assert_eq!(ledger.get("retained").unwrap(), Some(2));
-    assert_eq!(ledger.get("fresh").unwrap(), Some(1));
-
-    ledger.put("retained", 3).unwrap();
-    assert_eq!(ledger.get("retained").unwrap(), Some(3));
-    ledger.put("newest", 1).unwrap();
-    assert_eq!(ledger.get("oldest").unwrap(), Some(1));
-    assert_eq!(ledger.get("retained").unwrap(), Some(3));
-    assert_eq!(ledger.get("fresh").unwrap(), Some(1));
-    assert_eq!(ledger.get("newest").unwrap(), Some(1));
-
-    ledger.put("oldest", 0).unwrap();
-    assert_eq!(ledger.get("oldest").unwrap(), Some(1));
-    ledger.put("oldest", 4).unwrap();
-    assert_eq!(ledger.get("oldest").unwrap(), Some(4));
+    let mut reopened = JobSequenceLedger::open(directory.path()).unwrap();
+    assert!(!reopened.accept("window:1", 1).unwrap());
+    assert!(!reopened.accept("window:2", 2).unwrap());
+    let next = reopened.reserve_next(0).unwrap();
+    assert_eq!(next, total as u32 + 1);
+    assert!(reopened.accept("window:new", next).unwrap());
 }
 
 #[test]
-fn production_capacity_preserves_the_first_sequence_mark() {
+fn eviction_preserves_a_raised_rejection_floor() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    for _ in 0..MAX_ADMITTED_QUERY_KEYS + 1 {
+        ledger.reserve_next(0).unwrap();
+    }
+    for sequence in 1..=MAX_ADMITTED_QUERY_KEYS {
+        assert!(ledger.accept(&format!("retained:{sequence}"), sequence as u32).unwrap());
+    }
+    drop(ledger);
+    let engine = Engine::open(&ledger_path(directory.path()), DEFAULT_COMMIT_LIMITS).unwrap();
+    let water =
+        engine.snapshot().unwrap().get(&LEDGER_HIGH_WATER, &RecordKey::new()).unwrap().unwrap();
+    let raised = LedgerHighWater { rejection_floor: water.value.sequence, ..water.value };
+    let mut set = store::engine::WriteSet::new();
+    set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), water.version, &raised).unwrap();
+    engine.submit(set).unwrap().wait().unwrap();
+    engine.close().unwrap();
+    let mut ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    assert_eq!(ledger.reserve_next(0).unwrap(), (MAX_ADMITTED_QUERY_KEYS + 2) as u32);
+    assert!(ledger.accept("overflow", (MAX_ADMITTED_QUERY_KEYS + 2) as u32).unwrap());
+    assert!(!ledger.accept("unseen", (MAX_ADMITTED_QUERY_KEYS + 1) as u32).unwrap());
+    drop(ledger);
+    assert_eq!(counts(directory.path()).water.rejection_floor, MAX_ADMITTED_QUERY_KEYS as u32 + 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn first_open_creates_private_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let ledger = JobSequenceLedger::open(directory.path()).unwrap();
+    assert_eq!(ledger.max_sequence().unwrap(), 0);
+    let ledger_directory = directory.path().join(LEDGER_DIRECTORY);
+    assert_eq!(std::fs::metadata(ledger_directory).unwrap().permissions().mode() & 0o777, 0o700);
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn failed_reservation_does_not_advance_the_high_water_mark() {
     let mut ledger = JobSequenceLedger::new().unwrap();
-    for index in 0..PRODUCTION_MARK_CAPACITY {
-        ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
-    }
-    let last_retained = format!("{DISTINCT_KEY_PREFIX}{}", PRODUCTION_MARK_CAPACITY - 1);
-    ledger.put(FIRST_KEY, 1).unwrap();
-    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), Some(1));
-    assert_eq!(ledger.get(&last_retained).unwrap(), Some(1));
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
-    ledger.put(&last_retained, 2).unwrap();
-    assert_eq!(ledger.get(&last_retained).unwrap(), Some(2));
+    ledger.fail_next_write();
+    assert!(matches!(ledger.reserve_next(0), Err(shared_errors::Error::Store { .. })));
+    assert_eq!(ledger.max_sequence().unwrap(), 0);
+    assert_eq!(ledger.reserve_next(0).unwrap(), 1);
 }
 
+#[cfg(feature = "test-support")]
 #[test]
-fn retained_sequence_allows_higher_sequence_at_capacity() {
-    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
-    ledger.put(FIRST_KEY, 3).unwrap();
-    ledger.put("second", 1).unwrap();
-
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(3));
-    ledger.put(FIRST_KEY, 4).unwrap();
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(4));
-}
-
-#[test]
-fn full_ledger_archives_the_existing_sequence_when_accepting_a_fresh_key() {
-    let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
-    ledger.put("retained", 1).unwrap();
-
-    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
-    ledger.put("fresh-unsubmitted", 1).unwrap();
-    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), Some(1));
-    assert_eq!(ledger.get("retained").unwrap(), Some(1));
-}
-
-#[test]
-fn repeated_sequence_updates_keep_temporary_database_bounded() {
-    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
-    let first = format!("{FIRST_KEY:0>width$}", width = STRESS_KEY_BYTES);
-    let second = format!("{DISTINCT_KEY_PREFIX:0>width$}", width = STRESS_KEY_BYTES);
-    for index in 0..STRESS_KEY_COUNT {
-        let sequence = u32::try_from(index + 1).unwrap();
-        ledger.put(&first, sequence).unwrap();
-        ledger.put(&second, sequence).unwrap();
-    }
-
-    assert!(ledger.allocated_bytes().unwrap() <= STRESS_DATABASE_BYTES);
-    assert_eq!(ledger.get(&first).unwrap(), Some(u32::try_from(STRESS_KEY_COUNT).unwrap()));
-    assert_eq!(ledger.get(&second).unwrap(), Some(u32::try_from(STRESS_KEY_COUNT).unwrap()));
-    ledger.put("third", 1).unwrap();
-    assert_eq!(ledger.get("third").unwrap(), Some(1));
-}
-
-#[test]
-fn distinct_key_churn_keeps_temporary_database_bounded() {
-    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
-    for index in 0..TEST_MARK_CAPACITY {
-        let key = format!("{index:0>width$}", width = STRESS_KEY_BYTES);
-        ledger.put(&key, 1).unwrap();
-    }
-
-    for index in TEST_MARK_CAPACITY..STRESS_KEY_COUNT {
-        let key = format!("{index:0>width$}", width = STRESS_KEY_BYTES);
-        ledger.put(&key, 1).unwrap();
-    }
-    assert!(ledger.allocated_bytes().unwrap() <= STRESS_DATABASE_BYTES);
-    let latest = format!("{:0>width$}", TEST_MARK_CAPACITY - 1, width = STRESS_KEY_BYTES);
-    assert_eq!(ledger.get(&latest).unwrap(), Some(1));
-    let newest = format!("{:0>width$}", STRESS_KEY_COUNT - 1, width = STRESS_KEY_BYTES);
-    assert_eq!(ledger.get(&newest).unwrap(), Some(1));
-}
-
-#[test]
-fn evicted_history_retains_mark_after_many_distinct_keys() {
-    let mut ledger = JobSequenceLedger::with_capacity(TEST_MARK_CAPACITY).unwrap();
-    let key_count = STRESS_KEY_COUNT;
-    assert!(key_count > TEST_MARK_CAPACITY * 2);
-
-    ledger.put(FIRST_KEY, 3).unwrap();
-    for index in 0..key_count {
-        ledger.put(&format!("{DISTINCT_KEY_PREFIX}{index}"), 1).unwrap();
-    }
-
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(3));
-    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}0")).unwrap(), Some(1));
-    assert_eq!(ledger.get(&format!("{DISTINCT_KEY_PREFIX}1")).unwrap(), Some(1));
-    assert_eq!(
-        ledger
-            .get(&format!("{DISTINCT_KEY_PREFIX}{}", key_count - TEST_MARK_CAPACITY - 1))
-            .unwrap(),
-        Some(1)
-    );
-    assert_eq!(ledger.get("fresh-unsubmitted").unwrap(), None);
-    ledger.put(FIRST_KEY, 4).unwrap();
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(4));
-}
-
-#[test]
-fn attached_history_is_capped_and_a_full_history_refuses_eviction_atomically() {
-    let mut ledger = JobSequenceLedger::with_capacity(1).unwrap();
-    assert_eq!(ledger.history_page_limit().unwrap(), HISTORY_PAGE_LIMIT);
-    ledger.put(FIRST_KEY, 1).unwrap();
-    let large_key = "k".repeat(OVERFLOW_KEY_BYTES);
-    ledger.put(&large_key, 2).unwrap();
-    let pages = ledger.history_page_count().unwrap();
-    assert!(pages > 0);
-    assert_eq!(ledger.set_history_page_limit(pages).unwrap(), pages);
-
-    match ledger.put("overflow", 3) {
-        Err(Error::Store { operation, .. }) => assert_eq!(operation, LEDGER_WRITE_OPERATION),
-        other => panic!("expected a typed history overflow error, got {other:?}"),
-    }
-    assert_eq!(ledger.history_page_count().unwrap(), pages);
-    assert_eq!(ledger.get(FIRST_KEY).unwrap(), Some(1));
-    assert_eq!(ledger.get(&large_key).unwrap(), Some(2));
-    assert_eq!(ledger.get("overflow").unwrap(), None);
+fn failed_admission_keeps_the_incumbent_mark() {
+    let mut ledger = JobSequenceLedger::new().unwrap();
+    assert!(ledger.accept("repository:key", 7).unwrap());
+    ledger.fail_next_accept_write();
+    assert!(matches!(ledger.accept("repository:key", 8), Err(shared_errors::Error::Store { .. })));
+    assert_eq!(ledger.last_sequence("repository:key").unwrap(), Some(7));
+    assert!(!ledger.accept("repository:key", 7).unwrap());
+    assert!(ledger.accept("repository:key", 8).unwrap());
 }

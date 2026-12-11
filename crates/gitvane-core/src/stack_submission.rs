@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::stack_submission_sources::stale;
 use providers::contract::capability::CapabilityOutcome;
@@ -21,18 +20,18 @@ use shared_types::{
 
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::ProviderFuture;
-use crate::stack_commands::StackJobContext;
+use crate::stack_commands::{StackJobContext, path_to_utf8_owned};
 use crate::stack_convert::{stack_with_import_to_dto, stored_stack_operation_to_dto};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
-use shared_types::provider::ProviderAccountListing;
+use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderKind};
 
 pub const PREVIEW_COMMAND: &str = "preview_stack_submission";
 pub const CONFIRM_COMMAND: &str = "confirm_stack_submission";
-pub const STACK_NOT_FOUND: &str = "stack is not present in the local store";
+pub const STACK_NOT_FOUND: &str = "stack is not present in the local store; stacks from before the \
+     storage-engine migration (S5) were not carried over";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
 const PREFERRED_REMOTE: &str = "origin";
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_submission_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 pub const SUBMISSION_REJECTED: &str = "stack submission stopped on a rejected write";
@@ -59,6 +58,18 @@ pub trait SubmissionProvider: Send + Sync {
     fn accounts(&self) -> ProviderFuture<'_, ProviderAccountListing>;
     fn connection<'a>(&'a self, id: &'a str) -> ProviderFuture<'a, Arc<dyn SubmissionConnection>>;
     fn report_credential_warning(&self, warning: String);
+    fn creation_target(&self) -> Option<(String, ProviderRepositoryKey)> {
+        None
+    }
+}
+
+fn creation_target(
+    provider: &dyn SubmissionProvider,
+) -> Option<git_engine::SubmissionCreateTarget> {
+    provider.creation_target().map(|(account_id, repository)| git_engine::SubmissionCreateTarget {
+        account_id,
+        repository,
+    })
 }
 
 fn rejected(reason: StackRejection) -> Error {
@@ -66,17 +77,14 @@ fn rejected(reason: StackRejection) -> Error {
 }
 
 pub fn now_unix_ms() -> shared_errors::Result<i64> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?;
-    i64::try_from(elapsed.as_millis())
-        .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
-}
-
-fn path_to_string(path: &std::path::Path) -> shared_errors::Result<String> {
-    path.to_str()
-        .map(str::to_string)
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
+    workspace_runtime::unix_millis::now().map_err(|error| match error {
+        workspace_runtime::unix_millis::UnixMillisError::Clock(error) => {
+            Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") }
+        }
+        workspace_runtime::unix_millis::UnixMillisError::Overflow(_) => {
+            Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() }
+        }
+    })
 }
 
 fn repository_identity(stack: &Stack, identity: &str, command: &str) -> shared_errors::Result<()> {
@@ -90,7 +98,7 @@ fn repository_identity(stack: &Stack, identity: &str, command: &str) -> shared_e
     Ok(())
 }
 
-async fn load_stack(
+pub(crate) async fn load_stack(
     store: &store::SqlStore,
     repository_identity: &str,
     stack_id: &str,
@@ -103,6 +111,17 @@ async fn load_stack(
             detail: format!("{STACK_NOT_FOUND}: {stack_id}"),
         })?;
     stack_with_import_to_dto(stored)
+}
+
+pub fn bound_account<'a>(
+    accounts: &'a ProviderAccountListing,
+    account_id: &str,
+    kind: ProviderKind,
+) -> Option<&'a ProviderAccountView> {
+    accounts
+        .accounts
+        .iter()
+        .find(|account| account.provider_account_id == account_id && account.kind == kind)
 }
 
 fn binding_keys(stack: &Stack) -> BTreeSet<(String, ProviderRepositoryKey)> {
@@ -129,18 +148,16 @@ pub async fn bound_repositories(
 ) -> shared_errors::Result<BoundRepositories> {
     let accounts = provider.accounts().await?;
     let mut repositories = BTreeMap::new();
-    for (account_id, key) in binding_keys(stack) {
-        let account = accounts
-            .accounts
-            .iter()
-            .find(|account| {
-                account.provider_account_id == account_id && account.kind == key.provider
+    let mut keys = binding_keys(stack);
+    if let Some(target) = provider.creation_target() {
+        keys.insert(target);
+    }
+    for (account_id, key) in keys {
+        let account = bound_account(&accounts, &account_id, key.provider).ok_or_else(|| {
+            rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
+                account_id: account_id.clone(),
             })
-            .ok_or_else(|| {
-                rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
-                    account_id: account_id.clone(),
-                })
-            })?;
+        })?;
         let connection = provider.connection(&account.connection_id).await?;
         let record_id = store::RecordId::parse(&account_id)?;
         let record = store
@@ -231,6 +248,24 @@ fn stack_member_state(state: StackPullRequestState) -> ProviderRequestState {
         StackPullRequestState::Open => ProviderRequestState::Open,
         StackPullRequestState::Merged => ProviderRequestState::Merged,
         StackPullRequestState::Closed => ProviderRequestState::Closed,
+    }
+}
+
+pub(crate) fn created_change_request_binding(
+    repository: &shared_types::ProviderRepositoryKey,
+    account_id: &str,
+    target_branch: &str,
+    request: ChangeRequest,
+) -> StackProviderBinding {
+    StackProviderBinding {
+        provider: repository.provider,
+        account_id: account_id.to_owned(),
+        remote_repository_id: repository.remote_repository_id.clone(),
+        source_repository_id: None,
+        change_request_number: request.number,
+        last_seen_head_oid: request.head_oid,
+        target_branch: target_branch.to_owned(),
+        state: ProviderRequestState::Open,
     }
 }
 
@@ -329,11 +364,12 @@ pub fn preview_stack_submission_impl(
     canonical: &Path,
     request: StackSubmissionPreviewRequest,
 ) -> shared_errors::Result<StackSubmissionPreview> {
-    let identity = path_to_string(canonical)?;
+    let identity = path_to_utf8_owned(canonical)?;
     let stack = block_on(load_stack(store, &identity, request.stack_id.as_str()))?;
     repository_identity(&stack, &identity, PREVIEW_COMMAND)?;
     let repositories = block_on(bound_repositories(store, provider, &stack))?;
-    let requested_identity = path_to_string(&git_engine::repository_identity(&request.repo_path)?)?;
+    let requested_identity =
+        path_to_utf8_owned(&git_engine::repository_identity(&request.repo_path)?)?;
     repository_identity(&stack, &requested_identity, PREVIEW_COMMAND)?;
     let repo_path = request.repo_path;
     let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
@@ -355,13 +391,15 @@ pub fn preview_stack_submission_impl(
         provider.report_credential_warning(warning);
     }
     let tips = settlement.result?;
-    git_engine::plan_stack_subtree_submission(
+    let creation = creation_target(provider);
+    git_engine::plan_stack_subtree_submission_for_creation(
         &validated,
         &projection,
         &sync,
         &remote,
         &tips,
         request.root_branch.as_deref(),
+        creation.as_ref(),
     )
 }
 
@@ -371,6 +409,17 @@ fn action_step(action: &StackSubmissionAction, remote_name: &str) -> StackStepAc
             remote_name: remote_name.to_string(),
             layer: layer.clone(),
             lease_fence: lease_fence.clone(),
+        },
+        StackSubmissionAction::CreateChangeRequest {
+            branch_name,
+            target_branch,
+            account_id,
+            repository,
+        } => StackStepAction::CreateChangeRequest {
+            branch_name: branch_name.clone(),
+            target_branch: target_branch.clone(),
+            account_id: account_id.clone(),
+            repository: repository.clone(),
         },
         StackSubmissionAction::RetargetBase { branch_name, binding, projected_base } => {
             StackStepAction::SubmissionRetargetBase {
@@ -406,6 +455,7 @@ fn action_branch(action: &StackSubmissionAction) -> shared_errors::Result<String
     Ok(match action {
         StackSubmissionAction::LeasePush { layer, .. } => layer.branch_name.clone(),
         StackSubmissionAction::RetargetBase { branch_name, .. }
+        | StackSubmissionAction::CreateChangeRequest { branch_name, .. }
         | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
         | StackSubmissionAction::AddToNativeStack { branch_name, .. } => branch_name.clone(),
         StackSubmissionAction::CreateNativeStack { projected_chain, .. } => {
@@ -508,6 +558,7 @@ fn action_bindings(action: &StackSubmissionAction) -> Vec<StackProviderBinding> 
         StackSubmissionAction::LeasePush { layer, .. } => {
             layer.provider_binding.iter().cloned().collect()
         }
+        StackSubmissionAction::CreateChangeRequest { .. } => Vec::new(),
         StackSubmissionAction::RetargetBase { binding, .. }
         | StackSubmissionAction::UnstackPullRequest { binding, .. }
         | StackSubmissionAction::AddToNativeStack { binding, .. } => vec![binding.clone()],
@@ -538,6 +589,7 @@ pub enum ActionResult {
     Applied,
     Rejected(Box<StackSubmissionRejection>),
     Uncertain,
+    ConfirmedBindingFailed(Error),
 }
 
 pub fn provider_outcome<T>(
@@ -576,6 +628,7 @@ fn definite_post_send_refusal(error: &Error) -> bool {
         Error::PushRejected { .. }
         | Error::PushNonFastForward { .. }
         | Error::RateLimited { .. } => true,
+        Error::ProviderRefused { .. } => true,
         Error::ProviderResponse { status_code, .. } => {
             (PROVIDER_CLIENT_ERROR_MIN..=PROVIDER_CLIENT_ERROR_MAX).contains(status_code)
                 && *status_code != PROVIDER_REQUEST_TIMEOUT
@@ -621,6 +674,22 @@ pub fn record_pushed_binding(
     }
 }
 
+pub(crate) fn record_created_binding(
+    store: &store::SqlStore,
+    operation_id: &str,
+    repository_identity: &str,
+    branch_name: &str,
+    binding: &StackProviderBinding,
+) -> shared_errors::Result<()> {
+    block_on(store.record_submission_binding(
+        store::RecordId::parse(operation_id)?,
+        repository_identity.to_owned(),
+        branch_name.to_owned(),
+        crate::stack_convert::provider_binding_to_stored(binding)?,
+        now_unix_ms()?,
+    ))
+}
+
 fn record_pushed_bindings(
     store: &store::SqlStore,
     repository_identity: &str,
@@ -633,6 +702,17 @@ fn record_pushed_bindings(
     Ok(())
 }
 
+fn layer_title_or_branch(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    branch_name: &str,
+) -> shared_errors::Result<String> {
+    if let Some(title) = store::load_stack_plan_title(store, repository_identity, branch_name)? {
+        return Ok(title);
+    }
+    Ok(branch_name.to_string())
+}
+
 pub struct ActionExecutionContext<'a> {
     pub repo_path: &'a str,
     pub remote_name: &'a str,
@@ -640,6 +720,9 @@ pub struct ActionExecutionContext<'a> {
     pub repositories: &'a BoundRepositories,
     pub credentials: &'a dyn git_engine::CredentialSource,
     pub report_warning: &'a dyn Fn(String),
+    pub record_created_binding:
+        &'a dyn Fn(&str, &StackProviderBinding) -> shared_errors::Result<()>,
+    pub layer_title: &'a dyn Fn(&str) -> shared_errors::Result<String>,
 }
 
 pub fn submission_run_action(
@@ -685,6 +768,60 @@ pub fn submission_run_action(
                     }))
                 }
             })
+        }
+        StackSubmissionAction::CreateChangeRequest {
+            branch_name,
+            target_branch,
+            account_id,
+            repository,
+        } => {
+            let bound = context
+                .repositories
+                .get(&(account_id.clone(), repository.clone()))
+                .ok_or_else(step_mismatch)?;
+            let layer = context
+                .preview
+                .layers_bottom_to_top
+                .iter()
+                .find(|layer| layer.branch_name == *branch_name)
+                .ok_or_else(step_mismatch)?;
+            let title = (context.layer_title)(branch_name)?;
+            let outcome = block_on(bound.connection.adapter().create_change_request(
+                &bound.identity,
+                branch_name,
+                target_branch,
+                &title,
+                "",
+                false,
+            ));
+            match outcome {
+                Ok(
+                    WriteOutcome::Confirmed(request)
+                    | WriteOutcome::ConfirmedWithFault { value: request, .. },
+                ) => {
+                    if request.number == 0
+                        || request.source.ref_name != *branch_name
+                        || request.source.repository_id.as_ref() != Some(bound.identity.remote_id())
+                        || request.target.ref_name != *target_branch
+                        || request.head_oid != layer.tip_oid
+                        || request.state != ChangeRequestState::Open
+                    {
+                        return Ok(ActionResult::Uncertain);
+                    }
+                    let binding = created_change_request_binding(
+                        repository,
+                        account_id,
+                        target_branch,
+                        request,
+                    );
+                    if let Err(error) = (context.record_created_binding)(branch_name, &binding) {
+                        return Ok(ActionResult::ConfirmedBindingFailed(error));
+                    }
+                    Ok(ActionResult::Applied)
+                }
+                Ok(WriteOutcome::Uncertain { .. }) => Ok(ActionResult::Uncertain),
+                Err(error) => Ok(classify_action_error(error, action)),
+            }
         }
         StackSubmissionAction::RetargetBase { branch_name, binding, projected_base } => {
             let bound = bound_for(context.repositories, binding)?;
@@ -782,7 +919,9 @@ pub fn execute_submission_action(
     let state = match &result {
         ActionResult::Applied => StackStepState::Applied,
         ActionResult::Rejected(_) => StackStepState::Failed,
-        ActionResult::Uncertain => StackStepState::Uncertain,
+        ActionResult::Uncertain | ActionResult::ConfirmedBindingFailed(_) => {
+            StackStepState::Uncertain
+        }
     };
     git_engine::StackOperationJournal::set_step_state(
         journal,
@@ -791,7 +930,18 @@ pub fn execute_submission_action(
         state,
         now_unix_ms()?,
     )?;
-    Ok(result)
+    match result {
+        ActionResult::ConfirmedBindingFailed(error) => {
+            git_engine::StackOperationJournal::transition(
+                journal,
+                operation_id,
+                &StackOperationState::Failed { detail: SUBMISSION_UNCERTAIN.to_owned() },
+                now_unix_ms()?,
+            )?;
+            Err(error)
+        }
+        result => Ok(result),
+    }
 }
 
 pub fn confirm_stack_submission_impl(
@@ -803,9 +953,9 @@ pub fn confirm_stack_submission_impl(
     job: JobId,
     context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackSubmissionReceipt> {
-    let repo_path = path_to_string(canonical)?;
+    let repo_path = path_to_utf8_owned(canonical)?;
     let repository_credentials = credentials.for_repository(canonical);
-    let identity = path_to_string(&git_engine::repository_identity(&repo_path)?)?;
+    let identity = path_to_utf8_owned(&git_engine::repository_identity(&repo_path)?)?;
     let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
     repository_identity(&stack, &identity, CONFIRM_COMMAND)?;
     terminalize_orphan(&store, &identity, &stack)?;
@@ -818,13 +968,15 @@ pub fn confirm_stack_submission_impl(
     let validated = git_engine::validate_stack(&enriched, &repository)?;
     let projection = git_engine::project_for_providers(&validated);
     let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
-    git_engine::verify_submission_preview_is_current(
+    let creation = creation_target(provider.as_ref());
+    git_engine::verify_submission_preview_is_current_for_creation(
         &repo_path,
         &validated,
         &projection,
         &sync,
         &preview,
         &expected_remote,
+        creation.as_ref(),
     )?;
     block_on(crate::stack_submission_sources::persist_observed_sources(
         &store,
@@ -855,10 +1007,15 @@ pub fn confirm_stack_submission_impl(
                 query_key: job.query_key.clone(),
                 sequence: job.sequence,
                 reason: SUBMISSION_INTERRUPTED.to_string(),
+                cause: shared_errors::JobCancellationCause::Other,
             });
         }
         let ordinal = u32::try_from(index).map_err(|_| step_mismatch())?;
-        let sync_step = if matches!(action, StackSubmissionAction::LeasePush { .. }) {
+        let sync_step = if matches!(
+            action,
+            StackSubmissionAction::LeasePush { .. }
+                | StackSubmissionAction::CreateChangeRequest { .. }
+        ) {
             None
         } else {
             let step = preview.provider_sync_steps.get(provider_index);
@@ -866,6 +1023,13 @@ pub fn confirm_stack_submission_impl(
             step
         };
         let report_warning = |warning| provider.report_credential_warning(warning);
+        let record_creation =
+            |branch_name: &str, binding: &StackProviderBinding| -> shared_errors::Result<()> {
+                record_created_binding(&store, id.as_str(), &identity, branch_name, binding)?;
+                store::discard_stack_plan_title(&store, &identity, branch_name)?;
+                Ok(())
+            };
+        let layer_title = |branch_name: &str| layer_title_or_branch(&store, &identity, branch_name);
         let result = execute_submission_action(
             &mut journal,
             &id,
@@ -879,6 +1043,8 @@ pub fn confirm_stack_submission_impl(
                 repositories: &repositories,
                 credentials: repository_credentials.as_ref(),
                 report_warning: &report_warning,
+                record_created_binding: &record_creation,
+                layer_title: &layer_title,
             },
         )?;
         match result {
@@ -924,6 +1090,7 @@ pub fn confirm_stack_submission_impl(
                     },
                 });
             }
+            ActionResult::ConfirmedBindingFailed(error) => return Err(error),
         }
     }
     git_engine::StackOperationJournal::transition(

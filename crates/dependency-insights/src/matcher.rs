@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use semver::Version;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::*;
-use store::advisory::{AdvisoryStore, StateConnection};
+use store::advisory::AdvisoryStore;
 
 pub const MAX_MATCH_RANGES: usize = 256;
 pub const MAX_MATCH_TEXT_BYTES: usize = 4_096;
@@ -30,7 +30,6 @@ pub fn bundle_provenance(rows: &[DependencyInsight]) -> Result<Vec<AdvisoryBundl
 
 pub fn match_pair(
     store: &mut AdvisoryStore,
-    state: &mut StateConnection,
     base: &[DependencyInsight],
     head: &[DependencyInsight],
     now_millis: i64,
@@ -53,11 +52,28 @@ pub fn match_pair(
                 && row.resolution_state == ResolutionState::Resolved
                 && evidence.freshness == AdvisoryFreshness::Fresh
             {
-                store.lookup(state, row.identity.ecosystem, &row.identity.name, now_millis)?
+                store.lookup(row.identity.ecosystem, &row.identity.name, now_millis)?
             } else {
                 Vec::new()
             };
-            rows.push(match_insight(row, &findings, evidence)?);
+            let mut matched_row = match_insight(row, &findings, evidence)?;
+            if row.identity.source == PackageSource::Registry
+                && evidence.freshness == AdvisoryFreshness::Fresh
+            {
+                let identifiers = store.rejected_identifiers(
+                    row.identity.ecosystem,
+                    &row.identity.name,
+                    now_millis,
+                )?;
+                if !identifiers.is_empty() {
+                    matched_row.status = DependencyInsightStatus::Failed;
+                    matched_row.failure_reason =
+                        Some(DependencyInsightFailureReason::RejectedAdvisoryRecords {
+                            identifiers,
+                        });
+                }
+            }
+            rows.push(matched_row);
         }
         matched.push(rows);
     }
@@ -84,6 +100,7 @@ pub fn match_insight(
     }
     let mut output = input.clone();
     output.findings.clear();
+    output.failure_reason = None;
     output.provenance = provenance.clone();
     if input.identity.source != PackageSource::Registry {
         output.status = DependencyInsightStatus::Unsupported;
@@ -111,7 +128,7 @@ pub fn match_insight(
     }
     validate_provenance(provenance)?;
     let resolved = input.resolved.as_ref().ok_or_else(|| invalid(INVALID_INPUT))?;
-    let version = parse_version(&resolved.version)?;
+    let version = parse_version(&resolved.version, AdvisoryRangeKind::Semver)?;
     for record in records {
         validate_finding(record)?;
         if record.withdrawn {
@@ -129,7 +146,9 @@ pub fn match_insight(
                 },
                 Ecosystem::CratesIo => exact.as_str(),
             };
-            affected |= parse_version(canonical)?.cmp_precedence(&version).is_eq();
+            affected |= parse_version(canonical, AdvisoryRangeKind::Ecosystem)?
+                .cmp_precedence(&version)
+                .is_eq();
         }
         for range in &record.affected_ranges {
             affected |= range_contains(range, &version)?;
@@ -154,13 +173,14 @@ fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<boo
     let introduced = if range.introduced == OSV_ALL_VERSIONS {
         None
     } else {
-        Some(parse_version(&range.introduced)?)
+        Some(parse_version(&range.introduced, range.kind)?)
     };
-    let fixed = range.fixed.as_deref().map(parse_version).transpose()?;
-    let last = range.last_affected.as_deref().map(parse_version).transpose()?;
+    let fixed = range.fixed.as_deref().map(|raw| parse_version(raw, range.kind)).transpose()?;
+    let last =
+        range.last_affected.as_deref().map(|raw| parse_version(raw, range.kind)).transpose()?;
     let limit = match range.limit.as_deref() {
         None | Some(OSV_UNBOUNDED_LIMIT) => None,
-        Some(value) => Some(parse_version(value)?),
+        Some(value) => Some(parse_version(value, range.kind)?),
     };
     if let Some(start) = &introduced
         && (fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
@@ -201,6 +221,10 @@ fn validate_provenance_bounds(provenance: &AdvisoryProvenance) -> Result<()> {
     Ok(())
 }
 
+pub fn is_matchable(input: &DependencyInsight) -> bool {
+    validate_input(input).is_ok()
+}
+
 fn validate_input(input: &DependencyInsight) -> Result<()> {
     validate_identity(&input.identity)?;
     validate_provenance_bounds(&input.provenance)?;
@@ -222,6 +246,19 @@ fn validate_input(input: &DependencyInsight) -> Result<()> {
     for finding in &input.findings {
         validate_finding(finding)?;
     }
+    if let Some(DependencyInsightFailureReason::RejectedAdvisoryRecords { identifiers }) =
+        &input.failure_reason
+    {
+        if input.status != DependencyInsightStatus::Failed
+            || identifiers.is_empty()
+            || identifiers.len() > MAX_ADVISORY_FINDINGS
+        {
+            return Err(invalid(INVALID_INPUT));
+        }
+        for identifier in identifiers {
+            text(identifier, MAX_DEPENDENCY_NAME_BYTES)?;
+        }
+    }
     Ok(())
 }
 
@@ -229,6 +266,9 @@ fn validate_identity(identity: &DependencyIdentity) -> Result<()> {
     text(&identity.name, MAX_DEPENDENCY_NAME_BYTES)?;
     if let Some(alias) = &identity.alias_of {
         text(alias, MAX_DEPENDENCY_NAME_BYTES)?;
+    }
+    if let Some(version) = &identity.version {
+        text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
     }
     text(&identity.manifest_path, MAX_DEPENDENCY_PATH_BYTES)?;
     if identity.workspace_root.len() > MAX_DEPENDENCY_PATH_BYTES {
@@ -256,9 +296,9 @@ fn text(value: &str, maximum: usize) -> Result<()> {
     Ok(())
 }
 
-fn parse_version(raw: &str) -> Result<Version> {
+fn parse_version(raw: &str, kind: AdvisoryRangeKind) -> Result<Version> {
     text(raw, MAX_DEPENDENCY_VERSION_BYTES)?;
-    Version::parse(raw).map_err(|_| invalid(INVALID_RANGE))
+    parse_advisory_version(raw, kind).map_err(|_| invalid(INVALID_RANGE))
 }
 
 pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
@@ -289,7 +329,7 @@ pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
         text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
     }
     for version in &finding.fixed_versions {
-        parse_version(version)?;
+        parse_version(version, AdvisoryRangeKind::Semver)?;
     }
     if let AdvisorySeverity::Known { vector, .. } = &finding.severity {
         text(vector, MAX_MATCH_TEXT_BYTES)?;

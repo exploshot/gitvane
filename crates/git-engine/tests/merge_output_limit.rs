@@ -46,6 +46,7 @@ fn merge_driver_stderr_is_capped() {
         false,
         None,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
     );
 
     assert!(matches!(

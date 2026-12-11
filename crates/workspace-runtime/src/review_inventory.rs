@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use git_engine::{ReviewDiffFileEvidence, review_commit_pair_present};
+use git_engine::{ReviewDiffFileEvidence, ReviewDiffInventoryFile, review_commit_pair_present};
 use shared_errors::{Error, Result, ReviewCaptureRejection};
 use shared_types::{DiffFileStatus, validate_oid, validate_repository_path};
 
@@ -23,7 +23,7 @@ pub struct ReviewInventoryFence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum ReviewInventorySelection {
     Provider,
-    Local { file_count: usize },
+    Local,
 }
 
 fn refused(reason: ReviewCaptureRejection) -> Error {
@@ -36,12 +36,99 @@ enum CommitPairProbe {
     Unavailable(Error),
 }
 
+enum LocalInventoryProbe {
+    Present,
+    Unavailable(Error),
+}
+
 fn probe_commit_pair(path: &str, base_oid: &str, head_oid: &str) -> CommitPairProbe {
     match review_commit_pair_present(path, base_oid, head_oid) {
         Ok(true) => CommitPairProbe::Present,
         Ok(false) => CommitPairProbe::Missing,
         Err(error) => CommitPairProbe::Unavailable(error),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReviewFile {
+    pub path: String,
+    pub previous_path: Option<String>,
+    pub status: DiffFileStatus,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+fn review_path(bytes: &[u8]) -> Result<String> {
+    let path = std::str::from_utf8(bytes).map_err(|_| Error::Validation {
+        reason: "local review diff path is not UTF-8".to_owned(),
+    })?;
+    validate_repository_path(path, "local review diff path")?;
+    Ok(path.to_owned())
+}
+
+pub fn local_review_files(
+    path: &str,
+    base_oid: &str,
+    head_oid: &str,
+) -> Result<Vec<LocalReviewFile>> {
+    validate_oid(base_oid, "review base oid")?;
+    validate_oid(head_oid, "review head oid")?;
+    let inventory =
+        ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(path, base_oid, head_oid)?;
+    local_files_from_inventory(inventory)
+}
+
+fn local_files_from_inventory(
+    inventory: Vec<ReviewDiffInventoryFile>,
+) -> Result<Vec<LocalReviewFile>> {
+    if inventory.is_empty() {
+        return Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable));
+    }
+    let mut paths = BTreeSet::new();
+    let mut files = Vec::with_capacity(inventory.len());
+    for file in inventory {
+        let current = if file.status == DiffFileStatus::Deleted {
+            file.old_path.as_deref()
+        } else {
+            file.new_path.as_deref().or(file.old_path.as_deref())
+        }
+        .ok_or_else(|| Error::Validation {
+            reason: "local review diff path is absent".to_owned(),
+        })?;
+        let current = review_path(current)?;
+        if !paths.insert(current.clone()) {
+            return Err(Error::Validation {
+                reason: "local review diff repeats a path".to_owned(),
+            });
+        }
+        let previous_path = match (&file.old_path, &file.new_path) {
+            (Some(old), Some(new)) if old != new => Some(review_path(old)?),
+            _ => None,
+        };
+        files.push(LocalReviewFile {
+            path: current,
+            previous_path,
+            status: file.status,
+            additions: file.added_lines,
+            deletions: file.deleted_lines,
+        });
+    }
+    Ok(files)
+}
+
+fn probe_local_inventory(path: &str, base_oid: &str, head_oid: &str) -> LocalInventoryProbe {
+    match probe_local_files(path, base_oid, head_oid) {
+        Ok(()) => LocalInventoryProbe::Present,
+        Err(error) => LocalInventoryProbe::Unavailable(error),
+    }
+}
+
+fn probe_local_files(path: &str, base_oid: &str, head_oid: &str) -> Result<()> {
+    validate_oid(base_oid, "review base oid")?;
+    validate_oid(head_oid, "review head oid")?;
+    let inventory = ReviewDiffFileEvidence::tree_to_tree_changed_paths(path, base_oid, head_oid)?;
+    local_files_from_inventory(inventory).map(drop)
 }
 
 pub fn select_review_inventory(
@@ -69,36 +156,24 @@ pub fn select_review_inventory(
             return Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable));
         }
         CommitPairProbe::Missing => return Ok(ReviewInventorySelection::Provider),
-        CommitPairProbe::Unavailable(error) if incomplete => return Err(error),
+        CommitPairProbe::Unavailable(error) if incomplete => {
+            eprintln!("linked repository unavailable for review inventory: {error}");
+            return Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable));
+        }
         CommitPairProbe::Unavailable(error) => {
             eprintln!("linked repository unavailable for review inventory: {error}");
             return Ok(ReviewInventorySelection::Provider);
         }
     };
-    let inventory =
-        ReviewDiffFileEvidence::exact_tree_to_tree_review_inventory(path, base_oid, head_oid)?;
-    if inventory.is_empty() {
-        return Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable));
-    }
-    let mut paths = BTreeSet::new();
-    for file in &inventory {
-        let bytes = if file.status == DiffFileStatus::Deleted {
-            file.old_path.as_deref()
-        } else {
-            file.new_path.as_deref().or(file.old_path.as_deref())
+    match probe_local_inventory(path, base_oid, head_oid) {
+        LocalInventoryProbe::Present => Ok(ReviewInventorySelection::Local),
+        LocalInventoryProbe::Unavailable(error) if incomplete => {
+            eprintln!("linked repository unavailable for review inventory: {error}");
+            Err(refused(ReviewCaptureRejection::LocalComparisonUnavailable))
         }
-        .ok_or_else(|| Error::Validation {
-            reason: "local review diff path is absent".to_owned(),
-        })?;
-        let path = std::str::from_utf8(bytes).map_err(|_| Error::Validation {
-            reason: "local review diff path is not UTF-8".to_owned(),
-        })?;
-        validate_repository_path(path, "local review diff path")?;
-        if !paths.insert(path) {
-            return Err(Error::Validation {
-                reason: "local review diff repeats a path".to_owned(),
-            });
+        LocalInventoryProbe::Unavailable(error) => {
+            eprintln!("linked repository unavailable for review inventory: {error}");
+            Ok(ReviewInventorySelection::Provider)
         }
     }
-    Ok(ReviewInventorySelection::Local { file_count: inventory.len() })
 }

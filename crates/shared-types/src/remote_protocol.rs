@@ -5,8 +5,16 @@ use shared_errors::{
     Error, ErrorClass, RemoteProtocolRefusal, Result, canonical_error_code, error_class_for_code,
 };
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 13;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 49;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
+pub const MAX_CHUNKED_REQUEST_BYTES: usize = 4 * MAX_REQUEST_BYTES;
+pub const MAX_CHUNKED_REQUEST_FRAMING_BYTES: usize = 4 * MIN_FRAME_BYTES;
+const JSON_ESCAPE_EXPANSION: usize = 6;
+pub const MAX_CHUNKED_REQUEST_WIRE_BYTES: usize =
+    JSON_ESCAPE_EXPANSION * (MAX_CHUNKED_REQUEST_BYTES + MAX_CHUNKED_REQUEST_FRAMING_BYTES);
+pub const REQUEST_CHUNK_CONTINUATION: u8 = 0;
+pub const REQUEST_CHUNK_FINAL: u8 = 1;
+pub const REQUEST_CHUNK_MARKER_BYTES: usize = 1;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;
 pub const MAX_DETAIL_CHARACTERS: usize = 256;
@@ -30,7 +38,7 @@ fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
 }
 
-fn valid_identifier(value: &str) -> bool {
+pub fn valid_identifier(value: &str) -> bool {
     (MIN_IDENTIFIER_BYTES..=MAX_IDENTIFIER_BYTES).contains(&value.len())
         && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }
@@ -102,7 +110,7 @@ impl From<RequestId> for String {
 }
 
 fn valid_protocol_text(value: &str) -> bool {
-    !value.is_empty()
+    !value.trim().is_empty()
         && value.chars().count() <= MAX_DETAIL_CHARACTERS
         && !has_forgeable_character(value)
 }
@@ -116,7 +124,8 @@ impl ProtocolText {
             .filter(|character| !has_forgeable_character(&character.to_string()))
             .take(MAX_DETAIL_CHARACTERS)
             .collect();
-        let diagnostic = if bounded.is_empty() { EMPTY_DIAGNOSTIC.to_owned() } else { bounded };
+        let diagnostic =
+            if bounded.trim().is_empty() { EMPTY_DIAGNOSTIC.to_owned() } else { bounded };
         Self::try_from(diagnostic)
     }
 }
@@ -133,19 +142,32 @@ pub enum RpcMethod {
     RepositoryTransport,
     #[serde(rename = "repository.read")]
     RepositoryRead,
+    #[serde(rename = "repository.jobProgress")]
+    RepositoryJobProgress,
+    #[serde(rename = "repository.jobCancel")]
+    RepositoryJobCancel,
     #[serde(rename = "repository.mutation")]
     RepositoryMutation,
     #[serde(rename = "host.clone")]
     HostClone,
+    #[serde(rename = "host.liveControl")]
+    HostLiveControl,
     #[serde(rename = "repository.leaseControl")]
     RepositoryLeaseControl,
     #[serde(rename = "repository.workerControl")]
     RepositoryWorkerControl,
+    #[serde(rename = "repository.agentRun")]
+    RepositoryAgentRun,
+    #[serde(rename = "repository.conflictDispatch")]
+    RepositoryConflictDispatch,
 }
 
 // Generic transports register launches by projection, never by output; NGG-243.
 pub trait RpcOperation {
     fn method(&self) -> RpcMethod;
+    fn interrupted_outcome_unknown(&self) -> bool {
+        true
+    }
     fn worker_control(&self) -> Option<&crate::remote_workers::WorkerControlOperation> {
         None
     }
@@ -178,6 +200,22 @@ pub struct ServerWelcome {
     pub daemon_version: ProtocolText,
     pub request_bytes: usize,
     pub response_bytes: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerVersionRefusal {
+    pub kind: ServerVersionRefusalKind,
+    pub server_version: u16,
+    pub client_version: u16,
+}
+
+pub const SERVER_VERSION_REFUSAL_KIND: &str = "protocolVersionRefusal";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ServerVersionRefusalKind {
+    #[serde(rename = "protocolVersionRefusal")]
+    ProtocolVersionRefusal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

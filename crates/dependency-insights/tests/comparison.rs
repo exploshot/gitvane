@@ -1,5 +1,5 @@
 use dependency_insights::cargo::{CargoAnalysisInput, CargoLockfile, analyze_cargo};
-use dependency_insights::compare::{OrderedFindingKeys, compare_dependencies};
+use dependency_insights::compare::{OrderedFindingKeys, compare_dependencies_with};
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
@@ -51,6 +51,13 @@ use dependency_insights::npm::{NpmLockfile, RegistryContext, RegistryProvenance,
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::dependency_insights::*;
 use store::advisory::{AdvisoryPackage, AdvisoryStore};
+
+fn compare_dependencies(
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> shared_errors::Result<DependencyComparison> {
+    compare_dependencies_with(base, head, None)
+}
 
 const NOW: i64 = 1_000_000;
 const BASE_VERSION: &str = "1.0.0";
@@ -224,8 +231,6 @@ fn advisory_without_severity_or_fix_renders_unknown_fields() {
 #[test]
 fn both_sides_report_the_same_bundle_revision() {
     let dir = tempfile::tempdir().expect("directory");
-    let mut state =
-        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
     let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
     let digest = provenance().bundle_revision_sha256.expect("digest");
     corpus
@@ -237,12 +242,12 @@ fn both_sides_report_the_same_bundle_revision() {
                 name: PACKAGE.into(),
                 finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
             })],
+            &[],
         )
         .expect("install");
-    corpus.update_pointer(&mut state, NOW).expect("publish");
+    corpus.update_pointer(NOW).expect("publish");
     let (base, head) = match_pair(
         &mut corpus,
-        &mut state,
         &[dependency(PACKAGE, BASE_VERSION)],
         &[dependency(PACKAGE, HEAD_VERSION)],
         NOW,
@@ -454,6 +459,44 @@ fn range_endpoints_preserve_prerelease_order_and_ignore_build_metadata() {
 }
 
 #[test]
+fn ecosystem_two_part_endpoints_match_all_boundaries() {
+    let mut advisory = finding(UNCHANGED_ID, "0.61", Some("0.63"));
+    advisory.affected_ranges[0].kind = AdvisoryRangeKind::Ecosystem;
+    advisory.fixed_versions = vec!["0.63.0".into()];
+    assert_eq!(
+        matched("0.60.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    assert_eq!(
+        matched("0.62.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    assert_eq!(
+        matched("0.63.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    advisory.affected_ranges[0].fixed = None;
+    advisory.affected_ranges[0].last_affected = Some("0.62".into());
+    advisory.fixed_versions.clear();
+    assert_eq!(
+        matched("0.62.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    advisory.affected_ranges[0].limit = Some("0.62".into());
+    assert_eq!(
+        matched("0.62.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    advisory.affected_ranges.clear();
+    advisory.affected_versions = vec!["0.20".into()];
+    assert_eq!(
+        matched("0.20.0", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    assert_eq!(matched("0.20.1", &[advisory]).status, DependencyInsightStatus::Clear);
+}
+
+#[test]
 fn invalid_last_affected_and_oversized_exact_versions_are_refused() {
     let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
     advisory.affected_ranges[0].last_affected = Some(BASE_VERSION.into());
@@ -620,4 +663,96 @@ fn invalid_exact_advisory_version_is_refused_instead_of_clear() {
     record.affected_versions = vec!["not-a-version".to_owned()];
     match_insight(&dependency(PACKAGE, BASE_VERSION), &[record], &provenance())
         .expect_err("invalid evidence cannot become clear");
+}
+
+#[test]
+fn rejected_package_marker_fails_only_its_dependency_with_osv_ids() {
+    let dir = tempfile::tempdir().expect("directory");
+    let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
+    let digest = provenance().bundle_revision_sha256.expect("digest");
+    let rejected_name = "only-rejected";
+    let clean_name = "unrelated";
+    let rejected_id = "OSV-rejected";
+    corpus
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &digest,
+            NOW,
+            [Ok(AdvisoryPackage {
+                name: PACKAGE.into(),
+                finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
+            })],
+            &[shared_types::RejectedAdvisoryPackage {
+                ecosystem: Ecosystem::CratesIo,
+                name: rejected_name.into(),
+                identifier: rejected_id.into(),
+                reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+            }],
+        )
+        .expect("install");
+    corpus.update_pointer(NOW).expect("publish");
+    let (base, head) = match_pair(
+        &mut corpus,
+        &[dependency(rejected_name, BASE_VERSION)],
+        &[dependency(clean_name, HEAD_VERSION)],
+        NOW,
+    )
+    .expect("match pair");
+    assert_eq!(base.len(), 1);
+    assert_eq!(head.len(), 1);
+    assert_eq!(base[0].status, DependencyInsightStatus::Failed);
+    assert_eq!(
+        base[0].failure_reason,
+        Some(shared_types::DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: vec![rejected_id.into()],
+        }),
+    );
+    assert_eq!(head[0].status, DependencyInsightStatus::Clear);
+    assert_eq!(head[0].failure_reason, None);
+}
+
+#[test]
+fn rejected_package_marker_fails_unresolved_registry_dependency() {
+    let dir = tempfile::tempdir().expect("directory");
+    let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
+    let digest = provenance().bundle_revision_sha256.expect("digest");
+    let rejected_name = "only-rejected";
+    let rejected_id = "OSV-rejected";
+    corpus
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &digest,
+            NOW,
+            [Ok(AdvisoryPackage {
+                name: PACKAGE.into(),
+                finding: finding(FIXED_ID, "0", Some(HEAD_VERSION)),
+            })],
+            &[shared_types::RejectedAdvisoryPackage {
+                ecosystem: Ecosystem::CratesIo,
+                name: rejected_name.into(),
+                identifier: rejected_id.into(),
+                reason_code: shared_types::AdvisoryRejectionCode::AdvisoryRecordInvalid,
+            }],
+        )
+        .expect("install");
+    corpus.update_pointer(NOW).expect("publish");
+    let mut rejected = dependency(rejected_name, BASE_VERSION);
+    rejected.resolved = None;
+    rejected.resolution_state = ResolutionState::Unresolved;
+    let mut unrelated = dependency("unrelated", BASE_VERSION);
+    unrelated.resolved = None;
+    unrelated.resolution_state = ResolutionState::Unresolved;
+    let (base, head) =
+        match_pair(&mut corpus, &[rejected], &[unrelated], NOW).expect("match unresolved pair");
+    assert_eq!(base.len(), 1);
+    assert_eq!(head.len(), 1);
+    assert_eq!(base[0].status, DependencyInsightStatus::Failed);
+    assert_eq!(
+        base[0].failure_reason,
+        Some(shared_types::DependencyInsightFailureReason::RejectedAdvisoryRecords {
+            identifiers: vec![rejected_id.into()],
+        }),
+    );
+    assert_eq!(head[0].status, DependencyInsightStatus::Unknown);
+    assert_eq!(head[0].failure_reason, None);
 }

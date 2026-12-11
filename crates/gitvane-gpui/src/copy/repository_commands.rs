@@ -1,0 +1,154 @@
+use super::GRAPH_REF_MENU_SWITCH;
+
+pub const COMMAND_FETCH: &str = "Fetch";
+pub const COMMAND_PULL: &str = "Pull";
+pub const COMMAND_PUSH: &str = "Push";
+pub const JOB_FETCHING: &str = "Fetching";
+pub const JOB_PULLING: &str = "Pulling";
+pub const JOB_PUSHING: &str = "Pushing";
+pub const JOB_LOADING_COMMAND_OPTIONS: &str = "Loading repository command options";
+pub const JOB_SAVING_COMMAND_OPTIONS: &str = "Saving repository command options";
+pub const FETCH_FAILED: &str = "Fetch failed";
+pub const PULL_FAILED: &str = "Pull failed";
+pub const PUSH_FAILED: &str = "Push failed";
+pub const PUSH_HOOK_REJECTED: &str = "Push refused by the pre-push hook";
+pub const COMMAND_OPTIONS_LOAD_FAILED: &str = "Could not load the repository command options";
+pub const COMMAND_OPTIONS_SAVE_FAILED: &str = "Could not save the repository command options";
+pub const COMMAND_OUTCOME_INVALID: &str = "The command returned invalid data";
+pub const CREDENTIAL_WARNING: &str = "Git credential helper warning";
+pub const COMMAND_BUSY: &str = "Another repository command is still running";
+pub const COMMAND_OPTIONS_UNAVAILABLE: &str = "Repository command options are not loaded yet";
+pub const COMMAND_NO_BRANCH_PULL: &str = "Check out a local branch before pulling";
+pub const COMMAND_NO_BRANCH_PUSH: &str = "Check out a local branch before pushing";
+pub const COMMAND_NO_REMOTE: &str = "No remote is configured; choose one in the options";
+pub const COMMAND_REMOTE_LABEL: &str = "Remote";
+pub const COMMAND_PRUNE_LABEL: &str = "Prune deleted remote references";
+pub const COMMAND_TAGS_LABEL: &str = "Download tags";
+pub const COMMAND_NO_VERIFY_LABEL: &str = "Skip the pre-push hook";
+pub const COMMAND_LAST_PULL: &str = "Last pull";
+pub const COMMAND_POLICY_LABEL: &str = "Integration policy";
+pub const POLICY_FAST_FORWARD_ONLY: &str = "Fast-forward only";
+pub const POLICY_MERGE: &str = "Merge upstream changes";
+pub const POLICY_REBASE: &str = "Rebase local commits";
+pub const FETCH_HINT: &str = "Download new commits and references without changing your branches.";
+pub const POLICY_FAST_FORWARD_ONLY_HINT: &str =
+    "Refuse to pull unless the branch can fast-forward.";
+pub const POLICY_MERGE_HINT: &str = "Merge the upstream into your branch, creating a merge commit.";
+pub const PULL_HINT: &str = "Fetch and integrate the current branch's configured upstream.";
+pub const PUSH_HINT: &str =
+    "Push the current local branch to the same branch name on this remote. Force push is disabled.";
+pub const PULL_UP_TO_DATE: &str = "Already up to date";
+pub const PULL_PAUSED: &str = "Pull paused for conflict resolution";
+pub const PULL_CANCELLED: &str = "Pull cancelled";
+pub const TRANSPORT_OUTCOME_UNKNOWN: &str =
+    "The remote connection dropped before the result arrived; the view was reloaded";
+pub const PULL_CANCEL_FAILED: &str = "Could not cancel the pull";
+pub const COMMAND_CANCEL_PULL: &str = "Cancel pull";
+pub const PULL_REBASE_HINT: &str =
+    "Replay local commits on the upstream. A conflict restores the branch.";
+pub const PULL_DETACHED: &str = "Check out a local branch before pulling.";
+pub const PUSH_DETACHED: &str = "Check out a local branch before pushing.";
+
+pub fn command_submit(label: &str, remote: Option<&str>) -> String {
+    match remote {
+        Some(name) => format!("{label} {name}"),
+        None => label.to_owned(),
+    }
+}
+
+pub fn remote_ref(remote: &str, branch: &str) -> String {
+    format!("{remote}/{branch}")
+}
+
+pub fn remotes_count_label(count: usize) -> String {
+    let noun = if count == 1 { "remote" } else { "remotes" };
+    format!("{count} {noun}")
+}
+
+pub fn pull_upstream(upstream: &str) -> String {
+    format!("Upstream reference: {upstream}")
+}
+
+pub fn pull_previous(oid: &str) -> String {
+    format!("Previous commit: {oid}")
+}
+
+pub fn pull_target(oid: &str) -> String {
+    format!("Fetched commit: {oid}")
+}
+pub const PULL_REFUSED: &str = "Pull refused";
+pub const REFUSAL_MISSING_UPSTREAM: &str = "the branch has no upstream";
+pub const REFUSAL_DETACHED_HEAD: &str = "HEAD is detached";
+pub const REFUSAL_DIRTY_WORKTREE: &str = "the working tree has uncommitted changes";
+pub const REFUSAL_OPERATION_IN_PROGRESS: &str = "another operation is in progress";
+pub const REFUSAL_DIVERGED: &str = "local and upstream history diverged";
+pub const REFUSAL_HEAD_CHANGED: &str = "HEAD changed during the pull";
+pub const REFUSAL_UNRELATED_HISTORIES: &str = "histories are unrelated";
+pub const PUSH_TRACKING_REF_STALE: &str =
+    "Push succeeded, but the local remote-tracking ref is stale. Fetch to refresh it.";
+
+pub fn pull_done(status: &str) -> String {
+    format!("Pull finished: {status}")
+}
+
+pub fn pull_refusal(reason: &str) -> String {
+    format!("{PULL_REFUSED}: {reason}")
+}
+
+pub fn remote_failure_detail(remote: &str, error: &impl std::fmt::Display) -> String {
+    format!("{remote}: {error}")
+}
+
+pub fn fetch_done(remote: &str, updates: usize) -> String {
+    format!("Fetched {remote}: {updates} reference updates")
+}
+
+pub fn push_done(branch: &str, remote: &str) -> String {
+    format!("Pushed {branch} to {remote}")
+}
+
+pub fn push_ignored_hook(path: &str) -> String {
+    format!("The '{path}' hook was ignored because it's not set as executable.")
+}
+
+pub fn command_options_of(label: &str) -> String {
+    format!("{label} options")
+}
+
+pub fn with_shortcut(label: &str, chord: &str) -> String {
+    format!("{label} ({chord})")
+}
+
+pub const TOOLBAR_COMMIT: &str = "Commit";
+pub const BRANCH_MENU: &str = "Branch actions";
+pub const NETWORK_MENU: &str = "Remote repository actions";
+pub const MENU_NEW_BRANCH: &str = "New branch…";
+pub const MENU_REBASE_INTERACTIVE: &str = "Rebase interactively…";
+pub const MENU_COMPARE_WITH_CURRENT: &str = "Compare with current commit";
+pub const COMPARE_NEEDS_REVISIONS: &str = "Enter both revisions to compare";
+pub const COMPARE_REVISION_TOO_LONG: &str = "That revision is too long";
+pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the current HEAD";
+pub const MENU_DELETE_BRANCH: &str = "Delete branch…";
+pub const VIEW_HISTORY: &str = "History";
+pub const VIEW_MENU: &str = "More repository views";
+pub const VIEW_PRS: &str = "PRs";
+pub const SWITCH_REPOSITORY: &str = "Switch repository";
+pub const SWITCHER_CHECKOUT: &str = "Check out branch";
+pub const BRANCH_SWITCHER_HINT: &str = "Local branches · branches in use open their worktree.";
+
+pub fn repository_switcher_tooltip(name: &str, path: &str) -> String {
+    format!("{SWITCH_REPOSITORY}\n{name}\n{path}")
+}
+
+pub fn branch_switcher_tooltip(label: &str) -> String {
+    format!("{GRAPH_REF_MENU_SWITCH}\n{label}")
+}
+
+pub fn worktree_choice_tooltip(name: &str, path: &str) -> String {
+    format!("{name}\n{path}")
+}
+pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
+pub const BRANCH_DETACHED: &str = "detached";
+pub const BRANCHES_LABEL: &str = "Branches";
+pub const NO_REMOTES: &str = "No remotes";
+pub const NO_BRANCHES: &str = "No branches";

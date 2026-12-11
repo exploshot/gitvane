@@ -1,0 +1,3255 @@
+use std::borrow::Cow;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Instant;
+
+use gitvane_core::issue_intake::{IssueCursor, IssueScope};
+use gpui::prelude::*;
+use gpui::{
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Deferred, DispatchPhase, Div, Entity,
+    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Subscription, WeakEntity,
+    Window, canvas, point, px,
+};
+use gpui_base::v_flex;
+use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
+
+use crate::atoms::{
+    ActionHandler, ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px,
+    jump_to_row, keep_top, muted_text, press_if, split_pane_handle,
+};
+use crate::copy;
+use crate::element_ids::{
+    KEY_ESCAPE, REVIEW_COMPOSER_CANCEL_ID, REVIEW_COMPOSER_FIELD_ID, REVIEW_COMPOSER_NOW_ID,
+    REVIEW_COMPOSER_SAVE_ID, REVIEW_COMPOSER_SUGGEST_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_PREVIEW_INSTALL_CONFIRMATION, REVIEW_SIDE_HANDLE_ID, REVIEW_TREE_HANDLE_ID,
+};
+use crate::instrumentation::{
+    CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
+};
+use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
+};
+use crate::model::{
+    BannerSurface, BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget,
+    CommitCard, ComposerSurface, ConstellationSession, DependencyAction, DependencyInsightsModel,
+    DependencySettled, DiffEffect, DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor,
+    LineRange, MarkChange, OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState,
+    ProviderReviewModel, PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts,
+    ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
+    ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
+    ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail, is_browsable,
+    node_file, ownership_window_start, patch_download_name, refused, sync_outcome, thread_slot,
+};
+use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
+use crate::molecules::{
+    CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent,
+    dependency_banner, draft_editor, hovercard_host, keyed_hover, preview_runtime_hovercard,
+};
+use crate::organisms::{
+    CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
+    DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
+    PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
+    ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
+    discard_confirmation, node_canvas, revert_hunk_action, review_submit_dialog, review_workspace,
+    scrim_modal, stack_modal, step_hunk,
+};
+use crate::picker::picked_save_path;
+use crate::pull_requests::ProviderRequestMode;
+use crate::runtime::review_hotspots::LinkedRepository;
+use crate::runtime::{RepositoryRuntime, RuntimeFuture};
+use crate::theme;
+use crate::views::diff_images::load_diff_images;
+use crate::views::{
+    RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
+    pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
+};
+use providers::contract::capability::CapabilityOutcome;
+use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
+use review_analysis::WalkUnit;
+use shared_types::provider::{
+    ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
+};
+use shared_types::{
+    DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
+};
+use tokio::sync::{mpsc, watch};
+
+const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
+const LOCAL_REVIEW_FILES_FALLBACK: &str =
+    "local review files unavailable, paging provider files instead";
+
+#[derive(Clone, Copy)]
+enum Advance {
+    File(usize),
+    Card { unit: usize, from: Option<usize> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ReviewNotice {
+    FilesCapped,
+    ImageUnlinked,
+}
+
+#[derive(PartialEq)]
+enum CheckJump {
+    AtTop,
+    FirstError,
+}
+
+pub enum ReviewEvent {
+    Closed,
+    OpenRepository,
+    OpenReview(ReviewTarget),
+    OpenPreview { common: PathBuf, number: u64 },
+    PullRequestsResynced(ProviderRepository),
+    OpenDependencySettings,
+}
+
+fn requires_linked_repository(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::RepositoryNotInSession { .. }
+            | Error::ReviewCapture { reason: ReviewCaptureRejection::LocalRepositoryRequired }
+    )
+}
+
+pub struct ReviewView {
+    runtime: RepositoryRuntime,
+    messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+    model: ProviderReviewModel,
+    drafts: ReviewDrafts,
+    thread_compose: Option<ThreadCompose>,
+    confirming_pending_delete: bool,
+    threads_writing: HashSet<WriteKey>,
+    scroll: ScrollHandle,
+    tree_scroll: ScrollHandle,
+    side_scroll: ScrollHandle,
+    close_focus: FocusHandle,
+    diff_focused: bool,
+    submit_focus: FocusHandle,
+    tree: SplitLayout,
+    side: SplitLayout,
+    drag: Option<SplitDrag>,
+    autoscroll_at: Option<Instant>,
+    escape_watch: Option<Subscription>,
+    loading: bool,
+    linked: Option<LinkedRepository>,
+    noticed: HashSet<ReviewNotice>,
+    credential_pending: bool,
+    overflow_open: bool,
+    verdict_menu_open: bool,
+    issue_read: u64,
+    issue_writes_pending: usize,
+    mode: ReviewMode,
+    constellation: ConstellationSession,
+    card_range: LineRange,
+    card_hunks: HashMap<usize, Vec<DiffLine>>,
+    constellation_generation: u64,
+    constellation_clock: Option<StartupClock>,
+    constellation_head: Option<String>,
+    canvas_bounds: CanvasBounds,
+    canvas_focus: FocusHandle,
+    analysis: Option<ReviewIntent>,
+    analysis_groups: ReviewGroups,
+    stack: ReviewStackNav,
+    stack_open: bool,
+    ownership: OwnershipGapsModel,
+    saving_marks: bool,
+    check_log: Option<CheckLog>,
+    check_jump: CheckJump,
+    check_log_scroll: ScrollHandle,
+    check_log_generation: u64,
+    check_log_find: Option<SearchInput>,
+    check_log_find_focus_pending: bool,
+    check_log_focus: FocusHandle,
+    check_log_focus_pending: bool,
+    ci: Option<CiInsightsBody>,
+    ci_generation: u64,
+    preview_runtime: PreviewRuntimeState,
+    preview_card: CommitCard,
+    install_confirm: bool,
+    repository: Option<WeakEntity<RepositoryView>>,
+    repository_watch: Option<Subscription>,
+    dependencies: DependencyInsightsModel,
+    dependency_card: CommitCard,
+    files_settled: bool,
+}
+
+impl EventEmitter<ReviewEvent> for ReviewView {}
+
+tracked_view!(ReviewView);
+
+impl ReviewView {
+    pub fn new(
+        runtime: RepositoryRuntime,
+        target: ReviewTarget,
+        messages: Entity<MessageCentre>,
+        jobs: Entity<BackgroundJobs>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self {
+            runtime,
+            messages,
+            jobs,
+            model: ProviderReviewModel::new(target),
+            drafts: ReviewDrafts::default(),
+            thread_compose: None,
+            confirming_pending_delete: false,
+            threads_writing: HashSet::new(),
+            scroll: ScrollHandle::new(),
+            tree_scroll: ScrollHandle::new(),
+            side_scroll: ScrollHandle::new(),
+            close_focus: cx.focus_handle(),
+            diff_focused: false,
+            submit_focus: cx.focus_handle(),
+            tree: SplitLayout::new(SplitSide::ReviewTree),
+            side: SplitLayout::new(SplitSide::ReviewSide),
+            drag: None,
+            autoscroll_at: None,
+            escape_watch: None,
+            loading: false,
+            linked: None,
+            noticed: HashSet::new(),
+            credential_pending: false,
+            overflow_open: false,
+            verdict_menu_open: false,
+            issue_read: 0,
+            issue_writes_pending: 0,
+            mode: ReviewMode::Files,
+            constellation: ConstellationSession::default(),
+            card_range: LineRange::default(),
+            card_hunks: HashMap::new(),
+            constellation_generation: 0,
+            constellation_clock: None,
+            constellation_head: None,
+            canvas_bounds: Rc::new(Cell::new(Rect::default())),
+            canvas_focus: cx.focus_handle(),
+            analysis: None,
+            analysis_groups: ReviewGroups::default(),
+            stack: ReviewStackNav::default(),
+            stack_open: false,
+            ownership: OwnershipGapsModel::default(),
+            saving_marks: false,
+            check_log: None,
+            check_jump: CheckJump::AtTop,
+            check_log_scroll: ScrollHandle::new(),
+            check_log_generation: 0,
+            check_log_find: None,
+            check_log_find_focus_pending: false,
+            check_log_focus: cx.focus_handle(),
+            check_log_focus_pending: false,
+            ci: None,
+            ci_generation: 0,
+            preview_runtime: PreviewRuntimeState::default(),
+            preview_card: CommitCard::default(),
+            install_confirm: false,
+            repository: None,
+            repository_watch: None,
+            dependencies: DependencyInsightsModel::default(),
+            dependency_card: CommitCard::default(),
+            files_settled: false,
+        };
+        view.load(cx);
+        view.load_constellation(cx);
+        view.probe_preview_runtime(cx);
+        view
+    }
+
+    fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
+    }
+
+    fn repository(
+        &self,
+        summary: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<ProviderRepository> {
+        match self.model.target().repository() {
+            Ok(repository) => Some(repository),
+            Err(error) => {
+                self.report(summary, &error, cx);
+                None
+            }
+        }
+    }
+
+    fn absorb_files(&mut self, cx: &mut Context<Self>) {
+        let drawable = self.readable_files(0, cx);
+        self.constellation.set_drawable(drawable);
+    }
+
+    fn absorb_appended_files(&mut self, from: usize, cx: &mut Context<Self>) {
+        let drawable = self.readable_files(from, cx);
+        self.constellation.extend_drawable(drawable);
+    }
+
+    fn readable_files(&self, from: usize, cx: &mut Context<Self>) -> HashSet<String> {
+        let (drawable, errors) = self.model.hunk_readability(from);
+        for error in errors {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+        }
+        drawable
+    }
+
+    fn report_ci_failure(&mut self, cx: &mut Context<Self>) {
+        if let Some(error) = self.model.take_ci_failure() {
+            self.report(copy::REVIEW_CI_FINISHED_FAILED, &error, cx);
+        }
+    }
+
+    fn report_diagnostics(&self, title: &str, lines: &[String], cx: &mut Context<Self>) {
+        if !lines.is_empty() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_lines(MessageSeverity::Warning, title, lines, cx)
+            });
+        }
+    }
+
+    fn report_review_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
+        if lines.is_empty() {
+            return;
+        }
+        let target = self.model.target();
+        let group = format!("{REVIEW_DIAGNOSTICS_GROUP}{}#{}", target.full_path, target.number);
+        let key = MessageKey::bare(group, MessageKind::PullRequestNotice);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed_lines_in(
+                key,
+                MessageSeverity::Warning,
+                None,
+                copy::REVIEW_DIAGNOSTICS,
+                lines,
+                cx,
+            )
+        });
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        let generation = self.model.begin();
+        self.files_settled = false;
+        self.load_drafts(cx);
+        self.loading = true;
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.loading = false;
+            self.model.fail(generation);
+            return;
+        };
+        let loading = self.runtime.provider_review(repository, self.model.target().number);
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW, loading, cx, move |view, outcome, cx| {
+            if view.model.admits(generation) {
+                view.loading = false;
+                view.credential_pending = matches!(
+                    &outcome,
+                    Err(Error::CredentialStoreUnavailable {
+                        reason: CredentialStoreUnavailableReason::PromptPending
+                    })
+                );
+            }
+            match outcome {
+                Ok(detail) => {
+                    let diagnostics: Vec<String> = detail
+                        .diagnostics
+                        .iter()
+                        .map(|diagnostic| diagnostic.message.clone())
+                        .collect();
+                    let applied = view.model.apply(generation, detail);
+                    if !matches!(applied, Ok(false)) {
+                        view.report_review_diagnostics(&diagnostics, cx);
+                    }
+                    match applied {
+                        Ok(true) => {
+                            view.report_ci_failure(cx);
+                            view.select(0, cx);
+                            view.absorb_files(cx);
+                            view.reconcile_constellation_head(cx);
+                            view.load_comments(generation, cx);
+                            view.load_events(generation, cx);
+                            view.load_review_marks(false, cx);
+                            view.load_stored_issues(generation, cx);
+                            view.load_linked_repository(cx);
+                        }
+                        Ok(false) => {}
+                        Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+                    }
+                }
+                Err(error) => {
+                    if view.model.fail(generation) {
+                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
+                    }
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    fn reload_drafts_if_pending(&mut self, cx: &mut Context<Self>) {
+        if self.drafts.take_reload() {
+            self.load_drafts(cx);
+        }
+    }
+
+    fn load_drafts(&mut self, cx: &mut Context<Self>) {
+        let Some(generation) = self.drafts.begin_load() else {
+            return;
+        };
+        let loading = self.runtime.load_review_drafts(self.model.target().workspace_review());
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_DRAFTS,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(snapshot) => {
+                    view.drafts.apply(generation, snapshot);
+                    view.drafts_changed();
+                    if let Some(error) = view.drafts.draft_marks().rejected.first() {
+                        view.report(copy::REVIEW_DRAFT_MARKS_FAILED, error, cx);
+                    }
+                }
+                Err(error) => {
+                    if view.drafts.fail(generation) {
+                        view.report(copy::REVIEW_DRAFTS_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        if gesture == RangeGesture::Clear {
+            self.autoscroll_at = None;
+            self.cancel_draft_composer();
+            cx.notify();
+        } else {
+            let target = self.model.diff_mut().range_gesture(gesture);
+            self.compose(target, ComposerSurface::Diff, cx);
+        }
+    }
+
+    fn card_range_gesture(&mut self, gesture: RangeGesture, cx: &mut Context<Self>) {
+        let source = CardLines { constellation: &self.constellation, hunks: &self.card_hunks };
+        let target = self.card_range.apply(&source, gesture);
+        self.compose(target, ComposerSurface::Dialog, cx);
+    }
+
+    fn range_held(&self) -> bool {
+        self.model.diff().range_held() || self.card_range.held()
+    }
+
+    fn refuse_open_edit(&mut self, summary: &'static str, cx: &mut Context<Self>) -> bool {
+        let open = self.drafts.inline_open();
+        if open {
+            let error = Error::Validation { reason: copy::REVIEW_DRAFT_COMPOSER_OPEN.to_owned() };
+            self.report(summary, &error, cx);
+        }
+        open
+    }
+
+    fn compose(
+        &mut self,
+        target: Option<CommentTarget>,
+        surface: ComposerSurface,
+        cx: &mut Context<Self>,
+    ) {
+        if target.is_some() && self.refuse_open_edit(copy::REVIEW_DRAFT_SAVE_FAILED, cx) {
+            return;
+        }
+        if let Some(target) = target.filter(|_| self.drafts.can_comment()) {
+            self.drafts.compose(target, surface);
+            self.model.form_mut().close();
+            self.drafts_changed();
+        }
+        cx.notify();
+    }
+
+    fn card_notes(&self, unit: &WalkUnit) -> Vec<CardNote> {
+        let Some(range) = unit.lines else {
+            return Vec::new();
+        };
+        self.drafts.notes_on(&unit.path, range)
+    }
+
+    fn card_threads(&self, unit: &WalkUnit) -> Vec<CardThread> {
+        match unit.lines {
+            Some(range) => self.model.threads_on(&unit.path, range),
+            None => Vec::new(),
+        }
+    }
+
+    fn card_review(&self, unit: &WalkUnit) -> CardReview {
+        CardReview {
+            progress: self
+                .model
+                .marks_available()
+                .then(|| self.model.marks().progress(&unit.nodes)),
+            notes: self.card_notes(unit),
+            threads: self.card_threads(unit),
+            saving: self.saving_marks,
+            range: self.card_range,
+        }
+    }
+
+    fn revert_target(&self) -> Option<DiffTarget> {
+        let request = self.model.request()?;
+        let new_sha = request.head_oid.clone();
+        Some(match &request.base_oid {
+            Some(old_sha) => DiffTarget::TreeToTree { old_sha: old_sha.clone(), new_sha },
+            None => DiffTarget::EmptyTreeToTree { new_sha },
+        })
+    }
+
+    fn revert_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            return;
+        };
+        let operation = self
+            .revert_target()
+            .and_then(|target| self.model.diff().revert_operation(&target, file, hunk));
+        let Some(operation) = operation else {
+            return;
+        };
+        let reverting = self.runtime.mutate_all(path, vec![operation]);
+        self.spawn_tracked(copy::JOB_REVERTING_HUNK, reverting, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::HUNK_REVERT_FAILED, &error, cx);
+            }
+        });
+    }
+
+    fn revert_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
+        let entity = cx.entity();
+        (self.linked.is_some() && self.revert_target().is_some())
+            .then(|| revert_hunk_action(entity, Self::revert_hunk))
+    }
+
+    fn save_draft_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(head) = self.current_head() else {
+            return;
+        };
+        let base = self.model.request().and_then(|request| request.base_oid.clone());
+        let save = match self.drafts.begin_save(base, head) {
+            Ok(save) => save,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx),
+        };
+        let saving =
+            self.runtime.save_review_draft_comment(self.model.target().workspace_review(), save);
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_DRAFT, saving, cx, |view, outcome, cx| {
+            let added = view.drafts.composer().is_some();
+            let resave = match view.drafts.finish_save(outcome) {
+                Ok(()) => {
+                    if added {
+                        view.model.diff_mut().clear_range();
+                        view.card_range.clear();
+                    }
+                    view.drafts.inline_open()
+                }
+                Err(error) => {
+                    view.report(copy::REVIEW_DRAFT_SAVE_FAILED, &error, cx);
+                    false
+                }
+            };
+            view.drafts_changed();
+            view.reload_drafts_if_pending(cx);
+            if resave {
+                view.save_draft_comment(cx);
+            }
+        });
+    }
+
+    fn delete_draft_comment(&mut self, index: usize, cx: &mut Context<Self>) {
+        let id = match self.drafts.begin_delete(index) {
+            Ok(id) => id,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx),
+        };
+        let deleting = self.runtime.delete_review_draft_comment(id.clone());
+        self.spawn_tracked(
+            copy::JOB_DELETING_REVIEW_DRAFT,
+            deleting,
+            cx,
+            move |view, outcome, cx| {
+                if let Err(error) = view.drafts.finish_delete(&id, outcome) {
+                    view.report(copy::REVIEW_DRAFT_DELETE_FAILED, &error, cx);
+                }
+                view.drafts_changed();
+                view.reload_drafts_if_pending(cx);
+            },
+        );
+    }
+
+    fn recover_draft(&mut self, action: DraftRecoveryAction, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_DRAFT_RECOVERY_FAILED, cx) else {
+            return;
+        };
+        let number = self.model.target().number;
+        let request = match self.drafts.begin_recovery(action, repository, number) {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => return self.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
+        };
+        let recovering = self.runtime.recover_review_draft(request);
+        self.spawn_tracked(
+            copy::JOB_RECOVERING_REVIEW_DRAFT,
+            recovering,
+            cx,
+            |view, outcome, cx| {
+                view.drafts.finish_operation();
+                match outcome {
+                    Ok(Some(detail)) => view.messages.update(cx, |messages, cx| {
+                        messages.push_lines(
+                            MessageSeverity::Info,
+                            copy::REVIEW_DRAFT_RECONCILED,
+                            &[detail],
+                            cx,
+                        )
+                    }),
+                    Ok(None) => {}
+                    Err(error) => view.report(copy::REVIEW_DRAFT_RECOVERY_FAILED, &error, cx),
+                }
+                view.reload_drafts_if_pending(cx);
+            },
+        );
+    }
+
+    fn drafts_changed(&mut self) {
+        let optional = self.drafts.count() > 0;
+        self.model.form_mut().set_summary_optional(optional);
+        self.model.diff_mut().set_draft_marks(self.drafts.draft_marks().anchors);
+        let anchor = self.drafts.diff_composer().map(DraftComposer::anchor);
+        self.model.diff_mut().set_composer(anchor);
+    }
+
+    fn cancel_draft_composer(&mut self) {
+        self.drafts.close_composer();
+        if self.drafts.composer().is_none() {
+            self.model.diff_mut().clear_range();
+            self.card_range.clear();
+        }
+        self.drafts_changed();
+    }
+
+    fn discard_draft_composer(&mut self, cx: &mut Context<Self>) {
+        let unsaved = self
+            .drafts
+            .diff_composer()
+            .is_some_and(|composer| !composer.saving() && !composer.body().trim().is_empty());
+        self.cancel_draft_composer();
+        if unsaved {
+            self.messages
+                .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_DRAFT_DISCARDED, cx));
+        }
+    }
+
+    fn load_remaining_files(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.model.pending_files_cursor().is_none() {
+            self.files_settled = true;
+            self.load_dependencies(cx);
+            return;
+        }
+        if self.linked.is_some() {
+            self.model.mark_files_capped();
+            self.files_settled = true;
+            self.load_dependencies(cx);
+            return;
+        }
+        self.page_provider_files(generation, cx);
+    }
+
+    fn page_provider_files(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
+        else {
+            return;
+        };
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.files_settled = true;
+            self.load_dependencies(cx);
+            return;
+        };
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
+        let loading = self.runtime.provider_review_remaining_files(
+            repository,
+            self.model.target().number,
+            head,
+            cursor,
+            self.model.file_count(),
+            pages,
+        );
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_REVIEW_FILES, cx));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut append_failed = false;
+            while let Some(mut batch) = arrivals.recv().await {
+                while let Ok(page) = arrivals.try_recv() {
+                    batch.extend(page);
+                }
+                let Some(view) = this.upgrade() else { break };
+                let (current, failed) = view.update(cx, |view, cx| {
+                    let from = view.model.file_count();
+                    let outcome = view.model.append_files(generation, batch);
+                    let current = matches!(outcome, Ok(true));
+                    if current {
+                        view.absorb_appended_files(from, cx);
+                        view.report_files_progress(job, view.model.files_progress(), cx);
+                    }
+                    let failed = match outcome {
+                        Ok(_) => false,
+                        Err(error) => {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                            true
+                        }
+                    };
+                    cx.notify();
+                    (current, failed)
+                });
+                if !current {
+                    append_failed = failed;
+                    break;
+                }
+            }
+            drop(arrivals);
+            let outcome = loading.await;
+            let finished = match &outcome {
+                Ok(_) if !append_failed => JobOutcome::Finished,
+                _ => JobOutcome::Failed,
+            };
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.admits(generation) {
+                        if !append_failed {
+                            match outcome {
+                                Ok(true) => view.report_files_capped(job, cx),
+                                Ok(false) => {}
+                                Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                            }
+                        }
+                        view.files_settled = true;
+                        view.load_dependencies(cx);
+                    }
+                    cx.notify();
+                });
+            }
+            settle(&jobs, &messages, job, finished, cx);
+        })
+        .detach();
+    }
+
+    fn report_files_progress(
+        &self,
+        job: u64,
+        progress: shared_errors::Result<(u32, Option<u32>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let reported = progress.and_then(|(loaded, total)| {
+            self.jobs.update(cx, |jobs, cx| jobs.report(job, loaded, total, cx))
+        });
+        if let Err(error) = reported {
+            self.report(copy::REVIEW_FILES_FAILED, &error, cx);
+        }
+    }
+
+    fn report_files_capped(&mut self, job: u64, cx: &mut Context<Self>) {
+        let capped = self.model.files_progress().map(|(loaded, _)| (loaded, Some(loaded)));
+        self.report_files_progress(job, capped, cx);
+        self.model.mark_files_capped();
+        self.complete_capped_files(cx);
+    }
+
+    fn repository_unlinked(&self) -> bool {
+        self.linked.is_none() && self.stack == ReviewStackNav::Unlinked
+    }
+
+    fn notice_once(&mut self, notice: ReviewNotice, line: String, cx: &mut Context<Self>) {
+        if self.noticed.insert(notice) {
+            self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+        }
+    }
+
+    fn complete_capped_files(&mut self, cx: &mut Context<Self>) {
+        let local = self
+            .linked
+            .as_ref()
+            .map(|linked| linked.path.clone())
+            .and_then(|path| self.model.take_local_inventory().map(|range| (path, range)));
+        match local {
+            Some((path, (base, head))) => self.load_local_files(path, base, head, cx),
+            None if self.model.files_capped()
+                && (self.linked.is_some() || self.repository_unlinked()) =>
+            {
+                self.notice_files_capped(cx)
+            }
+            None => {}
+        }
+    }
+
+    fn notice_files_capped(&mut self, cx: &mut Context<Self>) {
+        let loaded = self.model.file_count() as u64;
+        let missing = match self.model.changed_file_total() {
+            Some(total) if total <= loaded => return,
+            total => total.map(|total| total - loaded),
+        };
+        let line = copy::review_files_capped(missing, GITHUB_REVIEW_FILES_PAGE_CEILING);
+        self.notice_once(ReviewNotice::FilesCapped, line, cx);
+    }
+
+    fn load_local_files(
+        &mut self,
+        path: PathBuf,
+        base: String,
+        head: String,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.model.generation();
+        let loading = self.runtime.review_files(path, base, head);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_FILES,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                let from = view.model.file_count();
+                match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
+                    Ok(true) => view.absorb_appended_files(from, cx),
+                    Ok(false) => {}
+                    Err(error)
+                        if view.model.admits(generation)
+                            && view.model.pending_files_cursor().is_some() =>
+                    {
+                        tracing::warn!(%error, "{LOCAL_REVIEW_FILES_FALLBACK}");
+                        view.page_provider_files(generation, cx)
+                    }
+                    Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn settle_linked_repository(&mut self, cx: &mut Context<Self>) {
+        self.complete_capped_files(cx);
+        self.load_local_diff(cx);
+    }
+
+    fn load_linked_repository(&mut self, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.review_repository_path(self.model.target().workspace_review());
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_REPOSITORY,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(Some(linked)) => {
+                        let path = linked.path.clone();
+                        view.linked = Some(linked);
+                        view.load_review_hotspots(path.clone(), cx);
+                        view.load_review_stack(path.clone(), cx);
+                        view.load_ownership_gaps(path, cx);
+                        view.load_dependencies(cx);
+                    }
+                    Ok(None) => {
+                        view.linked = None;
+                        view.stack = ReviewStackNav::Unlinked;
+                        view.ownership.reset();
+                    }
+                    Err(error) => {
+                        view.linked = None;
+                        view.stack = ReviewStackNav::Failed;
+                        view.ownership.reset();
+                        view.report(copy::REVIEW_REPOSITORY_LOAD_FAILED, &error, cx);
+                    }
+                }
+                view.load_remaining_files(generation, cx);
+                view.settle_linked_repository(cx);
+            },
+        );
+    }
+
+    fn load_review_stack(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.read_stack_listing(path);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_STACK,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(listing) => {
+                        view.stack =
+                            ReviewStackNav::from_stacks(&listing.stacks, view.model.target());
+                    }
+                    Err(error) => {
+                        view.stack = ReviewStackNav::Failed;
+                        view.report(copy::REVIEW_STACK_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    fn load_ownership_gaps(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.ownership.begin();
+        self.read_ownership_gaps(generation, path, true, cx);
+    }
+
+    fn read_ownership_gaps(
+        &mut self,
+        generation: u64,
+        path: PathBuf,
+        tracked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let loading = self.runtime.ownership_gaps(path.clone(), ownership_window_start());
+        let label = tracked.then_some(copy::JOB_LOADING_OWNERSHIP);
+        self.spawn_tracked(label, loading, cx, move |view, outcome, cx| {
+            match view.ownership.apply(generation, outcome) {
+                OwnershipEffect::Stale | OwnershipEffect::Settled => {}
+                OwnershipEffect::Building => view.retry_ownership_gaps(generation, path, cx),
+                OwnershipEffect::Unavailable(reason) => view.messages.update(cx, |messages, cx| {
+                    messages.report_ownership_unavailable(&path, reason, cx);
+                }),
+            }
+        });
+    }
+
+    fn copy_to_clipboard(&self, text: String, announcement: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Info, announcement, None, None, cx)
+        });
+    }
+
+    fn copy_check_log(&mut self, cx: &mut Context<Self>) {
+        let copied = self.check_log.as_ref().map_or_else(
+            || {
+                Err(Error::Validation {
+                    reason: copy::REVIEW_CHECK_LOG_COPY_UNAVAILABLE.to_owned(),
+                })
+            },
+            |log| log.copyable_text().map(|text| (text, log.truncated())),
+        );
+        match copied {
+            Ok((text, truncated)) => {
+                let announcement = if truncated {
+                    copy::REVIEW_CHECK_LOG_COPIED_TRUNCATED
+                } else {
+                    copy::REVIEW_CHECK_LOG_COPIED
+                };
+                self.copy_to_clipboard(text, announcement.to_owned(), cx);
+            }
+            Err(error) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
+        }
+    }
+
+    fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
+        let name = match self.model.branch_name(side) {
+            Ok(name) => name.to_owned(),
+            Err(error) => {
+                self.report(copy::REVIEW_BRANCH_COPY_FAILED, &error, cx);
+                return;
+            }
+        };
+        let announcement = copy::review_branch_copied(&escape_control(&name));
+        self.copy_to_clipboard(name, announcement, cx);
+        let generation = self.model.mark_branch_copied(side);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::REVIEW_BRANCH_COPIED_DURATION).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.model.clear_branch_copied(generation) {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::OWNERSHIP_RETRY_INTERVAL).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.ownership.admits(generation) {
+                        view.read_ownership_gaps(generation, path, false, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_review_hotspots(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.load_review_hotspots(path);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_HOTSPOTS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.model.admits(generation)
+                    && let Err(error) =
+                        outcome.and_then(|hotspots| view.model.apply_hotspots(hotspots))
+                {
+                    view.report(copy::REVIEW_HOTSPOTS_LOAD_FAILED, &error, cx);
+                }
+            },
+        );
+    }
+
+    fn load_comments(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_COMMENTS_FAILED, cx) else {
+            if let Err(error) = self.model.fail_comments(generation) {
+                self.report(copy::REVIEW_COMMENTS_FAILED, &error, cx);
+            }
+            return;
+        };
+        let loading = self.runtime.provider_review_comments(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_COMMENTS,
+            loading,
+            cx,
+            move |view, outcome, cx| match view.model.apply_comments(generation, outcome) {
+                Ok(refusals) => refusals
+                    .into_iter()
+                    .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
+                Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
+            },
+        );
+    }
+
+    fn load_events(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_EVENTS_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review_events(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_TIMELINE,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(CapabilityOutcome::Available(timeline)) => {
+                        if let Err(error) = view.model.apply_events(generation, &timeline) {
+                            view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
+                        }
+                    }
+                    Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
+                        view.report_diagnostics(copy::REVIEW_EVENTS_UNAVAILABLE, &[detail], cx);
+                    }
+                    Err(error) => view.report(copy::REVIEW_EVENTS_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn load_stored_issues(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.issue_read += 1;
+        let read = self.issue_read;
+        let loading = self.runtime.pull_request_issues(self.model.target().clone());
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_ISSUES,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(keys) => {
+                        if view.issue_read == read && view.issue_writes_pending == 0 {
+                            view.model.apply_stored_issues(keys);
+                        }
+                    }
+                    Err(error) => view.report(copy::REVIEW_ISSUES_LOAD_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn load_issue_options(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            let error = Error::Validation { reason: copy::REVIEW_ISSUES_NOT_LINKED.to_owned() };
+            self.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx);
+            return;
+        };
+        let generation = self.model.generation();
+        let loading = self.runtime.issue_listing(path, IssueScope::default(), IssueCursor::new());
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_ISSUE_OPTIONS,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if !view.model.admits(generation) {
+                    return;
+                }
+                match outcome {
+                    Ok(listing) => {
+                        if let Some(detail) =
+                            failure_detail(&listing.failures, &listing.connections)
+                        {
+                            view.messages.update(cx, |messages, cx| {
+                                messages.push(
+                                    copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED,
+                                    Some(detail),
+                                    cx,
+                                )
+                            });
+                        }
+                        view.model.apply_issue_options(listing.issues);
+                    }
+                    Err(error) => view.report(copy::REVIEW_ISSUE_OPTIONS_LOAD_FAILED, &error, cx),
+                }
+            },
+        );
+    }
+
+    fn toggle_issue(&mut self, key: String, link: bool, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        self.issue_writes_pending += 1;
+        let saving = self.runtime.set_pull_request_issue(self.model.target().clone(), key, link);
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_ISSUE, saving, cx, move |view, outcome, cx| {
+            view.issue_writes_pending = view.issue_writes_pending.saturating_sub(1);
+            if let Err(error) = outcome
+                && view.model.admits(generation)
+            {
+                view.report(copy::REVIEW_ISSUE_SAVE_FAILED, &error, cx);
+            }
+            if view.issue_writes_pending == 0 {
+                let current = view.model.generation();
+                view.load_stored_issues(current, cx);
+            }
+        });
+    }
+
+    fn load_review_marks(&mut self, release_saving: bool, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let loading = self.runtime.review_marks_snapshot(self.model.target().workspace_review());
+        self.spawn_tracked(Option::<&str>::None, loading, cx, move |view, outcome, cx| {
+            if release_saving {
+                view.saving_marks = false;
+            }
+            if view.model.admits(generation)
+                && let Err(error) =
+                    outcome.and_then(|snapshot| view.model.apply_marks_snapshot(snapshot))
+            {
+                view.report(copy::REVIEW_MARKS_LOAD_FAILED, &error, cx);
+            }
+        });
+    }
+
+    fn toggle_reviewed(&mut self, cx: &mut Context<Self>) {
+        if let Some((scope, changes)) = self.model.selected_mark_request() {
+            let advance = (self.model.selected_reviewed() == Some(false))
+                .then_some(self.model.selected())
+                .flatten()
+                .map(Advance::File);
+            self.save_marks(scope, changes, advance, cx);
+        }
+    }
+
+    fn toggle_card_reviewed(&mut self, unit: usize, cx: &mut Context<Self>) {
+        let Some(constellation) = self.constellation.constellation() else {
+            return;
+        };
+        let Some(node) = constellation.nodes().get(unit) else {
+            return;
+        };
+        let marks = self.model.marks();
+        let Some(scope) = marks.scope().cloned() else {
+            return;
+        };
+        let marking = !marks.progress(&node.nodes).complete();
+        let file_sections = |file_id: &str| -> Vec<ReviewNodeId> {
+            constellation
+                .nodes()
+                .iter()
+                .flat_map(|sibling| sibling.nodes.iter())
+                .filter(|sibling| node_file(sibling) == file_id)
+                .cloned()
+                .collect()
+        };
+        let changes = marks.card_changes(&node.nodes, &file_sections);
+        let advance =
+            marking.then_some(Advance::Card { unit, from: self.constellation.selected() });
+        self.save_marks(scope, changes, advance, cx);
+    }
+
+    fn save_marks(
+        &mut self,
+        scope: ReviewAnalysisScope,
+        changes: Vec<MarkChange>,
+        advance: Option<Advance>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.saving_marks {
+            return;
+        }
+        self.saving_marks = true;
+        let generation = self.model.generation();
+        let saving =
+            self.runtime.set_review_marks(self.model.target().workspace_review(), scope, changes);
+        self.spawn_tracked(copy::JOB_SAVING_REVIEW_MARK, saving, cx, move |view, outcome, cx| {
+            let mut reloading = false;
+            if view.model.admits(generation) {
+                match outcome.and_then(|marks| view.model.apply_mark_set(&marks)) {
+                    Ok(()) => view.advance_after_mark(advance, cx),
+                    Err(error) => {
+                        view.report(copy::REVIEW_MARK_FAILED, &error, cx);
+                        view.load_review_marks(true, cx);
+                        reloading = true;
+                    }
+                }
+            }
+            view.saving_marks = reloading;
+        });
+    }
+
+    fn advance_after_mark(&mut self, advance: Option<Advance>, cx: &mut Context<Self>) {
+        match advance {
+            Some(Advance::File(file)) if self.model.selected() == Some(file) => {
+                if let Some(next) = self.model.next_unreviewed_file() {
+                    self.select(next, cx);
+                }
+            }
+            Some(Advance::Card { unit, from }) if self.constellation.selected() == from => {
+                let marks = self.model.marks();
+                self.constellation.advance_past(unit, |nodes| marks.progress(nodes).complete());
+            }
+            _ => {}
+        }
+    }
+
+    fn current_head(&self) -> Option<String> {
+        self.model.request().map(|request| request.head_oid.clone())
+    }
+
+    fn reconcile_constellation_head(&mut self, cx: &mut Context<Self>) {
+        let head = self.current_head();
+        match &self.constellation_head {
+            Some(started) if Some(started) != head.as_ref() => self.start_constellation(cx),
+            Some(_) => {}
+            None => self.constellation_head = head,
+        }
+    }
+
+    fn load_constellation(&mut self, cx: &mut Context<Self>) {
+        if !self.constellation.loading() {
+            self.start_constellation(cx);
+        }
+    }
+
+    fn start_constellation(&mut self, cx: &mut Context<Self>) {
+        self.constellation_head = self.current_head();
+        self.constellation_generation += 1;
+        let generation = self.constellation_generation;
+        let clock = StartupClock::start();
+        clock.emit(CONSTELLATION_LOAD_STARTED_EVENT);
+        self.constellation_clock = Some(clock);
+        self.constellation.begin_load();
+        self.analysis = None;
+        self.analysis_groups = ReviewGroups::default();
+        let target = self.model.target();
+        let (progress, updates) = watch::channel(None);
+        let (pages, mut arrivals) = mpsc::unbounded_channel();
+        let loading =
+            self.runtime.review_analysis_pages(target.workspace_review(), progress, pages);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_CONSTELLATION, cx));
+        let settled = Rc::new(Cell::new(false));
+        self.follow_analysis_progress(job, updates, Rc::clone(&settled), cx);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            while let Some(first) = arrivals.recv().await {
+                let mut batch = vec![first];
+                while let Ok(page) = arrivals.try_recv() {
+                    batch.push(page);
+                }
+                let Some(view) = this.upgrade() else { break };
+                let current = view.update(cx, |view, cx| {
+                    let current = view.constellation_generation == generation;
+                    if current {
+                        view.constellation.receive(&batch);
+                        if let Some(cards) = view
+                            .constellation
+                            .constellation()
+                            .map(|c| c.nodes().len())
+                            .filter(|cards| *cards > 0)
+                            && let Some(clock) = view.constellation_clock.take()
+                        {
+                            clock.emit_cards(CONSTELLATION_FIRST_CARD_EVENT, cards);
+                        }
+                        batch.iter().for_each(|page| view.analysis_groups.absorb(page));
+                        cx.notify();
+                    }
+                    current
+                });
+                if !current {
+                    break;
+                }
+            }
+            drop(arrivals);
+            let outcome = loading.await;
+            settled.set(true);
+            let finished = match &outcome {
+                Ok(_) => JobOutcome::Finished,
+                Err(Error::ReviewAnalysisCancelled) => JobOutcome::Cancelled,
+                Err(_) => JobOutcome::Failed,
+            };
+            settle(&jobs, &messages, job, finished, cx);
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.constellation_generation == generation {
+                        match outcome {
+                            Ok(manifest) => {
+                                view.analysis = Some(ReviewIntent::from_manifest(
+                                    &manifest,
+                                    std::mem::take(&mut view.analysis_groups),
+                                ));
+                                view.constellation.finish_load();
+                                view.load_review_marks(false, cx);
+                            }
+                            Err(error) => {
+                                if requires_linked_repository(&error) {
+                                    view.constellation.unlink_load();
+                                } else {
+                                    view.constellation.fail_load();
+                                }
+                                view.report(copy::CONSTELLATION_LOAD_FAILED, &error, cx);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn follow_analysis_progress(
+        &mut self,
+        job: u64,
+        mut updates: watch::Receiver<Option<ReviewRepositoryProgress>>,
+        settled: Rc<Cell<bool>>,
+        cx: &mut Context<Self>,
+    ) {
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut shown = None;
+            while updates.changed().await.is_ok() {
+                let latest = *updates.borrow_and_update();
+                let Some(update) = latest else { continue };
+                let (done, total) = match update {
+                    ReviewRepositoryProgress {
+                        stacks_done: Some(done),
+                        stacks_total: Some(total),
+                        ..
+                    }
+                    | ReviewRepositoryProgress {
+                        files_done: Some(done),
+                        files_total: Some(total),
+                        ..
+                    } => (done, Some(total)),
+                    _ => (0, None),
+                };
+                let label = copy::constellation_job_label(update.phase, update.stage);
+                let reported = jobs.update(cx, |jobs, cx| {
+                    if settled.get() {
+                        return Ok(());
+                    }
+                    if shown != Some(label) {
+                        jobs.revise(job, label, Vec::new(), cx)?;
+                    }
+                    jobs.report(job, done, total, cx)
+                });
+                shown = Some(label);
+                if let Err(error) = reported {
+                    deliver_from_task(&messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn accepts(&self, action: &ReviewAction) -> bool {
+        let canvas_only =
+            matches!(action, ReviewAction::ToggleNode | ReviewAction::Zoom(_) | ReviewAction::Fit);
+        let log_only = matches!(
+            action,
+            ReviewAction::NextCheckLogError
+                | ReviewAction::PreviousCheckLogError
+                | ReviewAction::ToggleCheckLogWrap
+                | ReviewAction::OpenCheckLogFind
+                | ReviewAction::RerunCheckJob(_)
+                | ReviewAction::ConfirmRerunCheckJob
+                | ReviewAction::CancelRerunCheckJob
+        );
+        let permitted = match self.check_log {
+            Some(_) => log_only,
+            None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
+        };
+        let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
+        self.thread_compose.is_none()
+            && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
+            && self.model.form().verdict().is_none()
+            && permitted
+    }
+
+    fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
+        if mode == self.mode {
+            return;
+        }
+        self.discard_draft_composer(cx);
+        self.mode = mode;
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.load(cx);
+        self.load_constellation(cx);
+        self.probe_preview_runtime(cx);
+        if self.ci.take().is_some() {
+            self.load_ci(cx);
+        }
+    }
+
+    fn step_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        match self.mode {
+            ReviewMode::Files => self.step(delta, cx),
+            ReviewMode::Constellation => self.constellation.step(delta),
+        }
+    }
+
+    fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        match action {
+            CanvasAction::Wheel { delta_x, delta_y } => self.constellation.pan((delta_x, delta_y)),
+            CanvasAction::Pinch { delta, at } => self.constellation.pinch(delta, at),
+            CanvasAction::Zoom { direction, at } => self.constellation.zoom_step(direction, at),
+            CanvasAction::DragBegin(point) => self.constellation.begin_drag(point),
+            CanvasAction::DragMove(point) => self.constellation.drag_to(point),
+            CanvasAction::DragEnd => self.constellation.end_drag(),
+            CanvasAction::Jump(world) => self.constellation.jump_to(world),
+            CanvasAction::Fit => self.constellation.fit(),
+            CanvasAction::FitWidth => self.constellation.fit_width(),
+            CanvasAction::Analyse => self.load_constellation(cx),
+            CanvasAction::OpenRepository => cx.emit(ReviewEvent::OpenRepository),
+            CanvasAction::Step(delta) => self.constellation.step(delta),
+            CanvasAction::ToggleFold(unit) => self.constellation.toggle_fold(unit),
+            CanvasAction::ToggleHunk(unit) => self.constellation.toggle_hunk(unit),
+            CanvasAction::ToggleReviewed(unit) => self.toggle_card_reviewed(unit, cx),
+            CanvasAction::ToggleReviewedFold(unit) => self.constellation.toggle_reviewed_fold(unit),
+            CanvasAction::Thread(intent) => self.thread_intent(intent, cx),
+            CanvasAction::RevealNotes(unit) => self.constellation.reveal_notes(unit),
+            CanvasAction::Range(gesture) => self.card_range_gesture(gesture, cx),
+            CanvasAction::Resize { unit, edge, at } => {
+                self.constellation.begin_resize(unit, edge, at)
+            }
+            CanvasAction::ResetSize(unit) => self.constellation.reset_card_size(unit),
+            CanvasAction::Delete => {}
+        }
+        cx.notify();
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let Some(verdict) = self.model.form().verdict() else {
+            return self.report(
+                copy::REVIEW_SUBMIT_FAILED,
+                &refused(copy::REVIEW_VERDICT_REQUIRED),
+                cx,
+            );
+        };
+        let Some(repository) = self.repository(copy::REVIEW_SUBMIT_FAILED, cx) else {
+            return;
+        };
+        let synced_repository = repository.clone();
+        let request = match self.model.begin_submit(repository) {
+            Ok(request) => request,
+            Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
+        };
+        let submitting: RuntimeFuture<bool> = match self.drafts.begin_submit(&request, verdict) {
+            SubmitRoute::Draft(plan) => self.runtime.submit_review_draft(*plan),
+            SubmitRoute::Plain => {
+                let plain = self.runtime.submit_provider_review(request);
+                Box::pin(async move { plain.await.map(|receipt| receipt.confirmed) })
+            }
+            SubmitRoute::Refused(reason) => {
+                self.model.form_mut().finish_submit(false);
+                let error = Error::Validation { reason: reason.to_owned() };
+                self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                return;
+            }
+        };
+        self.spawn_tracked(copy::JOB_SUBMITTING_REVIEW, submitting, cx, |view, outcome, cx| {
+            let outcome = outcome.and_then(|confirmed| {
+                if confirmed {
+                    Ok(())
+                } else {
+                    Err(Error::Validation { reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned() })
+                }
+            });
+            view.drafts.finish_operation();
+            view.model.form_mut().finish_submit(outcome.is_ok());
+            match outcome {
+                Ok(()) => {
+                    view.resync_pull_requests(synced_repository, cx);
+                    view.load(cx);
+                }
+                Err(error) => {
+                    view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                    view.reload_drafts_if_pending(cx);
+                }
+            }
+        });
+    }
+
+    fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
+        let syncing = self.runtime.sync_repository_pull_requests(
+            repository.clone(),
+            None,
+            ProviderRequestMode::Interactive,
+        );
+        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
+            match outcome {
+                Ok(summary) => {
+                    let outcome = sync_outcome(&summary);
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
+                    });
+                    if outcome.reload {
+                        cx.emit(ReviewEvent::PullRequestsResynced(repository));
+                    }
+                }
+                Err(error) => view.report(copy::REPO_PR_SYNC_FAILED, &error, cx),
+            }
+        });
+    }
+
+    fn submit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key != KEY_ESCAPE {
+            return;
+        }
+        if self.thread_compose.is_some() {
+            self.cancel_thread_compose();
+        } else if !self.model.form().submitting() {
+            self.model.form_mut().close();
+        }
+        cx.notify();
+    }
+
+    fn type_body(&mut self, body: String) {
+        if let Some(compose) = self.thread_compose.as_mut() {
+            compose.set_body(body);
+        } else if let Some(composer) = self.drafts.composer_mut() {
+            if !composer.saving() {
+                composer.set_body(body);
+            }
+        } else if !self.model.form().submitting() {
+            self.model.form_mut().set_body(body);
+        }
+    }
+
+    fn insert_suggestion(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.drafts.diff_composer().map(|composer| composer.target().clone())
+        else {
+            return;
+        };
+        let lines = (target.side == DiffSide::New)
+            .then(|| self.model.diff().new_side_lines(&target.path, target.first, target.line))
+            .flatten();
+        match (lines, self.drafts.composer_mut()) {
+            (Some(lines), Some(composer)) => composer.append_suggestion(&lines),
+            _ => {
+                let error = Error::Validation {
+                    reason: copy::REVIEW_DRAFT_SUGGESTION_UNAVAILABLE.to_owned(),
+                };
+                self.report(copy::SUGGESTION_AUTHOR_FAILED, &error, cx);
+            }
+        }
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.model.selected() == Some(index) {
+            return;
+        }
+        self.discard_draft_composer(cx);
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        match self.model.select(index) {
+            Ok(_) => self.load_local_diff(cx),
+            Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+        }
+        self.dependency_card.dismiss();
+        self.focus_dependency_tokens();
+    }
+
+    fn focus_dependency_tokens(&mut self) {
+        if let Some(path) = self.model.selected_file().map(|file| file.path.clone()) {
+            self.dependencies.focus_tokens(&path);
+        }
+    }
+
+    fn load_dependencies(&mut self, cx: &mut Context<Self>) {
+        if !self.files_settled {
+            return;
+        }
+        let (Some(linked), Some(request)) = (self.linked.as_ref(), self.model.request()) else {
+            return;
+        };
+        let path = linked.path.clone();
+        let head = request.head_oid.clone();
+        let bases: Vec<String> = request.base_oid.iter().cloned().collect();
+        self.dependencies.set_commit(&head, &bases);
+        let Some(load) = self.dependencies.begin(&self.model.file_paths()) else {
+            return;
+        };
+        let generation = load.generation;
+        let reading = self.runtime.dependency_summary(path, load.head, load.base, load.paths);
+        self.spawn_tracked(
+            copy::JOB_LOADING_DEPENDENCIES,
+            reading,
+            cx,
+            move |view, outcome, cx| {
+                match view.dependencies.settle(generation, outcome) {
+                    DependencySettled::Applied(reasons) => {
+                        view.focus_dependency_tokens();
+                        if let Some(reasons) = reasons {
+                            view.report_diagnostics(copy::DEPENDENCY_FAILED, &reasons, cx);
+                        }
+                    }
+                    DependencySettled::Failed(error) => {
+                        view.report(copy::DEPENDENCY_FAILED, &error, cx)
+                    }
+                    DependencySettled::Quiet => {}
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
+        if action == DependencyAction::OpenSettings {
+            cx.emit(ReviewEvent::OpenDependencySettings);
+        }
+    }
+
+    fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let path = self.model.selected_file()?.path.as_str();
+        let view = self.dependencies.banner_view(path, BannerSurface::PullRequest)?;
+        let entity = cx.entity();
+        let handler: ActionHandler<DependencyAction> = Rc::new(move |action, cx: &mut App| {
+            entity.update(cx, |view, cx| view.dependency_action(action, cx))
+        });
+        Some(dependency_banner(&view, &handler))
+    }
+
+    fn dismiss_dependency_card(&mut self) {
+        self.dependency_card.dismiss();
+        self.dependencies.clear_token_hover();
+    }
+
+    fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        let key = self.dependency_card.open()?.to_owned();
+        let card = self.dependencies.token_card(&key)?;
+        Some(dependency_card_host(
+            &self.dependency_card,
+            key,
+            card,
+            |view: &mut Self| &mut view.dependency_card,
+            Self::dismiss_dependency_card,
+            None,
+            cx,
+        ))
+    }
+
+    fn load_local_diff(&mut self, cx: &mut Context<Self>) {
+        let Some((base, head, file, previous)) = self.model.local_diff_request() else {
+            return;
+        };
+        let Some(path) = self.linked.as_ref().map(|linked| linked.path.clone()) else {
+            if self.repository_unlinked() {
+                let line = copy::REVIEW_IMAGE_UNLINKED.to_owned();
+                self.notice_once(ReviewNotice::ImageUnlinked, line, cx);
+            }
+            return;
+        };
+        let generation = self.model.diff().generation();
+        let loading = self.runtime.review_file_diff(path.clone(), base, head, file, previous);
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_DIFF, loading, cx, move |view, outcome, cx| {
+            match view.model.apply_local_diff(generation, outcome) {
+                Ok(DiffEffect::Applied) => {
+                    let loads = view
+                        .model
+                        .diff()
+                        .pending_images()
+                        .into_iter()
+                        .map(|oid| (oid.clone(), view.runtime.image_blob(path.clone(), oid)))
+                        .collect();
+                    load_diff_images(
+                        &view.jobs,
+                        &view.messages,
+                        generation,
+                        loads,
+                        |view: &mut Self| view.model.diff_mut(),
+                        cx,
+                    );
+                }
+                Ok(DiffEffect::Failed(detail)) => view.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REVIEW_DIFF_FAILED, Some(detail), cx)
+                }),
+                Ok(_) => {}
+                Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+            }
+        });
+    }
+
+    fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(index) = self.model.step_target(delta) {
+            self.select(index, cx);
+        }
+    }
+
+    fn step_hunk(&mut self, forward: bool, cx: &mut Context<Self>) {
+        step_hunk(self.model.diff(), &self.scroll, forward);
+        cx.notify();
+    }
+
+    fn reveal_thread_card(&mut self, index: usize) {
+        let Some((path, line)) = self
+            .model
+            .threads()
+            .get(index)
+            .and_then(|thread| Some((thread.path.clone()?, i64::try_from(thread.line?).ok()?)))
+        else {
+            return;
+        };
+        let card = self
+            .constellation
+            .constellation()
+            .and_then(|constellation| constellation.card_of_line(&path, line));
+        if let Some(unit) = card {
+            self.constellation.reveal_notes(unit);
+        }
+    }
+
+    fn show_thread_in_side_pane(&mut self, index: usize) {
+        self.model.set_side_tab(ReviewSideTab::Threads);
+        if let Some(slot) = thread_slot(self.model.threads(), index) {
+            self.side_scroll.scroll_to_top_of_item(slot);
+        }
+    }
+
+    fn step_thread(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(index) = self.model.adjacent_unresolved(forward) {
+            self.reveal_thread(index, cx);
+        }
+        cx.notify();
+    }
+
+    fn reveal_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.mode == ReviewMode::Constellation {
+            self.reveal_thread_card(index);
+        }
+        if self.model.threads().get(index).is_some_and(|thread| thread.path.is_some()) {
+            self.discard_draft_composer(cx);
+        }
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
+        match self.model.reveal_thread(index) {
+            Ok(row) => {
+                if let Some(row) = row {
+                    let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+                    jump_to_row(&self.scroll, &heights, row);
+                }
+                self.show_thread_in_side_pane(index);
+            }
+            Err(error) => self.report(copy::REVIEW_THREAD_REVEAL_FAILED, &error, cx),
+        }
+    }
+
+    fn thread_intent(&mut self, intent: ThreadIntent, cx: &mut Context<Self>) {
+        match intent {
+            ThreadIntent::Toggle(id) => self.model.diff_mut().toggle_thread(id),
+            ThreadIntent::ShowFull(id) => {
+                self.model.diff_mut().expand_thread(id);
+                self.show_thread_in_side_pane(id);
+            }
+            ThreadIntent::Expand(at) => {
+                self.model.diff_mut().toggle_minimized(at.thread, at.comment)
+            }
+            ThreadIntent::Ask(at, kind) => self
+                .model
+                .diff_mut()
+                .ask_comment(at.thread, CommentPrompt { comment: at.comment, kind }),
+            ThreadIntent::Dismiss => self.model.diff_mut().dismiss_prompt(),
+            ThreadIntent::Reply(thread) => {
+                let target = self.model.reply_target(thread);
+                self.open_thread_compose(target.map(|kind| (kind, String::new())), cx);
+            }
+            ThreadIntent::Edit(at) => {
+                let target = self.model.edit_target(at);
+                self.open_thread_compose(target, cx);
+            }
+            ThreadIntent::DismissReview(at) => {
+                let target = self.model.dismiss_target(at);
+                self.open_thread_compose(target.map(|kind| (kind, String::new())), cx);
+            }
+            ThreadIntent::ApplySuggestion(at) => self.apply_suggestion(at, cx),
+            ThreadIntent::Resolve(thread) => self.write_thread(ThreadWrite::Resolve { thread }, cx),
+            ThreadIntent::React(at, reaction) => {
+                self.write_thread(ThreadWrite::React(at, reaction), cx)
+            }
+            ThreadIntent::Delete(at) => self.write_thread(ThreadWrite::Delete(at), cx),
+            ThreadIntent::Minimize(at, classifier) => {
+                self.write_thread(ThreadWrite::Minimize(at, classifier), cx)
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_suggestion(&mut self, at: CommentRef, cx: &mut Context<Self>) {
+        let Some(checkout) = self.drafts.checkout_path().map(PathBuf::from) else {
+            let error = Error::Validation { reason: copy::SUGGESTION_APPLY_UNLINKED.to_owned() };
+            self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+            return;
+        };
+        let request = match self.model.suggestion_request(at, self.current_head()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+                return;
+            }
+        };
+        let applying = self.runtime.apply_suggestion(checkout, request);
+        self.spawn_tracked(copy::JOB_APPLYING_SUGGESTION, applying, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report(copy::SUGGESTION_APPLY_FAILED, &error, cx);
+            }
+            cx.notify();
+        });
+    }
+
+    fn open_thread_compose(
+        &mut self,
+        target: shared_errors::Result<(ThreadComposeKind, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.thread_compose.as_ref().is_some_and(ThreadCompose::saving) {
+            return;
+        }
+        match target {
+            Ok((kind, body)) => self.thread_compose = Some(ThreadCompose::new(kind, body)),
+            Err(error) => self.report(copy::THREAD_WRITE_FAILED, &error, cx),
+        }
+    }
+
+    fn comment_now(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = self.drafts.diff_composer() else {
+            return;
+        };
+        if composer.saving() || composer.block().is_some() {
+            return;
+        }
+        if self.thread_compose.is_some() {
+            let error = Error::Validation { reason: copy::THREAD_COMPOSE_OPEN.to_owned() };
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+            return;
+        }
+        let mut compose = ThreadCompose::new(composer.thread_kind(), composer.body().to_owned());
+        self.cancel_draft_composer();
+        compose.begin_saving();
+        let write = compose.write();
+        self.thread_compose = Some(compose);
+        self.write_thread(write, cx);
+    }
+
+    fn submit_thread_compose(&mut self, cx: &mut Context<Self>) {
+        let Some(compose) = self.thread_compose.as_mut() else {
+            return;
+        };
+        if compose.saving() || compose.block().is_some() {
+            return;
+        }
+        let write = compose.write();
+        compose.begin_saving();
+        self.write_thread(write, cx);
+    }
+
+    fn write_thread(&mut self, write: ThreadWrite, cx: &mut Context<Self>) {
+        let owns_compose = write.is_compose();
+        let key = match self.model.write_key(&write) {
+            Ok(key) => key,
+            Err(error) => {
+                self.finish_thread_write(None, owns_compose, false);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                return;
+            }
+        };
+        let Some(repository) = self.repository(copy::THREAD_WRITE_FAILED, cx) else {
+            self.finish_thread_write(None, owns_compose, false);
+            return;
+        };
+        if key.as_ref().is_some_and(|key| self.threads_writing.contains(key)) {
+            self.finish_thread_write(None, owns_compose, false);
+            let error = Error::Validation { reason: copy::THREAD_WRITE_BUSY.to_owned() };
+            self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+            return;
+        }
+        let request = match self.model.comment_write(&write, repository, self.current_head()) {
+            Ok(request) => request,
+            Err(error) => {
+                self.finish_thread_write(None, owns_compose, false);
+                self.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                return;
+            }
+        };
+        self.model.diff_mut().dismiss_prompt();
+        self.threads_writing.extend(key.clone());
+        let writing = self.runtime.write_provider_review_comment(request);
+        self.spawn_tracked(
+            copy::JOB_WRITING_REVIEW_COMMENT,
+            writing,
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(receipt) if receipt.confirmed => {
+                        view.finish_thread_write(key.clone(), owns_compose, true);
+                        let generation = view.model.generation();
+                        view.load_comments(generation, cx);
+                    }
+                    Ok(_) => {
+                        view.finish_thread_write(key.clone(), owns_compose, false);
+                        let error =
+                            Error::Validation { reason: copy::THREAD_WRITE_UNCONFIRMED.to_owned() };
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                    }
+                    Err(error) => {
+                        view.finish_thread_write(key.clone(), owns_compose, false);
+                        view.report(copy::THREAD_WRITE_FAILED, &error, cx);
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn cancel_thread_compose(&mut self) {
+        if self.thread_compose.as_ref().is_some_and(|compose| !compose.saving()) {
+            self.thread_compose = None;
+        }
+    }
+
+    fn finish_thread_write(&mut self, key: Option<WriteKey>, owns_compose: bool, confirmed: bool) {
+        if let Some(key) = key {
+            self.threads_writing.remove(&key);
+        }
+        if !owns_compose {
+            return;
+        }
+        if confirmed {
+            self.thread_compose = None;
+        } else if let Some(compose) = self.thread_compose.as_mut() {
+            compose.end_saving();
+        }
+    }
+
+    fn load_ci(&mut self, cx: &mut Context<Self>) {
+        if self.ci.is_some() {
+            return;
+        }
+        self.ci = Some(CiInsightsBody::Loading);
+        self.ci_generation += 1;
+        let generation = self.ci_generation;
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.ci = None;
+            return;
+        };
+        let loading = self.runtime.repository_ci_insights(repository, self.model.target().number);
+        spawn_ci_insights(
+            self.jobs.clone(),
+            self.messages.clone(),
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                if view.ci_generation != generation {
+                    return;
+                }
+                match outcome {
+                    Ok(body) => view.ci = Some(body),
+                    Err(error) => {
+                        view.ci = None;
+                        view.report(copy::REPO_PR_CI_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    fn open_check(&mut self, job_id: &str, jump: CheckJump, cx: &mut Context<Self>) {
+        let Some(check) = self.model.check_by_job(job_id) else {
+            self.check_jump = CheckJump::AtTop;
+            let error = Error::Validation { reason: copy::REVIEW_CHECK_INVALID.to_owned() };
+            self.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
+            return;
+        };
+        let job_id = job_id.to_owned();
+        let running = self.model.check_running(&job_id);
+        self.check_log = Some(CheckLog::new(
+            job_id,
+            check.name.clone(),
+            check.url.clone(),
+            running,
+            check.duration.label(),
+            check.attempt,
+        ));
+        self.check_jump = jump;
+        self.check_log_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.check_log_focus_pending = true;
+        self.reload_check_log(None, cx);
+    }
+
+    fn rerun_check_job(&mut self, cx: &mut Context<Self>) {
+        let Some(job_id) = self.model.rerun_confirming().map(str::to_owned) else {
+            return;
+        };
+        let Some(repository) = self.repository(copy::PR_RERUN_JOB_FAILED, cx) else {
+            self.model.cancel_rerun_confirm();
+            return;
+        };
+        let Some(expected_head) = self.current_head() else {
+            self.model.cancel_rerun_confirm();
+            let error = Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() };
+            self.report(copy::PR_RERUN_JOB_FAILED, &error, cx);
+            return;
+        };
+        let command = PullRequestCommand::Action(ProviderPullRequestActionRequest {
+            repository,
+            number: self.model.target().number,
+            expected_head,
+            action: ProviderPullRequestAction::RerunJob { job_id: job_id.clone() },
+        });
+        let work = match pull_request_command_work(&self.runtime, None, command.clone()) {
+            Ok(work) => work,
+            Err(error) => {
+                self.model.cancel_rerun_confirm();
+                self.report(command.failure_summary(), &error, cx);
+                return;
+            }
+        };
+        self.model.start_rerun(&job_id);
+        let settled_job = job_id.clone();
+        spawn_pull_request_command(
+            &command,
+            work,
+            self.jobs.clone(),
+            self.messages.clone(),
+            move |view: &mut Self, delivered, cx| {
+                view.model.end_rerun(&settled_job, delivered);
+                if delivered {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Info,
+                            copy::REVIEW_CHECK_RERUN_QUEUED,
+                            None,
+                            None,
+                            cx,
+                        )
+                    });
+                    view.ci = None;
+                    view.load_ci(cx);
+                    view.reload_checks(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn reload_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW,
+            loading,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(detail) => {
+                    view.model.refresh_checks(&detail);
+                    view.report_ci_failure(cx);
+                }
+                Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
+            },
+        );
+    }
+
+    fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
+        let query = self.check_log.as_ref().and_then(CheckLog::search_query);
+        self.reload_check_log(query, cx);
+    }
+
+    fn reload_check_log(&mut self, searched: Option<String>, cx: &mut Context<Self>) {
+        self.check_log_generation += 1;
+        let generation = self.check_log_generation;
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            self.check_jump = CheckJump::AtTop;
+            self.with_check_log(CheckLog::fail);
+            return;
+        };
+        let Some(log) = self.check_log.as_mut() else {
+            return;
+        };
+        log.reload();
+        let running = log.running();
+        let fetching =
+            self.runtime.provider_job_log(repository, log.job_id().to_owned(), searched.clone());
+        let loading = async move {
+            match fetching.await {
+                Err(Error::ProviderJobLogUnavailable) if running => Ok(None),
+                other => other.map(Some),
+            }
+        };
+        self.spawn_tracked(copy::JOB_LOADING_CHECK_LOG, loading, cx, move |view, outcome, cx| {
+            if view.check_log_generation != generation {
+                return;
+            }
+            match (view.check_log.as_mut(), outcome) {
+                (Some(log), Ok(Some(job_log))) => {
+                    log.apply(searched, job_log);
+                    if view.check_jump == CheckJump::FirstError {
+                        log.jump_to_first_error();
+                        view.check_jump = CheckJump::AtTop;
+                    }
+                }
+                (Some(log), Ok(None)) => log.pend(),
+                (Some(log), Err(error)) => {
+                    view.check_jump = CheckJump::AtTop;
+                    log.fail();
+                    view.report(copy::REVIEW_CHECK_LOG_FAILED, &error, cx);
+                }
+                (None, _) => {}
+            }
+            if view.check_log.as_ref().is_some_and(CheckLog::running) {
+                view.schedule_check_log_tick(generation, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    fn schedule_check_log_tick(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(theme::CHECK_LOG_REFRESH_INTERVAL).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            let target = view.update(cx, |view, cx| {
+                let live = view.check_log_generation == generation
+                    && view.check_log.as_ref().is_some_and(CheckLog::running);
+                live.then(|| {
+                    let shown = view.model.side_tab() == ReviewSideTab::Checks;
+                    let repository =
+                        shown.then(|| view.repository(copy::REVIEW_LOAD_FAILED, cx)).flatten();
+                    repository.map(|repository| {
+                        view.runtime.provider_review(repository, view.model.target().number)
+                    })
+                })
+            });
+            let loading = match target {
+                None => return,
+                Some(loading) => loading,
+            };
+            let detail = match loading {
+                Some(loading) => {
+                    Some(track(&jobs, &messages, copy::JOB_LOADING_REVIEW, loading, cx).await)
+                }
+                None => None,
+            };
+            view.update(cx, |view, cx| {
+                if view.check_log_generation != generation {
+                    return;
+                }
+                match detail {
+                    Some(Ok(detail)) => {
+                        view.model.refresh_checks(&detail);
+                        view.report_ci_failure(cx);
+                        let running = view
+                            .check_log
+                            .as_ref()
+                            .is_some_and(|log| view.model.check_running(log.job_id()));
+                        if let Some(log) = view.check_log.as_mut() {
+                            log.set_running(running);
+                        }
+                    }
+                    Some(Err(error)) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
+                    None => {
+                        view.schedule_check_log_tick(generation, cx);
+                        return;
+                    }
+                }
+                let searched =
+                    view.check_log.as_ref().and_then(|log| log.searched().map(str::to_owned));
+                view.reload_check_log(searched, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn open_check_log_find(&mut self) {
+        if self.check_log.is_some() {
+            self.check_log_find_focus_pending = true;
+        }
+    }
+
+    fn close_check_log_find(&mut self) {
+        if let Some(log) = self.check_log.as_mut() {
+            log.clear_find();
+            self.check_log_focus_pending = true;
+        }
+    }
+
+    fn step_check_log_find(&mut self, forward: bool) {
+        if let Some(log) = self.check_log.as_mut() {
+            log.step(forward);
+        }
+    }
+
+    fn with_check_log(&mut self, change: impl FnOnce(&mut CheckLog)) {
+        if let Some(log) = self.check_log.as_mut() {
+            change(log);
+        }
+    }
+
+    fn toggle_check_log_wrap(&mut self) {
+        let width = flow_width_px(&self.check_log_scroll);
+        if let Some(log) = self.check_log.as_mut() {
+            let before = log.row_heights(width);
+            log.toggle_wrap();
+            let after = log.row_heights(width);
+            keep_top(&self.check_log_scroll, &before, &after);
+        }
+    }
+
+    fn apply_check_log_reveal(&mut self, window: &mut Window) {
+        let Some(log) = self.check_log.as_mut() else {
+            return;
+        };
+        let Some(position) = log.take_reveal() else {
+            return;
+        };
+        let heights = log.row_heights(flow_width_px(&self.check_log_scroll));
+        if self.check_log_scroll.bounds().size.height <= px(0.0) {
+            window.request_animation_frame();
+        }
+        jump_to_row(&self.check_log_scroll, &heights, position);
+    }
+
+    fn submit_check_log_find(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let pending = self.check_log.as_ref().is_some_and(CheckLog::query_pending);
+        if !pending {
+            self.step_check_log_find(forward);
+            return;
+        }
+        self.refresh_check_log(cx);
+    }
+
+    fn open_url_or_report(&self, url: Option<&str>, failure: &'static str, cx: &mut Context<Self>) {
+        match url {
+            Some(url) if is_browsable(url) => cx.open_url(url),
+            _ => self.messages.update(cx, |messages, cx| {
+                messages.push(failure, Some(self.model.target().tab_title()), cx)
+            }),
+        }
+    }
+
+    fn open_check_url(&self, url: &str, cx: &mut Context<Self>) {
+        self.open_url_or_report(Some(url), copy::REVIEW_CHECK_OPEN_FAILED, cx);
+    }
+
+    pub fn attach_repository(
+        &mut self,
+        repository: Entity<RepositoryView>,
+        cx: &mut Context<Self>,
+    ) {
+        self.repository_watch = Some(cx.observe(&repository, |_, _, cx| cx.notify()));
+        self.repository = Some(repository.downgrade());
+        cx.notify();
+    }
+
+    fn preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(linked) = &self.linked {
+            let common = linked.common.clone();
+            cx.emit(ReviewEvent::OpenPreview { common, number: self.model.target().number });
+        }
+    }
+
+    fn probe_preview_runtime(&mut self, cx: &mut Context<Self>) {
+        let probing = self.runtime.preview_guest_available();
+        self.spawn_tracked(copy::REVIEW_PREVIEW_PROBING, probing, cx, |view, outcome, cx| {
+            view.preview_card.dismiss();
+            view.preview_runtime = match outcome {
+                Ok(state) => state,
+                Err(error) => {
+                    view.report(copy::REVIEW_PREVIEW_PROBE_FAILED, &error, cx);
+                    PreviewRuntimeState::Missing
+                }
+            };
+            cx.notify();
+        });
+    }
+
+    fn install_preview_runtime(&mut self, cx: &mut Context<Self>) {
+        self.install_confirm = false;
+        if self.preview_runtime != PreviewRuntimeState::Missing {
+            return;
+        }
+        self.preview_runtime = PreviewRuntimeState::Installing;
+        let installing = self.runtime.preview_guest_install();
+        self.spawn_tracked(
+            copy::REVIEW_PREVIEW_RUNTIME_INSTALLING,
+            installing,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(()) => view.probe_preview_runtime(cx),
+                Err(error) => {
+                    view.report(copy::REVIEW_PREVIEW_INSTALL_FAILED, &error, cx);
+                    view.preview_runtime = PreviewRuntimeState::Missing;
+                    cx.notify();
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn preview_card_hover(cx: &mut Context<Self>) -> CardHover {
+        let entity = cx.entity();
+        Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+            entity.update(cx, |view, cx| {
+                drive_hover_card(
+                    view,
+                    |view| &mut view.preview_card,
+                    key,
+                    (entered, pointer),
+                    None,
+                    cx,
+                )
+            })
+        })
+    }
+
+    fn preview_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        self.preview_card.open()?;
+        let on_hover = keyed_hover(&Self::preview_card_hover(cx), REVIEW_PREVIEW_CARD_KEY);
+        let install = cx.entity();
+        let panel = preview_runtime_hovercard(
+            self.preview_runtime,
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                install.update(cx, |view, cx| {
+                    view.preview_card.dismiss();
+                    view.install_confirm = true;
+                    cx.notify();
+                })
+            },
+        );
+        Some(hovercard_host(
+            panel.into_any_element(),
+            theme::COMMIT_CARD_WIDTH_PX,
+            self.preview_card.anchor(),
+            on_hover,
+            None,
+        ))
+    }
+
+    fn download_patch(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.model.selected_file() else {
+            return;
+        };
+        let Some(patch) = file.patch.clone() else {
+            return;
+        };
+        let name = patch_download_name(&file.path);
+        let Some(linked) = &self.linked else {
+            return;
+        };
+        let picked = cx.prompt_for_new_path(&linked.path, Some(&name));
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let Some(destination) = picked_save_path(picked, &messages, cx).await else {
+                return;
+            };
+            let writing = runtime.export_text(destination, patch);
+            let outcome = track(&jobs, &messages, copy::JOB_EXPORTING_PATCH, writing, cx).await;
+            if let (Err(error), Some(view)) = (outcome, this.upgrade()) {
+                view.update(cx, |view, cx| {
+                    view.report(copy::REVIEW_PATCH_EXPORT_FAILED, &error, cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open_provider(&self, cx: &mut Context<Self>) {
+        let url = self.model.request().map(|request| request.web_url.as_str());
+        self.open_url_or_report(url, copy::REVIEW_OPEN_FAILED, cx);
+    }
+
+    fn layout(&mut self, side: SplitSide) -> &mut SplitLayout {
+        match side {
+            SplitSide::ReviewTree => &mut self.tree,
+            _ => &mut self.side,
+        }
+    }
+
+    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let width = self.layout(side).width();
+        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), width));
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag else {
+            return;
+        };
+        if event.pressed_button == Some(MouseButton::Left) {
+            let side = drag.side();
+            self.layout(side).set_width(drag.size_at(side.pointer(event.position)));
+        } else {
+            self.drag = None;
+        }
+        cx.notify();
+    }
+
+    fn range_row_at(&self, position: Point<Pixels>) -> usize {
+        let heights = self.model.diff().row_heights(flow_width_px(&self.scroll));
+        let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
+        heights.index_at(from_top - f32::from(self.scroll.offset().y))
+    }
+
+    fn pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button == Some(MouseButton::Left) {
+            self.extend_to_pointer(event.position, cx);
+        } else {
+            self.end_gesture(cx);
+        }
+    }
+
+    fn extend_to_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.model.diff().range_held() {
+            return;
+        }
+        let scrolled = self.autoscroll_range(position);
+        let row = self.range_row_at(position);
+        if self.model.diff_mut().extend_range_to_row(row) || scrolled {
+            cx.notify();
+        }
+    }
+
+    fn sync_escape_watch(&mut self, cx: &mut Context<Self>) {
+        if !self.range_held() {
+            self.escape_watch = None;
+        } else if self.escape_watch.is_none() {
+            let view = cx.weak_entity();
+            self.escape_watch = Some(cx.intercept_keystrokes(move |event, _, cx| {
+                if let (KEY_ESCAPE, Some(view)) = (event.keystroke.key.as_str(), view.upgrade()) {
+                    view.update(cx, |view, cx| view.end_gesture(cx));
+                }
+            }));
+        }
+    }
+
+    fn end_gesture(&mut self, cx: &mut Context<Self>) {
+        self.autoscroll_at = None;
+        self.model.diff_mut().abandon_range();
+        self.card_range.abandon();
+        cx.notify();
+    }
+
+    fn autoscroll_range(&mut self, position: Point<Pixels>) -> bool {
+        let viewport = f32::from(self.scroll.bounds().size.height);
+        let from_top = f32::from(position.y - self.scroll.bounds().origin.y);
+        let direction = if from_top < theme::DIFF_AUTOSCROLL_EDGE_PX {
+            1.0
+        } else if from_top > viewport - theme::DIFF_AUTOSCROLL_EDGE_PX {
+            -1.0
+        } else {
+            self.autoscroll_at = None;
+            return false;
+        };
+        let now = Instant::now();
+        let elapsed = match self.autoscroll_at.replace(now) {
+            Some(last) => {
+                now.duration_since(last).as_secs_f32().min(theme::DIFF_AUTOSCROLL_MAX_FRAME_SECONDS)
+            }
+            None => theme::DIFF_AUTOSCROLL_FIRST_FRAME_SECONDS,
+        };
+        let step = direction * theme::DIFF_AUTOSCROLL_PX_PER_SECOND * elapsed;
+        let deepest =
+            self.model.diff().row_heights(flow_width_px(&self.scroll)).deepest_offset(viewport);
+        let offset = self.scroll.offset();
+        let next = (f32::from(offset.y) + step).clamp(-deepest, 0.0);
+        self.scroll.set_offset(point(offset.x, px(next)));
+        next != f32::from(offset.y)
+    }
+
+    fn finish_pointer(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.model.diff().range_held() {
+            self.autoscroll_at = None;
+            let row = self.range_row_at(position);
+            let target = self.model.diff_mut().finish_range_at_row(row);
+            self.model.diff_mut().abandon_range();
+            self.compose(target, ComposerSurface::Diff, cx);
+        }
+        if self.card_range.held() {
+            let source = CardLines { constellation: &self.constellation, hunks: &self.card_hunks };
+            let target = self.card_range.release(&source);
+            self.compose(target, ComposerSurface::Dialog, cx);
+        }
+        cx.notify();
+    }
+
+    fn gesture_tracker(entity: Entity<Self>) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let moved = entity.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        moved.update(cx, |view, cx| view.pointer_moved(event, cx));
+                    }
+                });
+                let released = entity.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                        released.update(cx, |view, cx| view.finish_pointer(event.position, cx));
+                    }
+                });
+                let ticked = entity;
+                window.on_next_frame(move |window, cx| {
+                    let position = window.mouse_position();
+                    ticked.update(cx, |view, cx| view.extend_to_pointer(position, cx));
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    fn reset_width(&mut self, side: SplitSide, cx: &mut Context<Self>) {
+        *self.layout(side) = SplitLayout::new(side);
+        cx.notify();
+    }
+
+    pub fn handle(&mut self, action: ReviewAction, cx: &mut Context<Self>) {
+        if !matches!(action, ReviewAction::SetOverflow(_) | ReviewAction::SetVerdictMenu(_)) {
+            self.overflow_open = false;
+            self.verdict_menu_open = false;
+        }
+        match action {
+            ReviewAction::Back => cx.emit(ReviewEvent::Closed),
+            ReviewAction::Refresh => {
+                self.refresh(cx);
+            }
+            ReviewAction::OpenProvider => {
+                self.open_provider(cx);
+            }
+            ReviewAction::CopyOid => {
+                if let Some(request) = self.model.request() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
+                }
+            }
+            ReviewAction::CopyBranch(side) => self.copy_branch(side, cx),
+            ReviewAction::CopyLink => {
+                if let Some(request) = self.model.request() {
+                    cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
+                }
+            }
+            ReviewAction::LinkRepository => cx.emit(ReviewEvent::OpenRepository),
+            ReviewAction::Reanalyze => {
+                self.load_constellation(cx);
+            }
+            ReviewAction::Preview => self.preview(cx),
+            ReviewAction::ConfirmInstallPreviewRuntime => self.install_preview_runtime(cx),
+            ReviewAction::CancelInstallPreviewRuntime => self.install_confirm = false,
+            ReviewAction::DownloadPatch => self.download_patch(cx),
+            ReviewAction::SetOverflow(open) => {
+                self.overflow_open = open;
+                self.verdict_menu_open = false;
+                if open && !self.model.issue_options_loaded() {
+                    self.load_issue_options(cx);
+                }
+            }
+            ReviewAction::SetVerdictMenu(open) => {
+                self.verdict_menu_open = open;
+                self.overflow_open = false;
+            }
+            ReviewAction::SetStackModal(open) => self.stack_open = open,
+            ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),
+            ReviewAction::SelectFile(index) => self.select(index, cx),
+            ReviewAction::ToggleDirectory(path) => {
+                if let Err(error) = self.model.toggle_directory(&path) {
+                    self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
+                }
+            }
+            ReviewAction::PreviousFile => self.step_selection(-1, cx),
+            ReviewAction::NextFile => self.step_selection(1, cx),
+            ReviewAction::SetMode(mode) => self.set_mode(mode, cx),
+            ReviewAction::DiffHunk { forward } => self.step_hunk(forward, cx),
+            ReviewAction::StepThread { forward } => self.step_thread(forward, cx),
+            ReviewAction::OpenSubmit(verdict) => {
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx)
+                    && self.model.verdict_block(verdict).is_none()
+                {
+                    self.discard_draft_composer(cx);
+                    self.model.form_mut().open(verdict);
+                }
+            }
+            ReviewAction::SubmitReview => {
+                if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
+                    self.submit(cx);
+                }
+            }
+            ReviewAction::ToggleDescription => self.model.toggle_description(),
+            ReviewAction::DescriptionOverflow(overflows) => {
+                self.model.set_description_overflow(overflows)
+            }
+            ReviewAction::CancelSubmit => self.model.form_mut().close(),
+            ReviewAction::TypeBody(body) => self.type_body(body),
+            ReviewAction::InsertSuggestion => self.insert_suggestion(cx),
+            ReviewAction::Thread(intent) => self.thread_intent(intent, cx),
+            ReviewAction::SubmitThreadCompose => self.submit_thread_compose(cx),
+            ReviewAction::CancelThreadCompose => self.cancel_thread_compose(),
+            ReviewAction::SelectSideTab(tab) => {
+                self.model.set_side_tab(tab);
+                if tab == ReviewSideTab::Checks {
+                    self.load_ci(cx);
+                }
+            }
+            ReviewAction::OpenCheck(job_id) => self.open_check(&job_id, CheckJump::AtTop, cx),
+            ReviewAction::JumpToCheckError(job_id) => {
+                self.open_check(&job_id, CheckJump::FirstError, cx)
+            }
+            ReviewAction::CloseCheckLog => {
+                self.model.cancel_rerun_confirm();
+                self.check_log = None;
+                self.check_jump = CheckJump::AtTop;
+            }
+            ReviewAction::CopyCheckLog => self.copy_check_log(cx),
+            ReviewAction::OpenCheckUrl(url) => self.open_check_url(&url, cx),
+            ReviewAction::RerunCheckJob(job_id) => self.model.ask_rerun(job_id),
+            ReviewAction::ConfirmRerunCheckJob => self.rerun_check_job(cx),
+            ReviewAction::CancelRerunCheckJob => {
+                self.model.cancel_rerun_confirm();
+            }
+            ReviewAction::OpenCheckLogUrl => {
+                let url = self.check_log.as_ref().and_then(CheckLog::url);
+                self.open_url_or_report(url, copy::REVIEW_CHECK_OPEN_FAILED, cx);
+            }
+            ReviewAction::OpenCheckLogFind => self.open_check_log_find(),
+            ReviewAction::CloseCheckLogFind => self.close_check_log_find(),
+            ReviewAction::NextCheckLogError => self.with_check_log(|log| log.step_error(true)),
+            ReviewAction::PreviousCheckLogError => self.with_check_log(|log| log.step_error(false)),
+            ReviewAction::ToggleCheckLogWrap => self.toggle_check_log_wrap(),
+            ReviewAction::ToggleCheckLogTimestamps => {
+                self.with_check_log(CheckLog::toggle_timestamps)
+            }
+            ReviewAction::CollapseCheckLogGroups(collapsed) => {
+                self.with_check_log(|log| log.set_all_collapsed(collapsed))
+            }
+            ReviewAction::ToggleCheckLogGroup(group) => {
+                self.with_check_log(|log| log.toggle_group(group))
+            }
+            ReviewAction::SaveDraftComment => self.save_draft_comment(cx),
+            ReviewAction::CommentNow => self.comment_now(cx),
+            ReviewAction::OpenConversationComment => {
+                self.open_thread_compose(Ok((ThreadComposeKind::Conversation, String::new())), cx)
+            }
+            ReviewAction::EditProviderPending => {
+                let target = self.model.pending_edit_target();
+                self.open_thread_compose(target, cx)
+            }
+            ReviewAction::SubmitProviderPending(action) => {
+                if !self.threads_writing.contains(&WriteKey::Pending) {
+                    self.write_thread(ThreadWrite::SubmitPending(action), cx)
+                }
+            }
+            ReviewAction::AskDeleteProviderPending => self.confirming_pending_delete = true,
+            ReviewAction::ConfirmDeleteProviderPending => {
+                if !self.threads_writing.contains(&WriteKey::Pending) {
+                    self.confirming_pending_delete = false;
+                    self.write_thread(ThreadWrite::DeletePending, cx)
+                }
+            }
+            ReviewAction::CancelDeleteProviderPending => self.confirming_pending_delete = false,
+            ReviewAction::CancelDraftComment => self.cancel_draft_composer(),
+            ReviewAction::BeginDraftEdit(index) => self.drafts.begin_inline_edit(index),
+            ReviewAction::TypeDraftEdit(buffer) => self.drafts.set_inline_buffer(buffer),
+            ReviewAction::CancelDraftEdit => self.drafts.cancel_inline_edit(),
+            ReviewAction::DeleteDraftComment(index) => self.delete_draft_comment(index, cx),
+            ReviewAction::RecoverDraft(action) => self.recover_draft(action, cx),
+            ReviewAction::ToggleNode => {
+                if let Some(unit) = self.constellation.selected() {
+                    self.canvas_action(CanvasAction::ToggleHunk(unit), cx);
+                }
+            }
+            ReviewAction::Zoom(direction) => {
+                let at = canvas_centre(&self.canvas_bounds);
+                self.canvas_action(CanvasAction::Zoom { direction, at }, cx)
+            }
+            ReviewAction::Fit => self.canvas_action(CanvasAction::Fit, cx),
+            ReviewAction::MarkRead => match self.constellation.selected() {
+                Some(unit) if self.mode == ReviewMode::Constellation => {
+                    self.canvas_action(CanvasAction::ToggleReviewed(unit), cx)
+                }
+                _ => self.toggle_reviewed(cx),
+            },
+            ReviewAction::StackNeighbour(delta) => {
+                match self.stack.neighbour(delta, self.model.target()) {
+                    Some(target) => cx.emit(ReviewEvent::OpenReview(target)),
+                    None => {
+                        let reason = match self.stack {
+                            ReviewStackNav::Absent => copy::REVIEW_STACK_ABSENT,
+                            ReviewStackNav::Unlinked => copy::REVIEW_LINK_REQUIRED,
+                            _ => copy::REVIEW_STACK_NO_NEIGHBOUR,
+                        };
+                        let error = Error::Validation { reason: reason.to_owned() };
+                        self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
+                    }
+                }
+            }
+            ReviewAction::ToggleGroups => {
+                if let Some(analysis) = self.analysis.as_mut() {
+                    analysis.toggle_groups();
+                }
+            }
+            ReviewAction::SelectGroup(index) => {
+                if let Some(analysis) = self.analysis.as_mut() {
+                    analysis.select_group(index);
+                }
+            }
+            ReviewAction::OpenStackLayer(index) => {
+                self.stack_open = false;
+                if let Some(target) = self.stack.sibling(index, self.model.target()) {
+                    cx.emit(ReviewEvent::OpenReview(target));
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+impl Render for ReviewView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_escape_watch(cx);
+        let check_log_find = self.check_log_find.get_or_insert_with(|| {
+            SearchInput::with_enter(
+                copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,
+                window,
+                cx,
+                |view, query, _, cx| {
+                    if let Some(log) = view.check_log.as_mut() {
+                        log.find_mut().set_query(query);
+                    }
+                    cx.notify();
+                },
+                |view, forward, cx| {
+                    view.submit_check_log_find(forward, cx);
+                    cx.notify();
+                },
+            )
+        });
+        if let Some(log) = &self.check_log {
+            check_log_find.sync(log.find().query(), window, cx);
+        }
+        if std::mem::take(&mut self.check_log_focus_pending) {
+            window.focus(&self.check_log_focus, cx);
+        }
+        if std::mem::take(&mut self.check_log_find_focus_pending) {
+            check_log_find.focus(window, cx);
+        }
+        let check_log_find = check_log_find.state().clone();
+        self.apply_check_log_reveal(window);
+        let entity = cx.entity();
+        let on_action: ReviewHandler = {
+            let entity = entity.clone();
+            Rc::new(move |action, cx: &mut App| {
+                entity.update(cx, |view, cx| view.handle(action, cx))
+            })
+        };
+        let on_layout: LayoutAction = {
+            let entity = entity.clone();
+            Rc::new(move |layout: DiffLayout, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.model.diff_mut().set_layout(layout);
+                    cx.notify();
+                })
+            })
+        };
+        let on_focus: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.diff_focused = !view.diff_focused;
+                    cx.notify();
+                })
+            })
+        };
+        let on_close: CloseAction = {
+            let entity = entity.clone();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    view.discard_draft_composer(cx);
+                    view.model.deselect();
+                    cx.notify();
+                })
+            })
+        };
+        let hunk_action = self.revert_action(cx);
+        let no_context: GapAction = Rc::new(|_, _, _, _| {});
+        let no_less: FocusAction = Rc::new(|_| {});
+        let on_hunk_step: HunkStepAction = {
+            let entity = entity.clone();
+            Rc::new(move |forward: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| view.step_hunk(forward, cx))
+            })
+        };
+        let on_range: RangeAction = {
+            let entity = entity.clone();
+            Rc::new(move |gesture, cx: &mut App| {
+                entity.update(cx, |view, cx| view.range_gesture(gesture, cx))
+            })
+        };
+        let on_mark: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_reviewed(cx)))
+        };
+        let on_wrap: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| {
+                    let width = flow_width_px(&view.scroll);
+                    let before = view.model.diff().row_heights(width);
+                    view.model.diff_mut().toggle_wrap();
+                    let after = view.model.diff().row_heights(width);
+                    keep_top(&view.scroll, &before, &after);
+                    cx.notify();
+                })
+            })
+        };
+        let on_thread: ThreadAction = {
+            let entity = entity.clone();
+            Rc::new(move |intent: ThreadIntent, cx: &mut App| {
+                entity.update(cx, |view, cx| view.thread_intent(intent, cx))
+            })
+        };
+        let composer: Option<ComposerBuilder> = self.drafts.diff_composer().map(|composer| {
+            let on_action = on_action.clone();
+            let title = composer.title().to_owned();
+            let body = composer.body().to_owned();
+            let blocked = composer.block();
+            let busy = composer.saving();
+            let new_side = composer.target().side == DiffSide::New;
+            Rc::new(move || {
+                v_flex()
+                    .gap_1()
+                    .px(px(theme::SPACE_16_PX))
+                    .child(muted_text(title.clone()))
+                    .child(draft_editor(
+                        DraftEditor {
+                            field: REVIEW_COMPOSER_FIELD_ID.into(),
+                            save_id: REVIEW_COMPOSER_SAVE_ID.into(),
+                            cancel_id: REVIEW_COMPOSER_CANCEL_ID.into(),
+                            placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
+                            save_label: if busy {
+                                copy::REVIEW_DRAFT_SAVING
+                            } else {
+                                copy::REVIEW_DRAFT_SAVE
+                            },
+                            cancel_label: copy::CANCEL,
+                            buffer: &body,
+                            height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
+                            blocked,
+                            busy,
+                            readonly: busy,
+                            type_text: ReviewAction::TypeBody,
+                            save: ReviewAction::SaveDraftComment,
+                            cancel: ReviewAction::CancelDraftComment,
+                            extra: Some(DraftEditorExtra {
+                                id: REVIEW_COMPOSER_NOW_ID.into(),
+                                label: copy::REVIEW_COMMENT_NOW,
+                                action: ReviewAction::CommentNow,
+                            }),
+                        },
+                        &on_action,
+                    ))
+                    .child(button(
+                        ButtonKind::Secondary,
+                        REVIEW_COMPOSER_SUGGEST_ID,
+                        copy::REVIEW_DRAFT_INSERT_SUGGESTION,
+                        press_if(
+                            !busy && new_side,
+                            action_click(&on_action, ReviewAction::InsertSuggestion),
+                        ),
+                    ))
+                    .into_any_element()
+            }) as ComposerBuilder
+        });
+        let on_dependency_token = dependency_token_hover(
+            |view: &mut Self, token| view.dependencies.pointer(token),
+            |view: &mut Self| &mut view.dependency_card,
+            cx,
+        );
+        let dependency_card = self.dependency_card_host(cx);
+        let diff = diff_viewer(
+            &DiffViewer {
+                model: self.model.diff(),
+                scroll: &self.scroll,
+                hunk_action: hunk_action.as_ref(),
+                line_action: None,
+                range_action: (self.drafts.can_comment() && self.drafts.composer().is_none())
+                    .then_some(&on_range),
+                composer: composer.as_ref(),
+                focused: self.diff_focused,
+                on_focus: &on_focus,
+                on_close: &on_close,
+                close_focus: &self.close_focus,
+                on_edit: None,
+                tools: None,
+                on_context: &no_context,
+                on_less_all: &no_less,
+                on_hunk_step: &on_hunk_step,
+                on_wrap: &on_wrap,
+                dependencies: Some(DependencyLens {
+                    model: &self.dependencies,
+                    on_token: &on_dependency_token,
+                }),
+                agent_markers: None,
+                on_thread: Some(&on_thread),
+                review_mark: self.model.selected().map(|_| ReviewMarkControl {
+                    on: self.model.selected_reviewed() == Some(true),
+                    available: self.model.selected_reviewed().is_some(),
+                    saving: self.saving_marks,
+                    on_toggle: &on_mark,
+                }),
+                relation: None,
+            },
+            &on_layout,
+        );
+        let diff = match self.dependency_banner(cx) {
+            Some(banner) => {
+                v_flex().flex_1().min_w_0().min_h_0().child(banner).child(diff.flex_1().min_h_0())
+            }
+            None => diff,
+        };
+        let header = self.model.header();
+        let target = self.model.target();
+        let verdicts = ReviewVerdict::ALL
+            .map(|verdict| VerdictControl { verdict, blocked: self.model.verdict_block(verdict) });
+        let pending_edit = self.drafts.inline_edit().map(|(index, buffer, blocked)| PendingEdit {
+            index,
+            buffer,
+            blocked,
+        });
+        let group_files: Vec<GroupFile<'_>> = self
+            .analysis
+            .iter()
+            .flat_map(|analysis| analysis.selected_paths())
+            .map(|path| self.model.group_file(path))
+            .collect();
+        let form = self.model.form();
+        let dialog_composer = self.drafts.dialog_composer();
+        let dialog_props = match (&self.thread_compose, dialog_composer, form.verdict()) {
+            (Some(compose), _, _) => Some(ReviewSubmitDialog {
+                title: compose.title(),
+                placeholder: copy::THREAD_COMPOSE_PLACEHOLDER,
+                confirm_label: compose.confirm_label(),
+                busy_label: copy::THREAD_COMPOSE_BUSY,
+                confirm: ReviewAction::SubmitThreadCompose,
+                cancel: ReviewAction::CancelThreadCompose,
+                body: compose.body(),
+                submitting: compose.saving(),
+                blocked: compose.block(),
+            }),
+            (None, Some(composer), _) => Some(ReviewSubmitDialog {
+                title: composer.title(),
+                placeholder: copy::REVIEW_DRAFT_PLACEHOLDER,
+                confirm_label: copy::REVIEW_DRAFT_SAVE,
+                busy_label: copy::REVIEW_DRAFT_SAVING,
+                confirm: ReviewAction::SaveDraftComment,
+                cancel: ReviewAction::CancelDraftComment,
+                body: composer.body(),
+                submitting: composer.saving(),
+                blocked: composer.block(),
+            }),
+            (None, None, Some(verdict)) => Some(ReviewSubmitDialog {
+                title: verdict.dialog_title(),
+                placeholder: copy::REVIEW_BODY_PLACEHOLDER,
+                confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
+                busy_label: copy::REVIEW_SUBMITTING,
+                confirm: ReviewAction::SubmitReview,
+                cancel: ReviewAction::CancelSubmit,
+                body: form.body(),
+                submitting: form.submitting(),
+                blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
+            }),
+            (None, None, None) => None,
+        };
+        let dialog = dialog_props.map(|props| {
+            review_submit_dialog(
+                &props,
+                &self.submit_focus,
+                cx.listener(|this, event: &KeyDownEvent, _, cx| this.submit_key(event, cx)),
+                &on_action,
+            )
+        });
+        let on_preview_hover = Self::preview_card_hover(cx);
+        let install_dialog = self.install_confirm.then(|| {
+            scrim_modal(discard_confirmation(
+                REVIEW_PREVIEW_INSTALL_CONFIRMATION,
+                copy::REVIEW_PREVIEW_INSTALL,
+                copy::REVIEW_PREVIEW_INSTALL_SUBJECT,
+                copy::REVIEW_PREVIEW_INSTALL_WARNING,
+                copy::REVIEW_PREVIEW_INSTALL,
+                Box::new(action_click(&on_action, ReviewAction::ConfirmInstallPreviewRuntime)),
+                Box::new(action_click(&on_action, ReviewAction::CancelInstallPreviewRuntime)),
+            ))
+        });
+        let preview_card = self.preview_card_host(cx);
+        let check_log_dialog = self.check_log.as_ref().map(|log| {
+            let check = self.model.check_by_job(log.job_id());
+            check_log_modal(
+                &CheckLogModal {
+                    log,
+                    state: check.map(|check| check.state),
+                    outdated: check.is_some_and(|check| check.outdated),
+                    rerun: RerunUi {
+                        in_flight: self.model.rerun_in_flight(log.job_id()),
+                        confirming: self.model.rerun_confirming(),
+                    },
+                    focus: &self.check_log_focus,
+                    find: &check_log_find,
+                    scroll: &self.check_log_scroll,
+                },
+                &on_action,
+            )
+        });
+        let comparison =
+            self.repository.as_ref().and_then(WeakEntity::upgrade).and_then(|repository| {
+                let view = repository.read(cx).review_comparison(self.model.target().number)?;
+                Some((view, RepositoryView::comparison_handler(&repository)))
+            });
+        let pending_rows = self.drafts.rows();
+        let pending_controls = self.drafts.controls(self.current_head().as_deref());
+        let canvas_size = self.canvas_bounds.get();
+        self.constellation.settle((canvas_size.width, canvas_size.height));
+        let on_canvas: CanvasHandler = {
+            let entity = entity.clone();
+            Rc::new(move |action, cx: &mut App| {
+                entity.update(cx, |view, cx| view.canvas_action(action, cx))
+            })
+        };
+        let (level, selected) = (self.constellation.level(), self.constellation.selected());
+        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<DiffLine>>) = self
+            .constellation
+            .constellation()
+            .map(|constellation| {
+                constellation
+                    .nodes()
+                    .iter()
+                    .enumerate()
+                    .filter(|(unit, _)| constellation.detailed(*unit, level, selected))
+                    .filter_map(|(unit, node)| {
+                        let lines = self.model.hunk_lines(&node.path, node.lines)?;
+                        let notes = self.card_notes(node);
+                        let threads = self.card_threads(node);
+                        let anchors: Vec<i64> = notes
+                            .iter()
+                            .map(|note| note.line)
+                            .chain(threads.iter().map(|thread| thread.line))
+                            .collect();
+                        let first_note_row = first_note_row(&lines, &anchors);
+                        let thread_rows: usize =
+                            threads.iter().map(|thread| thread.block.rows).sum();
+                        let rows = CardRows {
+                            lines: lines.len(),
+                            notes: notes.len() + thread_rows,
+                            reviewed: self.model.marks_available()
+                                && self.model.marks().progress(&node.nodes).complete(),
+                            first_note_row,
+                        };
+                        Some(((unit, rows), (unit, lines)))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .unzip();
+        self.constellation.set_card_rows(card_rows);
+        self.card_hunks = hunks;
+        let canvas = (self.mode == ReviewMode::Constellation).then(|| {
+            node_canvas(
+                &NodeCanvas {
+                    session: &self.constellation,
+                    bounds: &self.canvas_bounds,
+                    focus: &self.canvas_focus,
+                    hunks: &|unit: usize| self.card_hunks.get(&unit).map(Vec::as_slice),
+                    review: &|unit: &WalkUnit| self.card_review(unit),
+                    commenting: self.drafts.can_comment(),
+                },
+                &on_canvas,
+            )
+        });
+        let issue_entries = self.model.issue_menu_entries();
+        let issue_keys = self.model.issue_keys();
+        let (step_selected, step_count) = self.constellation.step_position();
+        let dragging = self.drag.is_some();
+        let tree_handle = split_pane_handle(
+            REVIEW_TREE_HANDLE_ID,
+            dragging,
+            SplitSide::ReviewTree.axis(),
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(SplitSide::ReviewTree, event, cx)
+            }),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_width(SplitSide::ReviewTree, cx)),
+        );
+        let side_handle = split_pane_handle(
+            REVIEW_SIDE_HANDLE_ID,
+            dragging,
+            SplitSide::ReviewSide.axis(),
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(SplitSide::ReviewSide, event, cx)
+            }),
+            cx.listener(|this, _: &ClickEvent, _, cx| this.reset_width(SplitSide::ReviewSide, cx)),
+        );
+        review_workspace(
+            &ReviewWorkspace {
+                header: header.as_ref(),
+                title: SharedString::from(target.tab_title()),
+                repository: &target.full_path,
+                state: target.state.as_ref(),
+                availability: self.model.availability(),
+                loading: self.loading,
+                overflow_open: self.overflow_open,
+                verdict_menu_open: self.verdict_menu_open,
+                stack: self.stack.layers(),
+                stack_designation: target.stack_designation.as_deref(),
+                issue_entries: &issue_entries,
+                tree_width: self.tree.width(),
+                side_width: self.side.width(),
+                totals: self.model.line_totals(),
+                rows: self.model.rows(),
+                file_count: self.model.file_count(),
+                changed_total: self.model.changed_file_total(),
+                files_empty: self.model.files_empty(),
+                selected: self.model.selected(),
+                mode: self.mode,
+                step_selected,
+                step_count,
+                tree_scroll: &self.tree_scroll,
+                marks_available: self.model.marks_available(),
+                notice: self.model.file_notice(self.linked.is_some()),
+                preview_block: self
+                    .linked
+                    .is_none()
+                    .then_some(copy::REVIEW_PREVIEW_UNLINKED)
+                    .or(self.preview_runtime.block()),
+                preview_hover: matches!(
+                    self.preview_runtime,
+                    PreviewRuntimeState::Missing
+                        | PreviewRuntimeState::Installing
+                        | PreviewRuntimeState::UnavailableInBuild
+                )
+                .then_some(&on_preview_hover),
+                patch_block: self
+                    .linked
+                    .is_none()
+                    .then_some(copy::REVIEW_PATCH_UNLINKED)
+                    .or(self.model.patch_block()),
+                credential_pending: self.credential_pending,
+                issues: &issue_keys,
+                link_available: self.repository_unlinked(),
+                analysis_busy: self.constellation.loading(),
+                verdicts: &verdicts,
+                side: ReviewSide {
+                    tab: self.model.side_tab(),
+                    threads: self.model.threads(),
+                    thread_ui: self.model.diff().thread_ui(),
+                    scroll: &self.side_scroll,
+                    threads_status: self.model.threads_status(),
+                    pending_review: self.model.pending_review(),
+                    confirming_pending_delete: self.confirming_pending_delete,
+                    pending_busy: self.threads_writing.contains(&WriteKey::Pending),
+                    checks: self.model.checks(),
+                    check_runs: self.model.check_runs(),
+                    now_seconds: chrono::Utc::now().timestamp(),
+                    ci: self.ci.as_ref(),
+                    pending: &pending_rows,
+                    pending_phase: self.drafts.phase(),
+                    pending_controls,
+                    pending_edit,
+                    analysis: self.analysis.as_ref(),
+                    group_files: &group_files,
+                    selected_file: self.model.selected(),
+                    analysis_state: self.constellation.state(),
+                    ownership: self.ownership.rows(),
+                    comparison: comparison.as_ref().map(|(view, handler)| (view, handler)),
+                },
+            },
+            diff,
+            ReviewGutters { tree: tree_handle, side: side_handle },
+            canvas,
+            &on_action,
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                this.drag = None;
+                this.finish_pointer(event.position, cx);
+            }),
+        )
+        .children(self.range_held().then(|| Self::gesture_tracker(entity.clone())))
+        .children(dialog)
+        .children(install_dialog)
+        .children(self.stack_open.then(|| stack_modal(self.stack.layers(), &on_action)))
+        .children(preview_card)
+        .children(dependency_card)
+        .children(check_log_dialog)
+    }
+}
+
+struct CardLines<'a> {
+    constellation: &'a ConstellationSession,
+    hunks: &'a HashMap<usize, Vec<DiffLine>>,
+}
+
+impl RangeSource for CardLines<'_> {
+    fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
+        let node = self.constellation.constellation()?.nodes().get(anchor.file)?;
+        let lines = self.hunks.get(&anchor.file)?;
+        Some((node.path.as_str(), Cow::Borrowed(lines.as_slice())))
+    }
+}
+
+fn first_note_row(lines: &[DiffLine], anchors: &[i64]) -> usize {
+    for (offset, line) in lines.iter().enumerate() {
+        if anchors.iter().any(|anchor| line.new_lineno.map(i64::from) == Some(*anchor)) {
+            return offset;
+        }
+    }
+    lines.len()
+}

@@ -1,0 +1,53 @@
+query PullRequestReviewThreads($owner: String!, $name: String!, $number: Int!, $cursor: String,
+    $threadSize: Int!, $commentSize: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) {
+      number
+      reviewThreads(first: $threadSize, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          isResolved
+          isCollapsed
+          isOutdated
+          subjectType
+          path
+          line
+          startLine
+          originalLine
+          diffSide
+          resolvedBy { login }
+          viewerCanReply
+          viewerCanResolve
+          viewerCanUnresolve
+          comments(first: $commentSize) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              id
+              fullDatabaseId
+              author { __typename login }
+              authorAssociation
+              body
+              createdAt
+              lastEditedAt
+              diffHunk
+              originalCommit { oid }
+              pullRequestReview { id state }
+              isMinimized
+              minimizedReason
+              reactionGroups { content viewerHasReacted reactors { totalCount } }
+              viewerCanUpdate
+              viewerCanDelete
+              viewerCanReact
+              viewerCanMinimize
+              viewerCanUnminimize
+              viewerDidAuthor
+            }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost }
+}

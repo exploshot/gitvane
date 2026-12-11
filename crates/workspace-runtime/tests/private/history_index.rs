@@ -5,16 +5,330 @@ use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
 const UNRELATED_RETIREMENT_WAIT: Duration = Duration::from_millis(100);
+const CAPACITY_CHILD: &str = "GITVANE_HISTORY_CAPACITY_TEST_CHILD";
+const CAPACITY_TEST: &str =
+    "history_index::tests::history_index_worker_leaves_capacity_for_foreground_reads";
+
+#[tokio::test]
+async fn history_retry_job_identity_survives_submission_reordering() {
+    let scope = Path::new("/history/retry");
+    let first = history_job(scope).expect("first history job");
+    let retry = history_job(scope).expect("retry history job");
+    assert!(first.sequence < retry.sequence);
+    assert_ne!(first.query_key, retry.query_key);
+    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
+    let completed = Arc::new(AtomicUsize::new(0));
+    let newer_completed = Arc::clone(&completed);
+    scheduler
+        .run(GitOperationKind::BackgroundRead, Some(scope.to_path_buf()), Some(retry), move |_| {
+            newer_completed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .expect("newer submission");
+    let older_completed = Arc::clone(&completed);
+    scheduler
+        .run(GitOperationKind::BackgroundRead, Some(scope.to_path_buf()), Some(first), move |_| {
+            older_completed.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .expect("older submission cannot reject history retry");
+    assert!(completed.load(Ordering::SeqCst) > 0);
+}
+
+#[test]
+fn one_commit_update_computes_churn_for_one_oid() {
+    use shared_types::Signature;
+
+    const ORIGINAL_COMMITS: usize = 3;
+    const COMMIT_TIMESTAMP: i64 = 86_400;
+    let db = store::open_in_memory().expect("store");
+    let nodes = (1..=ORIGINAL_COMMITS + 1)
+        .map(|index| {
+            let author = Signature {
+                name: "Author".to_owned(),
+                email: "author@example.test".to_owned(),
+                timestamp: COMMIT_TIMESTAMP,
+                offset_minutes: 0,
+            };
+            CommitNode {
+                sha: format!("{index:040x}"),
+                parents: Vec::new(),
+                author: author.clone(),
+                committer: author,
+                summary: format!("commit {index}"),
+                body: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let original = &nodes[..ORIGINAL_COMMITS];
+    let activity = original
+        .iter()
+        .map(|node| ActivityCommit {
+            sha: node.sha.clone(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            timestamp: node.committer.timestamp,
+            additions: 1,
+            deletions: 2,
+        })
+        .collect::<Vec<_>>();
+    let membership = original.iter().map(|node| node.sha.clone()).collect::<HashSet<_>>();
+    assert!(membership.len() > 1);
+    store::begin_repository_activity(&db, "repo", "before", 0).expect("begin counts");
+    store::append_repository_activity(&db, "repo", "before", 0, activity.len(), &activity)
+        .expect("append counts");
+    store::finish_repository_activity(&db, "repo", "before", activity.len() as u64, &membership)
+        .expect("finish counts");
+    store::begin_repository_activity_lines(&db, "repo", "before", activity.len() as u64)
+        .expect("begin lines");
+    store::append_repository_activity_lines(&db, "repo", "before", 0, &activity)
+        .expect("append lines");
+    store::finish_repository_activity_lines(
+        &db,
+        "repo",
+        "before",
+        activity.len() as u64,
+        || Ok(()),
+    )
+    .expect("finish lines");
+    let cached = store::get_repository_activity_line_statistics(&db, "repo", original)
+        .expect("cached churn");
+    assert_eq!(cached.iter().filter(|value| value.is_some()).count(), membership.len());
+
+    store::begin_repository_activity_lines(&db, "repo", "after", nodes.len() as u64)
+        .expect("begin updated lines");
+    let mut churn_inputs = 0;
+    let churn = activity_line_statistics(&db, "repo", &nodes, |missing| {
+        churn_inputs += missing.len();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].sha, nodes[ORIGINAL_COMMITS].sha);
+        Ok(vec![(3, 4)])
+    })
+    .expect("incremental churn");
+    assert_eq!(churn_inputs, 1);
+    assert_eq!(churn.len(), membership.len() + 1);
+    assert_eq!(churn[..ORIGINAL_COMMITS], [(1, 2); ORIGINAL_COMMITS]);
+    assert_eq!(churn[ORIGINAL_COMMITS], (3, 4));
+}
+
+#[tokio::test]
+async fn complete_history_exposes_partial_activity_during_backfill() {
+    use shared_types::repository_insights::{
+        ActivityCommit, ActivityGrouping, ActivityQuery, RepositoryActivity,
+    };
+    use shared_types::{CommitNode, GraphLayoutRow, Signature};
+
+    const SNAPSHOT: &str = "activity-backfill-snapshot";
+    const STORE_KEY: &str = "activity-backfill-key";
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = dispatch::repository_identity_from_directory(&path).expect("identity");
+    scope
+        .grant_repository_identity(identity, &path, dispatch::GrantSource::UserDialog)
+        .expect("grant");
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&path).expect("admission")),
+        HistoryOwner::in_process(),
+    )
+    .expect("history admission");
+    let database = Arc::new(store::open_in_memory().expect("store"));
+    store::begin_commit_index(&database, STORE_KEY, SNAPSHOT).expect("begin index");
+    let sha = format!("{:040x}", 1);
+    let author = Signature {
+        name: "Author".into(),
+        email: "author@example.test".into(),
+        timestamp: 86_400,
+        offset_minutes: 0,
+    };
+    let node = CommitNode {
+        sha: sha.clone(),
+        parents: Vec::new(),
+        author: author.clone(),
+        committer: author,
+        summary: "cached only".into(),
+        body: None,
+    };
+    let layout = GraphLayoutRow { sha: sha.clone(), row: 0, lane: 0, edges: Vec::new() };
+    store::append_indexed_commits(&database, STORE_KEY, SNAPSHOT, 0, &[node], &[layout], &[])
+        .expect("cached index node");
+    let completed =
+        store::finish_commit_index(&database, STORE_KEY, SNAPSHOT).expect("complete index");
+    assert!(completed.is_complete);
+    let service = HistoryIndexService::new(
+        Arc::clone(&database),
+        scope,
+        GitScheduler::new(Default::default()).unwrap(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    );
+    let (release, waiting) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        waiting.recv_timeout(RETIREMENT_WAIT).expect("backfill release");
+    });
+    service.entries.lock().expect("entries").insert(
+        (admission.owner.key().to_owned(), STORE_KEY.to_owned()),
+        Entry {
+            canonical_repo: path,
+            authority: admission.clone(),
+            repo: String::new(),
+            snapshot: SNAPSHOT.to_owned(),
+            refs: Vec::new(),
+            store_key: STORE_KEY.to_owned(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            worker: Some(worker),
+            total: Arc::new(AtomicU64::new(0)),
+            failure: Arc::new(Mutex::new(None)),
+            membership: Arc::new(Mutex::new(None)),
+            preferred_pin: None,
+            requested_pin: None,
+            pin_failure: None,
+            pin_workers: HashMap::new(),
+            retired_pin_workers: Vec::new(),
+            pin_guard: Arc::new(Mutex::new(())),
+        },
+    );
+    let query = ActivityQuery {
+        from_day: 1,
+        through_day: 1,
+        grouping: ActivityGrouping::Day,
+        selection: None,
+    };
+    assert!(matches!(
+        service.activity(&admission, SNAPSHOT, &query).expect("activity building"),
+        RepositoryActivity::Building
+    ));
+    store::begin_repository_activity(&database, STORE_KEY, SNAPSHOT, 0).expect("begin backfill");
+    let commit = ActivityCommit {
+        sha: sha.clone(),
+        summary: "cached only".into(),
+        author: "Author".into(),
+        timestamp: 86_400,
+        additions: 0,
+        deletions: 0,
+    };
+    store::append_repository_activity(
+        &database,
+        STORE_KEY,
+        SNAPSHOT,
+        0,
+        1,
+        std::slice::from_ref(&commit),
+    )
+    .expect("cached day");
+    assert!(matches!(
+        service.activity(&admission, SNAPSHOT, &query).expect("backfill in progress"),
+        RepositoryActivity::Ready { .. }
+    ));
+    let membership = HashSet::from([sha]);
+    assert_eq!(membership.len(), 1);
+    store::finish_repository_activity(&database, STORE_KEY, SNAPSHOT, 1, &membership)
+        .expect("finish backfill");
+    let RepositoryActivity::Ready {
+        counts_complete, lines_complete, is_complete, calendar, ..
+    } = service.activity(&admission, SNAPSHOT, &query).expect("counts without diff work")
+    else {
+        panic!("expected count cache");
+    };
+    assert!(counts_complete);
+    assert!(!lines_complete);
+    assert!(!is_complete);
+    assert_eq!(calendar.len(), 1);
+    assert_eq!(calendar[0].commits, 1);
+    store::begin_repository_activity_lines(&database, STORE_KEY, SNAPSHOT, 1)
+        .expect("begin line backfill");
+    store::append_repository_activity_lines(&database, STORE_KEY, SNAPSHOT, 0, &[commit])
+        .expect("cached lines");
+    store::finish_repository_activity_lines(&database, STORE_KEY, SNAPSHOT, 1, || Ok(()))
+        .expect("finish line backfill");
+    assert!(matches!(
+        service.activity(&admission, SNAPSHOT, &query).expect("activity ready"),
+        RepositoryActivity::Ready { is_complete: true, .. }
+    ));
+    release.send(()).expect("release backfill worker");
+    service.shutdown().expect("shutdown");
+}
+
+#[tokio::test]
+async fn current_hotspots_report_building_when_index_entries_are_at_capacity() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let service = FixtureService::with_progress(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(|_| {}),
+    );
+    let release = Arc::new(AtomicBool::new(false));
+    {
+        let mut entries = service.entries.lock().expect("entries");
+        for index in 0..MAX_ENTRIES {
+            let worker_release = Arc::clone(&release);
+            let worker = std::thread::spawn(move || {
+                while !worker_release.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+            });
+            let store_key = format!("occupied-{index}");
+            entries.insert(
+                (admission.owner.key().to_owned(), store_key.clone()),
+                Entry {
+                    canonical_repo: path.clone(),
+                    authority: admission.clone(),
+                    repo: repo.clone(),
+                    snapshot: "occupied".to_owned(),
+                    refs: Vec::new(),
+                    store_key,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    worker: Some(worker),
+                    total: Arc::new(AtomicU64::new(UNKNOWN_TOTAL)),
+                    failure: Arc::new(Mutex::new(None)),
+                    membership: Arc::new(Mutex::new(None)),
+                    preferred_pin: None,
+                    requested_pin: None,
+                    pin_failure: None,
+                    pin_workers: HashMap::new(),
+                    retired_pin_workers: Vec::new(),
+                    pin_guard: Arc::new(Mutex::new(())),
+                },
+            );
+        }
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        let free_key = (admission.owner.key().to_owned(), "free".to_owned());
+        assert!(matches!(
+            evict_for_capacity(&entries, &free_key),
+            Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::CapacityFull })
+        ));
+    }
+    let outcome = service.current_file_hotspots(&repo, &admission, 0, &|| Ok(()));
+    release.store(true, Ordering::Release);
+    service.shutdown();
+    assert_eq!(
+        outcome.expect("capacity is a typed read"),
+        crate::file_hotspots::FileHotspots::IndexBuilding
+    );
+}
 
 #[test]
 fn cancelled_index_work_is_refused_by_shared_checkpoint() {
     let cancel = AtomicBool::new(false);
     assert!(ensure_live(&cancel).is_ok());
     cancel.store(true, Ordering::Release);
-    assert!(matches!(
-        ensure_live(&cancel),
-        Err(Error::Validation { reason }) if reason == INDEX_STOPPED
-    ));
+    assert!(matches!(ensure_live(&cancel), Err(Error::HistoryIndexCancelled)));
 }
 
 #[test]
@@ -59,7 +373,7 @@ async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
     let service = HistoryIndexService::new(
         Arc::clone(&database),
         Arc::clone(&scope),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     );
@@ -73,6 +387,7 @@ async fn admission_checkpoint_failure_does_not_cancel_an_active_index_worker() {
         authority: admission.clone(),
         repo: String::new(),
         snapshot: SNAPSHOT.to_owned(),
+        refs: Vec::new(),
         store_key: STORE_KEY.to_owned(),
         cancel: Arc::clone(&cancel),
         worker: Some(worker),
@@ -153,6 +468,7 @@ async fn pinned_layout_refuses_a_worker_beyond_the_live_thread_cap() {
             canonical_repo,
             repo,
             snapshot: snapshot.to_owned(),
+            refs: Vec::new(),
             store_key: key.to_owned(),
             cancel: Arc::new(AtomicBool::new(false)),
             worker: None,
@@ -355,6 +671,19 @@ fn cancelled_unregistered_worker_is_joined() {
 async fn history_index_worker_leaves_capacity_for_foreground_reads() {
     use dispatch::GitOperationKind;
 
+    if std::env::var_os(CAPACITY_CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg("--exact")
+            .arg(CAPACITY_TEST)
+            .arg("--nocapture")
+            .env(CAPACITY_CHILD, "1")
+            .output()
+            .expect("isolated capacity test");
+        let stdout = String::from_utf8(output.stdout).expect("capacity test output");
+        assert!(output.status.success(), "{stdout} {}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+        return;
+    }
     let root = tempfile::tempdir().expect("repo directory");
     let path = root.path().canonicalize().expect("canonical repo");
     git(&path, &["init", "-b", "main"]);
@@ -479,12 +808,10 @@ async fn pending_pin_membership_stops_on_index_failure_or_pin_change() {
     );
     *job.failure.lock().expect("failure lock") = None;
     job.pin_cancel.store(true, Ordering::Release);
-    assert!(
-        pin_membership(&job, &admission)
-            .expect_err("pin change stops polling")
-            .to_string()
-            .contains(INDEX_STOPPED)
-    );
+    assert!(matches!(
+        pin_membership(&job, &admission).expect_err("pin change stops polling"),
+        Error::HistoryIndexCancelled
+    ));
 }
 
 #[tokio::test]
@@ -664,7 +991,7 @@ async fn owner_stop_does_not_wait_for_a_prefix_related_retirement() {
     let service = HistoryIndexService::new(
         Arc::new(store::open_in_memory().expect("store")),
         Arc::new(RepositoryScope::default()),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     );
@@ -933,6 +1260,7 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
                     authority: admission.clone(),
                     repo: repo.clone(),
                     snapshot,
+                    refs: Vec::new(),
                     store_key: key,
                     cancel: Arc::new(AtomicBool::new(false)),
                     worker: None,
@@ -1090,7 +1418,7 @@ async fn unpinned_replacement_waits_for_retired_pin_before_reindexing() {
             if status.snapshot != "stale-token" {
                 return Err(invalid("new index evicted retired pin metadata"));
             }
-            Err(invalid(INDEX_STOPPED))
+            Err(Error::HistoryIndexCancelled)
         });
         entry.pin_workers.insert("pin".to_owned(), PinWorker { cancel, handle });
         assert_eq!(entry.pin_workers.len(), 1);
@@ -1362,13 +1690,10 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
     let mismatch = pending_service.progress(&repo, &token).expect_err("mismatched metadata");
     assert!(mismatch.to_string().contains("metadata missing"));
     pending_service.shutdown();
-    assert!(
-        pending_service
-            .progress(&repo, &token)
-            .expect_err("stopped polling")
-            .to_string()
-            .contains(INDEX_STOPPED)
-    );
+    assert!(matches!(
+        pending_service.progress(&repo, &token).expect_err("stopped polling"),
+        Error::HistoryIndexServiceStopped
+    ));
 }
 
 #[tokio::test]
@@ -1398,6 +1723,7 @@ async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadat
             canonical_repo,
             repo: repo.clone(),
             snapshot: token.to_owned(),
+            refs: Vec::new(),
             store_key: key.to_owned(),
             cancel: Arc::clone(&cancel),
             worker: None,
@@ -1469,13 +1795,10 @@ async fn snapshot_progress_reports_cached_total_cancellation_and_missing_metadat
     releaser.join().expect("releaser");
     assert!(failure.to_string().contains("retired pin worker failed"));
     cancel.store(true, Ordering::Release);
-    assert!(
-        service
-            .progress(&repo, token)
-            .expect_err("cancelled snapshot")
-            .to_string()
-            .contains(INDEX_STOPPED)
-    );
+    assert!(matches!(
+        service.progress(&repo, token).expect_err("cancelled snapshot"),
+        Error::HistoryIndexCancelled
+    ));
     service.shutdown();
 }
 
@@ -1680,7 +2003,7 @@ mod dispatch {
     }
     pub fn scheduler() -> GitScheduler {
         static SCHEDULER: std::sync::OnceLock<GitScheduler> = std::sync::OnceLock::new();
-        SCHEDULER.get_or_init(GitScheduler::default).clone()
+        SCHEDULER.get_or_init(|| GitScheduler::new(Default::default()).expect("scheduler")).clone()
     }
     pub fn grant_repository_identity(
         identity: shared_types::RepositoryIdentity,
@@ -1701,20 +2024,29 @@ mod dispatch {
     where
         F: FnOnce(&HistoryAdmission, &JobContext) -> Result<()> + Send + 'static,
     {
+        let cancel = AtomicBool::new(false);
         super::super::run_history_operation(
             &scheduler(),
             GitOperationKind::BackgroundRead,
             admission,
+            &cancel,
             operation,
         )
         .await
     }
     pub async fn run_git_operation<T, F>(kind: GitOperationKind, operation: F) -> Result<T>
     where
-        T: serde::Serialize + Send + 'static,
+        T: serde::Serialize + Clone + Send + 'static,
         F: FnOnce() -> Result<T> + Send + 'static,
     {
-        scheduler().run(kind, None, None, move |_| operation()).await
+        scheduler()
+            .run(
+                kind,
+                None,
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+                move |_| operation(),
+            )
+            .await
     }
 }
 
@@ -1754,7 +2086,7 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
     let service = Arc::new(HistoryIndexService::new(
         db.clone(),
         scope.clone(),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(move |progress| {
             assert_eq!(progress.total_count, Some(3));
@@ -1798,6 +2130,97 @@ async fn revoked_worker_is_owned_until_join_and_cannot_publish_held_population()
 }
 
 #[tokio::test]
+async fn cancelled_history_worker_retires_after_blocking_index_operation_finishes() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    for message in ["one", "two", "three"] {
+        git(&path, &["commit", "--allow-empty", "-m", message]);
+    }
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = crate::repository_scope::repository_identity_from_directory(&path)
+        .expect("repository identity");
+    scope
+        .grant_repository_identity(
+            identity,
+            &path,
+            crate::repository_scope::GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&path).expect("admission")),
+        HistoryOwner::in_process(),
+    )
+    .expect("history admission");
+    let db = Arc::new(store::open_in_memory().expect("store"));
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    let (release, released) = std::sync::mpsc::channel();
+    let released = Mutex::new(released);
+    let operation_finished = Arc::new(AtomicBool::new(false));
+    let observed_finished = Arc::clone(&operation_finished);
+    let service = Arc::new(HistoryIndexService::new(
+        Arc::clone(&db),
+        scope,
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        tokio::runtime::Handle::current(),
+        Arc::new(move |progress| {
+            if progress.indexed_count > 0
+                && !progress.is_complete
+                && let Some(entered) = entered.lock().expect("entered lock").take()
+            {
+                entered.send(()).expect("entered operation");
+                released
+                    .lock()
+                    .expect("release lock")
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("release operation");
+                observed_finished.store(true, Ordering::Release);
+            }
+            Ok(())
+        }),
+    ));
+    let repo = path.to_str().expect("repo path").to_owned();
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    let status =
+        service.start_snapshot(repo, None, snapshot, admission, false).expect("start index");
+    assert_eq!(status.indexed_count, 0);
+    tokio::time::timeout(Duration::from_secs(10), started)
+        .await
+        .expect("blocking operation started")
+        .expect("blocking operation signal");
+    assert_eq!(service.scheduler.admitted_count(), 1);
+    let stopping = Arc::clone(&service);
+    let mut retired = tokio::task::spawn_blocking(move || {
+        stopping.stop_owner_scope(HistoryOwner::in_process().key())
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let retiring = service.retiring.lock().expect("retiring registry").len();
+        if retiring > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "worker was not marked retiring");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!operation_finished.load(Ordering::Acquire));
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut retired).await.is_err());
+    release.send(()).expect("release blocking operation");
+    tokio::time::timeout(Duration::from_secs(10), retired)
+        .await
+        .expect("retirement finished")
+        .expect("retirement task")
+        .expect("retirement result");
+    assert!(operation_finished.load(Ordering::Acquire));
+    assert_eq!(service.scheduler.admitted_count(), 0);
+    assert!(service.retiring.lock().expect("retiring registry").is_empty());
+}
+
+#[tokio::test]
 async fn cached_queries_require_the_service_scope_and_current_grant_generation() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().canonicalize().unwrap();
@@ -1834,7 +2257,7 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
     let service = HistoryIndexService::new(
         db,
         scope.clone(),
-        GitScheduler::default(),
+        GitScheduler::new(Default::default()).unwrap(),
         tokio::runtime::Handle::current(),
         Arc::new(|_| Ok(())),
     );

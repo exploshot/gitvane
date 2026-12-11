@@ -226,6 +226,7 @@ fn a_username_only_advertisement_is_representable() {
 fn credential_attempts_are_bounded() {
     const { assert!(MAX_CREDENTIAL_ATTEMPTS > 0) };
     let attempts = CredentialAttempts::default();
+    assert!(attempts.is_empty());
     for attempt in 0..MAX_CREDENTIAL_ATTEMPTS {
         attempts
             .record(ENDPOINT_HOST, None)
@@ -234,6 +235,7 @@ fn credential_attempts_are_bounded() {
     let error = attempts
         .record(ENDPOINT_HOST, Some(SSH_USERNAME.to_string()))
         .expect_err("the bound must refuse a further attempt");
+    assert!(!attempts.is_empty());
     match error {
         Error::Authentication { host, username } => {
             assert_eq!(host, ENDPOINT_HOST);

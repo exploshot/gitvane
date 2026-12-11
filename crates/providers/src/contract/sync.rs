@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::contract::{
+    cursor_history::advance_cursor_history,
     identity::{AccountScope, RemoteRepositoryId},
     time::Timestamp,
 };
@@ -21,10 +23,10 @@ pub const MAX_SYNC_CURSOR_HISTORY: usize = 500;
 pub const MAX_SYNC_REVIEWERS: usize = 100;
 pub const MAX_REVIEWER_LOGIN_BYTES: usize = 256;
 const MAX_FULL_DATABASE_ID_DIGITS: usize = 19;
+const TITLE_CONTROL_REPLACEMENT: char = ' ';
 
 const INVALID_FULL_DATABASE_ID: &str = "pull request fullDatabaseId is invalid";
 const INVALID_PR_NUMBER: &str = "pull request number is invalid";
-const INVALID_TITLE: &str = "pull request title is invalid";
 const INVALID_LABEL: &str = "pull request label is invalid";
 const INVALID_LABELS: &str = "pull request labels are invalid";
 const INVALID_REVIEWER: &str = "pull request reviewer is invalid";
@@ -45,22 +47,24 @@ impl FullDatabaseId {
             Value::Number(number) => {
                 number.as_i64().ok_or_else(|| invalid(INVALID_FULL_DATABASE_ID))?
             }
-            Value::String(raw) => {
-                let acceptable = !raw.is_empty()
-                    && raw.len() <= MAX_FULL_DATABASE_ID_DIGITS
-                    && raw.bytes().all(|byte| byte.is_ascii_digit());
-                if !acceptable {
-                    return Err(invalid(INVALID_FULL_DATABASE_ID));
-                }
-                let parsed = raw.parse::<i64>().map_err(|_| invalid(INVALID_FULL_DATABASE_ID))?;
-                if parsed.to_string() != *raw {
-                    return Err(invalid(INVALID_FULL_DATABASE_ID));
-                }
-                parsed
-            }
+            Value::String(raw) => return Self::parse_decimal(raw),
             _ => return Err(invalid(INVALID_FULL_DATABASE_ID)),
         };
         if parsed <= 0 {
+            return Err(invalid(INVALID_FULL_DATABASE_ID));
+        }
+        Ok(Self(parsed))
+    }
+
+    pub fn parse_decimal(raw: &str) -> Result<Self> {
+        let acceptable = !raw.is_empty()
+            && raw.len() <= MAX_FULL_DATABASE_ID_DIGITS
+            && raw.bytes().all(|byte| byte.is_ascii_digit());
+        if !acceptable {
+            return Err(invalid(INVALID_FULL_DATABASE_ID));
+        }
+        let parsed = raw.parse::<i64>().map_err(|_| invalid(INVALID_FULL_DATABASE_ID))?;
+        if parsed.to_string() != raw || parsed <= 0 {
             return Err(invalid(INVALID_FULL_DATABASE_ID));
         }
         Ok(Self(parsed))
@@ -104,6 +108,19 @@ pub enum PullRequestReviewerState {
     Approved,
     ChangesRequested,
     Dismissed,
+}
+
+impl From<PullRequestReviewerState> for shared_types::PullRequestReviewerDisplayState {
+    fn from(state: PullRequestReviewerState) -> Self {
+        match state {
+            PullRequestReviewerState::Requested => Self::Requested,
+            PullRequestReviewerState::Pending => Self::Pending,
+            PullRequestReviewerState::Commented => Self::Commented,
+            PullRequestReviewerState::Approved => Self::Approved,
+            PullRequestReviewerState::ChangesRequested => Self::ChangesRequested,
+            PullRequestReviewerState::Dismissed => Self::Dismissed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -156,11 +173,97 @@ pub fn checked_pr_number(raw: u64) -> Result<u32> {
     Ok(raw as u32)
 }
 
-pub fn bounded_title(raw: &str) -> Result<String> {
-    if raw.is_empty() || raw.len() > MAX_TITLE_BYTES || raw.chars().any(char::is_control) {
-        return Err(invalid(INVALID_TITLE));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    EmptyTitle,
+    OversizedTitle,
+    Label,
+    Reviewer,
+    Number,
+    DatabaseId,
+    Text,
+    DuplicateId,
+}
+
+pub fn bounded_title(raw: &str) -> std::result::Result<String, SkipReason> {
+    let normalised: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { TITLE_CONTROL_REPLACEMENT } else { ch })
+        .collect();
+    let trimmed = normalised.trim();
+    if trimmed.is_empty() {
+        return Err(SkipReason::EmptyTitle);
     }
-    Ok(raw.to_owned())
+    if trimmed.len() > MAX_TITLE_BYTES {
+        return Err(SkipReason::OversizedTitle);
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkippedPullRequest {
+    pub number: Option<u32>,
+    pub reason: SkipReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParsedPullRequest {
+    Synced(Box<PullRequestSyncItem>),
+    Skipped(SkippedPullRequest),
+}
+
+#[derive(Debug)]
+pub enum ParseFailure {
+    Fatal(Error),
+    Skip(SkippedPullRequest),
+}
+
+impl From<Error> for ParseFailure {
+    fn from(error: Error) -> Self {
+        Self::Fatal(error)
+    }
+}
+
+pub fn skippable<T>(
+    result: Result<T>,
+    number: Option<u32>,
+    reason: SkipReason,
+) -> std::result::Result<T, ParseFailure> {
+    result.map_err(|_| ParseFailure::Skip(SkippedPullRequest { number, reason }))
+}
+
+pub fn resolve_parsed(
+    parsed: std::result::Result<PullRequestSyncItem, ParseFailure>,
+) -> Result<ParsedPullRequest> {
+    match parsed {
+        Ok(item) => Ok(ParsedPullRequest::Synced(Box::new(item))),
+        Err(ParseFailure::Skip(skipped)) => Ok(ParsedPullRequest::Skipped(skipped)),
+        Err(ParseFailure::Fatal(error)) => Err(error),
+    }
+}
+
+pub(crate) type ParsedSyncPage =
+    (Vec<PullRequestSyncItem>, Vec<SkippedPullRequest>, Option<PullRequestSyncCursor>);
+
+pub fn split_parsed(
+    parsed: Vec<ParsedPullRequest>,
+) -> (Vec<PullRequestSyncItem>, Vec<SkippedPullRequest>) {
+    let mut items = Vec::with_capacity(parsed.len());
+    let mut skipped = Vec::new();
+    let mut seen = BTreeSet::new();
+    for entry in parsed {
+        match entry {
+            ParsedPullRequest::Synced(item) if seen.insert(item.full_database_id.as_i64()) => {
+                items.push(*item)
+            }
+            ParsedPullRequest::Synced(item) => skipped.push(SkippedPullRequest {
+                number: Some(item.number),
+                reason: SkipReason::DuplicateId,
+            }),
+            ParsedPullRequest::Skipped(entry) => skipped.push(entry),
+        }
+    }
+    (items, skipped)
 }
 
 pub fn checked_labels(labels: Vec<PullRequestLabel>) -> Result<Vec<PullRequestLabel>> {
@@ -208,10 +311,15 @@ pub struct PullRequestSyncItem {
     pub reviewers: Option<Vec<PullRequestReviewer>>,
     pub facts: PullRequestSyncFacts,
     pub updated_at: Timestamp,
+    pub display: shared_types::PullRequestDisplay,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestSyncFacts {
+    pub created_at: Option<i64>,
+    pub closed_at: Option<i64>,
+    pub first_review_at: Option<i64>,
+    pub review_rounds: Option<i64>,
     pub presence: shared_types::pull_request_fact_presence::PullRequestFactPresence,
     pub assignees: Option<Vec<String>>,
     pub ci_status: Option<String>,
@@ -219,6 +327,7 @@ pub struct PullRequestSyncFacts {
     pub conflict_target_oid: Option<String>,
     pub conflict_attempt_head_oid: Option<String>,
     pub conflict_retry_after: Option<i64>,
+    pub conflict_attempts: u32,
     pub is_stacked: Option<bool>,
     pub additions: Option<i64>,
     pub deletions: Option<i64>,
@@ -244,6 +353,77 @@ pub struct PullRequestSyncToken {
 pub enum PullRequestSyncCursor {
     First { scope: AccountScope, repository_id: RemoteRepositoryId },
     Next(PullRequestSyncToken),
+}
+
+pub const OPEN_PASS_CHECKPOINT_PREFIX: &str = "o:";
+pub const HISTORY_PASS_CHECKPOINT_PREFIX: &str = "h:";
+pub const HISTORY_SYNC_PAGE_SIZE: usize = 50;
+pub const SYNC_PAGE_SIZE_FLOOR: usize = 10;
+pub const SYNC_PAGE_SIZE_DIVISOR: usize = 2;
+pub(crate) const MAX_CACHED_PAGES: usize = 64;
+pub(crate) const MAX_CACHED_PAGE_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_HEAVY_FETCH_AGE_SECONDS: i64 = 1800;
+pub(crate) const MAX_CACHED_PAGE_AGE_SECONDS: i64 = 600;
+
+#[derive(Debug)]
+pub struct SyncPageBudget {
+    cap: AtomicUsize,
+}
+
+impl SyncPageBudget {
+    pub fn unbounded() -> Self {
+        Self { cap: AtomicUsize::new(usize::MAX) }
+    }
+
+    pub(crate) fn cap(&self) -> usize {
+        self.cap.load(Ordering::SeqCst)
+    }
+
+    pub fn degraded_to(&self) -> Option<usize> {
+        Some(self.cap()).filter(|cap| *cap != usize::MAX)
+    }
+
+    pub(crate) fn lower_to(&self, size: usize) {
+        self.cap.fetch_min(size, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestSyncPass {
+    Open,
+    History,
+    Full,
+}
+
+impl PullRequestSyncPass {
+    pub(crate) fn from_checkpoint(checkpoint: Option<&str>) -> (Self, Option<&str>) {
+        let Some(value) = checkpoint else {
+            return (Self::Full, None);
+        };
+        let (pass, rest) = if let Some(rest) = value.strip_prefix(OPEN_PASS_CHECKPOINT_PREFIX) {
+            (Self::Open, rest)
+        } else if let Some(rest) = value.strip_prefix(HISTORY_PASS_CHECKPOINT_PREFIX) {
+            (Self::History, rest)
+        } else {
+            (Self::Full, value)
+        };
+        (pass, Some(rest).filter(|remote| !remote.is_empty()))
+    }
+
+    pub(crate) fn checkpoint_prefix(self) -> Option<&'static str> {
+        match self {
+            Self::Open => Some(OPEN_PASS_CHECKPOINT_PREFIX),
+            Self::History => Some(HISTORY_PASS_CHECKPOINT_PREFIX),
+            Self::Full => None,
+        }
+    }
+
+    pub(crate) fn page_size(self) -> usize {
+        match self {
+            Self::Open | Self::Full => MAX_PULL_REQUESTS_PER_PAGE,
+            Self::History => HISTORY_SYNC_PAGE_SIZE,
+        }
+    }
 }
 
 impl PullRequestSyncCursor {
@@ -282,15 +462,16 @@ impl PullRequestSyncCursor {
             Self::Next(token) => token,
             Self::First { .. } => return Err(invalid(INVALID_CURSOR)),
         };
-        if let Self::Next(token) = self {
-            if token.seen_cursors.contains(end_cursor) {
-                return Err(invalid(REPEATED_CURSOR));
-            }
-            if token.seen_cursors.len() >= MAX_SYNC_CURSOR_HISTORY {
-                return Err(invalid(CURSOR_HISTORY_LIMIT));
-            }
-            next_token.seen_cursors.extend(token.seen_cursors.iter().cloned());
-        }
+        next_token.seen_cursors = match self {
+            Self::First { .. } => next_token.seen_cursors.clone(),
+            Self::Next(token) => advance_cursor_history(
+                &token.seen_cursors,
+                end_cursor,
+                MAX_SYNC_CURSOR_HISTORY,
+                REPEATED_CURSOR,
+                CURSOR_HISTORY_LIMIT,
+            )?,
+        };
         Ok(next)
     }
 
@@ -324,6 +505,7 @@ impl PullRequestSyncCursor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestSyncPage {
     pub items: Vec<PullRequestSyncItem>,
+    pub skipped: Vec<SkippedPullRequest>,
     pub next: Option<PullRequestSyncCursor>,
     pub rate_limit: RateLimit,
 }

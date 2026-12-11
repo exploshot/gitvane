@@ -81,6 +81,7 @@ pub(crate) fn build_preview(
             id: imported_stack_id(label, repository_identity, &foreign.trunk, &root.branch_name),
             repository_identity: repository_identity.to_string(),
             trunk_branch: foreign.trunk.clone(),
+            display_name: None,
             schema_version: STACK_SCHEMA_VERSION,
             provenance: StackProvenance::Imported { record: record.clone() },
             nodes: assembled.nodes,

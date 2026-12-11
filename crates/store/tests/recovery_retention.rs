@@ -3,6 +3,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 
+use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, ReadableTableMetadata, StorageBackend, TableDefinition};
 use shared_errors::Error;
 use shared_types::{CommitNode, Signature};
@@ -172,8 +173,8 @@ impl StorageBackend for FailingBackend {
         self.inner.len()
     }
 
-    fn read(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        self.inner.read(offset, len)
+    fn read(&self, offset: u64, out: &mut [u8]) -> io::Result<()> {
+        self.inner.read(offset, out)
     }
 
     fn set_len(&self, len: u64) -> io::Result<()> {
@@ -181,9 +182,9 @@ impl StorageBackend for FailingBackend {
         self.inner.set_len(len)
     }
 
-    fn sync_data(&self, eventual: bool) -> io::Result<()> {
+    fn sync_data(&self) -> io::Result<()> {
         self.check_write()?;
-        self.inner.sync_data(eventual)
+        self.inner.sync_data()
     }
 
     fn write(&self, offset: u64, data: &[u8]) -> io::Result<()> {
@@ -296,39 +297,6 @@ fn retention_holds_budgets_across_repeated_ref_changes() {
     }
     assert_eq!(inserted.len(), repositories * rounds);
     assert!(attempted_bytes > store::GLOBAL_CACHE_BUDGET_BYTES);
-}
-
-#[test]
-fn migration_preserves_durable_tables_while_discarding_cache() {
-    const DURABLE: TableDefinition<&str, &str> = TableDefinition::new("durable_fixture");
-    let directory = FixtureDirectory::new();
-    let path = directory.path().join("state.redb");
-    let database = Database::create(&path).unwrap();
-    let transaction = database.begin_write().unwrap();
-    {
-        let mut table = transaction.open_table(DURABLE).unwrap();
-        table.insert("draft", "irreplaceable").unwrap();
-        assert_eq!(table.len().unwrap(), 1);
-        let mut meta = transaction.open_table(store::META_TABLE).unwrap();
-        meta.insert(store::SCHEMA_VERSION_KEY, 1).unwrap();
-        let mut cache = transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap();
-        cache.insert(b"legacy".as_slice(), b"cache".as_slice()).unwrap();
-        assert_eq!(cache.len().unwrap(), 1);
-    }
-    transaction.commit().unwrap();
-    drop(database);
-    let durable = store::open_for_durable_migration(&path).unwrap();
-    let sql = store::open_app_sql_store(directory.path()).unwrap();
-    store::migrate_legacy_durable_state(&durable, &sql, &path).unwrap();
-    drop(sql);
-    drop(durable);
-
-    let database = store::open_or_create(&path).unwrap();
-    let transaction = database.begin_read().unwrap();
-    let durable = transaction.open_table(DURABLE).unwrap();
-    assert_eq!(durable.len().unwrap(), 1);
-    assert_eq!(durable.get("draft").unwrap().unwrap().value(), "irreplaceable");
-    assert_eq!(transaction.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap().len().unwrap(), 0);
 }
 
 #[test]

@@ -1,176 +1,193 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use std::{collections::BTreeSet, path::Path};
+
+use redb::backends::InMemoryBackend;
+use serde::{Deserialize, Serialize};
 use shared_errors::Error;
-use tempfile::TempDir;
 
-use crate::error::store_err;
-
-const TABLE: &str = "job_sequences";
-const OPEN: &str = "open";
-const CREATE: &str = "create";
-const READ: &str = "read";
-const WRITE: &str = "write";
+use crate::engine::{
+    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER,
+    LEDGER_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
+};
 #[cfg(feature = "test-support")]
-const INJECTED_WRITE_FAILURE: &str = "injected ledger failure";
-const DATABASE_FILE: &str = "sequences.sqlite";
-const HISTORY_FILE: &str = "sequence_history.sqlite";
-const HISTORY_SCHEMA: &str = "history";
-const MARK_CAPACITY: usize = 131_072;
-const DATABASE_PAGE_BYTES: i64 = 4_096;
-const MAX_DATABASE_PAGES: i64 = 32_768;
-const PAGE_SIZE_PRAGMA: &str = "page_size";
-const MAX_PAGE_COUNT_PRAGMA: &str = "max_page_count";
-#[cfg(feature = "test-fixtures")]
-const PAGE_COUNT_PRAGMA: &str = "page_count";
-const CREATE_TABLE: &str =
-    "CREATE TABLE job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
-const CREATE_HISTORY_TABLE: &str = "CREATE TABLE history.job_sequences (query_key TEXT NOT NULL UNIQUE, sequence INTEGER NOT NULL)";
-const ATTACH_HISTORY: &str = "ATTACH DATABASE ?1 AS history";
-const TEMPORARY_LEDGER_PRAGMAS: &str = "PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF; PRAGMA cache_size=-1024; PRAGMA mmap_size=0";
-const READ_SEQUENCE: &str = "SELECT sequence FROM job_sequences WHERE query_key = ?1";
-const READ_HISTORY_SEQUENCE: &str =
-    "SELECT sequence FROM history.job_sequences WHERE query_key = ?1";
-const READ_OLDEST_MARK: &str =
-    "SELECT query_key, sequence FROM job_sequences ORDER BY rowid LIMIT 1";
-const DELETE_OLDEST_MARK: &str = "DELETE FROM job_sequences WHERE rowid = (SELECT rowid FROM job_sequences ORDER BY rowid LIMIT 1)";
-const WRITE_SEQUENCE: &str = "INSERT INTO job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = excluded.sequence";
-const WRITE_HISTORY_SEQUENCE: &str = "INSERT INTO history.job_sequences (query_key, sequence) VALUES (?1, ?2) ON CONFLICT(query_key) DO UPDATE SET sequence = MAX(sequence, excluded.sequence)";
+use crate::error::store_err;
+use crate::secure_fs::create_private_directory;
+
+#[cfg(feature = "test-support")]
+const TABLE: &str = "job_sequence_high_water";
+#[cfg(feature = "test-support")]
+const WRITE: &str = "write";
+const DATABASE_FILE: &str = "sequences.redb";
+const LEDGER_DIRECTORY: &str = "job-sequences";
+const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
+pub const MAX_ADMITTED_QUERY_KEYS: i64 = 1_024;
+const MAX_ARCHIVED_QUERY_KEYS: usize = MAX_ADMITTED_QUERY_KEYS as usize;
+const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
+const REPOSITORY_SEQUENCE_SCOPE_BYTES: usize = "repository".len();
+const SHA256_HEX_BYTES: usize = 64;
+const MAX_QUERY_KEY_BYTES: usize =
+    REPOSITORY_SEQUENCE_SCOPE_BYTES + SHA256_HEX_BYTES + 2 + MAX_JOB_QUERY_KEY_BYTES;
+#[cfg(feature = "test-support")]
+const INJECTED_WRITE_FAILURE: &str = "injected sequence write failure";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerHighWater {
+    pub sequence: u32,
+    pub rejection_floor: u32,
+}
 
 pub struct JobSequenceLedger {
-    connection: Connection,
-    capacity: i64,
-    marks: i64,
+    engine: Engine,
+    issued_only: bool,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
-    _directory: TempDir,
+    #[cfg(feature = "test-support")]
+    fail_next_accept_write: bool,
+}
+
+fn mark_key(query_key: &str) -> RecordKey {
+    RecordKey::new().text(query_key)
+}
+
+fn high_water(snapshot: &Snapshot) -> Result<(RecordVersion, LedgerHighWater), Error> {
+    Ok(match snapshot.get(&LEDGER_HIGH_WATER, &RecordKey::new())? {
+        Some(record) => (record.version, record.value),
+        None => (RecordVersion::ABSENT, LedgerHighWater::default()),
+    })
+}
+
+fn ordered_marks(
+    snapshot: &Snapshot,
+    keyspace: &Keyspace<u32>,
+) -> Result<BTreeSet<(u32, Vec<u8>)>, Error> {
+    Ok(snapshot
+        .scan_prefix(keyspace, &RecordKey::new())?
+        .into_iter()
+        .map(|(key, record)| (record.value, key.as_bytes().to_vec()))
+        .collect())
+}
+
+fn sequence_for_key(snapshot: &Snapshot, query_key: &str) -> Result<Option<u32>, Error> {
+    let key = mark_key(query_key);
+    if let Some(active) = snapshot.get(&LEDGER_MARKS, &key)? {
+        return Ok(Some(active.value));
+    }
+    Ok(snapshot.get(&LEDGER_ARCHIVED_MARKS, &key)?.map(|record| record.value))
 }
 
 impl JobSequenceLedger {
     pub fn new() -> Result<Self, Error> {
-        Self::with_capacity(MARK_CAPACITY)
-    }
-
-    pub fn with_capacity(capacity: usize) -> Result<Self, Error> {
-        if capacity == 0 {
-            return Err(Error::Validation {
-                reason: "job sequence capacity must be positive".to_owned(),
-            });
-        }
-        let capacity = i64::try_from(capacity).map_err(store_err(CREATE, TABLE))?;
-        let directory = tempfile::tempdir().map_err(store_err(OPEN, TABLE))?;
-        let connection = Connection::open(directory.path().join(DATABASE_FILE))
-            .map_err(store_err(OPEN, TABLE))?;
-        connection.execute_batch(TEMPORARY_LEDGER_PRAGMAS).map_err(store_err(CREATE, TABLE))?;
-        connection
-            .pragma_update(None, PAGE_SIZE_PRAGMA, DATABASE_PAGE_BYTES)
-            .map_err(store_err(CREATE, TABLE))?;
-        let pages: i64 = connection
-            .pragma_update_and_check(None, MAX_PAGE_COUNT_PRAGMA, MAX_DATABASE_PAGES, |row| {
-                row.get(0)
-            })
-            .map_err(store_err(CREATE, TABLE))?;
-        if pages != MAX_DATABASE_PAGES {
-            return Err(Error::Validation {
-                reason: "job sequence database page limit was not applied".to_owned(),
-            });
-        }
-        connection.execute_batch(CREATE_TABLE).map_err(store_err(CREATE, TABLE))?;
-        let history_file = directory.path().join(HISTORY_FILE);
-        let history_path = history_file.to_str().ok_or_else(|| Error::Validation {
-            reason: "job sequence history path is not UTF-8".to_owned(),
-        })?;
-        connection
-            .execute(ATTACH_HISTORY, params![history_path])
-            .map_err(store_err(CREATE, TABLE))?;
-        connection
-            .pragma_update(Some(HISTORY_SCHEMA), PAGE_SIZE_PRAGMA, DATABASE_PAGE_BYTES)
-            .map_err(store_err(CREATE, TABLE))?;
-        let history_pages: i64 = connection
-            .pragma_update_and_check(
-                Some(HISTORY_SCHEMA),
-                MAX_PAGE_COUNT_PRAGMA,
-                MAX_DATABASE_PAGES,
-                |row| row.get(0),
-            )
-            .map_err(store_err(CREATE, TABLE))?;
-        if history_pages != MAX_DATABASE_PAGES {
-            return Err(Error::Validation {
-                reason: "job sequence history page limit was not applied".to_owned(),
-            });
-        }
-        connection.execute_batch(CREATE_HISTORY_TABLE).map_err(store_err(CREATE, TABLE))?;
         Ok(Self {
-            connection,
-            capacity,
-            marks: 0,
+            engine: Engine::open_on_backend(InMemoryBackend::new(), DEFAULT_COMMIT_LIMITS)?,
+            issued_only: false,
             #[cfg(feature = "test-support")]
             fail_next_write: false,
-            _directory: directory,
+            #[cfg(feature = "test-support")]
+            fail_next_accept_write: false,
         })
     }
 
-    pub fn get(&self, query_key: &str) -> Result<Option<u32>, Error> {
-        let sequence: Option<i64> = self
-            .connection
-            .query_row(READ_SEQUENCE, params![query_key], |row| row.get(0))
-            .optional()
-            .map_err(store_err(READ, TABLE))?;
-        let history: Option<i64> = self
-            .connection
-            .query_row(READ_HISTORY_SEQUENCE, params![query_key], |row| row.get(0))
-            .optional()
-            .map_err(store_err(READ, TABLE))?;
-        match sequence.into_iter().chain(history).max() {
-            Some(sequence) => u32::try_from(sequence).map(Some).map_err(store_err(READ, TABLE)),
-            None => Ok(None),
-        }
+    pub fn open(app_data_dir: &Path) -> Result<Self, Error> {
+        Self::open_in(&app_data_dir.join(LEDGER_DIRECTORY))
     }
 
-    pub fn put(&mut self, query_key: &str, sequence: u32) -> Result<(), Error> {
+    fn open_in(directory: &Path) -> Result<Self, Error> {
+        create_private_directory(directory)?;
+        Ok(Self {
+            engine: Engine::open(&directory.join(DATABASE_FILE), DEFAULT_COMMIT_LIMITS)?,
+            issued_only: true,
+            #[cfg(feature = "test-support")]
+            fail_next_write: false,
+            #[cfg(feature = "test-support")]
+            fail_next_accept_write: false,
+        })
+    }
+
+    pub fn max_sequence(&self) -> Result<u32, Error> {
+        Ok(high_water(&self.engine.snapshot()?)?.1.sequence)
+    }
+
+    pub fn validate_issued(&self, sequence: u32) -> Result<(), Error> {
+        if self.issued_only && (sequence == 0 || sequence > self.max_sequence()?) {
+            return Err(Error::Validation {
+                reason: "job sequence was not issued by this ledger".to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn last_sequence(&self, query_key: &str) -> Result<Option<u32>, Error> {
+        sequence_for_key(&self.engine.snapshot()?, query_key)
+    }
+
+    pub fn accept(&mut self, query_key: &str, sequence: u32) -> Result<bool, Error> {
+        if query_key.len() > MAX_QUERY_KEY_BYTES {
+            return Err(Error::Validation {
+                reason: "job sequence query key exceeds the maximum length".to_owned(),
+            });
+        }
+        #[cfg(feature = "test-support")]
+        let fail_write = std::mem::take(&mut self.fail_next_accept_write);
+        let issued_only = self.issued_only;
+        self.engine.commit_optimistic(|snapshot| {
+            let (version, mut water) = high_water(snapshot)?;
+            if issued_only && (sequence == 0 || sequence > water.sequence) {
+                return Err(Error::Validation {
+                    reason: "job sequence was not issued by this ledger".to_owned(),
+                });
+            }
+            if sequence <= water.rejection_floor
+                || sequence_for_key(snapshot, query_key)?.is_some_and(|current| current >= sequence)
+            {
+                return Ok((WriteSet::new(), false));
+            }
+            #[cfg(feature = "test-support")]
+            if fail_write {
+                return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
+            }
+            let key = mark_key(query_key);
+            let mut set = WriteSet::new();
+            set.put(&LEDGER_MARKS, &key, &sequence)?;
+            set.delete(&LEDGER_ARCHIVED_MARKS, &key)?;
+            let mut active = ordered_marks(snapshot, &LEDGER_MARKS)?;
+            active.retain(|(_, existing)| existing != key.as_bytes());
+            active.insert((sequence, key.as_bytes().to_vec()));
+            if active.len() > MAX_ADMITTED_QUERY_KEYS as usize
+                && let Some(evicted) = active.pop_first()
+            {
+                let evicted_key = RecordKey::from_encoded(&evicted.1);
+                set.delete(&LEDGER_MARKS, &evicted_key)?;
+                set.put(&LEDGER_ARCHIVED_MARKS, &evicted_key, &evicted.0)?;
+                let mut archived = ordered_marks(snapshot, &LEDGER_ARCHIVED_MARKS)?;
+                archived.retain(|(_, existing)| existing != key.as_bytes());
+                archived.insert(evicted);
+                if archived.len() > MAX_ARCHIVED_QUERY_KEYS
+                    && let Some(expired) = archived.pop_first()
+                {
+                    set.delete(&LEDGER_ARCHIVED_MARKS, &RecordKey::from_encoded(&expired.1))?;
+                    water.rejection_floor = water.rejection_floor.max(expired.0);
+                }
+            }
+            set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
+            Ok((set, true))
+        })
+    }
+
+    pub fn reserve_next(&mut self, floor: u32) -> Result<u32, Error> {
         #[cfg(feature = "test-support")]
         if std::mem::take(&mut self.fail_next_write) {
             return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
         }
-        let transaction = self.connection.transaction().map_err(store_err(WRITE, TABLE))?;
-        let existing: Option<i64> = transaction
-            .query_row(READ_SEQUENCE, params![query_key], |row| row.get(0))
-            .optional()
-            .map_err(store_err(WRITE, TABLE))?;
-        let new_mark = existing.is_none();
-        let evict = new_mark && self.marks >= self.capacity;
-        let removed_mark = if evict {
-            Some(
-                transaction
-                    .query_row(READ_OLDEST_MARK, [], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                    })
-                    .map_err(store_err(WRITE, TABLE))?,
-            )
-        } else {
-            None
-        };
-        if evict {
-            let (key, sequence) = removed_mark.as_ref().ok_or_else(|| Error::Validation {
-                reason: "job sequence eviction mark is missing".to_owned(),
-            })?;
-            transaction
-                .execute(WRITE_HISTORY_SEQUENCE, params![key, sequence])
-                .map_err(store_err(WRITE, TABLE))?;
-            let removed =
-                transaction.execute(DELETE_OLDEST_MARK, []).map_err(store_err(WRITE, TABLE))?;
-            if removed != 1 {
-                return Err(Error::Validation {
-                    reason: "job sequence ledger is inconsistent".to_owned(),
-                });
-            }
-        }
-        transaction
-            .execute(WRITE_SEQUENCE, params![query_key, i64::from(sequence)])
-            .map_err(store_err(WRITE, TABLE))?;
-        transaction.commit().map_err(store_err(WRITE, TABLE))?;
-        if new_mark && !evict {
-            self.marks += 1;
-        }
-        Ok(())
+        self.engine.commit_optimistic(|snapshot| {
+            let (version, mut water) = high_water(snapshot)?;
+            let issued =
+                water.sequence.max(floor).checked_add(1).ok_or_else(|| Error::Validation {
+                    reason: JOB_SEQUENCE_EXHAUSTED.to_owned(),
+                })?;
+            water.sequence = issued;
+            let mut set = WriteSet::new();
+            set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
+            Ok((set, issued))
+        })
     }
 
     #[cfg(feature = "test-support")]
@@ -178,33 +195,8 @@ impl JobSequenceLedger {
         self.fail_next_write = true;
     }
 
-    #[cfg(feature = "test-fixtures")]
-    pub fn allocated_bytes(&self) -> Result<u64, Error> {
-        let file = self._directory.path().join(DATABASE_FILE);
-        let metadata = file.metadata().map_err(store_err(READ, TABLE))?;
-        Ok(metadata.len())
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub fn history_page_limit(&self) -> Result<i64, Error> {
-        self.connection
-            .pragma_query_value(Some(HISTORY_SCHEMA), MAX_PAGE_COUNT_PRAGMA, |row| row.get(0))
-            .map_err(store_err(READ, TABLE))
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub fn history_page_count(&self) -> Result<i64, Error> {
-        self.connection
-            .pragma_query_value(Some(HISTORY_SCHEMA), PAGE_COUNT_PRAGMA, |row| row.get(0))
-            .map_err(store_err(READ, TABLE))
-    }
-
-    #[cfg(feature = "test-fixtures")]
-    pub fn set_history_page_limit(&self, pages: i64) -> Result<i64, Error> {
-        self.connection
-            .pragma_update_and_check(Some(HISTORY_SCHEMA), MAX_PAGE_COUNT_PRAGMA, pages, |row| {
-                row.get(0)
-            })
-            .map_err(store_err(WRITE, TABLE))
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_accept_write(&mut self) {
+        self.fail_next_accept_write = true;
     }
 }

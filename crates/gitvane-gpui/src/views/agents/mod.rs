@@ -1,0 +1,1232 @@
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Instant, SystemTime};
+
+use gpui::prelude::*;
+use gpui::{
+    App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, Stateful, WeakEntity,
+    Window, div,
+};
+use gpui_base::v_flex;
+
+use super::settings::report_to;
+use crate::atoms::{ActionHandler, SearchInput, search_state, split_gutter, split_pane_handle};
+use workspace_runtime::flows;
+
+use crate::agent_run_backend::AgentRunBackend;
+use crate::copy;
+use crate::element_ids::{
+    AGENTS_VIEW_SELECTOR, INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, KEY_ESCAPE, KEY_TAB,
+    SPLIT_HANDLE_ID,
+};
+use crate::flow_backend::FlowBackend;
+use crate::jobs::{BackgroundJobs, JobTracking, spawn_tracked_with, track};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, failure_detail};
+use crate::model::times::epoch_seconds;
+use crate::model::{
+    AgentChannelsModel, AgentEnvironmentModel, AgentMapSession, AgentRunAction, AgentRunsModel,
+    AgentTaskDraft, AgentsMode, CanvasBounds, ControlRequest, DecisionRequest, DragOutcome,
+    FlowAction, FlowCanvasSession, FlowField, FlowLibraryModel, FlowListing, FlowTab, Rect,
+    ReplayOutcome, RepositoryChoice, RunControl, RunDraft, RunRow, Selection, SourceState,
+    SplitSide, TaskBase, canvas_centre, metrics_view, step_target,
+};
+use crate::organisms::{
+    CanvasAction, CanvasHandler, FlowDesigner, agent_metrics, agent_mode_header,
+    agent_run_confirmation, agent_run_inspector, agent_run_list, agent_task_dialog,
+    flow_decision_confirmation, flow_rail, flow_run_dialog, flow_side_panel, flow_workspace,
+};
+use crate::picker::{file_options, picked_paths};
+use crate::runtime::RuntimeFuture;
+use crate::shortcuts::{TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT};
+use crate::theme;
+use channels::ChannelsState;
+use reload_state::{ReloadState, RunsJob};
+use shared_types::AgentRunId;
+use shared_types::flow::FlowRecord;
+
+mod channels;
+mod dispatch;
+mod environment;
+mod reload_state;
+mod surfaces;
+
+pub struct AgentsView {
+    backend: FlowBackend,
+    runs_backend: AgentRunBackend,
+    runs: AgentRunsModel,
+    task: Option<AgentTaskDraft>,
+    task_focus: FocusHandle,
+    published_attention: Option<String>,
+    console_scroll: ScrollHandle,
+    repository: Option<PathBuf>,
+    shown: bool,
+    poll_in_flight: bool,
+    rerun_pending: bool,
+    reload: ReloadState,
+    epoch: u64,
+    messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+    focus: FocusHandle,
+    model: FlowLibraryModel,
+    canvas: FlowCanvasSession,
+    canvas_bounds: CanvasBounds,
+    canvas_focus: FocusHandle,
+    flow_search: Option<SearchInput>,
+    run_search: Option<SearchInput>,
+    channels: ChannelsState,
+    environment: AgentEnvironmentModel,
+    map: AgentMapSession,
+}
+
+impl AgentsView {
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        if let Some(search) = &self.run_search {
+            search.focus(window, cx);
+        }
+    }
+
+    pub fn new(
+        backend: FlowBackend,
+        runs_backend: AgentRunBackend,
+        messages: Entity<MessageCentre>,
+        jobs: Entity<BackgroundJobs>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut runs = AgentRunsModel::default();
+        runs.set_unavailable(true);
+        Self::start_polling(cx);
+        Self {
+            backend,
+            runs_backend,
+            runs,
+            task: None,
+            task_focus: cx.focus_handle(),
+            published_attention: None,
+            console_scroll: ScrollHandle::new(),
+            repository: None,
+            shown: false,
+            poll_in_flight: false,
+            rerun_pending: false,
+            reload: ReloadState::default(),
+            epoch: 0,
+            messages,
+            jobs,
+            focus: cx.focus_handle(),
+            model: FlowLibraryModel::default(),
+            canvas: FlowCanvasSession::default(),
+            canvas_bounds: Rc::new(Cell::new(Rect::default())),
+            canvas_focus: cx.focus_handle(),
+            flow_search: None,
+            run_search: None,
+            channels: ChannelsState::default(),
+            environment: AgentEnvironmentModel::default(),
+            map: AgentMapSession::default(),
+        }
+    }
+
+    pub fn active_run_ids(&self) -> HashSet<AgentRunId> {
+        self.runs.active_ids()
+    }
+
+    pub fn run_rows(&self) -> SourceState<Vec<RunRow>> {
+        if !self.runs.loaded() {
+            if self.runs.unavailable() { SourceState::Failed } else { SourceState::Idle }
+        } else {
+            SourceState::Ready(self.runs.rows(epoch_seconds(SystemTime::now())))
+        }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
+    pub fn set_repositories(
+        &mut self,
+        choices: Vec<RepositoryChoice>,
+        active: Option<&Path>,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.set_repositories(choices, active);
+        if self.repository.as_deref() != active {
+            self.repository = active.map(Path::to_path_buf);
+            self.task = None;
+            self.dismiss_run_load_failures(cx);
+            self.epoch += 1;
+            self.poll_in_flight = false;
+            self.rerun_pending = false;
+            self.reload = ReloadState::default();
+            self.runs.reset();
+            self.runs.set_unavailable(self.repository_key().is_none());
+            self.environment = AgentEnvironmentModel::default();
+            self.channels.model = AgentChannelsModel::default();
+            self.map = AgentMapSession::default();
+            self.reload_runs(cx);
+            if self.runs.mode() == AgentsMode::Map {
+                self.reload_map(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn start_polling(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::AGENT_RUN_POLL_INTERVAL).await;
+                if this.update(cx, |view, cx| view.poll(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn repository_key(&self) -> Option<String> {
+        self.repository.as_deref().and_then(Path::to_str).map(str::to_owned)
+    }
+
+    fn selected_run_id(&self) -> Option<AgentRunId> {
+        match self.runs.selection() {
+            Selection::Run(run_id) => Some(run_id),
+            Selection::Nothing | Selection::Missing(_) => None,
+        }
+    }
+
+    fn runs_job<T: 'static>(
+        &mut self,
+        job: RunsJob,
+        work: RuntimeFuture<T>,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.runs_job_cancellable(job, JobTracking::finished(), work, apply, cx);
+    }
+
+    fn runs_job_cancellable<T: 'static>(
+        &mut self,
+        job: RunsJob,
+        tracking: JobTracking<T>,
+        work: RuntimeFuture<T>,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if job.reload {
+            self.reload.begin();
+        }
+        if job.pending {
+            self.model.set_pending(true);
+            cx.notify();
+        }
+        let (jobs, messages, epoch) = (self.jobs.clone(), self.messages.clone(), self.epoch);
+        spawn_tracked_with(
+            jobs,
+            messages,
+            job.label,
+            tracking,
+            work,
+            cx,
+            move |view, outcome, cx| {
+                if job.pending {
+                    view.model.set_pending(false);
+                }
+                if !job.flow && view.epoch != epoch {
+                    return;
+                }
+                match outcome {
+                    Ok(value) => {
+                        if job.reload {
+                            view.reload.succeeded();
+                        }
+                        view.messages
+                            .update(cx, |messages, cx| messages.dismiss_group(job.group, cx));
+                        apply(view, value, cx);
+                    }
+                    Err(error) => {
+                        if job.reload {
+                            view.reload.failed(Instant::now());
+                        }
+                        if let Some(failed) = job.failed {
+                            failed(view);
+                        }
+                        let (kind, detail) = if job.flow {
+                            (MessageKind::FlowLibraryFailed, error.to_string())
+                        } else {
+                            (MessageKind::AgentRunFailed, failure_detail(&error))
+                        };
+                        report_to(&view.messages, job.group, kind, None, job.failure, detail, cx);
+                    }
+                }
+            },
+        );
+    }
+
+    fn dismiss_run_load_failures(&self, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(copy::AGENT_RUNS_LOAD_GROUP, cx);
+            messages.dismiss_group(copy::AGENT_RUNS_METRICS_GROUP, cx);
+        });
+    }
+
+    fn reload_runs(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.repository.clone() else {
+            return;
+        };
+        if self.reload.in_flight() {
+            return;
+        }
+        let ticket = self.runs.next_metrics_ticket();
+        let backend = self.runs_backend.clone();
+        let work: RuntimeFuture<_> = Box::pin(async move {
+            let key = path.to_str().map(str::to_owned).ok_or_else(|| {
+                shared_errors::Error::invalid_agent_run(
+                    shared_errors::InvalidRequestSite::PathNotUtf8,
+                )
+            })?;
+            let page = backend.list(key.clone()).await?;
+            let run_ids = page.rows().iter().map(|run| run.run_id).collect();
+            let metrics = backend.metrics(key.clone(), run_ids).await?;
+            let leases = backend.leases(path).await?;
+            let stats = backend.stats(key).await?;
+            Ok((page, metrics, leases, stats))
+        });
+        self.runs_job(
+            RunsJob { reload: true, ..RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUNS)) },
+            work,
+            move |view, (page, metrics, leases, stats), cx| {
+                view.dismiss_run_load_failures(cx);
+                view.runs.apply_page(page);
+                view.runs.apply_metrics(ticket, metrics);
+                view.runs.apply_leases(leases);
+                view.runs.apply_stats(stats);
+                view.publish_attention(cx);
+                if let Some(run_id) = view.selected_run_id() {
+                    view.load_detail(run_id, false, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn refresh_metrics(&mut self, run_ids: Vec<AgentRunId>, cx: &mut Context<Self>) {
+        let Some(key) = self.repository_key() else {
+            return;
+        };
+        if run_ids.is_empty() {
+            return;
+        }
+        let work = self.runs_backend.metrics(key, run_ids);
+        let ticket = self.runs.next_metrics_ticket();
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_METRICS_GROUP),
+            work,
+            move |view, metrics, _| view.runs.merge_metrics(ticket, metrics),
+            cx,
+        );
+    }
+
+    fn publish_attention(&mut self, cx: &mut Context<Self>) {
+        let attention = self.runs.attention();
+        if attention == self.published_attention {
+            return;
+        }
+        self.published_attention = attention.clone();
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(copy::AGENT_RUN_ATTENTION_GROUP, cx);
+            if let Some(text) = attention {
+                let key = MessageKey {
+                    group: copy::AGENT_RUN_ATTENTION_GROUP.to_owned(),
+                    kind: MessageKind::AgentRunFailed,
+                    code: Some(text.clone()),
+                };
+                messages.push_keyed_severity(key, MessageSeverity::Warning, text, None, cx);
+            }
+        });
+    }
+
+    fn load_detail(&mut self, run_id: AgentRunId, tracked: bool, cx: &mut Context<Self>) {
+        self.load_flow_link(run_id, cx);
+        let work = self.runs_backend.detail(run_id);
+        let label = tracked.then_some(copy::JOB_LOADING_AGENT_RUN_DETAIL);
+        self.runs_job(
+            RunsJob::load(label),
+            work,
+            |view, detail, cx| {
+                view.runs.apply_detail(detail);
+                view.publish_attention(cx);
+                view.load_output_if_wanted(cx);
+                view.follow_console();
+            },
+            cx,
+        );
+    }
+
+    fn load_output_if_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some(run_id) = self.runs.output_wanted() else {
+            return;
+        };
+        let work = self.runs_backend.output(run_id);
+        self.runs_job(
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_OUTPUT)),
+            work,
+            move |view, output, _| {
+                view.runs.apply_output(run_id, &output);
+                view.follow_console();
+            },
+            cx,
+        );
+    }
+
+    fn load_artifact_chunk(&mut self, cx: &mut Context<Self>) {
+        let (Some(run_id), Some((artifact_id, offset))) =
+            (self.selected_run_id(), self.runs.next_artifact_request())
+        else {
+            return;
+        };
+        let work = self.runs_backend.artifact_chunk(run_id, artifact_id, offset);
+        self.runs_job(
+            RunsJob::load(Some(copy::JOB_LOADING_AGENT_RUN_ARTIFACT)),
+            work,
+            |view, chunk, cx| {
+                if let Err(error) = view.runs.apply_artifact_chunk(&chunk) {
+                    report_to(
+                        &view.messages,
+                        copy::AGENT_RUNS_LOAD_GROUP,
+                        MessageKind::AgentRunFailed,
+                        None,
+                        copy::AGENT_RUNS_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    );
+                }
+                view.follow_console();
+            },
+            cx,
+        );
+    }
+
+    fn follow_console(&self) {
+        if self.runs.console().follow {
+            self.console_scroll.scroll_to_bottom();
+        }
+    }
+
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.repository_key() else {
+            return;
+        };
+        if self.poll_in_flight || !self.reload.due(Instant::now()) {
+            return;
+        }
+        if !self.runs.loaded() {
+            self.reload_runs(cx);
+            return;
+        }
+        if (!self.shown && self.runs.active_count() == 0)
+            || (self.shown && !self.runs.mode().needs_runs())
+        {
+            return;
+        }
+        self.poll_in_flight = true;
+        let work = self.runs_backend.replay(key, self.runs.last_sequence());
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_LOAD_FAILED, copy::AGENT_RUNS_POLL_GROUP)
+                .failing(|view| view.poll_in_flight = false),
+            work,
+            |view, replay, cx| {
+                view.poll_in_flight = false;
+                match view.runs.apply_replay(&replay) {
+                    ReplayOutcome::Reload => view.reload_runs(cx),
+                    ReplayOutcome::Refresh(ids) => {
+                        let selected = view.selected_run_id().filter(|run_id| ids.contains(run_id));
+                        view.refresh_metrics(ids, cx);
+                        if let Some(run_id) = selected {
+                            view.load_detail(run_id, false, cx);
+                        }
+                    }
+                }
+                if view.shown {
+                    view.channel_tab_opened(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn run_control(&mut self, (run_id, revision, control): ControlRequest, cx: &mut Context<Self>) {
+        let work = match control {
+            RunControl::Pause => self.runs_backend.pause(run_id, revision),
+            RunControl::Resume | RunControl::CheckInbox => {
+                self.runs_backend.resume(run_id, revision)
+            }
+            RunControl::Cancel => self.runs_backend.cancel(run_id, revision),
+            RunControl::RunAgain => return self.rerun(run_id, cx),
+        };
+        self.runs_job(
+            RunsJob::new(
+                Some(control.job_label()),
+                copy::AGENT_RUNS_CONTROL_FAILED,
+                copy::AGENT_RUNS_CONTROL_GROUP,
+            ),
+            work,
+            |view, run, cx| {
+                let run_id = run.run_id;
+                view.runs.apply_run(run);
+                if view.selected_run_id() == Some(run_id) {
+                    view.load_detail(run_id, false, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn decide(&mut self, request: DecisionRequest, cx: &mut Context<Self>) {
+        let work = self.backend.decide(request.execution_id, request.revision, request.decision);
+        self.runs_job(
+            RunsJob::new(
+                Some(copy::JOB_DECIDING_FLOW),
+                copy::AGENT_RUNS_FLOW_DECISION_FAILED,
+                copy::AGENT_RUNS_DECIDE_GROUP,
+            ),
+            work,
+            |view, execution, _| view.model.apply_execution(execution),
+            cx,
+        );
+    }
+
+    fn load_flow_link(&mut self, run_id: AgentRunId, cx: &mut Context<Self>) {
+        let work = self.runs_backend.flow_of(run_id);
+        self.runs_job(
+            RunsJob::new(None, copy::AGENT_RUNS_FLOW_LINK_FAILED, copy::AGENT_RUNS_FLOW_LINK_GROUP),
+            work,
+            move |view, execution, _| view.runs.apply_flow(run_id, execution),
+            cx,
+        );
+    }
+
+    fn run_action(&mut self, action: AgentRunAction, cx: &mut Context<Self>) {
+        match action {
+            AgentRunAction::SetMode(mode) => {
+                self.runs.set_mode(mode);
+                if mode.needs_runs() && !self.runs.loaded() {
+                    self.reload_runs(cx);
+                }
+                if mode == AgentsMode::Map {
+                    self.reload_map(cx);
+                }
+            }
+            AgentRunAction::Select(run_id) => {
+                self.runs.select(run_id);
+                self.load_detail(run_id, true, cx);
+                self.channel_tab_opened(cx);
+            }
+            AgentRunAction::ToggleGroup(group) => self.runs.toggle_group(group),
+            AgentRunAction::SetDetailTab(tab) => {
+                self.runs.set_detail_tab(tab);
+                self.channel_tab_opened(cx);
+                self.sync_environment(cx);
+            }
+            AgentRunAction::OpenFlowRun => {
+                if let Some(execution) = self.runs.flow_link().cloned() {
+                    self.open_flow_execution(execution, cx);
+                }
+            }
+            AgentRunAction::Control(run_id, control) => {
+                if let Some(request) = self.runs.request(run_id, control) {
+                    self.run_control(request, cx);
+                }
+            }
+            AgentRunAction::ConfirmControl => {
+                if let Some(request) = self.runs.confirm() {
+                    self.run_control(request, cx);
+                }
+            }
+            AgentRunAction::DismissConfirm => self.runs.cancel_confirm(),
+            AgentRunAction::SetTab(tab) => {
+                self.runs.set_tab(tab);
+                self.load_output_if_wanted(cx);
+            }
+            AgentRunAction::ToggleFollow => {
+                self.runs.toggle_follow();
+                self.follow_console();
+            }
+            AgentRunAction::OpenArtifact(artifact_id) => {
+                self.runs.begin_artifact(artifact_id);
+                self.load_artifact_chunk(cx);
+            }
+            AgentRunAction::LoadMoreArtifact => self.load_artifact_chunk(cx),
+            AgentRunAction::NewTask => {
+                if !self.task_pending() {
+                    self.task = Some(AgentTaskDraft::default());
+                    self.load_task_branches(cx);
+                }
+            }
+            AgentRunAction::EditTask(field, text) => {
+                self.update_task(|draft| draft.set(field, text))
+            }
+            AgentRunAction::SetTaskKind(kind) => self.update_task(|draft| draft.set_kind(kind)),
+            AgentRunAction::ClearTaskBase => {
+                self.update_task(AgentTaskDraft::clear_base);
+                self.load_task_branches(cx);
+            }
+            AgentRunAction::SetTaskBranchMenu(open) => {
+                self.update_task(|draft| draft.set_branch_menu(open))
+            }
+            AgentRunAction::PickTaskBranch(name) => {
+                self.update_task(|draft| draft.pick_branch(name))
+            }
+            AgentRunAction::SubmitTask => self.submit_task(cx),
+            AgentRunAction::CloseTask => {
+                if !self.task_pending() {
+                    self.task = None;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn prepare_task(&mut self, base: TaskBase, cx: &mut Context<Self>) {
+        if !self.task_pending() {
+            self.task.get_or_insert_with(AgentTaskDraft::default).set_base(base);
+            self.load_task_branches(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn prepare_run(&mut self, draft: RunDraft, cx: &mut Context<Self>) {
+        let prepared = self.model.prepare_run(draft);
+        self.report_edit(prepared, cx);
+        if let Some(name) = self.model.held_run() {
+            let summary = copy::flow_unsaved_blocks(name);
+            self.warn(summary, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn open_mode(&mut self, mode: AgentsMode, cx: &mut Context<Self>) {
+        self.runs.set_mode(mode);
+        cx.notify();
+    }
+
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.shown = shown;
+        if !shown {
+            return;
+        }
+        self.reload(cx);
+        if self.runs.mode().needs_runs() && !self.runs.loaded() {
+            self.reload_runs(cx);
+        }
+        if self.runs.mode() == AgentsMode::Map {
+            self.reload_map(cx);
+        }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.model.pending() {
+            return;
+        }
+        let work = self.backend.load();
+        let job = RunsJob::pending(
+            copy::JOB_LOADING_FLOWS,
+            copy::FLOWS_LOAD_FAILED,
+            copy::FLOWS_LOAD_GROUP,
+        );
+        self.run(job, work, cx);
+    }
+
+    fn run(&mut self, job: RunsJob, work: RuntimeFuture<FlowListing>, cx: &mut Context<Self>) {
+        self.runs_job(
+            job,
+            work,
+            |view, listing, cx| {
+                if let Some(id) = view.model.apply(listing) {
+                    view.open_flow(id, cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn load_runs(&mut self, flow_id: String, cx: &mut Context<Self>) {
+        let work = self.backend.executions(flow_id.clone());
+        self.runs_job(
+            RunsJob::flow(copy::JOB_LOADING_RUNS, copy::FLOW_RUNS_FAILED, copy::FLOW_RUNS_GROUP),
+            work,
+            move |view, executions, _| view.model.apply_executions(&flow_id, executions),
+            cx,
+        );
+    }
+
+    fn open_flow(&mut self, id: String, cx: &mut Context<Self>) {
+        self.load_runs(id.clone(), cx);
+        self.load_record(id, cx);
+    }
+
+    fn refresh_runs(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.model.selected_id().map(str::to_owned) {
+            self.load_runs(id, cx);
+        }
+    }
+
+    fn load_record(&mut self, id: String, cx: &mut Context<Self>) {
+        let work = self.backend.record(id);
+        self.runs_job(
+            RunsJob::flow(copy::JOB_OPENING_FLOW, copy::FLOWS_OPEN_FAILED, copy::FLOWS_OPEN_GROUP),
+            work,
+            |view, record, cx| {
+                let reconciled = view.model.set_record(record);
+                view.report_edit(reconciled, cx);
+            },
+            cx,
+        );
+    }
+
+    fn warn(&self, summary: String, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, summary, None, None, cx)
+        });
+    }
+
+    fn report_edit(&self, result: shared_errors::Result<()>, cx: &mut Context<Self>) {
+        if let Err(error) = result {
+            report_to(
+                &self.messages,
+                copy::FLOW_EDIT_GROUP,
+                MessageKind::FlowEditRejected,
+                None,
+                copy::FLOW_EDIT_REJECTED,
+                error.to_string(),
+                cx,
+            );
+        }
+    }
+
+    fn edit(
+        &mut self,
+        cx: &mut Context<Self>,
+        op: impl FnOnce(&mut FlowLibraryModel) -> shared_errors::Result<()>,
+    ) {
+        let result = op(&mut self.model);
+        self.report_edit(result, cx);
+    }
+
+    fn validate(&mut self, cx: &mut Context<Self>) {
+        match self.model.validate() {
+            Ok(()) => self
+                .messages
+                .update(cx, |messages, cx| messages.dismiss_group(copy::FLOW_EDIT_GROUP, cx)),
+            Err(error) => report_to(
+                &self.messages,
+                copy::FLOW_EDIT_GROUP,
+                MessageKind::FlowEditRejected,
+                None,
+                copy::FLOW_VALIDATE_REJECTED,
+                error.to_string(),
+                cx,
+            ),
+        }
+    }
+
+    fn persist(
+        &mut self,
+        label: &'static str,
+        failure: &'static str,
+        work: RuntimeFuture<FlowRecord>,
+        cx: &mut Context<Self>,
+    ) {
+        self.runs_job(
+            RunsJob::pending(label, failure, copy::FLOW_SAVE_GROUP),
+            work,
+            |view, _, cx| view.reload(cx),
+            cx,
+        );
+    }
+
+    fn save_draft(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_save_draft() {
+            return;
+        }
+        if let Some(definition) = self.model.draft_request() {
+            let work = self.backend.save_draft(definition);
+            self.persist(copy::JOB_SAVING_DRAFT, copy::FLOW_SAVE_DRAFT_FAILED, work, cx);
+        }
+    }
+
+    fn save_version(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_save_version() {
+            return;
+        }
+        if let Some(id) = self.model.selected_id().map(str::to_owned) {
+            let work = self.backend.save_version(id);
+            self.persist(copy::JOB_SAVING_VERSION, copy::FLOW_SAVE_VERSION_FAILED, work, cx);
+        }
+    }
+
+    fn start_run(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_start() {
+            return;
+        }
+        let work = match self.model.start_request() {
+            Ok((flow_id, version, package)) => self.backend.start(flow_id, version, package),
+            Err(error) => {
+                report_to(
+                    &self.messages,
+                    copy::FLOWS_START_GROUP,
+                    MessageKind::FlowLibraryFailed,
+                    None,
+                    copy::FLOWS_START_FAILED,
+                    error.to_string(),
+                    cx,
+                );
+                return;
+            }
+        };
+        self.runs_job(
+            RunsJob::pending(
+                copy::JOB_STARTING_FLOW,
+                copy::FLOWS_START_FAILED,
+                copy::FLOWS_START_GROUP,
+            ),
+            work,
+            |view, execution, cx| {
+                view.model.close_run();
+                let flow_id = execution.flow_id.clone();
+                view.model.show_started(execution);
+                view.load_runs(flow_id, cx);
+            },
+            cx,
+        );
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_create() {
+            return;
+        }
+        let work = self.backend.create(self.model.text(FlowField::NewName).to_owned());
+        self.run(RunsJob::action(copy::JOB_CREATING_FLOW, copy::FLOWS_CREATE_FAILED), work, cx);
+    }
+
+    fn submit_import(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_import() {
+            return;
+        }
+        let work = self.backend.import_yaml(self.model.text(FlowField::ImportText).to_owned());
+        self.run(RunsJob::action(copy::JOB_IMPORTING_FLOW, copy::FLOWS_IMPORT_FAILED), work, cx);
+    }
+
+    fn pick_import(&mut self, cx: &mut Context<Self>) {
+        self.model.set_pending(true);
+        let picked = cx.prompt_for_paths(file_options(copy::FLOWS_IMPORT_PROMPT, false));
+        let (backend, jobs, messages) =
+            (self.backend.clone(), self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = match picked_paths(picked, &messages, cx).await.into_iter().next() {
+                Some(path) => Some(
+                    track(
+                        &jobs,
+                        &messages,
+                        copy::JOB_READING_FLOW_FILE,
+                        backend.read_file(path),
+                        cx,
+                    )
+                    .await
+                    .map_err(|error| (copy::FLOWS_IMPORT_FAILED, error.to_string())),
+                ),
+                None => None,
+            };
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.model.set_pending(false);
+                match outcome {
+                    Some(Ok(text)) if view.model.importing() => {
+                        view.model.set_text(FlowField::ImportText, text);
+                    }
+                    Some(Ok(_)) | None => {}
+                    Some(Err((failure, reason))) => report_to(
+                        &view.messages,
+                        copy::FLOWS_ACTION_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        failure,
+                        reason,
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn edit_flow_text(&mut self, field: FlowField, text: String, cx: &mut Context<Self>) {
+        let admitted = if field == FlowField::ImportText {
+            flows::ensure_yaml_within_limit(&text)
+        } else {
+            Ok(())
+        };
+        match admitted {
+            Ok(()) => self.model.set_text(field, text),
+            Err(error) => report_to(
+                &self.messages,
+                copy::FLOWS_ACTION_GROUP,
+                MessageKind::FlowLibraryFailed,
+                None,
+                copy::FLOWS_IMPORT_FAILED,
+                error.to_string(),
+                cx,
+            ),
+        }
+    }
+
+    fn flow_action(&mut self, action: FlowAction, cx: &mut Context<Self>) {
+        if !matches!(action, FlowAction::ToggleMore) {
+            self.model.close_more();
+        }
+        if !matches!(action, FlowAction::Focus(_) | FlowAction::Edit(..)) {
+            self.edit(cx, FlowLibraryModel::blur_step_text);
+        }
+        if action.needs_saved_draft()
+            && let Some(name) = self.model.unsaved_name()
+        {
+            let summary = copy::flow_unsaved_blocks(name);
+            self.warn(summary, cx);
+            cx.notify();
+            return;
+        }
+        match action {
+            FlowAction::OpenImport
+            | FlowAction::PickImportFile
+            | FlowAction::SubmitImport
+            | FlowAction::Duplicate(_)
+            | FlowAction::SetArchived { .. }
+                if self.model.pending() => {}
+            FlowAction::Focus(field) => {
+                self.edit(cx, |model| model.focus(Some(field)));
+            }
+            FlowAction::Edit(field, text) => self.edit_flow_text(field, text, cx),
+            FlowAction::OpenNew => self.model.open_new(),
+            FlowAction::CloseNew => self.model.close_new(),
+            FlowAction::Create => self.submit(cx),
+            FlowAction::OpenImport => self.model.open_import(),
+            FlowAction::CloseImport => self.model.close_import(),
+            FlowAction::SubmitImport => self.submit_import(cx),
+            FlowAction::PickImportFile => self.pick_import(cx),
+            FlowAction::Open(id) => {
+                self.model.select(id.clone());
+                self.open_flow(id, cx);
+            }
+            FlowAction::SelectStep(id) => self.model.select_step(id),
+            FlowAction::AddNode(kind) => {
+                let centre = self.canvas.viewport().to_world(canvas_centre(&self.canvas_bounds));
+                self.edit(cx, |model| model.add_node(kind, centre));
+            }
+            FlowAction::DeleteSelected => self.edit(cx, FlowLibraryModel::delete_selected),
+            FlowAction::SaveDraft => self.save_draft(cx),
+            FlowAction::SaveVersion => self.save_version(cx),
+            FlowAction::Validate => self.validate(cx),
+            FlowAction::Discard => self.edit(cx, FlowLibraryModel::discard),
+            FlowAction::CycleProvider => self.edit(cx, FlowLibraryModel::cycle_provider),
+            FlowAction::Adjust { stepper, increase } => {
+                self.edit(cx, |model| model.adjust(stepper, increase))
+            }
+            FlowAction::Disconnect { from, outcome } => {
+                self.edit(cx, |model| model.disconnect(&from, &outcome))
+            }
+            FlowAction::ShowRun(id) => self.model.show_run(&id),
+            FlowAction::ToggleInspector => self.model.panes_mut().toggle_inspector(),
+            FlowAction::ToggleMore => self.model.toggle_more(),
+            FlowAction::CloseMore => self.model.close_more(),
+            FlowAction::ToggleSection(section) => self.model.toggle_section(section),
+            FlowAction::OpenRun => self.edit(cx, FlowLibraryModel::open_run),
+            FlowAction::CloseRun => self.model.close_run(),
+            FlowAction::TogglePlan => self.model.toggle_plan(),
+            FlowAction::SelectRepository(index) => self.model.select_repository(index),
+            FlowAction::StartRun => self.start_run(cx),
+            FlowAction::SelectTab(tab) => {
+                self.model.select_tab(tab);
+                if tab == FlowTab::Runs {
+                    self.refresh_runs(cx);
+                }
+            }
+            FlowAction::Decide(decision) => {
+                if let Some(request) = self.model.request_decision(decision) {
+                    self.decide(request, cx);
+                }
+            }
+            FlowAction::ConfirmDecision => {
+                if let Some(request) = self.model.confirm_decision() {
+                    self.decide(request, cx);
+                }
+            }
+            FlowAction::DismissDecision => self.model.cancel_decision(),
+            FlowAction::SelectExecution(id) => self.model.select_execution(&id),
+            FlowAction::SetRunFilter(filter) => self.model.set_run_filter(filter),
+            FlowAction::RefreshRuns => self.refresh_runs(cx),
+            FlowAction::Duplicate(id) => {
+                let work = self.backend.duplicate(id);
+                self.run(
+                    RunsJob::action(copy::JOB_DUPLICATING_FLOW, copy::FLOWS_DUPLICATE_FAILED),
+                    work,
+                    cx,
+                );
+            }
+            FlowAction::SetArchived { id, archived } => {
+                let (label, failure) = if archived {
+                    (copy::JOB_ARCHIVING_FLOW, copy::FLOWS_ARCHIVE_FAILED)
+                } else {
+                    (copy::JOB_RESTORING_FLOW, copy::FLOWS_RESTORE_FAILED)
+                };
+                let work = self.backend.set_archived(id, archived);
+                self.run(RunsJob::action(label, failure), work, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
+        let Some(count) = self.model.working().map(|definition| definition.nodes.len()) else {
+            return;
+        };
+        let mut picked = None;
+        let mut edit = Ok(());
+        match action {
+            CanvasAction::Wheel { delta_x, delta_y } => {
+                self.canvas.pan_zoom().wheel(delta_x, delta_y)
+            }
+            CanvasAction::Pinch { delta, at } => self.canvas.pan_zoom().pinch(delta, at),
+            CanvasAction::Zoom { direction, at } => self.canvas.pan_zoom().zoom_step(direction, at),
+            CanvasAction::DragBegin(point) => {
+                edit = self.model.focus(None);
+                self.canvas.begin_drag(point);
+            }
+            CanvasAction::DragMove(point) => self.canvas.drag_to(point),
+            CanvasAction::DragEnd => match self.canvas.end_drag() {
+                DragOutcome::Idle => {}
+                DragOutcome::Selected(slot) => picked = Some(slot),
+                DragOutcome::Moved { slot, position } => {
+                    edit = self.model.move_node(slot, position)
+                }
+                DragOutcome::Connected { from, outcome, to } => {
+                    edit = self.model.connect(from, outcome, to)
+                }
+            },
+            CanvasAction::Jump(world) => self.canvas.pan_zoom().jump_to(world),
+            CanvasAction::Fit => self.canvas.pan_zoom().fit(),
+            CanvasAction::Step(delta) => {
+                let order: Vec<usize> = (0..count).collect();
+                picked = step_target(&order, self.model.step_slot(), delta);
+                if let Some(index) = picked {
+                    self.canvas.reveal(index);
+                }
+            }
+            CanvasAction::Delete => {
+                if self.model.focused().is_none() {
+                    edit = self.model.delete_selected();
+                }
+            }
+            CanvasAction::Analyse
+            | CanvasAction::OpenRepository
+            | CanvasAction::ToggleFold(_)
+            | CanvasAction::ToggleHunk(_)
+            | CanvasAction::ToggleReviewed(_)
+            | CanvasAction::ToggleReviewedFold(_)
+            | CanvasAction::Thread(_)
+            | CanvasAction::RevealNotes(_)
+            | CanvasAction::Range(_)
+            | CanvasAction::Resize { .. }
+            | CanvasAction::ResetSize(_)
+            | CanvasAction::FitWidth => {}
+        }
+        self.report_edit(edit, cx);
+        let step = picked.and_then(|slot| self.model.node_id(slot));
+        if let Some(id) = step {
+            self.model.select_step(id);
+        }
+        cx.notify();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if event.keystroke.key == KEY_ESCAPE {
+            if self.runs.pending_confirmation().is_some() {
+                self.runs.cancel_confirm();
+                cx.notify();
+                return;
+            }
+            if self.model.runs().pending_decision().is_some() {
+                self.model.cancel_decision();
+                cx.notify();
+                return;
+            }
+        }
+        let Some(field) = self.model.focused().filter(|field| *field != FlowField::Search) else {
+            return;
+        };
+        let node_field = matches!(field, FlowField::NodeLabel | FlowField::NodeRole);
+        match event.keystroke.key.as_str() {
+            KEY_ENTER | KEY_TAB | KEY_ESCAPE if node_field => {
+                self.edit(cx, FlowLibraryModel::blur_step_text);
+            }
+            KEY_ESCAPE if self.model.run().is_open() => self.model.close_run(),
+            KEY_ESCAPE if self.model.creating() => self.model.close_new(),
+            KEY_ESCAPE if self.model.importing() => self.model.close_import(),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    fn split(&self, id: &'static str, side: SplitSide, cx: &mut Context<Self>) -> Stateful<Div> {
+        split_pane_handle(
+            id,
+            self.model.panes().dragging(side),
+            side.axis(),
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.model.panes_mut().begin(side, side.pointer(event.position));
+                cx.notify();
+            }),
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.model.panes_mut().reset(side);
+                cx.notify();
+            }),
+        )
+    }
+
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.model.panes().is_dragging() {
+            return;
+        }
+        if event.pressed_button == Some(MouseButton::Left) {
+            self.model.panes_mut().drag_to(f32::from(event.position.x));
+        } else {
+            self.model.panes_mut().end();
+        }
+        cx.notify();
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.model.panes_mut().end() {
+            cx.notify();
+        }
+    }
+}
+
+impl Render for AgentsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let flow_search = search_state(
+            &mut self.flow_search,
+            copy::FLOWS_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.model.set_text(FlowField::Search, query),
+        );
+        if let Some(search) = &self.flow_search {
+            search.sync(self.model.query(), window, cx);
+        }
+        let run_search = search_state(
+            &mut self.run_search,
+            copy::AGENT_RUNS_SEARCH_PLACEHOLDER,
+            window,
+            cx,
+            |view, query| view.runs.set_query(query),
+        );
+        if let (Some(record), Some(definition)) = (self.model.record(), self.model.working()) {
+            let area = self.canvas_bounds.get();
+            self.canvas.settle(&record.summary.id, (area.width, area.height), definition);
+        }
+        let canvas_entity = cx.entity();
+        let on_canvas: CanvasHandler = Rc::new(move |action, cx: &mut App| {
+            canvas_entity.update(cx, |view, cx| view.canvas_action(action, cx))
+        });
+        let designer = FlowDesigner {
+            session: &self.canvas,
+            bounds: &self.canvas_bounds,
+            focus: &self.canvas_focus,
+            on_canvas: &on_canvas,
+        };
+        let entity = cx.entity();
+        let on_action: ActionHandler<FlowAction> =
+            Rc::new(move |action, cx| entity.update(cx, |view, cx| view.flow_action(action, cx)));
+        let now = epoch_seconds(SystemTime::now());
+        let runs_entity = cx.entity();
+        let on_run_action: ActionHandler<AgentRunAction> = Rc::new(move |action, cx| {
+            runs_entity.update(cx, |view, cx| view.run_action(action, cx))
+        });
+        let rail_handle = self.split(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
+        let layout = v_flex()
+            .size_full()
+            .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
+            .track_focus(&self.focus)
+            .when_some(self.model.focused(), |view, field| {
+                view.key_context(if matches!(field, FlowField::NodeLabel | FlowField::NodeRole) {
+                    TEXT_FIELD_TAB_OWNER_CONTEXT
+                } else {
+                    TEXT_FIELD_CONTEXT
+                })
+            })
+            .capture_any_mouse_down(
+                cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+            );
+        let row = || div().flex().size_full();
+        let pane = |row: Div| div().flex_1().min_h_0().child(row);
+        let body = match self.runs.mode() {
+            AgentsMode::Runs => {
+                let width = self.model.panes().rail().rendered_width();
+                let mut panels = self.channel_panels(window, cx);
+                panels.extend(self.environment_panels(cx));
+                pane(
+                    row()
+                        .child(agent_run_list(&self.runs, &on_run_action, &run_search, width))
+                        .child(split_gutter(Some(rail_handle)))
+                        .child(agent_run_inspector(
+                            &self.runs,
+                            now,
+                            &self.console_scroll,
+                            &on_run_action,
+                            panels,
+                        )),
+                )
+                .children(agent_run_confirmation(&self.runs, &on_run_action))
+                .children(agent_task_dialog(
+                    self.task.as_ref().zip(self.repository.as_deref()),
+                    &self.task_focus,
+                    &on_run_action,
+                ))
+                .children(self.environment_confirmation(cx))
+            }
+            AgentsMode::Map => pane(row().child(self.map_surface(cx))),
+            AgentsMode::Metrics => pane(row().child(agent_metrics(&metrics_view(&self.runs)))),
+            AgentsMode::Flows => {
+                let panel = flow_side_panel(&self.model, now, &on_action);
+                let panel_handle = (panel.is_some()
+                    && !self.model.panes().inspector().is_collapsed())
+                .then(|| self.split(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
+                pane(
+                    row()
+                        .child(flow_rail(&self.model, now, &flow_search, &on_action))
+                        .child(split_gutter(Some(rail_handle)))
+                        .child(flow_workspace(&self.model, now, &designer, &on_action))
+                        .children(
+                            panel
+                                .map(|panel| [split_gutter(panel_handle), panel.into_any_element()])
+                                .into_iter()
+                                .flatten(),
+                        ),
+                )
+                .children(flow_run_dialog(&self.model, &on_action))
+                .children(flow_decision_confirmation(&self.model, &on_action))
+            }
+        };
+        layout.child(agent_mode_header(&self.runs, &on_run_action)).child(body)
+    }
+}

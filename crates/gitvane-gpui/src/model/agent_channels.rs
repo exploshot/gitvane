@@ -1,0 +1,271 @@
+use gpui::SharedString;
+use shared_types::AgentRunId;
+use shared_types::agent_bus::{
+    BusConversationEntry, BusDeliveryId, BusDeliverySummary, BusMailbox, BusMessageKind,
+    BusPrincipalId, BusPrincipalKind, BusProvenance, MailboxMode,
+};
+use shared_types::agent_tooling::{
+    GitVaneTool, RunToolGrantPreview, ToolApprovalScope, ToolCallRecord, ToolDecision,
+    ToolingConfigurationStatus,
+};
+
+use crate::copy;
+use crate::messages::escape_control;
+
+use super::load_gate::PanelGate;
+use super::{ConsequenceView, ManagementConfirmation};
+
+pub const DETAIL_TAB_BUS: &str = "bus";
+pub const DETAIL_TAB_TOOLING: &str = "tooling";
+
+pub struct RunBusSnapshot {
+    pub mailboxes: Vec<BusMailbox>,
+    pub conversation: Vec<BusConversationEntry>,
+    pub held: Vec<(BusPrincipalId, Vec<BusDeliverySummary>)>,
+}
+
+pub struct RunToolingSnapshot {
+    pub live: bool,
+    pub status: ToolingConfigurationStatus,
+    pub calls: Vec<ToolCallRecord>,
+}
+
+#[derive(Debug, Clone)]
+pub enum ChannelAction {
+    SendSteer,
+    SetMode(BusPrincipalId, MailboxMode),
+    Release(BusPrincipalId, BusDeliveryId),
+    PreviewGrant,
+    ToggleTool(GitVaneTool),
+    ApproveGrant,
+    SetScope(ToolApprovalScope),
+    SetActivation { server_id: String, digest: String, active: bool },
+    ConfirmPending,
+    DismissPending,
+}
+
+#[derive(Default)]
+pub struct AgentChannelsModel {
+    pub run: Option<AgentRunId>,
+    pub bus: PanelGate<Option<RunBusSnapshot>>,
+    pub tooling: PanelGate<RunToolingSnapshot>,
+    pending: Option<ChannelAction>,
+    preview: Option<RunToolGrantPreview>,
+    selected_tools: Vec<GitVaneTool>,
+    draft: String,
+    draft_key: String,
+    sending: Option<AgentRunId>,
+}
+
+pub const MAILBOX_MODES: [MailboxMode; 3] =
+    [MailboxMode::Accept, MailboxMode::Hold, MailboxMode::Refuse];
+
+pub const APPROVAL_SCOPES: [ToolApprovalScope; 3] =
+    [ToolApprovalScope::PerRun, ToolApprovalScope::PerRepository, ToolApprovalScope::Global];
+
+const STEER_KEY_PREFIX: &str = "gui-steer";
+
+fn labelled(label: &str, value: &str) -> SharedString {
+    format!("{label}{}{value}", copy::AGENT_CHANNELS_LABEL_SEPARATOR).into()
+}
+
+impl AgentChannelsModel {
+    pub fn open(&mut self, run: AgentRunId) {
+        let previous = self.run.replace(run);
+        if previous == Some(run) {
+            return;
+        }
+        self.bus.reset();
+        self.tooling.reset();
+        self.pending = None;
+        self.preview = None;
+        self.selected_tools.clear();
+        self.sending = None;
+        if previous.is_some() {
+            self.draft.clear();
+        }
+    }
+
+    pub fn live(&self) -> bool {
+        self.tooling.ready().is_some_and(|snapshot| snapshot.live)
+    }
+
+    pub fn apply_preview(&mut self, run: AgentRunId, preview: RunToolGrantPreview) {
+        if self.run == Some(run) {
+            self.selected_tools.clear();
+            self.preview = Some(preview);
+        }
+    }
+
+    pub fn set_draft(&mut self, draft: String) {
+        if draft != self.draft {
+            self.draft_key =
+                format!("{STEER_KEY_PREFIX}-{}", chrono::Utc::now().timestamp_micros());
+            self.draft = draft;
+        }
+    }
+
+    pub fn draft(&self) -> &str {
+        &self.draft
+    }
+
+    pub fn draft_ready(&self) -> bool {
+        self.sending.is_none()
+            && !self.draft.trim().is_empty()
+            && !self.agent_principals().is_empty()
+    }
+
+    pub fn bus_snapshot(&self) -> Option<&RunBusSnapshot> {
+        self.bus.ready().and_then(Option::as_ref)
+    }
+
+    pub fn question(&self) -> Option<&BusConversationEntry> {
+        self.bus_snapshot()?.conversation.iter().rev().find(|entry| {
+            entry.message.kind == BusMessageKind::Question
+                && entry.message.provenance != BusProvenance::Human
+        })
+    }
+
+    fn agent_principals(&self) -> Vec<BusPrincipalId> {
+        self.bus_snapshot()
+            .into_iter()
+            .flat_map(|snapshot| &snapshot.mailboxes)
+            .filter(|mailbox| mailbox.kind != BusPrincipalKind::Human)
+            .map(|mailbox| mailbox.principal_id.clone())
+            .collect()
+    }
+
+    pub fn begin_steer(&mut self) -> Option<(Vec<BusPrincipalId>, String, String)> {
+        let recipients = self.agent_principals();
+        let body = self.draft.trim().to_owned();
+        if self.sending.is_some() || recipients.is_empty() || body.is_empty() {
+            return None;
+        }
+        self.sending = self.run;
+        Some((recipients, body, self.draft_key.clone()))
+    }
+
+    pub fn steer_sent(&mut self, run: AgentRunId) {
+        if self.sending.take() == Some(run) {
+            self.draft.clear();
+        }
+    }
+
+    pub fn steer_failed(&mut self) {
+        self.sending = None;
+    }
+
+    pub fn request(&mut self, action: ChannelAction) -> Option<ChannelAction> {
+        let persistent = match &action {
+            ChannelAction::ApproveGrant => self.scope() != Some(ToolApprovalScope::PerRun),
+            ChannelAction::SetScope(scope) => *scope != ToolApprovalScope::PerRun,
+            ChannelAction::SetActivation { active, .. } => *active,
+            _ => false,
+        };
+        if persistent {
+            self.pending = Some(action);
+            None
+        } else {
+            Some(action)
+        }
+    }
+
+    pub fn confirm(&mut self) -> Option<ChannelAction> {
+        self.pending.take()
+    }
+
+    pub fn dismiss(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn confirmation(&self) -> Option<(ManagementConfirmation, ConsequenceView)> {
+        let (warning, confirm, subject, lines): (_, _, String, Vec<SharedString>) = match self
+            .pending
+            .as_ref()?
+        {
+            ChannelAction::ApproveGrant => (
+                copy::AGENT_TOOLING_CONFIRM_APPROVE_WARNING,
+                copy::AGENT_TOOLING_APPROVE_CONFIRM,
+                self.selected_tools
+                    .iter()
+                    .map(|tool| copy::tooling_tool(*tool))
+                    .collect::<Vec<_>>()
+                    .join(copy::AGENT_CHANNELS_LIST_SEPARATOR),
+                self.scope()
+                    .map(|scope| labelled(copy::AGENT_TOOLING_SCOPE, copy::tooling_scope(scope)))
+                    .into_iter()
+                    .collect(),
+            ),
+            ChannelAction::SetScope(scope) => (
+                copy::AGENT_TOOLING_CONFIRM_SCOPE_WARNING,
+                copy::AGENT_TOOLING_SCOPE_CONFIRM,
+                copy::tooling_scope(*scope).to_owned(),
+                Vec::new(),
+            ),
+            ChannelAction::SetActivation { server_id, .. } => {
+                let server = self
+                    .tooling
+                    .ready()
+                    .into_iter()
+                    .flat_map(|snapshot| &snapshot.status.servers)
+                    .find(|server| &server.server_id == server_id)?;
+                let definition = server.definition.as_ref()?;
+                let lines = [
+                    Some(labelled(
+                        copy::AGENT_TOOLING_EXECUTABLE,
+                        &escape_control(&definition.executable),
+                    )),
+                    definition.workdir.as_ref().map(|workdir| {
+                        labelled(copy::AGENT_TOOLING_WORKDIR, &escape_control(workdir))
+                    }),
+                    Some(labelled(
+                        copy::AGENT_TOOLING_DIGEST,
+                        &escape_control(&server.effective_digest),
+                    )),
+                ];
+                (
+                    copy::AGENT_TOOLING_CONFIRM_ACTIVATE_WARNING,
+                    copy::AGENT_TOOLING_ACTIVATE_CONFIRM,
+                    escape_control(server_id),
+                    lines.into_iter().flatten().collect(),
+                )
+            }
+            _ => return None,
+        };
+        let text = ManagementConfirmation {
+            title: copy::AGENT_TOOLING_CONFIRM_TITLE,
+            warning,
+            confirm,
+            subject,
+        };
+        Some((text, ConsequenceView { lines, ..ConsequenceView::none() }))
+    }
+
+    pub fn scope(&self) -> Option<ToolApprovalScope> {
+        self.tooling.ready().map(|snapshot| snapshot.status.approval_scope)
+    }
+
+    pub fn preview(&self) -> Option<&RunToolGrantPreview> {
+        self.preview.as_ref()
+    }
+
+    pub fn toggle_tool(&mut self, tool: GitVaneTool) {
+        let allowed = self
+            .preview()
+            .into_iter()
+            .flat_map(|preview| preview.policy_decisions())
+            .any(|row| row.tool == tool && row.decision == ToolDecision::Allowed);
+        if !allowed {
+            return;
+        }
+        if let Some(index) = self.selected_tools.iter().position(|chosen| *chosen == tool) {
+            self.selected_tools.remove(index);
+        } else {
+            self.selected_tools.push(tool);
+        }
+    }
+
+    pub fn selected_tools(&self) -> &[GitVaneTool] {
+        &self.selected_tools
+    }
+}

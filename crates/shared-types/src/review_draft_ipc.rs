@@ -1,8 +1,6 @@
 use std::num::NonZeroU32;
 
-use specta::Type;
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnchorContextHashRequest {
     pub repo_path: String,
@@ -14,17 +12,7 @@ pub struct AnchorContextHashRequest {
     pub head_oid: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum ReviewDraftStateDto {
-    Drafting,
-    Submitting,
-    Submitted,
-    Discarded,
-    Unconfirmed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewDraftVerdictDto {
     Approved,
@@ -34,14 +22,14 @@ pub enum ReviewDraftVerdictDto {
     Dismissed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AnchorStateDto {
     Fresh,
     Stale,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DraftCommentDto {
     pub id: String,
@@ -57,7 +45,7 @@ pub struct DraftCommentDto {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReviewDraftDto {
     pub id: String,
@@ -66,14 +54,14 @@ pub struct ReviewDraftDto {
     pub worktree_id: Option<String>,
     pub base_oid: String,
     pub head_oid: String,
-    pub state: ReviewDraftStateDto,
+    pub state: crate::outbox::OutboxState,
     pub verdict: ReviewDraftVerdictDto,
     pub body: String,
     pub updated_at: i64,
     pub comments: Vec<DraftCommentDto>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SaveReviewDraftRequest {
     pub id: String,
@@ -88,7 +76,7 @@ pub struct SaveReviewDraftRequest {
     pub comments: Vec<DraftCommentDto>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SubmitReviewDraftRequest {
     pub review_draft_id: String,
@@ -96,7 +84,7 @@ pub struct SubmitReviewDraftRequest {
     pub number: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SubmitReviewDraftReceipt {
     pub confirmed: bool,
@@ -104,7 +92,26 @@ pub struct SubmitReviewDraftReceipt {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReviewDraftReconciliationStatus {
+    Submitted,
+    ReturnedToDraft,
+    Partial,
+    Staged,
+    Undetermined,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReconcileReviewDraftSubmissionOutcome {
+    pub status: ReviewDraftReconciliationStatus,
+    pub posted: u32,
+    pub expected: u32,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum DraftCommentAnchorOutcome {
     Unchanged {
@@ -130,7 +137,7 @@ pub enum DraftCommentAnchorOutcome {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReconcileReviewDraftAnchorsResponse {
     pub outcomes: Vec<DraftCommentAnchorOutcome>,

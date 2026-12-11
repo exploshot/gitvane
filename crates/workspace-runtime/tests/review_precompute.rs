@@ -9,20 +9,227 @@ use std::time::Duration;
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
 use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{
-    ReviewAnalysisManifest, ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress,
-    provider::ProviderKind,
+    JobId, REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, ReviewAnalysis,
+    ReviewAnalysisInventory, ReviewAnalysisManifest, ReviewAnalysisScope, ReviewChangeKind,
+    ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewLineUnavailableReason, ReviewNodeRanking, ReviewOrderRuleTable, ReviewPriority,
+    ReviewRepositoryPhase, ReviewRepositoryProgress, ReviewStack, ReviewStackCohesion,
+    ReviewStackTree, ReviewTree,
+    provider::{ProviderKind, ProviderRepository},
+};
+use store::{
+    CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
+    PullRequestRecord, PullRequestState, PullRequestSyncScope, RecordId, ReviewComparisonCapture,
+    ReviewPublicationSelector, SqlStore, StoredDeployment, StoredProviderKind,
 };
 use tokio::sync::{Notify, Semaphore, mpsc};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
 use workspace_runtime::review_precompute::{
     REVIEW_PRECOMPUTE_CAPACITY, REVIEW_PRECOMPUTE_FAILURE_CAPACITY,
-    REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue, ReviewPrecomputeStatus,
-    complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
-    precompute_manifest_current,
+    REVIEW_PRECOMPUTE_RUNNING_CAPACITY, REVIEW_PRECOMPUTE_TOTAL_CAPACITY, ReviewPrecomputeQueue,
+    ReviewPrecomputeStatus, complete_pr_sync_with_precompute, enqueue_missing_review_precompute,
+    precompute_manifest_current, reconcile_review_precomputes,
 };
+
+#[cfg(unix)]
+#[tokio::test]
+async fn peer_reads_running_precompute_progress_from_gui_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let queue = Arc::new(ReviewPrecomputeQueue::default());
+    let gate = Arc::new(Notify::new());
+    let work_gate = Arc::clone(&gate);
+    let expected = ReviewRepositoryProgress {
+        phase: ReviewRepositoryPhase::Analyzing,
+        stage: Some(shared_types::ReviewAnalysisStage::ProcessingFiles),
+        files_done: Some(1),
+        files_total: Some(2),
+        stacks_done: None,
+        stacks_total: None,
+        stacks_persisted: Some(0),
+    };
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |sink, _| async move {
+                sink.update(expected)?;
+                work_gate.notified().await;
+                Ok(())
+            },
+        )
+        .unwrap();
+    let path = workspace_runtime::review_progress::socket_path(directory.path());
+    let server_queue = Arc::clone(&queue);
+    let server =
+        tokio::spawn(
+            async move { workspace_runtime::review_progress::serve(path, server_queue).await },
+        );
+    let actual = tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            match workspace_runtime::review_progress::query(directory.path(), "review", "head")
+                .await
+            {
+                Ok(Some(progress)) => break progress,
+                Ok(None) => tokio::task::yield_now().await,
+                Err(error) => panic!("progress source failed: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(actual, expected);
+    assert!(
+        workspace_runtime::review_progress::query(directory.path(), "review", "other")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    server.abort();
+    gate.notify_one();
+    queue.shutdown_and_drain().await.unwrap();
+}
 
 const TEST_DEADLINE: Duration = Duration::from_secs(2);
 const ORIGINAL_DIGEST: &str = "original-order-rules";
 const REPLACEMENT_DIGEST: &str = "replacement-order-rules";
+const REVIEW_TEST_ADMISSION_CAPACITY: usize = 1;
+const REVIEW_TEST_RECORD_CAPACITY: usize = 4;
+const REVIEW_TEST_RESULT_BYTES: usize = 1024;
+const REVIEW_TEST_JOB_SEQUENCE: u32 = 1;
+
+#[tokio::test]
+async fn cooperative_review_reads_do_not_take_interactive_admission() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: REVIEW_TEST_ADMISSION_CAPACITY,
+        records: REVIEW_TEST_RECORD_CAPACITY,
+        result_bytes: REVIEW_TEST_RESULT_BYTES,
+    })
+    .unwrap();
+    let queue = ReviewPrecomputeQueue::default();
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, waiting) = std_mpsc::channel();
+    let background_scheduler = scheduler.clone();
+    queue
+        .enqueue_with_progress(
+            "account".into(),
+            "review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                background_scheduler
+                    .run(
+                        GitOperationKind::Read,
+                        None,
+                        Some(
+                            workspace_runtime::jobs::named_job("test-scheduler-job")
+                                .expect("test job"),
+                        ),
+                        move |_| {
+                            entered.send(()).unwrap();
+                            waiting.recv().unwrap();
+                            Ok(())
+                        },
+                    )
+                    .await
+            },
+        )
+        .unwrap();
+    tokio::time::timeout(TEST_DEADLINE, started).await.unwrap().unwrap();
+    tokio::time::timeout(
+        TEST_DEADLINE,
+        scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(()),
+        ),
+    )
+    .await
+    .expect("interactive read finishes during review precompute")
+    .unwrap();
+    release.send(()).unwrap();
+    queue.shutdown_and_drain().await.unwrap();
+    assert!(queue.failure("review", "head").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn mixed_review_jobs_share_background_bound_and_preserve_interactive_reads() {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: REVIEW_TEST_ADMISSION_CAPACITY,
+        records: REVIEW_TEST_RECORD_CAPACITY,
+        result_bytes: REVIEW_TEST_RESULT_BYTES,
+    })
+    .unwrap();
+    let queue = ReviewPrecomputeQueue::default();
+    let (first_started, first_entered) = tokio::sync::oneshot::channel();
+    let (first_release, first_wait) = tokio::sync::oneshot::channel();
+    let first_scheduler = scheduler.clone();
+    queue
+        .enqueue("first-account".into(), "first-review".into(), "head".into(), async move {
+            first_scheduler
+                .run_read_async(
+                    JobId { query_key: "first-review".into(), sequence: REVIEW_TEST_JOB_SEQUENCE },
+                    move |_| async move {
+                        first_started.send(()).expect("first start receiver");
+                        first_wait.await.expect("first release");
+                        Ok(())
+                    },
+                )
+                .await
+        })
+        .expect("enqueue first");
+    tokio::time::timeout(TEST_DEADLINE, first_entered).await.unwrap().unwrap();
+
+    let (second_started, second_entered) = tokio::sync::oneshot::channel();
+    let (second_release, second_wait) = tokio::sync::oneshot::channel();
+    queue
+        .enqueue_with_progress(
+            "second-account".into(),
+            "second-review".into(),
+            "head".into(),
+            ORIGINAL_DIGEST.into(),
+            move |_, _| async move {
+                second_started.send(()).expect("second start receiver");
+                second_wait.await.expect("second release");
+                Ok(())
+            },
+        )
+        .expect("enqueue second");
+    tokio::time::timeout(TEST_DEADLINE, second_entered).await.unwrap().unwrap();
+
+    let (third_started, mut third_entered) = tokio::sync::oneshot::channel();
+    queue
+        .enqueue("third-account".into(), "third-review".into(), "head".into(), async move {
+            third_started.send(()).expect("third start receiver");
+            Ok(())
+        })
+        .expect("enqueue third");
+    tokio::task::yield_now().await;
+    assert!(matches!(
+        third_entered.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+
+    tokio::time::timeout(
+        TEST_DEADLINE,
+        scheduler.run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("test job")),
+            |_| Ok(()),
+        ),
+    )
+    .await
+    .expect("interactive read admitted while background jobs are held")
+    .unwrap();
+
+    second_release.send(()).expect("release second");
+    tokio::time::timeout(TEST_DEADLINE, third_entered).await.unwrap().unwrap();
+    first_release.send(()).expect("release first");
+    queue.shutdown_and_drain().await.unwrap();
+}
 
 #[test]
 fn synchronous_enqueue_without_runtime_returns_typed_error_without_mutating_queue() {
@@ -225,6 +432,7 @@ async fn precompute_scheduling_failure_reaches_the_sync_caller() {
         status: PrSyncStatus::Complete,
         provider_account_id: "account".into(),
         team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+        skipped: 0,
     };
     let failure = shared_errors::Error::SchedulerSaturated {
         queued: REVIEW_PRECOMPUTE_CAPACITY as u32,
@@ -724,18 +932,14 @@ async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit()
                 "head".into(),
                 async move {
                     sender.send(number).expect("start receiver");
-                    tokio::time::timeout(TEST_DEADLINE, permit.acquire())
-                        .await
-                        .expect("bounded job release")
-                        .expect("semaphore remains open")
-                        .forget();
+                    permit.acquire().await.expect("semaphore remains open").forget();
                     Ok(())
                 },
             )
             .expect("enqueue within total capacity");
     }
-    let mut running = Vec::with_capacity(REVIEW_PRECOMPUTE_CAPACITY);
-    for _ in 0..REVIEW_PRECOMPUTE_CAPACITY {
+    let mut running = Vec::with_capacity(REVIEW_PRECOMPUTE_RUNNING_CAPACITY);
+    for _ in 0..REVIEW_PRECOMPUTE_RUNNING_CAPACITY {
         running.push(
             tokio::time::timeout(TEST_DEADLINE, received.recv())
                 .await
@@ -744,8 +948,17 @@ async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit()
         );
     }
     running.sort_unstable();
-    assert_eq!(running, (0..REVIEW_PRECOMPUTE_CAPACITY).collect::<Vec<_>>());
+    assert_eq!(running, (0..REVIEW_PRECOMPUTE_RUNNING_CAPACITY).collect::<Vec<_>>());
     assert!(received.try_recv().is_err());
+    let admitted = (0..REVIEW_PRECOMPUTE_TOTAL_CAPACITY)
+        .filter(|number| {
+            queue
+                .progress(&format!("review-{number}"), "head")
+                .expect("admitted job progress")
+                .is_some()
+        })
+        .count();
+    assert_eq!(admitted, REVIEW_PRECOMPUTE_TOTAL_CAPACITY);
     let error = queue
         .enqueue("account".into(), "overflow".into(), "head".into(), std::future::pending())
         .expect_err("reject beyond total capacity");
@@ -785,6 +998,73 @@ async fn failed_job_keeps_the_original_error_for_the_same_head() {
     assert!(queue.progress("review", "head").is_err());
     queue.cancel_if_head_differs("review", "next").expect("move head");
     assert!(queue.failure("review", "head").expect("old failure cleared").is_none());
+}
+
+#[tokio::test]
+async fn failed_current_revision_rejects_poll_admission_until_explicit_retry() {
+    const FAILURE: &str = "precompute failure";
+    const EXPECTED_EXECUTIONS: usize = 1;
+    let fixture = ReviewSyncFixture::new(PullRequestState::Open).await;
+    let account = fixture.scope.provider_account_id.as_str().to_owned();
+    let head = REVIEW_HEAD_OID.to_owned();
+    let queue = ReviewPrecomputeQueue::default();
+    let executions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first = Arc::clone(&executions);
+    queue
+        .enqueue_current_with_progress(
+            &fixture.store,
+            account.clone(),
+            fixture.key.clone(),
+            head.clone(),
+            fixture.digest.clone(),
+            move |_, _| async move {
+                first.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err(shared_errors::Error::Validation { reason: FAILURE.to_owned() })
+            },
+        )
+        .await
+        .expect("initial precompute admitted");
+    tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            if queue.failure(&fixture.key, &head).expect("failure state").is_some() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("failure settles");
+    let second = Arc::clone(&executions);
+    let error = queue
+        .enqueue_current_if_not_failed_with_progress(
+            &fixture.store,
+            account.clone(),
+            fixture.key.clone(),
+            head.clone(),
+            fixture.digest.clone(),
+            move |_, _| async move {
+                second.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("poll cannot replace failed revision");
+    assert!(matches!(error, shared_errors::Error::ReviewPrecomputeFailed { .. }));
+    assert_eq!(executions.load(std::sync::atomic::Ordering::SeqCst), EXPECTED_EXECUTIONS);
+    assert!(queue.failure(&fixture.key, &head).expect("failure retained").is_some());
+    queue
+        .enqueue_current_with_subscription(
+            &fixture.store,
+            account.clone(),
+            fixture.key.clone(),
+            head.clone(),
+            fixture.digest,
+            |_, _| async { Ok(()) },
+        )
+        .await
+        .expect("explicit retry admitted");
+    assert!(queue.failure(&fixture.key, &head).expect("failure cleared").is_none());
+    queue.shutdown_and_drain().await.expect("retry drains");
 }
 
 #[tokio::test]
@@ -910,4 +1190,450 @@ async fn concurrent_shutdown_drains_all_wake_when_running_jobs_finish() {
     })
     .await
     .expect("all concurrent drains complete");
+}
+
+const REVIEW_HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const REVIEW_BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const REVIEW_CAPTURE_DIGEST: &str =
+    "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+const STALE_REVIEW_HEAD_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const REVIEW_REMOTE_ID: &str = "fixture-repository";
+const REVIEW_PULL_REQUEST_NUMBER: i32 = 1;
+const REVIEW_FETCHED_AT: i64 = 1;
+const EXPECTED_REVIEW_ROWS: usize = 1;
+
+struct ReviewSyncFixture {
+    _directory: tempfile::TempDir,
+    store: SqlStore,
+    scope: PullRequestSyncScope,
+    repository: ProviderRepository,
+    key: String,
+    digest: String,
+}
+
+impl ReviewSyncFixture {
+    async fn new(state: PullRequestState) -> Self {
+        let directory = tempfile::tempdir().expect("temporary review store");
+        let store = store::open_app_sql_store(directory.path()).expect("open review store");
+        let account_id = RecordId::generate().expect("account id");
+        let repository_id = RecordId::generate().expect("repository id");
+        let pull_request_id = RecordId::generate().expect("pull request id");
+        store
+            .upsert_provider_account(ProviderAccountRecord {
+                id: account_id.clone(),
+                provider_kind: StoredProviderKind::GitHub,
+                deployment: StoredDeployment::Cloud,
+                host: ProviderHost::parse("github.com").expect("provider host"),
+                origin: "https://github.com:443".to_owned(),
+                remote_account_id: "fixture-account".to_owned(),
+                credential_reference: CredentialReference::parse("keychain:fixture")
+                    .expect("credential reference"),
+                login: Some("fixture".to_owned()),
+            })
+            .await
+            .expect("store account");
+        store
+            .upsert_provider_repository(ProviderRepositoryRecord {
+                id: repository_id.clone(),
+                provider_account_id: account_id.clone(),
+                remote_repository_id: REVIEW_REMOTE_ID.to_owned(),
+                display_name: "fixture/repository".to_owned(),
+                full_path: "fixture/repository".to_owned(),
+            })
+            .await
+            .expect("store repository");
+        store
+            .upsert_pull_request(PullRequestRecord {
+                id: pull_request_id.clone(),
+                provider_repository_id: repository_id.clone(),
+                remote_pull_request_id: "fixture-pr".to_owned(),
+                number: REVIEW_PULL_REQUEST_NUMBER,
+                title: "fixture review".to_owned(),
+                state,
+                head_oid: CommitOid::parse(REVIEW_HEAD_OID).expect("review head"),
+                fetched_at: REVIEW_FETCHED_AT,
+                base_oid: None,
+                author: None,
+                labels: None,
+                review_decision: None,
+                provider_updated_at: None,
+                facts: Default::default(),
+                display: Default::default(),
+            })
+            .await
+            .expect("store pull request");
+        Self {
+            _directory: directory,
+            store,
+            scope: PullRequestSyncScope {
+                provider_account_id: account_id,
+                provider_repository_id: repository_id,
+            },
+            repository: ProviderRepository {
+                connection_id: "fixture-connection".to_owned(),
+                remote_id: REVIEW_REMOTE_ID.to_owned(),
+                full_path: "fixture/repository".to_owned(),
+                web_url: "https://github.com/fixture/repository".to_owned(),
+                can_write: true,
+            },
+            key: pull_request_id.as_str().to_owned(),
+            digest: ReviewOrderRuleTable::default().digest(),
+        }
+    }
+
+    async fn assert_one_row(&self, state: PullRequestState) {
+        let rows = self
+            .store
+            .list_pull_requests(self.scope.provider_repository_id.clone())
+            .await
+            .expect("stored pull request rows");
+        assert_eq!(rows.len(), EXPECTED_REVIEW_ROWS);
+        assert_eq!(rows[0].state, state);
+    }
+}
+
+#[tokio::test]
+async fn interactive_analysis_finishes_for_closed_and_merged_pull_requests() {
+    for state in [PullRequestState::Closed, PullRequestState::Merged] {
+        let fixture = ReviewSyncFixture::new(state).await;
+        fixture.assert_one_row(state).await;
+        let queue = ReviewPrecomputeQueue::default();
+        let (finished, received) = tokio::sync::oneshot::channel();
+        let mut status = queue
+            .enqueue_current_with_subscription(
+                &fixture.store,
+                fixture.scope.provider_account_id.as_str().to_owned(),
+                fixture.key.clone(),
+                REVIEW_HEAD_OID.to_owned(),
+                fixture.digest.clone(),
+                move |_, _| async move {
+                    finished.send(()).expect("completion receiver");
+                    Ok(())
+                },
+            )
+            .await
+            .expect("interactive analysis admitted");
+        tokio::time::timeout(TEST_DEADLINE, received)
+            .await
+            .expect("interactive analysis runs")
+            .expect("completion signal");
+        tokio::time::timeout(TEST_DEADLINE, async {
+            loop {
+                if let ReviewPrecomputeStatus::Finished(result) = status.borrow_and_update().clone()
+                {
+                    break result;
+                }
+                status.changed().await.expect("status remains open");
+            }
+        })
+        .await
+        .expect("interactive analysis settles")
+        .expect("interactive analysis succeeds");
+        queue.shutdown_and_drain().await.expect("drain queue");
+    }
+}
+
+#[tokio::test]
+async fn interactive_closed_pull_request_analysis_publishes_and_reads_back() {
+    let fixture = ReviewSyncFixture::new(PullRequestState::Closed).await;
+    fixture.assert_one_row(PullRequestState::Closed).await;
+    let scope = ReviewAnalysisScope {
+        provider_kind: ProviderKind::GitHub,
+        provider_account_id: fixture.scope.provider_account_id.as_str().to_owned(),
+        provider_repository_id: fixture.scope.provider_repository_id.as_str().to_owned(),
+        pull_request_id: fixture.key.clone(),
+        base_oid: REVIEW_BASE_OID.to_owned(),
+        head_oid: REVIEW_HEAD_OID.to_owned(),
+    };
+    let file = ReviewFile {
+        id: "closed-file".to_owned(),
+        path: "src/closed.rs".to_owned(),
+        previous_path: None,
+        review_priority: ReviewPriority::Skim,
+        change_kind: ReviewChangeKind::Runtime,
+        explanation: "Closed review file".to_owned(),
+        ranking: ReviewNodeRanking::unmeasured(0, &ReviewOrderRuleTable::default()),
+        line_coverage: ReviewFileLineCoverage::Unavailable {
+            reason: ReviewLineUnavailableReason::ProviderTooLarge,
+        },
+        section_tree: None,
+    };
+    let analysis = ReviewAnalysis {
+        schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_owned(),
+        order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: fixture.digest.clone(),
+        scope: scope.clone(),
+        intent: "Review closed pull request".to_owned(),
+        summary: "Closed review is available".to_owned(),
+        confidence: None,
+        relations: Vec::new(),
+        relations_truncated: false,
+        stacks: vec![ReviewStack {
+            id: "closed-stack".to_owned(),
+            title: "Closed".to_owned(),
+            explanation: "Closed review".to_owned(),
+            cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: "src".to_owned() },
+            file_ids: vec![file.id.clone()],
+        }],
+        files: vec![file.clone()],
+        file_tree: vec![ReviewStackTree {
+            stack_id: "closed-stack".to_owned(),
+            tree: ReviewTree { branches: Vec::new() },
+        }],
+    };
+    let inventory = ReviewAnalysisInventory {
+        scope: scope.clone(),
+        completeness: ReviewInventoryCompleteness::Complete,
+        files: vec![ReviewInventoryFile {
+            id: file.id.clone(),
+            path: file.path.clone(),
+            previous_path: None,
+            line_coverage: file.line_coverage,
+        }],
+    };
+    let capture = ReviewComparisonCapture {
+        target_provider_repository_id: scope.provider_repository_id.clone(),
+        target_ref: "main".to_owned(),
+        target_tip_oid: REVIEW_BASE_OID.to_owned(),
+        head_oid: scope.head_oid.clone(),
+        effective_base_oid: scope.base_oid.clone(),
+        reconciliation_digest: REVIEW_CAPTURE_DIGEST.to_owned(),
+        candidate_metadata: "{}".to_owned(),
+        captured_at: REVIEW_FETCHED_AT,
+    };
+    let selector = ReviewPublicationSelector {
+        provider_account_id: scope.provider_account_id.clone(),
+        provider_repository_id: scope.provider_repository_id.clone(),
+        pull_request_id: scope.pull_request_id.clone(),
+    };
+    let store = Arc::new(fixture.store);
+    let work_store = Arc::clone(&store);
+    let queue = ReviewPrecomputeQueue::default();
+    let mut status = queue
+        .enqueue_current_with_subscription(
+            &store,
+            scope.provider_account_id.clone(),
+            fixture.key,
+            scope.head_oid.clone(),
+            fixture.digest,
+            move |_, cancellation| async move {
+                cancellation.checkpoint()?;
+                let baseline = work_store.snapshot_review_publication(selector).await?;
+                work_store
+                    .publish_review_analysis(
+                        baseline,
+                        analysis,
+                        inventory,
+                        capture,
+                        REVIEW_FETCHED_AT,
+                    )
+                    .await
+            },
+        )
+        .await
+        .expect("interactive closed analysis admitted");
+    tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            if let ReviewPrecomputeStatus::Finished(result) = status.borrow_and_update().clone() {
+                break result;
+            }
+            status.changed().await.expect("status remains open");
+        }
+    })
+    .await
+    .expect("interactive analysis settles")
+    .expect("interactive analysis publishes");
+    let current = store
+        .current_review_analysis_scope(ReviewPublicationSelector {
+            provider_account_id: scope.provider_account_id.clone(),
+            provider_repository_id: scope.provider_repository_id.clone(),
+            pull_request_id: scope.pull_request_id.clone(),
+        })
+        .await
+        .expect("closed scope lookup");
+    assert_eq!(current, Some(scope.clone()));
+    let manifest = store
+        .get_review_analysis_manifest(scope.clone())
+        .await
+        .expect("closed manifest lookup")
+        .expect("closed manifest exists");
+    assert!(manifest.complete);
+    assert_eq!(manifest.scope, scope);
+    let page = store
+        .get_review_analysis_page(manifest.scope, 0)
+        .await
+        .expect("closed page lookup")
+        .expect("closed page exists");
+    assert_eq!(page.files.len(), 1);
+    assert_eq!(page.files[0].id, file.id);
+    queue.shutdown_and_drain().await.expect("drain queue");
+}
+
+#[tokio::test]
+async fn closed_pull_request_sync_keeps_interactive_analysis_running() {
+    let fixture = ReviewSyncFixture::new(PullRequestState::Open).await;
+    fixture.assert_one_row(PullRequestState::Open).await;
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, received) = tokio::sync::oneshot::channel();
+    let (release, wait) = tokio::sync::oneshot::channel::<()>();
+    let mut status = queue
+        .enqueue_current_with_subscription(
+            &fixture.store,
+            fixture.scope.provider_account_id.as_str().to_owned(),
+            fixture.key.clone(),
+            REVIEW_HEAD_OID.to_owned(),
+            fixture.digest.clone(),
+            move |_, cancellation| async move {
+                started.send(()).expect("start receiver");
+                cancellation.race(wait).await?.expect("release analysis");
+                Ok(())
+            },
+        )
+        .await
+        .expect("interactive analysis admitted");
+    tokio::time::timeout(TEST_DEADLINE, received)
+        .await
+        .expect("analysis starts")
+        .expect("start signal");
+    let scheduled = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&scheduled);
+    reconcile_review_precomputes(
+        &fixture.store,
+        &queue,
+        &fixture.scope,
+        &fixture.repository,
+        move |_, _, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        },
+    )
+    .await
+    .expect("open sync pass joins interactive job");
+    assert_eq!(scheduled.load(Ordering::SeqCst), 0);
+    let mut row = fixture
+        .store
+        .find_pull_request(RecordId::parse(&fixture.key).expect("pull request id"))
+        .await
+        .expect("read pull request")
+        .expect("stored pull request");
+    row.state = PullRequestState::Closed;
+    fixture.store.upsert_pull_request(row).await.expect("close pull request");
+    fixture.assert_one_row(PullRequestState::Closed).await;
+    let observed = Arc::clone(&scheduled);
+    reconcile_review_precomputes(
+        &fixture.store,
+        &queue,
+        &fixture.scope,
+        &fixture.repository,
+        move |_, _, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        },
+    )
+    .await
+    .expect("closed sync pass");
+    assert_eq!(scheduled.load(Ordering::SeqCst), 0);
+    assert!(
+        queue
+            .has_job(&fixture.key, REVIEW_HEAD_OID, &fixture.digest)
+            .expect("interactive job retained")
+    );
+    assert!(matches!(&*status.borrow(), ReviewPrecomputeStatus::Progress(_)));
+    release.send(()).expect("release analysis");
+    tokio::time::timeout(TEST_DEADLINE, async {
+        loop {
+            if let ReviewPrecomputeStatus::Finished(result) = status.borrow_and_update().clone() {
+                break result;
+            }
+            status.changed().await.expect("status remains open");
+        }
+    })
+    .await
+    .expect("interactive analysis settles")
+    .expect("interactive analysis succeeds");
+    queue.shutdown_and_drain().await.expect("drain queue");
+}
+
+#[tokio::test]
+async fn closed_pull_request_sync_skips_new_work_and_cancels_its_own_job() {
+    let fixture = ReviewSyncFixture::new(PullRequestState::Closed).await;
+    fixture.assert_one_row(PullRequestState::Closed).await;
+    let queue = ReviewPrecomputeQueue::default();
+    let (started, received) = tokio::sync::oneshot::channel();
+    queue
+        .enqueue_with_progress_for_sync_scope(
+            fixture.scope.provider_account_id.as_str().to_owned(),
+            fixture.key.clone(),
+            REVIEW_HEAD_OID.to_owned(),
+            fixture.digest.clone(),
+            (
+                fixture.scope.provider_account_id.as_str().to_owned(),
+                fixture.scope.provider_repository_id.as_str().to_owned(),
+            ),
+            move |_, cancellation| async move {
+                started.send(()).expect("start receiver");
+                cancellation.race(std::future::pending::<()>()).await?;
+                Ok(())
+            },
+        )
+        .expect("sync job admitted");
+    tokio::time::timeout(TEST_DEADLINE, received)
+        .await
+        .expect("sync job starts")
+        .expect("start signal");
+    assert!(
+        queue.has_job(&fixture.key, REVIEW_HEAD_OID, &fixture.digest).expect("sync job present")
+    );
+    let scheduled = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&scheduled);
+    reconcile_review_precomputes(
+        &fixture.store,
+        &queue,
+        &fixture.scope,
+        &fixture.repository,
+        move |_, _, _| {
+            observed.fetch_add(1, Ordering::SeqCst);
+            async { Ok(()) }
+        },
+    )
+    .await
+    .expect("sync pass");
+    assert_eq!(scheduled.load(Ordering::SeqCst), 0);
+    assert!(
+        !queue.has_job(&fixture.key, REVIEW_HEAD_OID, &fixture.digest).expect("sync job cancelled")
+    );
+    tokio::time::timeout(TEST_DEADLINE, queue.shutdown_and_drain())
+        .await
+        .expect("cancelled job drains")
+        .expect("queue drains");
+}
+
+#[tokio::test]
+async fn stale_interactive_head_returns_typed_error() {
+    let fixture = ReviewSyncFixture::new(PullRequestState::Closed).await;
+    fixture.assert_one_row(PullRequestState::Closed).await;
+    let queue = ReviewPrecomputeQueue::default();
+    let error = queue
+        .enqueue_current_with_subscription(
+            &fixture.store,
+            fixture.scope.provider_account_id.as_str().to_owned(),
+            fixture.key.clone(),
+            STALE_REVIEW_HEAD_OID.to_owned(),
+            fixture.digest.clone(),
+            |_, _| async { Ok(()) },
+        )
+        .await
+        .err()
+        .expect("stale head rejected");
+    assert!(matches!(
+        error,
+        shared_errors::Error::ReviewAnalysisStale {
+            requested_head_oid,
+            current_head_oid,
+            ..
+        } if requested_head_oid == STALE_REVIEW_HEAD_OID && current_head_oid == REVIEW_HEAD_OID
+    ));
+    assert!(
+        !queue.has_job(&fixture.key, REVIEW_HEAD_OID, &fixture.digest).expect("no job admitted")
+    );
 }

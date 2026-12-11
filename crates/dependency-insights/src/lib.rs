@@ -1,7 +1,11 @@
 pub mod cargo;
 pub mod compare;
+pub mod config_export;
 mod input;
+pub mod inventory;
 pub mod matcher;
 pub mod npm;
+pub mod policy;
 pub mod revision;
 pub mod selection;
+pub mod severity;

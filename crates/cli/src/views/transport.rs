@@ -1,16 +1,21 @@
 use super::{render_table, sanitize};
 use shared_types::{
-    DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
+    BranchRef, DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
     PushOutcome, PushWarning,
 };
 
 const FETCH_HEADERS: [&str; 3] = ["REF", "OLD", "NEW"];
 const NO_UPDATES: &str = "No updates.\n";
 const PUSH_TITLE: &str = "Pushed";
-const PUSH_HEADERS: [&str; 4] = ["REMOTE", "BRANCH", "LOCAL", "REMOTE_OID"];
+const PUSH_HEADERS: [&str; 5] = ["REMOTE", "BRANCH", "LOCAL", "OLD_REMOTE_OID", "REMOTE_OID"];
 const NO_REMOTE_OID: &str = "(none)";
+const WORKTREE_NOTE_PUSHED: &str = "pushed local ref";
+const WORKTREE_NOTE_ON: &str = "; this worktree is on";
+const WORKTREE_HINT: &str = "hint: gv push";
 const DELETE_TITLE: &str = "Deleted remote branch";
 const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
+const TRACKING_REF_STALE_WARNING: &str =
+    "push succeeded, but the local remote-tracking ref is stale; fetch to refresh it";
 
 pub fn fetch(outcome: &FetchOutcome) -> String {
     let title = format!("Fetched {}", sanitize(&outcome.remote_name));
@@ -72,17 +77,44 @@ fn refusal_word(reason: PullRefusalReason) -> &'static str {
 }
 
 pub fn push(outcome: &PushOutcome) -> String {
-    let remote_oid = match &outcome.advertised_remote_oid {
+    let advertised_oid = match &outcome.advertised_remote_oid {
         Some(oid) => sanitize(oid),
         None => NO_REMOTE_OID.to_owned(),
     };
+    let remote_oid = sanitize(&outcome.remote_oid);
     let row = [
         sanitize(&outcome.remote_name),
         sanitize(&outcome.branch_name),
         sanitize(&outcome.local_oid),
+        advertised_oid,
         remote_oid,
     ];
     format!("{}{}", render_table(PUSH_TITLE, PUSH_HEADERS, vec![row]), warnings(&outcome.warnings))
+}
+
+pub fn push_worktree_note(
+    outcome: &PushOutcome,
+    head: &BranchRef,
+    source: &str,
+    destination: &str,
+) -> String {
+    let mut note = format!(
+        "{WORKTREE_NOTE_PUSHED} {} at {}{WORKTREE_NOTE_ON} {} at {}\n",
+        sanitize(source),
+        sanitize(&outcome.local_oid),
+        sanitize(&head.name),
+        sanitize(&head.target_sha)
+    );
+    let up_to_date = outcome.advertised_remote_oid.as_deref() == Some(outcome.local_oid.as_str());
+    if up_to_date && head.target_sha != outcome.local_oid {
+        note.push_str(&format!(
+            "{WORKTREE_HINT} {} {}:{}\n",
+            sanitize(&outcome.remote_name),
+            sanitize(&head.name),
+            sanitize(destination)
+        ));
+    }
+    note
 }
 
 pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
@@ -102,6 +134,7 @@ fn warnings(items: &[PushWarning]) -> String {
             PushWarning::IgnoredHook { path } => {
                 format!("warning: hook '{}' {IGNORED_HOOK_WARNING}\n", sanitize(path))
             }
+            PushWarning::TrackingRefStale => format!("warning: {TRACKING_REF_STALE_WARNING}\n"),
         })
         .collect::<String>()
 }

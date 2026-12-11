@@ -1,25 +1,34 @@
-use crate::mutations::{MutationAdmission, MutationGuard};
+use crate::mutations::{
+    HeldPublication, MutationAdmission, MutationGuard, MutationLeaseScope, MutationOperation,
+    MutationResult,
+};
+use crate::random_hex::random_hex;
 use crate::repository_leases::{
-    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseHandoff,
-    RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
+    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseAcquisitionBarrier,
+    RepositoryLeaseHandoff, RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
 };
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
     LeaseError, LeaseId, LeaseService, PublicationPermit, RepositoryLeaseAcquire,
-    RepositoryLeaseBackend, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryMutationPermit,
-    WorktreeAuthority, WorktreeHandle,
+    RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseHolder,
+    RepositoryLeasePermit, RepositoryMutationPermit, RepositoryReservation, WorktreeAuthority,
+    WorktreeHandle,
 };
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use rustix::io::Errno;
 use shared_errors::Error;
+use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus};
 use std::any::Any;
+use std::fs::File;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+const LEASE_ID_BYTES: usize = 16;
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
-const UNKNOWN_LEASE_OWNER: &str = "unknown";
-const ESTABLISHING_LEASE_TASK: &str = "establishing";
 const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
 const MUTATION_LEASE_RETRY: Duration = Duration::from_millis(25);
 
@@ -57,11 +66,7 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
     ) -> Result<WorktreeHandle, Error> {
         self.scope.validate_repository_admission(&admission)?;
-        let repository_path = admission
-            .canonical()
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: "worktree path is not UTF-8".to_owned() })?;
-        let advisory_directory = git_engine::worktree_metadata_directory(repository_path)?;
+        let advisory_directory = admission.pinned_gitdir()?;
         let registered = Arc::clone(&admission);
         self.leases
             .register_worktree(Arc::new(PinnedAuthority {
@@ -69,27 +74,30 @@ impl LeaseMutationAdmission {
                 admission,
                 advisory_directory,
             }))
-            .map_err(|error| map_lease_error(&registered, error))
+            .map_err(lease_error(&registered))
     }
 
-    pub fn acquire_worker_lease(
+    pub fn acquire_run_lease(
         &self,
         admission: Arc<RepositoryAdmission>,
         owner: &str,
         task: &str,
+        worktree_path: &Path,
     ) -> Result<RepositoryLocalLeasePermit, Error> {
         self.scope.validate_repository_admission(&admission)?;
-        let backend =
-            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
-        backend
-            .try_acquire(repository_lease_request(&admission, owner, task)?)
-            .map_err(|error| map_lease_error(&admission, error))
+        let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+            Arc::clone(&self.scope),
+            Arc::clone(&admission),
+            worktree_path,
+        )?;
+        let request = repository_lease_request_at(&admission, owner, task, worktree_path)?;
+        backend.try_acquire(request).map_err(lease_error(&admission))
     }
 }
 struct PinnedAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
-    advisory_directory: PathBuf,
+    advisory_directory: File,
 }
 impl WorktreeAuthority for PinnedAuthority {
     fn canonical_path(&self) -> &Path {
@@ -98,7 +106,7 @@ impl WorktreeAuthority for PinnedAuthority {
     fn common_repository_path(&self) -> &Path {
         self.admission.common()
     }
-    fn advisory_directory(&self) -> Option<&Path> {
+    fn advisory_directory(&self) -> Option<&File> {
         Some(&self.advisory_directory)
     }
     fn validate(&self) -> Result<(), LeaseError> {
@@ -106,11 +114,138 @@ impl WorktreeAuthority for PinnedAuthority {
             .validate_repository_admission(&self.admission)
             .map_err(|_| LeaseError::AuthorityRefused)
     }
+    fn validate_directory(&self, directory: &File) -> Result<(), LeaseError> {
+        if self.admission.matches_directory(directory).map_err(|_| LeaseError::AuthorityRefused)? {
+            Ok(())
+        } else {
+            Err(LeaseError::AuthorityRefused)
+        }
+    }
 }
 struct Guard {
     admission: Arc<RepositoryAdmission>,
     reservation: RepositoryMutationPermit,
     permit: RepositoryLocalLeasePermit,
+}
+struct CleanupMutationGuard {
+    admission: Arc<RepositoryAdmission>,
+    reservation: RepositoryMutationPermit,
+    lock: CleanupDirectoryLock,
+    barrier: RepositoryLeaseAcquisitionBarrier,
+}
+struct CleanupDirectoryLock {
+    file: File,
+    released: bool,
+}
+impl CleanupDirectoryLock {
+    fn new(file: File) -> Self {
+        Self { file, released: false }
+    }
+
+    fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
+        self.file.metadata()
+    }
+
+    fn release(mut self) -> Result<(), Error> {
+        flock(&self.file, FlockOperation::Unlock)
+            .map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        self.released = true;
+        Ok(())
+    }
+}
+impl Drop for CleanupDirectoryLock {
+    fn drop(&mut self) {
+        if !self.released
+            && let Err(error) = flock(&self.file, FlockOperation::Unlock)
+        {
+            eprintln!("repository cleanup directory unlock failed: {error}");
+        }
+    }
+}
+
+impl MutationGuard for CleanupMutationGuard {
+    fn checkpoint(&self) -> Result<(), Error> {
+        self.reservation.checkpoint().map_err(lease_error(&self.admission))
+    }
+
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        let CleanupMutationGuard { lock, barrier, reservation, .. } = *self;
+        let directory = lock.release();
+        let lease = barrier.release().map_err(|_| Error::RepositoryLeaseStateUnavailable);
+        drop(reservation);
+        directory.and(lease)
+    }
+
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error> {
+        Ok(Box::new(HeldCleanupGuard(self)))
+    }
+
+    fn execute_with_publication(
+        self: Box<Self>,
+        operation: &mut super::mutations::MutationPublicationOperation<'_>,
+    ) -> Result<(), Error> {
+        let result = operation(&|| self.checkpoint());
+        let released = self.release();
+        settle(result, released)
+    }
+}
+struct HeldCleanupGuard(Box<CleanupMutationGuard>);
+impl HeldPublication for HeldCleanupGuard {
+    fn checkpoint(&self) -> Result<(), Error> {
+        MutationGuard::checkpoint(self.0.as_ref())
+    }
+
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        MutationGuard::release(self.0)
+    }
+}
+struct HeldGuard {
+    admission: Arc<RepositoryAdmission>,
+    reservation: RepositoryMutationPermit,
+    permit: RepositoryLocalLeasePermit,
+}
+impl HeldPublication for HeldGuard {
+    fn checkpoint(&self) -> Result<(), Error> {
+        self.reservation.checkpoint().map_err(lease_error(&self.admission))?;
+        self.permit.held_publication_checkpoint().map_err(lease_error(&self.admission))
+    }
+
+    fn release(self: Box<Self>) -> Result<(), Error> {
+        let HeldGuard { admission, reservation, permit } = *self;
+        let publication = permit.release_held_publication().map_err(lease_error(&admission));
+        let lease = permit.release().map_err(lease_error(&admission));
+        drop(reservation);
+        settle(publication, lease)
+    }
+}
+fn occupied_by(record: &RepositoryLeaseControlRecord) -> Error {
+    Error::WorktreeOccupiedByAgent {
+        worktree_path: record.worktree_path().display().to_string(),
+        owner: record.holder().owner().to_owned(),
+        task_id: record.holder().task_id().to_owned(),
+    }
+}
+pub(crate) fn settlement(primary: Error, cleanup: Result<(), Error>) -> Error {
+    match cleanup {
+        Ok(()) => primary,
+        Err(cleanup) => Error::LeaseSettlement {
+            operation: "repository_mutation",
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        },
+    }
+}
+fn settle(primary: Result<(), Error>, cleanup: Result<(), Error>) -> Result<(), Error> {
+    match (primary, cleanup) {
+        (Ok(()), cleanup) => cleanup,
+        (Err(primary), cleanup) => Err(settlement(primary, cleanup)),
+    }
+}
+fn settle_panic(payload: Box<dyn Any + Send>, cleanup: Result<(), Error>) -> Box<dyn Any + Send> {
+    match cleanup {
+        Ok(()) => payload,
+        Err(cleanup) => Box::new(LeasePanicSettlement { payload, cleanup }),
+    }
 }
 struct LeasePanicSettlement {
     payload: Box<dyn Any + Send>,
@@ -133,11 +268,22 @@ pub fn lease_panic_payload_is<T: Any>(payload: &(dyn Any + Send)) -> bool {
 }
 impl MutationGuard for Guard {
     fn checkpoint(&self) -> Result<(), Error> {
-        self.reservation.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
+        self.reservation.checkpoint().map_err(lease_error(&self.admission))
+    }
+    fn enter_publication(self: Box<Self>) -> Result<Box<dyn HeldPublication>, Error> {
+        let Guard { admission, reservation, permit } = *self;
+        match permit.enter_held_publication() {
+            Ok(()) => Ok(Box::new(HeldGuard { admission, reservation, permit })),
+            Err(entry) => {
+                let released = permit.release().map_err(lease_error(&admission));
+                drop(reservation);
+                Err(settlement(map_lease_error(&admission, entry), released))
+            }
+        }
     }
     fn release(self: Box<Self>) -> Result<(), Error> {
         let Guard { admission, reservation, permit } = *self;
-        let result = permit.release().map_err(|error| map_lease_error(&admission, error));
+        let result = permit.release().map_err(lease_error(&admission));
         drop(reservation);
         result
     }
@@ -151,92 +297,418 @@ impl MutationGuard for Guard {
                 Ok(publication) => {
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         operation(&|| {
-                            reservation
-                                .checkpoint()
-                                .map_err(|error| map_lease_error(&admission, error))?;
-                            publication
-                                .checkpoint()
-                                .map_err(|error| map_lease_error(&admission, error))
+                            reservation.checkpoint().map_err(lease_error(&admission))?;
+                            publication.checkpoint().map_err(lease_error(&admission))
                         })
                     }));
-                    let released =
-                        publication.release().map_err(|error| map_lease_error(&admission, error));
-                    match (result, released) {
-                        (Ok(Ok(())), Ok(())) => Ok(Ok(Ok(()))),
-                        (Ok(Ok(())), Err(error)) => Ok(Ok(Err(error))),
-                        (Ok(Err(error)), Ok(())) => Ok(Ok(Err(error))),
-                        (Ok(Err(primary)), Err(cleanup)) => Ok(Ok(Err(Error::LeaseSettlement {
-                            operation: "repository_mutation",
-                            primary: Box::new(primary),
-                            cleanup: Box::new(cleanup),
-                        }))),
-                        (Err(payload), Ok(())) => Ok(Err(payload)),
-                        (Err(payload), Err(cleanup)) => {
-                            let settlement: Box<dyn Any + Send> =
-                                Box::new(LeasePanicSettlement { payload, cleanup });
-                            Ok(Err(settlement))
-                        }
-                    }
+                    let released = publication.release().map_err(lease_error(&admission));
+                    Ok(match result {
+                        Ok(result) => Ok(settle(result, released)),
+                        Err(payload) => Err(settle_panic(payload, released)),
+                    })
                 }
                 Err(entry) => Err(entry),
             }
         };
-        let released = permit.release().map_err(|error| map_lease_error(&admission, error));
+        let released = permit.release().map_err(lease_error(&admission));
         drop(reservation);
-        match (result, released) {
-            (Err(entry), Ok(())) => Err(map_lease_error(&admission, entry)),
-            (Err(entry), Err(cleanup)) => Err(Error::LeaseSettlement {
-                operation: "repository_mutation",
-                primary: Box::new(map_lease_error(&admission, entry)),
-                cleanup: Box::new(cleanup),
-            }),
-            (Ok(Ok(Ok(()))), Ok(())) => Ok(()),
-            (Ok(Ok(Err(error))), Ok(())) => Err(error),
-            (Ok(Ok(Err(error))), Err(cleanup)) => Err(Error::LeaseSettlement {
-                operation: "repository_mutation",
-                primary: Box::new(error),
-                cleanup: Box::new(cleanup),
-            }),
-            (Ok(Ok(Ok(()))), Err(cleanup)) => Err(cleanup),
-            (Ok(Err(payload)), Err(cleanup)) => {
-                std::panic::resume_unwind(Box::new(LeasePanicSettlement { payload, cleanup }))
-            }
-            (Ok(Err(payload)), Ok(())) => std::panic::resume_unwind(payload),
+        match result {
+            Err(entry) => Err(settlement(map_lease_error(&admission, entry), released)),
+            Ok(Ok(result)) => settle(result, released),
+            Ok(Err(payload)) => std::panic::resume_unwind(settle_panic(payload, released)),
         }
     }
 }
 impl MutationAdmission for LeaseMutationAdmission {
+    fn acquire_for_operation(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        operation: &MutationOperation,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        let Some(branch_name) = operation.cleanup_branch_name() else {
+            let target = reservation_target(&admission, operation)?;
+            let reservation = match (&target, operation) {
+                (Some(path), _) => RepositoryReservation::Targeted(path),
+                (
+                    None,
+                    MutationOperation::PurgeHistory { .. }
+                    | MutationOperation::PruneWorktrees { .. },
+                ) => RepositoryReservation::Exclusive,
+                _ => RepositoryReservation::Shared,
+            };
+            return self
+                .acquire_repository(admission, reservation, operation.lease_scope())
+                .map_err(|error| sibling_occupant_as_repository_busy(error, target.as_deref()));
+        };
+        self.scope.validate_repository_admission(&admission)?;
+        let mut matching = git_engine::list_worktrees(repository_str(&admission)?)?
+            .into_iter()
+            .filter(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
+        let Some(worktree) = matching.next() else {
+            return self.acquire_ref_only_cleanup(admission, None);
+        };
+        if matching.next().is_some() {
+            return self.acquire_ref_only_cleanup(admission, None);
+        }
+        let path = Path::new(&worktree.path);
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let identity = missing_worktree_identity(path)?;
+                return self.acquire_ref_only_cleanup(admission, Some(&identity));
+            }
+            Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
+            Ok(_) => {}
+        }
+        self.acquire_worktree_cleanup(admission, path)
+    }
+
     fn acquire(
         &self,
         admission: Arc<RepositoryAdmission>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire_repository(
+            admission,
+            RepositoryReservation::Shared,
+            MutationLeaseScope::Repository,
+        )
+    }
+}
+const NO_CLEANUP_RECOVERY_SLOT: &str = "mutation result cannot carry retained lease files";
+const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
+const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
+
+fn run_worktree_paths(common: &Path) -> Result<Vec<String>, Error> {
+    let mut runs = Vec::new();
+    for entry in std::fs::read_dir(common).map_err(|_| Error::RepositoryLeaseStateUnavailable)? {
+        let entry = entry.map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let name = entry.file_name();
+        let run = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RUN_LOCK_FILE_PREFIX))
+            .and_then(|name| name.strip_suffix(RUN_LOCK_FILE_SUFFIX));
+        if let Some(run) = run {
+            runs.push(run.to_owned());
+        }
+    }
+    Ok(runs)
+}
+pub(crate) fn repository_str(admission: &RepositoryAdmission) -> Result<&str, Error> {
+    admission.canonical().to_str().ok_or_else(|| Error::RepositoryPathUnavailable {
+        path: admission.canonical().to_path_buf(),
+    })
+}
+pub(crate) fn worktree_identity(
+    admission: &RepositoryAdmission,
+    raw: &str,
+) -> Result<PathBuf, Error> {
+    let path = admission.canonical().join(raw);
+    match std::fs::canonicalize(&path) {
+        Ok(canonical) => Ok(canonical),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            missing_worktree_identity(&path)
+        }
+        Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
+    }
+}
+pub(crate) fn removed_worktrees(
+    admission: &RepositoryAdmission,
+    operation: &MutationOperation,
+) -> Result<Vec<PathBuf>, Error> {
+    match operation {
+        MutationOperation::RemoveWorktree { .. }
+        | MutationOperation::RemoveWorktreeRegistration { .. }
+        | MutationOperation::RemoveWorktreeWithBranch { .. } => {
+            Ok(reservation_target(admission, operation)?.into_iter().collect())
+        }
+        MutationOperation::RemoveBranchAndWorktree { request, .. } => {
+            git_engine::list_worktrees(repository_str(admission)?)?
+                .iter()
+                .filter(|worktree| worktree.branch_name.as_deref() == Some(&request.branch_name))
+                .map(|worktree| worktree_identity(admission, &worktree.path))
+                .collect()
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+fn result_removed_paths(result: &MutationResult) -> Vec<&str> {
+    match result {
+        MutationResult::CleanupBranch(cleanup) => {
+            cleanup.worktree_removed.iter().map(String::as_str).collect()
+        }
+        MutationResult::PruneWorktrees(pruned) => {
+            pruned.pruned_registrations.iter().map(|worktree| worktree.path.as_str()).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+pub(crate) fn discard_removed_worktrees(
+    scope: &Arc<RepositoryScope>,
+    admission: &Arc<RepositoryAdmission>,
+    removed: Vec<PathBuf>,
+    result: &mut MutationResult,
+) -> Result<(), Error> {
+    let settled = result_removed_paths(result)
+        .into_iter()
+        .map(|raw| (raw.to_owned(), worktree_identity(admission, raw)));
+    let earlier = removed
+        .into_iter()
+        .map(|worktree| (worktree.to_string_lossy().into_owned(), Ok::<_, Error>(worktree)));
+    let retained: Vec<MergeCleanupRecoveryOutcome> = earlier
+        .chain(settled)
+        .filter_map(|(name, identity)| {
+            identity
+                .and_then(|worktree| {
+                    RepositoryLocalLeaseBackend::discard_worktree_files(scope, admission, &worktree)
+                })
+                .err()
+                .map(|error| MergeCleanupRecoveryOutcome {
+                    path: name,
+                    status: StagedPathStatus::RequiresAttention,
+                    error_code: Some(error.code().to_owned()),
+                    detail: Some(error.to_string()),
+                    recovery_command: Vec::new(),
+                })
+        })
+        .collect();
+    if retained.is_empty() {
+        return Ok(());
+    }
+    result
+        .cleanup_recovery_mut()
+        .ok_or_else(|| Error::Validation { reason: NO_CLEANUP_RECOVERY_SLOT.to_owned() })?
+        .extend(retained);
+    Ok(())
+}
+fn reservation_target(
+    admission: &RepositoryAdmission,
+    operation: &MutationOperation,
+) -> Result<Option<PathBuf>, Error> {
+    let holder: Option<String>;
+    let raw: &str = match operation {
+        MutationOperation::ResetBranch { request } => {
+            holder = git_engine::reset_holder(repository_str(admission)?, request)?;
+            match &holder {
+                Some(path) => path,
+                None => return Ok(None),
+            }
+        }
+        MutationOperation::RemoveWorktree { worktree_path, .. }
+        | MutationOperation::RemoveWorktreeRegistration { worktree_path } => worktree_path,
+        MutationOperation::WorktreeLock { request } => &request.worktree_path,
+        MutationOperation::RemoveWorktreeWithBranch { request, .. } => &request.worktree_path,
+        _ => return Ok(None),
+    };
+    worktree_identity(admission, raw).map(Some)
+}
+pub fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(path.to_path_buf());
+    };
+    match std::fs::canonicalize(parent) {
+        Ok(parent) => Ok(parent.join(name)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(missing_worktree_identity(parent)?.join(name))
+        }
+        Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
+    }
+}
+
+impl LeaseMutationAdmission {
+    // see NGG-2266: ref-only branches are busy under a foreign lease;
+    // branches with their own worktree proceed
+    fn acquire_ref_only_cleanup(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        own_worktree: Option<&Path>,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire_repository(
+            admission,
+            RepositoryReservation::Shared,
+            MutationLeaseScope::Repository,
+        )
+        .map_err(|error| sibling_occupant_as_repository_busy(error, own_worktree))
+    }
+
+    fn acquire_worktree_cleanup(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        path: &Path,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        let lock: File = open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|_| Error::RepositoryLeaseStateUnavailable)?
+        .into();
+        match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(Errno::WOULDBLOCK) => return Err(Error::AgentLeaseAdvisoryBusy),
+            Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
+        }
+        let lock = CleanupDirectoryLock::new(lock);
+        let locked = lock.metadata().map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let current =
+            std::fs::metadata(path).map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        if locked.dev() != current.dev() || locked.ino() != current.ino() {
+            return Err(Error::RepositoryLeaseStateUnavailable);
+        }
+        let registered = self.admit_worktree(Arc::clone(&admission))?;
+        let reservation = self
+            .leases
+            .reserve_repository_for_cleanup(&registered, path)
+            .map_err(lease_error(&admission))?;
+        let backend =
+            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        let canonical =
+            std::fs::canonicalize(path).map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let local_backend = RepositoryLocalLeaseBackend::for_local_worktree(
+            Arc::clone(&self.scope),
+            Arc::clone(&admission),
+            &canonical,
+        )?;
+        let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        let run_backend = (path.parent() == Some(run_directory.as_path()))
+            .then(|| {
+                RepositoryLocalLeaseBackend::for_run_worktree(
+                    Arc::clone(&self.scope),
+                    Arc::clone(&admission),
+                    path,
+                )
+            })
+            .transpose()?;
+        let barrier = backend.acquisition_barrier().map_err(lease_error(&admission))?;
+        let mut records = Vec::new();
+        for held in
+            [Some(&backend), run_backend.as_ref(), Some(&local_backend)].into_iter().flatten()
+        {
+            records
+                .extend(held.live_record_with_barrier(&barrier).map_err(lease_error(&admission))?);
+        }
+        if let Some(record) =
+            records.iter().find(|record| record.worktree_path() == canonical.as_path())
+        {
+            return Err(occupied_by(record));
+        }
+        if let Some(record) = records.iter().find(|record| {
+            record.holder().owner() == RUNTIME_LEASE_OWNER
+                && record.holder().task_id() == RUNTIME_LEASE_TASK
+        }) {
+            return Err(Error::RepositoryLeaseBusy {
+                worktree_path: record.worktree_path().display().to_string(),
+                owner: record.holder().owner().to_owned(),
+                task_id: record.holder().task_id().to_owned(),
+            });
+        }
+        self.scope.validate_repository_admission(&admission)?;
+        Ok(Box::new(CleanupMutationGuard { admission, reservation, lock, barrier }))
+    }
+
+    fn run_worktree_candidates(
+        admission: &RepositoryAdmission,
+        reservation: RepositoryReservation<'_>,
+    ) -> Result<Vec<PathBuf>, Error> {
+        let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        Ok(match reservation {
+            RepositoryReservation::Shared | RepositoryReservation::Cleanup(_) => Vec::new(),
+            RepositoryReservation::Targeted(path) => path
+                .strip_prefix(&run_directory)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .map(|run| run_directory.join(run))
+                .into_iter()
+                .collect(),
+            RepositoryReservation::Exclusive => run_worktree_paths(admission.common())?
+                .into_iter()
+                .map(|run| run_directory.join(run))
+                .collect(),
+        })
+    }
+
+    fn refuse_live_run_leases(
+        &self,
+        admission: &Arc<RepositoryAdmission>,
+        candidates: &[PathBuf],
+        barrier: &RepositoryLeaseAcquisitionBarrier,
+    ) -> Result<(), Error> {
+        for candidate in candidates {
+            let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+                Arc::clone(&self.scope),
+                Arc::clone(admission),
+                candidate,
+            )?;
+            let occupant =
+                backend.live_record_with_barrier(barrier).map_err(lease_error(admission))?;
+            if let Some(record) = occupant {
+                return Err(occupied_by(&record));
+            }
+        }
+        #[cfg(feature = "lease-test-support")]
+        if let Some(hook) = &self.hook {
+            hook.reached(crate::repository_leases::RepositoryLeaseTestPhase::AfterRunLeaseCheck);
+        }
+        Ok(())
+    }
+
+    fn acquire_repository(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        reservation_mode: RepositoryReservation<'_>,
+        lease_scope: MutationLeaseScope,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let worktree = self.admit_worktree(Arc::clone(&admission))?;
         let reservation = self
             .leases
-            .reserve_repository(&worktree)
-            .map_err(|error| map_lease_error(&admission, error))?;
-        let backend =
-            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
-        #[cfg(feature = "lease-test-support")]
-        let backend = match &self.hook {
-            Some(hook) => backend.with_test_hook(Arc::clone(hook)),
-            None => backend,
-        };
+            .reserve_repository_with(&worktree, reservation_mode)
+            .map_err(lease_error(&admission))?;
         let inherited = match &self.handoff {
             Some(handoff) => {
                 Some((handoff.descriptor(), handoff.fence(), handoff.common().to_path_buf()))
             }
             None => handoff_environment()?,
         };
+        let backend = match (lease_scope, &inherited) {
+            (MutationLeaseScope::Worktree, None) => {
+                RepositoryLocalLeaseBackend::for_local_worktree(
+                    Arc::clone(&self.scope),
+                    Arc::clone(&admission),
+                    admission.canonical(),
+                )?
+            }
+            _ => RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?,
+        };
+        #[cfg(feature = "lease-test-support")]
+        let backend = match &self.hook {
+            Some(hook) => backend.with_test_hook(Arc::clone(hook)),
+            None => backend,
+        };
+        let candidates = Self::run_worktree_candidates(&admission, reservation_mode)?;
+        let admit = || -> Result<_, Error> {
+            let barrier = backend.acquisition_barrier().map_err(lease_error(&admission))?;
+            self.refuse_live_run_leases(&admission, &candidates, &barrier)?;
+            Ok(barrier)
+        };
         let permit = match inherited {
-            Some((descriptor, fence, common)) => backend
-                .inherit(descriptor, fence, &common)
-                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?,
+            Some((descriptor, fence, common)) => {
+                let _barrier = admit()?;
+                backend
+                    .inherit(descriptor, fence, &common)
+                    .map_err(|_| Error::RepositoryLeaseHandoffRefused)?
+            }
             None => {
                 let started = Instant::now();
                 loop {
-                    match backend.try_acquire(lease_request(&admission)?) {
+                    let attempt = {
+                        let barrier = admit()?;
+                        backend.try_acquire_with_barrier(lease_request(&admission)?, &barrier)
+                    };
+                    match attempt {
                         Ok(permit) => break permit,
                         Err(error)
                             if retry_runtime_lease(&error)
@@ -252,14 +724,32 @@ impl MutationAdmission for LeaseMutationAdmission {
         Ok(Box::new(Guard { admission, reservation, permit }))
     }
 }
+// see NGG-3020: a lease on a sibling worktree is repository-level busy
+fn sibling_occupant_as_repository_busy(error: Error, own: Option<&Path>) -> Error {
+    match error {
+        Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id }
+            if !own.is_some_and(|own| Path::new(&worktree_path) == own) =>
+        {
+            Error::RepositoryLeaseBusy { worktree_path, owner, task_id }
+        }
+        other => other,
+    }
+}
 fn retry_runtime_lease(error: &LeaseError) -> bool {
     match error {
-        LeaseError::Occupied => true,
-        LeaseError::RepositoryLeaseOccupied { owner, task_id } => {
+        LeaseError::Occupied | LeaseError::CheckoutCoordinationOccupied => true,
+        LeaseError::RepositoryLeaseOccupied { owner, task_id, .. } => {
             owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK
         }
         _ => false,
     }
+}
+fn handoff_number<T: std::str::FromStr>(value: &std::ffi::OsStr) -> Result<T, Error> {
+    value
+        .to_str()
+        .ok_or(Error::RepositoryLeaseHandoffRefused)?
+        .parse()
+        .map_err(|_| Error::RepositoryLeaseHandoffRefused)
 }
 fn handoff_environment() -> Result<Option<(i32, u64, PathBuf)>, Error> {
     let descriptor = std::env::var_os(HANDOFF_FD_ENV);
@@ -268,16 +758,8 @@ fn handoff_environment() -> Result<Option<(i32, u64, PathBuf)>, Error> {
     match (descriptor, fence, common) {
         (None, None, None) => Ok(None),
         (Some(descriptor), Some(fence), Some(common)) => {
-            let descriptor = descriptor
-                .to_str()
-                .ok_or(Error::RepositoryLeaseHandoffRefused)?
-                .parse::<i32>()
-                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?;
-            let fence = fence
-                .to_str()
-                .ok_or(Error::RepositoryLeaseHandoffRefused)?
-                .parse::<u64>()
-                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?;
+            let descriptor = handoff_number(&descriptor)?;
+            let fence = handoff_number(&fence)?;
             Ok(Some((descriptor, fence, PathBuf::from(common))))
         }
         _ => Err(Error::RepositoryLeaseHandoffRefused),
@@ -291,39 +773,44 @@ pub(crate) fn repository_lease_request(
     owner: &str,
     task: &str,
 ) -> Result<RepositoryLeaseAcquire, Error> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
-    let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let lease_id =
-        LeaseId::from_hex(&identity).map_err(|error| map_lease_error(admission, error))?;
+    repository_lease_request_at(admission, owner, task, admission.canonical())
+}
+
+fn repository_lease_request_at(
+    admission: &RepositoryAdmission,
+    owner: &str,
+    task: &str,
+    worktree_path: &Path,
+) -> Result<RepositoryLeaseAcquire, Error> {
+    let identity =
+        random_hex::<LEASE_ID_BYTES>().map_err(|_| Error::RepositoryLeaseRandomUnavailable)?;
+    let lease_id = LeaseId::from_hex(&identity).map_err(lease_error(admission))?;
     let holder = RepositoryLeaseHolder::new(lease_id, owner.to_owned(), task.to_owned())
-        .map_err(|error| map_lease_error(admission, error))?;
+        .map_err(lease_error(admission))?;
     RepositoryLeaseAcquire::new(
         admission.common().to_path_buf(),
-        admission.canonical().to_path_buf(),
+        worktree_path.to_path_buf(),
         holder,
     )
-    .map_err(|error| map_lease_error(admission, error))
+    .map_err(lease_error(admission))
+}
+pub(crate) fn lease_error(admission: &RepositoryAdmission) -> impl Fn(LeaseError) -> Error + '_ {
+    move |error| map_lease_error(admission, error)
 }
 pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError) -> Error {
     match error {
-        LeaseError::OccupiedByAgent { worktree, owner, task_id } => {
+        LeaseError::OccupiedByAgent { worktree, owner, task_id }
+        | LeaseError::RepositoryLeaseOccupied { worktree, owner, task_id } => {
             Error::WorktreeOccupiedByAgent {
                 worktree_path: worktree.display().to_string(),
                 owner,
                 task_id,
             }
         }
-        LeaseError::RepositoryLeaseOccupied { owner, task_id } => Error::WorktreeOccupiedByAgent {
-            worktree_path: admission.canonical().display().to_string(),
-            owner,
-            task_id,
-        },
-        LeaseError::Occupied => Error::WorktreeOccupiedByAgent {
-            worktree_path: admission.canonical().display().to_string(),
-            owner: UNKNOWN_LEASE_OWNER.to_owned(),
-            task_id: ESTABLISHING_LEASE_TASK.to_owned(),
-        },
+        LeaseError::Occupied => Error::RepositoryScopeBusy,
+        LeaseError::CheckoutCoordinationOccupied => {
+            Error::RepositoryCheckoutCoordinationBusy { run_id: None }
+        }
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }
@@ -339,6 +826,9 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
         }
         LeaseError::RepositoryLeaseMalformedControlRecord { reason } => {
             Error::RepositoryLeaseMalformedControlRecord { reason }
+        }
+        LeaseError::RepositoryLeaseForeignControlRecord => {
+            Error::RepositoryLeaseForeignControlRecord
         }
         LeaseError::NotFound => Error::RepositoryLeaseNotFound,
         LeaseError::ForeignOwner => Error::RepositoryLeaseForeignOwner,

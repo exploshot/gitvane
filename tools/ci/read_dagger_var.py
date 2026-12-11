@@ -5,7 +5,11 @@ import sys
 from pathlib import Path
 
 INVALID = '__INVALID_DAGGER_VAR__'
+GIT_TIMEOUT = '__DAGGER_GIT_TIMEOUT__'
 MISSING_MAIN_WORKTREE = '__MISSING_DAGGER_MAIN_WORKTREE__'
+GIT_SECONDS = 5
+SETTINGS_FLAG = '--settings'
+FILES_SEPARATOR = '--'
 NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
 
 
@@ -13,7 +17,9 @@ def env_files(files):
     try:
         result = subprocess.run(
             ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-            capture_output=True, text=True, check=False)
+            capture_output=True, text=True, check=False, timeout=GIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return [GIT_TIMEOUT]
     except (OSError, UnicodeError):
         return [INVALID]
     if result.returncode != 0:
@@ -24,7 +30,9 @@ def env_files(files):
     try:
         worktrees = subprocess.run(
             ['git', '-C', str(common_dir), 'worktree', 'list', '--porcelain', '-z'],
-            capture_output=True, check=False)
+            capture_output=True, check=False, timeout=GIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return [GIT_TIMEOUT]
     except OSError:
         return [INVALID]
     if worktrees.returncode != 0:
@@ -39,7 +47,9 @@ def env_files(files):
         try:
             configured = subprocess.run(
                 ['git', '-C', str(common_dir), 'config', '--get', 'core.worktree'],
-                capture_output=True, text=True, check=False)
+                capture_output=True, text=True, check=False, timeout=GIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            return [GIT_TIMEOUT]
         except (OSError, UnicodeError):
             return [INVALID]
         if configured.returncode != 0:
@@ -85,7 +95,23 @@ def read_variable(name, files):
     return value
 
 
+def read_settings(names, files):
+    return ' '.join(f'{name}={read_variable(name, files)}' for name in names)
+
+
+def main(arguments):
+    if arguments[:1] == [SETTINGS_FLAG] and FILES_SEPARATOR in arguments:
+        separator = arguments.index(FILES_SEPARATOR)
+        names, requested = arguments[1:separator], arguments[separator + 1:]
+    else:
+        names, requested = None, arguments[1:]
+    files = env_files(requested)
+    if files in ([INVALID], [MISSING_MAIN_WORKTREE], [GIT_TIMEOUT]):
+        return files[0]
+    if names is None:
+        return read_variable(arguments[0], files)
+    return read_settings(names, files)
+
+
 if __name__ == '__main__':
-    files = env_files(sys.argv[2:])
-    print(files[0] if files in ([INVALID], [MISSING_MAIN_WORKTREE])
-          else read_variable(sys.argv[1], files))
+    print(main(sys.argv[1:]))

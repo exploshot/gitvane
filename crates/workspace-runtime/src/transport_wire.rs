@@ -1,7 +1,9 @@
 use super::TransportOperation;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::Error;
-use shared_types::{DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest};
+use shared_types::{
+    DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest, SubtreePushRequest,
+};
 
 const OID_HEX_BYTES: usize = 40;
 const MAX_NAME_BYTES: usize = 255;
@@ -13,11 +15,14 @@ const INVALID_REQUEST: &str = "repository transport request exceeds its text or 
 #[serde(tag = "operation", content = "parameters", rename_all = "camelCase", deny_unknown_fields)]
 enum WireOperation {
     Fetch { request: FetchRequest },
+    UpdateSubmodule { submodule_path: String },
     Pull { request: PullRequest },
     PullAbortingConflicts { request: PullRequest },
     Push { request: PushRequest },
     PushRefspec { request: shared_types::PushRefspecRequest },
+    PushSubtree { request: SubtreePushRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
+    RemoteTip { remote_name: String, branch_name: String },
 }
 
 fn text_valid(value: &str, limit: usize) -> bool {
@@ -32,6 +37,9 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request.refspecs.len() <= MAX_REFSPECS
                 && request.refspecs.iter().all(|value| text_valid(value, MAX_REFSPEC_BYTES))
         }
+        TransportOperation::UpdateSubmodule { submodule_path } => {
+            text_valid(submodule_path, MAX_REFSPEC_BYTES)
+        }
         TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => true,
         TransportOperation::DeleteRemoteBranch { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
@@ -39,6 +47,9 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request.expected_remote_oid.as_ref().is_none_or(|oid| {
                     oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
                 })
+        }
+        TransportOperation::RemoteTip { remote_name, branch_name } => {
+            text_valid(remote_name, MAX_NAME_BYTES) && text_valid(branch_name, MAX_NAME_BYTES)
         }
         TransportOperation::Push { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
@@ -52,6 +63,11 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
                     oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
                 })
         }
+        TransportOperation::PushSubtree { request } => {
+            text_valid(&request.prefix, MAX_REFSPEC_BYTES)
+                && text_valid(&request.remote_url, MAX_REFSPEC_BYTES)
+                && text_valid(&request.git_ref, MAX_NAME_BYTES)
+        }
     };
     if !valid {
         return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
@@ -63,6 +79,9 @@ impl From<&TransportOperation> for WireOperation {
     fn from(value: &TransportOperation) -> Self {
         match value {
             TransportOperation::Fetch { request } => Self::Fetch { request: request.clone() },
+            TransportOperation::UpdateSubmodule { submodule_path } => {
+                Self::UpdateSubmodule { submodule_path: submodule_path.clone() }
+            }
             TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
             TransportOperation::PullAbortingConflicts { request } => {
                 Self::PullAbortingConflicts { request: request.clone() }
@@ -71,9 +90,16 @@ impl From<&TransportOperation> for WireOperation {
             TransportOperation::PushRefspec { request } => {
                 Self::PushRefspec { request: request.clone() }
             }
+            TransportOperation::PushSubtree { request } => {
+                Self::PushSubtree { request: request.clone() }
+            }
             TransportOperation::DeleteRemoteBranch { request } => {
                 Self::DeleteRemoteBranch { request: request.clone() }
             }
+            TransportOperation::RemoteTip { remote_name, branch_name } => Self::RemoteTip {
+                remote_name: remote_name.clone(),
+                branch_name: branch_name.clone(),
+            },
         }
     }
 }
@@ -89,13 +115,20 @@ impl<'de> Deserialize<'de> for TransportOperation {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let operation = match WireOperation::deserialize(deserializer)? {
             WireOperation::Fetch { request } => Self::Fetch { request },
+            WireOperation::UpdateSubmodule { submodule_path } => {
+                Self::UpdateSubmodule { submodule_path }
+            }
             WireOperation::Pull { request } => Self::Pull { request },
             WireOperation::PullAbortingConflicts { request } => {
                 Self::PullAbortingConflicts { request }
             }
             WireOperation::Push { request } => Self::Push { request },
             WireOperation::PushRefspec { request } => Self::PushRefspec { request },
+            WireOperation::PushSubtree { request } => Self::PushSubtree { request },
             WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },
+            WireOperation::RemoteTip { remote_name, branch_name } => {
+                Self::RemoteTip { remote_name, branch_name }
+            }
         };
         validate(&operation).map_err(serde::de::Error::custom)?;
         Ok(operation)

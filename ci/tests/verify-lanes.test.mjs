@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { verifyLanes } from '../src/verify-lanes.ts'
-import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
+import { STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, verifyLanes } from '../src/verify-lanes.ts'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
 const OPTIONS = { failureDrainMs: 20, timeoutMs: DEADLINE_MS, maxConcurrent: 2 }
@@ -9,13 +9,21 @@ const stuck = () => new Promise(() => {})
 
 test('the production lane list starts Cargo work before other lanes', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
-  assert.equal(VERIFY_LANE_NAMES.length, 15)
-  assert.equal(CARGO_LANE_NAMES.size, 7)
-  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck', 'tauriWdio', 'licenseAudit'])
+  assert.equal(VERIFY_LANE_NAMES.length, 11)
+  assert.equal(CARGO_LANE_NAMES.size, 8)
+  assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'licenseAudit', 'productionCheck'])
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
-  assert.equal(VERIFY_LANE_NAMES[2], 'repositoryLeaseTests')
-  assert.equal(VERIFY_LANE_NAMES[3], 'gitCredentialAttributes')
+  assert.equal(VERIFY_LANE_NAMES[2], 'muslDaemonTests')
+  assert.equal(VERIFY_LANE_NAMES[3], 'repositoryLeaseTests')
+  assert.equal(VERIFY_LANE_NAMES[4], 'gitCredentialAttributes')
+})
+
+test('verify-fast pairs the workspace lane with the production feature check', () => {
+  assert.equal(FAST_VERIFY_LANE_NAMES.length, 2)
+  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE])
+  assert.ok(FAST_VERIFY_LANE_NAMES.every(name => CARGO_LANE_NAMES.has(name)))
+  assert.ok(!VERIFY_LANE_NAMES.includes(PRODUCTION_CHECK_LANE))
 })
 
 test('explicit scheduling caps at two concurrent lanes and fills released slots', async () => {
@@ -109,9 +117,9 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
   const started = performance.now()
   await assert.rejects(verifyLanes([
     { name: 'hung', run: stuck },
-    { name: 'eslint', run: async () => { throw new Error('invalid source') } },
+    { name: 'agentqWeb', run: async () => { throw new Error('invalid source') } },
   ], OPTIONS), error => {
-    assert.match(error.message, /\[eslint\] FAILED\nError: invalid source/)
+    assert.match(error.message, /\[agentqWeb\] FAILED\nError: invalid source/)
     assert.match(error.message, /\[hung\] INCOMPLETE/)
     return true
   })
@@ -119,7 +127,7 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
 })
 
 test('concurrent failures retain every name and command stdout/stderr', async () => {
-  const names = ['rust', 'vitest']
+  const names = ['rust', 'agentqTests']
   await assert.rejects(verifyLanes(names.map(name => ({
     name,
     run: async () => { throw Object.assign(new Error(name), { stdout: `test ${name}`, stderr: `failure ${name}` }) },
@@ -258,6 +266,56 @@ test('drain includes a later failure without waiting for a stuck sibling', { tim
     assert.match(error.message, /\[first\] FAILED/)
     assert.match(error.message, /\[later\] FAILED/)
     assert.match(error.message, /\[stuck\] INCOMPLETE/)
+    return true
+  })
+})
+
+const STALE_ID = 'oi7p3wjykun5qo3au0l0jrcwe'
+const STALE_REFERENCE = new Error(`! ${STALE_ID}: not found`)
+
+test('a stale engine reference is typed once through nested verifyLanes and never retried', async () => {
+  let attempts = 0
+  const inner = () => verifyLanes([{
+    name: 'stale',
+    run: async () => { attempts += 1; throw STALE_REFERENCE },
+  }], OPTIONS)
+  await assert.rejects(verifyLanes([{ name: 'outer', run: inner }], OPTIONS), error => {
+    assert.equal(error.message.split(STALE_ENGINE_REFERENCE).length - 1, 1)
+    assert.match(error.message, new RegExp(`${STALE_ENGINE_REFERENCE}: ${STALE_ID}`))
+    assert.match(error.message, new RegExp(STALE_ENGINE_RECOVERY))
+    return true
+  })
+  assert.equal(attempts, 1)
+})
+
+test('an exec failure whose output contains a not-found id stays a normal failure', async () => {
+  const execError = Object.assign(new Error('exec failed'), {
+    stdout: `sh: 1: ${STALE_ID}: not found`, stderr: '',
+  })
+  await assert.rejects(verifyLanes([{
+    name: 'red',
+    run: async () => { throw execError },
+  }], OPTIONS), error => {
+    assert.match(error.message, /\[red\] FAILED/)
+    assert.ok(!error.message.includes(`${STALE_ENGINE_REFERENCE}:`))
+    assert.match(error.message, new RegExp(`${STALE_ID}: not found`))
+    return true
+  })
+})
+
+test('a nested report keeps an exec failure and its sibling untouched', async () => {
+  const execError = Object.assign(new Error('exec failed'), {
+    stdout: `sh: 1: ${STALE_ID}: not found`, stderr: '',
+  })
+  const inner = () => verifyLanes([
+    { name: 'exec', run: async () => { throw execError } },
+    { name: 'sibling', run: async () => { throw new Error('sibling red') } },
+  ], { ...OPTIONS, reportAll: true })
+  let innerMessage
+  await assert.rejects(inner(), error => { innerMessage = error.message; return true })
+  await assert.rejects(verifyLanes([{ name: 'outer', run: inner }], OPTIONS), error => {
+    assert.ok(error.message.includes(innerMessage))
+    assert.ok(!error.message.includes(`${STALE_ENGINE_REFERENCE}:`))
     return true
   })
 })

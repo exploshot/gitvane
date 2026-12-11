@@ -1,0 +1,771 @@
+use shared_types::{
+    BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationDefault,
+    BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview,
+    BranchIntegrationRequest, BranchIntegrationSession, BranchIntegrationSettings, BranchRef,
+    MergeRecoveryToken, MergeStatus, RebaseAction, RebaseRecovery, RebaseRecoveryEntry,
+    RebaseRecoveryPhase,
+};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+
+use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel};
+use super::rebase::{BoundsField, PageMove, RebaseDraft, StepMove, short_oid};
+use super::repository::{OperationKind, RepositoryData};
+use crate::copy;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperationRefusal {
+    NoBranch,
+    NoCurrentBranch,
+    SameBranch,
+    NoCommit,
+    NoCandidate,
+    NoChoice,
+    SessionUnavailable,
+    NoMergeSession,
+    RecoveryUnavailable,
+    Unresolved,
+    EmptyRebase,
+    EmptyRebaseBounds,
+    StaleRebaseBounds,
+    FirstStepFolds,
+    BlankRewordMessage,
+    ActionUnsupported,
+    EmptyName,
+    RootCommit,
+    InvalidMainline,
+    InvalidRebaseDate,
+}
+
+impl OperationRefusal {
+    pub fn line(&self) -> &'static str {
+        match self {
+            Self::NoBranch => copy::REFUSAL_NO_BRANCH,
+            Self::NoCurrentBranch => copy::REFUSAL_NO_CURRENT_BRANCH,
+            Self::SameBranch => copy::REFUSAL_SAME_BRANCH,
+            Self::NoCommit => copy::REFUSAL_NO_COMMIT,
+            Self::NoCandidate => copy::REFUSAL_NO_CANDIDATE,
+            Self::NoChoice => copy::REFUSAL_NO_CHOICE,
+            Self::SessionUnavailable => copy::REFUSAL_SESSION_UNAVAILABLE,
+            Self::NoMergeSession => copy::REFUSAL_NO_MERGE_SESSION,
+            Self::RecoveryUnavailable => copy::REFUSAL_RECOVERY_UNAVAILABLE,
+            Self::Unresolved => copy::REFUSAL_UNRESOLVED,
+            Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
+            Self::EmptyRebaseBounds => copy::REFUSAL_EMPTY_BOUNDS,
+            Self::StaleRebaseBounds => copy::REFUSAL_STALE_BOUNDS,
+            Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
+            Self::BlankRewordMessage => copy::REFUSAL_BLANK_REWORD_MESSAGE,
+            Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
+            Self::EmptyName => copy::REFUSAL_EMPTY_NAME,
+            Self::RootCommit => copy::REFUSAL_ROOT_REVERT,
+            Self::InvalidMainline => copy::REFUSAL_INVALID_MAINLINE,
+            Self::InvalidRebaseDate => copy::REFUSAL_INVALID_REBASE_DATE,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RebaseTyped {
+    Bounds(BoundsField, String),
+    Step(usize, String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperationAction {
+    Integrate,
+    Merge,
+    MergeFastForwardOnly,
+    CherryPick,
+    Rebase,
+    Continue,
+    Skip,
+    Abort,
+    Conflicts,
+    ChooseIntegration(BranchIntegrationOperation),
+    ConfirmIntegration,
+    CloseIntegration,
+    Resume(usize),
+    RecoverContinue(usize),
+    RecoverAbort(usize),
+    UndoIntegration,
+    ConfirmUndo,
+    CancelUndo,
+    SelectConflict(usize),
+    ChooseSide(ConflictSide),
+    ChooseHunk(usize, ConflictSide),
+    ToggleAncestor,
+    PreviousHunk,
+    NextHunk,
+    SubmitConflicts,
+    CloseConflicts,
+    ToggleStepMenu(usize),
+    SetStepAction(usize, RebaseAction),
+    SelectStep(usize),
+    DropStep(usize, usize),
+    MoveStep(usize, StepMove),
+    ExecuteRebase,
+    CancelRebase,
+    PageSteps(PageMove),
+    BuildRebase,
+    KeepDraft,
+    ReplaceDraft,
+    ConfirmRecoverAbort,
+    CancelRecoverAbort,
+    CloseRecovery(usize),
+    MoreCommits,
+}
+
+#[derive(Debug, Clone)]
+pub struct OperationPlan {
+    pub operations: Vec<MutationOperation>,
+    pub job: &'static str,
+    pub failure: &'static str,
+    pub checkout: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct OperationContext<'a> {
+    pub data: &'a RepositoryData,
+    pub selected_ref: Option<&'a str>,
+    pub selected_commit: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegrationRefs<'a> {
+    pub source: &'a str,
+    pub target: &'a str,
+}
+
+pub fn cherry_pick_plan(commit: &str) -> OperationPlan {
+    OperationPlan {
+        operations: vec![MutationOperation::CherryPickCommits {
+            revisions: vec![commit.to_owned()],
+        }],
+        job: copy::JOB_CHERRY_PICKING,
+        failure: copy::CHERRY_PICK_FAILED,
+        checkout: false,
+    }
+}
+
+impl<'a> OperationContext<'a> {
+    pub fn integration_refs(&self) -> Result<IntegrationRefs<'a>, OperationRefusal> {
+        let (source, target) = self.source_and_target()?;
+        Ok(IntegrationRefs { source: &source.full_name, target: &target.full_name })
+    }
+
+    fn source_and_target(&self) -> Result<(&'a BranchRef, &'a BranchRef), OperationRefusal> {
+        let source = self
+            .selected_ref
+            .and_then(|id| self.data.local_branch(id))
+            .ok_or(OperationRefusal::NoBranch)?;
+        let target = self.data.head_branch().ok_or(OperationRefusal::NoCurrentBranch)?;
+        if source.full_name == target.full_name {
+            return Err(OperationRefusal::SameBranch);
+        }
+        Ok((source, target))
+    }
+
+    pub fn merge(&self, ff_only: bool) -> Result<OperationPlan, OperationRefusal> {
+        let (source, _) = self.source_and_target()?;
+        Ok(OperationPlan {
+            operations: vec![MutationOperation::StartMerge {
+                revision: source.name.clone(),
+                no_ff: false,
+                ff_only,
+                message: None,
+                cleanup: false,
+            }],
+            job: copy::JOB_MERGING,
+            failure: copy::MERGE_FAILED,
+            checkout: false,
+        })
+    }
+
+    pub fn cherry_pick(&self) -> Result<OperationPlan, OperationRefusal> {
+        let commit = self.selected_commit.ok_or(OperationRefusal::NoCommit)?;
+        Ok(cherry_pick_plan(commit))
+    }
+
+    pub fn rebase_bounds(&self) -> Result<(String, String), OperationRefusal> {
+        let upstream = self.selected_commit.ok_or(OperationRefusal::NoCommit)?;
+        let head = self.data.head_branch().ok_or(OperationRefusal::NoCurrentBranch)?;
+        Ok((upstream.to_owned(), head.target_sha.clone()))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntegrationOption {
+    pub operation: BranchIntegrationOperation,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct IntegrationDialog {
+    preview: BranchIntegrationPreview,
+    chosen: Option<BranchIntegrationOperation>,
+    moved: Vec<String>,
+    loading: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedCommitsPage {
+    pub source_oid: String,
+    pub target_oid: String,
+    pub offset: u32,
+}
+
+pub const INTEGRATION_COMMIT_PAGE_SIZE: u32 = 256;
+
+pub fn block_line(reason: &BranchIntegrationBlockReason) -> String {
+    match reason {
+        BranchIntegrationBlockReason::InvalidPair => copy::BLOCK_INVALID_PAIR.to_owned(),
+        BranchIntegrationBlockReason::Empty => copy::BLOCK_EMPTY.to_owned(),
+        BranchIntegrationBlockReason::CheckedOutElsewhere { path, .. } => {
+            copy::checked_out_at(path)
+        }
+        BranchIntegrationBlockReason::DirtyTarget { paths, omitted } => {
+            copy::dirty_paths(copy::BLOCK_DIRTY_TARGET, paths, *omitted)
+        }
+        BranchIntegrationBlockReason::DirtySource { paths, omitted } => {
+            copy::dirty_paths(copy::BLOCK_DIRTY_SOURCE, paths, *omitted)
+        }
+        BranchIntegrationBlockReason::MergeCommitReplay => copy::BLOCK_MERGE_COMMIT.to_owned(),
+        BranchIntegrationBlockReason::RebaseCommitLimit => copy::BLOCK_REBASE_LIMIT.to_owned(),
+    }
+}
+
+pub fn integration_commits_line(candidate: &BranchIntegrationCandidate) -> String {
+    copy::integration_commits(candidate.source_commit_count, candidate.target_commit_count)
+}
+
+pub fn integration_label(operation: BranchIntegrationOperation) -> &'static str {
+    match operation {
+        BranchIntegrationOperation::FastForward => copy::INTEGRATION_FAST_FORWARD,
+        BranchIntegrationOperation::Merge => copy::INTEGRATION_MERGE,
+        BranchIntegrationOperation::Rebase => copy::INTEGRATION_REBASE,
+    }
+}
+
+pub fn integration_slug(operation: BranchIntegrationOperation) -> &'static str {
+    match operation {
+        BranchIntegrationOperation::FastForward => "fast-forward",
+        BranchIntegrationOperation::Merge => "merge",
+        BranchIntegrationOperation::Rebase => "rebase",
+    }
+}
+
+impl IntegrationDialog {
+    pub fn new(preview: BranchIntegrationPreview) -> Result<Self, OperationRefusal> {
+        if preview.candidates.is_empty() {
+            return Err(OperationRefusal::NoCandidate);
+        }
+        let moved = preview.candidates[0].moved_commit_ids.clone();
+        Ok(Self { preview, chosen: None, moved, loading: false })
+    }
+
+    pub fn moved_commits(&self) -> &[String] {
+        &self.moved
+    }
+
+    pub fn remaining_commits(&self) -> u32 {
+        match self.candidate() {
+            Some(candidate) => {
+                candidate.source_commit_count.saturating_sub(self.moved.len() as u32)
+            }
+            None => 0,
+        }
+    }
+
+    pub fn begin_page_load(&mut self) -> Option<MovedCommitsPage> {
+        if self.loading || self.remaining_commits() == 0 {
+            return None;
+        }
+        let page = MovedCommitsPage {
+            source_oid: self.preview.source_oid.clone(),
+            target_oid: self.candidate()?.target_oid.clone(),
+            offset: self.moved.len() as u32,
+        };
+        self.loading = true;
+        Some(page)
+    }
+
+    pub fn finish_page_load(&mut self, page: &MovedCommitsPage, commits: Option<Vec<String>>) {
+        let current = self.candidate().is_some_and(|candidate| {
+            self.preview.source_oid == page.source_oid
+                && candidate.target_oid == page.target_oid
+                && self.moved.len() as u32 == page.offset
+        });
+        if !current {
+            return;
+        }
+        self.loading = false;
+        if let Some(commits) = commits {
+            self.moved.extend(commits);
+        }
+    }
+
+    pub fn candidate(&self) -> Option<&BranchIntegrationCandidate> {
+        self.preview.candidates.first()
+    }
+
+    pub fn chosen(&self) -> Option<BranchIntegrationOperation> {
+        self.chosen
+    }
+
+    pub fn source_ref(&self) -> &str {
+        &self.preview.source_ref
+    }
+
+    pub fn disabled_reason(&self, operation: BranchIntegrationOperation) -> Option<String> {
+        let candidate = self.candidate()?;
+        if let Some(reason) = &candidate.blocked_reason {
+            return Some(block_line(reason));
+        }
+        match operation {
+            BranchIntegrationOperation::FastForward if !candidate.fast_forward => {
+                Some(copy::INTEGRATION_NOT_FAST_FORWARD.to_owned())
+            }
+            BranchIntegrationOperation::Rebase => candidate.rebase_reason.as_ref().map(block_line),
+            _ => None,
+        }
+    }
+
+    pub fn options(&self) -> Vec<IntegrationOption> {
+        [
+            BranchIntegrationOperation::FastForward,
+            BranchIntegrationOperation::Merge,
+            BranchIntegrationOperation::Rebase,
+        ]
+        .into_iter()
+        .map(|operation| IntegrationOption {
+            operation,
+            enabled: self.disabled_reason(operation).is_none(),
+        })
+        .collect()
+    }
+
+    pub fn default_choice(
+        &self,
+        settings: &BranchIntegrationSettings,
+    ) -> Option<BranchIntegrationOperation> {
+        if settings.show_choice_menu {
+            return None;
+        }
+        let candidate = self.candidate()?;
+        let operation = match settings.default_operation {
+            BranchIntegrationDefault::Merge => BranchIntegrationOperation::Merge,
+            BranchIntegrationDefault::Rebase => BranchIntegrationOperation::Rebase,
+            BranchIntegrationDefault::FastForwardOrMerge if candidate.fast_forward => {
+                BranchIntegrationOperation::FastForward
+            }
+            BranchIntegrationDefault::FastForwardOrMerge => BranchIntegrationOperation::Merge,
+        };
+        self.disabled_reason(operation).is_none().then_some(operation)
+    }
+
+    pub fn choose(&mut self, operation: BranchIntegrationOperation) -> bool {
+        let enabled = self.disabled_reason(operation).is_none();
+        if enabled {
+            self.chosen = Some(operation);
+        }
+        enabled
+    }
+
+    pub fn confirm(&self) -> Result<BranchIntegrationRequest, OperationRefusal> {
+        let operation = self.chosen.ok_or(OperationRefusal::NoChoice)?;
+        let candidate = self.candidate().ok_or(OperationRefusal::NoCandidate)?;
+        Ok(BranchIntegrationRequest {
+            source_ref: self.preview.source_ref.clone(),
+            target_ref: candidate.target_ref.clone(),
+            expected_source_oid: self.preview.source_oid.clone(),
+            expected_target_oid: candidate.target_oid.clone(),
+            operation,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRow {
+    pub index: usize,
+    pub label: String,
+    pub resumable: bool,
+}
+
+pub fn session_rows(sessions: &[BranchIntegrationSession]) -> Vec<SessionRow> {
+    sessions
+        .iter()
+        .enumerate()
+        .map(|(index, session)| SessionRow {
+            index,
+            label: copy::session_label(
+                &session.request.source_ref,
+                &session.request.target_ref,
+                integration_label(session.request.operation),
+            ),
+            resumable: session.unavailable_reason.is_none(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryRow {
+    pub index: usize,
+    pub label: String,
+    pub details: Vec<String>,
+    pub can_continue: bool,
+    pub can_abort: bool,
+    pub aborted: bool,
+}
+
+fn phase_label(phase: RebaseRecoveryPhase) -> &'static str {
+    match phase {
+        RebaseRecoveryPhase::Replay => copy::RECOVERY_PHASE_REPLAY,
+        RebaseRecoveryPhase::Applying => copy::RECOVERY_PHASE_APPLYING,
+        RebaseRecoveryPhase::Committing => copy::RECOVERY_PHASE_COMMITTING,
+        RebaseRecoveryPhase::Conflict => copy::RECOVERY_PHASE_CONFLICT,
+        RebaseRecoveryPhase::Edit => copy::RECOVERY_PHASE_EDIT,
+        RebaseRecoveryPhase::Publishing => copy::RECOVERY_PHASE_PUBLISHING,
+        RebaseRecoveryPhase::Aborted => copy::RECOVERY_PHASE_ABORTED,
+    }
+}
+
+fn sequencer_details(recovery: &RebaseRecovery) -> Vec<String> {
+    let execution = &recovery.execution;
+    let mut details = vec![
+        phase_label(recovery.phase).to_owned(),
+        copy::recovery_sequencer_head(&execution.sequencer_head_oid),
+        copy::recovery_applied(execution.applied_step_count),
+    ];
+    if let Some(pause) = &execution.pause {
+        details.push(copy::recovery_sequencer_path(&pause.sequencer_path));
+        details.push(copy::recovery_stopped(&pause.edit_commit_oid));
+        details.push(copy::recovery_next(pause.next_step_index));
+    }
+    details
+}
+
+pub fn recovery_rows(entries: &[RebaseRecoveryEntry]) -> Vec<RecoveryRow> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| match entry {
+            RebaseRecoveryEntry::Available(recovery) => RecoveryRow {
+                index,
+                label: recovery.detail.clone(),
+                details: sequencer_details(recovery),
+                can_continue: recovery.can_continue,
+                can_abort: recovery.can_abort,
+                aborted: recovery.phase == RebaseRecoveryPhase::Aborted,
+            },
+            RebaseRecoveryEntry::Unavailable(unavailable) => RecoveryRow {
+                index,
+                label: unavailable.detail.clone(),
+                details: vec![copy::recovery_sequencer_path(&unavailable.sequencer_path)],
+                can_continue: false,
+                can_abort: false,
+                aborted: false,
+            },
+        })
+        .collect()
+}
+
+pub fn recovery_plan(
+    entries: &[RebaseRecoveryEntry],
+    index: usize,
+    action: OperationAction,
+) -> Result<OperationPlan, OperationRefusal> {
+    let Some(RebaseRecoveryEntry::Available(recovery)) = entries.get(index) else {
+        return Err(OperationRefusal::RecoveryUnavailable);
+    };
+    let pause = recovery.execution.pause.clone().ok_or(OperationRefusal::RecoveryUnavailable)?;
+    let (operation, job, failure) = match action {
+        OperationAction::Continue if recovery.can_continue => (
+            MutationOperation::ContinueRebase { pause },
+            copy::JOB_CONTINUING,
+            copy::CONTINUE_FAILED,
+        ),
+        OperationAction::Abort if recovery.can_abort => {
+            (MutationOperation::AbortRebase { pause }, copy::JOB_ABORTING, copy::ABORT_FAILED)
+        }
+        _ => return Err(OperationRefusal::ActionUnsupported),
+    };
+    Ok(OperationPlan { operations: vec![operation], job, failure, checkout: false })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoOffer {
+    branch_ref: String,
+    expected_current_oid: String,
+    previous_oid: String,
+    moved_commits: u32,
+    moved_commit_ids: Vec<String>,
+    undo_ref: String,
+    confirming: bool,
+}
+
+impl UndoOffer {
+    pub fn confirming(&self) -> bool {
+        self.confirming
+    }
+
+    pub fn request_confirmation(&mut self) {
+        self.confirming = true;
+    }
+
+    pub fn cancel(&mut self) {
+        self.confirming = false;
+    }
+
+    pub fn summary(&self) -> String {
+        let ids = self.moved_commit_ids.iter().map(|id| short_oid(id)).collect::<Vec<_>>();
+        copy::undo_summary(&self.branch_ref, self.moved_commits, &ids.join(", "), &self.undo_ref)
+    }
+
+    pub fn confirm(&mut self) -> Option<OperationPlan> {
+        if !self.confirming {
+            return None;
+        }
+        self.confirming = false;
+        Some(OperationPlan {
+            operations: vec![MutationOperation::UndoBranchIntegration {
+                branch_ref: self.branch_ref.clone(),
+                expected_current_oid: self.expected_current_oid.clone(),
+                previous_oid: self.previous_oid.clone(),
+            }],
+            job: copy::JOB_UNDOING_INTEGRATION,
+            failure: copy::INTEGRATION_UNDO_FAILED,
+            checkout: false,
+        })
+    }
+}
+
+pub fn undo_offer(outcome: &BranchIntegrationOutcome) -> Option<UndoOffer> {
+    match outcome {
+        BranchIntegrationOutcome::Applied {
+            branch_ref,
+            previous_oid,
+            result_oid,
+            moved_commits,
+            moved_commit_ids,
+            undo_ref,
+            ..
+        } => Some(UndoOffer {
+            branch_ref: branch_ref.clone(),
+            expected_current_oid: result_oid.clone(),
+            previous_oid: previous_oid.clone(),
+            moved_commits: *moved_commits,
+            moved_commit_ids: moved_commit_ids.clone(),
+            undo_ref: undo_ref.clone(),
+            confirming: false,
+        }),
+        _ => None,
+    }
+}
+
+pub fn finish_plan(
+    kind: OperationKind,
+    action: OperationAction,
+    token: Option<MergeRecoveryToken>,
+) -> Result<OperationPlan, OperationRefusal> {
+    let (operation, job, failure) = match (kind, action) {
+        (OperationKind::Merge, OperationAction::Continue) => (
+            MutationOperation::ContinueMerge {
+                expected: token.ok_or(OperationRefusal::NoMergeSession)?,
+                resolution_paths: Vec::new(),
+                message: None,
+                cleanup: false,
+            },
+            copy::JOB_CONTINUING,
+            copy::CONTINUE_FAILED,
+        ),
+        (OperationKind::Merge, OperationAction::Abort) => (
+            MutationOperation::AbortMerge {
+                expected: token.ok_or(OperationRefusal::NoMergeSession)?,
+                discard: false,
+            },
+            copy::JOB_ABORTING,
+            copy::ABORT_FAILED,
+        ),
+        (OperationKind::Rebase, OperationAction::Continue) => (
+            MutationOperation::ContinueNativeRebase {},
+            copy::JOB_CONTINUING,
+            copy::CONTINUE_FAILED,
+        ),
+        (OperationKind::Rebase, OperationAction::Skip) => {
+            (MutationOperation::SkipNativeRebase {}, copy::JOB_SKIPPING, copy::SKIP_FAILED)
+        }
+        (OperationKind::Rebase, OperationAction::Abort) => {
+            (MutationOperation::AbortNativeRebase {}, copy::JOB_ABORTING, copy::ABORT_FAILED)
+        }
+        (OperationKind::CherryPick, OperationAction::Continue) => {
+            (MutationOperation::ContinueCherryPick {}, copy::JOB_CONTINUING, copy::CONTINUE_FAILED)
+        }
+        (OperationKind::CherryPick, OperationAction::Skip) => {
+            (MutationOperation::SkipCherryPick {}, copy::JOB_SKIPPING, copy::SKIP_FAILED)
+        }
+        (OperationKind::CherryPick, OperationAction::Abort) => {
+            (MutationOperation::AbortCherryPick {}, copy::JOB_ABORTING, copy::ABORT_FAILED)
+        }
+        (OperationKind::Revert, OperationAction::Continue) => {
+            (MutationOperation::ContinueRevert {}, copy::JOB_CONTINUING, copy::CONTINUE_FAILED)
+        }
+        (OperationKind::Revert, OperationAction::Abort) => {
+            (MutationOperation::AbortRevert {}, copy::JOB_ABORTING, copy::ABORT_FAILED)
+        }
+        _ => return Err(OperationRefusal::ActionUnsupported),
+    };
+    Ok(OperationPlan { operations: vec![operation], job, failure, checkout: false })
+}
+
+pub fn submit_plan(conflicts: &ConflictsModel) -> Result<OperationPlan, OperationRefusal> {
+    let resolutions = conflicts.resolutions()?;
+    let operations = match conflicts.scope() {
+        ConflictScope::Repository | ConflictScope::Worktree(_) => {
+            vec![MutationOperation::ResolveConflicts { resolutions }]
+        }
+        ConflictScope::Session(session) => {
+            if session.unavailable_reason.is_some() {
+                return Err(OperationRefusal::SessionUnavailable);
+            }
+            let resolve = MutationOperation::ResolveBranchIntegrationConflicts {
+                source_worktree_path: session.source_worktree_path.clone(),
+                worktree_path: session.worktree_path.clone(),
+                request: session.request.clone(),
+                pause: session.pause.clone(),
+                resolutions,
+            };
+            let resume = match (&session.pause, &session.source_worktree_path) {
+                (Some(pause), Some(source)) => MutationOperation::ContinueBranchIntegrationRebase {
+                    source_worktree_path: source.clone(),
+                    request: session.request.clone(),
+                    pause: pause.clone(),
+                },
+                (Some(_), None) => return Err(OperationRefusal::SessionUnavailable),
+                (None, _) => MutationOperation::ContinueBranchIntegrationMerge {
+                    worktree_path: session.worktree_path.clone(),
+                    request: session.request.clone(),
+                },
+            };
+            vec![resolve, resume]
+        }
+    };
+    Ok(OperationPlan {
+        operations,
+        job: copy::JOB_RESOLVING_CONFLICTS,
+        failure: copy::CONFLICTS_RESOLVE_FAILED,
+        checkout: false,
+    })
+}
+
+pub fn session_from_outcome(
+    outcome: &BranchIntegrationOutcome,
+    request: &BranchIntegrationRequest,
+) -> Option<BranchIntegrationSession> {
+    match outcome {
+        BranchIntegrationOutcome::Conflicted {
+            worktree_path, source_worktree_path, pause, ..
+        } => Some(BranchIntegrationSession {
+            request: request.clone(),
+            worktree_path: worktree_path.clone(),
+            source_worktree_path: source_worktree_path.clone(),
+            pause: pause.clone(),
+            unavailable_reason: None,
+        }),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperationOutcome {
+    Completed,
+    Conflicted(Option<Box<BranchIntegrationSession>>),
+    Paused,
+}
+
+fn result_outcome(
+    result: &MutationResult,
+    request: Option<&BranchIntegrationRequest>,
+) -> OperationOutcome {
+    match result {
+        MutationResult::StartMerge(merge)
+        | MutationResult::ContinueMerge(merge)
+        | MutationResult::AbortMerge(merge) => match merge.status {
+            MergeStatus::Conflicted => OperationOutcome::Conflicted(None),
+            MergeStatus::Paused => OperationOutcome::Paused,
+            _ => OperationOutcome::Completed,
+        },
+        MutationResult::CherryPickCommits(outcome)
+        | MutationResult::ContinueCherryPick(outcome)
+        | MutationResult::SkipCherryPick(outcome) => match outcome.conflict {
+            Some(_) => OperationOutcome::Conflicted(None),
+            None => OperationOutcome::Completed,
+        },
+        MutationResult::IntegrateBranches(outcome)
+        | MutationResult::ContinueBranchIntegrationMerge(outcome)
+        | MutationResult::ContinueBranchIntegrationRebase(outcome)
+        | MutationResult::UndoBranchIntegration(outcome) => match outcome {
+            BranchIntegrationOutcome::Conflicted { .. } => OperationOutcome::Conflicted(
+                request.and_then(|request| session_from_outcome(outcome, request)).map(Box::new),
+            ),
+            _ => OperationOutcome::Completed,
+        },
+        MutationResult::ExecuteRebase(execution)
+        | MutationResult::RunNativeRebase(execution)
+        | MutationResult::ContinueRebase(execution)
+        | MutationResult::HistoryEdit(execution) => match execution.pause {
+            Some(_) => OperationOutcome::Paused,
+            None => OperationOutcome::Completed,
+        },
+        _ => OperationOutcome::Completed,
+    }
+}
+
+pub fn classify_results(
+    results: &[MutationResult],
+    request: Option<&BranchIntegrationRequest>,
+) -> OperationOutcome {
+    let outcomes: Vec<OperationOutcome> =
+        results.iter().map(|result| result_outcome(result, request)).collect();
+    if let Some(conflicted) =
+        outcomes.iter().find(|outcome| matches!(outcome, OperationOutcome::Conflicted(_)))
+    {
+        return conflicted.clone();
+    }
+    if outcomes.contains(&OperationOutcome::Paused) {
+        return OperationOutcome::Paused;
+    }
+    OperationOutcome::Completed
+}
+
+#[derive(Debug, Default)]
+pub struct OperationsModel {
+    pub dialog: Option<IntegrationDialog>,
+    pub sessions: Vec<BranchIntegrationSession>,
+    pub recoveries: Vec<RebaseRecoveryEntry>,
+    pub undo: Option<UndoOffer>,
+    pub conflicts: Option<ConflictsModel>,
+    pub rebase: Option<RebaseDraft>,
+    pub replacement: Option<RebaseDraft>,
+    pub abort_confirmation: Option<usize>,
+    pub build_epoch: u32,
+    pub job: Option<(u64, OperationKind)>,
+}
+
+impl OperationsModel {
+    pub fn panel_open(&self) -> bool {
+        self.dialog.is_some() || self.conflicts.is_some() || self.rebase.is_some()
+    }
+
+    pub fn close_all(&mut self) {
+        self.dialog = None;
+        self.conflicts = None;
+        self.abort_confirmation = None;
+        self.undo = None;
+        self.discard_rebase();
+    }
+
+    pub fn discard_rebase(&mut self) {
+        self.rebase = None;
+        self.replacement = None;
+        self.build_epoch = self.build_epoch.wrapping_add(1);
+    }
+}

@@ -1,18 +1,21 @@
 use gitvane_core::repository_provider_links::{
-    REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK, REVIEW_TAB_NO_MATCHING_REMOTE,
-    REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery, ReviewFuture,
-    ReviewTabRepositoryAdmission, link_review_tab_repository_impl, repository_link_discovery,
+    ProviderEndpoint, REVIEW_TAB_AMBIGUOUS_LOCAL_LINK, REVIEW_TAB_NO_LOCAL_LINK,
+    REVIEW_TAB_NO_MATCHING_REMOTE, REVIEW_TAB_SELECTED_REMOTE_MISMATCH, RepositoryLinkDiscovery,
+    ReviewFuture, ReviewTabRepositoryAdmission, link_review_tab_repository_impl,
+    persist_review_tab_link, repository_link_discovery,
     resolve_review_tab_repository_impl as resolve_review_tab_repository_core,
 };
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
+use std::time::Duration;
 use store::{
-    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
-    RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftState,
-    ReviewDraftVerdict, SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence,
-    WorktreeRecord, open_app_sql_store,
+    CommitOid, CredentialReference, LocalDirectoryPath, OutboxState, ProviderAccountRecord,
+    ProviderHost, ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId,
+    RepositoryProviderLinkOutcome, RepositoryRecord, ReviewDraftRecord, ReviewDraftVerdict,
+    SqlStore, StoredDeployment, StoredProviderKind, WorktreePresence, WorktreeRecord,
+    open_app_sql_store,
 };
 use tempfile::TempDir;
 
@@ -28,11 +31,165 @@ const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FAILED_DISCOVERY_OPERATION: &str = "test_review_tab_discovery";
 const FAILED_DISCOVERY_DETAIL: &str = "candidate remotes unavailable";
+const LINK_RACE_TIMEOUT: Duration = Duration::from_secs(10);
+const DEFAULT_HTTPS_PORT: u16 = 443;
+const RELINK_TIMESTAMP: i64 = 2;
+const REVIEW_FIXTURE_NUMBER: i32 = 14;
+const REVIEW_FIXTURE_TIMESTAMP: i64 = 1;
 
-struct TestReviewTabAdmission<F>(F);
+struct TestReviewTabAdmission<F> {
+    worktree: F,
+    candidate_git_dirs: Option<Vec<String>>,
+}
+
+struct ObservedReviewTabAdmission {
+    observed: Arc<tokio::sync::Notify>,
+}
+
+impl ReviewTabRepositoryAdmission for ObservedReviewTabAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+        granted_worktree(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(async move {
+            let discovery = repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir));
+            self.observed.notify_one();
+            discovery
+        })
+    }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        endpoint: ProviderEndpoint,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &endpoint,
+                updated_at,
+            )
+            .await
+        })
+    }
+}
 
 struct FailingDiscoveryAdmission {
     failed_git_dir: String,
+}
+
+struct UnavailableRelinkAdmission;
+
+impl ReviewTabRepositoryAdmission for UnavailableRelinkAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+        granted_worktree(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(
+            async move { repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir)) },
+        )
+    }
+
+    fn discover_for_relink(
+        &self,
+        repo_path: String,
+        _git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(async move {
+            Err(shared_errors::Error::RepositoryNotInSession {
+                path: Some(PathBuf::from(repo_path)),
+            })
+        })
+    }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        endpoint: ProviderEndpoint,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &endpoint,
+                updated_at,
+            )
+            .await
+        })
+    }
+}
+
+struct RestoringGrantAdmission {
+    old_git_dir: PathBuf,
+    restored: Arc<AtomicBool>,
+}
+
+impl ReviewTabRepositoryAdmission for RestoringGrantAdmission {
+    fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
+        if git_dir == self.old_git_dir.as_path() && !self.restored.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        granted_worktree(git_dir)
+    }
+
+    fn discover(
+        &self,
+        repo_path: String,
+        git_dir: String,
+    ) -> ReviewFuture<'_, RepositoryLinkDiscovery, shared_errors::Error> {
+        Box::pin(
+            async move { repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir)) },
+        )
+    }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        endpoint: ProviderEndpoint,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            self.restored.store(true, Ordering::SeqCst);
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &endpoint,
+                updated_at,
+            )
+            .await
+        })
+    }
 }
 
 impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
@@ -57,14 +214,41 @@ impl ReviewTabRepositoryAdmission for FailingDiscoveryAdmission {
             repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir))
         })
     }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        endpoint: ProviderEndpoint,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &endpoint,
+                updated_at,
+            )
+            .await
+        })
+    }
 }
 
 impl<F> ReviewTabRepositoryAdmission for TestReviewTabAdmission<F>
 where
-    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error>,
+    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error> + Sync,
 {
+    fn candidate_git_dirs(&self) -> Result<Option<Vec<String>>, shared_errors::Error> {
+        Ok(self.candidate_git_dirs.clone())
+    }
+
     fn worktree(&self, git_dir: &Path) -> Result<Option<String>, shared_errors::Error> {
-        self.0(git_dir)
+        (self.worktree)(git_dir)
     }
 
     fn discover(
@@ -77,6 +261,29 @@ where
             repository_link_discovery(Path::new(&repo_path), Path::new(&git_dir))
         })
     }
+
+    fn persist<'a>(
+        &'a self,
+        store: &'a SqlStore,
+        repository: RepositoryRecord,
+        provider_repository: ProviderRepositoryRecord,
+        expected_link: Option<store::RepositoryProviderLinkRecord>,
+        endpoint: ProviderEndpoint,
+        updated_at: i64,
+    ) -> ReviewFuture<'a, RepositoryProviderLinkOutcome, shared_errors::Error> {
+        Box::pin(async move {
+            persist_review_tab_link(
+                store,
+                self,
+                repository,
+                provider_repository,
+                expected_link,
+                &endpoint,
+                updated_at,
+            )
+            .await
+        })
+    }
 }
 
 async fn resolve_review_tab_repository_impl<F>(
@@ -87,14 +294,14 @@ async fn resolve_review_tab_repository_impl<F>(
     admitted_worktree: F,
 ) -> Result<(RecordId, String, Vec<shared_errors::Error>), shared_errors::Error>
 where
-    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error>,
+    F: Fn(&Path) -> Result<Option<String>, shared_errors::Error> + Sync,
 {
     resolve_review_tab_repository_core(
         store,
         identity,
         connection_id,
         remote_id,
-        TestReviewTabAdmission(admitted_worktree),
+        TestReviewTabAdmission { worktree: admitted_worktree, candidate_git_dirs: None },
     )
     .await
 }
@@ -428,14 +635,14 @@ async fn silently_links_the_only_known_clone_with_a_matching_remote() {
 async fn corrupt_saved_grant_does_not_hide_a_healthy_matching_clone() {
     let (root, store, identity, provider_id) = fixture().await;
     let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
-    let database = root.path().join("state").join(store::SQL_DATABASE_FILE_NAME);
-    let connection = rusqlite::Connection::open(database).expect("fixture database");
-    connection
-        .execute(
-            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
-            rusqlite::params!["gui", "0-corrupt-grant", vec![0xff_u8]],
-        )
-        .expect("corrupt grant inserted");
+    store::put_raw_durable_blob_for_test(
+        &store,
+        &store::engine::AUTHORIZED_REPOSITORIES,
+        &store::engine::RecordKey::new().text("gui").text("0-corrupt-grant"),
+        "0-corrupt-grant",
+        &[0xff_u8],
+    )
+    .expect("corrupt grant inserted");
 
     let (resolved, _, recoveries) = resolve_review_tab_repository_impl(
         &store,
@@ -850,6 +1057,48 @@ async fn linked_clone_with_changed_remote_is_replaced_by_matching_clone() {
 }
 
 #[tokio::test]
+async fn relink_recheck_treats_lost_admission_as_unavailable() {
+    let (root, store, identity, provider_id) = fixture().await;
+    known_clone(&store, &root, "old", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "old").await;
+    let replacement_id = known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+    let original_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let replacement = store
+        .find_repository(replacement_id.clone())
+        .await
+        .expect("replacement lookup")
+        .expect("replacement repository");
+    let provider_repository = store
+        .find_provider_repository(provider_id.clone())
+        .await
+        .expect("provider repository lookup")
+        .expect("provider repository");
+
+    persist_review_tab_link(
+        &store,
+        &UnavailableRelinkAdmission,
+        replacement,
+        provider_repository,
+        Some(original_link),
+        &ProviderEndpoint { host: HOST.to_owned(), port: DEFAULT_HTTPS_PORT },
+        RELINK_TIMESTAMP,
+    )
+    .await
+    .expect("relink succeeds after old admission disappears");
+
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("relinked lookup")
+        .expect("relinked repository");
+    assert_eq!(link.local_repository_id, replacement_id);
+}
+
+#[tokio::test]
 async fn linked_clone_without_live_grant_keeps_link_until_grant_returns() {
     let (root, store, identity, provider_id) = fixture().await;
     let local_id = known_clone(&store, &root, "linked", FULL_PATH, true).await;
@@ -967,6 +1216,8 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+
+            display: Default::default(),
         })
         .await
         .expect("pull request stored");
@@ -980,7 +1231,7 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
                 worktree_id: None,
                 base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
                 head_oid,
-                state: ReviewDraftState::Drafting,
+                state: OutboxState::Queued,
                 verdict: ReviewDraftVerdict::Pending,
                 body: "saved comment".to_string(),
                 updated_at: 1,
@@ -1008,6 +1259,38 @@ async fn ungranted_link_relinks_the_only_live_matching_clone_and_rebinds_draft()
     let draft = store.find_review_draft(draft_id).await.expect("draft lookup").expect("draft");
     assert_eq!(draft.local_repository_id, replacement_id);
     assert_eq!(draft.body, "saved comment");
+}
+
+#[tokio::test]
+async fn restored_grant_keeps_original_link_after_replacement_scan() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let original_id = known_clone(&store, &root, "old", FULL_PATH, true).await;
+    known_clone(&store, &root, "replacement", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "old").await;
+    let original = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let old_git_dir =
+        git_engine::repository_identity(root.path().join("old").to_str().expect("old clone path"))
+            .expect("old clone identity");
+    let restored = Arc::new(AtomicBool::new(false));
+    let admission = RestoringGrantAdmission { old_git_dir, restored: Arc::clone(&restored) };
+
+    let (resolved, _, _) =
+        resolve_review_tab_repository_core(&store, &identity, "connection", REMOTE_ID, admission)
+            .await
+            .expect("restored grant resolves original link");
+
+    assert!(restored.load(Ordering::SeqCst));
+    assert_eq!(resolved, original_id);
+    let retained = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("retained link lookup")
+        .expect("retained link");
+    assert_eq!(retained, original);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1086,6 +1369,8 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
             review_decision: None,
             provider_updated_at: None,
             facts: Default::default(),
+
+            display: Default::default(),
         })
         .await
         .expect("pull request stored");
@@ -1097,7 +1382,7 @@ async fn auto_relinked_clone_owns_existing_persisted_review_draft() {
         worktree_id: Some(old_worktrees[0].id.clone()),
         base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
         head_oid,
-        state: ReviewDraftState::Drafting,
+        state: OutboxState::Queued,
         verdict: ReviewDraftVerdict::Pending,
         body: "saved comment".to_string(),
         updated_at: 1,
@@ -1229,6 +1514,61 @@ async fn stale_resolution_preserves_a_concurrent_manual_relink() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn stale_cleanup_keeps_a_link_that_becomes_valid_while_waiting_for_guard() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let local_id = known_clone(&store, &root, "selected", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "selected").await;
+    let original = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let selected = git2::Repository::open(root.path().join("selected")).expect("selected clone");
+    selected
+        .remote_set_url("origin", &format!("git@{HOST}:{OTHER_PATH}.git"))
+        .expect("selected remote changed");
+    let guard = store.lock_provider_repository(provider_id.clone()).await.expect("provider guard");
+    let store = Arc::new(store);
+    let identity = Arc::new(identity);
+    let observed = Arc::new(tokio::sync::Notify::new());
+    let resolver = tokio::spawn({
+        let store = Arc::clone(&store);
+        let identity = Arc::clone(&identity);
+        let observed = Arc::clone(&observed);
+        async move {
+            resolve_review_tab_repository_core(
+                &store,
+                &identity,
+                "connection",
+                REMOTE_ID,
+                ObservedReviewTabAdmission { observed },
+            )
+            .await
+        }
+    });
+    tokio::time::timeout(LINK_RACE_TIMEOUT, observed.notified())
+        .await
+        .expect("initial invalid discovery observed");
+    selected
+        .remote_set_url("origin", &format!("git@{HOST}:{FULL_PATH}.git"))
+        .expect("selected remote restored");
+    drop(guard);
+
+    let (resolved, _, _) = tokio::time::timeout(LINK_RACE_TIMEOUT, resolver)
+        .await
+        .expect("resolution completed")
+        .expect("resolver task completed")
+        .expect("valid link retained");
+    assert_eq!(resolved, local_id);
+    let retained = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("retained link lookup")
+        .expect("retained link");
+    assert_eq!(retained, original);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn auto_discovery_does_not_replace_a_concurrent_manual_link() {
     let (root, store, identity, provider_id) = fixture().await;
     known_clone(&store, &root, "automatic", FULL_PATH, true).await;
@@ -1309,4 +1649,90 @@ async fn stale_link_without_replacement_returns_precondition_and_allows_manual_l
         .expect("manual link lookup")
         .expect("manual link");
     assert_eq!(link.local_repository_id, replacement_id);
+}
+
+#[tokio::test]
+async fn selected_resolution_preserves_missing_link_owned_outside_scope_and_its_draft() {
+    let (root, store, identity, provider_id) = fixture().await;
+    let owner_id = known_clone(&store, &root, "owner", FULL_PATH, true).await;
+    known_clone(&store, &root, "selected", FULL_PATH, true).await;
+    select_clone(&store, &identity, &root, "owner").await;
+    let original_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id.clone())
+        .await
+        .expect("original link lookup")
+        .expect("original link");
+    let pull_request_id = RecordId::generate().expect("pull request id");
+    let head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
+    store
+        .upsert_pull_request(PullRequestRecord {
+            id: pull_request_id.clone(),
+            provider_repository_id: provider_id.clone(),
+            remote_pull_request_id: REMOTE_ID.to_string(),
+            number: REVIEW_FIXTURE_NUMBER,
+            title: "selected resolution scope".to_string(),
+            state: PullRequestState::Open,
+            head_oid: head_oid.clone(),
+            fetched_at: REVIEW_FIXTURE_TIMESTAMP,
+            base_oid: None,
+            author: None,
+            labels: None,
+            review_decision: None,
+            provider_updated_at: None,
+            facts: Default::default(),
+
+            display: Default::default(),
+        })
+        .await
+        .expect("pull request stored");
+    let draft_id = RecordId::generate().expect("draft id");
+    store
+        .save_review_draft(
+            ReviewDraftRecord {
+                id: draft_id.clone(),
+                pull_request_id,
+                local_repository_id: owner_id.clone(),
+                worktree_id: None,
+                base_oid: CommitOid::parse(BASE_OID).expect("base oid"),
+                head_oid,
+                state: OutboxState::Queued,
+                verdict: ReviewDraftVerdict::Pending,
+                body: "saved comment".to_string(),
+                updated_at: REVIEW_FIXTURE_TIMESTAMP,
+            },
+            Vec::new(),
+        )
+        .await
+        .expect("draft stored");
+    std::fs::remove_dir_all(root.path().join("owner")).expect("owner clone removed");
+    let selected_git_dir = git_engine::repository_identity(
+        root.path().join("selected").to_str().expect("selected clone path"),
+    )
+    .expect("selected repository identity");
+
+    let error = resolve_review_tab_repository_core(
+        &store,
+        &identity,
+        "connection",
+        REMOTE_ID,
+        TestReviewTabAdmission {
+            worktree: granted_worktree,
+            candidate_git_dirs: Some(vec![
+                selected_git_dir.to_str().expect("selected git directory").to_string(),
+            ]),
+        },
+    )
+    .await
+    .expect_err("selected repository cannot take a missing unadmitted link");
+
+    assert!(matches!(error, shared_errors::Error::RepositoryNotInSession { .. }));
+    let current_link = store
+        .find_repository_provider_link_by_provider_repository(provider_id)
+        .await
+        .expect("current link lookup")
+        .expect("original link retained");
+    assert_eq!(current_link, original_link);
+    let draft = store.find_review_draft(draft_id).await.expect("draft lookup").expect("draft");
+    assert_eq!(draft.local_repository_id, owner_id);
+    assert_eq!(draft.body, "saved comment");
 }

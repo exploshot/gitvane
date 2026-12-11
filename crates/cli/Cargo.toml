@@ -11,32 +11,47 @@ path = "src/main.rs"
 
 [features]
 macos-cross = ["dep:git2"]
+musl-cross = ["dep:openssl"]
 
 [dependencies]
 agents = { workspace = true }
 base64 = { workspace = true }
+dependency-insights = { workspace = true }
 unicode-width = { workspace = true }
 getrandom = { workspace = true }
 git-engine = { workspace = true }
 git2 = { workspace = true, optional = true, features = ["vendored-openssl"] }
+openssl = { workspace = true, optional = true, features = ["vendored"] }
 gitvane-core = { workspace = true }
 libc = { workspace = true }
+open = { workspace = true }
+rustix = { workspace = true }
 clap = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }
+sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["net", "io-std", "io-util"] }
+tokio = { workspace = true, features = ["fs", "net", "io-std", "io-util", "signal", "sync", "time"] }
 workspace-runtime = { workspace = true }
 
 [dev-dependencies]
+agents = { workspace = true, features = ["test-support"] }
+providers = { workspace = true, features = ["test-support"] }
+daemon-binding = { path = "../daemon-binding", features = ["test-support"] }
+flate2 = { workspace = true }
 git2 = { workspace = true }
+openssl = { workspace = true }
+reqwest = { workspace = true }
+rustix = { workspace = true, features = ["fs"] }
+sha2 = { workspace = true }
 tempfile = { workspace = true }
-workspace-runtime = { workspace = true, features = ["lease-test-support"] }
+store = { workspace = true, features = ["test-fixtures", "test-support"] }
+workspace-runtime = { workspace = true, features = ["lease-test-support", "test-support"] }
 
 [[test]]
 name = "gitvane_cli_integration"

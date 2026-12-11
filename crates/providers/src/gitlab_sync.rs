@@ -4,21 +4,29 @@ use reqwest::Url;
 use serde_json::Value;
 use shared_errors::{Error, Result};
 use shared_types::pull_request_change_size::ChangeSizeStatus;
+use shared_types::{
+    PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
+};
 
 use crate::contract::{
     capability::CapabilityOutcome,
     identity::{ProviderInstance, ProviderKind, RemoteRepositoryId, RepositoryIdentity},
     sync::{
         FullDatabaseId, MAX_PULL_REQUESTS_PER_PAGE, MAX_SYNC_LABELS, MAX_SYNC_REVIEWERS,
-        PullRequestLabel, PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
+        ParseFailure, ParsedPullRequest, ParsedSyncPage, PullRequestLabel,
+        PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
         PullRequestReviewerState, PullRequestSyncCursor, PullRequestSyncFacts, PullRequestSyncItem,
-        PullRequestSyncPage, PullRequestSyncState, bounded_title, checked_labels,
-        checked_pr_number, checked_reviewers,
+        PullRequestSyncPage, PullRequestSyncState, SkipReason, SkippedPullRequest, bounded_title,
+        checked_labels, checked_pr_number, checked_reviewers, resolve_parsed, skippable,
+        split_parsed,
     },
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
 use crate::github::{borrow_path, page_query};
-use crate::gitlab::{GITLAB_QUERY_STATE_ALL, GitlabAdapter, gitlab_merge_requests_query};
+use crate::gitlab::{
+    GITLAB_QUERY_STATE_ALL, GitlabAdapter, count_hunk_lines, gitlab_merge_requests_query,
+};
 use crate::transport::pagination::PageCursor;
 use crate::wire;
 
@@ -33,6 +41,7 @@ const INVALID_PAGE_NUMBER: &str = "pagination page number is invalid";
 const MISSING_PAGE_PARAMETER: &str = "pagination page parameter is missing";
 const CROSS_ORIGIN_NEXT_PAGE: &str = "next page link left the configured provider origin";
 const GITLAB_CHANGE_COUNT_CAPPED: &str = "1000+";
+const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 pub const MAX_GITLAB_DIFF_PAGES: usize = 4;
 pub const MAX_GITLAB_DIFF_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_GITLAB_DIFF_READINESS_RETRIES: u32 = 3;
@@ -400,7 +409,7 @@ impl GitlabAdapter {
 
         let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_ALL);
         let page = self.client().page(&borrow_path(&path), &query, page_cursor).await?;
-        let (mut items, next) =
+        let (mut items, skipped, next) =
             parse_gitlab_sync_page(page.items, page.next, self.scope(), repository, current_page)?;
         let reviewer_iids: Vec<u32> = items
             .iter()
@@ -428,33 +437,105 @@ impl GitlabAdapter {
                     if rest_logins != graphql_logins {
                         return Err(wire::rejected("mergeRequests.reviewers.nodes"));
                     }
+                    if let Some(display) = &mut item.display.reviewers {
+                        for shown in display.iter_mut() {
+                            shown.state = graphql_reviewers
+                                .iter()
+                                .find(|reviewer| reviewer.login == shown.login)
+                                .map(|reviewer| reviewer.state.into());
+                        }
+                    }
                     *reviewers = graphql_reviewers;
+                }
+            }
+        }
+
+        let base_iids: Vec<u32> =
+            items.iter().filter(|item| item.base_oid.is_none()).map(|item| item.number).collect();
+        if !base_iids.is_empty() {
+            let response = self
+                .client()
+                .execute_gitlab_base_refs(&repository.locator().full_path(), &base_iids)
+                .await?;
+            let base_oids = parse_gitlab_base_oids(&response.value, repository, &base_iids)?;
+            for item in &mut items {
+                if item.base_oid.is_none() {
+                    item.base_oid = base_oids.get(&item.number).cloned();
                 }
             }
         }
 
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
+            skipped,
             next,
             rate_limit: page.rate_limit,
         }))
     }
 }
 
-fn count_gitlab_diff_lines(diff: &str, additions: &mut i64, deletions: &mut i64) -> Result<()> {
-    let mut in_hunk = false;
-    for line in diff.lines() {
-        if line.starts_with("@@") {
-            in_hunk = true;
-        } else if in_hunk && line.starts_with('+') {
-            *additions =
-                additions.checked_add(1).ok_or_else(|| wire::rejected("diff.additions"))?;
-        } else if in_hunk && line.starts_with('-') {
-            *deletions =
-                deletions.checked_add(1).ok_or_else(|| wire::rejected("diff.deletions"))?;
+fn expected_merge_request_nodes<'a>(
+    response: &'a Value,
+    repository: &RepositoryIdentity,
+    expected_iids: &[u32],
+) -> Result<(&'a Vec<Value>, BTreeSet<u32>)> {
+    let data = wire::object(response, "data")?;
+    let project = wire::object(data, "project")?;
+    if wire::text(project, "fullPath")? != repository.locator().full_path() {
+        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+    }
+    let merge_requests = wire::object(project, "mergeRequests")?;
+    if wire::flag(wire::object(merge_requests, "pageInfo")?, "hasNextPage")? {
+        return Err(wire::rejected("mergeRequests.pageInfo"));
+    }
+    let nodes = wire::list(merge_requests, "nodes")?;
+    if nodes.len() != expected_iids.len() {
+        return Err(wire::rejected("mergeRequests.nodes"));
+    }
+    Ok((nodes, expected_iids.iter().copied().collect()))
+}
+
+fn expected_node_iid(node: &Value, expected: &BTreeSet<u32>) -> Result<u32> {
+    let iid = wire::text(node, "iid")?
+        .parse::<u64>()
+        .map_err(|_| wire::rejected("mergeRequests.nodes.iid"))?;
+    let iid = checked_pr_number(iid)?;
+    if expected.contains(&iid) { Ok(iid) } else { Err(wire::rejected("mergeRequests.nodes.iid")) }
+}
+
+fn parse_gitlab_base_oids(
+    response: &Value,
+    repository: &RepositoryIdentity,
+    expected_iids: &[u32],
+) -> Result<BTreeMap<u32, String>> {
+    let (nodes, expected) = expected_merge_request_nodes(response, repository, expected_iids)?;
+    let mut base_oids = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for node in nodes {
+        let iid = expected_node_iid(node, &expected)?;
+        if !seen.insert(iid) {
+            return Err(wire::rejected("mergeRequests.nodes.iid"));
+        }
+        if let Some(diff_refs) = wire::optional_object(node, "diffRefs")?
+            && let Some(base_oid) = wire::optional_commit_oid(diff_refs, "baseSha")?
+        {
+            base_oids.insert(iid, base_oid);
         }
     }
+    Ok(base_oids)
+}
+
+fn count_gitlab_diff_lines(diff: &str, additions: &mut i64, deletions: &mut i64) -> Result<()> {
+    *additions = add_counted(*additions, count_hunk_lines(diff, '+'), "diff.additions")?;
+    *deletions = add_counted(*deletions, count_hunk_lines(diff, '-'), "diff.deletions")?;
     Ok(())
+}
+
+fn add_counted(total: i64, counted: u64, field: &str) -> Result<i64> {
+    i64::try_from(counted)
+        .ok()
+        .and_then(|counted| total.checked_add(counted))
+        .ok_or_else(|| wire::rejected(field))
 }
 
 fn parse_gitlab_cursor_url(instance: &ProviderInstance, raw: &str) -> Result<Url> {
@@ -490,15 +571,16 @@ fn parse_gitlab_sync_page(
     scope: &crate::contract::identity::AccountScope,
     repository: &RepositoryIdentity,
     current_page: u32,
-) -> Result<(Vec<PullRequestSyncItem>, Option<PullRequestSyncCursor>)> {
+) -> Result<ParsedSyncPage> {
     if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
         return Err(wire::rejected("merge_requests.nodes"));
     }
-    let mut items = nodes
-        .iter()
-        .map(|node| parse_gitlab_item_for_project(node, repository.remote_id()))
-        .collect::<Result<Vec<_>>>()?;
-    reject_duplicate_items(items.iter())?;
+    let (mut items, skipped) = split_parsed(
+        nodes
+            .iter()
+            .map(|node| parse_gitlab_pull_request(node, repository.remote_id()))
+            .collect::<Result<Vec<_>>>()?,
+    );
     items.sort_unstable_by_key(|item| item.full_database_id.as_i64());
 
     let next = match page_next {
@@ -514,7 +596,7 @@ fn parse_gitlab_sync_page(
         None => None,
     };
 
-    Ok((items, next))
+    Ok((items, skipped, next))
 }
 
 pub(crate) fn reject_duplicate_items<'a>(
@@ -533,25 +615,49 @@ pub(crate) fn parse_gitlab_item_for_project(
     value: &Value,
     repository_id: &RemoteRepositoryId,
 ) -> Result<PullRequestSyncItem> {
+    match parse_gitlab_pull_request(value, repository_id)? {
+        ParsedPullRequest::Synced(item) => Ok(*item),
+        ParsedPullRequest::Skipped(_) => Err(wire::rejected("title")),
+    }
+}
+
+fn parse_gitlab_pull_request(
+    value: &Value,
+    repository_id: &RemoteRepositoryId,
+) -> Result<ParsedPullRequest> {
+    resolve_parsed(parse_gitlab_record(value, repository_id))
+}
+
+fn parse_gitlab_record(
+    value: &Value,
+    repository_id: &RemoteRepositoryId,
+) -> std::result::Result<PullRequestSyncItem, ParseFailure> {
     if !value.is_object() {
-        return Err(wire::rejected("merge_requests.item"));
+        return Err(wire::rejected("merge_requests.item").into());
     }
     let target_id = RemoteRepositoryId::from_number(wire::count(value, "target_project_id")?);
     if &target_id != repository_id {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() }.into());
     }
     let source_id = RemoteRepositoryId::from_number(wire::count(value, "source_project_id")?);
-    let full_database_id = FullDatabaseId::parse(wire::present(value, "id")?)?;
-    let number = checked_pr_number(wire::count(value, "iid")?)?;
+    let number =
+        skippable(wire::count(value, "iid").and_then(checked_pr_number), None, SkipReason::Number)?;
+    let known = Some(number);
+    let full_database_id = skippable(
+        wire::present(value, "id").and_then(FullDatabaseId::parse),
+        known,
+        SkipReason::DatabaseId,
+    )?;
     let title_raw =
         wire::present(value, "title")?.as_str().ok_or_else(|| wire::rejected("title"))?;
-    let title = bounded_title(title_raw)?;
+    let title = bounded_title(title_raw)
+        .map_err(|reason| ParseFailure::Skip(SkippedPullRequest { number: known, reason }))?;
     let state = match wire::text(value, "state")?.as_str() {
         "opened" => PullRequestSyncState::Open,
         "merged" => PullRequestSyncState::Merged,
         "closed" => PullRequestSyncState::Closed,
         "locked" => PullRequestSyncState::Locked,
-        _ => return Err(wire::rejected("state")),
+        _ => return Err(wire::rejected("state").into()),
     };
     let head_oid = wire::commit_oid_field(value, "sha")?;
     let base_oid = wire::optional_object(value, "diff_refs")?
@@ -561,10 +667,14 @@ pub(crate) fn parse_gitlab_item_for_project(
         .map(|diff| wire::optional_commit_oid(diff, "start_sha"))
         .transpose()?
         .flatten();
-    let author = match value.get("author") {
-        None | Some(Value::Null) => None,
-        Some(author) => Some(wire::text(author, "username")?),
-    };
+    let author = skippable(
+        match value.get("author") {
+            None | Some(Value::Null) => Ok(None),
+            Some(author) => wire::text(author, "username").map(Some),
+        },
+        known,
+        SkipReason::Text,
+    )?;
     let review_decision = match value.get("review_decision") {
         None | Some(Value::Null) => None,
         Some(Value::String(raw)) => match raw.as_str() {
@@ -575,33 +685,25 @@ pub(crate) fn parse_gitlab_item_for_project(
             "review_required" | "REVIEW_REQUIRED" => {
                 Some(PullRequestReviewDecision::ReviewRequired)
             }
-            _ => return Err(wire::rejected("review_decision")),
+            _ => return Err(wire::rejected("review_decision").into()),
         },
-        Some(_) => return Err(wire::rejected("review_decision")),
+        Some(_) => return Err(wire::rejected("review_decision").into()),
     };
-    let labels = match value.get("labels") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(nodes)) => {
-            if nodes.len() > MAX_SYNC_LABELS {
-                return Err(wire::rejected("labels"));
-            }
-            let mut parsed = Vec::with_capacity(nodes.len());
-            for node in nodes {
-                let text = node.as_str().ok_or_else(|| wire::rejected("labels.item"))?;
-                parsed.push(PullRequestLabel::new(text)?);
-            }
-            checked_labels(parsed)?
-        }
-        Some(_) => return Err(wire::rejected("labels")),
-    };
-    let reviewers = parse_gitlab_reviewers(value)?;
-    let assignees = match value.get("assignees") {
-        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => Some(
-            nodes.iter().map(|node| wire::text(node, "username")).collect::<Result<Vec<_>>>()?,
-        ),
-        None | Some(Value::Null) => None,
-        _ => return Err(wire::rejected("assignees")),
-    };
+    let (labels, label_display) = skippable(parse_gitlab_labels(value), known, SkipReason::Label)?;
+    let reviewers = skippable(parse_gitlab_reviewers(value), known, SkipReason::Reviewer)?;
+    let reviewer_display = skippable(
+        parse_gitlab_actor_display(value, "reviewers", Some(PullRequestReviewerState::Requested)),
+        known,
+        SkipReason::Reviewer,
+    )?;
+    let assignee_display = skippable(
+        parse_gitlab_actor_display(value, "assignees", None),
+        known,
+        SkipReason::Reviewer,
+    )?;
+    let assignees = assignee_display
+        .as_ref()
+        .map(|nodes| nodes.iter().map(|assignee| assignee.login.clone()).collect());
     let ci_status = match value.get("head_pipeline") {
         Some(pipeline @ Value::Object(_)) => {
             let status = wire::text(pipeline, "status")?;
@@ -617,15 +719,26 @@ pub(crate) fn parse_gitlab_item_for_project(
                 | "skipped"
                 | "manual"
                 | "scheduled" => Some(status),
-                _ => return Err(wire::rejected("head_pipeline.status")),
+                _ => return Err(wire::rejected("head_pipeline.status").into()),
             }
         }
         None | Some(Value::Null) => None,
-        _ => return Err(wire::rejected("head_pipeline")),
+        _ => return Err(wire::rejected("head_pipeline").into()),
     };
     let has_conflict = gitlab_has_conflict(value)?;
-    let source_branch = wire::optional_text(value, "source_branch")?;
+    let source_branch =
+        skippable(wire::optional_text(value, "source_branch"), known, SkipReason::Text)?;
+    let target_branch =
+        skippable(wire::optional_text(value, "target_branch"), known, SkipReason::Text)?;
+    let head_branch = if source_id == target_id { source_branch } else { None };
     let facts = PullRequestSyncFacts {
+        created_at: Timestamp::optional_from_field(value, "created_at")?
+            .map(|time| time.epoch_seconds()),
+        closed_at: Timestamp::optional_from_field(value, "merged_at")?
+            .or(Timestamp::optional_from_field(value, "closed_at")?)
+            .map(|time| time.epoch_seconds()),
+        first_review_at: None,
+        review_rounds: None,
         presence: shared_types::pull_request_fact_presence::PullRequestFactPresence {
             assignees: value.get("assignees").is_some(),
             ci_status: value.get("head_pipeline").is_some(),
@@ -645,6 +758,7 @@ pub(crate) fn parse_gitlab_item_for_project(
         conflict_target_oid,
         conflict_attempt_head_oid: None,
         conflict_retry_after: None,
+        conflict_attempts: 0,
         is_stacked: None,
         additions: None,
         deletions: None,
@@ -657,20 +771,20 @@ pub(crate) fn parse_gitlab_item_for_project(
             Some(Value::String(raw)) => {
                 let count = raw.parse::<i64>().map_err(|_| wire::rejected("changes_count"))?;
                 if count < 0 {
-                    return Err(wire::rejected("changes_count"));
+                    return Err(wire::rejected("changes_count").into());
                 }
                 Some(count)
             }
-            Some(_) => return Err(wire::rejected("changes_count")),
+            Some(_) => return Err(wire::rejected("changes_count").into()),
         },
         changes_count_capped: matches!(value.get("changes_count"),
             Some(Value::String(raw)) if raw == GITLAB_CHANGE_COUNT_CAPPED),
-        head_ref_name: if source_id == target_id { source_branch } else { None },
-        base_ref_name: wire::optional_text(value, "target_branch")?,
+        head_ref_name: head_branch.clone(),
+        base_ref_name: target_branch.clone(),
     };
     let updated_at = Timestamp::from_field(value, "updated_at")?;
     if updated_at.epoch_seconds() < MIN_EPOCH_SECONDS {
-        return Err(wire::rejected("updated_at"));
+        return Err(wire::rejected("updated_at").into());
     }
     Ok(PullRequestSyncItem {
         full_database_id,
@@ -683,9 +797,94 @@ pub(crate) fn parse_gitlab_item_for_project(
         review_decision,
         labels,
         reviewers,
-        facts,
+        facts: facts.clone(),
         updated_at,
+        display: PullRequestDisplay {
+            draft: wire::optional_flag(value, "draft")?,
+            head_branch,
+            base_branch: target_branch,
+            ci_rollup: facts.ci_status.clone(),
+            ci_success_count: None,
+            ci_failure_count: None,
+            ci_pending_count: None,
+            reviewers: reviewer_display,
+            assignees: assignee_display,
+            comment_count: match value.get("user_notes_count") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(
+                    i64::try_from(wire::count(value, "user_notes_count")?)
+                        .map_err(|_| wire::rejected("user_notes_count"))?,
+                ),
+            },
+            additions: facts.additions,
+            deletions: facts.deletions,
+            changed_file_count: facts.changes_count,
+            labels: label_display,
+            description: match value.get("description") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(raw)) => {
+                    Some(wire::bounded_prose(raw, "description", MAX_SYNC_DESCRIPTION_BYTES)?)
+                }
+                Some(_) => return Err(wire::rejected("description").into()),
+            },
+            stack_position: None,
+            stack_size: None,
+            stack_name: None,
+            created_at: facts.created_at,
+            mergeability: PullRequestMergeability::from_conflict(facts.has_conflict),
+        },
     })
+}
+
+fn parse_gitlab_labels(
+    value: &Value,
+) -> Result<(Vec<PullRequestLabel>, Option<Vec<PullRequestLabelDisplay>>)> {
+    match value.get("labels") {
+        None | Some(Value::Null) => Ok((Vec::new(), None)),
+        Some(Value::Array(nodes)) => {
+            if nodes.len() > MAX_SYNC_LABELS {
+                return Err(wire::rejected("labels"));
+            }
+            let mut parsed = Vec::with_capacity(nodes.len());
+            let mut display = Vec::with_capacity(nodes.len());
+            for node in nodes {
+                let (name, color) = match node {
+                    Value::String(name) => (name.clone(), None),
+                    Value::Object(_) => {
+                        (wire::text(node, "name")?, wire::optional_text(node, "color")?)
+                    }
+                    _ => return Err(wire::rejected("labels.item")),
+                };
+                parsed.push(PullRequestLabel::new(&name)?);
+                display.push(PullRequestLabelDisplay { name, color });
+            }
+            Ok((checked_labels(parsed)?, Some(display)))
+        }
+        Some(_) => Err(wire::rejected("labels")),
+    }
+}
+
+fn parse_gitlab_actor_display(
+    value: &Value,
+    key: &'static str,
+    state: Option<PullRequestReviewerState>,
+) -> Result<Option<Vec<PullRequestReviewerDisplay>>> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(nodes)) if nodes.len() <= MAX_SYNC_REVIEWERS => nodes
+            .iter()
+            .map(|node| {
+                Ok(PullRequestReviewerDisplay {
+                    kind: Some(PullRequestReviewerDisplayKind::User),
+                    login: wire::text(node, "username")?,
+                    avatar_url: wire::optional_text(node, "avatar_url")?,
+                    state: state.map(Into::into),
+                })
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some),
+        _ => Err(wire::rejected(key)),
+    }
 }
 
 // see NGG-339, NGG-387
@@ -716,27 +915,11 @@ fn parse_gitlab_reviewer_states(
     repository: &RepositoryIdentity,
     expected_iids: &[u32],
 ) -> Result<BTreeMap<u32, Vec<PullRequestReviewer>>> {
-    let data = wire::object(response, "data")?;
-    let project = wire::object(data, "project")?;
-    if wire::text(project, "fullPath")? != repository.locator().full_path() {
-        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
-    }
-    let merge_requests = wire::object(project, "mergeRequests")?;
-    if wire::flag(wire::object(merge_requests, "pageInfo")?, "hasNextPage")? {
-        return Err(wire::rejected("mergeRequests.pageInfo"));
-    }
-    let nodes = wire::list(merge_requests, "nodes")?;
-    if nodes.len() != expected_iids.len() {
-        return Err(wire::rejected("mergeRequests.nodes"));
-    }
-    let expected: BTreeSet<_> = expected_iids.iter().copied().collect();
+    let (nodes, expected) = expected_merge_request_nodes(response, repository, expected_iids)?;
     let mut states = BTreeMap::new();
     for node in nodes {
-        let iid = wire::text(node, "iid")?
-            .parse::<u64>()
-            .map_err(|_| wire::rejected("mergeRequests.nodes.iid"))?;
-        let iid = checked_pr_number(iid)?;
-        if !expected.contains(&iid) || states.contains_key(&iid) {
+        let iid = expected_node_iid(node, &expected)?;
+        if states.contains_key(&iid) {
             return Err(wire::rejected("mergeRequests.nodes.iid"));
         }
         let connection = wire::object(node, "reviewers")?;

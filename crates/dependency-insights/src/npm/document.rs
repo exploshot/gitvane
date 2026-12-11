@@ -3,18 +3,19 @@ use std::fmt;
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::dependency_insights::MAX_DEPENDENCY_PATH_BYTES;
 
 pub const MAX_NPM_DOCUMENT_BYTES: usize = 4_194_304;
 pub const MAX_NPM_DOCUMENT_DEPTH: usize = 64;
 pub const MAX_NPM_DOCUMENT_NODES: usize = 100_000;
 pub const MAX_NPM_STRING_BYTES: usize = 16_384;
+pub const MAX_NPM_YAML_DOCUMENTS: usize = 4;
 const BUDGET_EXCEEDED: &str = "document exceeds structural budget";
 const INVALID_PATH: &str = "expected a bounded repository-relative file path";
 const EXPECTED_OBJECT: &str = "expected an object";
 const EXPECTED_STRING: &str = "expected a string";
 const DUPLICATE_KEY: &str = "duplicate object key";
 const NON_FINITE_NUMBER: &str = "non-finite number";
+const TOO_MANY_DOCUMENTS: &str = "YAML stream exceeds the document bound";
 
 #[derive(Clone, Copy)]
 pub(super) struct Document<'a> {
@@ -48,12 +49,7 @@ impl Document<'_> {
     }
 
     pub fn validate_path(self, path: &str) -> Result<()> {
-        if path.is_empty()
-            || path.len() > MAX_DEPENDENCY_PATH_BYTES
-            || path.contains(['\\', ':'])
-            || path.chars().any(char::is_control)
-            || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
-        {
+        if !crate::input::validate_dependency_path(path, false) {
             return Err(self.error(INVALID_PATH));
         }
         Ok(())
@@ -70,12 +66,20 @@ impl Document<'_> {
         Ok(value)
     }
 
-    pub fn yaml(self, bytes: &[u8]) -> Result<Value> {
+    pub fn yaml_documents(self, bytes: &[u8]) -> Result<Vec<Value>> {
         self.validate(bytes)?;
         let mut remaining = MAX_NPM_DOCUMENT_NODES;
-        Seed { depth: 0, remaining: &mut remaining }
-            .deserialize(serde_yaml::Deserializer::from_slice(bytes))
-            .map_err(|error| self.error(error))
+        let mut documents = Vec::new();
+        for deserializer in serde_yaml::Deserializer::from_slice(bytes) {
+            if documents.len() == MAX_NPM_YAML_DOCUMENTS {
+                return Err(self.error(TOO_MANY_DOCUMENTS));
+            }
+            let value = Seed { depth: 0, remaining: &mut remaining }
+                .deserialize(deserializer)
+                .map_err(|error| self.error(error))?;
+            documents.push(value);
+        }
+        Ok(documents)
     }
 
     pub fn object(self, value: &Value) -> Result<&Map<String, Value>> {

@@ -1,0 +1,31 @@
+mod agents;
+mod app_shell;
+mod ci_insights;
+mod dashboard;
+mod diff_images;
+mod feedback;
+mod hover_card;
+mod pull_request_commands;
+mod pull_requests;
+mod repository;
+mod review;
+mod settings;
+mod status_footer;
+
+pub use agents::AgentsView;
+pub use app_shell::AppShell;
+pub use ci_insights::spawn_ci_insights;
+pub use dashboard::{ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView};
+pub use feedback::FeedbackView;
+pub(crate) use hover_card::{
+    CardOpened, dependency_card_host, dependency_token_hover, drive_hover_card,
+};
+pub use pull_request_commands::{pull_request_command_work, spawn_pull_request_command};
+pub use pull_requests::{
+    AccountsRestored, AccountsSettingsRequested, LocalPullRequestRequested, PlanStackRequested,
+    PullRequestPanel, RepositoryActionRequested, ReviewRequested,
+};
+pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
+pub use review::{ReviewEvent, ReviewView};
+pub use settings::{ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView};
+pub use status_footer::StatusFooter;

@@ -11,6 +11,7 @@ const SERVER_NODE: &str = "server-node";
 const CLIENT_NODE: &str = "client-node";
 const SERVER_PEER: u64 = 1;
 const CLIENT_PEER: u64 = 2;
+const MERGE_PEER: u64 = 3;
 const FOREIGN_REF_PEER: &str = "00000000000000ff";
 
 struct MemoryVault(Mutex<Option<Vec<u8>>>);
@@ -82,7 +83,7 @@ fn plant_foreign_ref(path: &str) -> String {
 }
 
 fn merged_nodes(path: &str) -> Vec<String> {
-    let merged = GraphDocument::new(u64::MAX).unwrap();
+    let merged = GraphDocument::new(MERGE_PEER).unwrap();
     for update in read_team_document_updates(path, DOCUMENT).unwrap().updates {
         merged.merge(&update.bytes).unwrap();
     }

@@ -32,8 +32,8 @@ fn guest_git_merge_preparation_remains_scannable_before_cleanup() {
         .arg(concat!(
             "import sys; from pathlib import Path; ",
             "sys.path.insert(0, sys.argv[1]); ",
-            "from test_guest_setup_overlay import staged_guest_git_fixture; ",
-            "staged_guest_git_fixture(Path(sys.argv[2]))"
+            "from test_guest_setup_overlay import staged_entry_fixture; ",
+            "staged_entry_fixture(Path(sys.argv[2]))"
         ))
         .arg(repository.join("tools/ci/tests"))
         .arg(temporary.path())
@@ -41,7 +41,7 @@ fn guest_git_merge_preparation_remains_scannable_before_cleanup() {
         .expect("run actual guest merge copy helper");
     assert!(prepared.status.success(), "{}", String::from_utf8_lossy(&prepared.stderr));
     let root = temporary.path().join("worktree");
-    let staged = Path::new(".gitvane-agent-merge-123-1/next/.gitvane-guest-git");
+    let staged = Path::new(".gitvane-agent-merge-123-1/next/tracked");
     assert!(root.join(staged).join("objects/aa/object").is_file());
     let held = File::open(&root).expect("held worktree");
     let device = held.metadata().expect("worktree identity").dev();
@@ -49,7 +49,7 @@ fn guest_git_merge_preparation_remains_scannable_before_cleanup() {
         .expect("guest merge preparation must pass the live share check");
     assert!(directories.len() >= 2);
     assert!(directories.contains_key(&staged.join("objects/aa")));
-    assert!(directories.contains_key(Path::new(".gitvane-guest-git/objects/aa")));
+    assert!(directories.contains_key(Path::new("tracked/objects/aa")));
 }
 
 #[test]

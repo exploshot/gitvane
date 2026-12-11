@@ -100,7 +100,7 @@ pub async fn post_back_local_thread(
             Ok(_) => {}
             Err(Error::OutboxIdempotencyKeyAlreadySent { .. }) => {
                 document.record_posted(&request.local_id, &idempotency_key)?;
-                persist_thread_document(&store, &key, &document)?;
+                persist_thread_document(&store, &key, document).await?;
                 return Ok(ReplayReport::default());
             }
             Err(error) => return Err(error),
@@ -112,13 +112,13 @@ pub async fn post_back_local_thread(
     let sent = replayed.as_ref().is_ok_and(|report| report.sent.contains(&idempotency_key));
     if sent {
         document.record_posted(&request.local_id, &idempotency_key)?;
-        persist_thread_document(&store, &key, &document)?;
+        persist_thread_document(&store, &key, document).await?;
     }
     replayed
 }
 
 pub async fn open_local_thread(
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     linked: &LinkedAccount,
     number: u64,
     path: String,
@@ -149,6 +149,6 @@ pub async fn open_local_thread(
             comments: vec![ThreadComment { external_id: None, author, body }],
         },
     )?;
-    persist_thread_document(store, &key, &document)?;
+    persist_thread_document(store, &key, document).await?;
     Ok(local_id)
 }

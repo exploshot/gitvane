@@ -69,7 +69,7 @@ fn parse_verdict(text: &str) -> Result<ReviewVerdict, String> {
 
 fn review(target: &Target, branch: &str) -> Result<BranchReview, Failure> {
     let local = target.local()?;
-    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let store = std::sync::Arc::new(store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?);
     Ok(BranchReview::open(store, &local.admission()?, branch)?)
 }
 
@@ -104,7 +104,7 @@ pub async fn run(command: BranchReviewCommand, target: &Target) -> Result<Output
 fn snapshot_text(snapshot: &BranchReviewSnapshot) -> String {
     let mut text = format!("{} {}\n", snapshot.branch, snapshot.head);
     for verdict in &snapshot.verdicts {
-        text.push_str(&format!("{} {}\n", verdict.reviewer, verdict.verdict));
+        text.push_str(&format!("{} {}\n", verdict.reviewer, verdict.verdict.as_str()));
     }
     for thread in &snapshot.threads {
         let state = if thread.resolved { RESOLVED_STATE } else { OPEN_STATE };

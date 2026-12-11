@@ -7,9 +7,11 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor, ReviewAnchor};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
-    CommentMeta, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, ReviewVerdict, Schema,
-    TeamDocument, ThreadAnchor, Threads,
+    CommentMeta, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
+    ThreadAnchor, Threads,
 };
+
+pub use team_docs::ReviewVerdict;
 
 use crate::repository_scope::RepositoryAdmission;
 use crate::team_identity::device_identity;
@@ -42,7 +44,7 @@ pub struct BranchReviewThread {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchReviewVerdict {
     pub reviewer: String,
-    pub verdict: &'static str,
+    pub verdict: ReviewVerdict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -57,7 +59,7 @@ pub struct BranchReviewSnapshot {
 }
 
 pub struct BranchReview {
-    store: SqlStore,
+    store: Arc<SqlStore>,
     root: String,
     path: String,
     branch: String,
@@ -149,7 +151,7 @@ fn digest_id(parts: &[&str]) -> Result<String> {
 
 impl BranchReview {
     pub fn open(
-        store: SqlStore,
+        store: Arc<SqlStore>,
         admission: &Arc<RepositoryAdmission>,
         branch: &str,
     ) -> Result<Self> {
@@ -231,7 +233,7 @@ impl BranchReview {
             .load::<ReviewState>()?
             .verdicts(&head)?
             .into_iter()
-            .map(|(reviewer, verdict)| BranchReviewVerdict { reviewer, verdict: verdict.as_str() })
+            .map(|(reviewer, verdict)| BranchReviewVerdict { reviewer, verdict })
             .collect();
         Ok(BranchReviewSnapshot {
             branch: self.branch.clone(),

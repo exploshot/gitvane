@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px};
+use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
 
 use super::provider_review::{
     ReviewGutters, action_button as header_action, action_group, grouped_actions, loading_panes,
@@ -43,7 +43,12 @@ fn comment(thread: usize, position: usize, view: &ThreadCommentView) -> Div {
         .child(plain_comment_body(local_review_comment_body_id(thread, position), &view.body))
 }
 
-fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Div {
+pub fn review_thread(
+    index: usize,
+    view: &ThreadView,
+    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
     let resolve_label = if view.resolved { copy::REOPEN } else { copy::LOCAL_REVIEW_RESOLVE };
     let id = local_review_thread_id(index);
     let selector_id = id.clone();
@@ -60,10 +65,7 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                     pressable(
                         div().child(SharedString::from(view.location.clone())),
                         id,
-                        press(action_click(
-                            on_action,
-                            LocalReviewAction::SelectThread(view.id.clone()),
-                        )),
+                        press(on_select),
                     )
                     .debug_selector(move || selector_id.to_string()),
                 )
@@ -78,15 +80,8 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                         .child({
                             let resolve_id = local_review_resolve_id(index);
                             let selector_id = resolve_id.clone();
-                            text_action(
-                                resolve_id,
-                                resolve_label,
-                                press(action_click(
-                                    on_action,
-                                    LocalReviewAction::ToggleResolved(view.id.clone()),
-                                )),
-                            )
-                            .debug_selector(move || selector_id.to_string())
+                            text_action(resolve_id, resolve_label, press(on_toggle))
+                                .debug_selector(move || selector_id.to_string())
                         }),
                 ),
         )
@@ -302,9 +297,14 @@ fn comments(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
         .gap_1()
         .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
-        .children(
-            view.threads.iter().enumerate().map(|(index, view)| thread(index, view, on_action)),
-        )
+        .children(view.threads.iter().enumerate().map(|(index, view)| {
+            review_thread(
+                index,
+                view,
+                action_click(on_action, LocalReviewAction::SelectThread(view.id.clone())),
+                action_click(on_action, LocalReviewAction::ToggleResolved(view.id.clone())),
+            )
+        }))
         .child(field(view, 2, LocalReviewField::Reply, on_action))
         .child(button_row(vec![send_reply_button()], view.busy, on_action))
 }

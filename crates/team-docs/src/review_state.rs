@@ -38,6 +38,15 @@ pub enum ReviewVerdict {
     RequestChanges,
 }
 
+impl serde::Serialize for ReviewVerdict {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 impl ReviewVerdict {
     const ALL: [Self; 3] = [Self::Approve, Self::Comment, Self::RequestChanges];
 

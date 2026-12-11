@@ -76,7 +76,7 @@ const fn action(
     ActionSpec { action, key, label, needs_repository }
 }
 
-const ACTIONS: [ActionSpec; 11] = [
+const ACTIONS: [ActionSpec; 12] = [
     action(
         PaletteAction::RepositorySettings,
         "action-repository-settings",
@@ -119,6 +119,12 @@ const ACTIONS: [ActionSpec; 11] = [
         PaletteAction::LaunchWorker,
         "action-launch-worker",
         copy::PALETTE_ACTION_LAUNCH_WORKER,
+        true,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::BranchReview),
+        "action-branch-review",
+        copy::PALETTE_ACTION_BRANCH_REVIEW,
         true,
     ),
     action(

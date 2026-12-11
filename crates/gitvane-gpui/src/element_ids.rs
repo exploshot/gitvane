@@ -2992,3 +2992,20 @@ const REVISION_BROWSER_ROW_PREFIX: &str = "revision-browser-row-";
 pub fn revision_browser_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVISION_BROWSER_ROW_PREFIX}{index}"))
 }
+pub const BRANCH_REVIEW_PANEL_SELECTOR: &str = "branch-review-panel";
+pub const BRANCH_REVIEW_CLOSE_ID: &str = "branch-review-close";
+pub const BRANCH_REVIEW_LOAD_ID: &str = "branch-review-load";
+pub const BRANCH_REVIEW_OPEN_THREAD_ID: &str = "branch-review-open-thread";
+pub const BRANCH_REVIEW_REPLY_ID: &str = "branch-review-reply";
+pub const BRANCH_REVIEW_SLUG_BRANCH: &str = "branch";
+pub const BRANCH_REVIEW_SLUG_PATH: &str = "path";
+pub const BRANCH_REVIEW_SLUG_LINE: &str = "line";
+pub const BRANCH_REVIEW_SLUG_BODY: &str = "body";
+const BRANCH_REVIEW_FIELD_PREFIX: &str = "branch-review-field-";
+const BRANCH_REVIEW_VERDICT_PREFIX: &str = "branch-review-verdict-";
+pub fn branch_review_field_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{BRANCH_REVIEW_FIELD_PREFIX}{slug}"))
+}
+pub fn branch_review_verdict_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{BRANCH_REVIEW_VERDICT_PREFIX}{slug}"))
+}

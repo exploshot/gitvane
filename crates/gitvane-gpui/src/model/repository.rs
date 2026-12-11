@@ -1252,6 +1252,7 @@ pub enum RepositorySurface {
     Stack,
     HistoryPurge,
     Releases,
+    BranchReview,
     Settings,
     Stashes,
     Worktrees,

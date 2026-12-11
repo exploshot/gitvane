@@ -7,6 +7,7 @@ mod agent_runs;
 mod agent_task_draft;
 mod blame;
 mod branch_contains;
+mod branch_review;
 mod check_log;
 mod check_log_parse;
 mod ci_insights;
@@ -174,6 +175,10 @@ pub use agent_task_draft::{
 };
 pub use blame::{BlameCommit, BlameLine, BlameModel};
 pub use branch_contains::{BRANCH_CONTAINS_DEBOUNCE, ContainsFilter, contains_revision};
+pub use branch_review::{
+    BranchReviewAction, BranchReviewField, BranchReviewModel, BranchReviewRefusal,
+    BranchReviewWrite,
+};
 pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,

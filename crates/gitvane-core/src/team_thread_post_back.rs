@@ -81,7 +81,7 @@ pub async fn post_back_local_thread(
             .await?;
         }
     } else {
-        store
+        let enqueued = store
             .enqueue_outbox(
                 pull_request_id.clone(),
                 OutboxEnqueue {
@@ -95,7 +95,16 @@ pub async fn post_back_local_thread(
                 },
                 SystemClock.unix_seconds()?,
             )
-            .await?;
+            .await;
+        match enqueued {
+            Ok(_) => {}
+            Err(Error::OutboxDuplicateIdempotencyKey { .. }) => {
+                document.record_posted(&request.local_id, &idempotency_key)?;
+                persist_thread_document(&store, &key, &document)?;
+                return Ok(ReplayReport::default());
+            }
+            Err(error) => return Err(error),
+        }
     }
     let environment = ProviderEnvironment::from_store(Arc::clone(&store), caller)?;
     let replayed =

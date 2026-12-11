@@ -262,7 +262,7 @@ impl AttributedGraph {
                 return Err(rejected(TeamDocumentRejection::UnknownChange));
             }
             if self.reverted.contains(&target) {
-                return Err(rejected(TeamDocumentRejection::AlreadyReverted));
+                return Ok(());
             }
         }
         let mut inverse = Vec::with_capacity(change.ops.len());
@@ -274,6 +274,9 @@ impl AttributedGraph {
         }
         if let Some(target) = change.reverts {
             self.reverted.insert(target);
+            if let Some(original) = self.entries.get(&target).and_then(|e| e.change.reverts) {
+                self.reverted.remove(&original);
+            }
         }
         self.log.push(id);
         self.entries.insert(id, LoggedChange { change, inverse });

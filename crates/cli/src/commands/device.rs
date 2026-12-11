@@ -70,13 +70,13 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
             let text = changes
                 .iter()
                 .map(|change| {
-                    format!(
-                        "{} {} {} {}\n",
-                        change.id,
-                        change.device,
-                        change.agent.as_deref().unwrap_or("-"),
-                        if change.reverted { "reverted" } else { "active" }
-                    )
+                    let state = if change.reverted { "reverted" } else { "active" };
+                    match &change.agent {
+                        Some(agent) => {
+                            format!("{} {} {} {}\n", change.id, change.device, agent, state)
+                        }
+                        None => format!("{} {} {}\n", change.id, change.device, state),
+                    }
                 })
                 .collect::<String>();
             Output::new(CHANGES_COMMAND, &changes, text)

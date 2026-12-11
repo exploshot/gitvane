@@ -9,6 +9,7 @@ use gitvane_core::repository_pull_requests::{
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{Error, Result};
 use shared_types::durable::SurfaceDensity;
+use shared_types::outbox::ReplayReport;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{
@@ -380,6 +381,14 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
         PrSyncSummary::Unsupported => 0,
     };
     SyncOutcome { notice, reload, failed, skipped }
+}
+
+pub fn replay_held(report: ReplayReport) -> Result<()> {
+    if report.conflicts.is_empty() && report.uncertain.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: copy::OUTBOX_REPLAY_HELD.to_owned() })
+    }
 }
 
 pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {

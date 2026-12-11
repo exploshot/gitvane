@@ -223,9 +223,8 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
     fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
         Box::pin(async move {
             match self.deliver(entry).await {
-                Err(Error::ProviderRefused { .. } | Error::ProviderPermissionDenied { .. }) => {
-                    Ok(SendOutcome::Rejected)
-                }
+                Err(Error::ProviderRefused { .. }) => Ok(SendOutcome::Invalid),
+                Err(Error::ProviderPermissionDenied { .. }) => Ok(SendOutcome::Rejected),
                 outcome => outcome,
             }
         })

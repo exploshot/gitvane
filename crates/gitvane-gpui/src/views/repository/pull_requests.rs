@@ -616,14 +616,7 @@ impl RepositoryView {
         let replaying =
             self.runtime.replay_repository_outbox(repository, provider_account_id.clone());
         self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
-            let held = outcome.and_then(|report| {
-                if report.conflicts.is_empty() && report.uncertain.is_empty() {
-                    Ok(())
-                } else {
-                    Err(Error::Validation { reason: copy::OUTBOX_REPLAY_HELD.to_owned() })
-                }
-            });
-            if let Err(error) = held {
+            if let Err(error) = outcome.and_then(crate::model::replay_held) {
                 view.report_operation_error(copy::OUTBOX_REPLAY_FAILED, &error, cx);
             }
         });

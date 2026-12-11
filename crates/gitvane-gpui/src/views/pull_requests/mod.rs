@@ -36,10 +36,10 @@ use crate::model::{
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
     PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView,
     PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
-    RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState,
-    SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
-    has_review_targets, is_browsable, local_pull_request_count, pull_request_notices,
-    review_targets, sync_failure_detail,
+    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
+    escape_step, filter_chips, has_review_targets, is_browsable, local_pull_request_count,
+    pull_request_notices, review_targets, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
@@ -159,6 +159,7 @@ pub struct PullRequestPanel {
     drag: Option<SplitDrag>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
+    offline: RepositoryOfflineMarks,
 }
 
 #[derive(Clone, Copy)]
@@ -208,6 +209,7 @@ impl PullRequestPanel {
             drag: None,
             bar: PullRequestBarState::default(),
             ci: None,
+            offline: RepositoryOfflineMarks::new(),
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -313,6 +315,7 @@ impl PullRequestPanel {
         self.multiplan.selected = false;
         self.local_selected = false;
         self.rebuild();
+        self.refresh_offline_marks(cx);
         cx.notify();
     }
 
@@ -450,7 +453,30 @@ impl PullRequestPanel {
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();
+        self.refresh_offline_marks(cx);
         cx.notify();
+    }
+
+    pub(crate) fn refresh_offline_marks(&mut self, cx: &mut Context<Self>) {
+        let PullRequestCardState::Ready(view) = &self.state else {
+            return;
+        };
+        let mut repositories: Vec<(String, String)> = view
+            .groups
+            .iter()
+            .flat_map(|group| &group.rows)
+            .map(|row| (row.connection_id.clone(), row.repository_remote_id.clone()))
+            .collect();
+        repositories.sort();
+        repositories.dedup();
+        let work = self.runtime.offline_marks(repositories);
+        self.spawn_tracked(None, work, cx, |panel, outcome, cx| match outcome {
+            Ok(marks) => {
+                panel.offline = marks;
+                cx.notify();
+            }
+            Err(error) => panel.report_error(copy::OFFLINE_LOAD_FAILED, &error, cx),
+        });
     }
 
     fn mark_unavailable(&mut self, cx: &mut Context<Self>) {
@@ -942,6 +968,8 @@ impl Render for PullRequestPanel {
             selected: self.selected.as_deref(),
             scroll: &self.scroll,
             multiplan_body: multiplan.or(local_body),
+            offline: &self.offline,
+            now_seconds: self.now_seconds,
         };
         let loading = matches!(self.state, PullRequestCardState::Loading);
         let hidden = matches!(self.state, PullRequestCardState::Hidden);

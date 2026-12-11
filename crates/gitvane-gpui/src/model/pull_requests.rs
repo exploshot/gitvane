@@ -64,6 +64,22 @@ pub struct OfflineMark {
 
 pub type OfflineMarks = std::collections::HashMap<u64, OfflineMark>;
 
+pub type RepositoryOfflineMarks = std::collections::HashMap<(String, String), OfflineMarks>;
+
+pub fn row_offline_texts(
+    marks: &RepositoryOfflineMarks,
+    row: &PullRequestRowView,
+    now_seconds: i64,
+) -> Vec<String> {
+    marks
+        .get(&(row.connection_id.clone(), row.repository_remote_id.clone()))
+        .and_then(|repository| repository.get(&row.number))
+        .map(|mark| mark.texts(now_seconds))
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
 impl OfflineMark {
     pub fn texts(&self, now_seconds: i64) -> Vec<String> {
         [

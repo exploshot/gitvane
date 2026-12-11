@@ -5,7 +5,9 @@ use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 
 use crate::atoms::{ClickHandler, caps_title, viewport_rows};
 use crate::element_ids::PR_BROWSER_ID;
-use crate::model::{PrDensity, PullRequestRowView, reveal_span};
+use crate::model::{
+    PrDensity, PullRequestRowView, RepositoryOfflineMarks, reveal_span, row_offline_texts,
+};
 use crate::molecules::{PullRequestRowOptions, pull_request_row};
 use crate::theme;
 
@@ -91,6 +93,8 @@ pub fn pull_request_browser(
     groups: &[BrowserGroup<'_>],
     selected: Option<&str>,
     shows_repository: bool,
+    offline: &RepositoryOfflineMarks,
+    now_seconds: i64,
     scroll: &ScrollHandle,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> Stateful<Div> {
@@ -115,7 +119,10 @@ pub fn pull_request_browser(
                     let handler = on_row(row);
                     pull_request_row(
                         row,
-                        PullRequestRowOptions::dashboard(shows_repository, density),
+                        PullRequestRowOptions {
+                            offline: row_offline_texts(offline, row, now_seconds),
+                            ..PullRequestRowOptions::dashboard(shows_repository, density)
+                        },
                         selected == Some(row.key.as_str()),
                         move |event, window, cx| handler(event, window, cx),
                     )

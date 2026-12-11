@@ -259,13 +259,14 @@ impl RepositoryView {
             return;
         };
         let runtime = self.runtime.clone();
+        let owner = repository.clone();
         self.spawn_tracked(
             None,
             async move { runtime.offline_marks(repository).await },
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(marks) if view.repository_pull_requests.admits(generation) => {
-                    view.repository_pull_requests.set_offline(marks);
+                    view.repository_pull_requests.set_offline(&owner, marks);
                 }
                 Err(error) if view.repository_pull_requests.admits(generation) => {
                     view.report_operation_error(copy::OFFLINE_LOAD_FAILED, &error, cx);

@@ -402,6 +402,7 @@ pub enum OpenCount {
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     offline: OfflineMarks,
+    offline_owner: Option<(String, String)>,
     gate: LoadGate,
     loading: bool,
     body: Option<RepositoryPullRequestsBody>,
@@ -901,6 +902,7 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_load(&mut self) -> u64 {
+        self.repository = None;
         self.sync_wanted = false;
         self.state_views.clear();
         self.open_backfill = false;
@@ -1044,6 +1046,7 @@ impl RepositoryPullRequestsModel {
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.repository = None;
             self.offline.clear();
+            self.offline_owner = None;
             self.state_views.clear();
             self.clear_preview();
             self.views.apply(None);
@@ -1094,11 +1097,10 @@ impl RepositoryPullRequestsModel {
         let (targets, bases) = preview_inputs(&linked.page.items)?;
         self.preview.set_targets(targets);
         self.comparison.bases = bases;
-        if !self.repository.as_ref().is_some_and(|previous| {
-            previous.connection_id == linked.repository.connection_id
-                && previous.remote_id == linked.repository.remote_id
-        }) {
+        let owner = (linked.repository.connection_id.clone(), linked.repository.remote_id.clone());
+        if self.offline_owner.as_ref() != Some(&owner) {
             self.offline.clear();
+            self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
         self.sync_wanted = needs_sync(&linked.page.freshness);
@@ -1128,8 +1130,10 @@ impl RepositoryPullRequestsModel {
         })
     }
 
-    pub fn set_offline(&mut self, marks: OfflineMarks) {
-        self.offline = marks;
+    pub fn set_offline(&mut self, repository: &ProviderRepository, marks: OfflineMarks) {
+        if self.is_linked_to(repository) {
+            self.offline = marks;
+        }
     }
 
     pub fn offline(&self) -> &OfflineMarks {

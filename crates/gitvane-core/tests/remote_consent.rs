@@ -599,7 +599,7 @@ async fn preview_refuses_a_discovered_host_whose_artifact_was_rejected() {
 }
 
 #[tokio::test]
-async fn preview_keeps_an_unloaded_unrejected_host_unsupported() {
+async fn preview_reports_the_artifact_missing_for_an_unloaded_unrejected_host() {
     let fixture = Fixture::new();
     let service = fixture.rejecting_service(
         vec![fixture.other_target_artifact()],
@@ -609,7 +609,9 @@ async fn preview_keeps_an_unloaded_unrejected_host_unsupported() {
         service.preview(target(), fixture.ssh_binary.clone(), fixture.known_hosts.clone()).await;
     assert!(matches!(
         result,
-        Err(ConsentPreviewFailure::Discovery(RemoteConnectError::UnsupportedHost))
+        Err(ConsentPreviewFailure::Discovery(RemoteConnectError::Protocol(
+            Error::RemoteDaemonArtifactMissing { target },
+        ))) if target == host_target().as_str()
     ));
 }
 

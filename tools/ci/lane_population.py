@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import platform
 import re
 import subprocess
 import sys
@@ -218,6 +219,8 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 1847),
     'gitvane-cli': ('gitvane_cli_integration', 1561),
 }
+AARCH64_MACHINES = ('aarch64', 'arm64')
+AARCH64_LINUX_CONSOLIDATED_TESTS = {'agents': 582}
 MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2492, 'shared-types': 524, 'workspace-runtime': 1850, 'gitvane-cli': 1561}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1873}
 ADDITIONAL_TESTS = (
@@ -398,6 +401,9 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/repository_settings': 'd170f89f945961436f7ad0ffea806721d6f9ee4fd8932fdbe5b44073871f8906',
     'gitvane-gpui/no_inline_banners': '7b15449890c0833cc49ce67f9201e24de771ad5caa121ad91319bb6096c1fceb',
     'gitvane-gpui/splitter_paint': 'f0be1325e51286afbaab870838f0e034d53eaae931569a5669811961a5b3f5d0',
+}
+AARCH64_LINUX_NAME_DIGESTS = {
+    'agents': '86e143f43203de09f8a140025b6ad0a277889fb0657682c83edc79855f9acb84',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': 'a23671b67d045fa15015ad064e6f99d0d85aaabd7e5c80cfc577b587b9ea99c7',
@@ -755,6 +761,10 @@ def assert_restored_commit_row_tests(names):
         raise ValueError(f'git-engine: commit row tests differ from approved inventory: missing {missing}, extra {extra}')
 
 
+def is_aarch64_linux():
+    return sys.platform == 'linux' and platform.machine() in AARCH64_MACHINES
+
+
 def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
     arguments = ['--locked', '-p', package]
     if features is not None:
@@ -771,6 +781,8 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
                 unfiltered = CONSOLIDATED_TESTS[package][1]
                 filtered = FILTERED_TESTS[package][1]
                 expected -= unfiltered - filtered
+    elif is_aarch64_linux() and package in AARCH64_LINUX_CONSOLIDATED_TESTS:
+        expected = AARCH64_LINUX_CONSOLIDATED_TESTS[package]
     output = cargo(arguments, launcher)
     names = DISCOVERED_TEST.findall(output)
     summaries = DISCOVERED_SUMMARY.findall(output)
@@ -802,6 +814,8 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
         if sys.platform == 'darwin':
             expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
+        elif is_aarch64_linux():
+            expected_digest = AARCH64_LINUX_NAME_DIGESTS.get(identity, expected_digest)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
         added = set(ADDED_TEST_NAMES.get(package, ())) if inventory == package else set()

@@ -1,8 +1,7 @@
 use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
-    ListLocalReviewThreadsOutcome, LocalPullRequestId, LocalReviewAuthor,
-    OpenLocalPullRequestOutcome, create_local_pull_request, list_local_review_threads,
+    LocalPullRequestId, OpenLocalPullRequestOutcome, create_local_pull_request,
     open_local_pull_request,
 };
 use git2::{Oid, Repository, Signature, Time};
@@ -30,6 +29,7 @@ use workspace_runtime::local_agent_review::{
     start_local_agent_review,
 };
 use workspace_runtime::local_review_quality::LocalReviewSnapshotRead;
+use workspace_runtime::local_review_threads::ReviewThreads;
 use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -205,15 +205,10 @@ async fn unavailable_settlement_lock_preserves_pending_suggestion_and_git_thread
     .expect("suggestion read")
     .expect("suggestion exists");
     assert!(matches!(saved.state, LocalAgentSuggestionState::Pending));
-    let threads = list_local_review_threads(
-        &path,
-        &LocalPullRequestId::parse(ID).expect("review ID"),
-        &record.revision_oid,
-    )
-    .expect("threads");
-    let ListLocalReviewThreadsOutcome::Listed { threads, .. } = threads else {
-        panic!("thread listing unavailable")
-    };
+    let threads = ReviewThreads::open(&store, &path, &LocalPullRequestId::parse(ID).expect("id"))
+        .expect("threads")
+        .threads()
+        .expect("thread list");
     assert!(threads.is_empty());
 }
 
@@ -285,8 +280,14 @@ async fn retry_reconciles_a_thread_created_before_sql_settlement() {
     .expect("review");
     let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
     assert!(matches!(
-        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
-            .expect("thread"),
+        accept_local_agent_suggestion(
+            &store,
+            &path,
+            ID,
+            &record.revision_oid,
+            &report.suggestions[0]
+        )
+        .expect("thread"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     let request = settlement(&record.revision_oid, &report.suggestions[0].id, true);
@@ -327,8 +328,14 @@ async fn retry_carries_pending_anchor_when_head_changes_elsewhere() {
     .expect("review");
     let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
     assert!(matches!(
-        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
-            .expect("thread"),
+        accept_local_agent_suggestion(
+            &store,
+            &path,
+            ID,
+            &record.revision_oid,
+            &report.suggestions[0]
+        )
+        .expect("thread"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     let after_thread =
@@ -388,8 +395,14 @@ async fn retry_marks_only_changed_pending_anchor_stale() {
     let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
     assert_eq!(report.suggestions.len(), 3);
     assert!(matches!(
-        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
-            .expect("thread"),
+        accept_local_agent_suggestion(
+            &store,
+            &path,
+            ID,
+            &record.revision_oid,
+            &report.suggestions[0]
+        )
+        .expect("thread"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     let after_thread =
@@ -449,8 +462,14 @@ async fn rejection_requires_the_pinned_pr_to_exist_at_the_expected_revision() {
     let LocalAgentReviewOutcome::Available(report) = outcome else { panic!("review unavailable") };
     let request = settlement(&record.revision_oid, &report.suggestions[0].id, false);
     assert!(matches!(
-        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
-            .expect("thread"),
+        accept_local_agent_suggestion(
+            &store,
+            &path,
+            ID,
+            &record.revision_oid,
+            &report.suggestions[0]
+        )
+        .expect("thread"),
         LocalAgentSuggestionOutcome::Accepted
     ));
     assert!(matches!(
@@ -522,37 +541,28 @@ async fn fake_reviewer_pins_revision_and_accepts_only_validated_suggestion() {
     };
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].suggestions.len(), 1);
-    let accepted =
-        accept_local_agent_suggestion(&path, ID, &record.revision_oid, &report.suggestions[0])
-            .expect("accept");
+    let accepted = accept_local_agent_suggestion(
+        &store,
+        &path,
+        ID,
+        &record.revision_oid,
+        &report.suggestions[0],
+    )
+    .expect("accept");
     assert!(matches!(
         accepted,
         shared_types::local_agent_review::LocalAgentSuggestionOutcome::Accepted
     ));
-    let threads = list_local_review_threads(
-        &path,
-        &LocalPullRequestId::parse(ID).expect("id"),
-        &record.revision_oid,
-    )
-    .expect("threads");
-    assert!(matches!(threads, ListLocalReviewThreadsOutcome::Refused(_)));
-    let reopened = open_local_pull_request(&path, &LocalPullRequestId::parse(ID).expect("id"))
-        .expect("reopen local PR");
-    let OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
-        panic!("local PR missing after acceptance")
-    };
-    let threads = list_local_review_threads(
-        &path,
-        &LocalPullRequestId::parse(ID).expect("id"),
-        &reopened.revision_oid,
-    )
-    .expect("accepted threads");
-    let ListLocalReviewThreadsOutcome::Listed { threads, .. } = threads else {
-        panic!("accepted thread missing")
-    };
+    let threads = ReviewThreads::open(&store, &path, &LocalPullRequestId::parse(ID).expect("id"))
+        .expect("accepted threads")
+        .threads()
+        .expect("thread list");
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].anchor.file_path, FILE);
-    assert!(matches!(&threads[0].comments[0].author, LocalReviewAuthor::Agent { .. }));
+    assert!(matches!(
+        &threads[0].comments[0].author,
+        shared_types::LocalReviewAuthor::Agent { .. }
+    ));
     let stale = start_local_agent_review(&fake, &store, request).await.expect("stale review");
     assert!(matches!(
         stale,
@@ -718,6 +728,8 @@ const UNKNOWN_ID: &str = "review-missing";
 #[tokio::test]
 async fn local_review_reads_complete_while_a_mutation_holds_the_repository() {
     let (_directory, path, record) = fixture();
+    let data_directory = tempfile::tempdir().expect("data directory");
+    let review_store = Arc::new(store::open_app_sql_store(data_directory.path()).expect("store"));
     let scope = Arc::new(RepositoryScope::default());
     let identity =
         repository_identity_from_directory(std::path::Path::new(&path)).expect("identity");
@@ -753,13 +765,14 @@ async fn local_review_reads_complete_while_a_mutation_holds_the_repository() {
         let scope = Arc::clone(&scope);
         let scheduler = scheduler.clone();
         let path = std::path::PathBuf::from(&path);
+        let review_store = Arc::clone(&review_store);
         async move {
             tokio::time::timeout(
                 HELD_DEADLINE,
                 execute_read(
                     scope,
                     &scheduler,
-                    ReadServices::default(),
+                    ReadServices { review_store: Some(review_store), ..ReadServices::default() },
                     path,
                     operation,
                     None,

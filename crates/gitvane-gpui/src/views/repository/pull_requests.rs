@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
@@ -13,7 +14,10 @@ use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
 use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows};
+
+use crate::atoms::{
+    ActionHandler, SearchKey, scrolled_rows, search_key, typing_in_field, viewport_rows,
+};
 use crate::copy;
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, REPO_PR_FACET_FILTER_ID, REPO_PR_SEARCH_ID,
@@ -30,7 +34,7 @@ use crate::model::{
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
-    PullRequestDetail, RepositoryHeaderInputs, RepositoryPullRequestsHandler,
+    OutboxConflicts, PullRequestDetail, RepositoryHeaderInputs, RepositoryPullRequestsHandler,
     RepositoryPullRequestsView, pull_request_detail, pull_request_detail_empty,
     pull_request_detail_pane, repository_pull_request_header, repository_pull_requests_panel,
 };
@@ -38,6 +42,7 @@ use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use providers::avatar::AvatarOrigin;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 impl RepositoryView {
     pub(super) fn pull_requests_action(
@@ -70,6 +75,7 @@ impl RepositoryView {
                 if let Some((repository, number)) = self.repository_pull_requests.select(number) {
                     self.load_ci_insights(repository, number, cx);
                 }
+                self.load_outbox(cx);
             }
             RepositoryPullRequestsAction::Preview(side, action) => {
                 self.preview_action(side, action, cx)
@@ -300,6 +306,7 @@ impl RepositoryView {
             move |view, outcome, cx| match outcome {
                 Ok(marks) if view.repository_pull_requests.admits(generation) => {
                     view.repository_pull_requests.set_offline(&owner, marks);
+                    view.load_outbox(cx);
                 }
                 Err(error) if view.repository_pull_requests.admits(generation) => {
                     view.report_operation_error(copy::OFFLINE_LOAD_FAILED, &error, cx);
@@ -814,10 +821,53 @@ impl RepositoryView {
                 {
                     self.load_ci_insights(repository, number, cx);
                 }
+                self.load_outbox(cx);
             }
             PullRequestKey::FocusSearch => self.focus_surface_search(cx),
         }
         cx.notify();
+    }
+
+    fn load_outbox(&mut self, cx: &mut Context<Self>) {
+        let generation = self.outbox.begin();
+        let model = &self.repository_pull_requests;
+        let Some(row) = model
+            .selected_row()
+            .filter(|row| model.offline().get(&row.number).is_some_and(|mark| mark.conflicts > 0))
+        else {
+            return;
+        };
+        let work = self.runtime.outbox_entries(
+            row.connection_id.clone(),
+            row.repository_remote_id.clone(),
+            row.number,
+        );
+        self.spawn_tracked(None, work, cx, move |view, outcome, cx| {
+            if !view.outbox.admits(generation) {
+                return;
+            }
+            match outcome {
+                Ok(entries) => view.outbox.set(&entries),
+                Err(error) => view.report_operation_error(copy::OUTBOX_LOAD_FAILED, &error, cx),
+            }
+        });
+    }
+
+    fn resolve_outbox(&mut self, operation: PullRequestSnapshotOperation, cx: &mut Context<Self>) {
+        let Some(row) = self.repository_pull_requests.selected_row() else {
+            return;
+        };
+        let work = self.runtime.resolve_outbox(
+            row.connection_id.clone(),
+            row.repository_remote_id.clone(),
+            operation,
+        );
+        self.spawn_tracked(copy::JOB_RESOLVING_OUTBOX, work, cx, |view, outcome, cx| {
+            if let Err(error) = outcome {
+                view.report_operation_error(copy::OUTBOX_RESOLVE_FAILED, &error, cx);
+            }
+            view.refresh_offline_marks(cx);
+        });
     }
 
     fn load_ci_insights(
@@ -958,6 +1008,11 @@ impl RepositoryView {
     }
 
     pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
+            Rc::new(move |operation, cx| {
+                entity.update(cx, |view, cx| view.resolve_outbox(operation, cx))
+            });
         let model = &self.repository_pull_requests;
         let preview = model.preview_panel();
         let comparison = model.comparison_view();
@@ -970,6 +1025,7 @@ impl RepositoryView {
                     comparison: comparison.as_ref(),
                     bar: model.bar().view(true),
                     confirmation: model.bar().confirmation(row),
+                    outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
                 },
                 &self.pull_requests_handler(cx),
             ),

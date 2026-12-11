@@ -1,7 +1,7 @@
 use shared_errors::{Error, Result};
 use shared_types::{
     LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalPullRequestRecord,
-    LocalPullRequestState, LocalReviewAuthor, LocalReviewThread,
+    LocalPullRequestState, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
 };
 use workspace_runtime::local_agent_review::ReviewCancel;
 
@@ -240,15 +240,27 @@ fn author_label(author: &LocalReviewAuthor) -> String {
     }
 }
 
-fn thread_view(thread: &LocalReviewThread, selected: bool) -> ThreadView {
-    ThreadView {
-        id: thread.id.clone(),
-        location: format!(
+fn thread_location(thread: &LocalReviewThread) -> String {
+    match thread.anchor_outcome {
+        LocalReviewAnchorOutcome::Orphaned { .. } => format!(
+            "{}{}{}",
+            thread.anchor.file_path,
+            copy::LOCAL_REVIEW_OUTDATED_SEPARATOR,
+            copy::REVIEW_THREADS_OUTDATED
+        ),
+        _ => format!(
             "{}{}{}",
             thread.anchor.file_path,
             copy::LOCAL_REVIEW_LINE_SEPARATOR,
             thread.anchor.line_start
         ),
+    }
+}
+
+fn thread_view(thread: &LocalReviewThread, selected: bool) -> ThreadView {
+    ThreadView {
+        id: thread.id.clone(),
+        location: thread_location(thread),
         resolved: thread.resolved,
         selected,
         comments: thread

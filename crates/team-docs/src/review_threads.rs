@@ -1,4 +1,6 @@
+use serde::{Deserialize, Serialize};
 use shared_errors::{Result, TeamDocumentRejection};
+use shared_types::{DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor, ReviewAnchor};
 
 use crate::document::{
     ContainerShape, Schema, TeamDocument, TeamDocumentKind, join, require_identifier, require_text,
@@ -8,55 +10,208 @@ use crate::rejected;
 
 const THREADS: &str = "threads";
 const COMMENTS: &str = "comments";
+const COMMENT_META: &str = "comment_meta";
 const RESOLVED: &str = "resolved";
+const STRUCTURED_ANCHOR_OPEN: char = '{';
+const FLAT_ANCHOR_SEPARATOR: char = ':';
+const THREADS_SCHEMA_VERSION: u32 = 2;
+const LEGACY_LINE_OUT_OF_RANGE: &str = "legacy anchor line is out of range";
+pub const MAX_REVIEW_THREADS: usize = 64;
+pub const MAX_COMMENTS_PER_THREAD: usize = 32;
+pub const MAX_COMMENT_BODY_BYTES: usize = 2 * 1024;
 
 pub struct Threads;
 
 impl Schema for Threads {
     const KIND: TeamDocumentKind = TeamDocumentKind::Threads;
+    const VERSION: u32 = THREADS_SCHEMA_VERSION;
     const CONTAINERS: &'static [ContainerShape] = &[
         ContainerShape { name: THREADS, parts: 2, position_last: false, allowed_last: &[] },
         ContainerShape { name: COMMENTS, parts: 4, position_last: false, allowed_last: &[] },
+        ContainerShape { name: COMMENT_META, parts: 3, position_last: false, allowed_last: &[] },
         ContainerShape { name: RESOLVED, parts: 1, position_last: false, allowed_last: &[] },
     ];
 }
 
 pub type ReviewThreadDocument = TeamDocument<Threads>;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ThreadAnchor {
+    pub anchor: ReviewAnchor,
+    pub outcome: LocalReviewAnchorOutcome,
+}
+
+impl ThreadAnchor {
+    pub fn kept(anchor: ReviewAnchor) -> Self {
+        Self { anchor, outcome: LocalReviewAnchorOutcome::Kept }
+    }
+
+    pub fn encode(&self) -> Result<String> {
+        serde_json::to_string(self).map_err(|_| rejected(TeamDocumentRejection::Encode))
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        if text.starts_with(STRUCTURED_ANCHOR_OPEN) {
+            serde_json::from_str(text).map_err(|_| rejected(TeamDocumentRejection::MalformedRecord))
+        } else {
+            Self::parse_flat(text)
+        }
+    }
+
+    fn parse_flat(text: &str) -> Result<Self> {
+        let malformed = || rejected(TeamDocumentRejection::MalformedRecord);
+        let (head, place) = text.split_once(FLAT_ANCHOR_SEPARATOR).ok_or_else(malformed)?;
+        let (path, line) = place.rsplit_once(FLAT_ANCHOR_SEPARATOR).ok_or_else(malformed)?;
+        let line: u64 = line.parse().map_err(|_| malformed())?;
+        let (line, outcome) = match u32::try_from(line) {
+            Ok(line) => (line, LocalReviewAnchorOutcome::Kept),
+            Err(_) => (
+                0,
+                LocalReviewAnchorOutcome::Orphaned { reason: LEGACY_LINE_OUT_OF_RANGE.to_owned() },
+            ),
+        };
+        Ok(Self {
+            outcome,
+            anchor: ReviewAnchor {
+                file_path: path.to_owned(),
+                side: DiffSide::New,
+                line_start: line,
+                line_end: line,
+                base_oid: head.to_owned(),
+                head_oid: head.to_owned(),
+                context_hash: String::new(),
+                target_hash: String::new(),
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommentMeta {
+    pub created_at: i64,
+    pub kind: LocalReviewAuthor,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThreadComment {
     pub id: String,
     pub author: String,
     pub body: String,
+    pub meta: Option<CommentMeta>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThread {
     pub id: String,
-    pub anchors: Vec<String>,
+    pub anchors: Vec<ThreadAnchor>,
     pub resolved: bool,
     pub comments: Vec<ReviewThreadComment>,
 }
 
+fn require_body(body: &str) -> Result<()> {
+    require_text(body)?;
+    if body.len() > MAX_COMMENT_BODY_BYTES {
+        return Err(rejected(TeamDocumentRejection::BodyTooLarge));
+    }
+    Ok(())
+}
+
 impl ReviewThreadDocument {
-    pub fn open_thread(&self, thread: &str, anchor: &str) -> Result<()> {
+    pub fn open_thread(&self, thread: &str, anchor: &ThreadAnchor) -> Result<()> {
         require_identifier(thread)?;
-        require_text(anchor)?;
-        self.put(THREADS, &join(&[thread, anchor]))?;
+        let open = self.threads()?;
+        if open.iter().any(|existing| existing.id == thread) {
+            return Err(rejected(TeamDocumentRejection::DuplicateThread));
+        }
+        if open.len() >= MAX_REVIEW_THREADS {
+            return Err(rejected(TeamDocumentRejection::ThreadLimit));
+        }
+        self.put(THREADS, &join(&[thread, &anchor.encode()?]))?;
         self.commit();
         Ok(())
     }
 
-    pub fn add_comment(&self, thread: &str, comment: &str, author: &str, body: &str) -> Result<()> {
+    pub fn add_comment(
+        &self,
+        thread: &str,
+        comment: &str,
+        author: &str,
+        body: &str,
+        meta: &CommentMeta,
+    ) -> Result<()> {
         require_identifier(comment)?;
         require_identifier(author)?;
-        require_text(body)?;
-        if !self.threads()?.iter().any(|open| open.id == thread) {
+        require_body(body)?;
+        let open = self.threads()?;
+        let Some(found) = open.iter().find(|open| open.id == thread) else {
             return Err(rejected(TeamDocumentRejection::MissingParent));
+        };
+        if found.comments.iter().any(|existing| existing.id == comment) {
+            return Err(rejected(TeamDocumentRejection::DuplicateComment));
         }
-        self.put(COMMENTS, &join(&[thread, comment, author, body]))?;
+        if found.comments.len() >= MAX_COMMENTS_PER_THREAD {
+            return Err(rejected(TeamDocumentRejection::CommentLimit));
+        }
+        self.write_comment(thread, comment, author, body, meta)?;
         self.commit();
         Ok(())
+    }
+
+    pub fn import_thread(&self, thread: &ReviewThread) -> Result<()> {
+        require_identifier(&thread.id)?;
+        let open = self.threads()?;
+        if open.iter().any(|existing| existing.id == thread.id) {
+            return Err(rejected(TeamDocumentRejection::DuplicateThread));
+        }
+        if open.len() >= MAX_REVIEW_THREADS {
+            return Err(rejected(TeamDocumentRejection::ThreadLimit));
+        }
+        if thread.anchors.is_empty() {
+            return Err(rejected(TeamDocumentRejection::MalformedRecord));
+        }
+        if thread.comments.len() > MAX_COMMENTS_PER_THREAD {
+            return Err(rejected(TeamDocumentRejection::CommentLimit));
+        }
+        let mut written = Vec::with_capacity(thread.comments.len());
+        for comment in &thread.comments {
+            require_identifier(&comment.id)?;
+            require_identifier(&comment.author)?;
+            require_body(&comment.body)?;
+            let meta = comment
+                .meta
+                .as_ref()
+                .ok_or_else(|| rejected(TeamDocumentRejection::MalformedRecord))?;
+            written.push((comment, meta));
+        }
+        let anchors =
+            thread.anchors.iter().map(|anchor| anchor.encode()).collect::<Result<Vec<_>>>()?;
+        for anchor in &anchors {
+            self.put(THREADS, &join(&[&thread.id, anchor]))?;
+        }
+        for (comment, meta) in written {
+            self.write_comment(&thread.id, &comment.id, &comment.author, &comment.body, meta)?;
+        }
+        if thread.resolved {
+            self.put(RESOLVED, &thread.id)?;
+        }
+        self.commit();
+        Ok(())
+    }
+
+    fn write_comment(
+        &self,
+        thread: &str,
+        comment: &str,
+        author: &str,
+        body: &str,
+        meta: &CommentMeta,
+    ) -> Result<()> {
+        let encoded =
+            serde_json::to_string(meta).map_err(|_| rejected(TeamDocumentRejection::Encode))?;
+        self.put(COMMENTS, &join(&[thread, comment, author, body]))?;
+        self.put(COMMENT_META, &join(&[thread, comment, &encoded]))
     }
 
     pub fn set_resolved(&self, thread: &str, resolved: bool) -> Result<()> {
@@ -70,10 +225,9 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
-    pub fn add_thread_anchor(&self, thread: &str, anchor: &str) -> Result<()> {
+    pub fn add_thread_anchor(&self, thread: &str, anchor: &ThreadAnchor) -> Result<()> {
         require_identifier(thread)?;
-        require_text(anchor)?;
-        self.put(THREADS, &join(&[thread, anchor]))?;
+        self.put(THREADS, &join(&[thread, &anchor.encode()?]))?;
         self.commit();
         Ok(())
     }
@@ -83,26 +237,41 @@ impl ReviewThreadDocument {
         let comment_keys = self.keys(COMMENTS);
         let comments =
             comment_keys.iter().map(|key| split::<4>(key)).collect::<Result<Vec<_>>>()?;
+        let meta_keys = self.keys(COMMENT_META);
+        let metas = meta_keys.iter().map(|key| split::<3>(key)).collect::<Result<Vec<_>>>()?;
         let mut threads: Vec<ReviewThread> = Vec::new();
         for key in self.keys(THREADS) {
-            let [id, anchor] = split::<2>(&key)?;
+            let [id, encoded] = split::<2>(&key)?;
+            let anchor = ThreadAnchor::parse(encoded)?;
             if let Some(thread) = threads.last_mut().filter(|thread| thread.id == id) {
-                thread.anchors.push(anchor.to_owned());
+                thread.anchors.push(anchor);
                 continue;
             }
-            threads.push(ReviewThread {
-                id: id.to_owned(),
-                anchors: vec![anchor.to_owned()],
-                resolved: resolved.binary_search_by(|found| found.as_str().cmp(id)).is_ok(),
-                comments: comments
-                    .iter()
-                    .filter(|[thread, _, _, _]| *thread == id)
-                    .map(|[_, comment, author, body]| ReviewThreadComment {
+            let thread_comments = comments
+                .iter()
+                .filter(|[thread, _, _, _]| *thread == id)
+                .map(|[_, comment, author, body]| {
+                    let meta = metas
+                        .iter()
+                        .find(|[thread, found, _]| *thread == id && found == comment)
+                        .map(|[_, _, encoded]| {
+                            serde_json::from_str::<CommentMeta>(encoded)
+                                .map_err(|_| rejected(TeamDocumentRejection::MalformedRecord))
+                        })
+                        .transpose()?;
+                    Ok(ReviewThreadComment {
                         id: (*comment).to_owned(),
                         author: (*author).to_owned(),
                         body: (*body).to_owned(),
+                        meta,
                     })
-                    .collect(),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            threads.push(ReviewThread {
+                id: id.to_owned(),
+                anchors: vec![anchor],
+                resolved: resolved.binary_search_by(|found| found.as_str().cmp(id)).is_ok(),
+                comments: thread_comments,
             });
         }
         Ok(threads)

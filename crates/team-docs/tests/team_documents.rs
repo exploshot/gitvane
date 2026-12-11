@@ -22,13 +22,30 @@ fn exchange<S: team_docs::Schema>(
     second.merge(&first.all_updates()?)
 }
 
+fn anchor() -> team_docs::ThreadAnchor {
+    team_docs::ThreadAnchor::kept(shared_types::ReviewAnchor {
+        file_path: "src/a.rs".to_owned(),
+        side: shared_types::DiffSide::New,
+        line_start: 10,
+        line_end: 10,
+        base_oid: "b".to_owned(),
+        head_oid: "h".to_owned(),
+        context_hash: String::new(),
+        target_hash: String::new(),
+    })
+}
+
+fn meta() -> team_docs::CommentMeta {
+    team_docs::CommentMeta { created_at: 1, kind: shared_types::LocalReviewAuthor::Human }
+}
+
 #[test]
 fn threads_converge() -> Result<()> {
     let (first, second) = replicas!(ReviewThreadDocument);
-    first.open_thread("t1", "src/a.rs:10")?;
+    first.open_thread("t1", &anchor())?;
     exchange(&first, &second)?;
-    first.add_comment("t1", "c1", "ann", "from first")?;
-    second.add_comment("t1", "c2", "bob", "from second")?;
+    first.add_comment("t1", "c1", "ann", "from first", &meta())?;
+    second.add_comment("t1", "c2", "bob", "from second", &meta())?;
     second.set_resolved("t1", true)?;
     exchange(&first, &second)?;
     let threads = first.threads()?;
@@ -36,7 +53,7 @@ fn threads_converge() -> Result<()> {
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].comments.len(), 2);
     assert!(threads[0].resolved);
-    assert!(first.add_comment("missing", "c3", "ann", "x").is_err());
+    assert!(first.add_comment("missing", "c3", "ann", "x", &meta()).is_err());
     Ok(())
 }
 

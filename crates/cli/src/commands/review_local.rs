@@ -403,7 +403,6 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
                         &path,
                         sql.as_ref(),
                         request,
-                        git_engine::GitEnvironmentPolicy::HonourCaller,
                     ))
                 })
                 .await;

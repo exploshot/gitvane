@@ -19,7 +19,10 @@ pub use document::{
 pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
 pub use read_marks::{ReadMarks, ReadMarksDocument};
 pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};
-pub use review_threads::{ReviewThread, ReviewThreadComment, ReviewThreadDocument, Threads};
+pub use review_threads::{
+    CommentMeta, MAX_COMMENT_BODY_BYTES, MAX_COMMENTS_PER_THREAD, MAX_REVIEW_THREADS, ReviewThread,
+    ReviewThreadComment, ReviewThreadDocument, ThreadAnchor, Threads,
+};
 pub use threads::{
     PostBackRequest, ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
 };

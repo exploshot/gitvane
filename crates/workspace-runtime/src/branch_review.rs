@@ -4,8 +4,12 @@ use providers::contract::time::{Clock, SystemClock};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_types::{DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor, ReviewAnchor};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
-use team_docs::{NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument, Threads};
+use team_docs::{
+    CommentMeta, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
+    ThreadAnchor, Threads,
+};
 
 pub use team_docs::ReviewVerdict;
 
@@ -13,7 +17,10 @@ use crate::repository_scope::RepositoryAdmission;
 use crate::team_identity::device_identity;
 
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
-const ANCHOR_SEPARATOR: char = ':';
+const LOCAL_PULL_REQUEST_SCOPE_PREFIX: &str = "local-pull-request:";
+const LINE_OUT_OF_RANGE: &str = "review line is out of range";
+const PLACE_SEPARATOR: char = ':';
+const UNANCHORED_HASH: &str = "";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const BRANCH_TOO_LONG: &str = "branch name is too long";
 const MAX_BRANCH_BYTES: usize = 128;
@@ -58,19 +65,68 @@ pub struct BranchReview {
     branch: String,
 }
 
-fn scoped_name<S: Schema>(root: &str, branch: &str) -> String {
-    let prefix = S::KIND.document_prefix();
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewScope {
+    Branch { root: String, branch: String },
+    LocalPullRequest { root: String, id: String },
+}
+
+impl ReviewScope {
+    fn key(&self) -> (&str, String) {
+        match self {
+            Self::Branch { root, branch } => (root, branch.clone()),
+            Self::LocalPullRequest { root, id } => {
+                (root, format!("{LOCAL_PULL_REQUEST_SCOPE_PREFIX}{id}"))
+            }
+        }
+    }
+}
+
+fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
+    let (root, key) = scope.key();
+    scoped_document_name(S::KIND.document_prefix(), root, &key)
+}
+
+pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {
     let digits = git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH - prefix.len() - 1;
-    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(branch).finalize();
+    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
     let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
     name.truncate(prefix.len() + 1 + digits);
     name
 }
 
-fn split_anchor(anchor: &str) -> Result<(&str, &str)> {
-    anchor
-        .split_once(ANCHOR_SEPARATOR)
-        .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })
+pub(crate) fn load_scoped<S: Schema>(
+    store: &SqlStore,
+    scope: &ReviewScope,
+) -> Result<TeamDocument<S>> {
+    let name = scoped_name::<S>(scope);
+    let document = TeamDocument::new(fresh_team_document_peer()?)?;
+    for stored in list_team_changes(store, &name)? {
+        document.merge(&stored)?;
+    }
+    Ok(document)
+}
+
+pub(crate) fn persist_scoped<S: Schema>(
+    store: &SqlStore,
+    scope: &ReviewScope,
+    document: &TeamDocument<S>,
+) -> Result<()> {
+    let name = scoped_name::<S>(scope);
+    merge_team_snapshot(store, &name, |stored| {
+        for update in stored {
+            document.merge(update)?;
+        }
+        document.snapshot()
+    })
+}
+
+fn human_meta() -> Result<CommentMeta> {
+    Ok(CommentMeta { created_at: SystemClock.unix_seconds()?, kind: LocalReviewAuthor::Human })
+}
+
+fn place_of(anchor: &ReviewAnchor) -> String {
+    format!("{}{PLACE_SEPARATOR}{}", anchor.file_path, anchor.line_start)
 }
 
 fn readable_text(
@@ -126,36 +182,33 @@ impl BranchReview {
         let source = git_engine::RevisionBlobSource::open(&self.path)?;
         let head_reader = source.revision(&head)?;
         for thread in document.threads()? {
-            let anchors = thread
-                .anchors
-                .iter()
-                .map(|anchor| split_anchor(anchor))
-                .collect::<Result<Vec<_>>>()?;
-            let place = match anchors.iter().find(|(bound, _)| *bound == head) {
-                Some((_, place)) => (*place).to_owned(),
+            let place = match thread.anchors.iter().find(|stored| stored.anchor.head_oid == head) {
+                Some(current)
+                    if matches!(current.outcome, LocalReviewAnchorOutcome::Orphaned { .. }) =>
+                {
+                    outdated_threads += 1;
+                    continue;
+                }
+                Some(current) => place_of(&current.anchor),
                 None => {
                     let mut available = None;
-                    for (bound, place) in &anchors {
-                        if source.has_commit(bound)? {
-                            available = Some((*bound, *place));
+                    for stored in &thread.anchors {
+                        if source.has_commit(&stored.anchor.head_oid)? {
+                            available = Some(stored);
                             break;
                         }
                     }
-                    let Some((bound, place)) = available else {
+                    let Some(stored) = available else {
                         stale_threads += 1;
                         continue;
                     };
-                    let Some(moved) = self.reconcile(&source, &head_reader, &head, bound, place)?
-                    else {
+                    let Some(moved) = self.reconcile(&source, &head_reader, &head, stored)? else {
                         outdated_threads += 1;
                         continue;
                     };
-                    document.add_thread_anchor(
-                        &thread.id,
-                        &format!("{head}{ANCHOR_SEPARATOR}{moved}"),
-                    )?;
+                    document.add_thread_anchor(&thread.id, &moved)?;
                     reanchored_threads += 1;
-                    moved
+                    place_of(&moved.anchor)
                 }
             };
             threads.push(BranchReviewThread {
@@ -198,15 +251,15 @@ impl BranchReview {
         source: &git_engine::RevisionBlobSource,
         head_reader: &git_engine::RevisionBlobReader<'_>,
         head: &str,
-        bound: &str,
-        place: &str,
-    ) -> Result<Option<String>> {
-        let malformed = || Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord };
-        let (path, line) = place.rsplit_once(ANCHOR_SEPARATOR).ok_or_else(malformed)?;
-        let line: u64 = line.parse().map_err(|_| malformed())?;
-        let Ok(line) = u32::try_from(line) else {
+        stored: &ThreadAnchor,
+    ) -> Result<Option<ThreadAnchor>> {
+        let bound = stored.anchor.head_oid.as_str();
+        let path = stored.anchor.file_path.as_str();
+        if stored.anchor.side != DiffSide::New
+            || matches!(stored.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
+        {
             return Ok(None);
-        };
+        }
         let Some(text) = readable_text(&source.revision(bound)?, path)? else {
             return Ok(None);
         };
@@ -214,9 +267,9 @@ impl BranchReview {
         let anchor = match git_engine::build_anchor(
             &git_engine::AnchorRequest {
                 file_path: path,
-                side: shared_types::DiffSide::New,
-                line_start: line,
-                line_end: line,
+                side: DiffSide::New,
+                line_start: stored.anchor.line_start,
+                line_end: stored.anchor.line_end,
                 base_oid: bound,
                 head_oid: bound,
             },
@@ -243,10 +296,11 @@ impl BranchReview {
             next: next.as_ref(),
         })?;
         Ok(match resolution {
-            shared_types::AnchorResolution::Exact { anchor }
-            | shared_types::AnchorResolution::Relocated { anchor, .. } => {
-                Some(format!("{}{ANCHOR_SEPARATOR}{}", anchor.file_path, anchor.line_start))
-            }
+            shared_types::AnchorResolution::Exact { anchor } => Some(ThreadAnchor::kept(anchor)),
+            shared_types::AnchorResolution::Relocated { anchor, .. } => Some(ThreadAnchor {
+                anchor,
+                outcome: LocalReviewAnchorOutcome::Moved { previous: stored.anchor.clone() },
+            }),
             shared_types::AnchorResolution::Orphaned { .. } => None,
         })
     }
@@ -256,13 +310,24 @@ impl BranchReview {
             return Err(Error::Validation { reason: EMPTY_PATH.to_owned() });
         }
         let head = self.head()?;
-        let anchor = format!("{head}{ANCHOR_SEPARATOR}{path}{ANCHOR_SEPARATOR}{line}");
+        let line = u32::try_from(line)
+            .map_err(|_| Error::Validation { reason: LINE_OUT_OF_RANGE.to_owned() })?;
+        let anchor = ThreadAnchor::kept(ReviewAnchor {
+            file_path: path.to_owned(),
+            side: DiffSide::New,
+            line_start: line,
+            line_end: line,
+            base_oid: head.clone(),
+            head_oid: head.clone(),
+            context_hash: UNANCHORED_HASH.to_owned(),
+            target_hash: UNANCHORED_HASH.to_owned(),
+        });
         let author = self.reviewer()?;
-        let thread = digest_id(&[&head, &anchor, &author])?;
+        let thread = digest_id(&[&head, path, &line.to_string(), &author])?;
         let comment = digest_id(&[&thread, &author, body])?;
         let document = self.load::<Threads>()?;
         document.open_thread(&thread, &anchor)?;
-        document.add_comment(&thread, &comment, &author, body)?;
+        document.add_comment(&thread, &comment, &author, body, &human_meta()?)?;
         self.persist(&document)?;
         Ok(thread)
     }
@@ -272,7 +337,7 @@ impl BranchReview {
         let comment = digest_id(&[thread, &author, body])?;
         let document = self.load::<Threads>()?;
         self.require_current_thread(&document, thread)?;
-        document.add_comment(thread, &comment, &author, body)?;
+        document.add_comment(thread, &comment, &author, body, &human_meta()?)?;
         self.persist(&document)?;
         Ok(comment)
     }
@@ -297,7 +362,8 @@ impl BranchReview {
         let current = document.threads()?.iter().any(|open| {
             open.id == thread
                 && open.anchors.iter().any(|anchor| {
-                    anchor.split_once(ANCHOR_SEPARATOR).is_some_and(|(bound, _)| bound == head)
+                    anchor.anchor.head_oid == head
+                        && !matches!(anchor.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
                 })
         });
         if current {
@@ -311,22 +377,15 @@ impl BranchReview {
         Ok(device_identity(&self.store)?.device_id)
     }
 
+    fn scope(&self) -> ReviewScope {
+        ReviewScope::Branch { root: self.root.clone(), branch: self.branch.clone() }
+    }
+
     fn load<S: Schema>(&self) -> Result<TeamDocument<S>> {
-        let name = scoped_name::<S>(&self.root, &self.branch);
-        let document = TeamDocument::new(fresh_team_document_peer()?)?;
-        for stored in list_team_changes(&self.store, &name)? {
-            document.merge(&stored)?;
-        }
-        Ok(document)
+        load_scoped(&self.store, &self.scope())
     }
 
     fn persist<S: Schema>(&self, document: &TeamDocument<S>) -> Result<()> {
-        let name = scoped_name::<S>(&self.root, &self.branch);
-        merge_team_snapshot(&self.store, &name, |stored| {
-            for update in stored {
-                document.merge(update)?;
-            }
-            document.snapshot()
-        })
+        persist_scoped(&self.store, &self.scope(), document)
     }
 }

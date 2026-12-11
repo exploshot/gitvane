@@ -200,6 +200,7 @@ impl DashboardSession {
                 runtime.clone(),
                 Arc::new(|_| Ok(())),
             ))),
+            review_store: Some(Arc::clone(&store)),
         };
         let watches = RepositoryWatchHub::new(runtime);
         let source = RuntimeDashboardSource {

@@ -1,6 +1,7 @@
 use crate::agent_runs::RunServices;
+use crate::local_review_threads::ReviewThreads;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
+use git_engine::{LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, JobCancellationCause, Result};
@@ -13,7 +14,9 @@ use shared_types::local_agent_review::{
     LocalAgentReviewReport, LocalAgentSuggestion, LocalAgentSuggestionOutcome,
     LocalAgentSuggestionState, SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
-use shared_types::{DiffFile, DiffLineOrigin, DiffSide, LocalPullRequestRevisionOid};
+use shared_types::{
+    DiffFile, DiffLineOrigin, DiffSide, LocalPullRequestRevisionOid, LocalReviewAnchorOutcome,
+};
 use std::fs::File;
 use std::future::Future;
 use std::path::Path;
@@ -746,6 +749,7 @@ pub async fn load_local_agent_suggestion(
 }
 
 pub fn accept_local_agent_suggestion(
+    store: &store::SqlStore,
     repository_path: &str,
     local_pull_request_id: &str,
     expected_revision_oid: &str,
@@ -789,27 +793,24 @@ pub fn accept_local_agent_suggestion(
         ));
     }
     let id = git_engine::LocalPullRequestId::parse(local_pull_request_id)?;
-    let request = git_engine::CreateLocalReviewThreadRequest {
-        id,
-        expected_revision_oid: expected_revision_oid.to_owned(),
+    let request = shared_types::CreateLocalReviewThreadRequest {
+        repository_path: repository_path.to_owned(),
+        local_pull_request_id: shared_types::LocalPullRequestId::new(local_pull_request_id),
+        expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
         thread_id: suggestion.id.clone(),
         comment_id: format!("{}{COMMENT_ID_SUFFIX}", suggestion.id),
-        author: git_engine::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() },
+        author: shared_types::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() },
         body,
         created_at: now_ms()? / MILLIS_PER_SECOND,
         file_path: suggestion.file_path.clone(),
         side: suggestion.side,
         line: suggestion.line,
     };
-    match git_engine::create_local_review_thread(
-        repository_path,
-        &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )? {
-        git_engine::LocalReviewThreadMutationOutcome::Updated { .. } => {
+    match ReviewThreads::open(store, repository_path, &id)?.create(&request)? {
+        shared_types::LocalReviewThreadMutationOutcome::Updated { .. } => {
             Ok(LocalAgentSuggestionOutcome::Accepted)
         }
-        git_engine::LocalReviewThreadMutationOutcome::Refused(_) => Ok(
+        shared_types::LocalReviewThreadMutationOutcome::Refused { .. } => Ok(
             LocalAgentSuggestionOutcome::Unavailable(LocalAgentReviewAvailability::RevisionChanged),
         ),
     }
@@ -843,26 +844,28 @@ fn suggestion_body(suggestion: &LocalAgentSuggestion) -> String {
 }
 
 fn existing_suggestion_thread(
+    store: &store::SqlStore,
     repository_path: &str,
     id: &git_engine::LocalPullRequestId,
-    revision: &str,
     suggestion: &LocalAgentSuggestion,
 ) -> std::result::Result<Option<bool>, LocalAgentReviewAvailability> {
-    let listed = git_engine::list_local_review_threads(repository_path, id, revision)
-        .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
-    let ListLocalReviewThreadsOutcome::Listed { threads, .. } = listed else {
-        return Err(LocalAgentReviewAvailability::RevisionChanged);
-    };
+    let threads = ReviewThreads::open(store, repository_path, id)
+        .and_then(|opened| opened.threads())
+        .map_err(|error| match error {
+            Error::Store { .. } => LocalAgentReviewAvailability::StorageUnavailable,
+            _ => LocalAgentReviewAvailability::RepositoryUnavailable,
+        })?;
     Ok(threads.into_iter().find(|thread| thread.id == suggestion.id).map(|thread| {
         thread.anchor.file_path == suggestion.file_path
             && thread.anchor.side == suggestion.side
             && thread.anchor.line_start == suggestion.line
             && thread.anchor.line_end == suggestion.line
+            && !matches!(thread.anchor_outcome, LocalReviewAnchorOutcome::Orphaned { .. })
             && thread.comments.first().is_some_and(|comment| {
                 comment.id == format!("{}{COMMENT_ID_SUFFIX}", suggestion.id)
                     && comment.body == suggestion_body(suggestion)
                     && comment.author
-                        == git_engine::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() }
+                        == shared_types::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() }
             })
     }))
 }
@@ -1007,12 +1010,7 @@ pub async fn settle_admitted_local_agent_suggestion(
         Err(reason) => return Ok(unavailable(reason)),
     };
     if request.accept && matches!(&suggestion.state, LocalAgentSuggestionState::Accepted) {
-        return match existing_suggestion_thread(
-            repository_path,
-            &id,
-            &record.revision_oid,
-            &suggestion,
-        ) {
+        return match existing_suggestion_thread(store, repository_path, &id, &suggestion) {
             Ok(Some(true)) => Ok(LocalAgentSuggestionOutcome::Accepted),
             Ok(Some(false) | None) => {
                 Ok(unavailable(LocalAgentReviewAvailability::SuggestionUnavailable))
@@ -1024,12 +1022,7 @@ pub async fn settle_admitted_local_agent_suggestion(
         return Ok(unavailable(LocalAgentReviewAvailability::SuggestionUnavailable));
     }
     if request.accept {
-        let existing = match existing_suggestion_thread(
-            repository_path,
-            &id,
-            &record.revision_oid,
-            &suggestion,
-        ) {
+        let existing = match existing_suggestion_thread(store, repository_path, &id, &suggestion) {
             Ok(existing) => existing,
             Err(reason) => return Ok(unavailable(reason)),
         };
@@ -1043,6 +1036,7 @@ pub async fn settle_admitted_local_agent_suggestion(
                     return Ok(unavailable(LocalAgentReviewAvailability::RevisionChanged));
                 }
                 let accepted = match accept_local_agent_suggestion(
+                    store,
                     repository_path,
                     id.as_str(),
                     &record.revision_oid,

@@ -18,6 +18,7 @@ pub const LOCAL_REVIEW_THREADS_EMPTY: &str = "No review threads.";
 pub const LOCAL_REVIEW_AUTHOR_YOU: &str = "You";
 pub const LOCAL_REVIEW_HEADER_SEPARATOR: &str = " · ";
 pub const LOCAL_REVIEW_LINE_SEPARATOR: &str = ":";
+pub const LOCAL_REVIEW_OUTDATED_SEPARATOR: &str = " ";
 pub const LOCAL_REVIEW_FAILED_SEPARATOR: &str = ", ";
 pub const LOCAL_REVIEW_CHECK_NONE: &str = "No check run for this head.";
 pub const LOCAL_REVIEW_CHECK_NOT_RUN: &str = "Checks have not run.";

@@ -27,7 +27,6 @@ pub enum LocalMergeRefusal {
     ChecksRed { failed: Vec<String> },
     ChecksNotRun,
     UnresolvedThreads { count: u64 },
-    ThreadStateUnavailable,
     CheckStateUnavailable,
     Missing,
     NotOpen,

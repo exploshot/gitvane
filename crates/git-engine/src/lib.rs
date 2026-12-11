@@ -100,6 +100,7 @@ pub use structural_policy::StructuralPolicy;
 mod ref_write;
 mod submodules;
 mod suggestion_apply;
+mod team_document_refs;
 pub use suggestion_apply::apply_suggestion;
 mod subtrees;
 mod tag_sort;
@@ -370,6 +371,11 @@ pub use subtrees::{
     subtree_source,
 };
 pub use tags::{create_tag, delete_tag, list_tags};
+pub use team_document_refs::{
+    SkippedTeamDocumentRef, TeamDocumentReads, TeamDocumentUpdate, fetch_team_documents,
+    publish_team_document, push_team_document, read_team_document_updates, seed_team_document_ref,
+    team_document_ref_name,
+};
 pub use tree_search::{
     GrepMatch, GrepReport, MAX_GREP_MATCHES, MAX_TREE_ENTRIES, TreeEntry, grep_tree, list_tree,
 };

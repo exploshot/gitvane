@@ -332,6 +332,8 @@ mod subtrees;
 mod suggestion_apply;
 #[path = "../tags.rs"]
 mod tags;
+#[path = "../team_document_transport.rs"]
+mod team_document_transport;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
 #[allow(dead_code)]

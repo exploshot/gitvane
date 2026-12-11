@@ -203,17 +203,23 @@ where
         .await
 }
 
-struct LazyPublication<'a> {
+pub(crate) struct LazyPublication<'a> {
     gate: &'a dyn MutationAdmission,
     admission: Arc<RepositoryAdmission>,
     held: std::cell::RefCell<Option<Box<dyn HeldPublication>>>,
 }
 impl<'a> LazyPublication<'a> {
-    fn new(gate: &'a dyn MutationAdmission, admission: Arc<RepositoryAdmission>) -> Self {
+    pub(crate) fn new(
+        gate: &'a dyn MutationAdmission,
+        admission: Arc<RepositoryAdmission>,
+    ) -> Self {
         Self { gate, admission, held: std::cell::RefCell::new(None) }
     }
 
-    fn enter_for(&self, phase: git_engine::TransportCheckpointPhase) -> Result<(), Error> {
+    pub(crate) fn enter_for(
+        &self,
+        phase: git_engine::TransportCheckpointPhase,
+    ) -> Result<(), Error> {
         let acquiring = matches!(
             phase,
             git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate
@@ -227,14 +233,14 @@ impl<'a> LazyPublication<'a> {
         Ok(())
     }
 
-    fn checkpoint(&self) -> Result<(), Error> {
+    pub(crate) fn checkpoint(&self) -> Result<(), Error> {
         match self.held.borrow().as_ref() {
             Some(held) => held.checkpoint(),
             None => Ok(()),
         }
     }
 
-    fn finish(self) -> Result<(), Error> {
+    pub(crate) fn finish(self) -> Result<(), Error> {
         match self.held.into_inner() {
             Some(held) => held.release(),
             None => Ok(()),

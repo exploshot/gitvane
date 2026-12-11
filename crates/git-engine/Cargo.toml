@@ -49,6 +49,7 @@ git2 = { workspace = true, features = ["vendored-libgit2"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+team-docs = { workspace = true }
 openssl = { workspace = true }
 syn = { workspace = true }
 proc-macro2 = { workspace = true }

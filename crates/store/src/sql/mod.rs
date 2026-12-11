@@ -38,6 +38,7 @@ mod records;
 pub(crate) mod repositories;
 pub(crate) mod review_analysis_records;
 pub(crate) mod stack_group;
+pub(crate) mod team_document_peers;
 pub use stack_group::StackGroup;
 mod stack_plan_drafts;
 mod stack_records;

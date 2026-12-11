@@ -1,0 +1,155 @@
+use crate::jobs::{GitOperationKind, GitScheduler};
+use crate::mutations::MutationAdmission;
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use crate::transport::LazyPublication;
+use serde::{Deserialize, Serialize};
+use shared_errors::Error;
+use std::sync::Arc;
+use team_docs::GraphDocument;
+
+const COMMAND_NAME: &str = "team_document_sync";
+const OWN_REF_UNREADABLE: &str = "own team document ref is unreadable";
+const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const SETTLEMENT_OPERATION: &str = "team_document_sync";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TeamDocumentSyncOutcome {
+    pub document: String,
+    pub merged_updates: usize,
+    pub nodes: usize,
+    pub skipped: Vec<String>,
+}
+
+pub struct TeamDocumentSyncRequest {
+    pub remote_name: String,
+    pub document: String,
+    pub peer: u64,
+    pub environment: git_engine::GitEnvironmentPolicy,
+}
+
+#[derive(Serialize)]
+struct SyncIdentity<'a> {
+    remote_name: &'a str,
+    document: &'a str,
+    peer: u64,
+}
+
+pub fn peer_ref_name(peer: u64) -> String {
+    format!("{peer:016x}")
+}
+
+pub async fn sync_team_document(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    scheduler: &GitScheduler,
+    credentials: Arc<dyn git_engine::CredentialSource>,
+    gate: Arc<dyn MutationAdmission>,
+    request: TeamDocumentSyncRequest,
+) -> Result<TeamDocumentSyncOutcome, Error> {
+    let common = admission.common().to_path_buf();
+    let identity = SyncIdentity {
+        remote_name: &request.remote_name,
+        document: &request.document,
+        peer: request.peer,
+    };
+    let job = crate::jobs::mutation_submission_job(crate::jobs::named_job_for_request(
+        COMMAND_NAME,
+        &common,
+        &identity,
+    )?)?;
+    scheduler
+        .run(
+            GitOperationKind::BackgroundTransportMutation,
+            Some(common),
+            Some(job),
+            move |context| {
+                scope.validate_repository_admission(&admission)?;
+                context.checkpoint()?;
+                let path = admission
+                    .canonical()
+                    .to_str()
+                    .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+                let publication = LazyPublication::new(gate.as_ref(), Arc::clone(&admission));
+                let checkpoint = |phase| {
+                    scope.validate_repository_admission(&admission)?;
+                    context.checkpoint()?;
+                    publication.enter_for(phase)?;
+                    publication.checkpoint()
+                };
+                let synced = git_engine::with_repository_binding(
+                    admission.canonical(),
+                    admission.metadata(),
+                    || synchronise(path, &request, credentials.as_ref(), &checkpoint),
+                );
+                match (synced, publication.finish()) {
+                    (Ok(outcome), Ok(())) => Ok(outcome),
+                    (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(error),
+                    (Err(primary), Err(cleanup)) => Err(Error::LeaseSettlement {
+                        operation: SETTLEMENT_OPERATION,
+                        primary: Box::new(primary),
+                        cleanup: Box::new(cleanup),
+                    }),
+                }
+            },
+        )
+        .await
+}
+
+fn merge_reads(
+    document: &GraphDocument,
+    reads: git_engine::TeamDocumentReads,
+    own_ref: &str,
+    skipped: &mut Vec<String>,
+) -> Result<usize, Error> {
+    skipped.extend(
+        reads.skipped.into_iter().map(|entry| format!("{}: {}", entry.ref_name, entry.reason)),
+    );
+    let mut merged = 0;
+    for update in reads.updates {
+        match document.merge(&update.bytes) {
+            Ok(()) => merged += 1,
+            Err(error) if update.ref_name == own_ref => return Err(error),
+            Err(error) => skipped.push(format!("{}: {error}", update.ref_name)),
+        }
+    }
+    Ok(merged)
+}
+
+fn synchronise(
+    path: &str,
+    request: &TeamDocumentSyncRequest,
+    credentials: &dyn git_engine::CredentialSource,
+    checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
+) -> Result<TeamDocumentSyncOutcome, Error> {
+    checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+    let peer = peer_ref_name(request.peer);
+    let document = GraphDocument::new(request.peer)?;
+    let mut skipped = Vec::new();
+    git_engine::fetch_team_documents(path, &request.remote_name, credentials, request.environment)?;
+    git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
+    let own_ref = git_engine::team_document_ref_name(&request.document, &peer)?;
+    let reads = git_engine::read_team_document_updates(path, &request.document)?;
+    if let Some(own) = reads.skipped.iter().find(|entry| entry.ref_name == own_ref) {
+        return Err(Error::Validation {
+            reason: format!("{OWN_REF_UNREADABLE}: {}: {}", own.ref_name, own.reason),
+        });
+    }
+    let merged_updates = merge_reads(&document, reads, &own_ref, &mut skipped)?;
+    git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
+    git_engine::push_team_document(
+        path,
+        &request.remote_name,
+        &request.document,
+        &peer,
+        credentials,
+        checkpoint,
+        request.environment,
+    )?;
+    Ok(TeamDocumentSyncOutcome {
+        document: request.document.clone(),
+        merged_updates,
+        nodes: document.nodes().len(),
+        skipped,
+    })
+}

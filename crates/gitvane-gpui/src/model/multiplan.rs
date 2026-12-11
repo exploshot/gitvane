@@ -11,6 +11,7 @@ use shared_types::multiplan::{
 };
 use shared_types::stack::{Stack, StackDiscoveryState, StackListing};
 use workspace_runtime::multiplan_questions::LOCAL_DECISION_ACTOR;
+use workspace_runtime::pull_request_offline::OfflineSelection;
 
 use gpui::Keystroke;
 
@@ -107,6 +108,8 @@ pub enum MultiplanAction {
     Refresh,
     ToggleNearby(String),
     AddSelected,
+    TakeOffline,
+    ReleaseOffline,
     ToggleGoal,
     EditGoal(String),
     ApplyGoal,
@@ -961,6 +964,28 @@ impl MultiplanTab {
             return Err(invalid(copy::MULTIPLAN_NEEDS_SELECTION));
         }
         Ok((snapshot.multiplan.id.clone(), identities, snapshot.multiplan.revision))
+    }
+
+    pub fn offline_selections(&self) -> Result<Vec<OfflineSelection>> {
+        let selections: Vec<OfflineSelection> = self
+            .loaded_snapshot()?
+            .prs
+            .iter()
+            .filter_map(|pr| match &pr.source {
+                MultiplanPrSource::Provider { identity } => Some(identity.clone().into()),
+                MultiplanPrSource::Local { .. } => None,
+            })
+            .collect();
+        if selections.is_empty() {
+            return Err(invalid(copy::MULTIPLAN_NO_PROVIDER_PRS));
+        }
+        Ok(selections)
+    }
+
+    pub fn has_provider_prs(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.prs.iter().any(|pr| matches!(pr.source, MultiplanPrSource::Provider { .. }))
+        })
     }
 
     pub fn window(&self) -> Option<&MultiplanBuildWindow> {

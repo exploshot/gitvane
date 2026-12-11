@@ -251,6 +251,18 @@ pub fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
     }
 }
 
+pub fn repository_identity_from_parts(
+    scope: &identity::AccountScope,
+    remote_id: &str,
+    full_path: &str,
+) -> Result<identity::RepositoryIdentity, Error> {
+    Ok(identity::RepositoryIdentity::new(
+        scope.clone(),
+        identity::RemoteRepositoryId::new(remote_id)?,
+        identity::RepositoryLocator::parse(full_path)?,
+    ))
+}
+
 pub fn repository_identity(
     scope: &identity::AccountScope,
     repository: &ProviderRepository,
@@ -258,11 +270,7 @@ pub fn repository_identity(
     if repository.connection_id != scope.id() {
         return Err(invalid("Repository belongs to another provider account"));
     }
-    Ok(identity::RepositoryIdentity::new(
-        scope.clone(),
-        identity::RemoteRepositoryId::new(&repository.remote_id)?,
-        identity::RepositoryLocator::parse(&repository.full_path)?,
-    ))
+    repository_identity_from_parts(scope, &repository.remote_id, &repository.full_path)
 }
 
 pub async fn resolve_current_provider_repository(

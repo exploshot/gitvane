@@ -14,7 +14,7 @@ use crate::model::{
 };
 use crate::organisms::{CanvasAction, pan_zoom_action};
 use crate::pull_requests::{
-    PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
+    OfflineSet, PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
 };
 
 const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
@@ -37,6 +37,14 @@ impl PullRequestPanel {
             }
             MultiplanAction::ToggleNearby(id) => self.multiplan.toggle_nearby(id),
             MultiplanAction::AddSelected => return self.add_multiplan_prs(cx),
+            MultiplanAction::TakeOffline => {
+                let set = self.multiplan.offline_selections().map(OfflineSet::Selections);
+                return self.take_offline(set, cx);
+            }
+            MultiplanAction::ReleaseOffline => {
+                let set = self.multiplan.offline_selections().map(OfflineSet::Selections);
+                return self.release_offline(set, cx);
+            }
             MultiplanAction::StackRepository(path) => {
                 return self.choose_multiplan_stack_repository(&path, cx);
             }
@@ -197,6 +205,66 @@ impl PullRequestPanel {
             cx,
             |panel, nearby, _| panel.multiplan.set_nearby(nearby),
         );
+    }
+
+    pub(crate) fn take_offline(&mut self, set: Result<OfflineSet>, cx: &mut Context<Self>) {
+        let set = match set {
+            Ok(set) => set,
+            Err(error) => return self.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
+        };
+        let work = self.runtime.take_offline(set);
+        self.spawn_tracked(
+            copy::JOB_TAKING_OFFLINE,
+            work,
+            cx,
+            |panel, outcome, cx| match outcome {
+                Ok(report) => {
+                    for error in &report.failed {
+                        panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
+                    }
+                }
+                Err(error) => panel.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
+            },
+        );
+    }
+
+    pub(crate) fn release_offline(&mut self, set: Result<OfflineSet>, cx: &mut Context<Self>) {
+        let set = match set {
+            Ok(set) => set,
+            Err(error) => return self.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
+        };
+        let work = self.runtime.release_offline(set);
+        self.spawn_tracked(
+            copy::JOB_RELEASING_OFFLINE,
+            work,
+            cx,
+            |panel, outcome, cx| match outcome {
+                Ok(release) => {
+                    for error in &release.failed {
+                        panel.report_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
+                    }
+                }
+                Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
+            },
+        );
+    }
+
+    pub(crate) fn take_review_queue_offline(&mut self, cx: &mut Context<Self>) {
+        let set = self.review_queue_set();
+        self.take_offline(set, cx);
+    }
+
+    pub(crate) fn release_review_queue_offline(&mut self, cx: &mut Context<Self>) {
+        let set = self.review_queue_set();
+        self.release_offline(set, cx);
+    }
+
+    fn review_queue_set(&self) -> Result<OfflineSet> {
+        let targets = self.review_targets();
+        if targets.is_empty() {
+            return Err(Error::Validation { reason: copy::REVIEW_QUEUE_EMPTY.to_owned() });
+        }
+        Ok(OfflineSet::ReviewTargets(targets))
     }
 
     pub(super) fn add_multiplan_prs(&mut self, cx: &mut Context<Self>) {

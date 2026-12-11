@@ -321,6 +321,10 @@ impl PullRequestBarState {
                 self.overflow_open = false;
                 PullRequestBarEffect::OpenInBrowser(target)
             }
+            PullRequestBarAction::TakeOffline(_) => {
+                self.overflow_open = false;
+                PullRequestBarEffect::None
+            }
             PullRequestBarAction::SetOverflow(open) => {
                 self.overflow_open = open;
                 PullRequestBarEffect::None

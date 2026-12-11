@@ -208,6 +208,15 @@ pub const JOB_ADDING_MULTIPLAN_PR: &str = "Adding pull requests to multiplan";
 pub const JOB_CREATING_MULTIPLAN: &str = "Creating multiplan";
 pub const MULTIPLAN_NEARBY_FAILED: &str = "Could not load nearby pull requests";
 pub const MULTIPLAN_ADD_FAILED: &str = "Could not add the selected pull requests";
+pub const OFFLINE_TAKE_ACTION: &str = "Take offline";
+pub const OFFLINE_RELEASE_ACTION: &str = "Release offline copies";
+pub const REVIEW_QUEUE_EMPTY: &str = "The review queue has no pull requests";
+pub const MULTIPLAN_NO_PROVIDER_PRS: &str = "This multiplan has no provider pull requests";
+pub const JOB_TAKING_OFFLINE: &str = "Taking pull requests offline";
+pub const JOB_RELEASING_OFFLINE: &str = "Releasing offline copies";
+pub const TAKE_OFFLINE_FAILED: &str = "Could not take pull requests offline";
+pub const OFFLINE_PULL_REQUEST_FAILED: &str = "Could not take a pull request offline";
+pub const RELEASE_OFFLINE_FAILED: &str = "Could not release offline copies";
 pub const MULTIPLAN_CREATE_FAILED: &str = "Could not create the multiplan";
 
 pub fn multiplan_window(start: &str, end: Option<&str>, days: &[i32], enabled: bool) -> String {

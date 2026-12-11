@@ -13,12 +13,15 @@ use shared_types::CommitNode;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::pull_request_offline::OfflineSyncer;
 use workspace_runtime::pull_request_snapshot::{
     SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, run_pull_request_snapshot_sync,
 };
 
-use crate::cli_provider::{HeadlessConnection, LinkedAccount};
+use crate::cli_provider::LinkedAccount;
 use crate::provider_adapter::Adapter;
+use crate::provider_commands::repository_identity_from_parts;
+use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
 use crate::snapshot_quota::pinned_review_keys;
 use crate::stack_submission::SubmissionConnection;
@@ -26,6 +29,7 @@ use crate::stack_submission::SubmissionConnection;
 const MAX_SNAPSHOT_PAGES: usize = 100;
 const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
+const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
 
 pub async fn snapshot_key(
@@ -41,27 +45,42 @@ pub struct SnapshotSyncTarget {
     pub scheduler: GitScheduler,
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
-    pub connection: Arc<HeadlessConnection>,
+    pub connection: Arc<dyn SubmissionConnection>,
+}
+
+fn not_cached(table: &'static str) -> Error {
+    Error::RecordNotFound { table, detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned() }
 }
 
 pub async fn sync_pull_request_impl(
     target: SnapshotSyncTarget,
-    linked: &LinkedAccount,
-    number: u64,
+    key: PullRequestSnapshotKey,
 ) -> Result<PullRequestSnapshotStatus, Error> {
-    let key = snapshot_key(linked, &target.store, number).await?;
-    let repository = linked.cached_repository(&target.store).await?;
+    let repository = target
+        .store
+        .find_provider_repository(store::RecordId::parse(&key.provider_repository_id)?)
+        .await?
+        .ok_or_else(|| not_cached(store::PROVIDER_REPOSITORY_TABLE))?;
+    let account = target
+        .store
+        .find_provider_account(repository.provider_account_id.clone())
+        .await?
+        .ok_or_else(|| not_cached(store::PROVIDER_ACCOUNT_TABLE))?;
     let adapter = target.connection.adapter();
     let source = AdapterSnapshotSource {
         store: Arc::clone(&target.store),
-        repository_identity: linked.repository_identity(&target.store, &target.connection).await?,
-        review_identity: managed_review_identity(adapter, &linked.account, &repository)?,
-        login: linked.account.login.clone().ok_or(Error::ReviewRepository {
+        repository_identity: repository_identity_from_parts(
+            adapter.scope(),
+            &repository.remote_repository_id,
+            &repository.full_path,
+        )?,
+        review_identity: managed_review_identity(adapter, &account, &repository)?,
+        login: account.login.clone().ok_or(Error::ReviewRepository {
             reason: ReviewRepositoryRejection::CredentialUnavailable,
         })?,
-        connection: Arc::clone(&target.connection),
+        connection: target.connection,
         app_data_dir: target.app_data_dir.clone(),
-        number,
+        number: key.number,
     };
     run_pull_request_snapshot_sync(
         &target.scheduler,
@@ -74,9 +93,39 @@ pub async fn sync_pull_request_impl(
     .await
 }
 
+pub struct ProviderOfflineSyncer {
+    pub scheduler: GitScheduler,
+    pub app_data_dir: PathBuf,
+    pub store: Arc<store::SqlStore>,
+    pub provider: Arc<ProviderService>,
+}
+
+impl OfflineSyncer for ProviderOfflineSyncer {
+    fn sync(
+        &self,
+        provider_account_id: &str,
+        key: PullRequestSnapshotKey,
+    ) -> SnapshotFuture<'_, PullRequestSnapshotStatus> {
+        let provider_account_id = provider_account_id.to_owned();
+        Box::pin(async move {
+            let connection = self.provider.connection_for_account(&provider_account_id).await?;
+            sync_pull_request_impl(
+                SnapshotSyncTarget {
+                    scheduler: self.scheduler.clone(),
+                    app_data_dir: self.app_data_dir.clone(),
+                    store: Arc::clone(&self.store),
+                    connection,
+                },
+                key,
+            )
+            .await
+        })
+    }
+}
+
 struct AdapterSnapshotSource {
     store: Arc<store::SqlStore>,
-    connection: Arc<HeadlessConnection>,
+    connection: Arc<dyn SubmissionConnection>,
     repository_identity: identity::RepositoryIdentity,
     review_identity: ReviewRepositoryIdentity,
     login: String,

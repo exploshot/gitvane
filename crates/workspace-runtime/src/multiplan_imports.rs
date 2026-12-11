@@ -431,16 +431,6 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
     Ok(candidates)
 }
 
-pub async fn add_provider(
-    store: &SqlStore,
-    multiplan_id: &str,
-    identity: ProviderPrIdentity,
-    expected_revision: i64,
-    now_ms: i64,
-) -> Result<MultiplanAnalysis> {
-    add_providers(store, multiplan_id, vec![identity], expected_revision, now_ms).await
-}
-
 pub async fn add_providers(
     store: &SqlStore,
     multiplan_id: &str,

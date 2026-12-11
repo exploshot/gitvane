@@ -1700,8 +1700,15 @@ pub fn record_multiplan_pr_heads(
                     actual_revision: Some(loaded.stored.multiplan.revision),
                 });
             }
+            let plan_pr_ids: HashSet<&str> =
+                loaded.stored.prs.iter().map(|pr| pr.id.as_str()).collect();
             let mut writes = WriteSet::new();
-            stage_pr_heads(snapshot, &mut writes, &loaded.stored, &heads)?;
+            for head in heads.iter().filter(|(pr_id, _)| plan_pr_ids.contains(pr_id.as_str())) {
+                let key = pr_head_key(&id, &head.0);
+                if snapshot.version(&MULTIPLAN_PR_HEADS, &key)? == RecordVersion::ABSENT {
+                    writes.put_if(&MULTIPLAN_PR_HEADS, &key, RecordVersion::ABSENT, head)?;
+                }
+            }
             Ok((writes, ()))
         })
     })

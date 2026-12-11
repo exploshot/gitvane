@@ -2,6 +2,7 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use daemon_binding::DaemonReadBinding;
+use shared_errors::{AgentRunError, Error, RunHostUnavailableReason};
 
 const TICK_INTERVAL: Duration = Duration::from_secs(30);
 const TICK_FAILED: &str = "build window tick failed";
@@ -19,10 +20,18 @@ pub(crate) async fn run(binding: DaemonReadBinding) -> Infallible {
                     eprintln!("{BUILD_STARTED}: {}", execution.id);
                 }
                 for failure in &report.failures {
+                    if is_isolation_unavailable(&failure.error) {
+                        continue;
+                    }
                     eprintln!("{BUILD_START_FAILED}: {failure}");
                 }
             }
+            Err(Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::Starting }) => {}
             Err(error) => eprintln!("{TICK_FAILED}: {error}"),
         }
     }
+}
+
+fn is_isolation_unavailable(error: &Error) -> bool {
+    matches!(error, Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
 }

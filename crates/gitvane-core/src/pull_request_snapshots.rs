@@ -92,7 +92,9 @@ pub async fn execute_snapshot_operation(
                 .map(PullRequestSnapshotResult::Synced)
         }
         PullRequestSnapshotOperation::Pin { number } => {
-            pin_snapshot(target, linked, token, number).await.map(PullRequestSnapshotResult::Synced)
+            pin_snapshot(target, linked, token, caller, number)
+                .await
+                .map(PullRequestSnapshotResult::Synced)
         }
         PullRequestSnapshotOperation::Unpin { number } => {
             let key = snapshot_key(linked, &target.store, number).await?;
@@ -146,6 +148,7 @@ async fn pin_snapshot(
     target: SnapshotServiceTarget,
     linked: &LinkedAccount,
     token: Option<ApiToken>,
+    caller: SpendCaller,
     number: u64,
 ) -> Result<SnapshotSyncReport, Error> {
     let key = snapshot_key(linked, &target.store, number).await?;
@@ -156,7 +159,7 @@ async fn pin_snapshot(
         SystemClock.unix_seconds()?,
     )
     .await?;
-    sync_snapshots(target, linked, token, Some(number)).await
+    sync_snapshots(target, linked, token, caller, Some(number)).await
 }
 
 async fn transition_repository_outbox(

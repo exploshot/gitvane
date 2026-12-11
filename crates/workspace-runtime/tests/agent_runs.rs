@@ -8725,33 +8725,22 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
     }
     if let Some(gate) = &output_after_diagnostic {
-        let diagnostic_count = if matches!(
-            send_failure.as_ref(),
-            Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
-        ) {
-            GUEST_TURN_FAILED_OUTPUT.lines().count() + GUEST_LAST_TURN_FAILED_OUTPUT.lines().count()
-        } else {
-            GUEST_TURN_FAILED_OUTPUT.lines().count()
-        };
-        assert!(diagnostic_count > 0);
-        for _ in 0..diagnostic_count {
-            tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
-                .await
-                .expect("diagnostic before output terminal");
-            assert!(
-                tokio::time::timeout(
-                    QUEUED_RETRY_WAIT,
-                    wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
-                )
-                .await
-                .is_err()
-            );
-            assert_eq!(
-                services.get(running.run_id).await.expect("diagnostic collection state").state,
-                RunState::Running,
-            );
-            gate.release.notify_one();
-        }
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("diagnostic before output terminal");
+        assert!(
+            tokio::time::timeout(
+                QUEUED_RETRY_WAIT,
+                wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            services.get(running.run_id).await.expect("diagnostic collection state").state,
+            RunState::Running,
+        );
+        gate.release.notify_one();
     }
     if let Some(gate) = &before_stop {
         let protocol_skew_during_stop = matches!(

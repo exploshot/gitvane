@@ -52,7 +52,8 @@ fn scan_subtrees(
     };
 
     let mut walk = repository.revwalk().map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
-    walk.set_sorting(Sort::TIME).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)
+        .map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
     walk.push(head_oid).map_err(|err| git_err(SUBTREE_DISCOVERY_OPERATION, err))?;
 
     let mut entries: BTreeMap<String, SubtreeEntry> = BTreeMap::new();

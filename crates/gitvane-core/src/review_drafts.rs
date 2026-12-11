@@ -439,6 +439,18 @@ pub async fn submit_review_draft_within(
             };
             land_provider_receipt(store, clock, draft_id, receipt).await
         }
+        Ok(Err(err)) if refused_before_write(&err) => {
+            let returned = store
+                .transition_review_draft_state(
+                    draft_id,
+                    store::OutboxState::Sending,
+                    store::OutboxState::Queued,
+                    clock.unix_seconds()?,
+                )
+                .await;
+            returned?;
+            Err(err)
+        }
         Ok(Err(err)) => {
             let receipt = ProviderReviewReceipt {
                 confirmed: false,
@@ -449,6 +461,20 @@ pub async fn submit_review_draft_within(
             Err(err)
         }
     }
+}
+
+fn refused_before_write(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Validation { .. }
+            | Error::Authentication { .. }
+            | Error::OAuthSessionUnavailable
+            | Error::ProviderPermissionDenied { .. }
+            | Error::ProviderRefused { .. }
+            | Error::ProviderAccountMismatch { .. }
+            | Error::ProviderRepositoryNotAdmitted { .. }
+            | Error::ProviderRepositoryIdentityChanged { .. }
+    )
 }
 
 fn outcome(

@@ -4,6 +4,7 @@ use shared_types::outbox::{
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 use crate::copy;
+use crate::model::PullRequestRowView;
 
 #[derive(Debug, Clone)]
 pub struct OutboxConflictView {
@@ -18,6 +19,16 @@ pub struct OutboxKey {
     pub connection_id: String,
     pub repository_remote_id: String,
     pub number: u64,
+}
+
+impl OutboxKey {
+    pub fn of(row: &PullRequestRowView) -> Self {
+        Self {
+            connection_id: row.connection_id.clone(),
+            repository_remote_id: row.repository_remote_id.clone(),
+            number: row.number,
+        }
+    }
 }
 
 #[derive(Debug, Default)]

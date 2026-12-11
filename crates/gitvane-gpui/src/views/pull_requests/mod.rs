@@ -32,11 +32,11 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListSort,
-    PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
-    PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView,
-    PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
-    RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
+    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestNotice,
+    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
+    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
     escape_step, filter_chips, has_review_targets, is_browsable, local_pull_request_count,
     pull_request_notices, review_targets, row_has_conflicts, sync_failure_detail,
@@ -501,11 +501,7 @@ impl PullRequestPanel {
             self.outbox.clear();
             return;
         };
-        let generation = self.outbox.begin(OutboxKey {
-            connection_id: row.connection_id.clone(),
-            repository_remote_id: row.repository_remote_id.clone(),
-            number: row.number,
-        });
+        let generation = self.outbox.begin(OutboxKey::of(row));
         let work = self.runtime.outbox_entries(
             row.connection_id.clone(),
             row.repository_remote_id.clone(),
@@ -526,11 +522,7 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
-        let key = OutboxKey {
-            connection_id: row.connection_id.clone(),
-            repository_remote_id: row.repository_remote_id.clone(),
-            number: row.number,
-        };
+        let key = OutboxKey::of(row);
         if !self.outbox.holds(&key) {
             return;
         }

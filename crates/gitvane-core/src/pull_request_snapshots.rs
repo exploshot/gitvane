@@ -12,7 +12,9 @@ use providers::transport::conditional::ConditionalFetch;
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
+use shared_types::outbox::{
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport,
+};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use workspace_runtime::jobs::GitScheduler;
@@ -30,6 +32,7 @@ use workspace_runtime::team_thread_mirror::mirror_pull_request_threads;
 
 use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
+use crate::outbox_replay::resolve_outbox_anchor;
 use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::repository_identity_from_parts;
@@ -128,6 +131,19 @@ pub async fn execute_snapshot_operation(
             .await
             .map(PullRequestSnapshotResult::OutboxTransitioned)
         }
+        PullRequestSnapshotOperation::OutboxResolve {
+            pull_request_id,
+            idempotency_key,
+            resolution,
+        } => resolve_repository_outbox(
+            &target.store,
+            linked,
+            &pull_request_id,
+            &idempotency_key,
+            resolution,
+        )
+        .await
+        .map(PullRequestSnapshotResult::OutboxTransitioned),
         PullRequestSnapshotOperation::List => {
             list_snapshots(&target.store, linked).await.map(PullRequestSnapshotResult::List)
         }
@@ -159,14 +175,13 @@ async fn pin_snapshot(
     sync_snapshots(target, linked, token, Some(number)).await
 }
 
-async fn transition_repository_outbox(
+async fn find_repository_outbox_entry(
     store: &store::SqlStore,
     linked: &LinkedAccount,
     pull_request_id: &str,
     idempotency_key: &str,
-    next: OutboxState,
 ) -> Result<OutboxEntry, Error> {
-    let entry = list_repository_outbox(store, linked)
+    list_repository_outbox(store, linked)
         .await?
         .into_iter()
         .find(|entry| {
@@ -175,7 +190,29 @@ async fn transition_repository_outbox(
         .ok_or_else(|| Error::RecordNotFound {
             table: store::OUTBOX_TABLE,
             detail: OUTBOX_ENTRY_NOT_IN_REPOSITORY.to_owned(),
-        })?;
+        })
+}
+
+async fn resolve_repository_outbox(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    pull_request_id: &str,
+    idempotency_key: &str,
+    resolution: OutboxAnchorResolution,
+) -> Result<OutboxEntry, Error> {
+    find_repository_outbox_entry(store, linked, pull_request_id, idempotency_key).await?;
+    resolve_outbox_anchor(store, pull_request_id, idempotency_key, resolution).await
+}
+
+async fn transition_repository_outbox(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    pull_request_id: &str,
+    idempotency_key: &str,
+    next: OutboxState,
+) -> Result<OutboxEntry, Error> {
+    let entry =
+        find_repository_outbox_entry(store, linked, pull_request_id, idempotency_key).await?;
     if entry.state == OutboxState::Uncertain && next == OutboxState::Queued {
         return Err(Error::OutboxTransitionRefused {
             from: entry.state.to_string(),

@@ -1506,8 +1506,8 @@ impl Local {
     }
 
     pub async fn team_document_peer(&self, document: &str) -> Result<u64, Failure> {
-        Ok(workspace_runtime::team_document_sync::team_document_peer(&self.admission()?, document)
-            .await?)
+        let admission = self.admission()?;
+        Ok(workspace_runtime::team_document_sync::team_document_peer(&admission, document).await?)
     }
 
     pub fn peer_document_replica(

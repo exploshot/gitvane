@@ -936,6 +936,7 @@ impl RepositoryView {
                     comparison: comparison.as_ref(),
                     bar: model.bar().view(true),
                     confirmation: model.bar().confirmation(row),
+                    outbox: None,
                 },
                 &self.pull_requests_handler(cx),
             ),

@@ -4,8 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar, badge, caps_title,
-    icon_button, label_badge, markdown_text, meta_text, muted_text, press, surface,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar,
+    badge, caps_title, icon_button, label_badge, markdown_text, meta_text, muted_text, press,
+    surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,17 +15,25 @@ use crate::element_ids::{
     REPO_PR_OPEN_BROWSER_ID,
 };
 use crate::model::{
-    CiInsightsBody, ComparisonView, ManagementConfirmation, PreviewPanelView, PreviewSide,
-    PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsAction, ReviewTarget, control_block, initials, state_pill,
+    CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxAction, OutboxConflictView,
+    PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl,
+    PullRequestRowView, RepositoryPullRequestsAction, ReviewTarget, control_block, initials,
+    state_pill,
 };
-use crate::molecules::{assignee_stack, control_button, empty_state, pull_request_action_bar};
+use crate::molecules::{
+    assignee_stack, control_button, empty_state, outbox_conflict_row, pull_request_action_bar,
+};
 use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, pr_preview_panel,
     preview_comparison_panel, scrim_modal,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+
+pub struct OutboxConflicts<'a> {
+    pub views: &'a [OutboxConflictView],
+    pub on_action: &'a ActionHandler<OutboxAction>,
+}
 
 pub struct PullRequestDetail<'a> {
     pub row: &'a PullRequestRowView,
@@ -33,6 +42,7 @@ pub struct PullRequestDetail<'a> {
     pub comparison: Option<&'a ComparisonView>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
+    pub outbox: Option<OutboxConflicts<'a>>,
 }
 
 fn section(title: &'static str, body: impl IntoElement) -> Div {
@@ -50,6 +60,17 @@ fn section_with_action(
             div().flex().items_center().justify_between().child(caps_title(title)).children(action),
         )
         .child(div().min_w_0().child(body))
+}
+
+fn outbox_section(conflicts: &OutboxConflicts<'_>) -> Option<Div> {
+    (!conflicts.views.is_empty()).then(|| {
+        section(
+            copy::OUTBOX_SECTION,
+            v_flex().gap_2().children(
+                conflicts.views.iter().map(|view| outbox_conflict_row(view, conflicts.on_action)),
+            ),
+        )
+    })
 }
 
 fn body_text(text: impl Into<SharedString>) -> Div {
@@ -256,6 +277,7 @@ pub fn pull_request_detail(
         ),
         div()
             .children(sections(row, &detail.bar, on_action))
+            .children(detail.outbox.as_ref().and_then(outbox_section))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(
                 detail

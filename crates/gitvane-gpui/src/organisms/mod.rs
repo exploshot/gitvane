@@ -190,8 +190,8 @@ pub use provider_review::{
 pub use pull_request_browser::{BrowserGroup, pull_request_browser, reveal_row};
 pub use pull_request_centre::{PullRequestCentreHandlers, pull_request_centre};
 pub use pull_request_detail::{
-    PullRequestDetail, detail_frame, pull_request_detail, pull_request_detail_empty,
-    pull_request_detail_pane,
+    OutboxConflicts, PullRequestDetail, detail_frame, pull_request_detail,
+    pull_request_detail_empty, pull_request_detail_pane,
 };
 pub use pull_request_header::{
     HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader, ScopeRow,

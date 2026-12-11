@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gitvane_core::cli_provider::CreatedPullRequest;
+use gitvane_core::cli_provider::{CreatedPullRequest, LinkedAccount};
 use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequests, load_dashboard_pull_requests, poll_dashboard_pull_requests,
     restore_dashboard_accounts, sweep_dashboard_pull_requests,
@@ -18,7 +18,9 @@ use gitvane_core::provider_commands::repository_browser_url;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
-use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
+use gitvane_core::pull_request_snapshots::{
+    ProviderOfflineSyncer, SnapshotServiceTarget, execute_snapshot_operation,
+};
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
@@ -27,7 +29,7 @@ use providers::avatar::AvatarOrigin;
 use providers::contract::identity::{ProviderInstance, RepositoryLocator};
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::run_background_pass;
+use providers::transport::{SpendCaller, run_background_pass};
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
@@ -35,7 +37,9 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
     ProviderPrIdentity,
 };
-use shared_types::outbox::{OutboxConflictReason, OutboxState};
+use shared_types::outbox::{
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxState,
+};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{
@@ -58,10 +62,14 @@ use workspace_runtime::pull_request_offline::{
     find_offline_repository, release_offline, take_offline,
 };
 use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
+use workspace_runtime::pull_request_snapshot_remote::{
+    PullRequestSnapshotOperation, PullRequestSnapshotResult,
+};
 
 use crate::copy;
 use crate::model::{
-    OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
+    OfflineMarks, OutboxAction, OutboxResolution, RepositoryOfflineMarks, ReviewTarget,
+    SavedSnapshot, SavedViewEntry,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
@@ -331,6 +339,61 @@ impl PullRequestRuntime {
         })
     }
 
+    pub fn outbox_entries(
+        &self,
+        connection_id: String,
+        repository_remote_id: String,
+        number: u64,
+    ) -> RuntimeFuture<Vec<OutboxEntry>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let account = connected_account(&environment, &connection_id).await?;
+            let store = environment.store();
+            let record = find_offline_repository(store, &account, &repository_remote_id).await?;
+            let mut entries = Vec::new();
+            for (entry_number, entry) in store.list_repository_outbox(record.id).await? {
+                if pull_request_number(entry_number)? == number {
+                    entries.push(entry);
+                }
+            }
+            Ok(entries)
+        })
+    }
+
+    pub fn resolve_outbox(
+        &self,
+        connection_id: String,
+        repository_remote_id: String,
+        action: OutboxAction,
+    ) -> RuntimeFuture<OutboxEntry> {
+        let environment = Arc::clone(&self.environment);
+        let target = self.repositories().and_then(|repositories| {
+            Ok(SnapshotServiceTarget {
+                scheduler: repositories.session.scheduler(),
+                app_data_dir: workspace_runtime::app_data::app_data_dir()?,
+                store: Arc::clone(environment.store()),
+            })
+        });
+        run_on(&self.handle, async move {
+            let target = target?;
+            let linked =
+                linked_account(&environment, &connection_id, &repository_remote_id).await?;
+            let operation = snapshot_operation(action);
+            let result = execute_snapshot_operation(
+                target,
+                &linked,
+                None,
+                SpendCaller::ManualRefresh,
+                operation,
+            )
+            .await?;
+            match result {
+                PullRequestSnapshotResult::OutboxTransitioned(entry) => Ok(entry),
+                _ => Err(Error::Validation { reason: copy::OUTBOX_RESULT_UNEXPECTED.to_owned() }),
+            }
+        })
+    }
+
     fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {
         Ok(ProviderOfflineSyncer {
             scheduler: self.repositories()?.session.scheduler(),
@@ -552,6 +615,73 @@ impl PullRequestRuntime {
     }
 }
 
+fn snapshot_operation(action: OutboxAction) -> PullRequestSnapshotOperation {
+    let OutboxAction { pull_request_id, idempotency_key, resolution } = action;
+    match resolution {
+        OutboxResolution::ReAnchor => PullRequestSnapshotOperation::OutboxResolve {
+            pull_request_id,
+            idempotency_key,
+            resolution: OutboxAnchorResolution::ReAnchor,
+        },
+        OutboxResolution::SendAsGeneral => PullRequestSnapshotOperation::OutboxResolve {
+            pull_request_id,
+            idempotency_key,
+            resolution: OutboxAnchorResolution::SendAsGeneral,
+        },
+        OutboxResolution::Retry => {
+            PullRequestSnapshotOperation::OutboxRetry { pull_request_id, idempotency_key }
+        }
+        OutboxResolution::Discard => {
+            PullRequestSnapshotOperation::OutboxDiscard { pull_request_id, idempotency_key }
+        }
+    }
+}
+
+fn pull_request_number(number: i32) -> Result<u64> {
+    u64::try_from(number)
+        .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })
+}
+
+async fn connected_account(
+    environment: &ProviderEnvironment,
+    connection_id: &str,
+) -> Result<String> {
+    environment
+        .provider()
+        .connected_account_id(connection_id)
+        .await
+        .ok_or_else(|| Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() })
+}
+
+async fn linked_account(
+    environment: &ProviderEnvironment,
+    connection_id: &str,
+    repository_remote_id: &str,
+) -> Result<LinkedAccount> {
+    let provider_account_id = connected_account(environment, connection_id).await?;
+    let store = environment.store();
+    let repository =
+        find_offline_repository(store, &provider_account_id, repository_remote_id).await?;
+    let account = store
+        .find_provider_account(store::RecordId::parse(&provider_account_id)?)
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_ACCOUNT_TABLE,
+            detail: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned(),
+        })?;
+    let profile = store::list_provider_profiles(store)?
+        .profiles
+        .into_iter()
+        .find(|profile| profile.account.connection_id == connection_id)
+        .ok_or_else(|| Error::Validation { reason: copy::OUTBOX_PROFILE_MISSING.to_owned() })?;
+    Ok(LinkedAccount {
+        profile,
+        account,
+        full_path: repository.full_path,
+        linked_remote_id: Some(repository.remote_repository_id),
+    })
+}
+
 pub async fn load_offline_marks(
     environment: &ProviderEnvironment,
     repositories: Vec<(String, String)>,
@@ -576,9 +706,7 @@ pub async fn load_offline_marks(
                 status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
         }
         for (number, entry) in store.list_repository_outbox(record.id).await? {
-            let number = u64::try_from(number).map_err(|_| Error::Validation {
-                reason: copy::REPO_PR_NUMBER_INVALID.to_owned(),
-            })?;
+            let number = pull_request_number(number)?;
             match entry.state {
                 OutboxState::Queued => marks.entry(number).or_default().queued += 1,
                 OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {

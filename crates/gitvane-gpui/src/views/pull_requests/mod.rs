@@ -160,6 +160,7 @@ pub struct PullRequestPanel {
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
     offline: RepositoryOfflineMarks,
+    offline_generation: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -210,6 +211,7 @@ impl PullRequestPanel {
             bar: PullRequestBarState::default(),
             ci: None,
             offline: RepositoryOfflineMarks::new(),
+            offline_generation: 0,
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -469,13 +471,20 @@ impl PullRequestPanel {
             .collect();
         repositories.sort();
         repositories.dedup();
+        self.offline_generation += 1;
+        let generation = self.offline_generation;
         let work = self.runtime.offline_marks(repositories);
-        self.spawn_tracked(None, work, cx, |panel, outcome, cx| match outcome {
-            Ok(marks) => {
-                panel.offline = marks;
-                cx.notify();
+        self.spawn_tracked(None, work, cx, move |panel, outcome, cx| {
+            if generation != panel.offline_generation {
+                return;
             }
-            Err(error) => panel.report_error(copy::OFFLINE_LOAD_FAILED, &error, cx),
+            match outcome {
+                Ok(marks) => {
+                    panel.offline = marks;
+                    cx.notify();
+                }
+                Err(error) => panel.report_error(copy::OFFLINE_LOAD_FAILED, &error, cx),
+            }
         });
     }
 

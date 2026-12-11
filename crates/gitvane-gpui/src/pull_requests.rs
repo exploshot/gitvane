@@ -317,9 +317,12 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move {
             let mut marks = RepositoryOfflineMarks::new();
             for (connection_id, remote_id) in repositories {
+                if environment.provider().connected_account_id(&connection_id).await.is_none() {
+                    continue;
+                }
                 match load_offline_marks(&environment, &connection_id, &remote_id).await {
                     Ok(loaded) => {
-                        marks.insert((connection_id, remote_id), loaded);
+                        marks.entry(connection_id).or_default().insert(remote_id, loaded);
                     }
                     Err(Error::RecordNotFound { .. }) => {}
                     Err(error) => return Err(error),

@@ -230,8 +230,9 @@ impl AdapterSnapshotSource {
             .await?;
         let app_data_dir = self.app_data_dir.clone();
         let protected = pinned_review_keys(&self.store).await?;
-        let quota_bytes = offline_quota_bytes(&self.store)?;
+        let settings_store = Arc::clone(&self.store);
         tokio::task::spawn_blocking(move || {
+            let quota_bytes = offline_quota_bytes(&settings_store)?;
             let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
             let control = git_engine::ManagedReviewControl::new()
                 .with_protected(protected)

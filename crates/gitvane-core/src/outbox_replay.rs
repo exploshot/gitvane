@@ -109,19 +109,25 @@ fn hold_thread(held_threads: &mut HashSet<String>, entry: &OutboxEntry) {
     }
 }
 
+async fn require_pull_request(
+    store: &store::SqlStore,
+    pull_request_id: &str,
+) -> Result<store::PullRequestRecord, Error> {
+    store.find_pull_request(RecordId::parse(pull_request_id)?).await?.ok_or_else(|| {
+        Error::RecordNotFound {
+            table: PULL_REQUEST_TABLE,
+            detail: format!("{PULL_REQUEST_ABSENT}: {pull_request_id}"),
+        }
+    })
+}
+
 pub async fn resolve_outbox_anchor(
     store: &store::SqlStore,
     pull_request_id: &str,
     idempotency_key: &str,
     resolution: OutboxAnchorResolution,
 ) -> Result<OutboxEntry, Error> {
-    let record =
-        store.find_pull_request(RecordId::parse(pull_request_id)?).await?.ok_or_else(|| {
-            Error::RecordNotFound {
-                table: PULL_REQUEST_TABLE,
-                detail: format!("{PULL_REQUEST_ABSENT}: {pull_request_id}"),
-            }
-        })?;
+    let record = require_pull_request(store, pull_request_id).await?;
     store
         .resolve_outbox_anchor(
             pull_request_id.to_owned(),
@@ -138,13 +144,7 @@ pub async fn replay_outbox(
     clock: &dyn Clock,
     pull_request_id: &str,
 ) -> Result<ReplayReport, Error> {
-    let record =
-        store.find_pull_request(RecordId::parse(pull_request_id)?).await?.ok_or_else(|| {
-            Error::RecordNotFound {
-                table: PULL_REQUEST_TABLE,
-                detail: format!("{PULL_REQUEST_ABSENT}: {pull_request_id}"),
-            }
-        })?;
+    let record = require_pull_request(store, pull_request_id).await?;
     let entries = store.list_outbox(pull_request_id.to_owned()).await?;
     let mut report = ReplayReport::default();
     let mut held_threads: HashSet<String> = HashSet::new();

@@ -111,6 +111,7 @@ impl OutboxOperation {
     pub fn thread_id(&self) -> Option<&str> {
         match self {
             Self::Reply(request) => Some(&request.thread_id),
+            Self::ResolveThread(request) => Some(&request.thread_id),
             _ => None,
         }
     }

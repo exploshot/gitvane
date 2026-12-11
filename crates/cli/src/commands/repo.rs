@@ -714,6 +714,13 @@ impl SettingsKey {
                 value.parse().map_err(|_| invalid())
             }
         };
+        let bytes = |default: u64| -> Result<u64, Error> {
+            if value == SETTINGS_DEFAULT_VALUE {
+                Ok(default)
+            } else {
+                value.parse().map_err(|_| invalid())
+            }
+        };
         match self {
             Self::Repository(key) => {
                 let operation = RepositorySettingsOperation::set(
@@ -806,7 +813,7 @@ impl SettingsKey {
             }
             Self::PerformanceOfflineQuotaBytes => {
                 settings.app.performance.offline_quota_bytes =
-                    value.parse().map_err(|_| invalid())?
+                    bytes(shared_types::PerformanceSettings::default().offline_quota_bytes)?
             }
             Self::KeyboardBinding(id) => {
                 if value == SETTINGS_DEFAULT_VALUE {

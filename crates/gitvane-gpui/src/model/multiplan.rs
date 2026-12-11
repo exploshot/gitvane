@@ -678,7 +678,7 @@ impl MultiplanTab {
     }
 
     fn shown(&self) -> Option<&MultiplanAnalysisView> {
-        self.past.as_ref().map(|past| &past.view).or(self.analysis.as_ref())
+        shown_view(&self.past, &self.analysis)
     }
 
     pub fn read_only(&self) -> bool {
@@ -800,11 +800,11 @@ impl MultiplanTab {
     }
 
     fn revalidate_graph_focus(&mut self) {
-        let Some(view) = self.shown() else {
-            self.graph_focus = None;
+        let kept = self.graph_focus.take();
+        let Some(view) = shown_view(&self.past, &self.analysis) else {
             return;
         };
-        let kept = self.graph_focus.take().filter(|id| view.graph.contains(id));
+        let kept = kept.filter(|id| view.graph.contains(id));
         self.graph_focus = kept.or_else(|| view.graph.first_node());
     }
 
@@ -872,7 +872,7 @@ impl MultiplanTab {
     }
 
     pub fn settle_graph(&mut self, size: Point2) {
-        if let Some(view) = self.shown() {
+        if let Some(view) = shown_view(&self.past, &self.analysis) {
             self.canvas.settle(&view.id, size, view.graph.scene().bounds);
         }
     }
@@ -1344,4 +1344,11 @@ impl MultiplanTab {
         self.retain_open_drafts(current, advanced);
         self.rebuild_approval()
     }
+}
+
+fn shown_view<'a>(
+    past: &'a Option<PastRevision>,
+    analysis: &'a Option<MultiplanAnalysisView>,
+) -> Option<&'a MultiplanAnalysisView> {
+    past.as_ref().map(|past| &past.view).or(analysis.as_ref())
 }

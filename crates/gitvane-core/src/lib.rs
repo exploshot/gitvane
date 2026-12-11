@@ -36,6 +36,7 @@ pub mod provider_adapter;
 pub mod provider_commands;
 pub mod provider_environment;
 pub mod provider_patch;
+pub mod provider_pull_request_lookup;
 pub mod provider_restore;
 pub mod provider_service;
 pub mod pull_request_inbox;

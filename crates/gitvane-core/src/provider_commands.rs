@@ -21,6 +21,17 @@ const TOKEN_WRITE_SCOPE_MISSING: &str =
     "Token scope: the credential cannot write (GitLab scope api is required)";
 const TOKEN_WRITE_SCOPE_UNVERIFIABLE: &str = "Token scope: this server does not expose token introspection, so write access could not be verified";
 
+pub fn account_instance(
+    account: &ProviderAccountView,
+) -> Result<identity::ProviderInstance, Error> {
+    Ok(identity::ProviderInstance::new(
+        account.kind,
+        account.deployment,
+        InstanceOrigin::parse(&account.api_origin)?,
+        InstanceOrigin::parse(&account.web_origin)?,
+    ))
+}
+
 pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
     store::validate_provider_profile(profile)?;
     let scope = identity::AccountScope::new(

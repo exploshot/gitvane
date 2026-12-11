@@ -502,6 +502,7 @@ impl PullRequestPanel {
             resolving,
             cx,
             |panel, outcome, cx| match outcome {
+                Ok(_) if !panel.multiplan.selected => {}
                 Ok(target) => cx.emit(ReviewRequested(target)),
                 Err(error) => panel.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
             },

@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use providers::contract::identity::{ProviderInstance, RepositoryLocator};
 use providers::contract::time::SystemClock;
-use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
 use shared_types::provider::{ProviderAccountListing, ProviderKind};
 use shared_types::pull_request_inbox::{
@@ -13,7 +12,9 @@ use shared_types::pull_request_inbox::{
 use shared_types::{PR_INBOX_LIST_LIMIT, PrQueryState, PrTeamMembershipStatus};
 
 use crate::pr_fact_refresh::FactRefreshEmitter;
-use crate::provider_commands::{change_request_browser_url, repository_browser_url};
+use crate::provider_commands::{
+    account_instance, change_request_browser_url, repository_browser_url,
+};
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
 use crate::pull_request_inbox::{
@@ -354,12 +355,7 @@ impl AccountDirectory {
             .accounts
             .iter()
             .map(|account| {
-                let instance = ProviderInstance::new(
-                    account.kind,
-                    account.deployment,
-                    InstanceOrigin::parse(&account.api_origin)?,
-                    InstanceOrigin::parse(&account.web_origin)?,
-                );
+                let instance = account_instance(account)?;
                 let login = account.login.clone();
                 Ok((account.connection_id.clone(), DirectoryAccount { login, instance }))
             })

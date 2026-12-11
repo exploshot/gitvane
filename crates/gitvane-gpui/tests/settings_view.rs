@@ -1013,7 +1013,6 @@ fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestConte
     });
     support::redraw(cx);
     click_support::click(cx, setting_control_id(FONT_SIZE_KEY, SETTING_CONTROL_TEXT).to_string());
-    cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
     support::redraw(cx);
 }
 

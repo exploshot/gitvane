@@ -336,9 +336,14 @@ impl MutationAdmission for LeaseMutationAdmission {
                 ) => RepositoryReservation::Exclusive,
                 _ => RepositoryReservation::Shared,
             };
+            let own = match &target {
+                Some(path) => path.as_path(),
+                None => admission.canonical(),
+            };
+            let scope = operation.lease_scope();
             return self
-                .acquire_repository(admission, reservation, operation.lease_scope())
-                .map_err(|error| sibling_occupant_as_repository_busy(error, target.as_deref()));
+                .acquire_repository(Arc::clone(&admission), reservation, scope)
+                .map_err(|error| sibling_occupant_as_repository_busy(error, Some(own)));
         };
         self.scope.validate_repository_admission(&admission)?;
         let mut matching = git_engine::list_worktrees(repository_str(&admission)?)?

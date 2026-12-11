@@ -238,7 +238,7 @@ fn synchronise(
     })
 }
 
-fn repository_key(admission: &RepositoryAdmission) -> Result<String, Error> {
+pub(crate) fn repository_key(admission: &RepositoryAdmission) -> Result<String, Error> {
     admission
         .common()
         .to_str()

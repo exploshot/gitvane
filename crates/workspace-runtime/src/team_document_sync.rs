@@ -3,12 +3,11 @@ use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use crate::transport::LazyPublication;
 use serde::{Deserialize, Serialize};
-use shared_errors::Error;
+use shared_errors::{Error, TeamDocumentRejection};
 use std::sync::Arc;
 use team_docs::GraphDocument;
 
 const COMMAND_NAME: &str = "team_document_sync";
-const OWN_REF_UNREADABLE: &str = "own team document ref is unreadable";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const SETTLEMENT_OPERATION: &str = "team_document_sync";
 
@@ -18,7 +17,14 @@ pub struct TeamDocumentSyncOutcome {
     pub document: String,
     pub merged_updates: usize,
     pub nodes: usize,
-    pub skipped: Vec<String>,
+    pub skipped: Vec<SkippedTeamDocument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkippedTeamDocument {
+    pub ref_name: String,
+    pub reason: TeamDocumentRejection,
 }
 
 pub struct TeamDocumentSyncRequest {
@@ -174,33 +180,38 @@ fn merge_local_updates(
     document_name: &str,
     peer: u64,
     document: &GraphDocument,
-    skipped: &mut Vec<String>,
+    skipped: &mut Vec<SkippedTeamDocument>,
 ) -> Result<usize, Error> {
-    let own_ref = git_engine::team_document_ref_name(document_name, &peer_ref_name(peer))?;
+    let own_peer = peer_ref_name(peer);
     let reads = git_engine::read_team_document_updates(path, document_name)?;
-    if let Some(own) = reads.skipped.iter().find(|entry| entry.ref_name == own_ref) {
-        return Err(Error::Validation {
-            reason: format!("{OWN_REF_UNREADABLE}: {}: {}", own.ref_name, own.reason),
-        });
+    if let Some(own) =
+        reads.skipped.iter().find(|entry| entry.peer.as_deref() == Some(own_peer.as_str()))
+    {
+        return Err(Error::TeamDocument { reason: own.reason });
     }
-    merge_reads(document, reads, &own_ref, skipped)
+    merge_reads(document, reads, &own_peer, skipped)
 }
 
 fn merge_reads(
     document: &GraphDocument,
     reads: git_engine::TeamDocumentReads,
-    own_ref: &str,
-    skipped: &mut Vec<String>,
+    own_peer: &str,
+    skipped: &mut Vec<SkippedTeamDocument>,
 ) -> Result<usize, Error> {
     skipped.extend(
-        reads.skipped.into_iter().map(|entry| format!("{}: {}", entry.ref_name, entry.reason)),
+        reads
+            .skipped
+            .into_iter()
+            .map(|entry| SkippedTeamDocument { ref_name: entry.ref_name, reason: entry.reason }),
     );
     let mut merged = 0;
     for update in reads.updates {
         match document.merge(&update.bytes) {
             Ok(()) => merged += 1,
-            Err(error) if update.ref_name == own_ref => return Err(error),
-            Err(error) => skipped.push(format!("{}: {error}", update.ref_name)),
+            Err(Error::TeamDocument { reason }) if update.peer != own_peer => {
+                skipped.push(SkippedTeamDocument { ref_name: update.ref_name, reason });
+            }
+            Err(error) => return Err(error),
         }
     }
     Ok(merged)

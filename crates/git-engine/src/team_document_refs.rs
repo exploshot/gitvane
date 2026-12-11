@@ -1,5 +1,5 @@
 use git2::{ErrorCode, FileMode, Oid, Repository, Signature};
-use shared_errors::Error;
+use shared_errors::{Error, TeamDocumentRejection};
 
 use crate::credentials::{CredentialSource, RemoteIntent};
 use crate::remotes::{
@@ -21,23 +21,24 @@ const SIGNATURE_EMAIL: &str = "gitvane@localhost";
 pub const MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH: usize = 64;
 pub const MAX_TEAM_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 const SEED_MESSAGE: &str = "seed team document ref from fetched own ref";
-const NON_UTF8_REF: &str = "team document ref name is not valid UTF-8";
-const OVERSIZE_DOCUMENT: &str = "team document blob exceeds the size limit";
-const INVALID_IDENTIFIER: &str = "team document identifier is not valid";
-const INVALID_ENTRY: &str = "team document ref does not hold exactly one document blob";
+const REMOTE_ESCAPE_MARKER: &str = "%";
+const ESCAPED_REMOTE_ESCAPE_MARKER: &str = "%25";
+const ESCAPED_REF_SEPARATOR: &str = "%2F";
 const OP_PUBLISH: &str = "publish_team_document";
 const OP_READ: &str = "read_team_document_updates";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamDocumentUpdate {
     pub ref_name: String,
+    pub peer: String,
     pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedTeamDocumentRef {
     pub ref_name: String,
-    pub reason: String,
+    pub peer: Option<String>,
+    pub reason: TeamDocumentRejection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,11 +53,11 @@ pub fn validated_team_document_identifier(identifier: &str) -> Result<(), Error>
         && identifier
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
-    if valid { Ok(()) } else { Err(Error::Validation { reason: INVALID_IDENTIFIER.to_owned() }) }
-}
-
-pub fn team_document_ref_name(document: &str, peer: &str) -> Result<String, Error> {
-    local_ref(document, peer)
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::TeamDocument { reason: TeamDocumentRejection::InvalidIdentifier })
+    }
 }
 
 fn local_ref(document: &str, peer: &str) -> Result<String, Error> {
@@ -65,20 +66,27 @@ fn local_ref(document: &str, peer: &str) -> Result<String, Error> {
     Ok(format!("{LOCAL_REF_PREFIX}{document}{REF_SEPARATOR}{peer}"))
 }
 
+fn fetched_ref_prefix(remote_name: &str) -> String {
+    let escaped = remote_name
+        .replace(REMOTE_ESCAPE_MARKER, ESCAPED_REMOTE_ESCAPE_MARKER)
+        .replace(REF_SEPARATOR, ESCAPED_REF_SEPARATOR);
+    format!("{FETCHED_REF_PREFIX}{escaped}{REF_SEPARATOR}")
+}
+
 fn blob_of(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Oid, Error> {
     let tree = commit.tree().map_err(|error| git_err(OP_READ, error))?;
     if tree.len() != 1 {
-        return Err(Error::Validation { reason: INVALID_ENTRY.to_owned() });
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::InvalidEntry });
     }
     let entry = tree
         .get_name(DOCUMENT_ENTRY)
-        .ok_or_else(|| Error::Validation { reason: INVALID_ENTRY.to_owned() })?;
+        .ok_or_else(|| Error::TeamDocument { reason: TeamDocumentRejection::InvalidEntry })?;
     let (size, _) = repo
         .odb()
         .and_then(|odb| odb.read_header(entry.id()))
         .map_err(|error| git_err(OP_READ, error))?;
     if size > MAX_TEAM_DOCUMENT_BYTES {
-        return Err(Error::Validation { reason: OVERSIZE_DOCUMENT.to_owned() });
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::TooLarge });
     }
     Ok(entry.id())
 }
@@ -90,7 +98,7 @@ pub fn publish_team_document(
     bytes: &[u8],
 ) -> Result<String, Error> {
     if bytes.len() > MAX_TEAM_DOCUMENT_BYTES {
-        return Err(Error::Validation { reason: OVERSIZE_DOCUMENT.to_owned() });
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::TooLarge });
     }
     let ref_name = local_ref(document, peer)?;
     let repo = open_repository(repo_path)?;
@@ -157,7 +165,8 @@ pub fn fetch_team_documents(
 ) -> Result<FetchOutcome, Error> {
     let remote_name = validated_remote_name(remote_name)?;
     let refspec = format!(
-        "{FETCH_FORCE_PREFIX}{LOCAL_REF_PREFIX}{FETCH_GLOB_SUFFIX}{FETCH_DESTINATION_SEPARATOR}{FETCHED_REF_PREFIX}{remote_name}{REF_SEPARATOR}{FETCH_GLOB_SUFFIX}"
+        "{FETCH_FORCE_PREFIX}{LOCAL_REF_PREFIX}{FETCH_GLOB_SUFFIX}{FETCH_DESTINATION_SEPARATOR}{}{FETCH_GLOB_SUFFIX}",
+        fetched_ref_prefix(&remote_name)
     );
     fetch_remote(
         repo_path,
@@ -175,8 +184,7 @@ pub fn seed_team_document_ref(
 ) -> Result<(), Error> {
     let remote_name = validated_remote_name(remote_name)?;
     let ref_name = local_ref(document, peer)?;
-    let fetched =
-        format!("{FETCHED_REF_PREFIX}{remote_name}{REF_SEPARATOR}{document}{REF_SEPARATOR}{peer}");
+    let fetched = format!("{}{document}{REF_SEPARATOR}{peer}", fetched_ref_prefix(&remote_name));
     let repo = open_repository(repo_path)?;
     match repo.find_reference(&ref_name) {
         Ok(_) => return Ok(()),
@@ -195,27 +203,20 @@ pub fn seed_team_document_ref(
     Ok(())
 }
 
-fn is_document_ref(name: &str, document: &str) -> bool {
-    let tail = if let Some(tail) = name.strip_prefix(LOCAL_REF_PREFIX) {
-        tail
-    } else if let Some(tail) = name.strip_prefix(FETCHED_REF_PREFIX) {
-        let Some((remote, tail)) = tail.rsplit_once(REF_SEPARATOR).and_then(|(head, peer)| {
-            head.rsplit_once(REF_SEPARATOR).map(|(remote, found)| (remote, (found, peer)))
-        }) else {
-            return false;
-        };
-        return !remote.is_empty()
-            && tail.0 == document
-            && validated_team_document_identifier(tail.1).is_ok();
-    } else {
-        return false;
-    };
-    match tail.split_once(REF_SEPARATOR) {
-        Some((found, peer)) => {
-            found == document && validated_team_document_identifier(peer).is_ok()
+fn document_ref_peer<'a>(name: &'a str, document: &str) -> Option<&'a str> {
+    let tail = match name.strip_prefix(LOCAL_REF_PREFIX) {
+        Some(tail) => tail,
+        None => {
+            let (remote, tail) =
+                name.strip_prefix(FETCHED_REF_PREFIX)?.split_once(REF_SEPARATOR)?;
+            if remote.is_empty() {
+                return None;
+            }
+            tail
         }
-        None => false,
-    }
+    };
+    let (found, peer) = tail.split_once(REF_SEPARATOR)?;
+    (found == document && validated_team_document_identifier(peer).is_ok()).then_some(peer)
 }
 
 fn read_update(repo: &Repository, reference: &git2::Reference<'_>) -> Result<Vec<u8>, Error> {
@@ -239,18 +240,24 @@ pub fn read_team_document_updates(
             let Ok(name) = reference.name().map(str::to_owned) else {
                 reads.skipped.push(SkippedTeamDocumentRef {
                     ref_name: String::from_utf8_lossy(reference.name_bytes()).into_owned(),
-                    reason: NON_UTF8_REF.to_owned(),
+                    peer: None,
+                    reason: TeamDocumentRejection::NonUtf8Ref,
                 });
                 continue;
             };
-            if !is_document_ref(&name, document) {
+            let Some(peer) = document_ref_peer(&name, document).map(str::to_owned) else {
                 continue;
-            }
+            };
             match read_update(&repo, &reference) {
-                Ok(bytes) => reads.updates.push(TeamDocumentUpdate { ref_name: name, bytes }),
-                Err(error) => reads
-                    .skipped
-                    .push(SkippedTeamDocumentRef { ref_name: name, reason: error.to_string() }),
+                Ok(bytes) => reads.updates.push(TeamDocumentUpdate { ref_name: name, peer, bytes }),
+                Err(error) => reads.skipped.push(SkippedTeamDocumentRef {
+                    ref_name: name,
+                    peer: Some(peer),
+                    reason: match error {
+                        Error::TeamDocument { reason } => reason,
+                        _ => TeamDocumentRejection::UnreadableRef,
+                    },
+                }),
             }
         }
     }

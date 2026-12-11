@@ -16,4 +16,10 @@ pub enum TeamDocumentRejection {
     MissingEndpoint,
     #[error("team document edge connects a node to itself")]
     SelfEdge,
+    #[error("team document schema version is newer than this build supports")]
+    UnsupportedSchema,
+    #[error("team document record key is malformed")]
+    MalformedRecord,
+    #[error("team document record refers to a parent that is not present")]
+    MissingParent,
 }

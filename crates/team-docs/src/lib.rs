@@ -1,11 +1,23 @@
+mod document;
+mod multiplan;
+mod read_marks;
+mod review_state;
+mod threads;
+
 use loro::{ExportMode, LoroDoc, LoroError};
 use shared_errors::{Error, Result, TeamDocumentRejection};
+
+pub use document::{SCHEMA_VERSION, Schema, TeamDocument, TeamDocumentKind};
+pub use multiplan::{MultiplanDocument, MultiplanMember};
+pub use read_marks::ReadMarksDocument;
+pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};
+pub use threads::{ReviewThread, ThreadComment, ThreadDocument};
 
 const NODES: &str = "nodes";
 const EDGES: &str = "edges";
 const EDGE_SEPARATOR: &str = "->";
 
-fn rejected(reason: TeamDocumentRejection) -> Error {
+pub(crate) fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 

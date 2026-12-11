@@ -1,0 +1,93 @@
+use shared_errors::Result;
+use team_docs::{
+    MultiplanDocument, ReadMarksDocument, ReviewStateDocument, ReviewVerdict, ThreadDocument,
+};
+
+const FIRST_PEER: u64 = 1;
+const SECOND_PEER: u64 = 2;
+
+macro_rules! replicas {
+    ($document:ty) => {{
+        let first = <$document>::new(FIRST_PEER)?;
+        let second = <$document>::from_snapshot(SECOND_PEER, &first.snapshot()?)?;
+        (first, second)
+    }};
+}
+
+fn exchange<S: team_docs::Schema>(
+    first: &team_docs::TeamDocument<S>,
+    second: &team_docs::TeamDocument<S>,
+) -> Result<()> {
+    first.merge(&second.all_updates()?)?;
+    second.merge(&first.all_updates()?)
+}
+
+#[test]
+fn threads_converge() -> Result<()> {
+    let (first, second) = replicas!(ThreadDocument);
+    first.open_thread("t1", "src/a.rs:10")?;
+    exchange(&first, &second)?;
+    first.add_comment("t1", "c1", "from first")?;
+    second.add_comment("t1", "c2", "from second")?;
+    second.set_resolved("t1", true)?;
+    exchange(&first, &second)?;
+    let threads = first.threads()?;
+    assert_eq!(threads, second.threads()?);
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].comments.len(), 2);
+    assert!(threads[0].resolved);
+    assert!(first.add_comment("missing", "c3", "x").is_err());
+    Ok(())
+}
+
+#[test]
+fn read_marks_converge_to_furthest_position() -> Result<()> {
+    let (first, second) = replicas!(ReadMarksDocument);
+    first.mark_read("ann", "pr1", 3)?;
+    second.mark_read("ann", "pr1", 7)?;
+    exchange(&first, &second)?;
+    assert_eq!(first.read_position("ann", "pr1")?, Some(7));
+    assert_eq!(second.read_position("ann", "pr1")?, Some(7));
+    assert_eq!(first.read_position("bob", "pr1")?, None);
+    Ok(())
+}
+
+#[test]
+fn review_state_converges() -> Result<()> {
+    let (first, second) = replicas!(ReviewStateDocument);
+    first.set_verdict("ann", "h1", ReviewVerdict::Approve)?;
+    second.set_verdict("ann", "h1", ReviewVerdict::RequestChanges)?;
+    first.set_viewed("ann", "h1", "a.rs", true)?;
+    second.set_viewed("ann", "h1", "b.rs", true)?;
+    exchange(&first, &second)?;
+    assert_eq!(first.verdict("ann", "h1")?, second.verdict("ann", "h1")?);
+    assert_eq!(first.verdict("ann", "h1")?, Some(ReviewVerdict::RequestChanges));
+    let viewed = first.viewed_files("ann", "h1")?;
+    assert_eq!(viewed, second.viewed_files("ann", "h1")?);
+    assert_eq!(viewed.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn multiplans_converge() -> Result<()> {
+    let (first, second) = replicas!(MultiplanDocument);
+    first.set_title("m1", "Rollout")?;
+    first.set_member("m1", "pr1", 1)?;
+    second.set_member("m1", "pr2", 2)?;
+    exchange(&first, &second)?;
+    second.remove_member("m1", "pr1")?;
+    first.set_member("m1", "pr3", 0)?;
+    exchange(&first, &second)?;
+    let members = first.members("m1")?;
+    assert_eq!(members, second.members("m1")?);
+    assert_eq!(members.len(), 2);
+    assert_eq!(first.title("m1")?, Some("Rollout".to_owned()));
+    Ok(())
+}
+
+#[test]
+fn snapshot_of_another_kind_is_rejected() -> Result<()> {
+    let threads = ThreadDocument::new(FIRST_PEER)?;
+    assert!(ReadMarksDocument::from_snapshot(SECOND_PEER, &threads.snapshot()?).is_err());
+    Ok(())
+}

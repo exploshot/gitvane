@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use shared_errors::{Result, TeamDocumentRejection};
 
 use crate::document::{
@@ -82,16 +84,18 @@ impl ReviewStateDocument {
     }
 
     pub fn verdicts(&self, head: &str) -> Result<Vec<(String, ReviewVerdict)>> {
-        self.keys(VERDICTS)
-            .iter()
-            .map(|key| split::<3>(key))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .filter(|[_, found_head, _]| *found_head == head)
-            .map(|[reviewer, _, verdict]| {
-                ReviewVerdict::parse(verdict).map(|parsed| (reviewer.to_owned(), parsed))
-            })
-            .collect()
+        let mut latest: BTreeMap<String, ReviewVerdict> = BTreeMap::new();
+        for [reviewer, found_head, verdict] in
+            self.keys(VERDICTS).iter().map(|key| split::<3>(key)).collect::<Result<Vec<_>>>()?
+        {
+            if found_head != head {
+                continue;
+            }
+            let parsed = ReviewVerdict::parse(verdict)?;
+            let entry = latest.entry(reviewer.to_owned()).or_insert(parsed);
+            *entry = (*entry).max(parsed);
+        }
+        Ok(latest.into_iter().collect())
     }
 
     pub fn set_viewed(&self, reviewer: &str, head: &str, file: &str, viewed: bool) -> Result<()> {

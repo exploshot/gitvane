@@ -3,7 +3,7 @@ use std::sync::Arc;
 use providers::contract::time::{Clock, SystemClock};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, list_team_changes, replace_team_snapshot};
 use team_docs::{ReviewStateDocument, ReviewThreadDocument, ReviewVerdict};
 
@@ -16,7 +16,8 @@ const STATE_PREFIX: &str = "branch-review-state";
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const ANCHOR_SEPARATOR: char = ':';
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
-const EMPTY_BRANCH: &str = "branch name must be set";
+const BRANCH_TOO_LONG: &str = "branch name is too long";
+const MAX_BRANCH_BYTES: usize = 128;
 const EMPTY_PATH: &str = "review path must be set";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,6 +46,7 @@ pub struct BranchReviewSnapshot {
     pub branch: String,
     pub head: String,
     pub threads: Vec<BranchReviewThread>,
+    pub stale_threads: usize,
     pub verdicts: Vec<BranchReviewVerdict>,
 }
 
@@ -55,12 +57,8 @@ pub struct BranchReview {
     branch: String,
 }
 
-fn threads_name(branch: &str) -> String {
-    format!("{THREADS_PREFIX}/{branch}")
-}
-
-fn state_name(branch: &str) -> String {
-    format!("{STATE_PREFIX}/{branch}")
+fn scoped_name(prefix: &str, repository: &str, branch: &str) -> String {
+    format!("{prefix}/{:x}/{branch}", Sha256::digest(repository.as_bytes()))
 }
 
 fn digest_id(parts: &[&str]) -> Result<String> {
@@ -79,8 +77,9 @@ impl BranchReview {
         admission: &Arc<RepositoryAdmission>,
         branch: &str,
     ) -> Result<Self> {
-        if branch.is_empty() {
-            return Err(Error::Validation { reason: EMPTY_BRANCH.to_owned() });
+        git_engine::validated_branch_name(branch)?;
+        if branch.len() > MAX_BRANCH_BYTES {
+            return Err(Error::Validation { reason: BRANCH_TOO_LONG.to_owned() });
         }
         let path = admission
             .canonical()
@@ -96,35 +95,45 @@ impl BranchReview {
 
     pub async fn snapshot(&self) -> Result<BranchReviewSnapshot> {
         let head = self.head()?;
-        let threads = self.load_threads().await?.threads()?;
-        let verdicts = self.load_state().await?.verdicts(&head)?;
+        let mut threads = Vec::new();
+        let mut stale_threads = 0;
+        for thread in self.load_threads().await?.threads()? {
+            let (bound, place) = thread
+                .anchor
+                .split_once(ANCHOR_SEPARATOR)
+                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })?;
+            if bound != head {
+                stale_threads += 1;
+                continue;
+            }
+            threads.push(BranchReviewThread {
+                id: thread.id,
+                anchor: place.to_owned(),
+                resolved: thread.resolved,
+                comments: thread
+                    .comments
+                    .into_iter()
+                    .map(|comment| BranchReviewComment {
+                        id: comment.id,
+                        author: comment.author,
+                        body: comment.body,
+                    })
+                    .collect(),
+            });
+        }
+        let verdicts = self
+            .load_state()
+            .await?
+            .verdicts(&head)?
+            .into_iter()
+            .map(|(reviewer, verdict)| BranchReviewVerdict { reviewer, verdict: verdict.as_str() })
+            .collect();
         Ok(BranchReviewSnapshot {
             branch: self.branch.clone(),
             head,
-            threads: threads
-                .into_iter()
-                .map(|thread| BranchReviewThread {
-                    id: thread.id,
-                    anchor: thread.anchor,
-                    resolved: thread.resolved,
-                    comments: thread
-                        .comments
-                        .into_iter()
-                        .map(|comment| BranchReviewComment {
-                            id: comment.id,
-                            author: comment.author,
-                            body: comment.body,
-                        })
-                        .collect(),
-                })
-                .collect(),
-            verdicts: verdicts
-                .into_iter()
-                .map(|(reviewer, verdict)| BranchReviewVerdict {
-                    reviewer,
-                    verdict: verdict.as_str(),
-                })
-                .collect(),
+            threads,
+            stale_threads,
+            verdicts,
         })
     }
 
@@ -133,7 +142,7 @@ impl BranchReview {
             return Err(Error::Validation { reason: EMPTY_PATH.to_owned() });
         }
         let head = self.head()?;
-        let anchor = format!("{path}{ANCHOR_SEPARATOR}{line}");
+        let anchor = format!("{head}{ANCHOR_SEPARATOR}{path}{ANCHOR_SEPARATOR}{line}");
         let author = self.reviewer()?;
         let thread = digest_id(&[&head, &anchor, &author])?;
         let comment = digest_id(&[&thread, &author, body])?;
@@ -156,9 +165,7 @@ impl BranchReview {
     pub async fn set_resolved(&self, thread: &str, resolved: bool) -> Result<()> {
         let document = self.load_threads().await?;
         if !document.threads()?.iter().any(|open| open.id == thread) {
-            return Err(Error::TeamDocument {
-                reason: shared_errors::TeamDocumentRejection::MissingParent,
-            });
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent });
         }
         document.set_resolved(thread, resolved)?;
         self.persist_threads(&document)
@@ -177,7 +184,7 @@ impl BranchReview {
     }
 
     async fn load_threads(&self) -> Result<ReviewThreadDocument> {
-        let name = threads_name(&self.branch);
+        let name = scoped_name(THREADS_PREFIX, &self.repository, &self.branch);
         let peer = self.store.team_document_peer(self.repository.clone(), name.clone()).await?;
         let document = ReviewThreadDocument::new(peer)?;
         for stored in list_team_changes(&self.store, &name)? {
@@ -187,7 +194,7 @@ impl BranchReview {
     }
 
     async fn load_state(&self) -> Result<ReviewStateDocument> {
-        let name = state_name(&self.branch);
+        let name = scoped_name(STATE_PREFIX, &self.repository, &self.branch);
         let peer = self.store.team_document_peer(self.repository.clone(), name.clone()).await?;
         let document = ReviewStateDocument::new(peer)?;
         for stored in list_team_changes(&self.store, &name)? {
@@ -197,7 +204,7 @@ impl BranchReview {
     }
 
     fn persist_threads(&self, document: &ReviewThreadDocument) -> Result<()> {
-        let name = threads_name(&self.branch);
+        let name = scoped_name(THREADS_PREFIX, &self.repository, &self.branch);
         for stored in list_team_changes(&self.store, &name)? {
             document.merge(&stored)?;
         }
@@ -205,7 +212,7 @@ impl BranchReview {
     }
 
     fn persist_state(&self, document: &ReviewStateDocument) -> Result<()> {
-        let name = state_name(&self.branch);
+        let name = scoped_name(STATE_PREFIX, &self.repository, &self.branch);
         for stored in list_team_changes(&self.store, &name)? {
             document.merge(&stored)?;
         }

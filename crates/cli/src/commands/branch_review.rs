@@ -12,6 +12,9 @@ const VERDICT_COMMAND: &str = "branch-review.verdict";
 const VERDICT_RECORDED: &str = "Recorded verdict";
 const THREAD_RESOLVED: &str = "Resolved thread";
 const THREAD_REOPENED: &str = "Reopened thread";
+const RESOLVED_STATE: &str = "resolved";
+const OPEN_STATE: &str = "open";
+const STALE_SUFFIX: &str = "thread(s) on earlier heads hidden";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BranchReviewCommand {
@@ -102,11 +105,14 @@ fn snapshot_text(snapshot: &BranchReviewSnapshot) -> String {
         text.push_str(&format!("{} {}\n", verdict.reviewer, verdict.verdict));
     }
     for thread in &snapshot.threads {
-        let state = if thread.resolved { "resolved" } else { "open" };
+        let state = if thread.resolved { RESOLVED_STATE } else { OPEN_STATE };
         text.push_str(&format!("{} {} {state}\n", thread.id, thread.anchor));
         for comment in &thread.comments {
             text.push_str(&format!("  {}: {}\n", comment.author, comment.body));
         }
+    }
+    if snapshot.stale_threads > 0 {
+        text.push_str(&format!("{} {STALE_SUFFIX}\n", snapshot.stale_threads));
     }
     text
 }

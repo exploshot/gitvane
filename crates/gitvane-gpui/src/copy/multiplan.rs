@@ -249,6 +249,7 @@ pub const MULTIPLAN_LEGEND_RELATED: &str = "Related";
 pub const MULTIPLAN_EDGE_STACK: &str = "Stacked";
 pub const MULTIPLAN_EDGE_PRODUCTION: &str = "Production dependency";
 pub const MULTIPLAN_EDGE_RELATES: &str = "Related";
+pub const MULTIPLAN_EDGE_MERGE_FIRST: &str = "Must merge first";
 pub const MULTIPLAN_REVIEW_UNRESOLVED: &str = "The pull request is not synced on this device";
 
 pub fn multiplan_edge_blocked(rationale: &str, blocker: &str) -> String {

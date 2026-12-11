@@ -24,6 +24,7 @@ fn edge_label(
         (None, MultiplanDependencyKind::Stack) => copy::MULTIPLAN_EDGE_STACK.to_owned(),
         (None, MultiplanDependencyKind::Production) => copy::MULTIPLAN_EDGE_PRODUCTION.to_owned(),
         (None, MultiplanDependencyKind::Relates) => copy::MULTIPLAN_EDGE_RELATES.to_owned(),
+        (None, MultiplanDependencyKind::MergeFirst) => copy::MULTIPLAN_EDGE_MERGE_FIRST.to_owned(),
     };
     match (prs.get(edge.from_pr_id.as_str()), relates) {
         (Some(blocker), false) if unmerged.contains(blocker.id.as_str()) => {

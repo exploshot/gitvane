@@ -5,7 +5,9 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use git_fixture::git;
-use gitvane_gpui::copy::PANE_LAYOUT_LOAD_FAILED;
+use gitvane_gpui::copy::{
+    GRAPH_VIEW_LOAD_FAILED, PANE_LAYOUT_LOAD_FAILED, SIDEBAR_LAYOUT_LOAD_FAILED,
+};
 use gitvane_gpui::element_ids::{
     DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
     commit_row_selector, detail_file_selector, tab_close_id,
@@ -32,6 +34,8 @@ const FIRST_TAB_INDEX: usize = 0;
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILE: &str = "tracked.txt";
+const SAVED_VIEW_FAILURES: [&str; 3] =
+    [PANE_LAYOUT_LOAD_FAILED, GRAPH_VIEW_LOAD_FAILED, SIDEBAR_LAYOUT_LOAD_FAILED];
 const UNREADABLE_LAYOUT_ROW: &[u8] = &[255];
 
 fn fixture() -> tempfile::TempDir {
@@ -106,7 +110,7 @@ impl Mounted<'_> {
             messages
                 .entries()
                 .iter()
-                .filter(|message| message.summary.as_ref() == PANE_LAYOUT_LOAD_FAILED)
+                .filter(|message| SAVED_VIEW_FAILURES.contains(&message.summary.as_ref()))
                 .count()
         })
     }

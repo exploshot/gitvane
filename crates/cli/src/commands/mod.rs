@@ -1009,7 +1009,7 @@ async fn dispatch(
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
         Command::BranchReview { command } => branch_review::run(command, target).await,
-        Command::TeamDocument { command } => team_document::run(command, target).await,
+        Command::TeamDocument { command } => Box::pin(team_document::run(command, target)).await,
         Command::Log {
             limit,
             cursor,

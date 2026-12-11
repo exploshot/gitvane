@@ -9,7 +9,7 @@ use providers::contract::time::{Clock, SystemClock};
 use providers::review_repository::ReviewRepositoryIdentity;
 use providers::transport::SpendCaller;
 use providers::transport::conditional::ConditionalFetch;
-use providers::transport::pagination::PageCursor;
+use providers::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor};
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
@@ -506,6 +506,13 @@ impl AdapterSnapshotSource {
     }
 }
 
+fn trusted_first_page_validator(
+    validator: Option<String>,
+    first_page_len: usize,
+) -> Option<String> {
+    validator.filter(|_| first_page_len < DEFAULT_PAGE_SIZE as usize)
+}
+
 impl SnapshotSource for AdapterSnapshotSource {
     fn metadata(
         &self,
@@ -544,6 +551,7 @@ impl SnapshotSource for AdapterSnapshotSource {
             match fetched {
                 ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
                 ConditionalFetch::Fresh { value, validator } => {
+                    let validator = trusted_first_page_validator(validator, value.items.len());
                     let items =
                         collect_pages((value.items, value.next_cursor), |cursor| async move {
                             let page = self
@@ -579,7 +587,7 @@ impl SnapshotSource for AdapterSnapshotSource {
             match fetched {
                 ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
                 ConditionalFetch::Fresh { value, validator } => {
-                    let validator = validator.filter(|_| value.next_cursor.is_none());
+                    let validator = trusted_first_page_validator(validator, value.items.len());
                     let comments =
                         collect_pages((value.items, value.next_cursor), |cursor| async move {
                             let page = self

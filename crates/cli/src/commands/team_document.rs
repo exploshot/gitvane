@@ -139,14 +139,18 @@ fn peer_routes(
         return replica.peer_routes();
     };
     let id = DeviceId::from_hex(peer)?;
-    let routes = replica.peer_routes()?;
-    if !routes.iter().any(|(device, _)| *device == id) {
-        return Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer });
-    }
+    let (device, mut known) = replica
+        .peer_routes()?
+        .into_iter()
+        .find(|(device, _)| *device == id)
+        .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer })?;
     for address in addresses {
         replica.remember_peer_address(&id, *address)?;
+        if !known.contains(address) {
+            known.push(*address);
+        }
     }
-    Ok(replica.peer_routes()?.into_iter().filter(|(device, _)| *device == id).collect())
+    Ok(vec![(device, known)])
 }
 
 struct IrohReplica(PeerDocumentReplica);

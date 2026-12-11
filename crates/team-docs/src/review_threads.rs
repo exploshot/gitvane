@@ -33,7 +33,7 @@ pub struct ReviewThreadComment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThread {
     pub id: String,
-    pub anchor: String,
+    pub anchors: Vec<String>,
     pub resolved: bool,
     pub comments: Vec<ReviewThreadComment>,
 }
@@ -70,6 +70,14 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
+    pub fn add_thread_anchor(&self, thread: &str, anchor: &str) -> Result<()> {
+        require_identifier(thread)?;
+        require_text(anchor)?;
+        self.put(THREADS, &join(&[thread, anchor]))?;
+        self.commit();
+        Ok(())
+    }
+
     pub fn threads(&self) -> Result<Vec<ReviewThread>> {
         let resolved = self.keys(RESOLVED);
         let comment_keys = self.keys(COMMENTS);
@@ -78,12 +86,13 @@ impl ReviewThreadDocument {
         let mut threads: Vec<ReviewThread> = Vec::new();
         for key in self.keys(THREADS) {
             let [id, anchor] = split::<2>(&key)?;
-            if threads.last().is_some_and(|thread| thread.id == id) {
+            if let Some(thread) = threads.last_mut().filter(|thread| thread.id == id) {
+                thread.anchors.push(anchor.to_owned());
                 continue;
             }
             threads.push(ReviewThread {
                 id: id.to_owned(),
-                anchor: anchor.to_owned(),
+                anchors: vec![anchor.to_owned()],
                 resolved: resolved.binary_search_by(|found| found.as_str().cmp(id)).is_ok(),
                 comments: comments
                     .iter()

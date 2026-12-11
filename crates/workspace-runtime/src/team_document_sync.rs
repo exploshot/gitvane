@@ -17,6 +17,7 @@ pub struct TeamDocumentSyncOutcome {
     pub document: String,
     pub merged_updates: usize,
     pub nodes: usize,
+    pub skipped: Vec<String>,
 }
 
 pub struct TeamDocumentSyncRequest {
@@ -94,17 +95,41 @@ pub async fn sync_team_document(
         .await
 }
 
+fn merge_reads(
+    document: &GraphDocument,
+    reads: git_engine::TeamDocumentReads,
+    skipped: &mut Vec<String>,
+) -> usize {
+    skipped.extend(
+        reads.skipped.into_iter().map(|entry| format!("{}: {}", entry.ref_name, entry.reason)),
+    );
+    let mut merged = 0;
+    for update in reads.updates {
+        match document.merge(&update.bytes) {
+            Ok(()) => merged += 1,
+            Err(error) => skipped.push(format!("{}: {error}", update.ref_name)),
+        }
+    }
+    merged
+}
+
 fn synchronise(
     path: &str,
     request: &TeamDocumentSyncRequest,
     credentials: &dyn git_engine::CredentialSource,
     checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
+    checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
     let peer = peer_ref_name(request.peer);
     let document = GraphDocument::new(request.peer)?;
-    for update in git_engine::read_team_document_updates(path, &request.document)? {
-        document.merge(&update.bytes)?;
-    }
+    let mut skipped = Vec::new();
+    git_engine::fetch_team_documents(path, &request.remote_name, credentials, request.environment)?;
+    git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
+    let merged_updates = merge_reads(
+        &document,
+        git_engine::read_team_document_updates(path, &request.document)?,
+        &mut skipped,
+    );
     git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
     git_engine::push_team_document(
         path,
@@ -115,15 +140,10 @@ fn synchronise(
         checkpoint,
         request.environment,
     )?;
-    git_engine::fetch_team_documents(path, &request.remote_name, credentials, request.environment)?;
-    let updates = git_engine::read_team_document_updates(path, &request.document)?;
-    for update in &updates {
-        document.merge(&update.bytes)?;
-    }
-    git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
     Ok(TeamDocumentSyncOutcome {
         document: request.document.clone(),
-        merged_updates: updates.len(),
+        merged_updates,
         nodes: document.nodes().len(),
+        skipped,
     })
 }

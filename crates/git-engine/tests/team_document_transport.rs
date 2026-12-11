@@ -39,7 +39,7 @@ fn pull(repo_path: &str, document: &GraphDocument) -> Result<usize> {
         &MissingCredentialSource,
         GitEnvironmentPolicy::ScrubInherited,
     )?;
-    let updates = read_team_document_updates(repo_path, DOCUMENT)?;
+    let updates = read_team_document_updates(repo_path, DOCUMENT)?.updates;
     for update in &updates {
         document.merge(&update.bytes)?;
     }

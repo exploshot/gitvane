@@ -5,6 +5,8 @@ use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_na
 
 const SYNC_COMMAND: &str = "team-document.sync";
 const SYNC_COMPLETE: &str = "Synced team document";
+const SKIPPED_PREFIX: &str = "skipped team document refs: ";
+const SKIPPED_SEPARATOR: &str = "; ";
 const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -41,5 +43,12 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
         outcome.merged_updates,
         outcome.nodes
     );
+    let warning = match (warning, outcome.skipped.is_empty()) {
+        (warning, true) => warning,
+        (warning, false) => {
+            let skipped = format!("{SKIPPED_PREFIX}{}", outcome.skipped.join(SKIPPED_SEPARATOR));
+            Some(warning.map_or(skipped.clone(), |existing| format!("{existing}\n{skipped}")))
+        }
+    };
     Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
 }

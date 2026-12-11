@@ -283,6 +283,7 @@ pub struct ManagedReviewControl {
     deadline: Instant,
     checkpoint: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
     progress: Arc<Mutex<ManagedReviewTransferProgress>>,
+    protected: Arc<BTreeSet<ManagedReviewKey>>,
 }
 impl Default for ManagedReviewControl {
     fn default() -> Self {
@@ -296,6 +297,7 @@ impl ManagedReviewControl {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Instant::now() + FETCH_DEADLINE,
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
+            protected: Arc::default(),
         }
     }
     pub fn with_deadline(deadline: Instant) -> Self {
@@ -304,10 +306,14 @@ impl ManagedReviewControl {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: deadline.min(Instant::now() + FETCH_DEADLINE),
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
+            protected: Arc::default(),
         }
     }
     pub fn with_checkpoint(checkpoint: Arc<dyn Fn() -> Result<()> + Send + Sync>) -> Self {
         Self { checkpoint: Some(checkpoint), ..Self::new() }
+    }
+    pub fn with_protected(self, protected: BTreeSet<ManagedReviewKey>) -> Self {
+        Self { protected: Arc::new(protected), ..self }
     }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
@@ -516,6 +522,21 @@ fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
 #[cfg(debug_assertions)]
 pub fn managed_review_full_scan_count() -> usize {
     FULL_SCAN_COUNT.with(Cell::get)
+}
+pub fn managed_review_repository_bytes(
+    root: &ManagedReviewRoot,
+    key: &ManagedReviewKey,
+) -> Result<Option<u64>> {
+    let host = match child_directory(&root.directory, key.host(), false) {
+        Ok(host) => host,
+        Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !exists(&host, key.remote_id())? {
+        return Ok(None);
+    }
+    let directory = child_directory(&host, key.remote_id(), false)?;
+    Ok(Some(usage(&directory)?.bytes))
 }
 fn cleanup_stage(
     root: &ManagedReviewRoot,
@@ -755,7 +776,7 @@ fn prepare(
         verify_binding(&root.path, &root.directory)?;
         let host = child_directory(&root.directory, request.key.host(), true)?;
         if !exists(&host, request.key.remote_id())? {
-            storage::reserve(root, &request.key)?;
+            storage::reserve(root, &request.key, &control.protected)?;
         }
         let directory = child_directory(&host, request.key.remote_id(), true)?;
         verify_binding(&path, &directory)?;
@@ -786,7 +807,7 @@ fn prepare(
         return lease(root, path, directory);
     }
     let root_lock = Lock::acquire(&root.directory, control)?;
-    storage::reserve(root, &request.key)?;
+    storage::reserve(root, &request.key, &control.protected)?;
     let stage = child_directory(&host, &stage_name, true)?;
     let stage_path = root.path.join(request.key.host()).join(&stage_name);
     drop(root_lock);

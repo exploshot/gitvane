@@ -156,6 +156,11 @@ pub enum PrCommand {
         #[arg(help = "Pull request number; omit to list every pinned pull request")]
         number: Option<u64>,
     },
+    #[command(about = "Show the store and review sandbox bytes held by a pinned pull request")]
+    SnapshotUsage {
+        #[arg(help = "Pull request number")]
+        number: u64,
+    },
     #[command(about = "Create a pull request after a preview and confirmation")]
     Create {
         #[command(flatten)]
@@ -930,6 +935,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::Snapshot { number } => {
             let linked = linked_account(&sql, local).await?;
             crate::commands::pr_snapshot::snapshot(&sql, &linked, number).await
+        }
+        PrCommand::SnapshotUsage { number } => {
+            let linked = linked_account(&sql, local).await?;
+            crate::commands::pr_snapshot::usage(&sql, &linked, number).await
         }
         PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;

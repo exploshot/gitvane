@@ -731,6 +731,7 @@ fn inventory_fence(captured: &CapturedReview) -> ReviewInventoryFence {
 
 async fn prepare_repository(
     app_data_dir: PathBuf,
+    store: &store::SqlStore,
     target: &ReviewTarget,
     scope: &ReviewAnalysisScope,
     connection: &Connection,
@@ -774,6 +775,7 @@ async fn prepare_repository(
     let prepare_root = root.clone();
     let prepare_request = request.clone();
     let prepare_cancellation = cancellation.cloned();
+    let protected = crate::snapshot_quota::pinned_review_keys(store).await?;
     let lease = tokio::task::spawn_blocking(move || {
         let control = match prepare_cancellation {
             Some(cancellation) => {
@@ -782,7 +784,8 @@ async fn prepare_repository(
                 }))
             }
             None => git_engine::ManagedReviewControl::new(),
-        };
+        }
+        .with_protected(protected);
         git_engine::ensure_managed_review_repository(
             &prepare_root,
             &prepare_request,
@@ -1010,7 +1013,7 @@ pub async fn start_review_analysis(
         }
         (ReviewInventorySelection::Provider, _) => {
             let (root, request, lease) =
-                prepare_repository(app_data_dir, &target, &scope, &connection, cancellation)
+                prepare_repository(app_data_dir, store, &target, &scope, &connection, cancellation)
                     .await?;
             PreparedRepository::Managed(Box::new(PreparedManagedRepository {
                 root,

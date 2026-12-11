@@ -345,6 +345,10 @@ fn selecting_the_active_subview_closes_the_management_panel_and_starts_no_reload
         assert!(!mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
         assert!(mounted.present(panel), "{subview:?}");
         assert_eq!(mounted.subview(), subview);
+        let jobs = mounted.jobs();
+        mounted.settle("the subview load to finish", |mounted| {
+            jobs.read_with(&*mounted.cx, |jobs, _| jobs.active_count() == 0)
+        });
         let started = mounted.jobs_started();
         mounted.show(subview);
         assert!(mounted.present(panel), "{subview:?}");

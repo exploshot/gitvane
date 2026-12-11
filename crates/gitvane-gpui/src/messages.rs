@@ -409,7 +409,8 @@ impl MessageCentre {
         self.toasts.insert(position, toast);
     }
 
-    fn set_hovered(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
+    fn set_hovered(&mut self, id: u64, hovered: bool, window: &Window, cx: &mut Context<Self>) {
+        self.sync_focus(window, cx);
         let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) else {
             return self.report_missing_toast(cx);
         };
@@ -958,8 +959,8 @@ impl MessageCentre {
             cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_details(id, cx)),
         )
         .track_focus(&toast.focus)
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-            this.set_hovered(id, *hovered, cx);
+        .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+            this.set_hovered(id, *hovered, window, cx);
         }))
         .into_any_element()
     }

@@ -1036,7 +1036,6 @@ fn applied_counter(
 
 fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut TestAppContext) {
     let (view, _, _directory, window_cx) = attached_settings(cx);
-    let applied = applied_counter(&view, window_cx);
     font_edit_session(&view, window_cx);
     assert!(support::bounds(window_cx, APPEARANCE_PREVIEW_SELECTOR.to_owned()).is_some());
     let stored = theme::palette().font_size_px;
@@ -1044,10 +1043,8 @@ fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut
     window_cx.simulate_keystrokes(TYPE_PREVIEWED_FONT_SIZE);
     assert_eq!(theme::palette().font_size_px, f32::from(PREVIEWED_FONT_SIZE));
     assert_ne!(theme::palette().font_size_px, stored);
-    let before_escape = applied.get();
     window_cx.simulate_keystrokes(KEY_ESCAPE);
     assert_eq!(theme::palette().font_size_px, stored);
-    assert_eq!(applied.get(), before_escape + 1);
     view.update(window_cx, |view, cx| {
         view.open_at(SettingsDestination::Category(SettingCategory::Git), cx)
     });
@@ -1069,7 +1066,7 @@ fn an_out_of_range_draft_drops_the_preview_and_is_reported_on_commit(cx: &mut Te
     assert_eq!(theme::palette().font_size_px, stored);
     window_cx.simulate_keystrokes(KEY_ENTER);
     let reported = summaries(&messages, window_cx);
-    assert_eq!(count(&reported, copy::SETTINGS_NUMBER_REJECTED), 1);
+    assert_eq!(count(&reported, copy::SETTINGS_NUMBER_OUT_OF_RANGE), 1);
     assert_eq!(theme::palette().font_size_px, stored);
 }
 

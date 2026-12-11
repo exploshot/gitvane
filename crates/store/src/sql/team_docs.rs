@@ -107,6 +107,51 @@ pub fn merge_team_snapshot(
     })
 }
 
+pub fn migrate_team_document(
+    store: &SqlStore,
+    from: &str,
+    to: &str,
+    mut merge: impl FnMut(&[Vec<u8>]) -> Result<Vec<u8>>,
+) -> Result<()> {
+    identifier(from)?;
+    identifier(to)?;
+    let source = RecordKey::new().text(from);
+    let target = RecordKey::new().text(to);
+    let snapshot_key = target.clone().text(TEAM_SNAPSHOT_ID);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut legacy = Vec::new();
+        for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &source)? {
+            if change_id(&key)? != TEAM_HEAD_ID {
+                legacy.push((key, record));
+            }
+        }
+        let mut writes = WriteSet::new();
+        if legacy.is_empty() {
+            return Ok((writes, ()));
+        }
+        legacy.sort_by_key(|(_, record)| record.version);
+        let expected = snapshot
+            .get(&TEAM_CHANGE_LOG, &snapshot_key)?
+            .map_or(RecordVersion::ABSENT, |record| record.version);
+        let mut inputs: Vec<Vec<u8>> =
+            legacy.iter().map(|(_, record)| record.value.clone()).collect();
+        inputs.extend(changes_in(snapshot, to)?);
+        let merged = merge(&inputs)?;
+        writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
+        for (key, record) in legacy.iter() {
+            writes.delete_if(&TEAM_CHANGE_LOG, key, record.version)?;
+        }
+        Ok((writes, ()))
+    })
+}
+
+fn change_id(key: &RecordKey) -> Result<String> {
+    key.texts()?
+        .into_iter()
+        .nth(1)
+        .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })
+}
+
 fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
     let mut records = Vec::new();
     for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))? {

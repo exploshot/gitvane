@@ -17,7 +17,7 @@ use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewC
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::pull_request_offline::OfflineSyncer;
+use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
     SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
     pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
@@ -61,7 +61,7 @@ pub async fn snapshot_key(
 
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
-    pub mirror_failure: Option<String>,
+    pub mirror_failure: Option<Error>,
 }
 
 fn not_cached(table: &'static str) -> Error {
@@ -246,8 +246,10 @@ pub async fn sync_snapshots(
         .await;
         match synced {
             Ok(synced) => {
-                if let Some(reason) = synced.mirror_failure {
-                    report.mirror_failed.push(SnapshotSyncFailure { number, reason });
+                if let Some(error) = synced.mirror_failure {
+                    report
+                        .mirror_failed
+                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
                 report.synced.push(synced.status);
             }
@@ -332,10 +334,7 @@ async fn sync_pull_request_impl(
     .await?;
     let fetched = source.fetched_threads.lock().await.take();
     let mirror_failure = match fetched {
-        Some(threads) => mirror_pull_request_threads(store, &key, &threads)
-            .await
-            .err()
-            .map(|error| error.to_string()),
+        Some(threads) => mirror_pull_request_threads(store, &key, &threads).await.err(),
         None => None,
     };
     Ok(SyncedSnapshot { status, mirror_failure })
@@ -353,7 +352,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
         &self,
         provider_account_id: &str,
         key: PullRequestSnapshotKey,
-    ) -> SnapshotFuture<'_, PullRequestSnapshotStatus> {
+    ) -> SnapshotFuture<'_, OfflineSync> {
         let provider_account_id = provider_account_id.to_owned();
         Box::pin(async move {
             let connection = self.provider.connection_for_account(&provider_account_id).await?;
@@ -365,10 +364,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
             )
             .await?;
-            if let Some(reason) = &synced.mirror_failure {
-                tracing::warn!(reason, "pull request thread mirror failed");
-            }
-            Ok(synced.status)
+            Ok(OfflineSync { status: synced.status, mirror_failure: synced.mirror_failure })
         })
     }
 }

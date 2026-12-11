@@ -80,7 +80,7 @@ fn blob_of(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Oid, Error> {
     }
     let entry = tree
         .get_name(DOCUMENT_ENTRY)
-        .ok_or_else(|| Error::TeamDocument { reason: TeamDocumentRejection::InvalidEntry })?;
+        .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::InvalidEntry })?;
     let (size, _) = repo
         .odb()
         .and_then(|odb| odb.read_header(entry.id()))

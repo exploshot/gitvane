@@ -15,7 +15,7 @@ use shared_types::provider::{
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
     ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
-    StoredDeployment, StoredProviderKind,
+    ReviewDraftRecord, ReviewDraftVerdict, StoredDeployment, StoredProviderKind,
 };
 
 const NOW: i64 = 1_700_000_000;
@@ -23,7 +23,6 @@ const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MOVED_HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const COMMENT_KEY: &str = "comment-key";
 const APPROVE_KEY: &str = "approve-key";
-const DRAFT_KEY: &str = "draft-key";
 const ENQUEUED: usize = 2;
 
 struct FixedClock;
@@ -221,14 +220,26 @@ async fn rejected_send_conflicts_and_continues() {
 async fn queued_review_draft_is_never_sent() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
-    sql.enqueue_outbox(
-        key.clone(),
-        enqueue(DRAFT_KEY, OutboxOperation::ReviewDraft { review_draft_id: DRAFT_KEY.to_owned() }),
-        NOW,
+    let draft_id = RecordId::generate().expect("draft id");
+    let local_repository_id = sql.list_repositories().await.expect("repositories").remove(0).id;
+    sql.save_review_draft(
+        ReviewDraftRecord {
+            id: draft_id.clone(),
+            pull_request_id: RecordId::parse(&key).expect("pull request id"),
+            local_repository_id,
+            worktree_id: None,
+            base_oid: CommitOid::parse(HEAD).expect("base"),
+            head_oid: CommitOid::parse(HEAD).expect("head"),
+            state: OutboxState::Queued,
+            verdict: ReviewDraftVerdict::Commented,
+            body: "draft".to_owned(),
+            updated_at: NOW,
+        },
+        vec![],
     )
     .await
     .expect("draft queued");
     let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: false };
     replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
-    assert!(!sent(&provider).contains(&DRAFT_KEY.to_owned()));
+    assert!(!sent(&provider).contains(&draft_id.as_str().to_owned()));
 }

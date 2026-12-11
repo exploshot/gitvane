@@ -20,6 +20,7 @@ use crate::data_dir;
 use crate::reply::{Failure, Output};
 use crate::target::{Local, Target};
 
+const PIN_COMMAND: &str = "pr.pin";
 const UNPIN_COMMAND: &str = "pr.unpin";
 const SNAPSHOT_COMMAND: &str = "pr.snapshot";
 const USAGE_COMMAND: &str = "pr.snapshot-usage";
@@ -114,6 +115,28 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
     synced.chain(failed).chain(mirror_failed).collect()
 }
 
+fn pin_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
+    let PullRequestSnapshotResult::Synced(report) = result else {
+        return result_output(result);
+    };
+    let status = report.synced.first().ok_or_else(|| Error::RecordNotFound {
+        table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+        detail: NOT_PINNED.to_owned(),
+    })?;
+    let text = sync_text(&report);
+    Output::new(PIN_COMMAND, status, text)
+}
+
+fn operation_output(
+    operation: &PullRequestSnapshotOperation,
+    result: PullRequestSnapshotResult,
+) -> Result<Output, Failure> {
+    match operation {
+        PullRequestSnapshotOperation::Pin { .. } => pin_output(result),
+        _ => result_output(result),
+    }
+}
+
 fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
     match result {
         PullRequestSnapshotResult::Synced(report) => {
@@ -172,7 +195,8 @@ pub async fn operate_remote(
     if token.selected() {
         return Err(Error::Validation { reason: REMOTE_TOKEN_REFUSED.to_owned() }.into());
     }
-    result_output(target.pull_request_snapshot(operation).await?)
+    let result = target.pull_request_snapshot(operation.clone()).await?;
+    operation_output(&operation, result)
 }
 
 pub async fn operate_local(
@@ -188,10 +212,10 @@ pub async fn operate_local(
         &linked,
         token,
         SpendCaller::Cli,
-        operation,
+        operation.clone(),
     )
     .await?;
-    result_output(result)
+    operation_output(&operation, result)
 }
 
 pub async fn thread_open(

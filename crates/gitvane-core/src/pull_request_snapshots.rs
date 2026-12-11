@@ -176,6 +176,12 @@ async fn transition_repository_outbox(
             table: store::OUTBOX_TABLE,
             detail: OUTBOX_ENTRY_NOT_IN_REPOSITORY.to_owned(),
         })?;
+    if entry.state == OutboxState::Uncertain && next == OutboxState::Queued {
+        return Err(Error::OutboxTransitionRefused {
+            from: entry.state.to_string(),
+            to: next.to_string(),
+        });
+    }
     store
         .transition_outbox(
             entry.pull_request_id,

@@ -1975,7 +1975,7 @@ impl DaemonReadBinding {
         let linked = resolve_linked_account(&store, discovery).await?;
         let target = SnapshotServiceTarget {
             scheduler: self.scheduler.clone(),
-            app_data_dir: self.data_dir.clone(),
+            app_data_dir: self.data_dir.path()?.to_path_buf(),
             store,
         };
         execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)

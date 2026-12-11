@@ -38,7 +38,7 @@ fn typed_mutation_error(error: &Value, provider: &str) -> Option<Error> {
         (GRAPHQL_ERROR_FORBIDDEN, _) => {
             Some(Error::ProviderPermissionDenied { provider: provider.to_owned() })
         }
-        (GRAPHQL_ERROR_NOT_FOUND, _) => Some(Error::ProviderResponse {
+        (GRAPHQL_ERROR_NOT_FOUND, _) => Some(Error::ProviderRefused {
             provider: provider.to_owned(),
             status_code: NOT_FOUND_STATUS,
             detail: MUTATION_NOT_FOUND.to_owned(),

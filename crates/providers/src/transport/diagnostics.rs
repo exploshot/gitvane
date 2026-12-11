@@ -242,11 +242,14 @@ pub fn classify_transport(signature: &ErrorSignature) -> ConnectionFailure {
 const NOT_MODIFIED: u16 = 304;
 const MOVED_PERMANENTLY: u16 = 301;
 const PERMANENT_REDIRECT: u16 = 308;
+const BAD_REQUEST: u16 = 400;
 const UNAUTHORIZED: u16 = 401;
 const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
+const METHOD_NOT_ALLOWED: u16 = 405;
 const PROXY_AUTHENTICATION: u16 = 407;
 const CONFLICT: u16 = 409;
+const GONE: u16 = 410;
 const UNPROCESSABLE: u16 = 422;
 const TOO_MANY_REQUESTS: u16 = 429;
 const EXHAUSTED_BUDGET: u64 = 0;
@@ -269,7 +272,10 @@ fn names_secondary_rate_limit(body: &[u8]) -> bool {
 }
 
 pub fn is_write_refusal_status(status: StatusCode) -> bool {
-    matches!(status.as_u16(), NOT_FOUND | CONFLICT | UNPROCESSABLE)
+    matches!(
+        status.as_u16(),
+        BAD_REQUEST | NOT_FOUND | METHOD_NOT_ALLOWED | CONFLICT | GONE | UNPROCESSABLE
+    )
 }
 
 pub fn classify_status(status: StatusCode, headers: &HeaderMap) -> Option<ConnectionFailure> {

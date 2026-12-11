@@ -232,7 +232,7 @@ fn is_route_segment(route: &[&str], index: usize) -> bool {
         _ => false,
     }
 }
-const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
+const WRITE_REFUSAL_DETAIL_MAX_CHARS: usize = 512;
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const BACKGROUND_RESERVE_ACTIVE: &str =
     "the remaining provider budget is reserved for interactive requests until it resets";
@@ -2196,7 +2196,10 @@ impl ApiClient {
                 Err(Error::ProviderRefused {
                     provider,
                     status_code: response.status.as_u16(),
-                    detail: failure.detail().to_owned(),
+                    detail: match provider_message(&response.body) {
+                        Some(message) => message,
+                        None => failure.detail().to_owned(),
+                    },
                 })
             }
             _ => self.check_status(url, response),
@@ -2204,20 +2207,6 @@ impl ApiClient {
     }
 
     fn check_status_as(&self, url: &Url, response: &HttpResponse, call: SpendCall) -> Result<()> {
-        let provider = self.scope().instance().kind().label();
-        if provider == ProviderKind::GitHub.label()
-            && response.status == StatusCode::UNPROCESSABLE_ENTITY
-            && response.body.len() <= MAX_RESPONSE_BYTES
-            && serde_json::from_slice::<Value>(&response.body).is_ok_and(|body| {
-                body.get("message").and_then(Value::as_str) == Some(GITHUB_VALIDATION_FAILED)
-            })
-        {
-            return Err(Error::ProviderRefused {
-                provider: provider.to_owned(),
-                status_code: response.status.as_u16(),
-                detail: GITHUB_VALIDATION_FAILED.to_owned(),
-            });
-        }
         match classify_response(response.status, &response.headers, &response.body) {
             Some(failure) => Err(self.failure_error(call, url, response, failure)),
             None => Ok(()),
@@ -2268,6 +2257,15 @@ impl ApiClient {
 const GITHUB_STACK_GET_DOCUMENTATION_URL: &str =
     "https://docs.github.com/rest/pulls/stacks#get-a-pull-request-stack";
 pub(crate) const MISSING_NATIVE_STACK: &str = "the requested native stack does not exist";
+
+fn provider_message(body: &[u8]) -> Option<String> {
+    if body.len() > MAX_RESPONSE_BYTES {
+        return None;
+    }
+    let value = serde_json::from_slice::<Value>(body).ok()?;
+    let message = value.get("message").or_else(|| value.get("error"))?.as_str()?;
+    Some(message.chars().take(WRITE_REFUSAL_DETAIL_MAX_CHARS).collect())
+}
 
 fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
     if response.body.is_empty() {

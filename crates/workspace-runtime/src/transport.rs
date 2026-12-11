@@ -166,7 +166,8 @@ where
     let TransportAuthority { scope, admission, credentials, data_dir } = authority;
     let team_peer = match &operation {
         TransportOperation::TeamDocumentSync { request } => Some(
-            crate::team_document_sync::team_document_peer(&admission, &request.document).await?,
+            crate::team_document_sync::team_document_peer(&admission, &request.document, &data_dir)
+                .await?,
         ),
         _ => None,
     };
@@ -318,6 +319,7 @@ fn dispatch_transport(
                 path,
                 &request,
                 peer,
+                data_dir,
                 credentials,
                 authority,
                 environment,

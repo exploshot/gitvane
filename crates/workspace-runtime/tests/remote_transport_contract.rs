@@ -611,7 +611,8 @@ fn pull_request_snapshot_results_reject_mismatched_operations() {
 
 #[test]
 fn team_document_sync_round_trips_as_a_repository_transport() {
-    use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
+    use workspace_runtime::team_document_sync::{TeamDocumentSyncOutcome, TeamDocumentSyncRequest};
+    use workspace_runtime::transport::TransportResult;
     let operation = RepositoryOperation::Transport(TransportOperation::TeamDocumentSync {
         request: TeamDocumentSyncRequest {
             remote_name: "origin".to_owned(),
@@ -626,4 +627,14 @@ fn team_document_sync_round_trips_as_a_repository_transport() {
     assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
     let invalid = request("teamDocumentSync", json!({"remoteName": "origin", "document": "../x"}));
     assert!(serde_json::from_value::<RepositoryOperation>(invalid).is_err());
+    let result = TransportResult::TeamDocumentSync(TeamDocumentSyncOutcome {
+        document: "multiplan".to_owned(),
+        peer: 7,
+        merged_updates: 2,
+        records: 3,
+        skipped: Vec::new(),
+    });
+    let encoded = serde_json::to_value(&result).unwrap();
+    let decoded: TransportResult = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
 }

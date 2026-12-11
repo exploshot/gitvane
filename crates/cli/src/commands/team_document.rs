@@ -75,13 +75,12 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
 
 async fn sync(target: &Target, document: String, remote: String) -> Result<Output, Failure> {
     let local = target.local()?;
-    let peer = local.team_document_peer(&document).await?;
     let request = TeamDocumentSyncRequest { remote_name: remote, document };
     let (outcome, warning) = local.team_document_sync(request).await?;
     let text = format!(
         "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
         outcome.document,
-        peer_ref_name(peer),
+        peer_ref_name(outcome.peer),
         outcome.merged_updates,
         outcome.records
     );

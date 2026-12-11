@@ -4,6 +4,7 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use crate::transport::LazyPublication;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, TeamDocumentRejection};
+use std::path::Path;
 use std::sync::Arc;
 use team_docs::ReplicaDocument;
 
@@ -15,6 +16,7 @@ const SETTLEMENT_OPERATION: &str = "team_document_sync";
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TeamDocumentSyncOutcome {
     pub document: String,
+    pub peer: u64,
     pub merged_updates: usize,
     pub records: usize,
     pub skipped: Vec<SkippedTeamDocument>,
@@ -193,8 +195,12 @@ fn merge_reads(
     Ok(merged)
 }
 
-fn fold_local_store(name: &str, document: &dyn ReplicaDocument) -> Result<(), Error> {
-    let store = store::open_peer_sql_store(&crate::app_data::app_data_dir()?)?;
+fn fold_local_store(
+    data_dir: &Path,
+    name: &str,
+    document: &dyn ReplicaDocument,
+) -> Result<(), Error> {
+    let store = store::open_peer_sql_store(data_dir)?;
     store::merge_team_snapshot(&store, name, |stored| {
         for update in stored {
             document.merge(update)?;
@@ -207,6 +213,7 @@ pub(crate) fn synchronise(
     path: &str,
     request: &TeamDocumentSyncRequest,
     peer_id: u64,
+    data_dir: &Path,
     credentials: &dyn git_engine::CredentialSource,
     checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
     environment: git_engine::GitEnvironmentPolicy,
@@ -219,7 +226,7 @@ pub(crate) fn synchronise(
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
     let merged_updates =
         merge_local_updates(path, &request.document, peer_id, document.as_ref(), &mut skipped)?;
-    fold_local_store(&request.document, document.as_ref())?;
+    fold_local_store(data_dir, &request.document, document.as_ref())?;
     git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
     git_engine::push_team_document(
         path,
@@ -232,6 +239,7 @@ pub(crate) fn synchronise(
     )?;
     Ok(TeamDocumentSyncOutcome {
         document: request.document.clone(),
+        peer: peer_id,
         merged_updates,
         records: document.record_count(),
         skipped,
@@ -249,8 +257,9 @@ pub(crate) fn repository_key(admission: &RepositoryAdmission) -> Result<String, 
 pub async fn team_document_peer(
     admission: &RepositoryAdmission,
     document: &str,
+    data_dir: &Path,
 ) -> Result<u64, Error> {
-    let store = store::open_peer_sql_store(&crate::app_data::app_data_dir()?)?;
+    let store = store::open_peer_sql_store(data_dir)?;
     store.team_document_peer(repository_key(admission)?, document.to_owned()).await
 }
 

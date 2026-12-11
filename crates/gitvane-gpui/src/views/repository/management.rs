@@ -3,10 +3,10 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, ClipboardItem, Context, Div, div};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
-use workspace_runtime::transport::{TransportOperation, TransportResult};
+use workspace_runtime::transport::TransportOperation;
 
 use super::{LEASES_MESSAGE_GROUP, LoadKind, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::ActionHandler;
@@ -422,35 +422,16 @@ impl RepositoryView {
         let working = async move {
             let settlement = syncing.await?;
             let warning = settlement.warning;
-            match settlement.result? {
-                TransportResult::TeamDocumentSync(outcome) => Ok((outcome, warning)),
-                _ => Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() }),
-            }
+            let outcome = settlement.result?.into_team_document_sync()?;
+            let skipped = outcome
+                .skipped
+                .iter()
+                .map(|entry| format!("{}: {}", entry.ref_name, entry.reason))
+                .collect();
+            Ok((skipped, warning))
         };
-        self.spawn_tracked(job, working, cx, move |view, outcome, cx| match outcome {
-            Ok((outcome, warning)) => {
-                view.announce(copy::MANAGEMENT_DONE, cx);
-                let skipped: Vec<String> = outcome
-                    .skipped
-                    .iter()
-                    .map(|entry| format!("{}: {}", entry.ref_name, entry.reason))
-                    .collect();
-                if !skipped.is_empty() {
-                    view.push_management_lines(
-                        MessageSeverity::Warning,
-                        copy::TEAM_DOCUMENT_SKIPPED,
-                        &skipped,
-                        cx,
-                    );
-                }
-                if let Some(warning) = warning {
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_severity(MessageSeverity::Warning, warning, None, None, cx)
-                    });
-                }
-                view.management.clear_drafts();
-            }
-            Err(error) => view.report_operation_error(failure, &error, cx),
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
+            view.finish_ref_transport(outcome, failure, copy::TEAM_DOCUMENT_SKIPPED, cx);
         });
     }
 
@@ -464,43 +445,44 @@ impl RepositoryView {
         let working = async move {
             let settlement = pushing.await?;
             let warning = settlement.warning;
-            match settlement.result? {
-                TransportResult::PushSubtree(outcome) => Ok((outcome, warning)),
-                _ => Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() }),
-            }
+            let outcome = settlement.result?.into_push_subtree()?;
+            Ok((outcome.skipped.lines(), warning))
         };
         self.ref_mutations += 1;
         self.spawn_tracked(job, working, cx, move |view, outcome, cx| {
             view.ref_mutations = view.ref_mutations.saturating_sub(1);
-            match outcome {
-                Ok((outcome, warning)) => {
-                    view.announce(copy::MANAGEMENT_DONE, cx);
-                    let skipped = outcome.skipped.lines();
-                    if !skipped.is_empty() {
-                        view.push_management_lines(
-                            MessageSeverity::Warning,
-                            copy::SUBTREE_PUSH_SKIPPED,
-                            &skipped,
-                            cx,
-                        );
-                    }
-                    if let Some(warning) = warning {
-                        view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(
-                                MessageSeverity::Warning,
-                                warning,
-                                None,
-                                None,
-                                cx,
-                            )
-                        });
-                    }
-                    view.management.clear_drafts();
-                }
-                Err(error) => view.report_operation_error(failure, &error, cx),
-            }
+            view.finish_ref_transport(outcome, failure, copy::SUBTREE_PUSH_SKIPPED, cx);
             view.reload(cx);
         });
+    }
+
+    fn finish_ref_transport(
+        &mut self,
+        outcome: Result<(Vec<String>, Option<String>)>,
+        failure: &'static str,
+        skipped_title: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok((skipped, warning)) => {
+                self.announce(copy::MANAGEMENT_DONE, cx);
+                if !skipped.is_empty() {
+                    self.push_management_lines(
+                        MessageSeverity::Warning,
+                        skipped_title,
+                        &skipped,
+                        cx,
+                    );
+                }
+                if let Some(warning) = warning {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push_severity(MessageSeverity::Warning, warning, None, None, cx)
+                    });
+                }
+                self.management.clear_drafts();
+            }
+            Err(error) => self.report_operation_error(failure, &error, cx),
+        }
     }
 
     fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {

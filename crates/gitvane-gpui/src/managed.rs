@@ -96,7 +96,8 @@ fn transport_rows(result: &TransportResult) -> Result<Vec<ManagedRow>> {
         | TransportResult::UpdateSubmodule(_)
         | TransportResult::PushSubtree(_)
         | TransportResult::DeleteRemoteBranch(_)
-        | TransportResult::RemoteTip(_) => {
+        | TransportResult::RemoteTip(_)
+        | TransportResult::TeamDocumentSync(_) => {
             Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
         }
     }

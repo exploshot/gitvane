@@ -1527,11 +1527,6 @@ impl Local {
         settle_transport_result(source, result).await
     }
 
-    pub async fn team_document_peer(&self, document: &str) -> Result<u64, Failure> {
-        let admission = self.admission()?;
-        Ok(workspace_runtime::team_document_sync::team_document_peer(&admission, document).await?)
-    }
-
     pub fn peer_document_replica(
         &self,
     ) -> Result<workspace_runtime::team_document_sync::PeerDocumentReplica, Failure> {
@@ -1550,10 +1545,9 @@ impl Local {
         (workspace_runtime::team_document_sync::TeamDocumentSyncOutcome, Option<String>),
         Failure,
     > {
-        let operation = TransportOperation::TeamDocumentSync { request };
-        let source = self.default_credentials(&operation)?;
-        let result = self.execute_transport(operation, source.clone()).await;
-        let response = settle_transport_result(source, result).await?;
+        let response = self
+            .transport(TransportOperation::TeamDocumentSync { request }, &TokenArgs::default())
+            .await?;
         Ok((response.result.into_team_document_sync()?, response.warning))
     }
 

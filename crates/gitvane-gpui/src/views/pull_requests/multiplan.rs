@@ -65,6 +65,15 @@ impl PullRequestPanel {
             }
             MultiplanAction::WindowDay(day) => self.multiplan.toggle_window_day(day),
             MultiplanAction::WindowEnabled => self.multiplan.toggle_window_enabled(),
+            MultiplanAction::ToggleQueue => self.multiplan.toggle_queue(),
+            MultiplanAction::EditQueue(text) => self.multiplan.set_queue_query(text),
+            MultiplanAction::QueueFocus(id) => {
+                if let Err(error) = self.multiplan.focus_graph(&id) {
+                    self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                }
+            }
+            MultiplanAction::QueueDecide(id) => return self.pick_multiplan_pr(&id, cx),
+            MultiplanAction::QueueView(id) => return self.open_multiplan_review(&id, cx),
         }
         cx.notify();
     }

@@ -366,7 +366,7 @@ pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, M
 pub use multiplan::{
     GraphKey, GraphMove, MultiplanAction, MultiplanAnalysisView, MultiplanChoice,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLoad, MultiplanPopover,
-    MultiplanRepositoryLabel, MultiplanRowView, MultiplanTab, WindowField, available_stacks,
+    MultiplanQueue, MultiplanQueueGroup, MultiplanQueueRow, MultiplanRepositoryLabel, MultiplanRowView, MultiplanTab, WindowField, available_stacks,
 };
 pub use multiplan_approval::{
     MultiplanApprovalView, MultiplanBuildTarget, MultiplanDecisionLine, MultiplanSummaryView,

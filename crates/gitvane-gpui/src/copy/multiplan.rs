@@ -275,3 +275,25 @@ pub const MULTIPLAN_LENS_NEEDS_ME: &str = "Needs me";
 pub const MULTIPLAN_LENS_BLOCKED: &str = "Blocked";
 pub const MULTIPLAN_LENS_FAILING_CI: &str = "Failing CI";
 pub const MULTIPLAN_LENS_CRITICAL_PATH: &str = "Critical path";
+pub const MULTIPLAN_QUEUE_TITLE: &str = "Work queue";
+pub const MULTIPLAN_QUEUE_SEARCH_PLACEHOLDER: &str = "Search the work queue";
+pub const MULTIPLAN_QUEUE_HIDE: &str = "Hide work queue";
+pub const MULTIPLAN_QUEUE_SHOW: &str = "Show work queue";
+pub const MULTIPLAN_QUEUE_ANSWER: &str = "Answer a question";
+pub const MULTIPLAN_QUEUE_APPROVE: &str = "Approve to build";
+pub const MULTIPLAN_QUEUE_READY: &str = "Builds tonight";
+pub const MULTIPLAN_QUEUE_WAITING: &str = "Waits on open PRs";
+pub const MULTIPLAN_QUEUE_RUNNING: &str = "Running now";
+pub const MULTIPLAN_QUEUE_APPROVE_ACTION: &str = "Approve";
+pub const MULTIPLAN_QUEUE_VIEW_ACTION: &str = "View";
+
+pub fn multiplan_queue_ready(window_start: Option<&str>) -> String {
+    match window_start {
+        Some(start) => format!("{MULTIPLAN_QUEUE_READY} {start}"),
+        None => MULTIPLAN_QUEUE_READY.to_owned(),
+    }
+}
+
+pub fn multiplan_queue_count(matching: usize, total: usize) -> String {
+    format!("{matching} / {total}")
+}

@@ -18,22 +18,24 @@ use crate::element_ids::{
     MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID,
     MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
     MULTIPLAN_LENS_PREFIX, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID,
-    MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX,
-    MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
-    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
+    MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
+    MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
+    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
+    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
+    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover,
-    MultiplanTab, Rect, WindowField, stack_label,
+    MultiplanQueueRow, MultiplanTab, Rect, WindowField, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
-    offline_actions, panel_header, selectable_tab, step_circle,
+    offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -190,13 +192,17 @@ fn programme_page(
             inline_row().child(add(ButtonKind::Primary)).child(stack_button(on_stack))
         }))
     } else {
-        v_flex().flex_1().gap_3().child(lens_tabs(tab, on)).children(revision).child(dependencies(
-            graph,
-            tab,
-            handlers.canvas_bounds,
-            handlers.canvas_focus,
-            handlers.on_canvas,
-        ))
+        let page =
+            v_flex().flex_1().min_w_0().gap_3().child(lens_tabs(tab, on)).children(revision).child(
+                dependencies(
+                    graph,
+                    tab,
+                    handlers.canvas_bounds,
+                    handlers.canvas_focus,
+                    handlers.on_canvas,
+                ),
+            );
+        div().flex().flex_1().gap_3().child(page).child(work_queue(view, tab, on))
     };
     v_flex().flex_1().gap_3().child(header).child(body)
 }
@@ -310,6 +316,64 @@ fn dependencies(
                 .flex_1()
                 .min_h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX)),
         )
+}
+
+fn queue_action(row: &MultiplanQueueRow) -> MultiplanAction {
+    let id = row.id.clone();
+    if row.decides { MultiplanAction::QueueDecide(id) } else { MultiplanAction::QueueView(id) }
+}
+
+fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div {
+    let toggle = |icon, label| {
+        icon_button(
+            MULTIPLAN_QUEUE_TOGGLE_ID,
+            icon,
+            label,
+            IconButtonKind::Compact,
+            press(tap(on, MultiplanAction::ToggleQueue)),
+        )
+    };
+    if tab.queue_collapsed() {
+        return div().child(toggle(IconName::PanelRightOpen, copy::MULTIPLAN_QUEUE_SHOW));
+    }
+    let queue = view.queue(tab.queue_query());
+    let focus = tab.graph_focus();
+    surface(SurfaceVariant::Standard)
+        .debug_selector(|| MULTIPLAN_QUEUE_SELECTOR.to_owned())
+        .w(px(theme::MULTIPLAN_QUEUE_WIDTH_PX))
+        .flex_none()
+        .p_3()
+        .gap_2()
+        .child(
+            panel_header(copy::MULTIPLAN_QUEUE_TITLE)
+                .p_0()
+                .child(meta_text(copy::multiplan_queue_count(queue.matching, queue.total)))
+                .child(toggle(IconName::PanelRightClose, copy::MULTIPLAN_QUEUE_HIDE)),
+        )
+        .child(text_input(
+            MULTIPLAN_QUEUE_SEARCH_ID,
+            tab.queue_query(),
+            copy::MULTIPLAN_QUEUE_SEARCH_PLACEHOLDER,
+            edit(on, MultiplanAction::EditQueue),
+        ))
+        .children((queue.matching == 0).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
+        .child(v_flex().id(MULTIPLAN_QUEUE_LIST_ID).flex_1().gap_3().overflow_y_scroll().children(
+            queue.groups.into_iter().map(|group| {
+                v_flex()
+                    .gap_1()
+                    .child(section_caption(&group.heading, Some(group.rows.len())))
+                    .children(group.rows.iter().map(|row| {
+                        queue_row(
+                            row,
+                            focus == Some(row.id.as_str()),
+                            prefixed_id(MULTIPLAN_QUEUE_ROW_PREFIX, &row.id),
+                            prefixed_id(MULTIPLAN_QUEUE_ACTION_PREFIX, &row.id),
+                            tap(on, MultiplanAction::QueueFocus(row.id.clone())),
+                            tap(on, queue_action(row)),
+                        )
+                    }))
+            }),
+        ))
 }
 
 fn chain_opacity(chain: Option<&BTreeSet<usize>>, slot: usize) -> f32 {

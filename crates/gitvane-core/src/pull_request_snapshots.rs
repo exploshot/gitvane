@@ -25,6 +25,7 @@ use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
     SnapshotSyncReport,
 };
+use workspace_runtime::team_thread_mirror::mirror_pull_request_threads;
 
 use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
@@ -51,6 +52,11 @@ pub async fn snapshot_key(
 ) -> Result<PullRequestSnapshotKey, Error> {
     let repository = linked.cached_repository(store).await?;
     Ok(PullRequestSnapshotKey { provider_repository_id: repository.id.as_str().to_owned(), number })
+}
+
+pub struct SyncedSnapshot {
+    pub status: PullRequestSnapshotStatus,
+    pub mirror_failure: Option<String>,
 }
 
 pub struct SnapshotSyncTarget {
@@ -135,7 +141,12 @@ pub async fn sync_snapshots(
         )
         .await;
         match synced {
-            Ok(status) => report.synced.push(status),
+            Ok(synced) => {
+                if let Some(reason) = synced.mirror_failure {
+                    report.mirror_failed.push(SnapshotSyncFailure { number, reason });
+                }
+                report.synced.push(synced.status);
+            }
             Err(error) if explicit => return Err(error),
             Err(error) => {
                 report.failed.push(SnapshotSyncFailure { number, reason: error.to_string() })
@@ -176,7 +187,7 @@ pub async fn flush_repository_outbox(
 pub async fn sync_pull_request_impl(
     target: SnapshotSyncTarget,
     key: PullRequestSnapshotKey,
-) -> Result<PullRequestSnapshotStatus, Error> {
+) -> Result<SyncedSnapshot, Error> {
     let repository = target
         .store
         .find_provider_repository(store::RecordId::parse(&key.provider_repository_id)?)
@@ -202,16 +213,32 @@ pub async fn sync_pull_request_impl(
         connection: target.connection,
         app_data_dir: target.app_data_dir.clone(),
         number: key.number,
+        fetched_threads: tokio::sync::Mutex::new(None),
     };
-    run_pull_request_snapshot_sync(
+    let source = Arc::new(source);
+    let status = run_pull_request_snapshot_sync(
         &target.scheduler,
         &target.app_data_dir,
-        target.store,
-        Arc::new(source),
-        key,
+        Arc::clone(&target.store),
+        Arc::clone(&source) as Arc<dyn SnapshotSource>,
+        key.clone(),
         SystemClock.unix_seconds()?,
     )
-    .await
+    .await?;
+    let comments = source.fetched_threads.lock().await.take();
+    let mirror_failure = match comments {
+        Some(comments) => mirror_pull_request_threads(
+            &target.store,
+            &key,
+            &status.manifest.provider_account_id,
+            &comments,
+        )
+        .await
+        .err()
+        .map(|error| error.to_string()),
+        None => None,
+    };
+    Ok(SyncedSnapshot { status, mirror_failure })
 }
 
 pub struct ProviderOfflineSyncer {
@@ -230,7 +257,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
         let provider_account_id = provider_account_id.to_owned();
         Box::pin(async move {
             let connection = self.provider.connection_for_account(&provider_account_id).await?;
-            sync_pull_request_impl(
+            let synced = sync_pull_request_impl(
                 SnapshotSyncTarget {
                     scheduler: self.scheduler.clone(),
                     app_data_dir: self.app_data_dir.clone(),
@@ -239,7 +266,11 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 },
                 key,
             )
-            .await
+            .await?;
+            if let Some(reason) = &synced.mirror_failure {
+                tracing::warn!(reason, "pull request thread mirror failed");
+            }
+            Ok(synced.status)
         })
     }
 }
@@ -252,6 +283,7 @@ struct AdapterSnapshotSource {
     login: String,
     app_data_dir: PathBuf,
     number: u64,
+    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderReviewComment>>>,
 }
 
 fn into_snapshot_fetch<T, U>(
@@ -434,12 +466,14 @@ impl SnapshotSource for AdapterSnapshotSource {
                 .adapter()
                 .comments(&self.repository_identity, self.number, PageCursor::First)
                 .await?;
-            collect_pages((first.items, first.next_cursor), |cursor| async move {
+            let comments = collect_pages((first.items, first.next_cursor), |cursor| async move {
                 let page =
                     self.adapter().comments(&self.repository_identity, self.number, cursor).await?;
                 Ok((page.items, page.next_cursor))
             })
-            .await
+            .await?;
+            *self.fetched_threads.lock().await = Some(comments.clone());
+            Ok(comments)
         })
     }
 

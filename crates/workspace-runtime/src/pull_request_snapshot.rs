@@ -290,15 +290,7 @@ pub async fn sync_pull_request_snapshot(
     job.report(2, Some(SYNC_STEPS))?;
 
     let previous = resource_state(&manifest, SnapshotResource::Threads)?;
-    let comments = source.threads().await?;
-    crate::team_thread_mirror::mirror_pull_request_threads(
-        store,
-        key,
-        &manifest.provider_account_id,
-        &comments,
-    )
-    .await?;
-    let threads = SnapshotFetch::Fresh { value: comments, validator: None };
+    let threads = SnapshotFetch::Fresh { value: source.threads().await?, validator: None };
     refresh_bodies(store, key, &head_oid, SnapshotResource::Threads, &previous, threads, now)
         .await?;
     job.report(3, Some(SYNC_STEPS))?;

@@ -4,6 +4,7 @@ use crate::engine::{RecordKey, TEAM_CHANGE_LOG, TEAM_TRUSTED_DEVICES, WriteSet};
 use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
+const TEAM_SNAPSHOT_ID: &str = "snapshot";
 
 fn identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_IDENTIFIER_BYTES {
@@ -53,6 +54,15 @@ pub fn append_team_change(
         }
         Ok((writes, ()))
     })
+}
+
+pub fn replace_team_snapshot(store: &SqlStore, document: &str, snapshot: &[u8]) -> Result<()> {
+    identifier(document)?;
+    store.durable().put(
+        &TEAM_CHANGE_LOG,
+        &RecordKey::new().text(document).text(TEAM_SNAPSHOT_ID),
+        &snapshot.to_vec(),
+    )
 }
 
 pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {

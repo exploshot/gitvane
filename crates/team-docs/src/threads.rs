@@ -47,6 +47,7 @@ pub struct PostBackRequest {
     pub path: Option<String>,
     pub line: Option<u64>,
     pub body: String,
+    pub comments: Vec<ThreadComment>,
 }
 
 pub struct ThreadDocument {
@@ -95,6 +96,18 @@ impl ThreadDocument {
 
     pub fn mirror_provider(&self, threads: &[ProviderThread]) -> Result<()> {
         let map = self.doc.get_map(PROVIDER_THREADS);
+        let mut current = Vec::new();
+        map.for_each(|key, _| current.push(key.to_owned()));
+        let kept: Vec<String> =
+            threads.iter().map(|thread| Self::provider_key(&thread.origin)).collect();
+        for key in current.iter().filter(|key| !kept.contains(key)) {
+            map.delete(key).map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        }
+        self.put_provider(threads)
+    }
+
+    fn put_provider(&self, threads: &[ProviderThread]) -> Result<()> {
+        let map = self.doc.get_map(PROVIDER_THREADS);
         for thread in threads {
             Self::require_identifier(&thread.origin.provider)?;
             Self::require_identifier(&thread.origin.thread_id)?;
@@ -125,11 +138,6 @@ impl ThreadDocument {
         Ok(())
     }
 
-    pub fn edit_local(&self, local_id: &str, record: ThreadRecord) -> Result<()> {
-        self.require_local(local_id)?;
-        self.open_local(local_id, record)
-    }
-
     pub fn request_post_back(&self, local_id: &str) -> Result<PostBackRequest> {
         let record = self.require_local(local_id)?;
         let body = record
@@ -142,12 +150,13 @@ impl ThreadDocument {
             path: record.path,
             line: record.line,
             body,
+            comments: record.comments,
         })
     }
 
     pub fn record_posted(&self, local_id: &str, posted: &ProviderThread) -> Result<()> {
         self.require_local(local_id)?;
-        self.mirror_provider(std::slice::from_ref(posted))?;
+        self.put_provider(std::slice::from_ref(posted))?;
         self.doc
             .get_map(LOCAL_THREADS)
             .delete(local_id)

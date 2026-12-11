@@ -1,10 +1,9 @@
 use std::collections::BTreeMap;
 
-use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use store::{SqlStore, append_team_change, list_team_changes};
+use store::{SqlStore, list_team_changes, replace_team_snapshot};
 use team_docs::{ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin};
 
 const THREAD_DOCUMENT_PREFIX: &str = "pr-threads";
@@ -69,10 +68,7 @@ pub fn persist_thread_document(
     key: &PullRequestSnapshotKey,
     document: &ThreadDocument,
 ) -> Result<()> {
-    let updates = document.all_updates()?;
-    let digest: String =
-        Sha256::digest(&updates).iter().map(|byte| format!("{byte:02x}")).collect();
-    append_team_change(store, &thread_document_name(key), &digest, &updates)
+    replace_team_snapshot(store, &thread_document_name(key), &document.snapshot()?)
 }
 
 pub async fn mirror_pull_request_threads(

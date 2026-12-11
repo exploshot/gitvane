@@ -6,6 +6,7 @@ use gitvane_core::pull_request_snapshots::{
     sync_pull_request_impl,
 };
 use gitvane_core::snapshot_quota::pull_request_snapshot_usage;
+use gitvane_core::team_thread_post_back::post_back_local_thread;
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
 use shared_errors::{Error, ErrorClass};
@@ -31,6 +32,7 @@ const USAGE_COMMAND: &str = "pr.snapshot-usage";
 const SNAPSHOT_LIST_COMMAND: &str = "pr.snapshot-list";
 const SNAPSHOT_SYNC_COMMAND: &str = "pr.snapshot-sync";
 const OUTBOX_LIST_COMMAND: &str = "pr.outbox-list";
+const THREAD_POST_BACK_COMMAND: &str = "pr.thread-post-back";
 const OUTBOX_FLUSH_COMMAND: &str = "pr.outbox-flush";
 const REMOTE_TOKEN_REFUSED: &str =
     "a provider token cannot be sent to a remote host; the host uses its own credentials";
@@ -82,7 +84,7 @@ pub async fn pin(
         SystemClock.unix_seconds()?,
     )
     .await?;
-    let manifest = sync_pull_request_impl(
+    let synced = sync_pull_request_impl(
         SnapshotSyncTarget {
             scheduler: local.scheduler().clone(),
             app_data_dir: data_dir::app_data_dir()?,
@@ -92,7 +94,11 @@ pub async fn pin(
         key,
     )
     .await?;
-    Output::new(PIN_COMMAND, &manifest, manifest_text(&manifest))
+    let mut text = manifest_text(&synced.status);
+    if let Some(reason) = &synced.mirror_failure {
+        text.push_str(&format!("thread mirror failed {}\n", crate::views::sanitize(reason)));
+    }
+    Output::new(PIN_COMMAND, &synced.status, text)
 }
 
 fn service_target(
@@ -134,7 +140,14 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
     let failed = report.failed.iter().map(|failure| {
         format!("#{} failed {}\n", failure.number, crate::views::sanitize(&failure.reason))
     });
-    synced.chain(failed).collect()
+    let mirror_failed = report.mirror_failed.iter().map(|failure| {
+        format!(
+            "#{} thread mirror failed {}\n",
+            failure.number,
+            crate::views::sanitize(&failure.reason)
+        )
+    });
+    synced.chain(failed).chain(mirror_failed).collect()
 }
 
 fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
@@ -210,6 +223,18 @@ pub async fn unpin(
         unpin_pull_request_snapshot(store, snapshot_key(linked, store, number).await?).await?;
     let text = if removed { UNPINNED_TEXT } else { ALREADY_UNPINNED_TEXT };
     Output::new(UNPIN_COMMAND, &removed, text.to_owned())
+}
+
+pub async fn thread_post_back(
+    store: &Arc<store::SqlStore>,
+    linked: &LinkedAccount,
+    number: u64,
+    local_id: &str,
+) -> Result<Output, Failure> {
+    let report =
+        post_back_local_thread(Arc::clone(store), linked, SpendCaller::Cli, number, local_id)
+            .await?;
+    Output::new(THREAD_POST_BACK_COMMAND, &report, replay_text(&report))
 }
 
 pub async fn snapshot(

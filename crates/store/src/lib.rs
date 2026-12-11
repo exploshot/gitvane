@@ -201,7 +201,8 @@ pub use sql::local_agent_reviews::{
 #[cfg(feature = "test-fixtures")]
 pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::team_docs::{
-    append_team_change, list_team_changes, list_trusted_devices, trust_device, untrust_device,
+    append_team_change, list_team_changes, list_trusted_devices, replace_team_snapshot,
+    trust_device, untrust_device,
 };
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,

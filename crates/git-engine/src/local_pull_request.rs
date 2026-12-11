@@ -24,9 +24,6 @@ pub const MAX_LOCAL_PR_METADATA_TREE_BYTES: usize = 4 * 1024;
 pub const MAX_LOCAL_PR_METADATA_COMMIT_BYTES: usize = 16 * 1024;
 pub const MAX_LOCAL_PR_METADATA_PARENTS: usize = 3;
 
-const MAX_LOCAL_REVIEW_THREADS: usize = 64;
-const MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD: usize = 32;
-const MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES: usize = 2 * 1024;
 const MAX_LOCAL_REVIEW_ID_BYTES: usize = 64;
 const MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES: usize = 128;
 const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
@@ -113,12 +110,6 @@ fn update_local_pull_request_ref(
     Err(Error::Git { operation, detail })
 }
 
-const _: () = assert!(
-    MAX_LOCAL_REVIEW_THREADS
-        * MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD
-        * MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES
-        <= MAX_LOCAL_PR_MANIFEST_BYTES
-);
 const _: () = assert!(PREVIOUS_SCHEMA_VERSION < LEGACY_THREADS_SCHEMA_VERSION);
 const _: () = assert!(LEGACY_THREADS_SCHEMA_VERSION < SCHEMA_VERSION);
 
@@ -360,7 +351,7 @@ struct Manifest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ManifestV2 {
+struct ManifestV2<'a> {
     schema_version: u32,
     id: String,
     title: String,
@@ -368,7 +359,7 @@ struct ManifestV2 {
     base_oid: String,
     head_oid: String,
     revision: u64,
-    threads: Vec<LocalReviewThread>,
+    threads: std::borrow::Cow<'a, [LocalReviewThread]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merge_oid: Option<String>,
 }
@@ -385,8 +376,8 @@ pub(crate) enum MarkLocalPullRequestMergedOutcome {
     Corrupt(LocalPullRequestCorruption),
 }
 
-impl ManifestV2 {
-    fn carrying(manifest: &Manifest, threads: &[LocalReviewThread]) -> Self {
+impl<'a> ManifestV2<'a> {
+    fn carrying(manifest: &Manifest, threads: &'a [LocalReviewThread]) -> Self {
         Self {
             schema_version: LEGACY_THREADS_SCHEMA_VERSION,
             id: manifest.id.clone(),
@@ -395,7 +386,7 @@ impl ManifestV2 {
             base_oid: manifest.base_oid.clone(),
             head_oid: manifest.head_oid.clone(),
             revision: manifest.revision,
-            threads: threads.to_vec(),
+            threads: std::borrow::Cow::Borrowed(threads),
             merge_oid: manifest.merge_oid.clone(),
         }
     }
@@ -754,13 +745,6 @@ pub fn migrate_local_pull_request_manifest(
         }
         Err(ReadFailure::Unexpected(error)) => return Err(error),
     };
-    if current.legacy_threads.is_none() {
-        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
-            LocalPullRequestAdvanceRefusal::Corrupt(
-                LocalPullRequestCorruption::UnsupportedSchema { version: SCHEMA_VERSION },
-            ),
-        ));
-    }
     let Some(revision) = current.manifest.revision.checked_add(1) else {
         return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
             LocalPullRequestAdvanceRefusal::RevisionExhausted,
@@ -919,7 +903,7 @@ fn validate_review_id(value: &str) -> Result<(), Error> {
 
 fn validate_comment(comment: &LocalReviewComment) -> Result<(), Error> {
     validate_review_id(&comment.id)?;
-    if comment.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES
+    if comment.body.len() > team_docs::MAX_COMMENT_BODY_BYTES
         || comment.body.is_empty()
         || comment.body.as_bytes().contains(&0)
         || comment.created_at < 0
@@ -937,7 +921,7 @@ fn validate_comment(comment: &LocalReviewComment) -> Result<(), Error> {
 }
 
 fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
-    if threads.len() > MAX_LOCAL_REVIEW_THREADS {
+    if threads.len() > team_docs::MAX_REVIEW_THREADS {
         return Err(Error::Validation { reason: "local review thread limit exceeded".to_string() });
     }
     let mut thread_ids = std::collections::BTreeSet::new();
@@ -965,8 +949,7 @@ fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
                 reason: "duplicate local review thread id".to_string(),
             });
         }
-        if thread.comments.is_empty()
-            || thread.comments.len() > MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD
+        if thread.comments.is_empty() || thread.comments.len() > team_docs::MAX_COMMENTS_PER_THREAD
         {
             return Err(Error::Validation {
                 reason: "local review comment count is invalid".to_string(),
@@ -991,20 +974,23 @@ pub fn reconcile_local_review_anchor(
     previous_head_oid: &str,
     next_head_oid: &str,
     anchor: ReviewAnchor,
-) -> Result<(ReviewAnchor, LocalReviewAnchorOutcome), Error> {
+) -> Result<(ReviewAnchor, shared_types::LocalReviewAnchorOutcome), Error> {
     let source = crate::RevisionBlobSource::open(repo_path)?;
-    let (previous_reader, next_reader) = match anchor.side {
-        DiffSide::Old => (source.revision(base_oid)?, source.revision(base_oid)?),
-        DiffSide::New => (source.revision(previous_head_oid)?, source.revision(next_head_oid)?),
+    let (previous_revision, next_revision) = match anchor.side {
+        DiffSide::Old => (base_oid, base_oid),
+        DiffSide::New => (previous_head_oid, next_head_oid),
     };
-    let previous_source = previous_reader.read_blob_text(&anchor.file_path)?.ok_or_else(|| {
-        Error::Validation { reason: "local review anchor source is missing".to_string() }
+    let read = |revision: &str| source.revision(revision)?.read_blob_text(&anchor.file_path);
+    let previous_source = read(previous_revision)?.ok_or_else(|| Error::Validation {
+        reason: "local review anchor source is missing".to_string(),
     })?;
+    let next_source = if previous_revision == next_revision {
+        Some(previous_source.clone())
+    } else {
+        read(next_revision)?
+    };
     let previous = crate::RevisionText::from_text(&previous_source)?;
-    let next = next_reader
-        .read_blob_text(&anchor.file_path)?
-        .map(|text| crate::RevisionText::from_text(&text))
-        .transpose()?;
+    let next = next_source.map(|text| crate::RevisionText::from_text(&text)).transpose()?;
     let transition = HeadTransition {
         previous_base_oid: base_oid.to_string(),
         previous_head_oid: previous_head_oid.to_string(),
@@ -1019,13 +1005,16 @@ pub fn reconcile_local_review_anchor(
         next: next.as_ref(),
     })?;
     Ok(match resolution {
-        AnchorResolution::Exact { anchor: exact } => (exact, LocalReviewAnchorOutcome::Kept),
+        AnchorResolution::Exact { anchor: exact } => {
+            (exact, shared_types::LocalReviewAnchorOutcome::Kept)
+        }
         AnchorResolution::Relocated { anchor: moved, .. } => {
-            (moved, LocalReviewAnchorOutcome::Moved { previous: anchor })
+            (moved, shared_types::LocalReviewAnchorOutcome::Moved { previous: anchor })
         }
-        AnchorResolution::Orphaned { previous: held, reason, .. } => {
-            (held, LocalReviewAnchorOutcome::Orphaned { reason: format!("{reason:?}") })
-        }
+        AnchorResolution::Orphaned { previous: held, reason, .. } => (
+            held,
+            shared_types::LocalReviewAnchorOutcome::Orphaned { reason: format!("{reason:?}") },
+        ),
     })
 }
 
@@ -1385,7 +1374,11 @@ fn read_manifest(bytes: &[u8]) -> Result<ParsedManifest, ReadFailure> {
                 revision: legacy.revision,
                 merge_oid: legacy.merge_oid,
             };
-            Ok(ParsedManifest { manifest, canonical, legacy_threads: Some(legacy.threads) })
+            Ok(ParsedManifest {
+                manifest,
+                canonical,
+                legacy_threads: Some(legacy.threads.into_owned()),
+            })
         }
         PREVIOUS_SCHEMA_VERSION => {
             let previous: Manifest = serde_json::from_slice(bytes)
@@ -1544,11 +1537,6 @@ fn valid_state_transition(previous: &Manifest, current: &Manifest) -> bool {
     match (previous.state.as_str(), current.state.as_str()) {
         (STATE_OPEN, STATE_OPEN) => previous.merge_oid.is_none() && current.merge_oid.is_none(),
         (STATE_OPEN, STATE_MERGED) => previous.merge_oid.is_none() && current.merge_oid.is_some(),
-        (STATE_MERGED, STATE_MERGED) => {
-            previous.merge_oid.is_some()
-                && previous.merge_oid == current.merge_oid
-                && previous.head_oid == current.head_oid
-        }
         _ => false,
     }
 }

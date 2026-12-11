@@ -272,7 +272,7 @@ impl<'a> ReviewThreads<'a> {
         }
         persist_scoped(self.store, &self.scope, &self.document)?;
         let revision_oid = if self.legacy_pending {
-            migrated_revision_oid(self.path, &self.record.id, &self.record)?
+            migrated_revision_oid(self.path, &self.record.id, &self.record)
         } else {
             self.record.revision_oid.clone()
         };

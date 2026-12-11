@@ -11,7 +11,6 @@ use crate::local_review_quality::thread;
 const IMPORTED_HUMAN_AUTHOR: &str = "human";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
 const REVIEW_MISSING: &str = "local pull request was not found";
-const REVISION_EXHAUSTED: &str = "local pull request revision space is exhausted";
 
 pub(crate) struct ImportedThreads {
     pub record: git_engine::LocalPullRequest,
@@ -93,45 +92,18 @@ pub(crate) fn migrated_revision_oid(
     path: &str,
     id: &git_engine::LocalPullRequestId,
     record: &git_engine::LocalPullRequest,
-) -> Result<String> {
+) -> String {
     match git_engine::migrate_local_pull_request_manifest(
         path,
         id,
         &record.revision_oid,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )? {
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated) => {
-            Ok(migrated.revision_oid)
+    ) {
+        Ok(git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated)) => {
+            migrated.revision_oid
         }
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(
-            git_engine::LocalPullRequestAdvanceRefusal::Changed { .. },
-        ) => Ok(record.revision_oid.clone()),
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
-            Err(migration_failure(&reason))
-        }
+        _ => record.revision_oid.clone(),
     }
-}
-
-fn migration_failure(refusal: &git_engine::LocalPullRequestAdvanceRefusal) -> Error {
-    use git_engine::LocalPullRequestAdvanceRefusal as Engine;
-    let reason = match refusal {
-        Engine::Changed { expected_revision_oid, observed_revision_oid: Some(observed) } => {
-            LocalReviewRefusal::Changed {
-                expected_revision_oid: expected_revision_oid.clone(),
-                observed_revision_oid: observed.clone(),
-            }
-        }
-        Engine::Changed { expected_revision_oid, .. } => {
-            LocalReviewRefusal::Removed { expected_revision_oid: expected_revision_oid.clone() }
-        }
-        Engine::Busy => LocalReviewRefusal::Busy,
-        Engine::Missing => LocalReviewRefusal::PullRequestMissing,
-        Engine::Corrupt(_) => LocalReviewRefusal::Corrupt,
-        Engine::RevisionExhausted => {
-            return Error::Validation { reason: REVISION_EXHAUSTED.to_owned() };
-        }
-    };
-    Error::LocalReviewRefused { reason }
 }
 
 fn reanchor(
@@ -194,15 +166,6 @@ fn reconciled(
         &record.head_oid,
         source.anchor.clone(),
     )?;
-    let outcome = match outcome {
-        git_engine::LocalReviewAnchorOutcome::Kept => LocalReviewAnchorOutcome::Kept,
-        git_engine::LocalReviewAnchorOutcome::Moved { previous } => {
-            LocalReviewAnchorOutcome::Moved { previous }
-        }
-        git_engine::LocalReviewAnchorOutcome::Orphaned { reason } => {
-            LocalReviewAnchorOutcome::Orphaned { reason }
-        }
-    };
     if matches!(outcome, LocalReviewAnchorOutcome::Orphaned { .. }) {
         anchor.base_oid = record.base_oid.clone();
         anchor.head_oid = record.head_oid.clone();

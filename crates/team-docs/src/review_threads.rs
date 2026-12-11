@@ -232,14 +232,16 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
-    pub fn prune_thread_anchors(&self, thread: &str, keep_heads: &[&str]) -> Result<usize> {
+    pub fn prune_thread_anchors(
+        &self,
+        thread: &str,
+        mut prunable: impl FnMut(&str) -> Result<bool>,
+    ) -> Result<usize> {
         require_identifier(thread)?;
         let mut doomed = Vec::new();
         for key in self.keys(THREADS) {
             let [id, encoded] = split::<2>(&key)?;
-            if id == thread
-                && !keep_heads.contains(&ThreadAnchor::parse(encoded)?.anchor.head_oid.as_str())
-            {
+            if id == thread && prunable(&ThreadAnchor::parse(encoded)?.anchor.head_oid)? {
                 doomed.push(key);
             }
         }

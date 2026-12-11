@@ -178,17 +178,6 @@ fn orphaned_at(stored: &ReviewAnchor, head: &str) -> ThreadAnchor {
     }
 }
 
-fn record_at_head(
-    document: &TeamDocument<Threads>,
-    thread: &str,
-    anchor: &ThreadAnchor,
-    bound: &str,
-) -> Result<()> {
-    document.add_thread_anchor(thread, anchor)?;
-    document.prune_thread_anchors(thread, &[anchor.anchor.head_oid.as_str(), bound])?;
-    Ok(())
-}
-
 fn digest_id(parts: &[&str]) -> Result<String> {
     let stamp = SystemClock.unix_seconds()?.to_string();
     let mut hasher = Sha256::new();
@@ -244,40 +233,28 @@ impl BranchReview {
                 }
                 Some(current) => place_of(&current.anchor),
                 None => {
-                    let mut available = Vec::new();
-                    for stored in &thread.anchors {
-                        if source.has_commit(&stored.anchor.head_oid)? {
-                            available.push(stored);
-                        }
-                    }
-                    let chosen = available
-                        .iter()
-                        .find(|stored| {
-                            !matches!(stored.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
-                        })
-                        .or_else(|| available.first())
-                        .copied();
-                    let Some(stored) = chosen else {
+                    let Some(stored) = self.newest_available(&source, &thread.anchors)? else {
                         stale_threads += 1;
                         continue;
                     };
-                    let resolved = self.reconcile(&source, &head_reader, &head, stored)?;
                     let bound = stored.anchor.head_oid.as_str();
-                    let Some(moved) = resolved else {
-                        record_at_head(
-                            &document,
-                            &thread.id,
-                            &orphaned_at(&stored.anchor, &head),
-                            bound,
-                        )?;
-                        outdated_threads += 1;
-                        changed = true;
-                        continue;
+                    let recorded = match self.reconcile(&source, &head_reader, &head, stored)? {
+                        Some(moved) => {
+                            reanchored_threads += 1;
+                            moved
+                        }
+                        None => {
+                            outdated_threads += 1;
+                            orphaned_at(&stored.anchor, &head)
+                        }
                     };
-                    record_at_head(&document, &thread.id, &moved, bound)?;
-                    reanchored_threads += 1;
+                    document.add_thread_anchor(&thread.id, &recorded)?;
+                    self.prune_superseded(&source, &document, &thread.id, &head, bound)?;
                     changed = true;
-                    place_of(&moved.anchor)
+                    if matches!(recorded.outcome, LocalReviewAnchorOutcome::Orphaned { .. }) {
+                        continue;
+                    }
+                    place_of(&recorded.anchor)
                 }
             };
             threads.push(BranchReviewThread {
@@ -313,6 +290,58 @@ impl BranchReview {
             stale_threads,
             verdicts,
         })
+    }
+
+    fn newest_available<'a>(
+        &self,
+        source: &git_engine::RevisionBlobSource,
+        anchors: &'a [ThreadAnchor],
+    ) -> Result<Option<&'a ThreadAnchor>> {
+        let mut available = Vec::new();
+        for stored in anchors {
+            if source.has_commit(&stored.anchor.head_oid)? {
+                available.push(stored);
+            }
+        }
+        let live = available
+            .iter()
+            .copied()
+            .filter(|stored| !matches!(stored.outcome, LocalReviewAnchorOutcome::Orphaned { .. }))
+            .collect::<Vec<_>>();
+        let candidates = if live.is_empty() { available } else { live };
+        let mut newest: Option<&ThreadAnchor> = None;
+        for candidate in candidates {
+            newest = match newest {
+                Some(best)
+                    if !git_engine::is_ancestor(
+                        &self.path,
+                        &best.anchor.head_oid,
+                        &candidate.anchor.head_oid,
+                    )? =>
+                {
+                    Some(best)
+                }
+                _ => Some(candidate),
+            };
+        }
+        Ok(newest)
+    }
+
+    fn prune_superseded(
+        &self,
+        source: &git_engine::RevisionBlobSource,
+        document: &TeamDocument<Threads>,
+        thread: &str,
+        head: &str,
+        bound: &str,
+    ) -> Result<()> {
+        document.prune_thread_anchors(thread, |anchor_head| {
+            Ok(anchor_head != head
+                && anchor_head != bound
+                && source.has_commit(anchor_head)?
+                && git_engine::is_ancestor(&self.path, anchor_head, head)?)
+        })?;
+        Ok(())
     }
 
     fn reconcile(

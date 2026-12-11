@@ -110,40 +110,28 @@ fn snapshot_of_another_kind_is_rejected() -> Result<()> {
 }
 
 #[test]
-fn pruning_keeps_the_current_head_and_the_newest_anchors_of_the_named_thread() -> Result<()> {
+fn pruning_removes_only_the_anchors_the_predicate_selects() -> Result<()> {
     let threads = ReviewThreadDocument::new(FIRST_PEER)?;
-    let placed = |head: &str, outcome: shared_types::LocalReviewAnchorOutcome| {
+    let at = |head: &str| {
         let mut placed = anchor();
         placed.anchor.head_oid = head.to_owned();
-        placed.outcome = outcome;
         placed
     };
-    let moved = |head: &str, previous: &str| {
-        placed(
-            head,
-            shared_types::LocalReviewAnchorOutcome::Moved {
-                previous: placed(previous, shared_types::LocalReviewAnchorOutcome::Kept).anchor,
-            },
-        )
-    };
-    threads.open_thread("t1", &placed("h0", shared_types::LocalReviewAnchorOutcome::Kept))?;
-    threads.add_thread_anchor("t1", &moved("h1", "h0"))?;
-    threads.add_thread_anchor("t1", &moved("h2", "h1"))?;
-    threads.open_thread("t2", &placed("h0", shared_types::LocalReviewAnchorOutcome::Kept))?;
-    let pruned = threads.prune_thread_anchors("t1", &["h2", "h1"])?;
+    threads.open_thread("t1", &at("h0"))?;
+    threads.add_thread_anchor("t1", &at("h1"))?;
+    threads.add_thread_anchor("t1", &at("h2"))?;
+    threads.open_thread("t2", &at("h0"))?;
+    let pruned = threads.prune_thread_anchors("t1", |head| Ok(head == "h0" || head == "h1"))?;
     let open = threads.threads()?;
     let heads = |id: &str| {
-        let mut heads = open
-            .iter()
+        open.iter()
             .find(|thread| thread.id == id)
             .map(|thread| thread.anchors.iter().map(|a| a.anchor.head_oid.clone()).collect())
-            .unwrap_or_else(Vec::<String>::new);
-        heads.sort();
-        heads
+            .unwrap_or_else(Vec::<String>::new)
     };
     assert_eq!(
         (pruned, heads("t1"), heads("t2")),
-        (1, vec!["h1".to_owned(), "h2".to_owned()], vec!["h0".to_owned()])
+        (2, vec!["h2".to_owned()], vec!["h0".to_owned()])
     );
     Ok(())
 }

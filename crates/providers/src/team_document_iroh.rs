@@ -10,7 +10,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use team_docs::{DeviceId, DeviceKey};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const ALPN: &[u8] = b"gitvane/team-document/1";
 const LOCAL_HOST: &str = "local team document endpoint";
@@ -21,6 +21,7 @@ const CLOSE_REASON_REFUSED: &[u8] = b"untrusted peer";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CONCURRENT_EXCHANGES: usize = 8;
+const MAX_PENDING_HANDSHAKES: usize = 64;
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
 
 pub trait TeamDocumentReplica: Send + Sync + 'static {
@@ -70,7 +71,7 @@ impl TeamDocumentEndpoint {
     }
 
     pub async fn sync_with<R: TeamDocumentReplica>(
-        &self,
+        self,
         replica: &R,
         document: &str,
         peer: &DeviceId,
@@ -108,16 +109,25 @@ impl TeamDocumentEndpoint {
 
     pub async fn serve<R: TeamDocumentReplica>(&self, replica: Arc<R>) -> Result<()> {
         let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_EXCHANGES));
+        let handshakes = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
         while let Some(incoming) = self.endpoint.accept().await {
+            let Ok(handshake) = Arc::clone(&handshakes).try_acquire_owned() else {
+                incoming.refuse();
+                continue;
+            };
             let replica = Arc::clone(&replica);
             let permits = Arc::clone(&permits);
             tokio::spawn(async move {
-                if let Err(error) = answer(incoming, replica.as_ref(), &permits).await {
+                if let Err(error) = answer(incoming, replica.as_ref(), &permits, handshake).await {
                     tracing::warn!(%error, "team document peer exchange failed");
                 }
             });
         }
         Ok(())
+    }
+
+    pub async fn close(self) {
+        self.endpoint.close().await;
     }
 }
 
@@ -138,10 +148,11 @@ async fn answer<R: TeamDocumentReplica>(
     incoming: Incoming,
     replica: &R,
     permits: &Semaphore,
+    handshake: OwnedSemaphorePermit,
 ) -> Result<()> {
-    let connection = tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica))
-        .await
-        .map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
+    let admitted = tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica)).await;
+    drop(handshake);
+    let connection = admitted.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
     let host = connection.remote_id().to_string();
     tokio::time::timeout(EXCHANGE_TIMEOUT, async {
         let _permit =

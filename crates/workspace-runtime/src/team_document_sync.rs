@@ -239,6 +239,22 @@ fn synchronise(
     })
 }
 
+fn repository_key(admission: &RepositoryAdmission) -> Result<String, Error> {
+    admission
+        .common()
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })
+}
+
+pub async fn team_document_peer(
+    admission: &RepositoryAdmission,
+    document: &str,
+) -> Result<u64, Error> {
+    let store = store::open_peer_sql_store(&crate::app_data::app_data_dir()?)?;
+    store.team_document_peer(repository_key(admission)?, document.to_owned()).await
+}
+
 pub struct PeerDocumentReplica {
     template: TeamDocumentReplica,
     repository: String,
@@ -253,11 +269,7 @@ impl PeerDocumentReplica {
         scheduler: GitScheduler,
         gate: Arc<dyn MutationAdmission>,
     ) -> Result<Self, Error> {
-        let repository = admission
-            .common()
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
-            .to_owned();
+        let repository = repository_key(&admission)?;
         let store = store::open_peer_sql_store(&crate::app_data::app_data_dir()?)?;
         let key = crate::team_identity::local_device_key(&store)?;
         let template = TeamDocumentReplica { scope, admission, scheduler, gate, peer: 0 };

@@ -3,6 +3,7 @@ use crate::target::Target;
 use clap::Subcommand;
 use providers::team_document_iroh::TeamDocumentEndpoint;
 use serde::Serialize;
+use shared_errors::Error;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
@@ -53,7 +54,13 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
             let (announcement, text) = announce(&endpoint);
             eprintln!("{text}");
-            endpoint.serve(replica).await?;
+            tokio::select! {
+                served = endpoint.serve(replica) => served?,
+                interrupt = tokio::signal::ctrl_c() => {
+                    interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })?
+                }
+            }
+            endpoint.close().await;
             Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
         }
         TeamDocumentCommand::SyncPeer { document, peer, address } => {

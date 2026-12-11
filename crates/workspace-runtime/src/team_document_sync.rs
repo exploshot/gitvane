@@ -5,6 +5,7 @@ use crate::transport::LazyPublication;
 use git_engine::Converged;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use team_docs::ReplicaDocument;
@@ -293,5 +294,34 @@ impl PeerDocumentReplica {
 
     pub fn trusted_devices(&self) -> Result<Vec<String>, Error> {
         store::list_trusted_devices(&self.store)
+    }
+
+    pub fn remember_peer_address(
+        &self,
+        device: &team_docs::DeviceId,
+        address: SocketAddr,
+    ) -> Result<(), Error> {
+        store::remember_team_peer_address(&self.store, &device.to_hex(), &address.to_string())
+    }
+
+    pub fn peer_routes(&self) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
+        let own = self.key.device_id();
+        let mut routes = Vec::new();
+        for device in store::list_trusted_devices(&self.store)? {
+            let id = team_docs::DeviceId::from_hex(&device)?;
+            if id == own {
+                continue;
+            }
+            let addresses = store::team_peer_addresses(&self.store, &device)?
+                .iter()
+                .map(|address| {
+                    address.parse::<SocketAddr>().map_err(|_| Error::TeamDocument {
+                        reason: shared_errors::TeamDocumentRejection::Decode,
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            routes.push((id, addresses));
+        }
+        Ok(routes)
     }
 }

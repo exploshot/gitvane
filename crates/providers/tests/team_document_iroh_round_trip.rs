@@ -110,17 +110,17 @@ async fn iroh_round_trip_converges_both_repositories_and_reports_skipped_refs() 
         peer: CLIENT_PEER,
         trusted: vec![server_device.to_hex()],
     };
-    let server = Arc::new(TeamDocumentEndpoint::bind(&server_key).await.unwrap());
+    let server = Arc::new(TeamDocumentEndpoint::bind(&server_key, None).await.unwrap());
     let port = server.bound_sockets().first().unwrap().port();
     let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let serving = tokio::spawn({
         let server = Arc::clone(&server);
         async move { server.serve(server_replica).await }
     });
-    let client = TeamDocumentEndpoint::bind(&client_key).await.unwrap();
+    let client = TeamDocumentEndpoint::bind(&client_key, None).await.unwrap();
 
     let skipped =
-        client.sync_with(&client_replica, DOCUMENT, &server_device, address).await.unwrap();
+        client.sync_with(&client_replica, DOCUMENT, &server_device, &[address]).await.unwrap();
 
     serving.abort();
     assert_eq!(

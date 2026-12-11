@@ -3,10 +3,11 @@ use git_engine::{
     validated_team_document_identifier,
 };
 use iroh::endpoint::{Connection, Incoming, VarInt, presets::Minimal};
-use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
 use std::future::Future;
 use std::net::SocketAddr;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use team_docs::{DeviceId, DeviceKey, rejected};
@@ -14,6 +15,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const ALPN: &[u8] = b"gitvane/team-document/1";
 const LOCAL_HOST: &str = "local team document endpoint";
+const RELAY_URL_INVALID: &str = "team document relay url is invalid";
+pub const TEAM_RELAY_URL_ENV: &str = "GITVANE_TEAM_RELAY_URL";
 const CLOSE_DONE: u32 = 0;
 const CLOSE_REFUSED: u32 = 1;
 const CLOSE_REASON_DONE: &[u8] = b"done";
@@ -48,20 +51,36 @@ async fn require_trusted<R: TeamDocumentReplica>(replica: &R, peer: &EndpointId)
     }
 }
 
+pub struct PeerSyncOutcome {
+    pub peer: DeviceId,
+    pub result: Result<Vec<SkippedTeamDocumentRef>>,
+}
+
 pub struct TeamDocumentEndpoint {
     endpoint: Endpoint,
+    relay: Option<RelayUrl>,
 }
 
 impl TeamDocumentEndpoint {
-    pub async fn bind(key: &DeviceKey) -> Result<Self> {
+    pub async fn bind(key: &DeviceKey, relay: Option<&str>) -> Result<Self> {
+        let relay = relay
+            .map(|url| {
+                RelayUrl::from_str(url)
+                    .map_err(|_| Error::Validation { reason: RELAY_URL_INVALID.to_owned() })
+            })
+            .transpose()?;
+        let relay_mode = match &relay {
+            Some(url) => RelayMode::Custom(RelayMap::from(url.clone())),
+            None => RelayMode::Disabled,
+        };
         let endpoint = Endpoint::builder(Minimal)
             .secret_key(SecretKey::from_bytes(key.secret_bytes()))
             .alpns(vec![ALPN.to_vec()])
-            .relay_mode(RelayMode::Disabled)
+            .relay_mode(relay_mode)
             .bind()
             .await
             .map_err(|_| transport(LOCAL_HOST, TransportCause::Other))?;
-        Ok(Self { endpoint })
+        Ok(Self { endpoint, relay })
     }
 
     pub fn id(&self) -> String {
@@ -72,12 +91,26 @@ impl TeamDocumentEndpoint {
         self.endpoint.bound_sockets()
     }
 
+    pub async fn sync_peers<R: TeamDocumentReplica>(
+        &self,
+        replica: &R,
+        document: &str,
+        peers: &[(DeviceId, Vec<SocketAddr>)],
+    ) -> Vec<PeerSyncOutcome> {
+        let mut outcomes = Vec::with_capacity(peers.len());
+        for (peer, addresses) in peers {
+            let result = self.sync_with(replica, document, peer, addresses).await;
+            outcomes.push(PeerSyncOutcome { peer: *peer, result });
+        }
+        outcomes
+    }
+
     pub async fn sync_with<R: TeamDocumentReplica>(
-        self,
+        &self,
         replica: &R,
         document: &str,
         peer: &DeviceId,
-        address: SocketAddr,
+        addresses: &[SocketAddr],
     ) -> Result<Vec<SkippedTeamDocumentRef>> {
         validated_team_document_identifier(document)?;
         let peer = EndpointId::from_bytes(peer.as_bytes())
@@ -85,7 +118,13 @@ impl TeamDocumentEndpoint {
         require_trusted(replica, &peer).await?;
         let local = replica.converge(document.to_owned(), None).await?;
         let request = encode_request(document, &local.snapshot)?;
-        let target = EndpointAddr::new(peer).with_ip_addr(address);
+        let mut target = EndpointAddr::new(peer);
+        if let Some(relay) = &self.relay {
+            target = target.with_relay_url(relay.clone());
+        }
+        for address in addresses {
+            target = target.with_ip_addr(*address);
+        }
         let host = peer.to_string();
         let response = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let connection = self
@@ -103,7 +142,6 @@ impl TeamDocumentEndpoint {
             Ok::<_, Error>(response)
         })
         .await;
-        self.endpoint.close().await;
         let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
         let mut skipped = local.skipped;
         for entry in replica.converge(document.to_owned(), Some(response)).await?.skipped {

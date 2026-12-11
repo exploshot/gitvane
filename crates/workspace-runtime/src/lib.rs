@@ -99,6 +99,7 @@ pub mod stack_mutation;
 pub mod status_coalescer;
 pub mod structural_helper;
 pub mod subproject_path;
+pub mod team_document_sync;
 pub mod transport;
 pub mod unix_millis;
 pub mod user_layers;

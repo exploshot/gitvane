@@ -281,6 +281,9 @@ pub const STACK_PLAN_TITLES: Keyspace<String> =
 pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =
     Keyspace::new("durable.recent_repositories", &[0x60, 0x01], 1, DurabilityClass::Synced);
 
+pub const TEAM_DOCUMENT_PEERS: Keyspace<u64> =
+    Keyspace::new("durable.team_document_peers", &[0x65, 0x01], 1, DurabilityClass::Synced);
+
 pub const PINNED_REPOSITORIES: Keyspace<String> =
     Keyspace::new("durable.pinned_repositories", &[0x60, 0x02], 1, DurabilityClass::Synced);
 
@@ -805,6 +808,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         STACK_PLAN_TITLES.descriptor(),
         RECENT_REPOSITORIES.descriptor(),
         PINNED_REPOSITORIES.descriptor(),
+        TEAM_DOCUMENT_PEERS.descriptor(),
         LOCAL_CHECK_DEFINITIONS.descriptor(),
         LOCAL_CHECK_RUNS.descriptor(),
         CONDITIONAL_REQUEST_VALIDATORS.descriptor(),
@@ -1004,6 +1008,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     STACK_PLAN_TITLES.prefix(),
     RECENT_REPOSITORIES.prefix(),
     PINNED_REPOSITORIES.prefix(),
+    TEAM_DOCUMENT_PEERS.prefix(),
     LOCAL_CHECK_DEFINITIONS.prefix(),
     LOCAL_CHECK_RUNS.prefix(),
     CONDITIONAL_REQUEST_VALIDATORS.prefix(),

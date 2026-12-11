@@ -65,6 +65,7 @@ pub mod storage;
 pub mod submodule;
 pub mod subtree;
 pub mod tag;
+pub mod team_document;
 pub mod transport;
 pub mod worktree;
 
@@ -86,6 +87,7 @@ const SETTINGS_ABOUT: &str = "Inspect and change application settings";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
 const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
+const TEAM_DOCUMENT_ABOUT: &str = "Sync team documents over refs/gitvane";
 const LOG_ABOUT: &str = "Show commit history";
 const CHANGELOG_ABOUT: &str = "Group conventional commits between two revisions";
 const CHANGELOG_RANGE_HELP: &str = "Revision range FROM..TO";
@@ -325,6 +327,11 @@ pub enum Command {
     Subtree {
         #[command(subcommand)]
         command: subtree::SubtreeCommand,
+    },
+    #[command(about = TEAM_DOCUMENT_ABOUT)]
+    TeamDocument {
+        #[command(subcommand)]
+        command: team_document::TeamDocumentCommand,
     },
     #[command(about = LOG_ABOUT)]
     Log {
@@ -985,6 +992,7 @@ async fn dispatch(
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
+        Command::TeamDocument { command } => team_document::run(command, target).await,
         Command::Log {
             limit,
             cursor,

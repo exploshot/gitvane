@@ -1505,6 +1505,38 @@ impl Local {
         settle_transport_result(source, result).await
     }
 
+    pub async fn team_document_peer(&self, document: &str) -> Result<u64, Failure> {
+        let repository = self
+            .admission()?
+            .common()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
+            .to_owned();
+        let store = store::open_peer_sql_store(&workspace_runtime::app_data::app_data_dir()?)?;
+        Ok(store.team_document_peer(repository, document.to_owned()).await?)
+    }
+
+    pub async fn team_document_sync(
+        &self,
+        request: workspace_runtime::team_document_sync::TeamDocumentSyncRequest,
+    ) -> Result<
+        (workspace_runtime::team_document_sync::TeamDocumentSyncOutcome, Option<String>),
+        Failure,
+    > {
+        let credentials: Arc<dyn git_engine::CredentialSource> = self.credential_source.clone();
+        let result = workspace_runtime::team_document_sync::sync_team_document(
+            self.scope(),
+            self.admission()?,
+            &self.scheduler,
+            Arc::clone(&credentials),
+            Arc::clone(&self.gate),
+            request,
+        )
+        .await;
+        let settlement = settle_credentials_off_runtime(credentials, result).await;
+        Ok((settlement.result?, settlement.warning))
+    }
+
     fn default_credentials(
         &self,
         operation: &TransportOperation,

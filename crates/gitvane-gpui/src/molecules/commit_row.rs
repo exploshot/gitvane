@@ -167,6 +167,7 @@ pub fn branch_name_field(draft: &BranchNameDraft) -> AnyElement {
         edit_action(draft.on_edit, |text| DraftEdit { index: PRIMARY_FIELD, text }),
     )
     .embedded()
+    .selector(GRAPH_BRANCH_NAME_ID)
     .autofocus(true)
     .on_enter_action(draft.on_action, ManagementAction::CreateBranch);
     div()

@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use gitvane_core::stack_journal::block_on;
 use workspace_runtime::blocking::run_blocking;
-use workspace_runtime::branch_review::{
-    BranchReview, BranchReviewSnapshot, ReviewVerdict as StoredVerdict,
-};
+use workspace_runtime::branch_review::{BranchReview, BranchReviewSnapshot};
 
 use super::{RepositoryRuntime, RuntimeFuture, run_on};
 use crate::model::BranchReviewWrite;

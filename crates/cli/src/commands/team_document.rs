@@ -47,7 +47,10 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
         (warning, true) => warning,
         (warning, false) => {
             let skipped = format!("{SKIPPED_PREFIX}{}", outcome.skipped.join(SKIPPED_SEPARATOR));
-            Some(warning.map_or(skipped.clone(), |existing| format!("{existing}\n{skipped}")))
+            match warning {
+                Some(existing) => Some(format!("{existing}\n{skipped}")),
+                None => Some(skipped),
+            }
         }
     };
     Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))

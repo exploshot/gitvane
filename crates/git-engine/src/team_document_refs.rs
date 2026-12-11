@@ -21,6 +21,7 @@ const SIGNATURE_EMAIL: &str = "gitvane@localhost";
 const MAX_IDENTIFIER_LENGTH: usize = 64;
 const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 const SEED_MESSAGE: &str = "seed team document ref from fetched own ref";
+const NON_UTF8_REF: &str = "team document ref name is not valid UTF-8";
 const OVERSIZE_DOCUMENT: &str = "team document blob exceeds the size limit";
 const INVALID_IDENTIFIER: &str = "team document identifier is not valid";
 const INVALID_ENTRY: &str = "team document ref does not hold exactly one document blob";
@@ -54,6 +55,10 @@ fn validated_identifier(identifier: &str) -> Result<(), Error> {
     if valid { Ok(()) } else { Err(Error::Validation { reason: INVALID_IDENTIFIER.to_owned() }) }
 }
 
+pub fn team_document_ref_name(document: &str, peer: &str) -> Result<String, Error> {
+    local_ref(document, peer)
+}
+
 fn local_ref(document: &str, peer: &str) -> Result<String, Error> {
     validated_identifier(document)?;
     validated_identifier(peer)?;
@@ -68,7 +73,13 @@ fn blob_of(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Oid, Error> {
     let entry = tree
         .get_name(DOCUMENT_ENTRY)
         .ok_or_else(|| Error::Validation { reason: INVALID_ENTRY.to_owned() })?;
-    repo.find_blob(entry.id()).map_err(|error| git_err(OP_READ, error))?;
+    let (size, _) = repo
+        .odb()
+        .and_then(|odb| odb.read_header(entry.id()))
+        .map_err(|error| git_err(OP_READ, error))?;
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(Error::Validation { reason: OVERSIZE_DOCUMENT.to_owned() });
+    }
     Ok(entry.id())
 }
 
@@ -78,6 +89,9 @@ pub fn publish_team_document(
     peer: &str,
     bytes: &[u8],
 ) -> Result<String, Error> {
+    if bytes.len() > MAX_DOCUMENT_BYTES {
+        return Err(Error::Validation { reason: OVERSIZE_DOCUMENT.to_owned() });
+    }
     let ref_name = local_ref(document, peer)?;
     let repo = open_repository(repo_path)?;
     let blob = repo.blob(bytes).map_err(|error| git_err(OP_PUBLISH, error))?;
@@ -203,9 +217,6 @@ fn is_document_ref(name: &str, document: &str) -> bool {
 fn read_update(repo: &Repository, reference: &git2::Reference<'_>) -> Result<Vec<u8>, Error> {
     let commit = reference.peel_to_commit().map_err(|error| git_err(OP_READ, error))?;
     let blob = repo.find_blob(blob_of(repo, &commit)?).map_err(|error| git_err(OP_READ, error))?;
-    if blob.size() > MAX_DOCUMENT_BYTES {
-        return Err(Error::Validation { reason: OVERSIZE_DOCUMENT.to_owned() });
-    }
     Ok(blob.content().to_vec())
 }
 
@@ -222,6 +233,10 @@ pub fn read_team_document_updates(
         for reference in references {
             let reference = reference.map_err(|error| git_err(OP_READ, error))?;
             let Some(name) = reference.name().map(str::to_owned) else {
+                reads.skipped.push(SkippedTeamDocumentRef {
+                    ref_name: String::from_utf8_lossy(reference.name_bytes()).into_owned(),
+                    reason: NON_UTF8_REF.to_owned(),
+                });
                 continue;
             };
             if !is_document_ref(&name, document) {

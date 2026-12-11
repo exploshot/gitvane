@@ -8,6 +8,7 @@ use std::sync::Arc;
 use team_docs::GraphDocument;
 
 const COMMAND_NAME: &str = "team_document_sync";
+const OWN_REF_UNREADABLE: &str = "own team document ref is unreadable";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const SETTLEMENT_OPERATION: &str = "team_document_sync";
 
@@ -98,8 +99,9 @@ pub async fn sync_team_document(
 fn merge_reads(
     document: &GraphDocument,
     reads: git_engine::TeamDocumentReads,
+    own_ref: &str,
     skipped: &mut Vec<String>,
-) -> usize {
+) -> Result<usize, Error> {
     skipped.extend(
         reads.skipped.into_iter().map(|entry| format!("{}: {}", entry.ref_name, entry.reason)),
     );
@@ -107,10 +109,11 @@ fn merge_reads(
     for update in reads.updates {
         match document.merge(&update.bytes) {
             Ok(()) => merged += 1,
+            Err(error) if update.ref_name == own_ref => return Err(error),
             Err(error) => skipped.push(format!("{}: {error}", update.ref_name)),
         }
     }
-    merged
+    Ok(merged)
 }
 
 fn synchronise(
@@ -125,11 +128,14 @@ fn synchronise(
     let mut skipped = Vec::new();
     git_engine::fetch_team_documents(path, &request.remote_name, credentials, request.environment)?;
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
-    let merged_updates = merge_reads(
-        &document,
-        git_engine::read_team_document_updates(path, &request.document)?,
-        &mut skipped,
-    );
+    let own_ref = git_engine::team_document_ref_name(&request.document, &peer)?;
+    let reads = git_engine::read_team_document_updates(path, &request.document)?;
+    if let Some(own) = reads.skipped.iter().find(|entry| entry.ref_name == own_ref) {
+        return Err(Error::Validation {
+            reason: format!("{OWN_REF_UNREADABLE}: {}: {}", own.ref_name, own.reason),
+        });
+    }
+    let merged_updates = merge_reads(&document, reads, &own_ref, &mut skipped)?;
     git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
     git_engine::push_team_document(
         path,

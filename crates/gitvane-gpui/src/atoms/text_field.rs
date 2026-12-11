@@ -175,6 +175,7 @@ pub struct TextInput {
     masked: bool,
     readonly: bool,
     tab_navigates: bool,
+    selector: Option<&'static str>,
     handlers: Handlers,
 }
 
@@ -196,6 +197,7 @@ pub fn text_input(
         masked: false,
         readonly: false,
         tab_navigates: false,
+        selector: None,
         handlers: Handlers { edit: Rc::new(on_edit), enter: None, focus: None },
     }
 }
@@ -237,6 +239,11 @@ impl TextInput {
 
     pub fn tab_navigates(mut self) -> Self {
         self.tab_navigates = true;
+        self
+    }
+
+    pub fn selector(mut self, selector: &'static str) -> Self {
+        self.selector = Some(selector);
         self
     }
 
@@ -322,6 +329,9 @@ impl RenderOnce for TextInput {
                 .into_any_element(),
         };
         field_frame(control)
+            .when_some(self.selector, |frame, selector| {
+                frame.debug_selector(move || selector.to_owned())
+            })
             .when(self.tab_navigates, |frame| {
                 frame
                     .capture_action(|_: &IndentInline, window, cx| {

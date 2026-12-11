@@ -2702,6 +2702,7 @@ dependencies = [
  "store",
  "syn 2.0.119",
  "tar",
+ "team-docs",
  "tempfile",
  "tracing",
  "tree-sitter",

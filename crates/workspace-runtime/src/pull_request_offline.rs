@@ -36,19 +36,14 @@ impl From<ProviderPrIdentity> for OfflineSelection {
     }
 }
 
-pub struct OfflineFailure {
-    pub selection: OfflineSelection,
-    pub error: Error,
-}
-
 pub struct OfflineReport {
     pub synced: Vec<PullRequestSnapshotStatus>,
-    pub failed: Vec<OfflineFailure>,
+    pub failed: Vec<Error>,
 }
 
 pub struct OfflineRelease {
     pub released: usize,
-    pub failed: Vec<OfflineFailure>,
+    pub failed: Vec<Error>,
 }
 
 pub trait OfflineSyncer: Send + Sync {
@@ -95,13 +90,12 @@ async fn pin_and_sync(
     store: &store::SqlStore,
     syncer: &dyn OfflineSyncer,
     selection: &OfflineSelection,
+    key: PullRequestSnapshotKey,
     now: i64,
-) -> Result<(PullRequestSnapshotKey, PullRequestSnapshotStatus), Error> {
-    let key = resolve_offline_key(store, selection).await?;
+) -> Result<PullRequestSnapshotStatus, Error> {
     pin_pull_request_snapshot(store, key.clone(), selection.provider_account_id.clone(), now)
         .await?;
-    let status = syncer.sync(&selection.provider_account_id, key.clone()).await?;
-    Ok((key, status))
+    syncer.sync(&selection.provider_account_id, key).await
 }
 
 fn require_selection(selections: &[OfflineSelection]) -> Result<(), Error> {
@@ -121,13 +115,16 @@ pub async fn take_offline(
     let mut seen = HashSet::new();
     let mut report = OfflineReport { synced: Vec::new(), failed: Vec::new() };
     for selection in selections {
-        match pin_and_sync(store, syncer, &selection, now).await {
-            Ok((key, status)) => {
-                if seen.insert(key) {
-                    report.synced.push(status);
-                }
+        let outcome = match resolve_offline_key(store, &selection).await {
+            Ok(key) if seen.insert(key.clone()) => {
+                pin_and_sync(store, syncer, &selection, key, now).await.map(Some)
             }
-            Err(error) => report.failed.push(OfflineFailure { selection, error }),
+            Ok(_) => Ok(None),
+            Err(error) => Err(error),
+        };
+        match outcome {
+            Ok(status) => report.synced.extend(status),
+            Err(error) => report.failed.push(error),
         }
     }
     Ok(report)
@@ -146,7 +143,7 @@ pub async fn release_offline(
         };
         match removed {
             Ok(removed) => release.released += usize::from(removed),
-            Err(error) => release.failed.push(OfflineFailure { selection, error }),
+            Err(error) => release.failed.push(error),
         }
     }
     Ok(release)

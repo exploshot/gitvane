@@ -38,8 +38,8 @@ use crate::model::{
     PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
     RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState,
     SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
-    is_browsable, local_pull_request_count, pull_request_notices, review_targets,
-    sync_failure_detail,
+    has_review_targets, is_browsable, local_pull_request_count, pull_request_notices,
+    review_targets, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
@@ -49,7 +49,7 @@ use crate::organisms::{
     pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
     pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
-use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
+use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
@@ -502,6 +502,10 @@ impl PullRequestPanel {
         }
     }
 
+    pub fn has_review_targets(&self) -> bool {
+        self.pull_requests.as_ref().is_some_and(has_review_targets)
+    }
+
     pub fn review_targets(&self) -> Vec<ReviewTarget> {
         self.pull_requests
             .as_ref()
@@ -603,6 +607,10 @@ impl PullRequestPanel {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(target) => cx.emit(ReviewRequested(target)),
             PullRequestBarEffect::OpenInBrowser(_) => self.open_selected_in_browser(cx),
+            PullRequestBarEffect::TakeOffline(target) => {
+                let set = Ok(OfflineSet::ReviewTargets(vec![target]));
+                self.take_offline(set, cx)
+            }
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }

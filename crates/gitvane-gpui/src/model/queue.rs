@@ -220,6 +220,13 @@ pub fn check_items(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<Queu
         .collect()
 }
 
+pub fn has_review_targets(loaded: &DashboardPullRequests) -> bool {
+    loaded
+        .groups
+        .iter()
+        .any(|group| group.bucket == PrInboxBucket::ReviewRequested && !group.rows.is_empty())
+}
+
 pub fn review_targets(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<ReviewTarget> {
     loaded
         .groups

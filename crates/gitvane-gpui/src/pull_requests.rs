@@ -15,7 +15,7 @@ use gitvane_core::inbox_filters::{
 };
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_core::provider_service::ProviderService;
+use gitvane_core::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
 use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
 use gitvane_core::saved_pr_views::{
@@ -99,27 +99,25 @@ pub enum OfflineSet {
 }
 
 impl OfflineSet {
-    async fn resolve(self, provider: &ProviderService) -> Result<Vec<OfflineSelection>> {
-        match self {
-            Self::Selections(selections) => Ok(selections),
-            Self::ReviewTargets(targets) => {
-                let mut selections = Vec::with_capacity(targets.len());
-                for target in targets {
-                    let provider_account_id = provider
-                        .connected_account_id(&target.connection_id)
-                        .await
-                        .ok_or_else(|| Error::Validation {
-                            reason: copy::OFFLINE_ACCOUNT_NOT_CONNECTED.to_owned(),
-                        })?;
-                    selections.push(OfflineSelection {
-                        provider_account_id,
-                        repository_remote_id: target.remote_id,
-                        pull_request: OfflinePullRequestRef::Number(target.number),
-                    });
-                }
-                Ok(selections)
+    async fn resolve(self, provider: &ProviderService) -> (Vec<OfflineSelection>, Vec<Error>) {
+        let targets = match self {
+            Self::Selections(selections) => return (selections, Vec::new()),
+            Self::ReviewTargets(targets) => targets,
+        };
+        let mut selections = Vec::with_capacity(targets.len());
+        let mut failed = Vec::new();
+        for target in targets {
+            match provider.connected_account_id(&target.connection_id).await {
+                Some(provider_account_id) => selections.push(OfflineSelection {
+                    provider_account_id,
+                    repository_remote_id: target.remote_id,
+                    pull_request: OfflinePullRequestRef::Number(target.number),
+                }),
+                None => failed
+                    .push(Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }),
             }
         }
+        (selections, failed)
     }
 }
 
@@ -268,16 +266,28 @@ impl PullRequestRuntime {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
             let syncer = syncer?;
-            let selections = set.resolve(environment.provider()).await?;
-            take_offline(environment.store(), &syncer, selections, now_seconds()?).await
+            let (selections, unresolved) = set.resolve(environment.provider()).await;
+            let mut report = if selections.is_empty() && !unresolved.is_empty() {
+                OfflineReport { synced: Vec::new(), failed: Vec::new() }
+            } else {
+                take_offline(environment.store(), &syncer, selections, now_seconds()?).await?
+            };
+            report.failed.extend(unresolved);
+            Ok(report)
         })
     }
 
     pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let selections = set.resolve(environment.provider()).await?;
-            release_offline(environment.store(), &selections)
+            let (selections, unresolved) = set.resolve(environment.provider()).await;
+            let mut release = if selections.is_empty() && !unresolved.is_empty() {
+                OfflineRelease { released: 0, failed: Vec::new() }
+            } else {
+                release_offline(environment.store(), selections).await?
+            };
+            release.failed.extend(unresolved);
+            Ok(release)
         })
     }
 

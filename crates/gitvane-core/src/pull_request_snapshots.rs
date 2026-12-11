@@ -20,6 +20,7 @@ use workspace_runtime::pull_request_snapshot::{
 
 use crate::cli_provider::LinkedAccount;
 use crate::provider_adapter::Adapter;
+use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
 use crate::stack_submission::SubmissionConnection;
@@ -66,11 +67,11 @@ pub async fn sync_pull_request_impl(
         .ok_or_else(|| not_cached(store::PROVIDER_ACCOUNT_TABLE))?;
     let adapter = target.connection.adapter();
     let source = AdapterSnapshotSource {
-        repository_identity: identity::RepositoryIdentity::new(
-            adapter.scope().clone(),
-            identity::RemoteRepositoryId::new(&repository.remote_repository_id)?,
-            identity::RepositoryLocator::parse(&repository.full_path)?,
-        ),
+        repository_identity: repository_identity_from_parts(
+            adapter.scope(),
+            &repository.remote_repository_id,
+            &repository.full_path,
+        )?,
         review_identity: managed_review_identity(adapter, &account, &repository)?,
         login: account.login.clone().ok_or(Error::ReviewRepository {
             reason: ReviewRepositoryRejection::CredentialUnavailable,

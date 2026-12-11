@@ -836,6 +836,9 @@ impl RepositoryView {
                 cx.emit(RepositoryEvent::OpenReview(target))
             }
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
+            PullRequestBarEffect::TakeOffline(_) => self.messages.update(cx, |messages, cx| {
+                messages.push_warning(copy::OFFLINE_UNAVAILABLE_HERE, cx)
+            }),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }

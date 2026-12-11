@@ -141,15 +141,14 @@ fn programme_page(
             dismiss(on),
         ))
         .children((!tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
-        .child(offline_actions(
-            MULTIPLAN_TAKE_OFFLINE_ID,
-            MULTIPLAN_RELEASE_OFFLINE_ID,
-            press_if(!tab.busy() && tab.has_provider_prs(), tap(on, MultiplanAction::TakeOffline)),
-            press_if(
-                !tab.busy() && tab.has_provider_prs(),
-                tap(on, MultiplanAction::ReleaseOffline),
-            ),
-        ))
+        .children(tab.has_provider_prs().then(|| {
+            offline_actions(
+                MULTIPLAN_TAKE_OFFLINE_ID,
+                MULTIPLAN_RELEASE_OFFLINE_ID,
+                press(tap(on, MultiplanAction::TakeOffline)),
+                press(tap(on, MultiplanAction::ReleaseOffline)),
+            )
+        }))
         .child(icon_button(
             MULTIPLAN_REFRESH_ID,
             IconName::RefreshCw,

@@ -57,7 +57,7 @@ impl DashboardView {
     }
 
     fn has_review_targets(&self, cx: &gpui::App) -> bool {
-        self.pull_requests.as_ref().is_some_and(|panel| !panel.read(cx).review_targets().is_empty())
+        self.pull_requests.as_ref().is_some_and(|panel| panel.read(cx).has_review_targets())
     }
 
     fn update_review_queue(

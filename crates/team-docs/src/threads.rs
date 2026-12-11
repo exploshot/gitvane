@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use shared_errors::{Result, TeamDocumentRejection};
 
 use crate::document::{
-    MAX_DOCUMENT_BYTES, ReplicaDocument, export_snapshot, export_updates, import_into, new_doc,
-    sorted_keys,
+    MAX_DOCUMENT_BYTES, ReplicaDocument, export_snapshot, export_updates, import_into,
+    mutation_failed, new_doc, sorted_keys,
 };
 use crate::rejected;
 

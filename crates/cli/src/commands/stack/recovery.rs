@@ -8,6 +8,7 @@ use gitvane_core::stack_import_binding::{
 use gitvane_core::stack_submission::SubmissionConnection;
 use providers::contract::dto::ChangeRequest;
 use providers::contract::identity::{RepositoryIdentity, RepositoryLocator};
+use providers::transport::SpendCaller;
 use providers::transport::origin::InstanceOrigin;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -80,7 +81,7 @@ impl CliImportSource {
                 .await?;
             let origin = InstanceOrigin::parse(&profile.account.web_origin)?;
             let session = match &record {
-                Some(_) => match HeadlessConnection::open(&profile, None) {
+                Some(_) => match HeadlessConnection::open(&profile, None, SpendCaller::Cli) {
                     Ok(connection) => ImportSession::Available(Arc::new(connection)),
                     Err(_) => ImportSession::Unavailable,
                 },

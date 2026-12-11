@@ -1,8 +1,12 @@
 mod attributed;
 mod identity;
+mod threads;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
 pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault};
+pub use threads::{
+    PostBackRequest, ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
+};
 
 use loro::{ExportMode, LoroDoc, LoroError};
 use shared_errors::{Error, Result, TeamDocumentRejection};

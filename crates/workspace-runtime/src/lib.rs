@@ -104,6 +104,7 @@ pub mod structural_helper;
 pub mod subproject_path;
 pub mod team_document_sync;
 pub mod team_identity;
+pub mod team_thread_mirror;
 pub mod transport;
 pub mod unix_millis;
 pub mod user_layers;

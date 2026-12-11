@@ -38,4 +38,6 @@ pub enum TeamDocumentRejection {
     DocumentMismatch,
     #[error("team document change exceeds its size limit")]
     TooLarge,
+    #[error("team document thread is unknown")]
+    UnknownThread,
 }

@@ -7,6 +7,27 @@ use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
+const TEAM_HEAD_ID: &str = "head";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TeamLogHead(RecordVersion);
+
+pub struct TeamLogRead {
+    pub head: TeamLogHead,
+    pub changes: Vec<Vec<u8>>,
+}
+
+fn head_key(document: &str) -> RecordKey {
+    RecordKey::new().text(document).text(TEAM_HEAD_ID)
+}
+
+fn head_in(snapshot: &Snapshot, document: &str) -> Result<TeamLogHead> {
+    Ok(TeamLogHead(
+        snapshot
+            .get(&TEAM_CHANGE_LOG, &head_key(document))?
+            .map_or(RecordVersion::ABSENT, |record| record.version),
+    ))
+}
 
 fn identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_IDENTIFIER_BYTES {
@@ -44,17 +65,23 @@ pub fn append_team_change_after(
     document: &str,
     change_id: &str,
     change: &[u8],
-    known_records: usize,
+    head: TeamLogHead,
 ) -> Result<()> {
     identifier(document)?;
     identifier(change_id)?;
     let key = RecordKey::new().text(document).text(change_id);
     let value = change.to_vec();
     store.durable().commit_optimistic(|snapshot| {
-        if changes_in(snapshot, document)?.len() != known_records {
+        if head_in(snapshot, document)? != head {
             return Err(Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved });
         }
         let mut writes = WriteSet::new();
+        writes.put_if(
+            &TEAM_CHANGE_LOG,
+            &head_key(document),
+            head.0,
+            &change_id.as_bytes().to_vec(),
+        )?;
         if snapshot.get(&TEAM_CHANGE_LOG, &key)?.is_none() {
             writes.put(&TEAM_CHANGE_LOG, &key, &value)?;
         }
@@ -81,11 +108,12 @@ pub fn merge_team_snapshot(
 }
 
 fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
-    let mut records = snapshot
-        .scan_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))?
-        .into_iter()
-        .map(|(_, record)| record)
-        .collect::<Vec<_>>();
+    let mut records = Vec::new();
+    for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))? {
+        if key.texts()?.get(1).map(String::as_str) != Some(TEAM_HEAD_ID) {
+            records.push(record);
+        }
+    }
     records.sort_by_key(|record| record.version);
     Ok(records.into_iter().map(|record| record.value).collect())
 }
@@ -93,4 +121,13 @@ fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
 pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {
     identifier(document)?;
     changes_in(&store.durable().snapshot()?, document)
+}
+
+pub fn read_team_log(store: &SqlStore, document: &str) -> Result<TeamLogRead> {
+    identifier(document)?;
+    let snapshot = store.durable().snapshot()?;
+    Ok(TeamLogRead {
+        head: head_in(&snapshot, document)?,
+        changes: changes_in(&snapshot, document)?,
+    })
 }

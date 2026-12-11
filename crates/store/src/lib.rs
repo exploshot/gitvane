@@ -205,8 +205,8 @@ pub use sql::local_agent_reviews::{
 #[cfg(feature = "test-fixtures")]
 pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::team_docs::{
-    append_team_change_after, list_team_changes, list_trusted_devices, merge_team_snapshot,
-    trust_device, untrust_device,
+    TeamLogHead, TeamLogRead, append_team_change_after, list_team_changes, list_trusted_devices,
+    merge_team_snapshot, read_team_log, trust_device, untrust_device,
 };
 pub use sql::team_document_peers::fresh_team_document_peer;
 pub use sql::{

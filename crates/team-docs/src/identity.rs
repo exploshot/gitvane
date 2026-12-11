@@ -121,8 +121,8 @@ impl DeviceKey {
     }
 
     pub fn load_or_create_marked(vault: &dyn KeyVault) -> Result<(Self, bool)> {
-        if let Some(secret) = vault.read()? {
-            return Ok((Self::from_secret(&secret)?, false));
+        if let Some(key) = Self::load_existing(vault)? {
+            return Ok((key, false));
         }
         let mut bytes = [0_u8; KEY_BYTES];
         getrandom::fill(&mut bytes).map_err(|_| rejected(TeamDocumentRejection::KeyUnavailable))?;

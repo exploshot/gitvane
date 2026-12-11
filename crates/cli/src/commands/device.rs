@@ -1,4 +1,5 @@
 use clap::{Args, Subcommand};
+use workspace_runtime::team_identity::EdgeEdit;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -74,6 +75,23 @@ pub enum DeviceCommand {
     },
 }
 
+fn edit_edge(
+    store: &store::SqlStore,
+    args: EdgeArgs,
+    edit: EdgeEdit,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let change = workspace_runtime::team_identity::edit_edge(
+        store,
+        &args.document,
+        &args.from,
+        &args.to,
+        args.agent,
+        edit,
+    )?;
+    Output::new(command, &change, format!("{}\n", change.id))
+}
+
 pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
     let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
     match command {
@@ -91,20 +109,11 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
             let changes = workspace_runtime::team_identity::list_changes(&store, &document)?;
             let text = changes
                 .iter()
-                .map(|change| {
-                    let state = if change.skipped {
-                        "skipped"
-                    } else if change.reverted {
-                        "reverted"
-                    } else {
-                        "active"
-                    };
-                    match &change.agent {
-                        Some(agent) => {
-                            format!("{} {} {} {}\n", change.id, change.device, agent, state)
-                        }
-                        None => format!("{} {} {}\n", change.id, change.device, state),
+                .map(|change| match &change.agent {
+                    Some(agent) => {
+                        format!("{} {} {} {:?}\n", change.id, change.device, agent, change.state)
                     }
+                    None => format!("{} {} {:?}\n", change.id, change.device, change.state),
                 })
                 .collect::<String>();
             Output::new(CHANGES_COMMAND, &changes, text)
@@ -114,17 +123,8 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
                 workspace_runtime::team_identity::revert_change(&store, &document, &change, agent)?;
             Output::new(REVERT_COMMAND, &reverted, format!("{}\n", reverted.id))
         }
-        DeviceCommand::Link(EdgeArgs { document, from, to, agent }) => {
-            let edit =
-                workspace_runtime::team_identity::link_nodes(&store, &document, &from, &to, agent)?;
-            Output::new(LINK_COMMAND, &edit, format!("{}\n", edit.id))
-        }
-        DeviceCommand::Unlink(EdgeArgs { document, from, to, agent }) => {
-            let edit = workspace_runtime::team_identity::unlink_nodes(
-                &store, &document, &from, &to, agent,
-            )?;
-            Output::new(UNLINK_COMMAND, &edit, format!("{}\n", edit.id))
-        }
+        DeviceCommand::Link(args) => edit_edge(&store, args, EdgeEdit::Link, LINK_COMMAND)?,
+        DeviceCommand::Unlink(args) => edit_edge(&store, args, EdgeEdit::Unlink, UNLINK_COMMAND)?,
         DeviceCommand::Trust { device } => {
             workspace_runtime::team_identity::trust(&store, &device)?;
             Output::new(TRUST_COMMAND, &device, format!("{device}\n"))

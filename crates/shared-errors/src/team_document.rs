@@ -40,6 +40,8 @@ pub enum TeamDocumentRejection {
     LocalDeviceNotTrusted,
     #[error("the local device cannot be untrusted")]
     LocalDeviceUntrust,
+    #[error("team document change reverts a change that is already reverted")]
+    DuplicateRevert,
     #[error("team document change log moved since it was read")]
     ChangeLogMoved,
     #[error("team document edge is not present")]

@@ -158,16 +158,23 @@ impl SqlStore {
             let snapshot = durable.snapshot()?;
             let prefix = manifest_key(&key);
             let mut bytes = 0u64;
+            let mut add = |key: &RecordKey, value: &[u8]| {
+                bytes = bytes
+                    .checked_add((key.as_bytes().len() + value.len()) as u64)
+                    .ok_or_else(|| Error::Validation { reason: BODY_BYTES_OVERFLOW.to_owned() })?;
+                Ok::<(), Error>(())
+            };
+            if let Some(record) = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &prefix)? {
+                add(&prefix, &record.value)?;
+            }
             for keyspace in [
                 &PULL_REQUEST_SNAPSHOT_COMMENTS,
                 &PULL_REQUEST_SNAPSHOT_CHECKS,
                 &PULL_REQUEST_SNAPSHOT_FILES,
                 &PULL_REQUEST_SNAPSHOT_COMMITS,
             ] {
-                for (_, record) in snapshot.scan_prefix(keyspace, &prefix)? {
-                    bytes = bytes.checked_add(record.value.len() as u64).ok_or_else(|| {
-                        Error::Validation { reason: BODY_BYTES_OVERFLOW.to_owned() }
-                    })?;
+                for (record_key, record) in snapshot.scan_prefix(keyspace, &prefix)? {
+                    add(&record_key, &record.value)?;
                 }
             }
             Ok(bytes)

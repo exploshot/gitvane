@@ -126,7 +126,8 @@ pub(super) fn reserve(
     let mut repositories = 1;
     let mut preparations = 1;
     let mut candidates = Vec::new();
-    let mut protected_charged = false;
+    let mut unpinned_fixed_bytes = 0u64;
+    let mut unpinned_fixed_count = 0usize;
     for hostname in names(&root.directory)? {
         validate_host(&hostname)?;
         let host = child_directory(&root.directory, &hostname, false)?;
@@ -172,6 +173,10 @@ pub(super) fn reserve(
                     if active { STAGING_RESERVATION_BYTES } else { MAX_REPOSITORY_BYTES };
                 charged =
                     charged.checked_add(reservation).ok_or_else(|| budget(Budget::DiskBytes))?;
+                if !protected.contains(&key) {
+                    unpinned_fixed_bytes += reservation;
+                    unpinned_fixed_count += 1;
+                }
                 continue;
             };
             cleanup_stage(root, &host, &hostname, &format!("{name}{STAGING_SUFFIX}"))?;
@@ -179,10 +184,11 @@ pub(super) fn reserve(
             charged =
                 charged.checked_add(measured.bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
             if protected.contains(&key) {
-                protected_charged = true;
                 continue;
             }
             let Some(activity) = eviction_lease(&directory)? else {
+                unpinned_fixed_bytes += measured.bytes;
+                unpinned_fixed_count += 1;
                 continue;
             };
             let analyzed = last_analysis(&directory)?;
@@ -216,7 +222,8 @@ pub(super) fn reserve(
         repositories -= 1;
         evictions.push(candidate);
     }
-    if protected_charged && (charged > MAX_SANDBOX_BYTES || repositories > MAX_SANDBOX_REPOSITORIES)
+    if charged.saturating_sub(unpinned_fixed_bytes) > MAX_SANDBOX_BYTES
+        || repositories.saturating_sub(unpinned_fixed_count) > MAX_SANDBOX_REPOSITORIES
     {
         return Err(refused(Rejection::PinnedQuotaExceeded));
     }

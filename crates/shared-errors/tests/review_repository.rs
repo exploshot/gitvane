@@ -23,6 +23,7 @@ fn repository_refusals_never_include_external_details() {
         (Reason::CorruptRepository, "repository data is corrupt"),
         (Reason::PreparationPanicked, "repository preparation failed internally"),
         (Reason::StorageUnavailable, "repository storage is unavailable"),
+        (Reason::PinnedQuotaExceeded, "pinned review snapshots exceed the offline storage quota"),
         (
             Reason::OverBudget { resource: Budget::TransferBytes },
             "repository preparation exceeded its transfer bytes budget",

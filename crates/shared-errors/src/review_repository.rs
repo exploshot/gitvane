@@ -54,6 +54,8 @@ pub enum ReviewRepositoryRejection {
     PreparationPanicked,
     #[error("repository storage is unavailable")]
     StorageUnavailable,
+    #[error("pinned review snapshots exceed the offline storage quota")]
+    PinnedQuotaExceeded,
     #[error("repository preparation exceeded its {resource} budget")]
     OverBudget { resource: ReviewRepositoryBudget },
 }

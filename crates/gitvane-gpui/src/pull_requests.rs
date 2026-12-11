@@ -15,7 +15,9 @@ use gitvane_core::inbox_filters::{
 };
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
+use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
@@ -46,9 +48,13 @@ use workspace_runtime::multiplan_imports::{
     add_providers, create_from_stack, current_analysis, nearby,
 };
 use workspace_runtime::multiplan_questions::ask_question;
+use workspace_runtime::pull_request_offline::{
+    OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection, release_offline,
+    take_offline,
+};
 
 use crate::copy;
-use crate::model::{SavedSnapshot, SavedViewEntry};
+use crate::model::{ReviewTarget, SavedSnapshot, SavedViewEntry};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
@@ -84,6 +90,34 @@ impl ProviderRequestMode {
             Self::Interactive => request.await,
             Self::Background => run_background_pass(request).await,
         }
+    }
+}
+
+pub enum OfflineSet {
+    Selections(Vec<OfflineSelection>),
+    ReviewTargets(Vec<ReviewTarget>),
+}
+
+impl OfflineSet {
+    async fn resolve(self, provider: &ProviderService) -> (Vec<OfflineSelection>, Vec<Error>) {
+        let targets = match self {
+            Self::Selections(selections) => return (selections, Vec::new()),
+            Self::ReviewTargets(targets) => targets,
+        };
+        let mut selections = Vec::with_capacity(targets.len());
+        let mut failed = Vec::new();
+        for target in targets {
+            match provider.connected_account_id(&target.connection_id).await {
+                Some(provider_account_id) => selections.push(OfflineSelection {
+                    provider_account_id,
+                    repository_remote_id: target.remote_id,
+                    pull_request: OfflinePullRequestRef::Number(target.number),
+                }),
+                None => failed
+                    .push(Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }),
+            }
+        }
+        (selections, failed)
     }
 }
 
@@ -225,6 +259,45 @@ impl PullRequestRuntime {
     pub fn create_multiplan(&self, title: String) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { create(environment.store(), title, now_ms()?) })
+    }
+
+    pub fn take_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineReport> {
+        let syncer = self.offline_syncer();
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let syncer = syncer?;
+            let (selections, unresolved) = set.resolve(environment.provider()).await;
+            let mut report = if selections.is_empty() && !unresolved.is_empty() {
+                OfflineReport { failed: Vec::new() }
+            } else {
+                take_offline(environment.store(), &syncer, selections, now_seconds()?).await?
+            };
+            report.failed.extend(unresolved);
+            Ok(report)
+        })
+    }
+
+    pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let (selections, unresolved) = set.resolve(environment.provider()).await;
+            let mut release = if selections.is_empty() && !unresolved.is_empty() {
+                OfflineRelease { released: 0, failed: Vec::new() }
+            } else {
+                release_offline(environment.store(), selections).await?
+            };
+            release.failed.extend(unresolved);
+            Ok(release)
+        })
+    }
+
+    fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {
+        Ok(ProviderOfflineSyncer {
+            scheduler: self.repositories()?.session.scheduler(),
+            app_data_dir: workspace_runtime::app_data::app_data_dir()?,
+            store: Arc::clone(self.environment.store()),
+            provider: Arc::clone(self.environment.provider()),
+        })
     }
 
     pub fn recent_local_paths(&self) -> Result<Vec<String>> {

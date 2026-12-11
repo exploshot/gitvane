@@ -1007,6 +1007,49 @@ fn eviction_skips_an_in_flight_repository() {
 }
 
 #[test]
+fn pinned_sync_over_budget_evicts_the_oldest_unpinned_repository() {
+    use git_engine::managed_review::MAX_SANDBOX_REPOSITORIES;
+    let fixture = Fixture::new();
+    let requests = populate_storage(&fixture);
+    let host = fixture.path().parent().unwrap().to_owned();
+    let pinned = requests[0].key.clone();
+    let control = ManagedReviewControl::new().with_protected([pinned].into());
+    ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_SANDBOX_REPOSITORIES),
+        &control,
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(host.join(requests[0].key.remote_id()).exists());
+    assert!(!host.join(requests[1].key.remote_id()).exists());
+    let survivors =
+        requests.iter().filter(|request| host.join(request.key.remote_id()).exists()).count();
+    assert_eq!(survivors, requests.len() - 1);
+}
+
+#[test]
+fn all_pinned_over_budget_is_a_quota_error_and_deletes_nothing() {
+    use git_engine::managed_review::MAX_SANDBOX_REPOSITORIES;
+    let fixture = Fixture::new();
+    let requests = populate_storage(&fixture);
+    let host = fixture.path().parent().unwrap().to_owned();
+    let control = ManagedReviewControl::new()
+        .with_protected(requests.iter().map(|request| request.key.clone()).collect());
+    let result = ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_SANDBOX_REPOSITORIES),
+        &control,
+        &|_, _, _| panic!("a pinned quota refusal must not fetch"),
+    );
+    assert_eq!(reason(result), Rejection::PinnedQuotaExceeded);
+    let survivors =
+        requests.iter().filter(|request| host.join(request.key.remote_id()).exists()).count();
+    assert_eq!(survivors, requests.len());
+    assert!(survivors >= STORAGE_POPULATION_FLOOR);
+}
+
+#[test]
 fn eviction_uses_last_successful_analysis_not_fetch_order() {
     use git_engine::managed_review::{MAX_SANDBOX_REPOSITORIES, with_managed_review_repository};
     let fixture = Fixture::new();

@@ -233,6 +233,7 @@ fn is_self_reviewed(pull_request: &NormalizedPullRequest) -> bool {
 pub enum PullRequestBarAction {
     OpenReview(ReviewTarget),
     OpenInBrowser(ReviewTarget),
+    TakeOffline(ReviewTarget),
     SetOverflow(bool),
     Copy(String),
     Merge(ProviderMergeMethod),

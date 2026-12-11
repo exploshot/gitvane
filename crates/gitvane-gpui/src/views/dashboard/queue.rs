@@ -9,14 +9,16 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     KEY_ENTER, KEY_J, KEY_K, QUEUE_EMPTY_SELECTOR, QUEUE_FOOTER_ID, QUEUE_FOOTER_SELECTOR,
-    QUEUE_SELECTOR, queue_action_selector, queue_filter_selector, queue_row_selector,
+    QUEUE_RELEASE_OFFLINE_ID, QUEUE_SELECTOR, QUEUE_TAKE_OFFLINE_ID, queue_action_selector,
+    queue_filter_selector, queue_row_selector,
 };
 use crate::model::{
     MultiplanChoice, PullRequestSummaryState, QueueGroup, QueueItem, SourceState, agent_items,
     plan_items, review_item,
 };
-use crate::molecules::{empty_state, panel_header};
+use crate::molecules::{empty_state, offline_actions, panel_header};
 use crate::theme::{self, ThemeStyle};
+use crate::views::PullRequestPanel;
 use gpui_base::v_flex;
 
 impl DashboardView {
@@ -52,6 +54,20 @@ impl DashboardView {
             .collect();
         items.sort_by_key(|item| item.kind);
         items
+    }
+
+    fn has_review_targets(&self, cx: &gpui::App) -> bool {
+        self.pull_requests.as_ref().is_some_and(|panel| panel.read(cx).has_review_targets())
+    }
+
+    fn update_review_queue(
+        &self,
+        cx: &mut Context<Self>,
+        act: fn(&mut PullRequestPanel, &mut Context<PullRequestPanel>),
+    ) {
+        if let Some(panel) = &self.pull_requests {
+            panel.update(cx, act);
+        }
     }
 
     fn visible_queue(&self, cx: &gpui::App) -> Vec<QueueItem> {
@@ -191,6 +207,18 @@ impl DashboardView {
             .border_t_1()
             .border_color(rgb(theme::palette().panel_border))
             .child(meta_text(line))
+            .children(self.has_review_targets(cx).then(|| {
+                offline_actions(
+                    QUEUE_TAKE_OFFLINE_ID,
+                    QUEUE_RELEASE_OFFLINE_ID,
+                    press(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.update_review_queue(cx, PullRequestPanel::take_review_queue_offline)
+                    })),
+                    press(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.update_review_queue(cx, PullRequestPanel::release_review_queue_offline)
+                    })),
+                )
+            }))
             .child(text_action(
                 QUEUE_FOOTER_ID,
                 copy::QUEUE_ACTION_INBOX,

@@ -294,11 +294,11 @@ impl LinkedAccount {
         connection: &HeadlessConnection,
     ) -> Result<identity::RepositoryIdentity> {
         let cached = self.cached_repository(sql).await?;
-        Ok(identity::RepositoryIdentity::new(
-            connection.adapter.scope().clone(),
-            identity::RemoteRepositoryId::new(&cached.remote_repository_id)?,
-            identity::RepositoryLocator::parse(&cached.full_path)?,
-        ))
+        crate::provider_commands::repository_identity_from_parts(
+            connection.adapter.scope(),
+            &cached.remote_repository_id,
+            &cached.full_path,
+        )
     }
 
     pub async fn default_branch(

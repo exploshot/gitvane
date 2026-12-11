@@ -38,7 +38,8 @@ use crate::model::{
     PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
     RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState,
     SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
-    is_browsable, local_pull_request_count, pull_request_notices, sync_failure_detail,
+    has_review_targets, is_browsable, local_pull_request_count, pull_request_notices,
+    review_targets, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
@@ -48,7 +49,7 @@ use crate::organisms::{
     pull_request_detail_empty, pull_request_detail_loading, pull_request_detail_pane,
     pull_request_loading_card, pull_request_nav, pull_request_no_account, reveal_row, saved_forms,
 };
-use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
+use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
@@ -501,6 +502,16 @@ impl PullRequestPanel {
         }
     }
 
+    pub fn has_review_targets(&self) -> bool {
+        self.pull_requests.as_ref().is_some_and(has_review_targets)
+    }
+
+    pub fn review_targets(&self) -> Vec<ReviewTarget> {
+        self.pull_requests
+            .as_ref()
+            .map_or_else(Vec::new, |loaded| review_targets(loaded, self.now_seconds))
+    }
+
     pub fn check_items(&self) -> Vec<QueueItem> {
         match &self.pull_requests {
             Some(loaded) => check_items(loaded, self.now_seconds),
@@ -592,6 +603,13 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
+        if let PullRequestBarAction::TakeOffline(target) = &action {
+            let set = Ok(OfflineSet::ReviewTargets(vec![target.clone()]));
+            self.bar.apply(PullRequestBarAction::SetOverflow(false), &row, false);
+            self.take_offline(set, cx);
+            cx.notify();
+            return;
+        }
         match self.bar.apply(action, &row, false) {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(target) => cx.emit(ReviewRequested(target)),

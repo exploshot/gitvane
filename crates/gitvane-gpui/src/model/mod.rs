@@ -421,7 +421,7 @@ pub use pull_requests::{
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
-    agent_items, check_items, plan_items, review_item,
+    agent_items, check_items, has_review_targets, plan_items, review_item, review_targets,
 };
 pub use rebase::{
     BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebasePreviewRow, RebaseRow,

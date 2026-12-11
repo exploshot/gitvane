@@ -7,21 +7,31 @@ use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PullRequestSnapshotOperation {
     Sync { number: Option<u64> },
+    Pin { number: u64 },
+    Unpin { number: u64 },
+    Read { number: u64 },
     List,
     OutboxList,
     OutboxFlush,
+    OutboxRetry { pull_request_id: String, idempotency_key: String },
+    OutboxDiscard { pull_request_id: String, idempotency_key: String },
 }
 
 impl RpcOperation for PullRequestSnapshotOperation {
     fn method(&self) -> RpcMethod {
         match self {
-            Self::List | Self::OutboxList => RpcMethod::RepositoryRead,
-            Self::Sync { .. } | Self::OutboxFlush => RpcMethod::RepositoryMutation,
+            Self::Read { .. } | Self::List | Self::OutboxList => RpcMethod::RepositoryRead,
+            Self::Sync { .. }
+            | Self::Pin { .. }
+            | Self::Unpin { .. }
+            | Self::OutboxFlush
+            | Self::OutboxRetry { .. }
+            | Self::OutboxDiscard { .. } => RpcMethod::RepositoryMutation,
         }
     }
 
     fn interrupted_outcome_unknown(&self) -> bool {
-        matches!(self, Self::Sync { .. } | Self::OutboxFlush)
+        !matches!(self.method(), RpcMethod::RepositoryRead)
     }
 }
 
@@ -44,16 +54,29 @@ pub struct SnapshotSyncReport {
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PullRequestSnapshotResult {
     Synced(SnapshotSyncReport),
+    Unpinned(bool),
+    Snapshot(Option<PullRequestSnapshotStatus>),
     List(Vec<PullRequestSnapshotStatus>),
     OutboxList(Vec<OutboxEntry>),
     OutboxFlushed(ReplayReport),
+    OutboxTransitioned(OutboxEntry),
 }
 
 impl PullRequestSnapshotResult {
     pub fn matches(&self, operation: &PullRequestSnapshotOperation) -> bool {
         matches!(
             (self, operation),
-            (Self::Synced(_), PullRequestSnapshotOperation::Sync { .. })
+            (
+                Self::Synced(_),
+                PullRequestSnapshotOperation::Sync { .. }
+                    | PullRequestSnapshotOperation::Pin { .. }
+            ) | (Self::Unpinned(_), PullRequestSnapshotOperation::Unpin { .. })
+                | (Self::Snapshot(_), PullRequestSnapshotOperation::Read { .. })
+                | (
+                    Self::OutboxTransitioned(_),
+                    PullRequestSnapshotOperation::OutboxRetry { .. }
+                        | PullRequestSnapshotOperation::OutboxDiscard { .. }
+                )
                 | (Self::List(_), PullRequestSnapshotOperation::List)
                 | (Self::OutboxList(_), PullRequestSnapshotOperation::OutboxList)
                 | (Self::OutboxFlushed(_), PullRequestSnapshotOperation::OutboxFlush)

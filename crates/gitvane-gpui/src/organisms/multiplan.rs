@@ -304,7 +304,6 @@ fn dependencies(
         .flex_1()
         .gap_3()
         .children(view.nodes().next().is_none().then(|| muted_text(copy::MULTIPLAN_GRAPH_EMPTY)))
-        .children(view.cycle_line.clone().map(|line| badge(line, BadgeTone::Danger)))
         .child(
             framed_canvas(focus_handle, bounds, body, on_canvas)
                 .min_w_0()
@@ -316,7 +315,7 @@ fn dependencies(
 fn chain_opacity(chain: Option<&BTreeSet<usize>>, slot: usize) -> f32 {
     match chain {
         Some(chain) if !chain.contains(&slot) => theme::MULTIPLAN_DIMMED_OPACITY,
-        _ => 1.0,
+        _ => theme::MULTIPLAN_UNDIMMED_OPACITY,
     }
 }
 

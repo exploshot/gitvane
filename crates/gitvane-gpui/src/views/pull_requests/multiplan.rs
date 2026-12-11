@@ -171,11 +171,7 @@ impl PullRequestPanel {
                     panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
                     return;
                 }
-                if let Some(cycle) = panel.multiplan.cycle_line().map(str::to_owned) {
-                    panel.messages.update(cx, |messages, cx| {
-                        messages.push(copy::MULTIPLAN_CYCLE_FOUND, Some(cycle), cx)
-                    });
-                }
+                panel.report_new_cycle(cx);
                 panel.load_multiplan_nearby(generation, cx);
                 panel.load_multiplan_history(cx);
             },
@@ -197,6 +193,7 @@ impl PullRequestPanel {
             cx,
             move |panel, analysis, cx| match panel.multiplan.set_analysis(&analysis) {
                 Ok(()) => {
+                    panel.report_new_cycle(cx);
                     if mark_read {
                         panel.mark_multiplan_read(cx);
                     }
@@ -847,6 +844,7 @@ impl PullRequestPanel {
             });
             match applied {
                 Ok(()) => {
+                    panel.report_new_cycle(cx);
                     panel.mark_multiplan_read(cx);
                     panel.load_multiplan_history(cx);
                 }
@@ -860,6 +858,14 @@ impl PullRequestPanel {
             }
         });
         cx.notify();
+    }
+
+    fn report_new_cycle(&mut self, cx: &mut Context<Self>) {
+        if let Some(cycle) = self.multiplan.take_new_cycle() {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::MULTIPLAN_CYCLE_FOUND, Some(cycle), cx)
+            });
+        }
     }
 
     fn report_summary_failure(&self, error: &Error, cx: &mut Context<Self>) {

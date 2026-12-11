@@ -190,7 +190,6 @@ pub struct MultiplanGraphView {
     nodes: Vec<MultiplanGraphNodeView>,
     scene: MultiplanScene,
     opacity: Vec<f32>,
-    blocking: Vec<(usize, usize)>,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
 }
@@ -435,7 +434,8 @@ impl MultiplanGraphView {
             let mut seen = BTreeSet::from([start]);
             let mut frontier = vec![start];
             while let Some(at) = frontier.pop() {
-                for &(from, to) in &self.blocking {
+                for edge in self.scene.scene.edges.iter().filter(|edge| edge.directed) {
+                    let (from, to) = (edge.from, edge.to);
                     let (here, there) = if forward { (from, to) } else { (to, from) };
                     if here == at && seen.insert(there) {
                         frontier.push(there);
@@ -458,7 +458,6 @@ impl MultiplanGraphView {
             nodes: self.nodes.iter().cloned().chain(departed).collect(),
             scene: blend.scene,
             opacity: blend.opacity,
-            blocking: self.blocking.clone(),
             path_line: self.path_line.clone(),
             cycle_line: self.cycle_line.clone(),
         }
@@ -591,13 +590,7 @@ impl MultiplanGraphView {
             })
             .transpose()?;
         let opacity = vec![1.0; nodes.len()];
-        let slot_of = |id: &str| scene.cards.iter().position(|card| card.pr_id == id);
-        let blocking = graph
-            .blocking_edges
-            .iter()
-            .filter_map(|edge| Some((slot_of(&edge.from_pr_id)?, slot_of(&edge.to_pr_id)?)))
-            .collect();
-        Ok(Self { nodes, scene, opacity, blocking, path_line, cycle_line })
+        Ok(Self { nodes, scene, opacity, path_line, cycle_line })
     }
 }
 
@@ -649,6 +642,7 @@ pub struct MultiplanTab {
     nearby_query: String,
     pub(crate) popover: Option<MultiplanPopover>,
     pub(crate) goal_editing: bool,
+    reported_cycle: Option<String>,
     window: WindowDraft,
     goal: String,
     stack_pick: StackPick,
@@ -688,6 +682,7 @@ impl Default for MultiplanTab {
             nearby_query: String::new(),
             popover: None,
             goal_editing: false,
+            reported_cycle: None,
             window: WindowDraft::of(None),
             goal: String::new(),
             stack_pick: StackPick::default(),
@@ -719,8 +714,13 @@ impl MultiplanTab {
         shown_view(&self.past, &self.analysis)
     }
 
-    pub fn cycle_line(&self) -> Option<&str> {
-        self.shown().and_then(|view| view.graph.cycle_line.as_deref())
+    pub fn take_new_cycle(&mut self) -> Option<String> {
+        let current = self.analysis.as_ref().and_then(|view| view.graph.cycle_line.clone());
+        if current == self.reported_cycle {
+            return None;
+        }
+        self.reported_cycle.clone_from(&current);
+        current
     }
 
     pub fn read_only(&self) -> bool {

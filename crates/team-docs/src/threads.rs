@@ -11,9 +11,9 @@ const ANCHOR_SEPARATOR: &str = ":";
 const AUTHOR_SEPARATOR: &str = ": ";
 const BLOCK_SEPARATOR: &str = "\n\n";
 const KEY_SEPARATOR: &str = ":";
-pub const MAX_THREAD_PATH_BYTES: usize = 4096;
-pub const MAX_THREAD_LINE: u64 = 10_000_000;
-pub const MAX_THREAD_BODY_BYTES: usize = 65_536;
+const MAX_THREAD_PATH_BYTES: usize = 4096;
+const MAX_THREAD_LINE: u64 = 10_000_000;
+const MAX_THREAD_BODY_BYTES: usize = 65_536;
 
 fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }

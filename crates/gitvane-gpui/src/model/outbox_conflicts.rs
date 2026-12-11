@@ -21,9 +21,12 @@ pub struct OutboxList {
 
 impl OutboxList {
     pub fn begin(&mut self) -> u64 {
-        self.views.clear();
         self.generation += 1;
         self.generation
+    }
+
+    pub fn clear(&mut self) {
+        self.views.clear();
     }
 
     pub fn admits(&self, generation: u64) -> bool {
@@ -103,7 +106,7 @@ fn actions(entry: &OutboxEntry) -> Vec<(PullRequestSnapshotOperation, &'static s
         .collect()
 }
 
-pub fn outbox_conflict_views(entries: &[OutboxEntry]) -> Vec<OutboxConflictView> {
+fn outbox_conflict_views(entries: &[OutboxEntry]) -> Vec<OutboxConflictView> {
     entries
         .iter()
         .filter_map(|entry| match entry.state {

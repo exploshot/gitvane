@@ -62,6 +62,12 @@ pub struct OfflineMark {
     pub conflicts: usize,
 }
 
+impl OfflineMark {
+    pub fn has_conflicts(&self) -> bool {
+        self.conflicts > 0
+    }
+}
+
 pub type OfflineMarks = std::collections::HashMap<u64, OfflineMark>;
 
 pub type RepositoryOfflineMarks =
@@ -78,7 +84,7 @@ fn row_mark<'a>(
 }
 
 pub fn row_has_conflicts(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
-    row_mark(marks, row).is_some_and(|mark| mark.conflicts > 0)
+    row_mark(marks, row).is_some_and(|mark| mark.has_conflicts())
 }
 
 pub fn row_offline_texts(

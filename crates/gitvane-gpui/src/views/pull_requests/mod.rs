@@ -499,6 +499,7 @@ impl PullRequestPanel {
         let generation = self.outbox.begin();
         let Some(row) = self.selected_row().filter(|row| row_has_conflicts(&self.offline, row))
         else {
+            self.outbox.clear();
             return;
         };
         let work = self.runtime.outbox_entries(

@@ -831,10 +831,10 @@ impl RepositoryView {
     fn load_outbox(&mut self, cx: &mut Context<Self>) {
         let generation = self.outbox.begin();
         let model = &self.repository_pull_requests;
-        let Some(row) = model
-            .selected_row()
-            .filter(|row| model.offline().get(&row.number).is_some_and(|mark| mark.conflicts > 0))
-        else {
+        let Some(row) = model.selected_row().filter(|row| {
+            model.offline().get(&row.number).is_some_and(|mark| mark.has_conflicts())
+        }) else {
+            self.outbox.clear();
             return;
         };
         let work = self.runtime.outbox_entries(

@@ -582,6 +582,7 @@ fn a_reveal_superseded_during_a_reload_and_a_view_closed_mid_reveal_leave_no_job
         |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
         "the reload never arrived",
     );
+    mounted.scroll_until_visible(&local, -SCROLL_PIXELS);
     click_support::click(mounted.cx, commit_row_selector(&local));
     mounted.wait_until(
         |mounted| mounted.active_jobs() == 0,

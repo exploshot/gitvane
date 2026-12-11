@@ -5,9 +5,7 @@ use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
-use super::{
-    OfflineStateChanged, PullRequestPanel, RepositoryActionRequested, ReviewRequested,
-};
+use super::{OfflineStateChanged, PullRequestPanel, RepositoryActionRequested, ReviewRequested};
 use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};

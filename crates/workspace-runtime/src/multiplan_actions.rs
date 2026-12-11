@@ -176,7 +176,7 @@ pub(crate) fn commit(
     expected_revision: i64,
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
-    commit_observing_heads(store, snapshot, expected_revision, now_ms, Vec::new())
+    commit_observing_heads(store, snapshot, expected_revision, now_ms, Vec::new(), None)
 }
 
 pub(crate) fn commit_observing_heads(
@@ -185,6 +185,7 @@ pub(crate) fn commit_observing_heads(
     expected_revision: i64,
     now_ms: i64,
     heads: Vec<(String, String)>,
+    current_pr_id: Option<&str>,
 ) -> Result<MultiplanAnalysis> {
     if now_ms < 0 {
         return Err(refused(MultiplanRejection::InvalidClock));
@@ -193,7 +194,7 @@ pub(crate) fn commit_observing_heads(
         expected_revision.checked_add(1).ok_or_else(|| stale(&snapshot, expected_revision))?;
     snapshot.multiplan.updated_at_ms = now_ms.max(snapshot.multiplan.updated_at_ms);
     store::refresh_multiplan_content_hashes(&mut snapshot)?;
-    let analysis = crate::multiplan::analyse_multiplan(&snapshot, None)?;
+    let analysis = crate::multiplan::analyse_multiplan(&snapshot, current_pr_id)?;
     store::save_multiplan_observing_heads(store, snapshot, expected_revision, heads)?;
     Ok(analysis)
 }

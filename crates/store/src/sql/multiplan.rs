@@ -1681,6 +1681,7 @@ fn stage_pr_heads(
 pub fn record_multiplan_pr_heads(
     store: &SqlStore,
     id: &str,
+    expected_revision: i64,
     heads: Vec<(String, String)>,
 ) -> Result<()> {
     if !id_ok(id) {
@@ -1692,6 +1693,13 @@ pub fn record_multiplan_pr_heads(
     store.write_blocking(payload_bytes_of(&(&id, &heads))?, move || {
         durable.commit_optimistic(|snapshot| {
             let loaded = load_stored(snapshot, &id)?.ok_or_else(invalid)?;
+            if loaded.stored.multiplan.revision != expected_revision {
+                return Err(Error::MultiplanRevisionStale {
+                    multiplan_id: id.clone(),
+                    expected_revision: Some(expected_revision),
+                    actual_revision: Some(loaded.stored.multiplan.revision),
+                });
+            }
             let mut writes = WriteSet::new();
             stage_pr_heads(snapshot, &mut writes, &loaded.stored, &heads)?;
             Ok((writes, ()))

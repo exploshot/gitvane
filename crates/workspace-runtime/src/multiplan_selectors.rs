@@ -178,10 +178,16 @@ pub async fn refresh(
             stored.multiplan.revision,
             now_ms,
             observed.heads,
+            None,
         );
     }
     if observed.differ_from(&recorded_heads) {
-        store::record_multiplan_pr_heads(store, multiplan_id, observed.heads)?;
+        store::record_multiplan_pr_heads(
+            store,
+            multiplan_id,
+            stored.multiplan.revision,
+            observed.heads,
+        )?;
     }
     analyse_multiplan(&snapshot, None)
 }

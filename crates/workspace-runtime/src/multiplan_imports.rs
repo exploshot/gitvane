@@ -227,8 +227,7 @@ pub(crate) struct ObservedHeads {
 
 impl ObservedHeads {
     pub(crate) fn differ_from(&self, recorded: &HashMap<String, String>) -> bool {
-        self.heads.len() != recorded.len()
-            || self.heads.iter().any(|(pr_id, head)| recorded.get(pr_id) != Some(head))
+        self.heads.iter().any(|(pr_id, head)| recorded.get(pr_id) != Some(head))
     }
 }
 
@@ -330,14 +329,25 @@ pub async fn current_analysis(
         .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
     let recorded_heads = store::load_multiplan_pr_heads(store, multiplan_id)?;
     let observed = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
+    let revision = snapshot.multiplan.revision;
     if observed.changed {
-        let revision = snapshot.multiplan.revision;
         let at_ms = snapshot.multiplan.updated_at_ms;
-        commit_observing_heads(store, snapshot, revision, at_ms, observed.heads)?;
-        snapshot = store::load_multiplan(store, multiplan_id)?
-            .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+        match commit_observing_heads(
+            store,
+            snapshot.clone(),
+            revision,
+            at_ms,
+            observed.heads,
+            current_pr_id,
+        ) {
+            Err(Error::MultiplanRevisionStale { .. }) => {}
+            committed => return committed,
+        }
     } else if observed.differ_from(&recorded_heads) {
-        store::record_multiplan_pr_heads(store, multiplan_id, observed.heads)?;
+        match store::record_multiplan_pr_heads(store, multiplan_id, revision, observed.heads) {
+            Err(Error::MultiplanRevisionStale { .. }) | Ok(()) => {}
+            Err(error) => return Err(error),
+        }
     }
     crate::multiplan::analyse_multiplan(&snapshot, current_pr_id)
 }

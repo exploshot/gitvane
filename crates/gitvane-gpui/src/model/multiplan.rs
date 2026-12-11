@@ -715,7 +715,7 @@ impl MultiplanTab {
     }
 
     pub fn take_new_cycle(&mut self) -> Option<String> {
-        let current = self.shown().and_then(|view| view.graph.cycle_line.clone());
+        let current = self.analysis.as_ref().and_then(|view| view.graph.cycle_line.clone());
         if current == self.reported_cycle {
             return None;
         }

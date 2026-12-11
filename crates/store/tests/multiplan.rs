@@ -16,7 +16,7 @@ use shared_types::multiplan::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     LocalDirectoryPath, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore,
-    delete_multiplan, list_multiplan_revisions, list_multiplans, load_multiplan,
+    delete_multiplan, list_multiplan_revision_numbers, list_multiplans, load_multiplan,
     load_multiplan_at_revision, open_app_sql_store, pr_content_hash,
     refresh_multiplan_content_hashes, save_multiplan_at_revision, with_multiplan_revision_guard,
 };
@@ -1738,9 +1738,9 @@ async fn double_revision_advances_keep_exactly_the_retained_history() {
         revision = stored_plan(&store).await.multiplan.revision;
     }
     assert_eq!(revision, seeded.multiplan.revision + 2 * UNAVAILABLE_ADMISSIONS);
-    let listed = list_multiplan_revisions(&store, MULTIPLAN_ID).expect("list");
+    let listed = list_multiplan_revision_numbers(&store, MULTIPLAN_ID).expect("list");
     assert_eq!(listed.len(), RETAINED_REVISION_WINDOW / 2);
-    assert_eq!(listed.last().map(|entry| entry.revision), Some(revision));
+    assert_eq!(listed.last().copied(), Some(revision));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

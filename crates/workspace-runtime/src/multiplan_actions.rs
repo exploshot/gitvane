@@ -100,23 +100,6 @@ pub async fn list(store: &SqlStore, repository_id: Option<&str>) -> Result<Vec<M
     Ok(multiplans)
 }
 
-pub fn history(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multiplan>> {
-    let revisions = store::list_multiplan_revisions(store, multiplan_id)?;
-    if revisions.is_empty() {
-        return Err(rejected(MultiplanRejection::NotFound));
-    }
-    Ok(revisions)
-}
-
-pub fn at_revision(
-    store: &SqlStore,
-    multiplan_id: &str,
-    revision: i64,
-) -> Result<MultiplanSnapshot> {
-    store::load_multiplan_at_revision(store, multiplan_id, revision)?
-        .ok_or_else(|| rejected(MultiplanRejection::NotFound))
-}
-
 pub async fn next(
     store: &SqlStore,
     multiplan_id: &str,

@@ -405,17 +405,18 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             Output::new(MULTIPLAN_REFRESH, &analysis, text)
         }
         MultiplanCommand::History { multiplan_id, revision: None } => {
-            let revisions = multiplan_actions::history(&store, &multiplan_id)?;
-            let text = revisions
-                .iter()
-                .map(|multiplan| format!("{}\t{}\n", multiplan.revision, multiplan.content_hash))
-                .collect::<String>();
+            let revisions = multiplan::multiplan_history(&store, &multiplan_id)?;
+            let text = revisions.iter().map(|revision| format!("{revision}\n")).collect::<String>();
             Output::new(MULTIPLAN_HISTORY, &revisions, text)
         }
         MultiplanCommand::History { multiplan_id, revision: Some(revision) } => {
-            let snapshot = multiplan_actions::at_revision(&store, &multiplan_id, revision)?;
-            let text = format!("{}\t{}\n", snapshot.multiplan.revision, snapshot.multiplan.title);
-            Output::new(MULTIPLAN_HISTORY, &snapshot, text)
+            let analysis =
+                multiplan::analyse_multiplan_at_revision(&store, &multiplan_id, revision)?;
+            let text = format!(
+                "{}\t{}\n",
+                analysis.snapshot.multiplan.revision, analysis.snapshot.multiplan.title
+            );
+            Output::new(MULTIPLAN_HISTORY, &analysis, text)
         }
         MultiplanCommand::List => {
             let repository_id = match global.repo.as_ref() {

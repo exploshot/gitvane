@@ -13,13 +13,9 @@ use team_docs::{
 };
 
 use crate::branch_review::{ReviewScope, persist_scoped};
-use crate::local_review_import::{author_name, import};
+use crate::local_review_import::{author_name, import, malformed_record};
 
 const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
-
-fn malformed() -> Error {
-    Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord }
-}
 
 fn document_refusal(reason: &TeamDocumentRejection) -> Option<LocalReviewThreadRefusal> {
     match reason {
@@ -48,7 +44,7 @@ pub(crate) fn shared_thread(thread: ReviewThread, head: &str) -> Result<LocalRev
         match thread.anchors.iter().find(|candidate| candidate.anchor.head_oid == head) {
             Some(placed) => (placed.anchor.clone(), placed.outcome.clone()),
             None => {
-                let stale = thread.anchors.first().ok_or_else(malformed)?;
+                let stale = thread.anchors.first().ok_or_else(malformed_record)?;
                 (
                     stale.anchor.clone(),
                     LocalReviewAnchorOutcome::Orphaned { reason: NO_CURRENT_ANCHOR.to_owned() },
@@ -59,7 +55,7 @@ pub(crate) fn shared_thread(thread: ReviewThread, head: &str) -> Result<LocalRev
         .comments
         .into_iter()
         .map(|comment| {
-            let meta = comment.meta.ok_or_else(malformed)?;
+            let meta = comment.meta.ok_or_else(malformed_record)?;
             Ok(LocalReviewComment {
                 id: comment.id,
                 author: meta.kind,
@@ -274,7 +270,7 @@ impl<'a> ReviewThreads<'a> {
             .threads()?
             .into_iter()
             .find(|thread| thread.id == thread_id)
-            .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent })?;
+            .ok_or_else(|| team_docs::rejected(TeamDocumentRejection::MissingParent))?;
         Ok(LocalReviewThreadMutationOutcome::Updated {
             result: Box::new(LocalReviewThreadMutation {
                 revision_oid: self.revision(),

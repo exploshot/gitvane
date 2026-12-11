@@ -15,8 +15,8 @@ use crate::messages::{MessageKind, MessageSeverity};
 use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
-    ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, SubtreeMode, SubtreePushPlan,
-    SubtreeSubmission, TeamDocumentSyncPlan, branch_busy_blocker,
+    ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, RequestPlan, SubtreeMode,
+    SubtreePushPlan, SubtreeSubmission, TeamDocumentSyncPlan, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -413,7 +413,7 @@ impl RepositoryView {
     }
 
     fn spawn_team_document_sync(&mut self, plan: TeamDocumentSyncPlan, cx: &mut Context<Self>) {
-        let TeamDocumentSyncPlan { request, job, failure } = plan;
+        let RequestPlan { request, job, failure } = plan;
         let syncing = self.runtime.transport(
             self.path.clone(),
             TransportOperation::TeamDocumentSync { request },
@@ -436,7 +436,7 @@ impl RepositoryView {
     }
 
     fn spawn_subtree_push(&mut self, plan: SubtreePushPlan, cx: &mut Context<Self>) {
-        let SubtreePushPlan { request, job, failure } = plan;
+        let RequestPlan { request, job, failure } = plan;
         let pushing = self.runtime.transport(
             self.path.clone(),
             TransportOperation::PushSubtree { request },

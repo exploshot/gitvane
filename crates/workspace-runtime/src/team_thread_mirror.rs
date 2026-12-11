@@ -7,7 +7,7 @@ use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
     MAX_DOCUMENT_BYTES, ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument,
-    ThreadOrigin,
+    ThreadOrigin, rejected,
 };
 
 use crate::branch_review::scoped_document_name;
@@ -38,9 +38,7 @@ pub fn provider_threads(
     grouped
         .into_iter()
         .map(|(thread_id, members)| {
-            let root = members
-                .first()
-                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::UnknownThread })?;
+            let root = members.first().ok_or(rejected(TeamDocumentRejection::UnknownThread))?;
             Ok(ProviderThread {
                 origin: ThreadOrigin {
                     provider: provider.to_owned(),
@@ -67,12 +65,12 @@ fn require_bounded(threads: &[ProviderThread]) -> Result<()> {
     for thread in threads {
         let thread_bytes = thread_size(thread);
         if thread_bytes > MAX_THREAD_BYTES {
-            return Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge });
+            return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
         }
         snapshot_bytes = snapshot_bytes.saturating_add(thread_bytes);
     }
     if snapshot_bytes > MAX_SNAPSHOT_BYTES {
-        return Err(Error::TeamDocument { reason: TeamDocumentRejection::SnapshotTooLarge });
+        return Err(rejected(TeamDocumentRejection::SnapshotTooLarge));
     }
     Ok(())
 }
@@ -94,7 +92,7 @@ fn thread_size(thread: &ProviderThread) -> usize {
 }
 
 fn blocking_failed(_: tokio::task::JoinError) -> Error {
-    Error::TeamDocument { reason: TeamDocumentRejection::BlockingTaskFailed }
+    rejected(TeamDocumentRejection::BlockingTaskFailed)
 }
 
 pub async fn load_thread_document(

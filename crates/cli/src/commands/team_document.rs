@@ -50,7 +50,19 @@ pub enum TeamDocumentCommand {
 
 pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        TeamDocumentCommand::Sync { document, remote } => sync(target, document, remote).await,
+        TeamDocumentCommand::Sync { document, remote } => {
+            let request = TeamDocumentSyncRequest { remote_name: remote, document };
+            let (outcome, warning) = target.local()?.team_document_sync(request).await?;
+            let text = format!(
+                "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
+                outcome.document,
+                peer_ref_name(outcome.peer),
+                outcome.merged_updates,
+                outcome.records
+            );
+            let warning = skipped_warning(&outcome.skipped, warning);
+            Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
+        }
         TeamDocumentCommand::Serve => {
             let (replica, endpoint) = bind(target).await?;
             let replica = Arc::new(replica);
@@ -82,21 +94,6 @@ async fn bind(target: &Target) -> Result<(PeerDocumentReplica, TeamDocumentEndpo
     let replica = target.local()?.peer_document_replica()?;
     let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
     Ok((replica, endpoint))
-}
-
-async fn sync(target: &Target, document: String, remote: String) -> Result<Output, Failure> {
-    let local = target.local()?;
-    let request = TeamDocumentSyncRequest { remote_name: remote, document };
-    let (outcome, warning) = local.team_document_sync(request).await?;
-    let text = format!(
-        "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
-        outcome.document,
-        peer_ref_name(outcome.peer),
-        outcome.merged_updates,
-        outcome.records
-    );
-    let warning = skipped_warning(&outcome.skipped, warning);
-    Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
 }
 
 fn skipped_warning(

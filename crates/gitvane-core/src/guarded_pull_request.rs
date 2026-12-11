@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
+use providers::transport::SpendCaller;
 use shared_errors::{Error, PullRequestStartRejection, Result};
 use shared_types::RemoteBranchReviewUnavailableReason;
 use shared_types::multiplan::ProviderPrIdentity;
@@ -146,7 +147,7 @@ impl PreparedPullRequest {
         discovery: Option<RepositoryLinkDiscovery>,
         proposal: PullRequestProposal,
     ) -> Result<Self> {
-        let connection = linked.connect(token)?;
+        let connection = linked.connect(token, SpendCaller::Cli)?;
         let base_branch = match proposal.base_branch.or(proposal.stack_parent) {
             Some(base) => base,
             None => linked.default_branch(sql, &connection).await?,

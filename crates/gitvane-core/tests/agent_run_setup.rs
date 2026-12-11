@@ -358,7 +358,10 @@ async fn selected_cli_profile_refreshes_expired_token_and_refuses_failed_refresh
     assert_eq!(success.requests.lock().expect("requests").len(), 1);
 
     assert_eq!(std::fs::read(&path).expect("base credential"), credential);
-    std::fs::write(&path, &credential).expect("restore expired credential");
+    let expired_again = String::from_utf8(credential.clone())
+        .expect("utf8 credential")
+        .replace("old-refresh", "older-refresh");
+    std::fs::write(&path, expired_again).expect("restore expired credential");
     let failed = Arc::new(SelectionRefreshTransport {
         status: StatusCode::UNAUTHORIZED,
         requests: Mutex::new(Vec::new()),

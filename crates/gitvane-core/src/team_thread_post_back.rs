@@ -5,8 +5,7 @@ use providers::transport::SpendCaller;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::outbox::{
-    OutboxAnchorResolution, OutboxConflictReason, OutboxEnqueue, OutboxOperation, OutboxState,
-    ReplayReport,
+    OutboxAnchorResolution, OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport,
 };
 use shared_types::provider::ProviderIssueCommentRequest;
 use team_docs::{ThreadComment, ThreadRecord};
@@ -72,8 +71,7 @@ pub async fn post_back_local_thread(
         .into_iter()
         .find(|entry| entry.idempotency_key == idempotency_key);
     if let Some(entry) = existing {
-        if matches!(entry.state, OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded)
-        {
+        if matches!(entry.state, OutboxState::Conflict(_)) {
             resolve_outbox_anchor(
                 &store,
                 &pull_request_id,
@@ -102,10 +100,7 @@ pub async fn post_back_local_thread(
     let environment = ProviderEnvironment::from_store(Arc::clone(&store), caller)?;
     let replayed =
         replay_pull_request_outbox(&environment, repository, &pull_request_id, number).await;
-    let sent =
-        store.list_outbox(pull_request_id).await?.into_iter().any(|entry| {
-            entry.idempotency_key == idempotency_key && entry.state == OutboxState::Sent
-        });
+    let sent = replayed.as_ref().is_ok_and(|report| report.sent.contains(&idempotency_key));
     if sent {
         document.record_posted(&request.local_id, &idempotency_key)?;
         persist_thread_document(&store, &key, &document)?;

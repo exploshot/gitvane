@@ -4,7 +4,7 @@ use providers::contract::time::{Clock, SystemClock};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use store::{SqlStore, list_team_changes, merge_team_snapshot};
+use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{ReviewStateDocument, ReviewThreadDocument, ReviewVerdict};
 
 use crate::repository_scope::RepositoryAdmission;
@@ -97,7 +97,7 @@ impl BranchReview {
         let head = self.head()?;
         let mut threads = Vec::new();
         let mut stale_threads = 0;
-        for thread in self.load_threads().await?.threads()? {
+        for thread in self.load_threads()?.threads()? {
             let (bound, place) = thread
                 .anchor
                 .split_once(ANCHOR_SEPARATOR)
@@ -146,7 +146,7 @@ impl BranchReview {
         let author = self.reviewer()?;
         let thread = digest_id(&[&head, &anchor, &author])?;
         let comment = digest_id(&[&thread, &author, body])?;
-        let document = self.load_threads().await?;
+        let document = self.load_threads()?;
         document.open_thread(&thread, &anchor)?;
         document.add_comment(&thread, &comment, &author, body)?;
         self.persist_threads(&document)?;
@@ -156,7 +156,7 @@ impl BranchReview {
     pub async fn reply(&self, thread: &str, body: &str) -> Result<String> {
         let author = self.reviewer()?;
         let comment = digest_id(&[thread, &author, body])?;
-        let document = self.load_threads().await?;
+        let document = self.load_threads()?;
         self.require_current_thread(&document, thread)?;
         document.add_comment(thread, &comment, &author, body)?;
         self.persist_threads(&document)?;
@@ -164,7 +164,7 @@ impl BranchReview {
     }
 
     pub async fn set_resolved(&self, thread: &str, resolved: bool) -> Result<()> {
-        let document = self.load_threads().await?;
+        let document = self.load_threads()?;
         self.require_current_thread(&document, thread)?;
         document.set_resolved(thread, resolved)?;
         self.persist_threads(&document)
@@ -173,7 +173,7 @@ impl BranchReview {
     pub async fn set_verdict(&self, verdict: ReviewVerdict) -> Result<()> {
         let head = self.head()?;
         let reviewer = self.reviewer()?;
-        let document = self.load_state().await?;
+        let document = self.load_state()?;
         document.set_verdict(&reviewer, &head, verdict)?;
         self.persist_state(&document)
     }
@@ -195,20 +195,18 @@ impl BranchReview {
         Ok(device_identity(&self.store)?.device_id)
     }
 
-    async fn load_threads(&self) -> Result<ReviewThreadDocument> {
+    fn load_threads(&self) -> Result<ReviewThreadDocument> {
         let name = scoped_name(THREADS_PREFIX, &self.repository, &self.branch);
-        let peer = self.store.team_document_peer(self.repository.clone(), name.clone()).await?;
-        let document = ReviewThreadDocument::new(peer)?;
+        let document = ReviewThreadDocument::new(fresh_team_document_peer()?)?;
         for stored in list_team_changes(&self.store, &name)? {
             document.merge(&stored)?;
         }
         Ok(document)
     }
 
-    async fn load_state(&self) -> Result<ReviewStateDocument> {
+    fn load_state(&self) -> Result<ReviewStateDocument> {
         let name = scoped_name(STATE_PREFIX, &self.repository, &self.branch);
-        let peer = self.store.team_document_peer(self.repository.clone(), name.clone()).await?;
-        let document = ReviewStateDocument::new(peer)?;
+        let document = ReviewStateDocument::new(fresh_team_document_peer()?)?;
         for stored in list_team_changes(&self.store, &name)? {
             document.merge(&stored)?;
         }

@@ -40,4 +40,10 @@ pub enum TeamDocumentRejection {
     TooLarge,
     #[error("team document thread is unknown")]
     UnknownThread,
+    #[error("team document schema version is newer than this build supports")]
+    UnsupportedSchema,
+    #[error("team document record key is malformed")]
+    MalformedRecord,
+    #[error("team document record refers to a parent that is not present")]
+    MissingParent,
 }

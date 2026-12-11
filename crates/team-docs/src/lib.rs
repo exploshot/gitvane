@@ -1,21 +1,33 @@
 mod attributed;
+mod document;
 mod identity;
+mod multiplan;
+mod read_marks;
+mod review_state;
+mod review_threads;
 mod threads;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
 pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault};
+use loro::{ExportMode, LoroDoc, LoroError};
+use shared_errors::{Error, Result, TeamDocumentRejection};
+
+pub use document::{
+    ContainerShape, MAX_DOCUMENT_BYTES, SCHEMA_VERSION, Schema, TeamDocument, TeamDocumentKind,
+};
+pub use multiplan::{MultiplanDocument, MultiplanMember};
+pub use read_marks::ReadMarksDocument;
+pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};
+pub use review_threads::{ReviewThread, ReviewThreadComment, ReviewThreadDocument};
 pub use threads::{
     PostBackRequest, ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
 };
-
-use loro::{ExportMode, LoroDoc, LoroError};
-use shared_errors::{Error, Result, TeamDocumentRejection};
 
 const NODES: &str = "nodes";
 const EDGES: &str = "edges";
 const EDGE_SEPARATOR: &str = "->";
 
-fn rejected(reason: TeamDocumentRejection) -> Error {
+pub(crate) fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 

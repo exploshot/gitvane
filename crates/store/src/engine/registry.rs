@@ -732,6 +732,9 @@ pub const OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY: Keyspace<u64> = Keyspace::new(
     DurabilityClass::Synced,
 );
 
+pub const TEAM_DOCUMENTS: Keyspace<Vec<u8>> =
+    Keyspace::new("durable.team_documents", &[0x70, 0x2f], 1, DurabilityClass::Synced);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -904,6 +907,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PULL_REQUEST_REFRESH_FACTS.descriptor(),
         OUTBOX_OPERATIONS.descriptor(),
         OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY.descriptor(),
+        TEAM_DOCUMENTS.descriptor(),
         PULL_REQUEST_REVIEWERS.descriptor(),
         PULL_REQUEST_CACHE_REVISIONS.descriptor(),
         PULL_REQUEST_SYNC_STATES.descriptor(),
@@ -1107,6 +1111,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PULL_REQUEST_REFRESH_FACTS.prefix(),
     OUTBOX_OPERATIONS.prefix(),
     OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY.prefix(),
+    TEAM_DOCUMENTS.prefix(),
     PULL_REQUEST_REVIEWERS.prefix(),
     PULL_REQUEST_CACHE_REVISIONS.prefix(),
     PULL_REQUEST_SYNC_STATES.prefix(),

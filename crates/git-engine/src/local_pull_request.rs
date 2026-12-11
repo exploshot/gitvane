@@ -496,7 +496,7 @@ pub fn local_pull_request_predecessor_revision_oid(
     revision_oid: &str,
     revision: u64,
 ) -> Result<Option<String>, Error> {
-    if revision <= 1 {
+    if revision == INITIAL_REVISION {
         return Ok(None);
     }
     let repository = open_repository(repo_path)?;

@@ -65,8 +65,8 @@ fn offline_clones_converge_through_refs() -> Result<()> {
 
     let first_seen = pull(&first_path, &first_document)?;
     let second_seen = pull(&second_path, &second_document)?;
-    assert_eq!(first_seen, 2);
-    assert_eq!(second_seen, 2);
+    assert_eq!(first_seen, 3);
+    assert_eq!(second_seen, 3);
     assert_eq!(first_document.nodes(), vec!["pr1".to_owned(), "pr2".to_owned()]);
     assert_eq!(first_document.nodes(), second_document.nodes());
     std::fs::remove_dir_all(second_directory).unwrap();

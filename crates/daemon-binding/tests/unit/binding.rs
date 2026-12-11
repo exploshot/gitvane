@@ -3258,3 +3258,34 @@ fn agent_run_host_preserves_incompatible_schema_refusal() {
         Err(Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::StoreBusy })
     ));
 }
+
+#[tokio::test]
+async fn pull_request_snapshot_operations_refuse_a_repository_without_a_linked_account() {
+    use shared_types::remote_protocol::RpcOperation;
+    use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
+
+    let (root, _, _, binding) = fixture();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let binding = binding.with_preview_mapping_storage(Ok(Arc::clone(&store)));
+    let session = welcome("session-snapshot-operations-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let operations = [
+        PullRequestSnapshotOperation::Sync { number: None },
+        PullRequestSnapshotOperation::List,
+        PullRequestSnapshotOperation::OutboxList,
+        PullRequestSnapshotOperation::OutboxFlush,
+    ];
+    let mut refused = 0;
+    for operation in operations {
+        let mut request = request(&session, grant.clone(), 1);
+        request.method = operation.method();
+        request.params = RepositoryOperation::PullRequestSnapshot(operation);
+        assert!(matches!(
+            binding.execute(request, Cancellation::default()).await,
+            Err(Error::RecordNotFound { .. })
+        ));
+        refused += 1;
+    }
+    assert!(refused >= 4);
+}

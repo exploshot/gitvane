@@ -56,6 +56,20 @@ pub enum PrFactRefreshOutcome {
     TargetListingFailed,
 }
 
+pub(crate) fn read_only_repository(
+    account: &ProviderAccount,
+    remote_id: String,
+    full_path: String,
+) -> ProviderRepository {
+    ProviderRepository {
+        connection_id: account.connection_id.clone(),
+        remote_id,
+        web_url: format!("{}/{}", account.web_origin.trim_end_matches('/'), full_path),
+        full_path,
+        can_write: false,
+    }
+}
+
 impl PrFactRefreshOutcome {
     pub fn from_sync_summary(summary: &PrSyncSummary) -> Self {
         match summary {
@@ -403,18 +417,11 @@ impl<C: FactRefreshConnection> FactRefreshQueue<C> {
                     continue;
                 }
                 should_backoff = true;
-                let web_url = format!(
-                    "{}/{}",
-                    connection.account().web_origin.trim_end_matches('/'),
-                    target.full_path
+                let repository = read_only_repository(
+                    connection.account(),
+                    target.remote_repository_id,
+                    target.full_path,
                 );
-                let repository = ProviderRepository {
-                    connection_id: connection.account().connection_id.clone(),
-                    remote_id: target.remote_repository_id,
-                    full_path: target.full_path,
-                    web_url,
-                    can_write: false,
-                };
                 let sync = sync_pull_requests_for_adapter_with_progress(
                     &self.sql,
                     connection.adapter(),

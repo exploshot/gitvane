@@ -13,7 +13,6 @@ use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
-use shared_types::provider::ProviderRepository;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use workspace_runtime::jobs::GitScheduler;
@@ -23,11 +22,13 @@ use workspace_runtime::pull_request_snapshot::{
     run_pull_request_snapshot_sync,
 };
 use workspace_runtime::pull_request_snapshot_remote::{
-    PullRequestSnapshotOperation, PullRequestSnapshotResult,
+    PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
+    SnapshotSyncReport,
 };
 
 use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
+use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_environment::ProviderEnvironment;
@@ -72,6 +73,7 @@ pub async fn execute_snapshot_operation(
     target: SnapshotServiceTarget,
     linked: &LinkedAccount,
     token: Option<ApiToken>,
+    caller: SpendCaller,
     operation: PullRequestSnapshotOperation,
 ) -> Result<PullRequestSnapshotResult, Error> {
     match operation {
@@ -86,9 +88,11 @@ pub async fn execute_snapshot_operation(
         PullRequestSnapshotOperation::OutboxList => list_repository_outbox(&target.store, linked)
             .await
             .map(PullRequestSnapshotResult::OutboxList),
-        PullRequestSnapshotOperation::OutboxFlush => flush_repository_outbox(target.store, linked)
-            .await
-            .map(PullRequestSnapshotResult::OutboxFlushed),
+        PullRequestSnapshotOperation::OutboxFlush => {
+            flush_repository_outbox(target.store, linked, caller)
+                .await
+                .map(PullRequestSnapshotResult::OutboxFlushed)
+        }
     }
 }
 
@@ -105,7 +109,7 @@ pub async fn sync_snapshots(
     linked: &LinkedAccount,
     token: Option<ApiToken>,
     number: Option<u64>,
-) -> Result<Vec<PullRequestSnapshotStatus>, Error> {
+) -> Result<SnapshotSyncReport, Error> {
     let numbers = match number {
         Some(number) => vec![number],
         None => list_snapshots(&target.store, linked)
@@ -115,22 +119,26 @@ pub async fn sync_snapshots(
             .collect(),
     };
     let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token)?);
-    let mut synced = Vec::with_capacity(numbers.len());
+    let mut report = SnapshotSyncReport::default();
     for number in numbers {
-        synced.push(
-            sync_pull_request_impl(
-                SnapshotSyncTarget {
-                    scheduler: target.scheduler.clone(),
-                    app_data_dir: target.app_data_dir.clone(),
-                    store: Arc::clone(&target.store),
-                    connection: Arc::clone(&connection),
-                },
-                snapshot_key(linked, &target.store, number).await?,
-            )
-            .await?,
-        );
+        let synced = sync_pull_request_impl(
+            SnapshotSyncTarget {
+                scheduler: target.scheduler.clone(),
+                app_data_dir: target.app_data_dir.clone(),
+                store: Arc::clone(&target.store),
+                connection: Arc::clone(&connection),
+            },
+            snapshot_key(linked, &target.store, number).await?,
+        )
+        .await;
+        match synced {
+            Ok(status) => report.synced.push(status),
+            Err(error) => {
+                report.failed.push(SnapshotSyncFailure { number, reason: error.to_string() })
+            }
+        }
     }
-    Ok(synced)
+    Ok(report)
 }
 
 pub async fn list_repository_outbox(
@@ -149,17 +157,15 @@ pub async fn list_repository_outbox(
 pub async fn flush_repository_outbox(
     store: Arc<store::SqlStore>,
     linked: &LinkedAccount,
+    caller: SpendCaller,
 ) -> Result<ReplayReport, Error> {
     let repository = linked.cached_repository(&store).await?;
-    let account = &linked.profile.account;
-    let provider_repository = ProviderRepository {
-        connection_id: account.connection_id.clone(),
-        remote_id: repository.remote_repository_id,
-        web_url: format!("{}/{}", account.web_origin.trim_end_matches('/'), repository.full_path),
-        full_path: repository.full_path,
-        can_write: true,
-    };
-    let environment = ProviderEnvironment::from_store(store, SpendCaller::Cli)?;
+    let provider_repository = read_only_repository(
+        &linked.profile.account,
+        repository.remote_repository_id,
+        repository.full_path,
+    );
+    let environment = ProviderEnvironment::from_store(store, caller)?;
     replay_repository_outbox(&environment, provider_repository, linked.account.id.as_str()).await
 }
 

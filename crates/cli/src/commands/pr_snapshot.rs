@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
-use gitvane_core::cli_provider::LinkedAccount;
+use gitvane_core::cli_provider::{HeadlessConnection, LinkedAccount};
 use gitvane_core::pull_request_snapshots::{
-    SnapshotServiceTarget, execute_snapshot_operation, snapshot_key, sync_snapshots,
+    SnapshotServiceTarget, SnapshotSyncTarget, execute_snapshot_operation, snapshot_key,
+    sync_pull_request_impl,
 };
 use gitvane_core::snapshot_quota::pull_request_snapshot_usage;
-use providers::contract::auth::ApiToken;
 use providers::contract::time::{Clock, SystemClock};
+use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
@@ -14,7 +15,7 @@ use workspace_runtime::pull_request_snapshot::{
     pin_pull_request_snapshot, read_pull_request_snapshot, unpin_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_snapshot_remote::{
-    PullRequestSnapshotOperation, PullRequestSnapshotResult,
+    PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncReport,
 };
 
 use crate::commands::pr::linked_account;
@@ -31,6 +32,8 @@ const SNAPSHOT_LIST_COMMAND: &str = "pr.snapshot-list";
 const SNAPSHOT_SYNC_COMMAND: &str = "pr.snapshot-sync";
 const OUTBOX_LIST_COMMAND: &str = "pr.outbox-list";
 const OUTBOX_FLUSH_COMMAND: &str = "pr.outbox-flush";
+const REMOTE_TOKEN_REFUSED: &str =
+    "a provider token cannot be sent to a remote host; the host uses its own credentials";
 const NOT_PINNED: &str = "pull request is not pinned";
 const UNPINNED_TEXT: &str = "pull request unpinned\n";
 const ALREADY_UNPINNED_TEXT: &str = "pull request was not pinned\n";
@@ -43,7 +46,9 @@ fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
     let status = if status.available_offline { OFFLINE_AVAILABLE } else { OFFLINE_PARTIAL };
     let mut text = format!(
         "#{} head {} pinned {} {status}\n",
-        manifest.key.number, manifest.head_oid, manifest.pinned_at
+        manifest.key.number,
+        crate::views::sanitize(&manifest.head_oid),
+        manifest.pinned_at
     );
     for state in &manifest.resources {
         let fetched =
@@ -65,19 +70,28 @@ pub async fn pin(
     local: &Local,
     store: &Arc<store::SqlStore>,
     linked: &LinkedAccount,
-    token: Option<ApiToken>,
+    connection: HeadlessConnection,
     number: u64,
 ) -> Result<Output, Failure> {
     let key = snapshot_key(linked, store, number).await?;
     pin_pull_request_snapshot(
         store,
-        key,
+        key.clone(),
         linked.account.id.as_str().to_owned(),
         SystemClock.unix_seconds()?,
     )
     .await?;
-    let synced = sync_snapshots(service_target(local, store)?, linked, token, Some(number)).await?;
-    Output::new(PIN_COMMAND, &synced, synced.iter().map(manifest_text).collect())
+    let manifest = sync_pull_request_impl(
+        SnapshotSyncTarget {
+            scheduler: local.scheduler().clone(),
+            app_data_dir: data_dir::app_data_dir()?,
+            store: Arc::clone(store),
+            connection: Arc::new(connection),
+        },
+        key,
+    )
+    .await?;
+    Output::new(PIN_COMMAND, &manifest, manifest_text(&manifest))
 }
 
 fn service_target(
@@ -95,7 +109,12 @@ fn outbox_text(entries: &[OutboxEntry]) -> String {
     entries
         .iter()
         .map(|entry| {
-            format!("{} {} {:?}\n", entry.pull_request_id, entry.idempotency_key, entry.state)
+            format!(
+                "{} {} {}\n",
+                crate::views::sanitize(&entry.pull_request_id),
+                crate::views::sanitize(&entry.idempotency_key),
+                entry.state
+            )
         })
         .collect()
 }
@@ -109,13 +128,19 @@ fn replay_text(report: &ReplayReport) -> String {
     )
 }
 
+fn sync_text(report: &SnapshotSyncReport) -> String {
+    let synced = report.synced.iter().map(manifest_text);
+    let failed = report.failed.iter().map(|failure| {
+        format!("#{} failed {}\n", failure.number, crate::views::sanitize(&failure.reason))
+    });
+    synced.chain(failed).collect()
+}
+
 fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
     match result {
-        PullRequestSnapshotResult::Synced(statuses) => Output::new(
-            SNAPSHOT_SYNC_COMMAND,
-            &statuses,
-            statuses.iter().map(manifest_text).collect(),
-        ),
+        PullRequestSnapshotResult::Synced(report) => {
+            Output::new(SNAPSHOT_SYNC_COMMAND, &report, sync_text(&report))
+        }
         PullRequestSnapshotResult::List(statuses) => Output::new(
             SNAPSHOT_LIST_COMMAND,
             &statuses,
@@ -136,14 +161,25 @@ pub async fn operate(
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let result = match target {
-        Target::Remote(_) => target.pull_request_snapshot(operation).await?,
+        Target::Remote(_) => {
+            if token.selected() {
+                return Err(Error::Validation { reason: REMOTE_TOKEN_REFUSED.to_owned() }.into());
+            }
+            target.pull_request_snapshot(operation).await?
+        }
         Target::Local(_) => {
             let local = target.local()?;
             let store = crate::commands::pr::sql_store()?;
             let linked = linked_account(&store, local).await?;
             let token = token.provider_token(&linked.profile)?;
-            execute_snapshot_operation(service_target(local, &store)?, &linked, token, operation)
-                .await?
+            execute_snapshot_operation(
+                service_target(local, &store)?,
+                &linked,
+                token,
+                SpendCaller::Cli,
+                operation,
+            )
+            .await?
         }
     };
     result_output(result)

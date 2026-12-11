@@ -67,6 +67,7 @@ const START_COMMAND: &str = "pr.start";
 const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your browser";
 const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
 const START_COMPLETE: &str = "pull request start page opened in browser\n";
+const SNAPSHOT_COMMAND_MISMATCH: &str = "pull request snapshot command did not match its handler";
 const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
 const BROWSER_STARTUP_WINDOW: Duration = Duration::from_millis(500);
 const BROWSER_STARTUP_POLL: Duration = Duration::from_millis(10);
@@ -904,21 +905,33 @@ pub async fn linked_account(
     Ok(result.linked)
 }
 
-fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperation, TokenArgs)> {
+fn is_snapshot_operation(command: &PrCommand) -> bool {
+    matches!(
+        command,
+        PrCommand::SnapshotSync { .. }
+            | PrCommand::Snapshot { number: None }
+            | PrCommand::OutboxList
+            | PrCommand::OutboxFlush
+    )
+}
+
+fn snapshot_operation(
+    command: &PrCommand,
+) -> Result<(PullRequestSnapshotOperation, TokenArgs), Error> {
     match command {
         PrCommand::SnapshotSync { number, token } => {
-            Some((PullRequestSnapshotOperation::Sync { number: *number }, token.clone()))
+            Ok((PullRequestSnapshotOperation::Sync { number: *number }, token.clone()))
         }
         PrCommand::Snapshot { number: None } => {
-            Some((PullRequestSnapshotOperation::List, TokenArgs::default()))
+            Ok((PullRequestSnapshotOperation::List, TokenArgs::default()))
         }
         PrCommand::OutboxList => {
-            Some((PullRequestSnapshotOperation::OutboxList, TokenArgs::default()))
+            Ok((PullRequestSnapshotOperation::OutboxList, TokenArgs::default()))
         }
         PrCommand::OutboxFlush => {
-            Some((PullRequestSnapshotOperation::OutboxFlush, TokenArgs::default()))
+            Ok((PullRequestSnapshotOperation::OutboxFlush, TokenArgs::default()))
         }
-        _ => None,
+        _ => Err(Error::Validation { reason: SNAPSHOT_COMMAND_MISMATCH.to_owned() }),
     }
 }
 
@@ -940,7 +953,8 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                 .await?;
         return forward_link_output(&result);
     }
-    if let Some((operation, token)) = snapshot_operation(&command) {
+    if matches!(target, Target::Remote(_)) && is_snapshot_operation(&command) {
+        let (operation, token) = snapshot_operation(&command)?;
         return crate::commands::pr_snapshot::operate(target, operation, &token).await;
     }
     let local = target.local()?;
@@ -958,8 +972,8 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         }
         PrCommand::Pin { number, token } => {
             let linked = linked_account(&sql, local).await?;
-            let token = token.provider_token(&linked.profile)?;
-            crate::commands::pr_snapshot::pin(local, &sql, &linked, token, number).await
+            let connection = linked.connect(token.provider_token(&linked.profile)?)?;
+            crate::commands::pr_snapshot::pin(local, &sql, &linked, connection, number).await
         }
         PrCommand::Unpin { number } => {
             let linked = linked_account(&sql, local).await?;
@@ -968,6 +982,13 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::Snapshot { number: Some(number) } => {
             let linked = linked_account(&sql, local).await?;
             crate::commands::pr_snapshot::snapshot(&sql, &linked, number).await
+        }
+        snapshot @ (PrCommand::SnapshotSync { .. }
+        | PrCommand::Snapshot { number: None }
+        | PrCommand::OutboxList
+        | PrCommand::OutboxFlush) => {
+            let (operation, token) = snapshot_operation(&snapshot)?;
+            crate::commands::pr_snapshot::operate(target, operation, &token).await
         }
         PrCommand::SnapshotUsage { number } => {
             let linked = linked_account(&sql, local).await?;
@@ -1091,11 +1112,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         | PrCommand::Issue { .. }
         | PrCommand::Inbox { .. }
         | PrCommand::Search { .. }
-        | PrCommand::View { .. }
-        | PrCommand::Snapshot { number: None }
-        | PrCommand::SnapshotSync { .. }
-        | PrCommand::OutboxList
-        | PrCommand::OutboxFlush => {
+        | PrCommand::View { .. } => {
             Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
         }
     }

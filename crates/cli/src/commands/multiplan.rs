@@ -13,7 +13,7 @@ use shared_types::multiplan::{
     MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
 };
 use workspace_runtime::build_window;
-use workspace_runtime::multiplan;
+use workspace_runtime::multiplan::{self, rejected};
 use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_patch;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
@@ -331,15 +331,11 @@ pub enum MultiplanCommand {
     },
 }
 
-fn refused(reason: MultiplanRejection) -> Error {
-    Error::Multiplan { reason }
-}
-
 fn now_ms() -> Result<i64, Error> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(|_| refused(MultiplanRejection::InvalidClock))?;
-    i64::try_from(elapsed.as_millis()).map_err(|_| refused(MultiplanRejection::InvalidClock))
+        .map_err(|_| rejected(MultiplanRejection::InvalidClock))?;
+    i64::try_from(elapsed.as_millis()).map_err(|_| rejected(MultiplanRejection::InvalidClock))
 }
 
 fn scope_id(
@@ -364,7 +360,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                         .repo
                         .as_ref()
                         .and_then(|path| path.to_str())
-                        .ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+                        .ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
                     workspace_runtime::multiplan_imports::create_from_stack(
                         &store,
                         title,
@@ -383,7 +379,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 .iter()
                 .map(|identity| serde_json::from_str(identity))
                 .collect::<serde_json::Result<Vec<_>>>()
-                .map_err(|_| refused(MultiplanRejection::InvalidState))?;
+                .map_err(|_| rejected(MultiplanRejection::InvalidState))?;
             let analysis = workspace_runtime::multiplan_imports::add_providers(
                 &store,
                 &multiplan_id,
@@ -426,11 +422,11 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 Some(path) => {
                     let root = git_engine::discover_repository_root(path, false)?;
                     let root =
-                        root.to_str().ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+                        root.to_str().ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
                     let identity = git_engine::repository_identity(root)?;
                     let identity = identity
                         .to_str()
-                        .ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+                        .ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
                     let repository = store
                         .find_repository_by_canonical_git_dir(store::LocalDirectoryPath::parse(
                             identity,
@@ -547,7 +543,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 let line = goal.as_deref().map_or_else(String::new, |goal| format!("{goal}\n"));
                 return Output::new(MULTIPLAN_GOAL, &goal, line);
             };
-            let revision = revision.ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+            let revision = revision.ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
             let analysis =
                 multiplan_actions::goal_set(&store, &multiplan_id, &text, revision, now_ms()?)
                     .await?;
@@ -578,7 +574,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             let existing = multiplan_actions::window_get(&store, &multiplan_id)?;
             if !changes {
                 if revision.is_some() {
-                    return Err(refused(MultiplanRejection::InvalidState).into());
+                    return Err(rejected(MultiplanRejection::InvalidState).into());
                 }
                 let text = match &existing {
                     Some(window) => {
@@ -594,7 +590,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 };
                 return Output::new(MULTIPLAN_WINDOW, &existing, text);
             }
-            let revision = revision.ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+            let revision = revision.ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
             let window = match existing {
                 Some(mut window) => {
                     if let Some(start) = start {
@@ -621,10 +617,10 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
                 }
                 None => MultiplanBuildWindow {
                     multiplan_id: multiplan_id.clone(),
-                    zone: zone.ok_or_else(|| refused(MultiplanRejection::InvalidState))?,
-                    local_start: start.ok_or_else(|| refused(MultiplanRejection::InvalidState))?,
+                    zone: zone.ok_or_else(|| rejected(MultiplanRejection::InvalidState))?,
+                    local_start: start.ok_or_else(|| rejected(MultiplanRejection::InvalidState))?,
                     local_end: end,
-                    days: days.ok_or_else(|| refused(MultiplanRejection::InvalidState))?,
+                    days: days.ok_or_else(|| rejected(MultiplanRejection::InvalidState))?,
                     enabled: !disable,
                 },
             };
@@ -657,7 +653,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             let pr_id = scope_id(&store, &multiplan_id, pr_key.as_deref())?;
             let recommended_option_index = recommend
                 .map(|number| {
-                    number.checked_sub(1).ok_or_else(|| refused(MultiplanRejection::InvalidOption))
+                    number.checked_sub(1).ok_or_else(|| rejected(MultiplanRejection::InvalidOption))
                 })
                 .transpose()?;
             let request = MultiplanAskRequest {
@@ -744,7 +740,7 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             question_hash,
         } => {
             if accept == dismiss {
-                return Err(refused(MultiplanRejection::InvalidState).into());
+                return Err(rejected(MultiplanRejection::InvalidState).into());
             }
             let pr_id = Some(multiplan_questions::resolve_pr_key(&store, &multiplan_id, &pr_key)?);
             let outcome = multiplan_questions::resolve_suggestion(

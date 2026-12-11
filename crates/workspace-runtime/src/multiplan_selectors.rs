@@ -1,13 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use shared_errors::{Error, MultiplanRejection, Result};
+use shared_errors::{MultiplanRejection, Result};
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanPr, MultiplanPrSource, MultiplanSelector, MultiplanSelectorMatch,
     MultiplanSnapshot, ProviderPrIdentity,
 };
 use store::{ProviderRepositoryRecord, PullRequestRecord, SqlStore};
 
-use crate::multiplan::analyse_multiplan;
+use crate::multiplan::{analyse_multiplan, rejected};
 use crate::multiplan_actions::commit_observing_heads;
 use crate::multiplan_imports::{
     OpenPullRequestScan, included, open_provider_pull_requests, provider_identity,
@@ -24,10 +24,6 @@ struct Candidate {
     key: String,
     label: String,
     identity: ProviderPrIdentity,
-}
-
-fn refused(reason: MultiplanRejection) -> Error {
-    Error::Multiplan { reason }
 }
 
 fn pattern_matches(pattern: &str, head_ref: &str) -> bool {
@@ -133,7 +129,7 @@ fn apply_selectors(snapshot: &mut MultiplanSnapshot, scan: &OpenPullRequestScan)
         let pr_id = pr.id.clone();
         let candidates = matching_candidates(snapshot, pr, &scan.open);
         if candidates.len() > MAX_PROPOSAL_CANDIDATES {
-            return Err(refused(MultiplanRejection::SelectorTooBroad));
+            return Err(rejected(MultiplanRejection::SelectorTooBroad));
         }
         let keys: Vec<String> = candidates.iter().map(|entry| entry.key.clone()).collect();
         let labels: Vec<String> = candidates.iter().map(|entry| entry.label.clone()).collect();
@@ -141,7 +137,7 @@ fn apply_selectors(snapshot: &mut MultiplanSnapshot, scan: &OpenPullRequestScan)
             0 => withdraw_selector_proposals(snapshot, &pr_id),
             1 => {
                 let [only] = <[Candidate; 1]>::try_from(candidates)
-                    .map_err(|_| refused(MultiplanRejection::InvalidState))?;
+                    .map_err(|_| rejected(MultiplanRejection::InvalidState))?;
                 attach(snapshot, index, only.identity);
             }
             _ => {
@@ -162,7 +158,7 @@ pub async fn refresh(
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
     let stored = store::load_multiplan(store, multiplan_id)?
-        .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
     let mut snapshot = stored.clone();
     if snapshot.prs.iter().any(has_selectors) {
         let scan = open_provider_pull_requests(store, &snapshot).await?;

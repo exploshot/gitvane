@@ -446,10 +446,14 @@ impl MultiplanTab {
     }
 
     pub fn read_request(&self) -> Result<Option<(String, String, i64, String)>> {
+        match self.approval_pr.as_deref() {
+            Some(id) => self.read_request_of(id),
+            None => Ok(None),
+        }
+    }
+
+    pub fn read_request_of(&self, id: &str) -> Result<Option<(String, String, i64, String)>> {
         let snapshot = self.loaded_snapshot()?;
-        let Some(id) = self.approval_pr.as_deref() else {
-            return Ok(None);
-        };
         let pr = find_pr(snapshot, id)?;
         Ok((!self.busy && !is_read(snapshot, pr)).then(|| {
             (

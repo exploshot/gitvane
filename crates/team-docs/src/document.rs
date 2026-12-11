@@ -1,9 +1,9 @@
 use std::marker::PhantomData;
 
 use loro::{ExportMode, LoroDoc, LoroError};
-use shared_errors::{Result, TeamDocumentRejection};
+use shared_errors::{Error, Result, TeamDocumentRejection};
 
-use crate::rejected;
+use crate::{Multiplan, ReadMarks, ReviewState, Threads, rejected};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -11,6 +11,8 @@ pub(crate) const SEPARATOR: char = '\u{1f}';
 const META: &str = "meta";
 const VERSION_MARK: char = '@';
 const POSITION_DIGITS: usize = 20;
+pub const NAME_SEPARATOR: char = '-';
+const UNREGISTERED_DOCUMENT: &str = "document name is not registered to a schema";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TeamDocumentKind {
@@ -31,6 +33,57 @@ impl TeamDocumentKind {
             Self::Multiplan => "multiplan",
         }
     }
+
+    pub const fn document_prefix(self) -> &'static str {
+        match self {
+            Self::Threads => "branch-review-threads",
+            Self::ReadMarks => "read-marks",
+            Self::ReviewState => "branch-review-state",
+            Self::Multiplan => "multiplan",
+        }
+    }
+
+    pub fn for_document(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| {
+            name.strip_prefix(kind.document_prefix())
+                .is_some_and(|rest| rest.starts_with(NAME_SEPARATOR))
+        })
+    }
+
+    fn new_document(self, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+        Ok(match self {
+            Self::Threads => Box::new(TeamDocument::<Threads>::new(peer)?),
+            Self::ReadMarks => Box::new(TeamDocument::<ReadMarks>::new(peer)?),
+            Self::ReviewState => Box::new(TeamDocument::<ReviewState>::new(peer)?),
+            Self::Multiplan => Box::new(TeamDocument::<Multiplan>::new(peer)?),
+        })
+    }
+}
+
+pub trait ReplicaDocument {
+    fn merge(&self, bytes: &[u8]) -> Result<()>;
+    fn snapshot(&self) -> Result<Vec<u8>>;
+    fn record_count(&self) -> usize;
+}
+
+impl<S: Schema> ReplicaDocument for TeamDocument<S> {
+    fn merge(&self, bytes: &[u8]) -> Result<()> {
+        TeamDocument::merge(self, bytes)
+    }
+
+    fn snapshot(&self) -> Result<Vec<u8>> {
+        TeamDocument::snapshot(self)
+    }
+
+    fn record_count(&self) -> usize {
+        S::CONTAINERS.iter().map(|shape| self.keys(shape.name).len()).sum()
+    }
+}
+
+pub fn open_document(name: &str, peer: u64) -> Result<Box<dyn ReplicaDocument>> {
+    TeamDocumentKind::for_document(name)
+        .ok_or_else(|| Error::Validation { reason: format!("{UNREGISTERED_DOCUMENT}: {name}") })?
+        .new_document(peer)
 }
 
 pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;

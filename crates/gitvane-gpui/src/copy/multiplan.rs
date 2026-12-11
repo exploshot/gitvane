@@ -250,10 +250,14 @@ pub const MULTIPLAN_EDGE_STACK: &str = "Stacked";
 pub const MULTIPLAN_EDGE_PRODUCTION: &str = "Production dependency";
 pub const MULTIPLAN_EDGE_RELATES: &str = "Related";
 pub const MULTIPLAN_EDGE_MERGE_FIRST: &str = "Must merge first";
-pub const MULTIPLAN_REVIEW_UNRESOLVED: &str = "The pull request is not synced on this device";
+const MULTIPLAN_EDGE_BLOCKER_UNKNOWN: &str = "blocker unknown";
 
 pub fn multiplan_edge_blocked(rationale: &str, blocker: &str) -> String {
     format!("{rationale}{MULTIPLAN_META_SEPARATOR}blocked by {blocker}")
+}
+
+pub fn multiplan_edge_blocker_unknown(rationale: &str) -> String {
+    format!("{rationale}{MULTIPLAN_META_SEPARATOR}{MULTIPLAN_EDGE_BLOCKER_UNKNOWN}")
 }
 
 pub fn multiplan_critical_path(keys: &str, minutes: i64) -> String {

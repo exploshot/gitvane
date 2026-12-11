@@ -564,7 +564,7 @@ async fn test_cloud_github_sync_two_pages_120_items() {
                 }
             });
             node["mergeable"] = json!("CONFLICTING");
-            node["stackEntry"] = json!({ "position": 1, "stack": { "number": 1 } });
+            node["stackEntry"] = json!({ "position": 1, "stack": { "number": 1, "size": 3 } });
             node["additions"] = json!(12);
             node["deletions"] = json!(3);
         }
@@ -3478,7 +3478,7 @@ async fn a_github_page_merges_requested_reviewers_over_submitted_review_states()
 }
 
 #[tokio::test]
-async fn a_github_review_without_an_author_contributes_no_reviewer() {
+async fn a_github_review_without_an_author_contributes_the_ghost_reviewer() {
     let node = with_reviewer_connections(
         make_pr_node(2002, 12, "PR With A Ghost Review", "OPEN", Some("author1"), None, &[]),
         Vec::new(),
@@ -3486,9 +3486,11 @@ async fn a_github_review_without_an_author_contributes_no_reviewer() {
     );
 
     let reviewers = github_reviewers_for(node).await.expect("github reviewers").expect("a set");
-    assert_eq!(reviewers.len(), 1, "only the authored review survives: {reviewers:?}");
-    assert_eq!(reviewers[0].login, "hubot");
+    assert_eq!(reviewers.len(), 2, "the ghost review is kept as the ghost login: {reviewers:?}");
+    assert_eq!(reviewers[0].login, "ghost");
     assert_eq!(reviewers[0].state, PullRequestReviewerState::Commented);
+    assert_eq!(reviewers[1].login, "hubot");
+    assert_eq!(reviewers[1].state, PullRequestReviewerState::Commented);
 }
 
 #[tokio::test]

@@ -52,7 +52,7 @@ pub struct LinkedPullRequests {
 pub enum LocalListing {
     Listed(Vec<git_engine::LocalPullRequest>),
     Unavailable(NotLinkedReason),
-    Refused(String),
+    Refused(LocalReviewRefusal),
 }
 
 #[derive(Debug, Clone)]
@@ -151,7 +151,7 @@ async fn list_local_beside_linked(path: PathBuf) -> Result<LocalListing> {
             Ok(LocalListing::Listed(records))
         }
         Ok(git_engine::ListLocalPullRequestsOutcome::Refused(refusal)) => {
-            Ok(LocalListing::Refused(LocalReviewRefusal::from(&refusal).to_string()))
+            Ok(LocalListing::Refused(LocalReviewRefusal::from(&refusal)))
         }
         Err(error) => match unavailable_reason(&error) {
             Some(reason) => Ok(LocalListing::Unavailable(reason)),

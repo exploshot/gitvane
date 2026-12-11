@@ -7,9 +7,10 @@ use crate::sql::worker::SqlStore;
 pub fn branch_review_root(
     store: &SqlStore,
     repository: &str,
+    branch: &str,
     derive: impl FnOnce() -> Result<String>,
 ) -> Result<String> {
-    let key = RecordKey::new().text(repository);
+    let key = RecordKey::new().text(repository).text(branch);
     if let Some(record) = store.durable().get(&BRANCH_REVIEW_ROOTS, &key)? {
         return Ok(record.value);
     }

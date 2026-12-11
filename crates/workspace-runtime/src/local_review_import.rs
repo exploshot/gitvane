@@ -93,12 +93,16 @@ fn reanchor(
     document: &ReviewThreadDocument,
 ) -> Result<bool> {
     let mut changed = false;
-    let predecessor_heads = predecessor_head_oids(path, record)?;
+    let mut predecessor_heads: Option<Vec<String>> = None;
     for thread in document.threads()? {
         if thread.anchors.iter().any(|placed| placed.anchor.head_oid == record.head_oid) {
             continue;
         }
-        let source = predecessor_heads
+        let heads = match &predecessor_heads {
+            Some(heads) => heads,
+            None => predecessor_heads.insert(predecessor_head_oids(path, record)?),
+        };
+        let source = heads
             .iter()
             .find_map(|head| thread.anchors.iter().find(|placed| placed.anchor.head_oid == *head))
             .ok_or_else(missing_reconciled)?;

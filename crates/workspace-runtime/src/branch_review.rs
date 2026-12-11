@@ -163,7 +163,7 @@ impl BranchReview {
             .to_str()
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
             .to_owned();
-        let root = store::branch_review_root(&store, &path, || {
+        let root = store::branch_review_root(&store, &path, branch, || {
             git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
         })?;
         Ok(Self { store, root, path, branch: branch.to_owned() })

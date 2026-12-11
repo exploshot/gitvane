@@ -65,9 +65,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use gitvane_core::cli_provider::resolve_linked_account;
+use gitvane_core::guarded_pull_request::discover_remotes;
 use gitvane_core::live_jobs::LiveJobController;
 use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, execute_snapshot_operation};
-use gitvane_core::repository_provider_links::repository_link_discovery;
+use providers::transport::SpendCaller;
 use providers_remote::{
     Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationDiscontinuitySource,
     InvalidationReceiver, InvalidationSink, ReadHandler, TerminalReceipt, WorkerFrameReceiver,
@@ -1969,14 +1970,14 @@ impl DaemonReadBinding {
         self.scope.validate_repository_admission(&grant.admission)?;
         operation_guard.checkpoint()?;
         let discovery =
-            repository_link_discovery(grant.admission.canonical(), grant.admission.common())?;
+            discover_remotes(grant.admission.canonical(), grant.admission.common()).await?;
         let linked = resolve_linked_account(&store, discovery).await?;
         let target = SnapshotServiceTarget {
             scheduler: self.scheduler.clone(),
             app_data_dir: self.data_dir.clone(),
             store,
         };
-        execute_snapshot_operation(target, &linked, None, operation)
+        execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
             .await
             .map(RepositoryResult::PullRequestSnapshot)
     }

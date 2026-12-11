@@ -24,6 +24,31 @@ pub enum OutboxState {
     Sent,
 }
 
+impl std::fmt::Display for OutboxConflictReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::HeadMoved => "head-moved",
+            Self::OutdatedAnchor => "outdated-anchor",
+            Self::ForcePushed => "force-pushed",
+            Self::Closed => "closed",
+            Self::Discarded => "discarded",
+            Self::Rejected => "rejected",
+        })
+    }
+}
+
+impl std::fmt::Display for OutboxState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Queued => formatter.write_str("queued"),
+            Self::Sending => formatter.write_str("sending"),
+            Self::Uncertain => formatter.write_str("uncertain"),
+            Self::Conflict(reason) => write!(formatter, "conflict:{reason}"),
+            Self::Sent => formatter.write_str("sent"),
+        }
+    }
+}
+
 impl OutboxState {
     pub fn can_transition_to(self, next: Self) -> bool {
         match self {

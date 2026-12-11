@@ -26,9 +26,23 @@ impl RpcOperation for PullRequestSnapshotOperation {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotSyncFailure {
+    pub number: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotSyncReport {
+    pub synced: Vec<PullRequestSnapshotStatus>,
+    pub failed: Vec<SnapshotSyncFailure>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PullRequestSnapshotResult {
-    Synced(Vec<PullRequestSnapshotStatus>),
+    Synced(SnapshotSyncReport),
     List(Vec<PullRequestSnapshotStatus>),
     OutboxList(Vec<OutboxEntry>),
     OutboxFlushed(ReplayReport),

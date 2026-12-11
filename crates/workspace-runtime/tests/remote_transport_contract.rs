@@ -503,3 +503,70 @@ fn local_check_remote_operation_rejects_caller_repository_path() {
     });
     assert!(serde_json::from_value::<RepositoryOperation>(payload).is_err());
 }
+
+#[test]
+fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
+    use shared_types::outbox::ReplayReport;
+    use workspace_runtime::pull_request_snapshot_remote::{
+        PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
+        SnapshotSyncReport,
+    };
+
+    let operations = [
+        (
+            PullRequestSnapshotOperation::Sync { number: Some(7) },
+            PullRequestSnapshotResult::Synced(SnapshotSyncReport {
+                synced: Vec::new(),
+                failed: vec![SnapshotSyncFailure { number: 7, reason: "closed".to_owned() }],
+            }),
+            false,
+        ),
+        (PullRequestSnapshotOperation::List, PullRequestSnapshotResult::List(Vec::new()), true),
+        (
+            PullRequestSnapshotOperation::OutboxList,
+            PullRequestSnapshotResult::OutboxList(Vec::new()),
+            true,
+        ),
+        (
+            PullRequestSnapshotOperation::OutboxFlush,
+            PullRequestSnapshotResult::OutboxFlushed(ReplayReport::default()),
+            false,
+        ),
+    ];
+    let mut decoded_count = 0;
+    for (operation, result, read) in operations {
+        let operation = RepositoryOperation::PullRequestSnapshot(operation);
+        assert_eq!(
+            operation.method(),
+            if read { RpcMethod::RepositoryRead } else { RpcMethod::RepositoryMutation }
+        );
+        assert_eq!(operation.interrupted_outcome_unknown(), !read);
+        let encoded = serde_json::to_value(&operation).unwrap();
+        assert_eq!(encoded["kind"], "pullRequestSnapshot");
+        let decoded: RepositoryOperation = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
+        let result: RepositoryResult = serde_json::from_value(
+            serde_json::to_value(RepositoryResult::PullRequestSnapshot(result)).unwrap(),
+        )
+        .unwrap();
+        assert!(result.matches(&decoded));
+        decoded_count += 1;
+    }
+    assert!(decoded_count >= 4);
+}
+
+#[test]
+fn pull_request_snapshot_results_reject_mismatched_operations() {
+    use workspace_runtime::pull_request_snapshot_remote::{
+        PullRequestSnapshotOperation, PullRequestSnapshotResult,
+    };
+
+    assert!(
+        !PullRequestSnapshotResult::List(Vec::new())
+            .matches(&PullRequestSnapshotOperation::OutboxList)
+    );
+    assert!(
+        !PullRequestSnapshotResult::OutboxList(Vec::new())
+            .matches(&PullRequestSnapshotOperation::OutboxFlush)
+    );
+}

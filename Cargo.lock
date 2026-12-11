@@ -1533,6 +1533,7 @@ dependencies = [
  "git2",
  "gitvane-core",
  "jiff",
+ "providers",
  "providers-remote",
  "rustix",
  "serde",

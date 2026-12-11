@@ -109,8 +109,13 @@ impl SnapshotSource for FixtureSource {
         })
     }
 
-    fn threads(&self) -> SnapshotFuture<'_, Vec<ProviderReviewComment>> {
-        Box::pin(async move { Ok(vec![comment("c1")]) })
+    fn threads(
+        &self,
+        _validator: Option<&str>,
+    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>> {
+        Box::pin(
+            async move { Ok(SnapshotFetch::Fresh { value: vec![comment("c1")], validator: None }) },
+        )
     }
 
     fn checks(&self, head_oid: &str) -> SnapshotFuture<'_, Vec<ProviderCheck>> {

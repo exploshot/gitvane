@@ -46,7 +46,10 @@ pub trait SnapshotSource: Send + Sync {
         validator: Option<&str>,
     ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderChangedFile>>>;
 
-    fn threads(&self) -> SnapshotFuture<'_, Vec<ProviderReviewComment>>;
+    fn threads(
+        &self,
+        validator: Option<&str>,
+    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>>;
 
     fn checks(&self, head_oid: &str) -> SnapshotFuture<'_, Vec<ProviderCheck>>;
 
@@ -290,7 +293,7 @@ pub async fn sync_pull_request_snapshot(
     job.report(2, Some(SYNC_STEPS))?;
 
     let previous = resource_state(&manifest, SnapshotResource::Threads)?;
-    let threads = SnapshotFetch::Fresh { value: source.threads().await?, validator: None };
+    let threads = source.threads(previous.validator.as_deref()).await?;
     refresh_bodies(store, key, &head_oid, SnapshotResource::Threads, &previous, threads, now)
         .await?;
     job.report(3, Some(SYNC_STEPS))?;

@@ -4,7 +4,7 @@ use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
-use super::{PullRequestPanel, RepositoryActionRequested};
+use super::{OfflineStateChanged, PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
 use crate::jobs::tracked_view;
 use crate::messages::{MessageKey, MessageKind};
@@ -222,6 +222,7 @@ impl PullRequestPanel {
                     for error in &report.failed {
                         panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
                     }
+                    cx.emit(OfflineStateChanged);
                 }
                 Err(error) => panel.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
             },
@@ -243,6 +244,7 @@ impl PullRequestPanel {
                     for error in &release.failed {
                         panel.report_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
                     }
+                    cx.emit(OfflineStateChanged);
                 }
                 Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
             },

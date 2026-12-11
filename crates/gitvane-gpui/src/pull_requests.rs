@@ -51,8 +51,8 @@ use workspace_runtime::multiplan_imports::{
 };
 use workspace_runtime::multiplan_questions::ask_question;
 use workspace_runtime::pull_request_offline::{
-    OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection, release_offline,
-    take_offline,
+    OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection,
+    find_offline_repository, release_offline, take_offline,
 };
 use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
 
@@ -524,37 +524,26 @@ pub async fn load_offline_marks(
         environment.provider().connected_account_id(&repository.connection_id).await.ok_or_else(
             || Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() },
         )?;
-    let record = store
-        .find_provider_repository_by_remote_id(
-            store::RecordId::parse(&account)?,
-            repository.remote_id.clone(),
-        )
-        .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::PROVIDER_REPOSITORY_TABLE,
-            detail: copy::OFFLINE_REPOSITORY_NOT_CACHED.to_owned(),
-        })?;
+    let record = find_offline_repository(store, &account, &repository.remote_id).await?;
     let mut marks = OfflineMarks::new();
     for status in list_pull_request_snapshots(store, record.id.as_str().to_owned()).await? {
         let mark = marks.entry(status.manifest.key.number).or_default();
         mark.ready = status.available_offline;
         mark.synced_at =
-            status.manifest.resources.iter().filter_map(|state| state.fetched_at).max();
+            status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
     }
-    for pull_request in store.list_pull_requests(record.id).await? {
-        let number = u64::try_from(pull_request.number)
+    for (number, entry) in store.list_repository_outbox(record.id).await? {
+        let number = u64::try_from(number)
             .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
-        for entry in store.list_outbox(pull_request.id.as_str().to_owned()).await? {
-            match entry.state {
-                OutboxState::Queued => marks.entry(number).or_default().queued += 1,
-                OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
-                    marks.entry(number).or_default().conflicts += 1;
-                }
-                OutboxState::Sending
-                | OutboxState::Uncertain
-                | OutboxState::Conflict(_)
-                | OutboxState::Sent => {}
+        match entry.state {
+            OutboxState::Queued => marks.entry(number).or_default().queued += 1,
+            OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
+                marks.entry(number).or_default().conflicts += 1;
             }
+            OutboxState::Sending
+            | OutboxState::Uncertain
+            | OutboxState::Conflict(_)
+            | OutboxState::Sent => {}
         }
     }
     Ok(marks)

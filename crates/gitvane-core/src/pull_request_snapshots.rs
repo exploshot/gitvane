@@ -138,11 +138,12 @@ pub async fn list_repository_outbox(
     linked: &LinkedAccount,
 ) -> Result<Vec<OutboxEntry>, Error> {
     let repository = linked.cached_repository(store).await?;
-    let mut entries = Vec::new();
-    for pull_request in store.list_pull_requests(repository.id).await? {
-        entries.extend(store.list_outbox(pull_request.id.as_str().to_owned()).await?);
-    }
-    Ok(entries)
+    Ok(store
+        .list_repository_outbox(repository.id)
+        .await?
+        .into_iter()
+        .map(|(_, entry)| entry)
+        .collect())
 }
 
 pub async fn flush_repository_outbox(

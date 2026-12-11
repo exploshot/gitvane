@@ -131,6 +131,7 @@ fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> V
             .change
             .map(|change| change_stats(change.additions, change.deletions).into_any_element()),
     );
+    items.extend(options.offline.iter().cloned().map(|text| meta_text(text).into_any_element()));
     items
 }
 

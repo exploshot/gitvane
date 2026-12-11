@@ -295,7 +295,6 @@ pub struct LinkedView {
     pub has_more: bool,
     pub paging: bool,
     pub counts: StateCounts,
-    pub offline: OfflineMarks,
 }
 
 impl LinkedView {
@@ -402,6 +401,7 @@ pub enum OpenCount {
 
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
+    offline: OfflineMarks,
     gate: LoadGate,
     loading: bool,
     body: Option<RepositoryPullRequestsBody>,
@@ -645,7 +645,6 @@ impl RepositoryPullRequestsModel {
                     has_more: false,
                     paging: false,
                     counts: NO_COUNTS,
-                    offline: view.offline.clone(),
                 },
             };
             next.loading = true;
@@ -758,6 +757,14 @@ impl RepositoryPullRequestsModel {
         let skipped = self.views.apply(loaded);
         self.refresh_counts();
         skipped
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
+    pub fn repository(&self) -> Option<&ProviderRepository> {
+        self.repository.as_ref()
     }
 
     pub fn admits(&self, generation: u64) -> bool {
@@ -1112,16 +1119,15 @@ impl RepositoryPullRequestsModel {
             has_more: has_more(&linked.page),
             paging: false,
             counts: NO_COUNTS,
-            offline: OfflineMarks::new(),
         })
     }
 
-    pub fn set_offline(&mut self, generation: u64, marks: OfflineMarks) {
-        if let (true, Some(RepositoryPullRequestsBody::Linked(view))) =
-            (self.gate.admits(generation), &mut self.body)
-        {
-            view.offline = marks;
-        }
+    pub fn set_offline(&mut self, marks: OfflineMarks) {
+        self.offline = marks;
+    }
+
+    pub fn offline(&self) -> &OfflineMarks {
+        &self.offline
     }
 
     pub fn begin_open_backfill(&mut self) -> Option<u64> {

@@ -53,9 +53,7 @@ impl MultiplanScene {
         let unmerged: BTreeSet<&str> = graph
             .nodes
             .iter()
-            .filter(|pr| {
-                !matches!(pr.status, MultiplanPrStatus::Merged | MultiplanPrStatus::Closed)
-            })
+            .filter(|pr| pr.status != MultiplanPrStatus::Merged)
             .map(|pr| pr.id.as_str())
             .collect();
         let blocked: BTreeSet<&str> = graph

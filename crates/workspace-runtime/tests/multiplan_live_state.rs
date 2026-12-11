@@ -152,7 +152,7 @@ fn merge_first_edge() -> MultiplanDependency {
 }
 
 #[test]
-fn closed_predecessor_blocks_dependant_until_it_is_merged() {
+fn closed_predecessor_blocks_dependant() {
     for kind_edge in [stack_edge, merge_first_edge] {
         let closed = snapshot(
             vec![

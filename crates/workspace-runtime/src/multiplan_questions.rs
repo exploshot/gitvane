@@ -37,8 +37,8 @@ const RULE_MERGE_CONFLICT_PROMPT: &str = "How should the upstream merge conflict
 const RULE_TRACKER_PROMPT: &str = "Which tracker issue should this pull request use?";
 const CLOSED_PR_RULE_ID: &str = "closed-pull-request";
 const CLOSED_PR_PROMPT: &str = "This pull request was closed. How should its dependants proceed?";
-const CLOSED_PR_PROCEED: &str = "Proceed without it";
-const CLOSED_PR_KEEP_BLOCKED: &str = "Keep blocked";
+const CLOSED_PR_OPTIONS: [&str; 2] = ["Proceed without it", "Keep blocked"];
+const CLOSED_PR_PROCEED_POSITION: usize = 0;
 const SELECTOR_RULE_ID: &str = "selector-match";
 const SELECTOR_PROMPT: &str = "Which pull request matches this plan step?";
 const SELECTOR_DECLINE_OPTION: &str = "None of these";
@@ -394,10 +394,7 @@ fn add_question(
         .options
         .into_iter()
         .enumerate()
-        .map(|(index, label)| MultiplanQuestionOption {
-            id: format!("option-{}", index + 1),
-            label,
-        })
+        .map(|(index, label)| MultiplanQuestionOption { id: option_id(index), label })
         .collect();
     let recommended_option_id = request
         .recommended_option_index
@@ -444,6 +441,14 @@ pub fn ask_question(
     )
 }
 
+fn option_id(position: usize) -> String {
+    format!("option-{}", position + 1)
+}
+
+fn rule_question_id(rule_id: &str, pr_id: &str, evidence_id: &str) -> Result<String> {
+    Ok(format!("rule-{}", digest(&(rule_id, pr_id, evidence_id))?))
+}
+
 fn rule_question(
     snapshot: &mut MultiplanSnapshot,
     rule_id: &str,
@@ -455,7 +460,7 @@ fn rule_question(
     if labels.len() > MAX_OPTIONS {
         return Err(refused(MultiplanRejection::InvalidQuestion));
     }
-    let id = format!("rule-{}", digest(&(rule_id, pr_id, evidence_id))?);
+    let id = rule_question_id(rule_id, pr_id, evidence_id)?;
     if snapshot.questions.iter().any(|question| question.id == id) {
         return Err(refused(MultiplanRejection::DuplicateQuestion));
     }
@@ -468,7 +473,7 @@ fn rule_question(
             .iter()
             .enumerate()
             .map(|(index, label)| MultiplanQuestionOption {
-                id: format!("option-{}", index + 1),
+                id: option_id(index),
                 label: (*label).to_owned(),
             })
             .collect(),
@@ -484,7 +489,7 @@ fn rule_question(
 }
 
 fn closed_question_id(pr_id: &str) -> Result<String> {
-    Ok(format!("rule-{}", digest(&(CLOSED_PR_RULE_ID, pr_id, pr_id))?))
+    rule_question_id(CLOSED_PR_RULE_ID, pr_id, pr_id)
 }
 
 pub(crate) fn sync_closed_question(
@@ -501,7 +506,7 @@ pub(crate) fn sync_closed_question(
                 pr_id,
                 pr_id,
                 CLOSED_PR_PROMPT,
-                &[CLOSED_PR_PROCEED, CLOSED_PR_KEEP_BLOCKED],
+                &CLOSED_PR_OPTIONS,
             )?;
         }
         return Ok(());
@@ -520,19 +525,15 @@ pub(crate) fn sync_closed_question(
 
 pub(crate) fn closed_pr_proceeds(snapshot: &MultiplanSnapshot, pr_id: &str) -> Result<bool> {
     let id = closed_question_id(pr_id)?;
-    let Some(question) = snapshot
+    let answered = snapshot
         .questions
         .iter()
-        .find(|question| question.id == id && question.state == MultiplanQuestionState::Answered)
-    else {
-        return Ok(false);
-    };
-    Ok(snapshot
-        .decisions
-        .iter()
-        .find(|decision| decision.question_id == id)
-        .and_then(|decision| question.options.iter().find(|option| option.id == decision.option_id))
-        .is_some_and(|option| option.label == CLOSED_PR_PROCEED))
+        .any(|question| question.id == id && question.state == MultiplanQuestionState::Answered);
+    Ok(answered
+        && snapshot.decisions.iter().any(|decision| {
+            decision.question_id == id
+                && decision.option_id == option_id(CLOSED_PR_PROCEED_POSITION)
+        }))
 }
 
 pub(crate) fn add_scope_question(snapshot: &mut MultiplanSnapshot, pr_id: &str) -> Result<()> {
@@ -647,7 +648,7 @@ pub fn sync_rule_question(
         return Err(refused(MultiplanRejection::InvalidQuestion));
     }
     let rule_id = observation.rule.id().to_owned();
-    let id = format!("rule-{}", digest(&(&rule_id, &observation.pr_id, &observation.evidence_id))?);
+    let id = rule_question_id(&rule_id, &observation.pr_id, &observation.evidence_id)?;
     let mut snapshot = load_required(store, &observation.multiplan_id)?;
     check_revision(&snapshot, observation.expected_revision)?;
     check_pr(&snapshot, Some(&observation.pr_id))?;

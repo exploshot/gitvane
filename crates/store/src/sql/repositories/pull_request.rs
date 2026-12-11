@@ -379,8 +379,9 @@ fn stage_metadata(
         assignees_json,
         previous.and_then(|stored| stored.assignees_json.clone()),
     );
+    let head_advanced = previous.is_some_and(|stored| stored.head_oid != record.head_oid);
     let ci_status = merged_fact(
-        presence.ci_status,
+        presence.ci_status || head_advanced,
         record.facts.ci_status.clone(),
         previous.and_then(|stored| stored.ci_status.clone()),
     );

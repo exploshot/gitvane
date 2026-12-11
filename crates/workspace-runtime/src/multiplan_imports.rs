@@ -14,7 +14,9 @@ use store::{
     PullRequestSyncStatus, RecordId, SqlStore,
 };
 
-use crate::multiplan_actions::{checked_analysis, commit, new_snapshot, save_new};
+use crate::multiplan_actions::{
+    checked_analysis, commit, commit_observing_heads, new_snapshot, save_new,
+};
 use crate::multiplan_questions::{add_scope_question, sync_closed_question};
 
 const MAX_CANDIDATES: usize = 4_096;
@@ -218,13 +220,26 @@ fn invalidate_head_evidence(pr: &mut MultiplanPr, approvals: &mut [MultiplanAppr
     }
 }
 
+pub(crate) struct ObservedHeads {
+    pub(crate) heads: Vec<(String, String)>,
+    pub(crate) changed: bool,
+}
+
+impl ObservedHeads {
+    pub(crate) fn differ_from(&self, recorded: &HashMap<String, String>) -> bool {
+        self.heads.len() != recorded.len()
+            || self.heads.iter().any(|(pr_id, head)| recorded.get(pr_id) != Some(head))
+    }
+}
+
 pub(crate) async fn refresh_provider_facts(
     store: &SqlStore,
     snapshot: &mut MultiplanSnapshot,
     recorded_heads: &HashMap<String, String>,
-) -> Result<Vec<(String, String)>> {
+) -> Result<ObservedHeads> {
     let mut released = Vec::new();
     let mut observed_heads = Vec::new();
+    let mut changed = false;
     let mut closed_states = Vec::new();
     for pr in &mut snapshot.prs {
         let MultiplanPrSource::Provider { identity } = &pr.source else {
@@ -264,6 +279,7 @@ pub(crate) async fn refresh_provider_facts(
         let head_changed = recorded_heads.get(&pr.id).is_some_and(|recorded| recorded != head);
         observed_heads.push((pr.id.clone(), head.to_owned()));
         if head_changed {
+            changed = true;
             invalidate_head_evidence(pr, &mut snapshot.approvals);
         }
         let provider_ci = if head_changed {
@@ -302,7 +318,7 @@ pub(crate) async fn refresh_provider_facts(
         .multiplan
         .repository_ids
         .retain(|id| !released.contains(id) || prs.iter().any(|pr| &pr.repository_id == id));
-    Ok(observed_heads)
+    Ok(ObservedHeads { heads: observed_heads, changed })
 }
 
 pub async fn current_analysis(
@@ -313,7 +329,16 @@ pub async fn current_analysis(
     let mut snapshot = store::load_multiplan(store, multiplan_id)?
         .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
     let recorded_heads = store::load_multiplan_pr_heads(store, multiplan_id)?;
-    refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
+    let observed = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
+    if observed.changed {
+        let revision = snapshot.multiplan.revision;
+        let at_ms = snapshot.multiplan.updated_at_ms;
+        commit_observing_heads(store, snapshot, revision, at_ms, observed.heads)?;
+        snapshot = store::load_multiplan(store, multiplan_id)?
+            .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+    } else if observed.differ_from(&recorded_heads) {
+        store::record_multiplan_pr_heads(store, multiplan_id, observed.heads)?;
+    }
     crate::multiplan::analyse_multiplan(&snapshot, current_pr_id)
 }
 

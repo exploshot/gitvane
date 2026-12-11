@@ -1409,7 +1409,17 @@ pub fn save_multiplan_at_revision(
     snapshot: MultiplanSnapshot,
     expected_revision: impl Into<Option<i64>>,
 ) -> Result<()> {
+    save_multiplan_observing_heads(store, snapshot, expected_revision, Vec::new())
+}
+
+pub fn save_multiplan_observing_heads(
+    store: &SqlStore,
+    snapshot: MultiplanSnapshot,
+    expected_revision: impl Into<Option<i64>>,
+    heads: Vec<(String, String)>,
+) -> Result<()> {
     let expected_revision = expected_revision.into();
+    validate_heads(&heads)?;
     validate_snapshot(&snapshot)?;
     if expected_revision.is_some_and(|revision| {
         revision < 0 || revision.checked_add(1) != Some(snapshot.multiplan.revision)
@@ -1432,6 +1442,7 @@ pub fn save_multiplan_at_revision(
             let mut writes = WriteSet::new();
             stage_entity_owners(engine_snapshot, &mut writes, previous.as_ref(), &stored)?;
             stage_multiplan(&mut writes, previous.as_ref(), &stored)?;
+            stage_pr_heads(engine_snapshot, &mut writes, &stored, &heads)?;
             Ok((writes, ()))
         })
     })
@@ -1638,26 +1649,51 @@ pub fn load_multiplan_pr_heads(store: &SqlStore, id: &str) -> Result<HashMap<Str
     })
 }
 
+fn validate_heads(heads: &[(String, String)]) -> Result<()> {
+    if heads.iter().any(|(pr_id, head)| !id_ok(pr_id) || head.is_empty()) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn stage_pr_heads(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    stored: &StoredMultiplan,
+    heads: &[(String, String)],
+) -> Result<()> {
+    let plan_pr_ids: HashSet<&str> = stored.prs.iter().map(|pr| pr.id.as_str()).collect();
+    let existing =
+        snapshot.scan_prefix(&MULTIPLAN_PR_HEADS, &multiplan_key(&stored.multiplan.id))?;
+    for (key, record) in &existing {
+        if !plan_pr_ids.contains(record.value.0.as_str()) {
+            writes.delete(&MULTIPLAN_PR_HEADS, key)?;
+        }
+    }
+    for head in heads {
+        if existing.iter().all(|(_, record)| &record.value != head) {
+            writes.put(&MULTIPLAN_PR_HEADS, &pr_head_key(&stored.multiplan.id, &head.0), head)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn record_multiplan_pr_heads(
     store: &SqlStore,
     id: &str,
     heads: Vec<(String, String)>,
 ) -> Result<()> {
-    if !id_ok(id) || heads.iter().any(|(pr_id, head)| !id_ok(pr_id) || head.is_empty()) {
+    if !id_ok(id) {
         return Err(invalid());
     }
+    validate_heads(&heads)?;
     let id = id.to_owned();
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&(&id, &heads))?, move || {
-        durable.commit_optimistic(|_| {
+        durable.commit_optimistic(|snapshot| {
+            let loaded = load_stored(snapshot, &id)?.ok_or_else(invalid)?;
             let mut writes = WriteSet::new();
-            for (pr_id, head) in &heads {
-                writes.put(
-                    &MULTIPLAN_PR_HEADS,
-                    &pr_head_key(&id, pr_id),
-                    &(pr_id.clone(), head.clone()),
-                )?;
-            }
+            stage_pr_heads(snapshot, &mut writes, &loaded.stored, &heads)?;
             Ok((writes, ()))
         })
     })

@@ -253,6 +253,7 @@ pub struct MultiplanPr {
 pub enum MultiplanDependencyKind {
     Stack,
     Production,
+    #[serde(rename = "merge-first")]
     MergeFirst,
     Relates,
 }

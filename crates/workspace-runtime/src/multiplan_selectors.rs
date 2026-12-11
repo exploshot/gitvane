@@ -8,7 +8,7 @@ use shared_types::multiplan::{
 use store::{ProviderRepositoryRecord, PullRequestRecord, SqlStore};
 
 use crate::multiplan::analyse_multiplan;
-use crate::multiplan_actions::commit;
+use crate::multiplan_actions::commit_observing_heads;
 use crate::multiplan_imports::{
     OpenPullRequestScan, included, open_provider_pull_requests, provider_identity,
     refresh_provider_facts,
@@ -169,13 +169,19 @@ pub async fn refresh(
         apply_selectors(&mut snapshot, &scan)?;
     }
     let recorded_heads = store::load_multiplan_pr_heads(store, multiplan_id)?;
-    let observed_heads = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
+    let observed = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
     store::refresh_multiplan_content_hashes(&mut snapshot)?;
-    let analysis = if snapshot.multiplan.content_hash == stored.multiplan.content_hash {
-        analyse_multiplan(&snapshot, None)?
-    } else {
-        commit(store, snapshot, stored.multiplan.revision, now_ms)?
-    };
-    store::record_multiplan_pr_heads(store, multiplan_id, observed_heads)?;
-    Ok(analysis)
+    if observed.changed || snapshot.multiplan.content_hash != stored.multiplan.content_hash {
+        return commit_observing_heads(
+            store,
+            snapshot,
+            stored.multiplan.revision,
+            now_ms,
+            observed.heads,
+        );
+    }
+    if observed.differ_from(&recorded_heads) {
+        store::record_multiplan_pr_heads(store, multiplan_id, observed.heads)?;
+    }
+    analyse_multiplan(&snapshot, None)
 }

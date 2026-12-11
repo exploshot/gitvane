@@ -310,7 +310,8 @@ pub use sql::multiplan::{
     list_multiplan_revisions, list_multiplans, load_multiplan, load_multiplan_at_revision,
     load_multiplan_pr_heads, multiplan_prs_for_repository, pr_content_hash, question_content_hash,
     record_multiplan_pr_heads, refresh_multiplan_content_hashes, save_multiplan_at_revision,
-    validate_multiplan_build_window, with_multiplan_merge_guard, with_multiplan_revision_guard,
+    save_multiplan_observing_heads, validate_multiplan_build_window, with_multiplan_merge_guard,
+    with_multiplan_revision_guard,
 };
 pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,

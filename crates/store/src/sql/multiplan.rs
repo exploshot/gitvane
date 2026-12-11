@@ -1700,8 +1700,14 @@ pub fn record_multiplan_pr_heads(
                     actual_revision: Some(loaded.stored.multiplan.revision),
                 });
             }
+            let recorded = snapshot.scan_prefix(&MULTIPLAN_PR_HEADS, &multiplan_key(&id))?;
+            let first_observations: Vec<(String, String)> = heads
+                .iter()
+                .filter(|(pr_id, _)| recorded.iter().all(|(_, record)| &record.value.0 != pr_id))
+                .cloned()
+                .collect();
             let mut writes = WriteSet::new();
-            stage_pr_heads(snapshot, &mut writes, &loaded.stored, &heads)?;
+            stage_pr_heads(snapshot, &mut writes, &loaded.stored, &first_observations)?;
             Ok((writes, ()))
         })
     })

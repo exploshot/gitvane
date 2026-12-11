@@ -1188,7 +1188,7 @@ fn read_metadata_revision(
     let blob = repository.find_blob(entry.id()).map_err(|_| {
         ReadFailure::Corrupt(LocalPullRequestCorruption::MissingObject { object: OBJECT_MANIFEST })
     })?;
-    let (manifest, canonical, legacy_threads) = read_manifest(blob.content())?;
+    let ParsedManifest { manifest, canonical, legacy_threads } = read_manifest(blob.content())?;
     if canonical != blob.content() {
         return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest));
     }
@@ -1267,9 +1267,13 @@ fn read_metadata_revision(
     Ok(MetadataRevision { manifest, legacy_threads, oid, base_oid })
 }
 
-fn read_manifest(
-    bytes: &[u8],
-) -> Result<(Manifest, Vec<u8>, Option<Vec<LocalReviewThread>>), ReadFailure> {
+struct ParsedManifest {
+    manifest: Manifest,
+    canonical: Vec<u8>,
+    legacy_threads: Option<Vec<LocalReviewThread>>,
+}
+
+fn read_manifest(bytes: &[u8]) -> Result<ParsedManifest, ReadFailure> {
     #[derive(Deserialize)]
     struct Version {
         schema_version: u32,
@@ -1282,7 +1286,7 @@ fn read_manifest(
             let manifest: Manifest = serde_json::from_slice(bytes)
                 .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
             let canonical = serialize_manifest(&manifest)?;
-            Ok((manifest, canonical, None))
+            Ok(ParsedManifest { manifest, canonical, legacy_threads: None })
         }
         LEGACY_THREADS_SCHEMA_VERSION => {
             let legacy: ManifestV2 = serde_json::from_slice(bytes)
@@ -1298,7 +1302,7 @@ fn read_manifest(
                 revision: legacy.revision,
                 merge_oid: legacy.merge_oid,
             };
-            Ok((manifest, canonical, Some(legacy.threads)))
+            Ok(ParsedManifest { manifest, canonical, legacy_threads: Some(legacy.threads) })
         }
         PREVIOUS_SCHEMA_VERSION => {
             let previous: ManifestV1 = serde_json::from_slice(bytes)
@@ -1314,7 +1318,7 @@ fn read_manifest(
                 revision: previous.revision,
                 merge_oid: previous.merge_oid,
             };
-            Ok((manifest, canonical, None))
+            Ok(ParsedManifest { manifest, canonical, legacy_threads: None })
         }
         version => {
             Err(ReadFailure::Corrupt(LocalPullRequestCorruption::UnsupportedSchema { version }))

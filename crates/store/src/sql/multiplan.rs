@@ -1578,22 +1578,6 @@ fn migrate_loaded_hashes(snapshot: &mut MultiplanSnapshot) -> Result<bool> {
         || snapshot.multiplan.content_hash != old_multiplan_hash)
 }
 
-pub fn list_multiplan_revisions(store: &SqlStore, id: &str) -> Result<Vec<Multiplan>> {
-    if !id_ok(id) {
-        return Err(invalid());
-    }
-    let id = id.to_owned();
-    let durable = store.durable_handle();
-    store.read_blocking(move || {
-        durable
-            .snapshot()?
-            .scan_prefix(&MULTIPLAN_REVISIONS, &multiplan_key(&id))?
-            .into_iter()
-            .map(|(_, record)| record.value.multiplan.into_multiplan(record.value.goal))
-            .collect()
-    })
-}
-
 pub fn list_multiplan_revision_numbers(store: &SqlStore, id: &str) -> Result<Vec<i64>> {
     if !id_ok(id) {
         return Err(invalid());

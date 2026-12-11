@@ -312,8 +312,8 @@ pub use sql::flow_executions::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTE
 pub use sql::microvm::{MicroVmRecord, NewMicroVmRecord};
 pub use sql::multiplan::{
     INVALIDATED_APPROVAL_PREFIX, delete_multiplan, list_multiplan_revision_numbers,
-    list_multiplan_revisions, list_multiplans, load_multiplan, load_multiplan_at_revision,
-    load_multiplan_pr_heads, multiplan_prs_for_repository, pr_content_hash, question_content_hash,
+    list_multiplans, load_multiplan, load_multiplan_at_revision, load_multiplan_pr_heads,
+    multiplan_prs_for_repository, pr_content_hash, question_content_hash,
     record_multiplan_pr_heads, refresh_multiplan_content_hashes, save_multiplan_at_revision,
     save_multiplan_observing_heads, validate_multiplan_build_window, with_multiplan_merge_guard,
     with_multiplan_revision_guard,

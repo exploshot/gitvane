@@ -371,17 +371,6 @@ pub fn review_commit_pair_present(
     Ok(true)
 }
 
-pub fn review_head_commit_present(repo_path: &str, head_oid: &str) -> Result<bool, Error> {
-    shared_types::validate_oid(head_oid, "review head oid")?;
-    let repository = open_repository(repo_path)?;
-    let oid = git2::Oid::from_str(head_oid).map_err(|error| git_err("review_oid", error))?;
-    match repository.find_commit(oid) {
-        Ok(_) => Ok(true),
-        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
-        Err(error) => Err(git_err("review_commit", error)),
-    }
-}
-
 impl ReviewDiffFileEvidence {
     pub fn exact_tree_to_tree_review_inventory(
         repo_path: &str,
@@ -801,11 +790,7 @@ fn unexpected_callback_order(callback: &'static str) -> Error {
 }
 
 fn inventory_budget_error() -> Error {
-    Error::Diff {
-        detail: format!(
-            "review diff inventory exceeded the {MAX_REVIEW_DIFF_PATCH_BYTES}-byte budget"
-        ),
-    }
+    Error::ReviewDiffInventoryBudget { limit: MAX_REVIEW_DIFF_PATCH_BYTES }
 }
 
 fn review_evidence_bytes(content_bytes: usize, structure_bytes: usize) -> Result<usize, Error> {

@@ -108,3 +108,30 @@ fn snapshot_of_another_kind_is_rejected() -> Result<()> {
     assert!(ReadMarksDocument::from_snapshot(SECOND_PEER, &threads.snapshot()?).is_err());
     Ok(())
 }
+
+#[test]
+fn pruning_removes_only_the_anchors_the_predicate_selects() -> Result<()> {
+    let threads = ReviewThreadDocument::new(FIRST_PEER)?;
+    let at = |head: &str| {
+        let mut placed = anchor();
+        placed.anchor.head_oid = head.to_owned();
+        placed
+    };
+    threads.open_thread("t1", &at("h0"))?;
+    threads.add_thread_anchor("t1", &at("h1"))?;
+    threads.add_thread_anchor("t1", &at("h2"))?;
+    threads.open_thread("t2", &at("h0"))?;
+    let pruned = threads.prune_thread_anchors("t1", |head| Ok(head == "h0" || head == "h1"))?;
+    let open = threads.threads()?;
+    let heads = |id: &str| {
+        open.iter()
+            .find(|thread| thread.id == id)
+            .map(|thread| thread.anchors.iter().map(|a| a.anchor.head_oid.clone()).collect())
+            .unwrap_or_else(Vec::<String>::new)
+    };
+    assert_eq!(
+        (pruned, heads("t1"), heads("t2")),
+        (2, vec!["h2".to_owned()], vec!["h0".to_owned()])
+    );
+    Ok(())
+}

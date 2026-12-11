@@ -541,6 +541,7 @@ define_error_codes! {
     Error::StructuralHelperUnavailable { .. } => "structural_helper_unavailable", Internal,
     Error::StructuralHelperCleanup { .. } => "structural_helper_cleanup", Internal,
     Error::Diff { .. } => "diff", Internal,
+    Error::ReviewDiffInventoryBudget { .. } => "review_diff_inventory_budget", Refused,
     Error::WorktreeWipUnrelatedHistories => "worktree_wip_unrelated_histories", InvalidInput,
     Error::Staging { .. } => "staging", Internal,
     Error::StaleHunkSelection => "stale_hunk_selection", Conflict,

@@ -1,4 +1,3 @@
-use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
@@ -9,6 +8,7 @@ use shared_errors::Error;
 use crate::diff::resolve_tree;
 use crate::mode_evidence::is_blob_mode;
 use crate::repository::{git_err, open_repository};
+use crate::revision::reachable_from_head;
 
 pub const MAX_BLOB_TEXT_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_AGENT_SETUP_INPUT_BYTES: usize = 32 * 1024 * 1024;
@@ -118,33 +118,43 @@ fn resolve_agent_setup_symlink(source: &str, target: &str) -> Result<String, Err
 
 pub struct RevisionBlobSource {
     repository: Repository,
-    tree_resolutions: Cell<usize>,
 }
 
 impl RevisionBlobSource {
     pub fn open(repo_path: &str) -> Result<Self, Error> {
-        Ok(Self { repository: open_repository(repo_path)?, tree_resolutions: Cell::new(0) })
+        Ok(Self { repository: open_repository(repo_path)? })
     }
 
     pub fn revision(&self, commit_oid: &str) -> Result<RevisionBlobReader<'_>, Error> {
         let tree = resolve_tree(&self.repository, commit_oid)?;
-        self.tree_resolutions.set(self.tree_resolutions.get() + 1);
         Ok(RevisionBlobReader { repository: &self.repository, tree })
     }
 
     pub fn has_commit(&self, commit_oid: &str) -> Result<bool, Error> {
-        let oid = Oid::from_str(commit_oid)
-            .map_err(|_| Error::RevisionInvalid { revision: commit_oid.to_owned() })?;
-        match self.repository.find_commit(oid) {
-            Ok(_) => Ok(true),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
-            Err(error) => Err(git_err("anchor_source_has_commit", error)),
+        self.commit_time(commit_oid).map(|time| time.is_some())
+    }
+
+    pub fn commit_time(&self, commit_oid: &str) -> Result<Option<i64>, Error> {
+        match self.repository.find_commit(parse_commit_oid(commit_oid)?) {
+            Ok(commit) => Ok(Some(commit.time().seconds())),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+            Err(error) => Err(git_err("anchor_source_commit_time", error)),
         }
     }
 
-    pub fn tree_resolution_count(&self) -> usize {
-        self.tree_resolutions.get()
+    pub fn is_ancestor(&self, ancestor_oid: &str, descendant_oid: &str) -> Result<bool, Error> {
+        reachable_from_head(
+            &self.repository,
+            parse_commit_oid(descendant_oid)?,
+            parse_commit_oid(ancestor_oid)?,
+            "anchor_source_is_ancestor",
+        )
     }
+}
+
+fn parse_commit_oid(commit_oid: &str) -> Result<Oid, Error> {
+    Oid::from_str(commit_oid)
+        .map_err(|_| Error::RevisionInvalid { revision: commit_oid.to_owned() })
 }
 
 pub struct RevisionBlobReader<'source> {

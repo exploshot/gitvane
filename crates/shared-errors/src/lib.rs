@@ -552,6 +552,9 @@ pub enum Error {
     #[error("diff parse failed: {detail}")]
     Diff { detail: String },
 
+    #[error("review diff inventory exceeded the {limit}-byte budget")]
+    ReviewDiffInventoryBudget { limit: usize },
+
     #[error("worktree WIP and target revision have unrelated histories")]
     WorktreeWipUnrelatedHistories,
 

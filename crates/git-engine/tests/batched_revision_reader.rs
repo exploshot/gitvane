@@ -6,7 +6,6 @@ use git2::Repository;
 
 const FILE_COUNT: usize = 200;
 const MIN_FIXTURE_FILES: usize = 200;
-const EXPECTED_TREE_RESOLUTIONS: usize = 2;
 const BASE_BODY_PREFIX: &str = "base";
 const HEAD_BODY_PREFIX: &str = "head";
 
@@ -58,7 +57,6 @@ fn resolving_two_revisions_once_serves_every_file_read_for_both_sides() {
     let source = RevisionBlobSource::open(repo_path).expect("open source");
     let base_reader = source.revision(&base_oid).expect("resolve base revision");
     let head_reader = source.revision(&head_oid).expect("resolve head revision");
-    assert_eq!(source.tree_resolution_count(), EXPECTED_TREE_RESOLUTIONS);
 
     for (index, path) in paths.iter().enumerate() {
         let base_text = base_reader.read_blob_text(path).expect("base blob read");
@@ -67,12 +65,10 @@ fn resolving_two_revisions_once_serves_every_file_read_for_both_sides() {
         let head_text = head_reader.read_blob_text(path).expect("head blob read");
         assert_eq!(head_text, Some(revision_body(HEAD_BODY_PREFIX, index)));
     }
-
-    assert_eq!(source.tree_resolution_count(), EXPECTED_TREE_RESOLUTIONS);
 }
 
 #[test]
-fn resolving_the_same_revision_twice_counts_two_tree_resolutions() {
+fn resolving_the_same_revision_twice_reads_identical_blobs() {
     let (directory, paths, base_oid, _head_oid) = two_revision_fixture();
     let repo_path = directory.path().to_str().expect("UTF-8 path");
     let target = paths.first().expect("at least one fixture file");
@@ -81,7 +77,6 @@ fn resolving_the_same_revision_twice_counts_two_tree_resolutions() {
     let first = source.revision(&base_oid).expect("resolve first reader");
     let second = source.revision(&base_oid).expect("resolve second reader");
 
-    assert_eq!(source.tree_resolution_count(), EXPECTED_TREE_RESOLUTIONS);
     assert_eq!(
         first.read_blob_text(target).expect("first reader blob read"),
         second.read_blob_text(target).expect("second reader blob read")

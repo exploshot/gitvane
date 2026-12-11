@@ -28,6 +28,8 @@ mod author_round_trip;
 mod branch_hygiene;
 #[path = "../branch_integration_protocol.rs"]
 mod branch_integration_protocol;
+#[path = "../branch_review_reanchor.rs"]
+mod branch_review_reanchor;
 #[path = "../build_window.rs"]
 mod build_window;
 #[path = "../changelog.rs"]

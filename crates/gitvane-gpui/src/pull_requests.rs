@@ -14,6 +14,7 @@ use gitvane_core::inbox_filters::{
     upsert_saved_pr_inbox_filter_impl,
 };
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
+use gitvane_core::provider_commands::repository_browser_url;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
@@ -22,7 +23,10 @@ use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
+use providers::avatar::AvatarOrigin;
+use providers::contract::identity::{ProviderInstance, RepositoryLocator};
 use providers::contract::time::{Clock, SystemClock};
+use providers::transport::origin::InstanceOrigin;
 use providers::transport::run_background_pass;
 use shared_errors::{Error, Result};
 use shared_types::flow::FlowExecution;
@@ -232,6 +236,14 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move {
             analyse_multiplan_at_revision(environment.store(), &id, revision)
         })
+    }
+
+    pub fn multiplan_review_target(
+        &self,
+        identity: ProviderPrIdentity,
+    ) -> RuntimeFuture<ReviewTarget> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { resolve_review_target(&environment, identity).await })
     }
 
     pub fn multiplan_nearby(&self, id: String) -> RuntimeFuture<Vec<MultiplanPr>> {
@@ -563,6 +575,59 @@ pub async fn load_offline_marks(
         }
     }
     Ok(marks)
+}
+
+fn review_unresolved() -> Error {
+    Error::Validation { reason: copy::MULTIPLAN_REVIEW_UNRESOLVED.to_owned() }
+}
+async fn resolve_review_target(
+    environment: &ProviderEnvironment,
+    identity: ProviderPrIdentity,
+) -> Result<ReviewTarget> {
+    let account = environment
+        .provider()
+        .accounts()
+        .await?
+        .accounts
+        .into_iter()
+        .find(|account| account.provider_account_id == identity.provider_account_id)
+        .ok_or_else(review_unresolved)?;
+    let store = environment.store();
+    let repository = store
+        .find_provider_repository_by_remote_id(
+            store::RecordId::parse(&identity.provider_account_id)?,
+            identity.repository_remote_id.clone(),
+        )
+        .await?
+        .ok_or_else(review_unresolved)?;
+    let record = store
+        .find_pull_request_by_provider_repository_and_remote_id(
+            repository.id,
+            identity.remote_pull_request_id,
+        )
+        .await?
+        .ok_or_else(review_unresolved)?;
+    let instance = ProviderInstance::new(
+        account.kind,
+        account.deployment,
+        InstanceOrigin::parse(&account.api_origin)?,
+        InstanceOrigin::parse(&account.web_origin)?,
+    );
+    let web_url =
+        repository_browser_url(&instance, &RepositoryLocator::parse(&repository.full_path)?)?;
+    Ok(ReviewTarget {
+        connection_id: account.connection_id,
+        remote_id: identity.repository_remote_id,
+        full_path: repository.full_path,
+        avatar_origin: AvatarOrigin::for_connection(account.kind, &web_url),
+        web_url: Some(web_url),
+        can_write: None,
+        number: u64::try_from(record.number).map_err(|_| review_unresolved())?,
+        title: record.title,
+        state: None,
+        summary: None,
+        stack_designation: None,
+    })
 }
 
 async fn load_saved(store: &store::SqlStore) -> Result<SavedSnapshot> {

@@ -5,7 +5,9 @@ use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
-use super::{OfflineStateChanged, PullRequestPanel, RepositoryActionRequested};
+use super::{
+    OfflineStateChanged, PullRequestPanel, RepositoryActionRequested, ReviewRequested,
+};
 use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
@@ -488,6 +490,24 @@ impl PullRequestPanel {
         cx.notify();
     }
 
+    fn open_multiplan_review(&mut self, id: &str, cx: &mut Context<Self>) {
+        let identity = match self.multiplan.review_identity(id) {
+            Ok(Some(identity)) => identity,
+            Ok(None) => return self.pick_multiplan_pr(id, cx),
+            Err(error) => return self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
+        };
+        let resolving = self.runtime.multiplan_review_target(identity);
+        self.spawn_tracked(
+            copy::JOB_OPENING_MULTIPLAN_REVIEW,
+            resolving,
+            cx,
+            |panel, outcome, cx| match outcome {
+                Ok(target) => cx.emit(ReviewRequested(target)),
+                Err(error) => panel.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
+            },
+        );
+    }
+
     fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.multiplan.read_request().transpose() else {
             return;
@@ -530,7 +550,7 @@ impl PullRequestPanel {
         match pan_zoom_action(&mut self.multiplan.canvas, action) {
             Some(CanvasAction::DragEnd) => {
                 if let Some(id) = self.multiplan.end_graph_drag() {
-                    self.pick_multiplan_pr(&id, cx);
+                    self.open_multiplan_review(&id, cx);
                 }
             }
             Some(CanvasAction::Step(delta)) => self.multiplan.walk_graph(delta),

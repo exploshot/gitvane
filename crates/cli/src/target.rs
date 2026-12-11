@@ -1536,6 +1536,7 @@ impl Local {
             self.admission()?,
             self.scheduler.clone(),
             Arc::clone(&self.gate),
+            data_dir::app_data_dir()?,
         )?)
     }
 

@@ -4008,7 +4008,8 @@ impl RepositoryView {
         })
         .multiline_when(multiline, lines)
         .focus_now(self.composer_focus == Some(field))
-        .on_focus_action(&on_focus, field);
+        .on_focus_action(&on_focus, field)
+        .selector(id);
         match field {
             ComposerField::Summary | ComposerField::Description => input.embedded(),
             _ => input,

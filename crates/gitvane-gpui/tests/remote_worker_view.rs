@@ -17,18 +17,19 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, COMPOSER_SELECTOR, DEPENDENCIES_OPEN_ID,
-    DIFF_CLOSE_ID, GRAPH_BRANCH_NAME_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID,
-    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
-    MANAGEMENT_SUBTREE_FORM_ID, OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID,
+    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, COMPOSER_DESCRIPTION_ID, COMPOSER_SELECTOR,
+    COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DIFF_CLOSE_ID, GRAPH_BRANCH_NAME_ID, GRAPH_FIND_ID,
+    INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
+    MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID, OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID,
+    REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID,
     REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
-    SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU,
-    SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR, STACK_TOGGLE_ID,
-    SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR, VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR,
-    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id, command_run_id,
-    commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
-    toolbar_action_id, toolbar_menu_item_id, uncommitted_row_selector,
+    SIDEBAR_FILTER_ID, SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE,
+    SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR,
+    STACK_TOGGLE_ID, SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR, VIEW_HISTORY_ID,
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, WORKING_FILTER_ID,
+    command_options_id, command_run_id, commit_row_selector, management_action_id,
+    management_tab_id, ref_row_selector, toolbar_action_id, toolbar_menu_item_id,
+    uncommitted_row_selector,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -882,6 +883,7 @@ fn the_compact_toolbar_keeps_commit_branch_and_one_fetch_split_with_a_network_me
 #[test]
 fn the_branch_menu_lists_branch_and_operation_actions_and_new_branch_opens_the_inline_form() {
     let fixture = local_fixture();
+    commit_empty(fixture.repository.path(), "first");
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
@@ -939,6 +941,7 @@ fn the_toolbar_commit_button_reveals_the_inline_composer() {
 #[test]
 fn the_branch_button_opens_an_inline_form() {
     let fixture = local_fixture();
+    commit_empty(fixture.repository.path(), "first");
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
@@ -1036,6 +1039,7 @@ fn the_pull_subtree_arm_refuses_a_row_without_a_recorded_remote() {
 #[test]
 fn the_create_branch_arm_refuses_an_empty_name_to_the_message_centre() {
     let fixture = local_fixture();
+    commit_empty(fixture.repository.path(), "first");
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
@@ -1312,9 +1316,20 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     .chain(CommandKind::ALL.into_iter().flat_map(|kind| {
         [command_run_id(kind.slug()).to_string(), command_options_id(kind.slug()).to_string()]
     }))
+    .chain(
+        [
+            SIDEBAR_FILTER_ID,
+            GRAPH_FIND_ID,
+            WORKING_FILTER_ID,
+            COMPOSER_SUMMARY_ID,
+            COMPOSER_DESCRIPTION_ID,
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    )
     .filter(|selector| support::bounds(window, selector.clone()).is_some())
     .count();
-    assert!(required_stops >= 4 + 6 + 5 + 2 * CommandKind::ALL.len());
+    assert!(required_stops >= 4 + 6 + 5 + 5 + 2 * CommandKind::ALL.len());
     let mut visited = Vec::new();
     for _ in 0..TAB_PRESSES {
         window.simulate_keystrokes("tab");

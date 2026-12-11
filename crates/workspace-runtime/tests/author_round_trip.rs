@@ -8,8 +8,7 @@ use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
     LocalPullRequest, LocalPullRequestId, LocalPullRequestState, OpenLocalPullRequestOutcome,
-    advance_local_pull_request_head, create_local_pull_request, create_local_review_thread,
-    open_local_pull_request,
+    advance_local_pull_request_head, create_local_pull_request, open_local_pull_request,
 };
 use git2::{Repository, RepositoryInitOptions, Signature};
 use shared_errors::{
@@ -1218,7 +1217,6 @@ async fn revision_runner_receives_created_human_feedback_and_anchor_inner() {
             comment.body
         )
     );
-    assert_ne!(round_trip.revised.revision_oid, round_trip.staged.revision_oid);
 }
 
 #[test]

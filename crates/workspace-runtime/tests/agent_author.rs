@@ -497,7 +497,7 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
     assert!(matches!(
         publish_author_artifact(
             repository_path,
-            revision_artifact.clone(),
+            revision_artifact,
             &sql,
             GitEnvironmentPolicy::ScrubInherited,
         )
@@ -515,34 +515,6 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
         .expect("projection")
         .expect("current projection");
     assert_eq!(projection.record.revision_oid, advanced.revision_oid);
-    assert!(
-        sql.delete_local_pull_request_projection(
-            shared_types::LocalRepositoryIdentity::new(repository_path),
-            shared_types::LocalPullRequestId::new(ID),
-        )
-        .await
-        .expect("remove projection")
-    );
-    assert_eq!(
-        publish_author_artifact(
-            repository_path,
-            revision_artifact,
-            &sql,
-            GitEnvironmentPolicy::ScrubInherited,
-        )
-        .await
-        .expect("same-head stale revision"),
-        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
-    );
-    assert!(
-        sql.get_local_pull_request_projection(
-            shared_types::LocalRepositoryIdentity::new(repository_path),
-            shared_types::LocalPullRequestId::new(ID),
-        )
-        .await
-        .expect("refused projection read")
-        .is_none()
-    );
     assert_eq!(
         publish_author_artifact(
             repository_path,

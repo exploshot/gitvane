@@ -58,13 +58,16 @@ pub struct BranchReview {
     branch: String,
 }
 
-fn scoped_name<S: Schema>(root: &str, branch: &str) -> String {
-    let prefix = S::KIND.document_prefix();
+pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {
     let digits = git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH - prefix.len() - 1;
-    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(branch).finalize();
+    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
     let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
     name.truncate(prefix.len() + 1 + digits);
     name
+}
+
+fn scoped_name<S: Schema>(root: &str, branch: &str) -> String {
+    scoped_document_name(S::KIND.document_prefix(), root, branch)
 }
 
 fn split_anchor(anchor: &str) -> Result<(&str, &str)> {

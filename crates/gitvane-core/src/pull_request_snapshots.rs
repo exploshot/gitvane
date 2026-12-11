@@ -40,6 +40,7 @@ use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
 use crate::snapshot_quota::{offline_quota_bytes, pinned_review_keys};
 use crate::stack_submission::SubmissionConnection;
+use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 
 const MAX_SNAPSHOT_PAGES: usize = 100;
 const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
@@ -143,6 +144,16 @@ pub async fn execute_snapshot_operation(
             resolve_outbox_anchor(&target.store, &pull_request_id, &idempotency_key, resolution)
                 .await
                 .map(PullRequestSnapshotResult::OutboxTransitioned)
+        }
+        PullRequestSnapshotOperation::ThreadOpen { number, path, line, body } => {
+            open_local_thread(&target.store, linked, number, path, line, body)
+                .await
+                .map(PullRequestSnapshotResult::ThreadOpened)
+        }
+        PullRequestSnapshotOperation::ThreadPostBack { number, local_id } => {
+            post_back_local_thread(target.store, linked, caller, number, &local_id)
+                .await
+                .map(PullRequestSnapshotResult::ThreadPostedBack)
         }
         PullRequestSnapshotOperation::List => {
             let repository = linked.cached_repository(&target.store).await?;

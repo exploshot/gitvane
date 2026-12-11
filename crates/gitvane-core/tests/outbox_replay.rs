@@ -1,0 +1,206 @@
+use std::sync::Mutex;
+
+use gitvane_core::outbox_replay::{
+    AnchorFate, DeliveryPresence, OutboxProvider, SendOutcome, replay_outbox,
+};
+use gitvane_core::review_drafts::ReviewProviderFuture;
+use providers::contract::time::Clock;
+use shared_errors::Result;
+use shared_types::outbox::{
+    OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation, OutboxState,
+};
+use shared_types::provider::{
+    ProviderIssueCommentRequest, ProviderRepository, ProviderReviewAction, ProviderReviewSubmit,
+};
+use store::{
+    CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
+    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RecordId, RepositoryRecord,
+    StoredDeployment, StoredProviderKind,
+};
+
+const NOW: i64 = 1_700_000_000;
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MOVED_HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const COMMENT_KEY: &str = "comment-key";
+const APPROVE_KEY: &str = "approve-key";
+const ENQUEUED: usize = 2;
+
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn unix_seconds(&self) -> Result<i64> {
+        Ok(NOW)
+    }
+}
+
+struct FakeProvider {
+    sent: Mutex<Vec<String>>,
+}
+
+impl OutboxProvider for FakeProvider {
+    fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
+        Box::pin(async move {
+            self.sent.lock().expect("sent lock").push(entry.idempotency_key.clone());
+            Ok(SendOutcome::Confirmed)
+        })
+    }
+
+    fn delivery<'a>(
+        &'a self,
+        _entry: &'a OutboxEntry,
+    ) -> ReviewProviderFuture<'a, DeliveryPresence> {
+        Box::pin(async move { Ok(DeliveryPresence::Undetermined) })
+    }
+
+    fn anchor<'a>(
+        &'a self,
+        _entry: &'a OutboxEntry,
+        _current_head: &'a str,
+    ) -> ReviewProviderFuture<'a, AnchorFate> {
+        Box::pin(async move { Ok(AnchorFate::Unresolvable) })
+    }
+}
+
+fn repository() -> ProviderRepository {
+    ProviderRepository {
+        connection_id: "connection".to_owned(),
+        remote_id: "1".to_owned(),
+        full_path: "group/repository".to_owned(),
+        web_url: "https://github.com/group/repository".to_owned(),
+        can_write: true,
+    }
+}
+
+fn enqueue(key: &str, operation: OutboxOperation) -> OutboxEnqueue {
+    OutboxEnqueue { idempotency_key: key.to_owned(), expected_head: HEAD.to_owned(), operation }
+}
+
+async fn seeded(
+    directory: &std::path::Path,
+    state: PullRequestState,
+    head: &str,
+) -> (store::SqlStore, String) {
+    let sql = store::open_app_sql_store(directory).expect("fixture store");
+    sql.upsert_repository(RepositoryRecord {
+        id: RecordId::generate().expect("repository id"),
+        canonical_git_dir: LocalDirectoryPath::parse(directory.to_str().expect("path"))
+            .expect("git dir"),
+        display_name: "repository".to_owned(),
+        last_opened_at: NOW,
+        pinned_rank: None,
+    })
+    .await
+    .expect("repository stored");
+    let account_id = RecordId::generate().expect("account id");
+    sql.upsert_provider_account(ProviderAccountRecord {
+        id: account_id.clone(),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: ProviderHost::parse("github.com").expect("host"),
+        origin: providers::transport::origin::InstanceOrigin::parse("https://github.com")
+            .expect("origin")
+            .canonical(),
+        remote_account_id: "1".to_owned(),
+        credential_reference: CredentialReference::parse("keychain:github.com/1")
+            .expect("credential"),
+        login: None,
+    })
+    .await
+    .expect("account stored");
+    let provider_repository_id = RecordId::generate().expect("provider repository id");
+    sql.upsert_provider_repository(ProviderRepositoryRecord {
+        id: provider_repository_id.clone(),
+        provider_account_id: account_id,
+        remote_repository_id: "repository-1".to_owned(),
+        display_name: "repository".to_owned(),
+        full_path: "group/repository".to_owned(),
+    })
+    .await
+    .expect("provider repository stored");
+    let pull_request_id = RecordId::generate().expect("pull request id");
+    sql.upsert_pull_request(PullRequestRecord {
+        id: pull_request_id.clone(),
+        provider_repository_id,
+        remote_pull_request_id: "request-1".to_owned(),
+        number: 7,
+        title: "Review".to_owned(),
+        state,
+        head_oid: CommitOid::parse(head).expect("head"),
+        fetched_at: NOW,
+        base_oid: None,
+        author: None,
+        labels: None,
+        review_decision: None,
+        provider_updated_at: None,
+        facts: Default::default(),
+        display: Default::default(),
+    })
+    .await
+    .expect("pull request stored");
+    let key = pull_request_id.as_str().to_owned();
+    for (idempotency_key, operation) in [
+        (
+            COMMENT_KEY,
+            OutboxOperation::Comment(ProviderIssueCommentRequest {
+                repository: repository(),
+                number: 7,
+                body: "note".to_owned(),
+            }),
+        ),
+        (
+            APPROVE_KEY,
+            OutboxOperation::Review(ProviderReviewSubmit {
+                repository: repository(),
+                number: 7,
+                expected_head: HEAD.to_owned(),
+                action: ProviderReviewAction::Approve,
+                body: String::new(),
+            }),
+        ),
+    ] {
+        sql.enqueue_outbox(key.clone(), enqueue(idempotency_key, operation), NOW)
+            .await
+            .expect("operation queued");
+    }
+    (sql, key)
+}
+
+fn sent(provider: &FakeProvider) -> Vec<String> {
+    provider.sent.lock().expect("sent lock").clone()
+}
+
+#[tokio::test]
+async fn replay_twice_sends_once() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
+    let provider = FakeProvider { sent: Mutex::new(Vec::new()) };
+    let first = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("first replay");
+    let second = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("second replay");
+    assert_eq!(first.sent, [COMMENT_KEY, APPROVE_KEY]);
+    assert!(second.sent.is_empty());
+    assert_eq!(sent(&provider).len(), ENQUEUED);
+    assert!(sql.list_outbox(key).await.expect("outbox").is_empty());
+}
+
+#[tokio::test]
+async fn force_push_pauses_approve_but_sends_comment() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let (sql, key) = seeded(directory.path(), PullRequestState::Open, MOVED_HEAD).await;
+    let provider = FakeProvider { sent: Mutex::new(Vec::new()) };
+    let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
+    assert_eq!(sent(&provider), [COMMENT_KEY]);
+    assert_eq!(report.conflicts, [(APPROVE_KEY.to_owned(), OutboxConflictReason::ForcePushed)]);
+    let remaining = sql.list_outbox(key).await.expect("outbox");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].state, OutboxState::Conflict(OutboxConflictReason::ForcePushed));
+}
+
+#[tokio::test]
+async fn closed_pull_request_drops_approve() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let (sql, key) = seeded(directory.path(), PullRequestState::Merged, HEAD).await;
+    let provider = FakeProvider { sent: Mutex::new(Vec::new()) };
+    let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
+    assert_eq!(sent(&provider), [COMMENT_KEY]);
+    assert_eq!(report.conflicts, [(APPROVE_KEY.to_owned(), OutboxConflictReason::Closed)]);
+}

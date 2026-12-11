@@ -6,7 +6,7 @@ use crate::sql::error::bounded_value;
 const INVALID_LABEL: &str = "stored outbox state label is not a known variant";
 const UNLABELLED_STATE: &str = "outbox state has no stored label";
 
-const LABELS: [(OutboxState, &str); 7] = [
+const LABELS: [(OutboxState, &str); 10] = [
     (OutboxState::Queued, "drafting"),
     (OutboxState::Sending, "submitting"),
     (OutboxState::Uncertain, "unconfirmed"),
@@ -14,6 +14,9 @@ const LABELS: [(OutboxState, &str); 7] = [
     (OutboxState::Conflict(OutboxConflictReason::Discarded), "discarded"),
     (OutboxState::Conflict(OutboxConflictReason::HeadMoved), "conflict_head_moved"),
     (OutboxState::Conflict(OutboxConflictReason::Rejected), "conflict_rejected"),
+    (OutboxState::Conflict(OutboxConflictReason::OutdatedAnchor), "conflict_outdated_anchor"),
+    (OutboxState::Conflict(OutboxConflictReason::ForcePushed), "conflict_force_pushed"),
+    (OutboxState::Conflict(OutboxConflictReason::Closed), "conflict_closed"),
 ];
 
 pub fn serialize<S: Serializer>(

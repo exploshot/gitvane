@@ -1,0 +1,163 @@
+use providers::contract::time::Clock;
+use shared_errors::Error;
+use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
+use store::{PULL_REQUEST_TABLE, PullRequestRecord, PullRequestState, RecordId};
+
+use crate::review_drafts::ReviewProviderFuture;
+
+pub enum SendOutcome {
+    Confirmed,
+    Unconfirmed,
+    Rejected,
+}
+
+pub enum DeliveryPresence {
+    Delivered,
+    NotDelivered,
+    Undetermined,
+}
+
+pub enum AnchorFate {
+    Resolvable,
+    Unresolvable,
+}
+
+pub trait OutboxProvider {
+    fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome>;
+
+    fn delivery<'a>(&'a self, entry: &'a OutboxEntry)
+    -> ReviewProviderFuture<'a, DeliveryPresence>;
+
+    fn anchor<'a>(
+        &'a self,
+        entry: &'a OutboxEntry,
+        current_head: &'a str,
+    ) -> ReviewProviderFuture<'a, AnchorFate>;
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ReplayReport {
+    pub sent: Vec<String>,
+    pub conflicts: Vec<(String, OutboxConflictReason)>,
+    pub uncertain: Vec<String>,
+}
+
+const PULL_REQUEST_ABSENT: &str = "outbox replay found no synced pull request";
+
+fn conflict_reason(
+    entry: &OutboxEntry,
+    record: &PullRequestRecord,
+) -> Option<OutboxConflictReason> {
+    if !entry.operation.is_approval() {
+        return None;
+    }
+    if matches!(record.state, PullRequestState::Merged | PullRequestState::Closed) {
+        return Some(OutboxConflictReason::Closed);
+    }
+    (entry.expected_head != record.head_oid.as_str()).then_some(OutboxConflictReason::ForcePushed)
+}
+
+async fn move_entry(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    entry: &OutboxEntry,
+    next: OutboxState,
+) -> Result<(), Error> {
+    store
+        .transition_outbox(
+            entry.pull_request_id.clone(),
+            entry.idempotency_key.clone(),
+            entry.state,
+            next,
+            clock.unix_seconds()?,
+        )
+        .await?;
+    Ok(())
+}
+
+fn at(entry: &OutboxEntry, state: OutboxState) -> OutboxEntry {
+    OutboxEntry { state, ..entry.clone() }
+}
+
+pub async fn replay_outbox(
+    store: &store::SqlStore,
+    provider: &impl OutboxProvider,
+    clock: &dyn Clock,
+    pull_request_id: &str,
+) -> Result<ReplayReport, Error> {
+    let record =
+        store.find_pull_request(RecordId::parse(pull_request_id)?).await?.ok_or_else(|| {
+            Error::RecordNotFound {
+                table: PULL_REQUEST_TABLE,
+                detail: format!("{PULL_REQUEST_ABSENT}: {pull_request_id}"),
+            }
+        })?;
+    let entries = store.list_outbox(pull_request_id.to_owned()).await?;
+    let mut report = ReplayReport::default();
+    for entry in entries {
+        if matches!(entry.operation, OutboxOperation::ReviewDraft { .. }) {
+            continue;
+        }
+        let mut entry = entry;
+        if entry.state == OutboxState::Sending {
+            move_entry(store, clock, &entry, OutboxState::Uncertain).await?;
+            entry = at(&entry, OutboxState::Uncertain);
+        }
+        if entry.state == OutboxState::Uncertain {
+            match provider.delivery(&entry).await? {
+                DeliveryPresence::Delivered => {
+                    move_entry(store, clock, &entry, OutboxState::Sent).await?;
+                    report.sent.push(entry.idempotency_key);
+                    continue;
+                }
+                DeliveryPresence::NotDelivered => {
+                    move_entry(store, clock, &entry, OutboxState::Queued).await?;
+                    entry = at(&entry, OutboxState::Queued);
+                }
+                DeliveryPresence::Undetermined => {
+                    report.uncertain.push(entry.idempotency_key);
+                    break;
+                }
+            }
+        }
+        if entry.state != OutboxState::Queued {
+            continue;
+        }
+        let mut reason = conflict_reason(&entry, &record);
+        let head_moved = entry.expected_head != record.head_oid.as_str();
+        if reason.is_none() && head_moved && entry.operation.is_anchored() {
+            let fate = provider.anchor(&entry, record.head_oid.as_str()).await?;
+            if matches!(fate, AnchorFate::Unresolvable) {
+                reason = Some(OutboxConflictReason::OutdatedAnchor);
+            }
+        }
+        if let Some(reason) = reason {
+            move_entry(store, clock, &entry, OutboxState::Conflict(reason)).await?;
+            report.conflicts.push((entry.idempotency_key, reason));
+            continue;
+        }
+        move_entry(store, clock, &entry, OutboxState::Sending).await?;
+        let sending = at(&entry, OutboxState::Sending);
+        match provider.send(&sending).await {
+            Ok(SendOutcome::Confirmed) => {
+                move_entry(store, clock, &sending, OutboxState::Sent).await?;
+                report.sent.push(entry.idempotency_key);
+            }
+            Ok(SendOutcome::Rejected) => {
+                let rejected = OutboxState::Conflict(OutboxConflictReason::Rejected);
+                move_entry(store, clock, &sending, rejected).await?;
+                report.conflicts.push((entry.idempotency_key, OutboxConflictReason::Rejected));
+            }
+            Ok(SendOutcome::Unconfirmed) => {
+                move_entry(store, clock, &sending, OutboxState::Uncertain).await?;
+                report.uncertain.push(entry.idempotency_key);
+                break;
+            }
+            Err(failure) => {
+                move_entry(store, clock, &sending, OutboxState::Uncertain).await?;
+                return Err(failure);
+            }
+        }
+    }
+    Ok(report)
+}

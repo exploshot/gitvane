@@ -19,12 +19,6 @@ pub struct TrustedDevices {
     pub trusted: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum ChangeState {
-    Active,
-    Reverted,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeEdit {
     Link,
@@ -38,7 +32,7 @@ pub struct ChangeSummary {
     pub agent: Option<String>,
     pub operations: usize,
     pub reverts: Option<String>,
-    pub state: ChangeState,
+    pub reverted: bool,
 }
 
 fn rejected(reason: TeamDocumentRejection) -> Error {
@@ -57,7 +51,7 @@ fn summarize(graph: &AttributedGraph, change: &SignedChange) -> ChangeSummary {
         agent: change.attribution.agent.clone(),
         operations: change.ops.len(),
         reverts: change.reverts.map(|target| target.to_hex()),
-        state: if graph.is_reverted(id) { ChangeState::Reverted } else { ChangeState::Active },
+        reverted: graph.is_reverted(id),
     }
 }
 

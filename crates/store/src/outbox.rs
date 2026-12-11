@@ -105,10 +105,14 @@ fn require_transition(
             found: format!("{found:?}"),
         });
     }
-    if !expected.can_transition_to(next) {
+    require_allowed_transition(expected, next)
+}
+
+fn require_allowed_transition(from: OutboxState, to: OutboxState) -> Result<()> {
+    if !from.can_transition_to(to) {
         return Err(Error::OutboxTransitionRefused {
-            from: format!("{expected:?}"),
-            to: format!("{next:?}"),
+            from: format!("{from:?}"),
+            to: format!("{to:?}"),
         });
     }
     Ok(())
@@ -328,12 +332,7 @@ impl SqlStore {
                     found: format!("{:?}", current.state),
                 });
             }
-            require_transition(
-                &idempotency_key,
-                current.state,
-                current.state,
-                OutboxState::Queued,
-            )?;
+            require_allowed_transition(current.state, OutboxState::Queued)?;
             let entry = OutboxEntry {
                 expected_head: current_head.clone(),
                 operation: current.operation.resolve_anchor(resolution, &current_head)?,

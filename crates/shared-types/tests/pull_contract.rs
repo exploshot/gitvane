@@ -34,7 +34,8 @@ fn pull_contract_requires_explicit_policy_and_preserves_every_outcome_field() {
         rebase: None,
     };
     let value = serde_json::to_value(outcome).unwrap();
-    let keys: Vec<_> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    let mut keys: Vec<_> = value.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
     assert_eq!(keys.len(), 9);
     assert_eq!(
         keys,

@@ -979,7 +979,8 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         }
         PrCommand::Pin { number, token } => {
             let linked = linked_account(&sql, local).await?;
-            let connection = linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
+            let connection =
+                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             crate::commands::pr_snapshot::pin(local, &sql, &linked, connection, number).await
         }
         PrCommand::Unpin { number } => {
@@ -1004,7 +1005,8 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         }
         PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;
-            let connection = linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
+            let connection =
+                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let sql = Arc::clone(&sql);
             let result = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {

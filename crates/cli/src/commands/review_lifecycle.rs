@@ -182,7 +182,8 @@ pub async fn run(command: DraftLifecycleCommand, target: &Target) -> Result<Outp
             let request: SubmitReviewDraftRequest =
                 parse_payload(&payload, INVALID_RECONCILIATION)?;
             let linked = linked_account(&sql, local).await?;
-            let connection = linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
+            let connection =
+                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let sql = Arc::clone(&sql);
             let outcome = local
                 .stack_mutation(MutationInterruption::Unsupported, move |_canonical, context| {

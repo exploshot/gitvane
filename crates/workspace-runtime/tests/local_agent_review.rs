@@ -1,6 +1,6 @@
 use git_engine::{
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
-    LocalPullRequestId, LocalReviewAuthor, OpenLocalPullRequestOutcome, create_local_pull_request,
+    LocalPullRequestId, OpenLocalPullRequestOutcome, create_local_pull_request,
     open_local_pull_request,
 };
 use git2::{Oid, Repository, Signature, Time};
@@ -423,7 +423,10 @@ async fn fake_reviewer_pins_revision_and_accepts_only_validated_suggestion() {
         .expect("thread list");
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].anchor.file_path, FILE);
-    assert!(matches!(&threads[0].comments[0].author, LocalReviewAuthor::Agent { .. }));
+    assert!(matches!(
+        &threads[0].comments[0].author,
+        shared_types::LocalReviewAuthor::Agent { .. }
+    ));
     let stale = start_local_agent_review(&fake, &store, request).await.expect("stale review");
     assert!(matches!(
         stale,

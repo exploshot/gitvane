@@ -368,11 +368,13 @@ pub async fn run(
                         (Some(file_path), Some(line)) => {
                             threads.create(&shared_types::CreateLocalReviewThreadRequest {
                                 repository_path: path.to_owned(),
-                                local_pull_request_id: id.clone(),
+                                local_pull_request_id: shared_types::LocalPullRequestId::new(
+                                    id.as_str(),
+                                ),
                                 expected_revision_oid,
                                 thread_id: thread,
                                 comment_id,
-                                author: git_engine::LocalReviewAuthor::Human,
+                                author: shared_types::LocalReviewAuthor::Human,
                                 body,
                                 created_at,
                                 file_path,
@@ -387,11 +389,13 @@ pub async fn run(
                         (None, None) => {
                             threads.reply(&shared_types::ReplyLocalReviewThreadRequest {
                                 repository_path: path.to_owned(),
-                                local_pull_request_id: id.clone(),
+                                local_pull_request_id: shared_types::LocalPullRequestId::new(
+                                    id.as_str(),
+                                ),
                                 expected_revision_oid,
                                 thread_id: thread,
                                 comment_id,
-                                author: git_engine::LocalReviewAuthor::Human,
+                                author: shared_types::LocalReviewAuthor::Human,
                                 body,
                                 created_at,
                             })?

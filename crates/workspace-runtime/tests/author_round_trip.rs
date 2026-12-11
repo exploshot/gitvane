@@ -1275,12 +1275,12 @@ async fn accepted_round_trip_suggestion_is_persisted_after_reload_inner() {
     assert!(threads.iter().any(|thread| {
         thread.id == FEEDBACK_THREAD
             && thread.comments[0].body == FEEDBACK_BODY
-            && matches!(&thread.comments[0].author, LocalReviewAuthor::Human)
+            && matches!(&thread.comments[0].author, shared_types::LocalReviewAuthor::Human)
     }));
     assert!(threads.iter().any(|thread| {
         thread.id == report.suggestions[0].id
             && thread.anchor.file_path == FILE
-            && matches!(&thread.comments[0].author, LocalReviewAuthor::Agent { .. })
+            && matches!(&thread.comments[0].author, shared_types::LocalReviewAuthor::Agent { .. })
     }));
 }
 

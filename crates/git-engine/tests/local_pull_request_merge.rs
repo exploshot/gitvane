@@ -11,8 +11,8 @@ use git_engine::{
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
     SetLocalReviewThreadResolutionRequest, create_local_pull_request, create_local_review_thread,
     merge_local_pull_request, merge_local_pull_request_on_target,
-    merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
-    open_local_pull_request, set_local_review_thread_resolution,
+    merge_local_pull_request_on_target_with_rendezvous, open_local_pull_request,
+    set_local_review_thread_resolution,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use shared_errors::{Error, FlowRejection};

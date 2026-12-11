@@ -111,9 +111,11 @@ pub async fn open_local_thread(
     }
     let key = snapshot_key(linked, store, number).await?;
     let document = load_thread_document(store, &key).await?;
-    let author = linked.account.login.clone().ok_or(Error::ReviewRepository {
-        reason: ReviewRepositoryRejection::CredentialUnavailable,
-    })?;
+    let author = linked
+        .account
+        .login
+        .clone()
+        .ok_or(Error::Validation { reason: LOGIN_MISSING.to_owned() })?;
     let local_id = format!(
         "{:x}",
         Sha256::digest(format!("{path}\0{line}\0{body}\0{}", SystemClock.unix_seconds()?))

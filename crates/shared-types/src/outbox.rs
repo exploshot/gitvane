@@ -127,10 +127,16 @@ impl OutboxOperation {
         resolution: OutboxAnchorResolution,
         current_head: &str,
     ) -> shared_errors::Result<Self> {
-        let Self::Reply(request) = self else {
-            return Err(shared_errors::Error::Validation {
-                reason: NOT_AN_ANCHORED_REPLY.to_owned(),
-            });
+        let request = match self {
+            Self::Reply(request) => request,
+            Self::Comment(_) if resolution == OutboxAnchorResolution::SendAsGeneral => {
+                return Ok(self);
+            }
+            _ => {
+                return Err(shared_errors::Error::Validation {
+                    reason: NOT_AN_ANCHORED_REPLY.to_owned(),
+                });
+            }
         };
         Ok(match resolution {
             OutboxAnchorResolution::ReAnchor => Self::Reply(ProviderReplyRequest {

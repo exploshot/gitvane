@@ -4,14 +4,17 @@ use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
-use shared_types::outbox::{OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport};
+use shared_types::outbox::{
+    OutboxAnchorResolution, OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport,
+};
 use shared_types::provider::ProviderIssueCommentRequest;
 use team_docs::{ThreadComment, ThreadRecord};
 use workspace_runtime::pull_request_snapshot::read_pull_request_snapshot;
 use workspace_runtime::team_thread_mirror::{load_thread_document, persist_thread_document};
 
 use crate::cli_provider::LinkedAccount;
-use crate::outbox_provider::replay_repository_outbox;
+use crate::outbox_provider::replay_pull_request_outbox;
+use crate::outbox_replay::resolve_outbox_anchor;
 use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_request_snapshots::snapshot_key;
@@ -62,12 +65,22 @@ pub async fn post_back_local_thread(
         cached.full_path,
     );
     let idempotency_key = format!("{IDEMPOTENCY_PREFIX}:{local_id}");
-    let queued = store
+    let existing = store
         .list_outbox(pull_request_id.clone())
         .await?
         .into_iter()
-        .any(|entry| entry.idempotency_key == idempotency_key);
-    if !queued {
+        .find(|entry| entry.idempotency_key == idempotency_key);
+    if let Some(entry) = existing {
+        if matches!(entry.state, OutboxState::Conflict(_)) {
+            resolve_outbox_anchor(
+                &store,
+                &pull_request_id,
+                &idempotency_key,
+                OutboxAnchorResolution::SendAsGeneral,
+            )
+            .await?;
+        }
+    } else {
         store
             .enqueue_outbox(
                 pull_request_id.clone(),
@@ -86,7 +99,7 @@ pub async fn post_back_local_thread(
     }
     let environment = ProviderEnvironment::from_store(Arc::clone(&store), caller)?;
     let replayed =
-        replay_repository_outbox(&environment, repository, linked.account.id.as_str()).await;
+        replay_pull_request_outbox(&environment, repository, &pull_request_id, number).await;
     let sent =
         store.list_outbox(pull_request_id).await?.into_iter().any(|entry| {
             entry.idempotency_key == idempotency_key && entry.state == OutboxState::Sent

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use store::{SqlStore, list_team_changes, replace_team_snapshot};
+use store::{SqlStore, list_team_changes, merge_team_snapshot};
 use team_docs::{ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin};
 
 const THREAD_DOCUMENT_PREFIX: &str = "pr-threads";
@@ -69,19 +69,20 @@ pub fn persist_thread_document(
     document: &ThreadDocument,
 ) -> Result<()> {
     let name = thread_document_name(key);
-    for stored in list_team_changes(store, &name)? {
-        document.merge(&stored)?;
-    }
-    replace_team_snapshot(store, &name, &document.snapshot()?)
+    merge_team_snapshot(store, &name, |stored| {
+        for update in stored {
+            document.merge(update)?;
+        }
+        document.snapshot()
+    })
 }
 
 pub async fn mirror_pull_request_threads(
     store: &SqlStore,
     key: &PullRequestSnapshotKey,
-    provider: &str,
-    comments: &[ProviderReviewComment],
+    threads: &[ProviderThread],
 ) -> Result<()> {
     let document = load_thread_document(store, key).await?;
-    document.mirror_provider(&provider_threads(provider, comments)?)?;
+    document.mirror_provider(threads)?;
     persist_thread_document(store, key, &document)
 }

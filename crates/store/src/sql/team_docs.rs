@@ -1,6 +1,8 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
-use crate::engine::{RecordKey, TEAM_CHANGE_LOG, TEAM_TRUSTED_DEVICES, WriteSet};
+use crate::engine::{
+    RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_TRUSTED_DEVICES, WriteSet,
+};
 use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
@@ -56,24 +58,35 @@ pub fn append_team_change(
     })
 }
 
-pub fn replace_team_snapshot(store: &SqlStore, document: &str, snapshot: &[u8]) -> Result<()> {
+pub fn merge_team_snapshot(
+    store: &SqlStore,
+    document: &str,
+    mut merge: impl FnMut(&[Vec<u8>]) -> Result<Vec<u8>>,
+) -> Result<()> {
     identifier(document)?;
-    store.durable().put(
-        &TEAM_CHANGE_LOG,
-        &RecordKey::new().text(document).text(TEAM_SNAPSHOT_ID),
-        &snapshot.to_vec(),
-    )
+    let snapshot_key = RecordKey::new().text(document).text(TEAM_SNAPSHOT_ID);
+    store.durable().commit_optimistic(|snapshot| {
+        let expected = snapshot
+            .get(&TEAM_CHANGE_LOG, &snapshot_key)?
+            .map_or(RecordVersion::ABSENT, |record| record.version);
+        let merged = merge(&changes_in(snapshot, document)?)?;
+        let mut writes = WriteSet::new();
+        writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
+        Ok((writes, ()))
+    })
 }
 
-pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {
-    identifier(document)?;
-    let mut records = store
-        .durable()
-        .snapshot()?
+fn changes_in(snapshot: &Snapshot, document: &str) -> Result<Vec<Vec<u8>>> {
+    let mut records = snapshot
         .scan_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))?
         .into_iter()
         .map(|(_, record)| record)
         .collect::<Vec<_>>();
     records.sort_by_key(|record| record.version);
     Ok(records.into_iter().map(|record| record.value).collect())
+}
+
+pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {
+    identifier(document)?;
+    changes_in(&store.durable().snapshot()?, document)
 }

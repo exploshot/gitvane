@@ -12,20 +12,22 @@ use providers::transport::conditional::ConditionalFetch;
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
-use shared_types::outbox::{OutboxEntry, ReplayReport};
+use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
+use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::OfflineSyncer;
 use workspace_runtime::pull_request_snapshot::{
     SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
-    run_pull_request_snapshot_sync,
+    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    unpin_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
     SnapshotSyncReport,
 };
-use workspace_runtime::team_thread_mirror::mirror_pull_request_threads;
+use workspace_runtime::team_thread_mirror::{mirror_pull_request_threads, provider_threads};
 
 use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
@@ -43,6 +45,7 @@ const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page li
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
 const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
+const OUTBOX_ENTRY_NOT_IN_REPOSITORY: &str = "outbox entry does not belong to this repository";
 const COMMIT_COUNT_INVALID: &str = "pull request commit count exceeds the supported range";
 
 pub async fn snapshot_key(
@@ -89,6 +92,43 @@ pub async fn execute_snapshot_operation(
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
+        PullRequestSnapshotOperation::Pin { number } => {
+            pin_snapshot(target, linked, token, number).await.map(PullRequestSnapshotResult::Synced)
+        }
+        PullRequestSnapshotOperation::Unpin { number } => {
+            let key = snapshot_key(linked, &target.store, number).await?;
+            unpin_pull_request_snapshot(&target.store, key)
+                .await
+                .map(PullRequestSnapshotResult::Unpinned)
+        }
+        PullRequestSnapshotOperation::Read { number } => {
+            let key = snapshot_key(linked, &target.store, number).await?;
+            read_pull_request_snapshot(&target.store, key)
+                .await
+                .map(PullRequestSnapshotResult::Snapshot)
+        }
+        PullRequestSnapshotOperation::OutboxRetry { pull_request_id, idempotency_key } => {
+            transition_repository_outbox(
+                &target.store,
+                linked,
+                &pull_request_id,
+                &idempotency_key,
+                OutboxState::Queued,
+            )
+            .await
+            .map(PullRequestSnapshotResult::OutboxTransitioned)
+        }
+        PullRequestSnapshotOperation::OutboxDiscard { pull_request_id, idempotency_key } => {
+            transition_repository_outbox(
+                &target.store,
+                linked,
+                &pull_request_id,
+                &idempotency_key,
+                OutboxState::Conflict(OutboxConflictReason::Discarded),
+            )
+            .await
+            .map(PullRequestSnapshotResult::OutboxTransitioned)
+        }
         PullRequestSnapshotOperation::List => {
             list_snapshots(&target.store, linked).await.map(PullRequestSnapshotResult::List)
         }
@@ -101,6 +141,57 @@ pub async fn execute_snapshot_operation(
                 .map(PullRequestSnapshotResult::OutboxFlushed)
         }
     }
+}
+
+async fn pin_snapshot(
+    target: SnapshotServiceTarget,
+    linked: &LinkedAccount,
+    token: Option<ApiToken>,
+    number: u64,
+) -> Result<SnapshotSyncReport, Error> {
+    let key = snapshot_key(linked, &target.store, number).await?;
+    pin_pull_request_snapshot(
+        &target.store,
+        key,
+        linked.account.id.as_str().to_owned(),
+        SystemClock.unix_seconds()?,
+    )
+    .await?;
+    sync_snapshots(target, linked, token, Some(number)).await
+}
+
+async fn transition_repository_outbox(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    pull_request_id: &str,
+    idempotency_key: &str,
+    next: OutboxState,
+) -> Result<OutboxEntry, Error> {
+    let entry = list_repository_outbox(store, linked)
+        .await?
+        .into_iter()
+        .find(|entry| {
+            entry.pull_request_id == pull_request_id && entry.idempotency_key == idempotency_key
+        })
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::OUTBOX_TABLE,
+            detail: OUTBOX_ENTRY_NOT_IN_REPOSITORY.to_owned(),
+        })?;
+    if entry.state == OutboxState::Uncertain && next == OutboxState::Queued {
+        return Err(Error::OutboxTransitionRefused {
+            from: entry.state.to_string(),
+            to: next.to_string(),
+        });
+    }
+    store
+        .transition_outbox(
+            entry.pull_request_id,
+            entry.idempotency_key,
+            entry.state,
+            next,
+            SystemClock.unix_seconds()?,
+        )
+        .await
 }
 
 pub async fn list_snapshots(
@@ -213,6 +304,7 @@ pub async fn sync_pull_request_impl(
         connection: target.connection,
         app_data_dir: target.app_data_dir.clone(),
         number: key.number,
+        provider_account_id: account.id.as_str().to_owned(),
         fetched_threads: tokio::sync::Mutex::new(None),
     };
     let source = Arc::new(source);
@@ -225,17 +317,12 @@ pub async fn sync_pull_request_impl(
         SystemClock.unix_seconds()?,
     )
     .await?;
-    let comments = source.fetched_threads.lock().await.take();
-    let mirror_failure = match comments {
-        Some(comments) => mirror_pull_request_threads(
-            &target.store,
-            &key,
-            &status.manifest.provider_account_id,
-            &comments,
-        )
-        .await
-        .err()
-        .map(|error| error.to_string()),
+    let fetched = source.fetched_threads.lock().await.take();
+    let mirror_failure = match fetched {
+        Some(threads) => mirror_pull_request_threads(&target.store, &key, &threads)
+            .await
+            .err()
+            .map(|error| error.to_string()),
         None => None,
     };
     Ok(SyncedSnapshot { status, mirror_failure })
@@ -283,7 +370,8 @@ struct AdapterSnapshotSource {
     login: String,
     app_data_dir: PathBuf,
     number: u64,
-    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderReviewComment>>>,
+    provider_account_id: String,
+    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
 }
 
 fn into_snapshot_fetch<T, U>(
@@ -476,7 +564,8 @@ impl SnapshotSource for AdapterSnapshotSource {
                 Ok((page.items, page.next_cursor))
             })
             .await?;
-            *self.fetched_threads.lock().await = Some(comments.clone());
+            *self.fetched_threads.lock().await =
+                Some(provider_threads(&self.provider_account_id, &comments)?);
             Ok(comments)
         })
     }

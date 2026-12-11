@@ -99,6 +99,7 @@ pub use settings_file::{
 };
 mod pull_request_issue_links;
 mod pull_request_snapshot;
+pub use outbox::OUTBOX_TABLE;
 pub use pull_request_snapshot::PULL_REQUEST_SNAPSHOT_TABLE;
 mod pull_request_snapshot_bodies;
 pub use pull_request_snapshot_bodies::SnapshotBody;
@@ -203,8 +204,8 @@ pub use sql::local_agent_reviews::{
 #[cfg(feature = "test-fixtures")]
 pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::team_docs::{
-    append_team_change, list_team_changes, list_trusted_devices, replace_team_snapshot,
-    trust_device, untrust_device,
+    append_team_change, list_team_changes, list_trusted_devices, merge_team_snapshot, trust_device,
+    untrust_device,
 };
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,

@@ -1,20 +1,15 @@
 use std::sync::Arc;
 
-use gitvane_core::cli_provider::{HeadlessConnection, LinkedAccount};
+use gitvane_core::cli_provider::LinkedAccount;
 use gitvane_core::pull_request_snapshots::{
-    SnapshotServiceTarget, SnapshotSyncTarget, execute_snapshot_operation, snapshot_key,
-    sync_pull_request_impl,
+    SnapshotServiceTarget, execute_snapshot_operation, snapshot_key,
 };
 use gitvane_core::snapshot_quota::pull_request_snapshot_usage;
 use gitvane_core::team_thread_post_back::{open_local_thread, post_back_local_thread};
-use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
 use shared_errors::{Error, ErrorClass};
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
-use workspace_runtime::pull_request_snapshot::{
-    pin_pull_request_snapshot, read_pull_request_snapshot, unpin_pull_request_snapshot,
-};
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncReport,
 };
@@ -34,6 +29,7 @@ const SNAPSHOT_SYNC_COMMAND: &str = "pr.snapshot-sync";
 const OUTBOX_LIST_COMMAND: &str = "pr.outbox-list";
 const THREAD_OPEN_COMMAND: &str = "pr.thread-open";
 const THREAD_POST_BACK_COMMAND: &str = "pr.thread-post-back";
+const OUTBOX_TRANSITION_COMMAND: &str = "pr.outbox-transition";
 const OUTBOX_FLUSH_COMMAND: &str = "pr.outbox-flush";
 const REMOTE_TOKEN_REFUSED: &str =
     "a provider token cannot be sent to a remote host; the host uses its own credentials";
@@ -68,38 +64,6 @@ fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
         ));
     }
     text
-}
-
-pub async fn pin(
-    local: &Local,
-    store: &Arc<store::SqlStore>,
-    linked: &LinkedAccount,
-    connection: HeadlessConnection,
-    number: u64,
-) -> Result<Output, Failure> {
-    let key = snapshot_key(linked, store, number).await?;
-    pin_pull_request_snapshot(
-        store,
-        key.clone(),
-        linked.account.id.as_str().to_owned(),
-        SystemClock.unix_seconds()?,
-    )
-    .await?;
-    let synced = sync_pull_request_impl(
-        SnapshotSyncTarget {
-            scheduler: local.scheduler().clone(),
-            app_data_dir: data_dir::app_data_dir()?,
-            store: Arc::clone(store),
-            connection: Arc::new(connection),
-        },
-        key,
-    )
-    .await?;
-    let mut text = manifest_text(&synced.status);
-    if let Some(reason) = &synced.mirror_failure {
-        text.push_str(&format!("thread mirror failed {}\n", crate::views::sanitize(reason)));
-    }
-    Output::new(PIN_COMMAND, &synced.status, text)
 }
 
 fn service_target(
@@ -151,6 +115,28 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
     synced.chain(failed).chain(mirror_failed).collect()
 }
 
+fn pin_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
+    let PullRequestSnapshotResult::Synced(report) = result else {
+        return result_output(result);
+    };
+    let status = report.synced.first().ok_or_else(|| Error::RecordNotFound {
+        table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+        detail: NOT_PINNED.to_owned(),
+    })?;
+    let text = sync_text(&report);
+    Output::new(PIN_COMMAND, status, text)
+}
+
+fn operation_output(
+    operation: &PullRequestSnapshotOperation,
+    result: PullRequestSnapshotResult,
+) -> Result<Output, Failure> {
+    match operation {
+        PullRequestSnapshotOperation::Pin { .. } => pin_output(result),
+        _ => result_output(result),
+    }
+}
+
 fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
     match result {
         PullRequestSnapshotResult::Synced(report) => {
@@ -171,6 +157,22 @@ fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
                     })),
             }
         }
+        PullRequestSnapshotResult::Unpinned(removed) => {
+            let text = if removed { UNPINNED_TEXT } else { ALREADY_UNPINNED_TEXT };
+            Output::new(UNPIN_COMMAND, &removed, text.to_owned())
+        }
+        PullRequestSnapshotResult::Snapshot(status) => {
+            let status = status.ok_or_else(|| Error::RecordNotFound {
+                table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+                detail: NOT_PINNED.to_owned(),
+            })?;
+            Output::new(SNAPSHOT_COMMAND, &status, manifest_text(&status))
+        }
+        PullRequestSnapshotResult::OutboxTransitioned(entry) => Output::new(
+            OUTBOX_TRANSITION_COMMAND,
+            &entry,
+            outbox_text(std::slice::from_ref(&entry)),
+        ),
         PullRequestSnapshotResult::List(statuses) => Output::new(
             SNAPSHOT_LIST_COMMAND,
             &statuses,
@@ -193,7 +195,8 @@ pub async fn operate_remote(
     if token.selected() {
         return Err(Error::Validation { reason: REMOTE_TOKEN_REFUSED.to_owned() }.into());
     }
-    result_output(target.pull_request_snapshot(operation).await?)
+    let result = target.pull_request_snapshot(operation.clone()).await?;
+    operation_output(&operation, result)
 }
 
 pub async fn operate_local(
@@ -209,21 +212,10 @@ pub async fn operate_local(
         &linked,
         token,
         SpendCaller::Cli,
-        operation,
+        operation.clone(),
     )
     .await?;
-    result_output(result)
-}
-
-pub async fn unpin(
-    store: &store::SqlStore,
-    linked: &LinkedAccount,
-    number: u64,
-) -> Result<Output, Failure> {
-    let removed =
-        unpin_pull_request_snapshot(store, snapshot_key(linked, store, number).await?).await?;
-    let text = if removed { UNPINNED_TEXT } else { ALREADY_UNPINNED_TEXT };
-    Output::new(UNPIN_COMMAND, &removed, text.to_owned())
+    operation_output(&operation, result)
 }
 
 pub async fn thread_open(
@@ -248,20 +240,6 @@ pub async fn thread_post_back(
         post_back_local_thread(Arc::clone(store), linked, SpendCaller::Cli, number, local_id)
             .await?;
     Output::new(THREAD_POST_BACK_COMMAND, &report, replay_text(&report))
-}
-
-pub async fn snapshot(
-    store: &store::SqlStore,
-    linked: &LinkedAccount,
-    number: u64,
-) -> Result<Output, Failure> {
-    let manifest = read_pull_request_snapshot(store, snapshot_key(linked, store, number).await?)
-        .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-            detail: NOT_PINNED.to_owned(),
-        })?;
-    Output::new(SNAPSHOT_COMMAND, &manifest, manifest_text(&manifest))
 }
 
 pub async fn usage(

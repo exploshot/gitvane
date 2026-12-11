@@ -506,10 +506,19 @@ fn local_check_remote_operation_rejects_caller_repository_path() {
 
 #[test]
 fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
-    use shared_types::outbox::ReplayReport;
+    use shared_types::outbox::{OutboxEntry, OutboxOperation, OutboxState, ReplayReport};
     use workspace_runtime::pull_request_snapshot_remote::{
         PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
         SnapshotSyncReport,
+    };
+
+    let entry = || OutboxEntry {
+        pull_request_id: "pr".to_owned(),
+        idempotency_key: "key".to_owned(),
+        expected_head: "head".to_owned(),
+        operation: OutboxOperation::ReviewDraft { review_draft_id: "draft".to_owned() },
+        state: OutboxState::Queued,
+        enqueued_at: 1,
     };
 
     let operations = [
@@ -520,6 +529,37 @@ fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
                 failed: vec![SnapshotSyncFailure { number: 7, reason: "closed".to_owned() }],
                 mirror_failed: Vec::new(),
             }),
+            false,
+        ),
+        (
+            PullRequestSnapshotOperation::Pin { number: 7 },
+            PullRequestSnapshotResult::Synced(SnapshotSyncReport::default()),
+            false,
+        ),
+        (
+            PullRequestSnapshotOperation::Unpin { number: 7 },
+            PullRequestSnapshotResult::Unpinned(true),
+            false,
+        ),
+        (
+            PullRequestSnapshotOperation::Read { number: 7 },
+            PullRequestSnapshotResult::Snapshot(None),
+            true,
+        ),
+        (
+            PullRequestSnapshotOperation::OutboxRetry {
+                pull_request_id: "pr".to_owned(),
+                idempotency_key: "key".to_owned(),
+            },
+            PullRequestSnapshotResult::OutboxTransitioned(entry()),
+            false,
+        ),
+        (
+            PullRequestSnapshotOperation::OutboxDiscard {
+                pull_request_id: "pr".to_owned(),
+                idempotency_key: "key".to_owned(),
+            },
+            PullRequestSnapshotResult::OutboxTransitioned(entry()),
             false,
         ),
         (PullRequestSnapshotOperation::List, PullRequestSnapshotResult::List(Vec::new()), true),

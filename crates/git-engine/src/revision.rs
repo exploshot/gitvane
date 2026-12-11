@@ -11,6 +11,7 @@ const IS_ANCESTOR: &str = "is_ancestor";
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 const OID_HEX_LENGTH: usize = 40;
 const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
+const FIRST_PARENT_ROOT: &str = "first_parent_root";
 const FIRST_PARENT_WALK: &str = "first_parent_window";
 const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
 
@@ -71,6 +72,17 @@ pub(crate) fn revparse_peeled<'repo>(
 pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
     Ok(revparse_peeled(&repo, revision, ObjectType::Commit)?.id().to_string())
+}
+
+pub fn first_parent_root(repo_path: &str, revision: &str) -> Result<String, Error> {
+    let repo = open_repository(repo_path)?;
+    let mut commit = revparse_peeled(&repo, revision, ObjectType::Commit)?
+        .into_commit()
+        .map_err(|_| Error::RevisionNotCommit { revision: revision.to_owned() })?;
+    while commit.parent_count() > 0 {
+        commit = commit.parent(0).map_err(|error| git_err(FIRST_PARENT_ROOT, error))?;
+    }
+    Ok(commit.id().to_string())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

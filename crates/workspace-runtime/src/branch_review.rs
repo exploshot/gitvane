@@ -5,14 +5,11 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
-use team_docs::{ReviewStateDocument, ReviewThreadDocument, ReviewVerdict};
+use team_docs::{ReviewState, ReviewThreadDocument, ReviewVerdict, Schema, TeamDocument, Threads};
 
 use crate::repository_scope::RepositoryAdmission;
-use crate::team_document_sync::repository_key;
 use crate::team_identity::device_identity;
 
-const THREADS_PREFIX: &str = "branch-review-threads";
-const STATE_PREFIX: &str = "branch-review-state";
 const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const ANCHOR_SEPARATOR: char = ':';
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
@@ -52,13 +49,13 @@ pub struct BranchReviewSnapshot {
 
 pub struct BranchReview {
     store: SqlStore,
-    repository: String,
+    root: String,
     path: String,
     branch: String,
 }
 
-fn scoped_name(prefix: &str, repository: &str, branch: &str) -> String {
-    format!("{prefix}/{:x}/{branch}", Sha256::digest(repository.as_bytes()))
+fn scoped_name<S: Schema>(root: &str, branch: &str) -> String {
+    format!("{}/{:x}/{branch}", S::KIND.document_prefix(), Sha256::digest(root.as_bytes()))
 }
 
 fn digest_id(parts: &[&str]) -> Result<String> {
@@ -86,7 +83,8 @@ impl BranchReview {
             .to_str()
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
             .to_owned();
-        Ok(Self { store, repository: repository_key(admission)?, path, branch: branch.to_owned() })
+        let root = git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))?;
+        Ok(Self { store, root, path, branch: branch.to_owned() })
     }
 
     pub fn head(&self) -> Result<String> {
@@ -97,7 +95,7 @@ impl BranchReview {
         let head = self.head()?;
         let mut threads = Vec::new();
         let mut stale_threads = 0;
-        for thread in self.load_threads()?.threads()? {
+        for thread in self.load::<Threads>()?.threads()? {
             let (bound, place) = thread
                 .anchor
                 .split_once(ANCHOR_SEPARATOR)
@@ -122,7 +120,7 @@ impl BranchReview {
             });
         }
         let verdicts = self
-            .load_state()?
+            .load::<ReviewState>()?
             .verdicts(&head)?
             .into_iter()
             .map(|(reviewer, verdict)| BranchReviewVerdict { reviewer, verdict: verdict.as_str() })
@@ -145,36 +143,36 @@ impl BranchReview {
         let author = self.reviewer()?;
         let thread = digest_id(&[&head, &anchor, &author])?;
         let comment = digest_id(&[&thread, &author, body])?;
-        let document = self.load_threads()?;
+        let document = self.load::<Threads>()?;
         document.open_thread(&thread, &anchor)?;
         document.add_comment(&thread, &comment, &author, body)?;
-        self.persist_threads(&document)?;
+        self.persist(&document)?;
         Ok(thread)
     }
 
     pub async fn reply(&self, thread: &str, body: &str) -> Result<String> {
         let author = self.reviewer()?;
         let comment = digest_id(&[thread, &author, body])?;
-        let document = self.load_threads()?;
+        let document = self.load::<Threads>()?;
         self.require_current_thread(&document, thread)?;
         document.add_comment(thread, &comment, &author, body)?;
-        self.persist_threads(&document)?;
+        self.persist(&document)?;
         Ok(comment)
     }
 
     pub async fn set_resolved(&self, thread: &str, resolved: bool) -> Result<()> {
-        let document = self.load_threads()?;
+        let document = self.load::<Threads>()?;
         self.require_current_thread(&document, thread)?;
         document.set_resolved(thread, resolved)?;
-        self.persist_threads(&document)
+        self.persist(&document)
     }
 
     pub async fn set_verdict(&self, verdict: ReviewVerdict) -> Result<()> {
         let head = self.head()?;
         let reviewer = self.reviewer()?;
-        let document = self.load_state()?;
+        let document = self.load::<ReviewState>()?;
         document.set_verdict(&reviewer, &head, verdict)?;
-        self.persist_state(&document)
+        self.persist(&document)
     }
 
     fn require_current_thread(&self, document: &ReviewThreadDocument, thread: &str) -> Result<()> {
@@ -194,36 +192,17 @@ impl BranchReview {
         Ok(device_identity(&self.store)?.device_id)
     }
 
-    fn load_threads(&self) -> Result<ReviewThreadDocument> {
-        let name = scoped_name(THREADS_PREFIX, &self.repository, &self.branch);
-        let document = ReviewThreadDocument::new(fresh_team_document_peer()?)?;
+    fn load<S: Schema>(&self) -> Result<TeamDocument<S>> {
+        let name = scoped_name::<S>(&self.root, &self.branch);
+        let document = TeamDocument::new(fresh_team_document_peer()?)?;
         for stored in list_team_changes(&self.store, &name)? {
             document.merge(&stored)?;
         }
         Ok(document)
     }
 
-    fn load_state(&self) -> Result<ReviewStateDocument> {
-        let name = scoped_name(STATE_PREFIX, &self.repository, &self.branch);
-        let document = ReviewStateDocument::new(fresh_team_document_peer()?)?;
-        for stored in list_team_changes(&self.store, &name)? {
-            document.merge(&stored)?;
-        }
-        Ok(document)
-    }
-
-    fn persist_threads(&self, document: &ReviewThreadDocument) -> Result<()> {
-        let name = scoped_name(THREADS_PREFIX, &self.repository, &self.branch);
-        merge_team_snapshot(&self.store, &name, |stored| {
-            for update in stored {
-                document.merge(update)?;
-            }
-            document.snapshot()
-        })
-    }
-
-    fn persist_state(&self, document: &ReviewStateDocument) -> Result<()> {
-        let name = scoped_name(STATE_PREFIX, &self.repository, &self.branch);
+    fn persist<S: Schema>(&self, document: &TeamDocument<S>) -> Result<()> {
+        let name = scoped_name::<S>(&self.root, &self.branch);
         merge_team_snapshot(&self.store, &name, |stored| {
             for update in stored {
                 document.merge(update)?;

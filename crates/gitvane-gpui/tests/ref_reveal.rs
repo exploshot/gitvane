@@ -582,12 +582,14 @@ fn a_reveal_superseded_during_a_reload_and_a_view_closed_mid_reveal_leave_no_job
         |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
         "the reload never arrived",
     );
+    mounted.scroll_until_visible(&local, -SCROLL_PIXELS);
     click_support::click(mounted.cx, commit_row_selector(&local));
     mounted.wait_until(
         |mounted| mounted.active_jobs() == 0,
         "a superseded reload reveal left a job running",
     );
-    assert_eq!(mounted.selected(), Some(local));
+    let diagnostic = mounted.diagnostic();
+    assert_eq!(mounted.selected(), Some(local), "{diagnostic}");
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.close_repository();
     mounted.wait_until(

@@ -765,7 +765,10 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
-            LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => return,
+            LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => {
+                self.pending.insert(LoadKind::Repository);
+                return;
+            }
             LoadEffect::Failed(detail) | LoadEffect::Superseded(detail) => {
                 push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);
                 RepositoryState::Failed(detail)
@@ -1380,15 +1383,26 @@ impl RepositoryView {
         let since = self.watch_refresh.as_ref().map_or_else(Instant::now, |(since, _)| *since);
         let wait = theme::WATCH_REFRESH_DEBOUNCE
             .min(theme::WATCH_REFRESH_MAX_WAIT.saturating_sub(since.elapsed()));
+        let settled = self.runtime.settle(wait);
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(wait).await;
+            let outcome = settled.await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if let Some((_, task)) = view.watch_refresh.take() {
                         task.detach();
                     }
-                    view.refresh(cx);
-                    cx.emit(RepositoryEvent::WorkingTreeChanged);
+                    match outcome {
+                        Ok(()) => {
+                            view.refresh(cx);
+                            cx.emit(RepositoryEvent::WorkingTreeChanged);
+                        }
+                        Err(error) => push_note(
+                            &view.messages,
+                            copy::REPOSITORY_WATCH_FAILED,
+                            Some(error.to_string()),
+                            cx,
+                        ),
+                    }
                 });
             }
         });

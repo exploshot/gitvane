@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use crate::instrumentation::{
     GRAPH_PAGE_DONE_OPERATION, REPOSITORY_BRANCH_REFS_READ_EVENT, REPOSITORY_LOAD_STARTED_EVENT,
@@ -3860,6 +3861,13 @@ impl RepositoryRuntime {
                 .load(path, ReadOperation::ReviewFiles { base_oid, head_oid })
                 .await?
                 .into_review_files()
+        })
+    }
+
+    pub fn settle(&self, wait: Duration) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            tokio::time::sleep(wait).await;
+            Ok(())
         })
     }
 

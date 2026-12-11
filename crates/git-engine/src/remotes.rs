@@ -1432,6 +1432,7 @@ pub(crate) fn push_commit_to_url(
     let DetachedPush { repo_path, url, oid, destination_ref, environment } = push;
     let branch_name = destination_ref
         .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+        .or_else(|| destination_ref.strip_prefix(crate::team_document_refs::LOCAL_REF_PREFIX))
         .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH_NAME.to_owned() })?;
     let oid_text = oid.to_string();
     if ssh_transport::is_ssh(url)? {
@@ -1703,7 +1704,7 @@ fn local_tag_target(repo: &Repository, tag_name: &str) -> Result<(String, Oid, b
     Ok((tag_ref, oid, true))
 }
 
-fn effective_remote_url(
+pub(crate) fn effective_remote_url(
     repo: &Repository,
     repo_path: &str,
     remote_name: &str,

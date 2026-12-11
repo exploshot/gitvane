@@ -5,10 +5,11 @@ use super::repository_pull_requests::sync_control;
 use crate::atoms::{ActionHandler, TooltipExt, action_click, muted_text};
 use crate::copy;
 use crate::element_ids::{
-    PR_FILTERS_ID, PR_HEADER_SORT_ID, REPO_PR_PLAN_STACK_ID, REPO_PR_VIEW_NAME_ID,
-    REPO_PR_VIEW_NAMING_CANCEL_ID, REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID,
-    REPO_PR_VIEW_SAVE_ID, repo_pr_facet_id, repo_pr_facet_option_id, repo_pr_state_id,
-    repo_pr_view_id, repo_pr_view_remove_id, repo_pr_view_teams_unknown_id,
+    PR_FILTERS_ID, PR_HEADER_SORT_ID, REPO_PR_PLAN_STACK_ID, REPO_PR_TAKE_MARKED_OFFLINE_ID,
+    REPO_PR_TAKE_REPOSITORY_OFFLINE_ID, REPO_PR_VIEW_NAME_ID, REPO_PR_VIEW_NAMING_CANCEL_ID,
+    REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID, REPO_PR_VIEW_SAVE_ID,
+    repo_pr_facet_id, repo_pr_facet_option_id, repo_pr_state_id, repo_pr_view_id,
+    repo_pr_view_remove_id, repo_pr_view_teams_unknown_id,
 };
 use crate::model::{
     NO_COUNTS, PrFacet, PrListSort, PullRequestStateFilter, RepositoryPullRequestsAction,
@@ -203,6 +204,24 @@ fn overflow(
     model: &RepositoryPullRequestsModel,
     on_action: &Handler,
 ) -> HeaderOverflow<RepositoryPullRequestsAction> {
+    let marked = (!model.marked().is_empty()).then(|| OverflowItem {
+        id: SharedString::from(REPO_PR_TAKE_MARKED_OFFLINE_ID),
+        label: SharedString::from(copy::PR_TAKE_MARKED_OFFLINE),
+        selected: None,
+        on_click: Box::new(action_click(
+            on_action,
+            RepositoryPullRequestsAction::TakeMarkedOffline,
+        )),
+    });
+    let repository = model.repository().is_some().then(|| OverflowItem {
+        id: SharedString::from(REPO_PR_TAKE_REPOSITORY_OFFLINE_ID),
+        label: SharedString::from(copy::PR_TAKE_REPOSITORY_OFFLINE),
+        selected: None,
+        on_click: Box::new(action_click(
+            on_action,
+            RepositoryPullRequestsAction::TakeRepositoryOffline,
+        )),
+    });
     HeaderOverflow {
         items: vec![
             OverflowItem {
@@ -223,7 +242,11 @@ fn overflow(
                     RepositoryPullRequestsAction::PlanStack,
                 )),
             },
-        ],
+        ]
+        .into_iter()
+        .chain(marked)
+        .chain(repository)
+        .collect(),
         open: model.facet_open() == Some(PrFacet::Overflow),
         actions: menu(Some(PrFacet::Overflow)),
     }

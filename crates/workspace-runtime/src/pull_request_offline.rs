@@ -98,6 +98,29 @@ pub async fn resolve_offline_key(
     Ok(PullRequestSnapshotKey { provider_repository_id: repository.id.as_str().to_owned(), number })
 }
 
+pub async fn repository_offline_selections(
+    store: &store::SqlStore,
+    provider_account_id: &str,
+    repository_remote_id: &str,
+) -> Result<Vec<OfflineSelection>, Error> {
+    let repository =
+        find_offline_repository(store, provider_account_id, repository_remote_id).await?;
+    store
+        .list_pull_requests(repository.id)
+        .await?
+        .into_iter()
+        .map(|record| {
+            let number = u64::try_from(record.number)
+                .map_err(|_| Error::Validation { reason: NUMBER_INVALID.to_owned() })?;
+            Ok(OfflineSelection {
+                provider_account_id: provider_account_id.to_owned(),
+                repository_remote_id: repository_remote_id.to_owned(),
+                pull_request: OfflinePullRequestRef::Number(number),
+            })
+        })
+        .collect()
+}
+
 async fn pin_and_sync(
     store: &store::SqlStore,
     syncer: &dyn OfflineSyncer,

@@ -37,6 +37,7 @@ use shared_types::multiplan::{
 };
 use shared_types::outbox::{OutboxConflictReason, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
@@ -55,7 +56,7 @@ use workspace_runtime::multiplan_imports::{
 use workspace_runtime::multiplan_questions::ask_question;
 use workspace_runtime::pull_request_offline::{
     OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection,
-    find_offline_repository, release_offline, take_offline,
+    find_offline_repository, release_offline, repository_offline_selections, take_offline,
 };
 use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
 
@@ -104,18 +105,23 @@ impl ProviderRequestMode {
 pub enum OfflineSet {
     Selections(Vec<OfflineSelection>),
     ReviewTargets(Vec<ReviewTarget>),
+    Repository(ProviderRepository),
 }
 
 impl OfflineSet {
-    async fn resolve(self, provider: &ProviderService) -> (Vec<OfflineSelection>, Vec<Error>) {
+    async fn resolve(
+        self,
+        environment: &ProviderEnvironment,
+    ) -> (Vec<OfflineSelection>, Vec<Error>) {
         let targets = match self {
             Self::Selections(selections) => return (selections, Vec::new()),
+            Self::Repository(repository) => return repository_set(environment, repository).await,
             Self::ReviewTargets(targets) => targets,
         };
         let mut selections = Vec::with_capacity(targets.len());
         let mut failed = Vec::new();
         for target in targets {
-            match provider.connected_account_id(&target.connection_id).await {
+            match environment.provider().connected_account_id(&target.connection_id).await {
                 Some(provider_account_id) => selections.push(OfflineSelection {
                     provider_account_id,
                     repository_remote_id: target.remote_id,
@@ -127,6 +133,40 @@ impl OfflineSet {
         }
         (selections, failed)
     }
+}
+
+async fn repository_set(
+    environment: &ProviderEnvironment,
+    repository: ProviderRepository,
+) -> (Vec<OfflineSelection>, Vec<Error>) {
+    let Some(account) =
+        environment.provider().connected_account_id(&repository.connection_id).await
+    else {
+        return (
+            Vec::new(),
+            vec![Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }],
+        );
+    };
+    match repository_offline_selections(environment.store(), &account, &repository.remote_id).await
+    {
+        Ok(selections) => (selections, Vec::new()),
+        Err(error) => (Vec::new(), vec![error]),
+    }
+}
+
+pub async fn take_offline_set(
+    environment: &ProviderEnvironment,
+    syncer: &ProviderOfflineSyncer,
+    set: OfflineSet,
+) -> Result<OfflineReport> {
+    let (selections, unresolved) = set.resolve(environment).await;
+    let mut report = if selections.is_empty() && !unresolved.is_empty() {
+        OfflineReport { failed: Vec::new() }
+    } else {
+        take_offline(environment.store(), syncer, selections, now_seconds()?).await?
+    };
+    report.failed.extend(unresolved);
+    Ok(report)
 }
 
 pub struct PullRequestRuntime {
@@ -296,17 +336,7 @@ impl PullRequestRuntime {
     pub fn take_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineReport> {
         let syncer = self.offline_syncer();
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move {
-            let syncer = syncer?;
-            let (selections, unresolved) = set.resolve(environment.provider()).await;
-            let mut report = if selections.is_empty() && !unresolved.is_empty() {
-                OfflineReport { failed: Vec::new() }
-            } else {
-                take_offline(environment.store(), &syncer, selections, now_seconds()?).await?
-            };
-            report.failed.extend(unresolved);
-            Ok(report)
-        })
+        run_on(&self.handle, async move { take_offline_set(&environment, &syncer?, set).await })
     }
 
     pub fn offline_marks(
@@ -320,7 +350,7 @@ impl PullRequestRuntime {
     pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let (selections, unresolved) = set.resolve(environment.provider()).await;
+            let (selections, unresolved) = set.resolve(&environment).await;
             let mut release = if selections.is_empty() && !unresolved.is_empty() {
                 OfflineRelease { released: 0, failed: Vec::new() }
             } else {

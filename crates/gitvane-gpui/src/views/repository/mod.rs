@@ -88,9 +88,9 @@ use crate::model::{
     WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
     WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
     current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, scroll_into_view, short_oid, sidebar_sections, sidebar_stops, stash_label,
-    tracker_index, unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts,
-    worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
+    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
@@ -245,7 +245,7 @@ pub struct RepositoryView {
     shown_stash: Option<StashPreview>,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
-    window_height_px: f32,
+    graph_viewport_px: f32,
     reveal_generation: u64,
     reveal_retries: u32,
     revealing: Option<String>,
@@ -444,7 +444,7 @@ impl RepositoryView {
             shown_stash: None,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
-            window_height_px: 0.0,
+            graph_viewport_px: 0.0,
             reveal_generation: 0,
             reveal_retries: 0,
             revealing: None,
@@ -1668,9 +1668,10 @@ impl RepositoryView {
         self.scroll_graph_to_sha(&sha);
     }
 
-    fn keep_selection_in_view(&mut self, window_height: f32) {
-        let previous = std::mem::replace(&mut self.window_height_px, window_height);
-        if previous <= 0.0 || previous == window_height {
+    fn keep_selection_in_view(&mut self) {
+        let measured = f32::from(self.graph_scroll.bounds().size.height);
+        let previous = std::mem::replace(&mut self.graph_viewport_px, measured);
+        if previous <= 0.0 || measured <= 0.0 || previous == measured {
             return;
         }
         let Some(row) =
@@ -1678,13 +1679,10 @@ impl RepositoryView {
         else {
             return;
         };
-        let viewport = f32::from(self.graph_scroll.bounds().size.height);
         let top = row_scroll_offset_px(row);
         let offset = -f32::from(self.graph_scroll.offset().y);
-        if top >= offset && top + theme::COMMIT_ROW_HEIGHT_PX <= offset + viewport {
-            let resized = viewport + window_height - previous;
-            let target = scroll_into_view(row, theme::COMMIT_ROW_HEIGHT_PX, resized, offset);
-            self.graph_scroll.set_offset(gpui::point(px(0.0), px(-target)));
+        if top >= offset && top + theme::COMMIT_ROW_HEIGHT_PX <= offset + previous {
+            reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
         }
     }
 
@@ -5659,7 +5657,7 @@ impl Render for RepositoryView {
         self.sync_source_editor(window, cx);
         self.observe_issue_activation(window, cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
-            self.keep_selection_in_view(f32::from(window.viewport_size().height));
+            self.keep_selection_in_view();
             self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());
             self.graph_columns.set_available(

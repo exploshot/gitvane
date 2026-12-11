@@ -291,13 +291,15 @@ fn history_restores_the_graph_after_any_subview() {
     mounted.settle("the clicked row to show its accent bar", |mounted| {
         mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR)
     });
+    let selected = mounted.bounds(&oldest);
+    assert!(selected.is_some());
     for (subview, _) in subviews() {
         mounted.show(subview);
         mounted.show(RepositorySubview::History);
         assert!(mounted.present(GRAPH_LIST_SELECTOR), "{subview:?}");
         assert!(ISLANDS.iter().all(|island| mounted.present(island)), "{subview:?}");
         assert!(mounted.visible_panels().is_empty(), "{subview:?}");
-        assert_eq!(mounted.bounds(&oldest), scrolled, "{subview:?}");
+        assert_eq!(mounted.bounds(&oldest), selected, "{subview:?}");
         assert!(mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR), "{subview:?}");
     }
 }

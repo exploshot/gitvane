@@ -16,4 +16,18 @@ pub enum TeamDocumentRejection {
     MissingEndpoint,
     #[error("team document edge connects a node to itself")]
     SelfEdge,
+    #[error("team document device key is unavailable")]
+    KeyUnavailable,
+    #[error("team document device key is malformed")]
+    KeyMalformed,
+    #[error("team document change signature is invalid")]
+    SignatureInvalid,
+    #[error("team document change is signed by an untrusted device")]
+    UntrustedDevice,
+    #[error("team document change attribution is invalid")]
+    InvalidAttribution,
+    #[error("team document change to revert is unknown")]
+    UnknownChange,
+    #[error("team document change was already reverted")]
+    AlreadyReverted,
 }

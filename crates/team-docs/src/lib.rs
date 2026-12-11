@@ -1,3 +1,9 @@
+mod attributed;
+mod identity;
+
+pub use attributed::{AttributedGraph, GraphOp, SignedChange};
+pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault};
+
 use loro::{ExportMode, LoroDoc, LoroError};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
@@ -81,6 +87,15 @@ impl GraphDocument {
         self.doc
             .get_map(EDGES)
             .insert(&Self::edge_key(from, to), true)
+            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn remove_edge(&self, from: &str, to: &str) -> Result<()> {
+        self.doc
+            .get_map(EDGES)
+            .delete(&Self::edge_key(from, to))
             .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
         self.doc.commit();
         Ok(())

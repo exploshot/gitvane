@@ -1,0 +1,109 @@
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, Result, TeamDocumentRejection};
+
+pub const KEY_BYTES: usize = 32;
+pub const SIGNATURE_BYTES: usize = 64;
+pub const MAX_AGENT_BYTES: usize = 128;
+
+pub trait KeyVault {
+    fn read(&self) -> Result<Option<Vec<u8>>>;
+    fn write(&self, secret: &[u8]) -> Result<()>;
+}
+
+fn rejected(reason: TeamDocumentRejection) -> Error {
+    Error::TeamDocument { reason }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DeviceId([u8; KEY_BYTES]);
+
+impl DeviceId {
+    pub fn from_bytes(bytes: [u8; KEY_BYTES]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; KEY_BYTES] {
+        &self.0
+    }
+
+    pub fn to_hex(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
+    fn verifying_key(&self) -> Result<VerifyingKey> {
+        VerifyingKey::from_bytes(&self.0).map_err(|_| rejected(TeamDocumentRejection::KeyMalformed))
+    }
+
+    pub(crate) fn verify(&self, message: &[u8], signature: &[u8; SIGNATURE_BYTES]) -> Result<()> {
+        self.verifying_key()?
+            .verify(message, &Signature::from_bytes(signature))
+            .map_err(|_| rejected(TeamDocumentRejection::SignatureInvalid))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChangeId([u8; KEY_BYTES]);
+
+impl ChangeId {
+    pub(crate) fn of(signed: &[u8], signature: &[u8; SIGNATURE_BYTES]) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(signed);
+        digest.update(signature);
+        Self(digest.finalize().into())
+    }
+
+    pub fn as_bytes(&self) -> &[u8; KEY_BYTES] {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attribution {
+    pub device: DeviceId,
+    pub agent: Option<String>,
+}
+
+impl Attribution {
+    pub(crate) fn validate(&self) -> Result<()> {
+        match &self.agent {
+            Some(agent) if agent.is_empty() || agent.len() > MAX_AGENT_BYTES => {
+                Err(rejected(TeamDocumentRejection::InvalidAttribution))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+pub struct DeviceKey {
+    signing: SigningKey,
+}
+
+impl DeviceKey {
+    pub fn load_or_create(vault: &dyn KeyVault) -> Result<Self> {
+        match vault.read()? {
+            Some(secret) => {
+                let bytes: [u8; KEY_BYTES] = secret
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| rejected(TeamDocumentRejection::KeyMalformed))?;
+                Ok(Self { signing: SigningKey::from_bytes(&bytes) })
+            }
+            None => {
+                let mut bytes = [0_u8; KEY_BYTES];
+                getrandom::fill(&mut bytes)
+                    .map_err(|_| rejected(TeamDocumentRejection::KeyUnavailable))?;
+                vault.write(&bytes)?;
+                Ok(Self { signing: SigningKey::from_bytes(&bytes) })
+            }
+        }
+    }
+
+    pub fn device_id(&self) -> DeviceId {
+        DeviceId(self.signing.verifying_key().to_bytes())
+    }
+
+    pub(crate) fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_BYTES] {
+        self.signing.sign(message).to_bytes()
+    }
+}

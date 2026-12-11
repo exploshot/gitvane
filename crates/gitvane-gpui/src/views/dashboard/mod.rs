@@ -1177,7 +1177,7 @@ impl Render for DashboardView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    if !this.search_focused(window, cx) {
+                    if !window.default_prevented() && !this.search_focused(window, cx) {
                         window.focus(&this.queue_focus, cx)
                     }
                 }),

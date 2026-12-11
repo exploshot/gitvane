@@ -14,6 +14,7 @@ pub enum SendOutcome {
     Confirmed,
     Unconfirmed,
     Rejected,
+    Invalid,
 }
 
 pub enum DeliveryPresence {
@@ -195,10 +196,16 @@ pub async fn replay_outbox(
                 report.sent.push(entry.idempotency_key);
             }
             Ok(SendOutcome::Rejected) => {
-                let rejected = OutboxState::Conflict(OutboxConflictReason::Rejected);
-                advance(store, clock, &sending, rejected).await?;
+                let reason = OutboxConflictReason::Rejected;
+                advance(store, clock, &sending, OutboxState::Conflict(reason)).await?;
                 hold_thread(&mut held_threads, &entry);
-                report.conflicts.push((entry.idempotency_key, OutboxConflictReason::Rejected));
+                report.conflicts.push((entry.idempotency_key, reason));
+            }
+            Ok(SendOutcome::Invalid) => {
+                let reason = OutboxConflictReason::Validation;
+                advance(store, clock, &sending, OutboxState::Conflict(reason)).await?;
+                hold_thread(&mut held_threads, &entry);
+                report.conflicts.push((entry.idempotency_key, reason));
             }
             Ok(SendOutcome::Unconfirmed) => {
                 advance(store, clock, &sending, OutboxState::Uncertain).await?;

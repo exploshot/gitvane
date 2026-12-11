@@ -454,7 +454,7 @@ pub use repository_pull_requests::{
     FreshnessView, LinkedView, LocalRowView, NO_COUNTS, PrDensity, PullRequestFilter,
     PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
     RepositoryPullRequestsModel, SEARCH_WALK_MAX_PAGES, StateCounts, SyncIndicator, SyncOutcome,
-    needs_sync, not_linked_line, sync_outcome,
+    needs_sync, not_linked_line, replay_held, sync_outcome,
 };
 pub use repository_settings::{
     DetectedTrackerBindings, PendingChange, RepositoryAccessBody, RepositoryGrantRow,

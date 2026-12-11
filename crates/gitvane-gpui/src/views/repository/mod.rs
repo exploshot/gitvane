@@ -760,7 +760,10 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
-            LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => return,
+            LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => {
+                self.pending.insert(LoadKind::Repository);
+                return;
+            }
             LoadEffect::Failed(detail) | LoadEffect::Superseded(detail) => {
                 push_note(&self.messages, copy::REPOSITORY_LOAD_FAILED, Some(detail.clone()), cx);
                 RepositoryState::Failed(detail)

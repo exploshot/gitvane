@@ -134,9 +134,8 @@ pub async fn take_offline(
             Ok(_) => Ok(()),
             Err(error) => Err(error),
         };
-        match outcome {
-            Ok(()) => {}
-            Err(error) => report.failed.push(error),
+        if let Err(error) = outcome {
+            report.failed.push(error);
         }
     }
     Ok(report)

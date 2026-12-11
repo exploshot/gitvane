@@ -25,7 +25,7 @@ const MAX_CONCURRENT_EXCHANGES: usize = 8;
 const MAX_PENDING_HANDSHAKES: usize = 64;
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Converged {
     pub snapshot: Vec<u8>,
     pub skipped: Vec<SkippedTeamDocumentRef>,
@@ -169,7 +169,11 @@ async fn answer<R: TeamDocumentReplica>(
         let (document, remote_bytes) = decode_request(&request)?;
         let merged = replica.converge(document, Some(remote_bytes)).await?;
         for skipped in &merged.skipped {
-            tracing::warn!(ref_name = %skipped.ref_name, reason = %skipped.reason, "team document ref skipped");
+            tracing::warn!(
+                ref_name = %skipped.ref_name,
+                reason = %skipped.reason,
+                "team document ref skipped"
+            );
         }
         send.write_all(&merged.snapshot).await.map_err(|_| protocol())?;
         send.finish().map_err(|_| protocol())?;

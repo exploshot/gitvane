@@ -98,6 +98,8 @@ mod review_capture;
 mod review_repository;
 #[path = "../subscription_auth.rs"]
 mod subscription_auth;
+#[path = "../team_document_iroh_round_trip.rs"]
+mod team_document_iroh_round_trip;
 #[path = "../token_credentials.rs"]
 mod token_credentials;
 #[path = "../transport_backoff.rs"]
@@ -108,8 +110,6 @@ mod transport_conditional;
 mod transport_origin_identity;
 #[path = "../transport_rate_limit.rs"]
 mod transport_rate_limit;
-#[path = "../team_document_iroh_round_trip.rs"]
-mod team_document_iroh_round_trip;
 #[path = "../transport_redirect.rs"]
 mod transport_redirect;
 #[path = "../transport_refresh.rs"]

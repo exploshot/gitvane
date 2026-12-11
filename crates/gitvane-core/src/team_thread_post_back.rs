@@ -5,7 +5,8 @@ use providers::transport::SpendCaller;
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::outbox::{
-    OutboxAnchorResolution, OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport,
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEnqueue, OutboxOperation, OutboxState,
+    ReplayReport,
 };
 use shared_types::provider::ProviderIssueCommentRequest;
 use team_docs::{ThreadComment, ThreadRecord};
@@ -71,7 +72,8 @@ pub async fn post_back_local_thread(
         .into_iter()
         .find(|entry| entry.idempotency_key == idempotency_key);
     if let Some(entry) = existing {
-        if matches!(entry.state, OutboxState::Conflict(_)) {
+        if matches!(entry.state, OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded)
+        {
             resolve_outbox_anchor(
                 &store,
                 &pull_request_id,

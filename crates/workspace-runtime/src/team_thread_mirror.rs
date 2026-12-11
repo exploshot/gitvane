@@ -5,12 +5,16 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
-use team_docs::{ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument, ThreadOrigin};
+use team_docs::{
+    MAX_DOCUMENT_BYTES, ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument,
+    ThreadOrigin,
+};
 
 use crate::branch_review::scoped_document_name;
 
 const MAX_THREAD_BYTES: usize = 1_048_576;
-const MAX_SNAPSHOT_BYTES: usize = 16_777_216;
+const SNAPSHOT_HISTORY_DIVISOR: usize = 2;
+const MAX_SNAPSHOT_BYTES: usize = MAX_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
 
 pub fn thread_document_name(key: &PullRequestSnapshotKey) -> String {
     scoped_document_name(

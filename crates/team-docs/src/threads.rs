@@ -1,4 +1,4 @@
-use loro::{ExportMode, LoroDoc, LoroError, LoroValue, ValueOrContainer};
+use loro::{ExportMode, LoroDoc, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 

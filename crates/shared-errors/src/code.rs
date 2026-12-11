@@ -168,7 +168,8 @@ macro_rules! define_error_codes {
                     Error::Dispatch { source, .. } => source.code(),
                     Error::RemoteCall { code, .. } => code,
                     Error::PrimaryCleanup { primary, .. } => primary.code(),
-                    Error::TeamDocumentRef { reason, .. } => {
+                    Error::TeamDocumentRef { reason, .. }
+                    | Error::TeamDocumentDevice { reason, .. } => {
                         Error::TeamDocument { reason: *reason }.code()
                     }
                     $($pattern => $code,)+
@@ -180,7 +181,8 @@ macro_rules! define_error_codes {
                     Error::Dispatch { source, .. } => source.class(),
                     Error::RemoteCall { class, .. } => *class,
                     Error::PrimaryCleanup { primary, .. } => primary.class(),
-                    Error::TeamDocumentRef { reason, .. } => {
+                    Error::TeamDocumentRef { reason, .. }
+                    | Error::TeamDocumentDevice { reason, .. } => {
                         Error::TeamDocument { reason: *reason }.class()
                     }
                     $($pattern => ErrorClass::$class,)+
@@ -381,6 +383,11 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::InvalidAttribution } => "team_document_invalid_attribution", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::UnknownChange } => "team_document_unknown_change", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::AlreadyReverted } => "team_document_already_reverted", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::DuplicateRevert } => "team_document_duplicate_revert", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved } => "team_document_change_log_moved", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::UnknownEdge } => "team_document_unknown_edge", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::LocalDeviceNotTrusted } => "team_document_local_device_not_trusted", Refused,
+    Error::TeamDocument { reason: TeamDocumentRejection::LocalDeviceUntrust } => "team_document_local_device_untrust", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch } => "team_document_document_mismatch", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::TooLarge } => "team_document_too_large", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge } => "team_document_thread_too_large", InvalidInput,

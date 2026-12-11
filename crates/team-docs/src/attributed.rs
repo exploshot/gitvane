@@ -176,7 +176,6 @@ impl SignedChange {
 struct LoggedChange {
     change: SignedChange,
     inverse: Vec<GraphOp>,
-    skipped: bool,
 }
 
 pub struct AttributedGraph {
@@ -225,9 +224,6 @@ impl AttributedGraph {
             .entries
             .get(&target)
             .ok_or_else(|| rejected(TeamDocumentRejection::UnknownChange))?;
-        if entry.skipped {
-            return Err(rejected(TeamDocumentRejection::AlreadyReverted));
-        }
         let change =
             SignedChange::sign(key, &self.name, agent, entry.inverse.clone(), Some(target))?;
         self.apply(change.clone())?;
@@ -254,13 +250,8 @@ impl AttributedGraph {
             if !self.entries.contains_key(&target) {
                 return Err(rejected(TeamDocumentRejection::UnknownChange));
             }
-            let skipped = self.reverted.contains(&target)
-                || self.entries.get(&target).is_some_and(|entry| entry.skipped);
-            if skipped {
-                self.log.push(id);
-                self.entries
-                    .insert(id, LoggedChange { change, inverse: Vec::new(), skipped: true });
-                return Ok(());
+            if self.reverted.contains(&target) {
+                return Err(rejected(TeamDocumentRejection::DuplicateRevert));
             }
         }
         let mut inverse = Vec::with_capacity(change.ops.len());
@@ -277,7 +268,7 @@ impl AttributedGraph {
             }
         }
         self.log.push(id);
-        self.entries.insert(id, LoggedChange { change, inverse, skipped: false });
+        self.entries.insert(id, LoggedChange { change, inverse });
         Ok(())
     }
 

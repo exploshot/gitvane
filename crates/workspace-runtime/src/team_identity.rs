@@ -1,12 +1,10 @@
 use providers::device_key_vault::KeychainKeyVault;
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use store::SqlStore;
-use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, SignedChange};
+use store::{SqlStore, TeamLogHead};
+use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, GraphOp, SignedChange};
 
 const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
-const DEVICE_NOT_TRUSTED: &str = "The local device is not trusted";
-const LOCAL_DEVICE_UNTRUST: &str = "The local device cannot be untrusted";
 const LOCAL_PEER: u64 = 1;
 const MAX_CHANGE_BYTES: usize = 1 << 20;
 
@@ -19,6 +17,12 @@ pub struct DeviceIdentity {
 pub struct TrustedDevices {
     pub local: String,
     pub trusted: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeEdit {
+    Link,
+    Unlink,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,9 +39,24 @@ fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 
+fn local_vault() -> KeychainKeyVault {
+    KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT)
+}
+
+fn summarize(graph: &AttributedGraph, change: &SignedChange) -> ChangeSummary {
+    let id = change.id();
+    ChangeSummary {
+        id: id.to_hex(),
+        device: change.attribution.device.to_hex(),
+        agent: change.attribution.agent.clone(),
+        operations: change.ops.len(),
+        reverts: change.reverts.map(|target| target.to_hex()),
+        reverted: graph.is_reverted(id),
+    }
+}
+
 fn read_local_key(store: &SqlStore) -> Result<DeviceKey> {
-    let (key, created) =
-        DeviceKey::load_or_create_marked(&KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT))?;
+    let (key, created) = DeviceKey::load_or_create_marked(&local_vault())?;
     if created {
         store::trust_device(store, &key.device_id().to_hex())?;
     }
@@ -50,7 +69,10 @@ pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
     if store::list_trusted_devices(store)?.contains(&local) {
         Ok(key)
     } else {
-        Err(Error::Validation { reason: format!("{DEVICE_NOT_TRUSTED}: {local}") })
+        Err(Error::TeamDocumentDevice {
+            device: local,
+            reason: TeamDocumentRejection::LocalDeviceNotTrusted,
+        })
     }
 }
 
@@ -69,19 +91,25 @@ pub fn trust(store: &SqlStore, device_hex: &str) -> Result<()> {
 
 pub fn untrust(store: &SqlStore, device_hex: &str) -> Result<bool> {
     let device = DeviceId::from_hex(device_hex)?.to_hex();
-    if device == device_identity(store)?.device_id {
-        return Err(Error::Validation { reason: format!("{LOCAL_DEVICE_UNTRUST}: {device}") });
+    if let Some(key) = DeviceKey::load_existing(&local_vault())?
+        && key.device_id().to_hex() == device
+    {
+        return Err(Error::TeamDocumentDevice {
+            device,
+            reason: TeamDocumentRejection::LocalDeviceUntrust,
+        });
     }
     store::untrust_device(store, &device)
 }
 
-pub fn load_graph(store: &SqlStore, document: &str) -> Result<AttributedGraph> {
+fn load_log(store: &SqlStore, document: &str) -> Result<(AttributedGraph, TeamLogHead)> {
     let trusted = store::list_trusted_devices(store)?
         .iter()
         .map(|hex| DeviceId::from_hex(hex))
         .collect::<Result<Vec<_>>>()?;
     let mut graph = AttributedGraph::new(document, LOCAL_PEER, trusted)?;
-    for bytes in store::list_team_changes(store, document)? {
+    let log = store::read_team_log(store, document)?;
+    for bytes in log.changes {
         if bytes.len() > MAX_CHANGE_BYTES {
             return Err(rejected(TeamDocumentRejection::TooLarge));
         }
@@ -89,30 +117,20 @@ pub fn load_graph(store: &SqlStore, document: &str) -> Result<AttributedGraph> {
             serde_json::from_slice(&bytes).map_err(|_| rejected(TeamDocumentRejection::Decode))?;
         graph.replay(change)?;
     }
-    Ok(graph)
+    Ok((graph, log.head))
 }
 
-pub fn persist_change(store: &SqlStore, change: &SignedChange) -> Result<()> {
+fn persist_change(store: &SqlStore, change: &SignedChange, head: TeamLogHead) -> Result<()> {
     let bytes = serde_json::to_vec(change).map_err(|_| rejected(TeamDocumentRejection::Encode))?;
     if bytes.len() > MAX_CHANGE_BYTES {
         return Err(rejected(TeamDocumentRejection::TooLarge));
     }
-    store::append_team_change(store, &change.document, &change.id().to_hex(), &bytes)
+    store::append_team_change_after(store, &change.document, &change.id().to_hex(), &bytes, head)
 }
 
 pub fn list_changes(store: &SqlStore, document: &str) -> Result<Vec<ChangeSummary>> {
-    let graph = load_graph(store, document)?;
-    Ok(graph
-        .changes()
-        .map(|change| ChangeSummary {
-            id: change.id().to_hex(),
-            device: change.attribution.device.to_hex(),
-            agent: change.attribution.agent.clone(),
-            operations: change.ops.len(),
-            reverts: change.reverts.map(|id| id.to_hex()),
-            reverted: graph.is_reverted(change.id()),
-        })
-        .collect())
+    let (graph, _) = load_log(store, document)?;
+    Ok(graph.changes().map(|change| summarize(&graph, change)).collect())
 }
 
 pub fn revert_change(
@@ -122,16 +140,48 @@ pub fn revert_change(
     agent: Option<String>,
 ) -> Result<ChangeSummary> {
     let target = ChangeId::from_hex(change_hex)?;
-    let mut graph = load_graph(store, document)?;
+    let (mut graph, head) = load_log(store, document)?;
     let key = local_device_key(store)?;
     let change = graph.revert(&key, agent, target)?;
-    persist_change(store, &change)?;
-    Ok(ChangeSummary {
-        id: change.id().to_hex(),
-        device: change.attribution.device.to_hex(),
-        agent: change.attribution.agent.clone(),
-        operations: change.ops.len(),
-        reverts: change.reverts.map(|id| id.to_hex()),
-        reverted: false,
-    })
+    persist_change(store, &change, head)?;
+    Ok(summarize(&graph, &change))
+}
+
+pub fn edit_edge(
+    store: &SqlStore,
+    document: &str,
+    from: &str,
+    to: &str,
+    agent: Option<String>,
+    edit: EdgeEdit,
+) -> Result<ChangeSummary> {
+    let (mut graph, head) = load_log(store, document)?;
+    let key = local_device_key(store)?;
+    let ops = match edit {
+        EdgeEdit::Link => {
+            let present = graph.document().nodes();
+            let mut ops: Vec<GraphOp> = [from, to]
+                .into_iter()
+                .filter(|node| !present.iter().any(|existing| existing == node))
+                .map(|node| GraphOp::AddNode(node.to_owned()))
+                .collect();
+            ops.push(GraphOp::AddEdge(from.to_owned(), to.to_owned()));
+            ops
+        }
+        EdgeEdit::Unlink => {
+            if !graph
+                .document()
+                .edges()?
+                .iter()
+                .any(|(source, target)| source == from && target == to)
+            {
+                return Err(rejected(TeamDocumentRejection::UnknownEdge));
+            }
+            vec![GraphOp::RemoveEdge(from.to_owned(), to.to_owned())]
+        }
+    };
+    let change = SignedChange::sign(&key, document, agent, ops, None)?;
+    graph.apply(change.clone())?;
+    persist_change(store, &change, head)?;
+    Ok(summarize(&graph, &change))
 }

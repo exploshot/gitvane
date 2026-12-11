@@ -1,4 +1,5 @@
-use clap::Subcommand;
+use clap::{Args, Subcommand};
+use workspace_runtime::team_identity::EdgeEdit;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -8,17 +9,35 @@ const TRUST_COMMAND: &str = "device.trust";
 const UNTRUST_COMMAND: &str = "device.untrust";
 const CHANGES_COMMAND: &str = "device.changes";
 const REVERT_COMMAND: &str = "device.revert";
+const LINK_COMMAND: &str = "device.link";
+const UNLINK_COMMAND: &str = "device.unlink";
+const LINK_ABOUT: &str = "Sign and record an edge between two nodes of a team document";
+const UNLINK_ABOUT: &str = "Sign and record the removal of an edge of a team document";
+const FROM_HELP: &str = "Source node";
+const TO_HELP: &str = "Target node";
 const CHANGES_ABOUT: &str = "List signed, attributed changes of a team document";
 const REVERT_ABOUT: &str = "Revert one signed change of a team document";
 const DOCUMENT_HELP: &str = "Team document name";
 const CHANGE_HELP: &str = "Change identity as 64 hex characters";
-const AGENT_HELP: &str = "Agent to attribute the revert to";
+const AGENT_HELP: &str = "Agent to attribute the change to";
 const LIST_COMMAND: &str = "device.list";
 const IDENTITY_ABOUT: &str = "Show this device's team-document identity";
 const TRUST_ABOUT: &str = "Trust a device so its signed team changes are accepted";
 const UNTRUST_ABOUT: &str = "Stop accepting signed team changes from a device";
 const LIST_ABOUT: &str = "List trusted devices";
 const DEVICE_HELP: &str = "Device identity as 64 hex characters";
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct EdgeArgs {
+    #[arg(value_parser = crate::parse_text, help = DOCUMENT_HELP)]
+    document: String,
+    #[arg(value_parser = crate::parse_text, help = FROM_HELP)]
+    from: String,
+    #[arg(value_parser = crate::parse_text, help = TO_HELP)]
+    to: String,
+    #[arg(long, value_parser = crate::parse_text, help = AGENT_HELP)]
+    agent: Option<String>,
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum DeviceCommand {
@@ -40,6 +59,10 @@ pub enum DeviceCommand {
         #[arg(long, value_parser = crate::parse_text, help = AGENT_HELP)]
         agent: Option<String>,
     },
+    #[command(about = LINK_ABOUT)]
+    Link(EdgeArgs),
+    #[command(about = UNLINK_ABOUT)]
+    Unlink(EdgeArgs),
     #[command(about = TRUST_ABOUT)]
     Trust {
         #[arg(value_parser = crate::parse_text, help = DEVICE_HELP)]
@@ -50,6 +73,23 @@ pub enum DeviceCommand {
         #[arg(value_parser = crate::parse_text, help = DEVICE_HELP)]
         device: String,
     },
+}
+
+fn edit_edge(
+    store: &store::SqlStore,
+    args: EdgeArgs,
+    edit: EdgeEdit,
+    command: &'static str,
+) -> Result<Output, Failure> {
+    let change = workspace_runtime::team_identity::edit_edge(
+        store,
+        &args.document,
+        &args.from,
+        &args.to,
+        args.agent,
+        edit,
+    )?;
+    Output::new(command, &change, format!("{}\n", change.id))
 }
 
 pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
@@ -86,6 +126,8 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
                 workspace_runtime::team_identity::revert_change(&store, &document, &change, agent)?;
             Output::new(REVERT_COMMAND, &reverted, format!("{}\n", reverted.id))
         }
+        DeviceCommand::Link(args) => edit_edge(&store, args, EdgeEdit::Link, LINK_COMMAND),
+        DeviceCommand::Unlink(args) => edit_edge(&store, args, EdgeEdit::Unlink, UNLINK_COMMAND),
         DeviceCommand::Trust { device } => {
             workspace_runtime::team_identity::trust(&store, &device)?;
             Output::new(TRUST_COMMAND, &device, format!("{device}\n"))

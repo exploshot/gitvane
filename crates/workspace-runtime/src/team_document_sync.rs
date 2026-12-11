@@ -306,14 +306,17 @@ impl PeerDocumentReplica {
 
     pub fn peer_routes(&self) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
         let own = self.key.device_id();
+        let mut stored = store::team_peer_addresses(&self.store)?;
         let mut routes = Vec::new();
         for device in store::list_trusted_devices(&self.store)? {
             let id = team_docs::DeviceId::from_hex(&device)?;
             if id == own {
                 continue;
             }
-            let addresses = store::team_peer_addresses(&self.store, &device)?
-                .iter()
+            let addresses = stored
+                .remove(&device)
+                .into_iter()
+                .flatten()
                 .map(|address| {
                     address.parse::<SocketAddr>().map_err(|_| Error::TeamDocument {
                         reason: shared_errors::TeamDocumentRejection::Decode,

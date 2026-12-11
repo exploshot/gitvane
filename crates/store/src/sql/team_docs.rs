@@ -1,4 +1,5 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
+use std::collections::BTreeMap;
 
 use crate::engine::{
     RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES,
@@ -44,7 +45,19 @@ pub fn trust_device(store: &SqlStore, device: &str) -> Result<()> {
 
 pub fn untrust_device(store: &SqlStore, device: &str) -> Result<bool> {
     identifier(device)?;
-    store.durable().delete_if_present(&TEAM_TRUSTED_DEVICES, &RecordKey::new().text(device))
+    let key = RecordKey::new().text(device);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let trusted = match snapshot.get(&TEAM_TRUSTED_DEVICES, &key)? {
+            Some(record) => {
+                writes.delete_if(&TEAM_TRUSTED_DEVICES, &key, record.version)?;
+                true
+            }
+            None => false,
+        };
+        writes.delete_prefix(&TEAM_PEER_ADDRESSES, &key)?;
+        Ok((writes, trusted))
+    })
 }
 
 pub fn list_trusted_devices(store: &SqlStore) -> Result<Vec<String>> {
@@ -67,16 +80,14 @@ pub fn remember_team_peer_address(store: &SqlStore, device: &str, address: &str)
     store.durable().put(&TEAM_PEER_ADDRESSES, &RecordKey::new().text(device).text(address), &())
 }
 
-pub fn team_peer_addresses(store: &SqlStore, device: &str) -> Result<Vec<String>> {
-    identifier(device)?;
-    let mut addresses = Vec::new();
+pub fn team_peer_addresses(store: &SqlStore) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut addresses: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (key, _) in store.durable().scan(&TEAM_PEER_ADDRESSES)? {
         let mut texts = key.texts()?.into_iter();
-        match (texts.next(), texts.next()) {
-            (Some(owner), Some(address)) if owner == device => addresses.push(address),
-            (Some(_), Some(_)) => {}
-            _ => return Err(Error::TeamDocument { reason: TeamDocumentRejection::Decode }),
-        }
+        let (Some(device), Some(address)) = (texts.next(), texts.next()) else {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::Decode });
+        };
+        addresses.entry(device).or_default().push(address);
     }
     Ok(addresses)
 }

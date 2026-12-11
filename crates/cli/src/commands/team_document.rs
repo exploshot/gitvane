@@ -3,10 +3,11 @@ use crate::target::Target;
 use clap::Subcommand;
 use git_engine::Converged;
 use providers::team_document_iroh::{
-    PeerSyncOutcome, TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
+    TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
 };
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{Error, TeamDocumentRejection};
+use std::env::VarError;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
@@ -22,6 +23,7 @@ const SERVE_COMMAND: &str = "team-document.serve";
 const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
 const ENDPOINT_PREFIX: &str = "iroh endpoint ";
 const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
+const RELAY_URL_NOT_UNICODE: &str = "team document relay url variable is not valid UTF-8";
 const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -46,7 +48,11 @@ pub enum TeamDocumentCommand {
         document: String,
         #[arg(long, help = "Trusted device id of one peer; every trusted peer when omitted", value_parser = crate::parse_text)]
         peer: Option<String>,
-        #[arg(long, help = "Socket address of the peer, ip:port; remembered for later syncs")]
+        #[arg(
+            long,
+            help = "Socket address of the peer, ip:port; remembered for later syncs",
+            requires = "peer"
+        )]
         address: Vec<SocketAddr>,
     },
 }
@@ -71,29 +77,55 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let replica = Arc::new(replica);
             let (announcement, text) = announce(&endpoint);
             eprintln!("{text}");
-            tokio::select! {
-                served = endpoint.serve(replica) => served?,
+            let ended = tokio::select! {
+                served = endpoint.serve(replica) => served,
                 interrupt = tokio::signal::ctrl_c() => {
-                    interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })?
+                    interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })
                 }
-            }
+            };
             endpoint.close().await;
+            ended?;
             Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
         }
         TeamDocumentCommand::SyncPeer { document, peer, address } => {
             let (replica, endpoint) = bind(target).await?;
-            let routes = peer_routes(&replica.0, peer.as_deref(), &address)?;
-            let outcomes = endpoint.sync_peers(&replica, &document, &routes).await;
+            let synced = async {
+                let routes = peer_routes(&replica.0, peer.as_deref(), &address)?;
+                Ok::<_, Error>(endpoint.sync_peers(&replica, &document, &routes).await)
+            }
+            .await;
             endpoint.close().await;
-            let peers = outcomes.into_iter().map(PeerOutcome::from).collect::<Vec<_>>();
+            let mut first_error = None;
+            let peers = synced?
+                .into_iter()
+                .map(|outcome| {
+                    let peer = outcome.peer.to_hex();
+                    match outcome.result {
+                        Ok(skipped) => PeerOutcome { peer, skipped, error: None },
+                        Err(error) => {
+                            let message = error.to_string();
+                            first_error.get_or_insert(error);
+                            PeerOutcome { peer, skipped: Vec::new(), error: Some(message) }
+                        }
+                    }
+                })
+                .collect::<Vec<_>>();
             let synced = peers.iter().filter(|outcome| outcome.error.is_none()).count();
             let text =
                 format!("{PEER_SYNCED_PREFIX}{synced} of {} peer(s): {document}", peers.len());
             let skipped: Vec<_> =
                 peers.iter().flat_map(|outcome| outcome.skipped.clone()).collect();
             let warning = skipped_warning(&skipped, None);
-            Ok(Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peers }, text)?
-                .with_warning(warning))
+            let output =
+                Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peers }, text.clone())?
+                    .with_warning(warning);
+            Ok(match first_error {
+                Some(error) => output.with_partial_failure(Failure::PartialActions {
+                    source: Box::new(Failure::from(error)),
+                    actions: text,
+                }),
+                None => output,
+            })
         }
     }
 }
@@ -103,20 +135,18 @@ fn peer_routes(
     peer: Option<&str>,
     addresses: &[SocketAddr],
 ) -> Result<Vec<(DeviceId, Vec<SocketAddr>)>, Error> {
-    if let Some(peer) = peer {
-        let id = DeviceId::from_hex(peer)?;
-        for address in addresses {
-            replica.remember_peer_address(&id, *address)?;
-        }
-    }
+    let Some(peer) = peer else {
+        return replica.peer_routes();
+    };
+    let id = DeviceId::from_hex(peer)?;
     let routes = replica.peer_routes()?;
-    Ok(match peer {
-        Some(peer) => {
-            let id = DeviceId::from_hex(peer)?;
-            routes.into_iter().filter(|(device, _)| *device == id).collect()
-        }
-        None => routes,
-    })
+    if !routes.iter().any(|(device, _)| *device == id) {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer });
+    }
+    for address in addresses {
+        replica.remember_peer_address(&id, *address)?;
+    }
+    Ok(replica.peer_routes()?.into_iter().filter(|(device, _)| *device == id).collect())
 }
 
 struct IrohReplica(PeerDocumentReplica);
@@ -137,7 +167,13 @@ impl TeamDocumentReplica for IrohReplica {
 
 async fn bind(target: &Target) -> Result<(IrohReplica, TeamDocumentEndpoint), Failure> {
     let replica = target.local()?.peer_document_replica()?;
-    let relay = std::env::var(TEAM_RELAY_URL_ENV).ok();
+    let relay = match std::env::var(TEAM_RELAY_URL_ENV) {
+        Ok(url) => Some(url),
+        Err(VarError::NotPresent) => None,
+        Err(VarError::NotUnicode(_)) => {
+            return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() }.into());
+        }
+    };
     let endpoint = TeamDocumentEndpoint::bind(replica.key(), relay.as_deref()).await?;
     Ok((IrohReplica(replica), endpoint))
 }
@@ -187,14 +223,4 @@ struct PeerOutcome {
     peer: String,
     skipped: Vec<git_engine::SkippedTeamDocumentRef>,
     error: Option<String>,
-}
-
-impl From<PeerSyncOutcome> for PeerOutcome {
-    fn from(outcome: PeerSyncOutcome) -> Self {
-        let peer = outcome.peer.to_hex();
-        match outcome.result {
-            Ok(skipped) => Self { peer, skipped, error: None },
-            Err(error) => Self { peer, skipped: Vec::new(), error: Some(error.to_string()) },
-        }
-    }
 }

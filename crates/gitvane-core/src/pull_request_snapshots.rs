@@ -579,6 +579,7 @@ impl SnapshotSource for AdapterSnapshotSource {
             match fetched {
                 ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
                 ConditionalFetch::Fresh { value, validator } => {
+                    let validator = validator.filter(|_| value.next_cursor.is_none());
                     let comments =
                         collect_pages((value.items, value.next_cursor), |cursor| async move {
                             let page = self

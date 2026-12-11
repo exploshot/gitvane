@@ -297,6 +297,7 @@ impl PullRequestPanel {
                     for error in &report.failed {
                         panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
                     }
+                    panel.refresh_offline_marks(cx);
                     cx.emit(OfflineStateChanged);
                 }
                 Err(error) => panel.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
@@ -319,6 +320,7 @@ impl PullRequestPanel {
                     for error in &release.failed {
                         panel.report_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
                     }
+                    panel.refresh_offline_marks(cx);
                     cx.emit(OfflineStateChanged);
                 }
                 Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),

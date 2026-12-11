@@ -37,7 +37,6 @@ use shared_types::multiplan::{
 };
 use shared_types::outbox::{OutboxConflictReason, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
-use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
@@ -61,7 +60,9 @@ use workspace_runtime::pull_request_offline::{
 use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
 
 use crate::copy;
-use crate::model::{OfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry};
+use crate::model::{
+    OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
+};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
@@ -308,6 +309,29 @@ impl PullRequestRuntime {
         })
     }
 
+    pub fn offline_marks(
+        &self,
+        repositories: Vec<(String, String)>,
+    ) -> RuntimeFuture<RepositoryOfflineMarks> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let mut marks = RepositoryOfflineMarks::new();
+            for (connection_id, remote_id) in repositories {
+                if environment.provider().connected_account_id(&connection_id).await.is_none() {
+                    continue;
+                }
+                match load_offline_marks(&environment, &connection_id, &remote_id).await {
+                    Ok(loaded) => {
+                        marks.entry(connection_id).or_default().insert(remote_id, loaded);
+                    }
+                    Err(Error::RecordNotFound { .. }) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(marks)
+        })
+    }
+
     pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
@@ -545,14 +569,15 @@ impl PullRequestRuntime {
 
 pub async fn load_offline_marks(
     environment: &ProviderEnvironment,
-    repository: &ProviderRepository,
+    connection_id: &str,
+    remote_id: &str,
 ) -> Result<OfflineMarks> {
     let store = environment.store();
     let account =
-        environment.provider().connected_account_id(&repository.connection_id).await.ok_or_else(
-            || Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() },
-        )?;
-    let record = find_offline_repository(store, &account, &repository.remote_id).await?;
+        environment.provider().connected_account_id(connection_id).await.ok_or_else(|| {
+            Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }
+        })?;
+    let record = find_offline_repository(store, &account, remote_id).await?;
     let mut marks = OfflineMarks::new();
     for status in list_pull_request_snapshots(store, record.id.as_str().to_owned()).await? {
         let mark = marks.entry(status.manifest.key.number).or_default();

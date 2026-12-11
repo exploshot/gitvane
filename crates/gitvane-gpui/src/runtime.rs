@@ -1079,7 +1079,12 @@ impl RepositoryRuntime {
     pub fn offline_marks(&self, repository: ProviderRepository) -> RuntimeFuture<OfflineMarks> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            load_offline_marks(&providers?.environment, &repository).await
+            load_offline_marks(
+                &providers?.environment,
+                &repository.connection_id,
+                &repository.remote_id,
+            )
+            .await
         })
     }
 

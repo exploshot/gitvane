@@ -155,7 +155,7 @@ impl NpmConfig {
 }
 
 fn narrowed(existing: Option<bool>, public: bool) -> bool {
-    existing.is_none_or(|existing| existing && public)
+    public && existing.is_none_or(|existing| existing)
 }
 
 fn yarn_server(value: &serde_json::Value) -> Result<&str> {

@@ -316,7 +316,7 @@ impl PullRequestPanel {
 
     fn set_filter(&mut self, filter: DashboardPullRequestFilter, cx: &mut Context<Self>) {
         self.filter = filter;
-        self.multiplan.selected = false;
+        self.leave_multiplan();
         self.local_selected = false;
         self.rebuild();
         self.refresh_offline_marks(cx);

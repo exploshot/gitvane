@@ -524,6 +524,11 @@ impl PullRequestPanel {
         );
     }
 
+    pub(super) fn leave_multiplan(&mut self) {
+        self.multiplan.selected = false;
+        self.cancel_pending_review_open();
+    }
+
     pub fn cancel_pending_review_open(&mut self) {
         self.review_open_generation += 1;
     }
@@ -570,11 +575,12 @@ impl PullRequestPanel {
         };
         match key {
             GraphKey::Move(movement) => self.multiplan.move_graph_focus(movement),
-            GraphKey::Open => {
+            GraphKey::Open if !self.multiplan.read_only() => {
                 if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
                     self.open_multiplan_review(&id, cx);
                 }
             }
+            GraphKey::Open => {}
         }
         cx.notify();
         true

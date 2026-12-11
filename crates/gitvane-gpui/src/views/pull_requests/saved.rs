@@ -242,7 +242,7 @@ impl PullRequestPanel {
         match self.saved.filter_for(kind, id, self.inbox_filter.include_drafts) {
             Some(filter) => {
                 self.inbox_filter = filter;
-                self.multiplan.selected = false;
+                self.leave_multiplan();
                 self.local_selected = false;
                 self.saved.set_applied(Some((kind, id.to_owned())));
                 if kind == SavedKind::View {

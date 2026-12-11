@@ -129,16 +129,16 @@ impl ThreadDocument {
     }
 
     fn require_local_bounds(record: &ThreadRecord) -> Result<()> {
-        if record.path.as_deref().is_some_and(str::is_empty) {
-            return Err(rejected(TeamDocumentRejection::EmptyThreadPath));
-        }
-        if record.line == Some(0) {
-            return Err(rejected(TeamDocumentRejection::ThreadLineZero));
-        }
-        let path_bytes = record.path.as_ref().map_or(0, String::len);
-        if path_bytes > MAX_THREAD_PATH_BYTES
-            || record.line.is_some_and(|line| line > MAX_THREAD_LINE)
-        {
+        let path = record
+            .path
+            .as_deref()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| rejected(TeamDocumentRejection::EmptyThreadPath))?;
+        let line = record
+            .line
+            .filter(|line| *line > 0)
+            .ok_or_else(|| rejected(TeamDocumentRejection::ThreadLineZero))?;
+        if path.len() > MAX_THREAD_PATH_BYTES || line > MAX_THREAD_LINE {
             return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
         }
         for comment in &record.comments {

@@ -8,7 +8,6 @@ use crate::sql::worker::SqlStore;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
 const TEAM_HEAD_ID: &str = "head";
-const MIGRATED_CHANGE_PREFIX: &str = "migrated-";
 
 fn identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_IDENTIFIER_BYTES {
@@ -96,14 +95,8 @@ pub fn migrate_team_document(
                 legacy.push((key, record));
             }
         }
-        let mut folded = Vec::new();
-        for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &target)? {
-            if change_id(&key)?.starts_with(MIGRATED_CHANGE_PREFIX) {
-                folded.push((key, record));
-            }
-        }
         let mut writes = WriteSet::new();
-        if legacy.is_empty() && folded.is_empty() {
+        if legacy.is_empty() {
             return Ok((writes, ()));
         }
         legacy.sort_by_key(|(_, record)| record.version);
@@ -115,7 +108,7 @@ pub fn migrate_team_document(
         inputs.extend(changes_in(snapshot, to)?);
         let merged = merge(&inputs)?;
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
-        for (key, record) in legacy.iter().chain(folded.iter()) {
+        for (key, record) in legacy.iter() {
             writes.delete_if(&TEAM_CHANGE_LOG, key, record.version)?;
         }
         Ok((writes, ()))

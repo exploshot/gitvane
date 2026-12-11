@@ -700,6 +700,8 @@ async fn run_pr_configuration(
     }
     if !export && let Some(expected_proposal_digest) = expected_proposal_digest {
         service.approve(identity.clone(), expected_proposal_digest.clone())?;
+        let settings = service.settings(identity)?;
+        return Output::new(name, &settings, format!("{settings:?}\n"));
     }
     let source = service.read_configuration(&path, &identity, detection_only).await?;
     if let PreviewConfigurationOutcome::Unavailable(reason) = source {

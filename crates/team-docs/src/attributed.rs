@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
 use crate::GraphDocument;
-use crate::identity::{Attribution, ChangeId, DeviceId, DeviceKey, SIGNATURE_BYTES};
+use crate::identity::{Attribution, ChangeId, DeviceId, DeviceKey};
 
 const SIGNING_DOMAIN: &[u8] = b"gitvane.team-change.v1\0";
 const ABSENT: u8 = 0;
@@ -17,7 +18,7 @@ fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GraphOp {
     AddNode(String),
     RemoveNode(String),
@@ -89,12 +90,12 @@ fn push_text(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(text.as_bytes());
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedChange {
     pub attribution: Attribution,
     pub ops: Vec<GraphOp>,
     pub reverts: Option<ChangeId>,
-    pub signature: [u8; SIGNATURE_BYTES],
+    pub signature: Vec<u8>,
 }
 
 impl SignedChange {
@@ -135,7 +136,7 @@ impl SignedChange {
         let attribution = Attribution { device: key.device_id(), agent };
         attribution.validate()?;
         let signature = key.sign(&Self::signing_bytes(&attribution, &ops, reverts));
-        Ok(Self { attribution, ops, reverts, signature })
+        Ok(Self { attribution, ops, reverts, signature: signature.to_vec() })
     }
 
     pub fn id(&self) -> ChangeId {

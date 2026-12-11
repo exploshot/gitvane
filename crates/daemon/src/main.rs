@@ -368,6 +368,7 @@ async fn serve_claimed(
         owned,
     ));
     let binding = match daemon_data_directory(&store_config_directory, owned).and_then(|data_dir| {
+        workspace_runtime::team_identity::ensure_device_identity(&data_dir)?;
         DaemonReadBinding::with_repositories_and_watches(
             scope,
             scheduler,

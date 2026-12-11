@@ -25,6 +25,7 @@ pub mod history;
 pub mod insights;
 pub mod integrate;
 pub mod issue;
+pub mod device;
 pub mod job;
 pub mod json_payload;
 pub mod layer;
@@ -200,6 +201,7 @@ const MCP_PATH_INSPECTION_HELP: &str = "Allow this MCP session to inspect host f
 const MCP_RETENTION_AUTHORIZATION_HELP: &str =
     "Allow model pool history retention changes for this MCP session";
 const REPO_ABOUT: &str = "Inspect repository state and operational settings";
+const DEVICE_ABOUT: &str = "Show device identity and manage trusted devices";
 const JOB_ABOUT: &str = "Issue and control repository jobs";
 const LAYER_ABOUT: &str = "Inspect, fetch, build and manage guest layers";
 const DEPENDENCY_ABOUT: &str = "Inspect dependencies and the advisory corpus";
@@ -229,6 +231,11 @@ pub enum Command {
     Flow {
         #[command(subcommand)]
         command: flow::FlowCommand,
+    },
+    #[command(about = DEVICE_ABOUT)]
+    Device {
+        #[command(subcommand)]
+        command: device::DeviceCommand,
     },
     #[command(about = MULTIPLAN_ABOUT)]
     Multiplan {
@@ -786,6 +793,7 @@ where
         Command::Flow { command } => return flow::run(command, global).await,
         Command::Checks { command } => return checks::run(command, global).await,
         Command::Multiplan { command } => return multiplan::run(command, global).await,
+        Command::Device { command } => return device::run(command),
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
@@ -949,6 +957,7 @@ async fn dispatch(
         Command::Flow { command } => flow::run(command, global).await,
         Command::Checks { command } => checks::run(command, global).await,
         Command::Multiplan { command } => multiplan::run(command, global).await,
+        Command::Device { command } => device::run(command),
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
             insights::run_ci(number, global).await
         }

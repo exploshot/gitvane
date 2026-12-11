@@ -59,6 +59,7 @@ pub mod local_checks;
 pub mod local_review_quality;
 pub mod message_insights;
 pub mod multiplan;
+pub mod team_identity;
 pub mod multiplan_actions;
 pub mod multiplan_imports;
 pub mod multiplan_questions;

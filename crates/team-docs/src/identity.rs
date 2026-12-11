@@ -1,4 +1,5 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
@@ -15,7 +16,7 @@ fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DeviceId([u8; KEY_BYTES]);
 
 impl DeviceId {
@@ -27,6 +28,19 @@ impl DeviceId {
         &self.0
     }
 
+    pub fn from_hex(hex: &str) -> Result<Self> {
+        let malformed = || rejected(TeamDocumentRejection::KeyMalformed);
+        if hex.len() != KEY_BYTES * 2 || !hex.is_ascii() {
+            return Err(malformed());
+        }
+        let mut bytes = [0_u8; KEY_BYTES];
+        for (slot, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
+            let pair = std::str::from_utf8(pair).map_err(|_| malformed())?;
+            *slot = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
+        }
+        Ok(Self(bytes))
+    }
+
     pub fn to_hex(&self) -> String {
         self.0.iter().map(|byte| format!("{byte:02x}")).collect()
     }
@@ -35,18 +49,20 @@ impl DeviceId {
         VerifyingKey::from_bytes(&self.0).map_err(|_| rejected(TeamDocumentRejection::KeyMalformed))
     }
 
-    pub(crate) fn verify(&self, message: &[u8], signature: &[u8; SIGNATURE_BYTES]) -> Result<()> {
+    pub(crate) fn verify(&self, message: &[u8], signature: &[u8]) -> Result<()> {
+        let signature: [u8; SIGNATURE_BYTES] =
+            signature.try_into().map_err(|_| rejected(TeamDocumentRejection::SignatureInvalid))?;
         self.verifying_key()?
-            .verify(message, &Signature::from_bytes(signature))
+            .verify(message, &Signature::from_bytes(&signature))
             .map_err(|_| rejected(TeamDocumentRejection::SignatureInvalid))
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ChangeId([u8; KEY_BYTES]);
 
 impl ChangeId {
-    pub(crate) fn of(signed: &[u8], signature: &[u8; SIGNATURE_BYTES]) -> Self {
+    pub(crate) fn of(signed: &[u8], signature: &[u8]) -> Self {
         let mut digest = Sha256::new();
         digest.update(signed);
         digest.update(signature);
@@ -58,7 +74,7 @@ impl ChangeId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attribution {
     pub device: DeviceId,
     pub agent: Option<String>,

@@ -355,7 +355,7 @@ async fn gitlab_second_staged_note_failure_discards_the_drafts_and_posts_nothing
         &result,
         Err(Error::ReviewDraftCleanupIncomplete { source, .. })
             if matches!(source.as_ref(), Error::Dispatch { source, .. }
-                if matches!(source.as_ref(), Error::ProviderResponse { status_code: 400, .. }))
+                if matches!(source.as_ref(), Error::ProviderRefused { status_code: 400, .. }))
     ));
     let requests = server.captured();
     assert_eq!(requests.len(), 7);
@@ -379,7 +379,7 @@ async fn gitlab_first_staged_note_error_propagates_without_a_review_body() {
         result,
         Err(Error::ReviewDraftCleanupIncomplete { source, .. })
             if matches!(source.as_ref(), Error::Dispatch { source, .. }
-                if matches!(source.as_ref(), Error::ProviderResponse { status_code: 400, .. }))
+                if matches!(source.as_ref(), Error::ProviderRefused { status_code: 400, .. }))
     ));
     let requests = server.captured();
     assert_eq!(requests.len(), 5);

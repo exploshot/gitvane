@@ -1,20 +1,39 @@
 use serde::{Deserialize, Serialize};
-use shared_types::outbox::{OutboxEntry, ReplayReport};
+use shared_types::outbox::{OutboxAnchorResolution, OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PullRequestSnapshotOperation {
-    Sync { number: Option<u64> },
-    Pin { number: u64 },
-    Unpin { number: u64 },
-    Read { number: u64 },
+    Sync {
+        number: Option<u64>,
+    },
+    Pin {
+        number: u64,
+    },
+    Unpin {
+        number: u64,
+    },
+    Read {
+        number: u64,
+    },
     List,
     OutboxList,
     OutboxFlush,
-    OutboxRetry { pull_request_id: String, idempotency_key: String },
-    OutboxDiscard { pull_request_id: String, idempotency_key: String },
+    OutboxRetry {
+        pull_request_id: String,
+        idempotency_key: String,
+    },
+    OutboxDiscard {
+        pull_request_id: String,
+        idempotency_key: String,
+    },
+    OutboxResolve {
+        pull_request_id: String,
+        idempotency_key: String,
+        resolution: OutboxAnchorResolution,
+    },
 }
 
 impl RpcOperation for PullRequestSnapshotOperation {
@@ -26,7 +45,8 @@ impl RpcOperation for PullRequestSnapshotOperation {
             | Self::Unpin { .. }
             | Self::OutboxFlush
             | Self::OutboxRetry { .. }
-            | Self::OutboxDiscard { .. } => RpcMethod::RepositoryMutation,
+            | Self::OutboxDiscard { .. }
+            | Self::OutboxResolve { .. } => RpcMethod::RepositoryMutation,
         }
     }
 
@@ -76,6 +96,7 @@ impl PullRequestSnapshotResult {
                     Self::OutboxTransitioned(_),
                     PullRequestSnapshotOperation::OutboxRetry { .. }
                         | PullRequestSnapshotOperation::OutboxDiscard { .. }
+                        | PullRequestSnapshotOperation::OutboxResolve { .. }
                 )
                 | (Self::List(_), PullRequestSnapshotOperation::List)
                 | (Self::OutboxList(_), PullRequestSnapshotOperation::OutboxList)

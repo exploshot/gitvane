@@ -14,6 +14,7 @@ use store::{
     PullRequestSyncStatus, RecordId, SqlStore,
 };
 
+use crate::multiplan::rejected;
 use crate::multiplan_actions::{
     checked_analysis, commit, commit_observing_heads, new_snapshot, save_new,
 };
@@ -25,10 +26,6 @@ const GROUP_ORDER: i64 = 0;
 const INITIAL_STACK_POSITION: i64 = 0;
 const PROVIDER_PR_UNAVAILABLE: MultiplanRepositoryState =
     MultiplanRepositoryState::NotOpenedLocally;
-
-fn refused(reason: MultiplanRejection) -> Error {
-    Error::Multiplan { reason }
-}
 
 fn provider_ci_status(status: Option<&str>) -> Result<MultiplanCiStatus> {
     match status {
@@ -45,7 +42,7 @@ fn provider_ci_status(status: Option<&str>) -> Result<MultiplanCiStatus> {
             | "scheduled",
         ) => Ok(MultiplanCiStatus::Running),
         None | Some("skipped") => Ok(MultiplanCiStatus::Unknown),
-        Some(_) => Err(refused(MultiplanRejection::InvalidState)),
+        Some(_) => Err(rejected(MultiplanRejection::InvalidState)),
     }
 }
 
@@ -106,7 +103,7 @@ pub(crate) async fn repository_binding(
             MultiplanRepository::from_full_path(full_path, git_directory)?
         }
         (None, Some(git_directory)) => MultiplanRepository::from_git_directory(git_directory)?,
-        (None, None) => return Err(refused(MultiplanRejection::RepositoryUnavailable)),
+        (None, None) => return Err(rejected(MultiplanRejection::RepositoryUnavailable)),
     };
     let state = match git_directory {
         None => MultiplanRepositoryState::NotOpenedLocally,
@@ -326,7 +323,7 @@ pub async fn current_analysis(
     current_pr_id: Option<&str>,
 ) -> Result<MultiplanAnalysis> {
     let mut snapshot = store::load_multiplan(store, multiplan_id)?
-        .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
     let recorded_heads = store::load_multiplan_pr_heads(store, multiplan_id)?;
     let observed = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
     let revision = snapshot.multiplan.revision;
@@ -377,7 +374,7 @@ pub(crate) async fn open_provider_pull_requests(
     for account in store.list_provider_accounts().await? {
         let repositories = store.list_provider_repositories(account.id).await?;
         if repositories.has_more {
-            return Err(refused(MultiplanRejection::InvalidState));
+            return Err(rejected(MultiplanRejection::InvalidState));
         }
         for repository in repositories.repositories {
             let scope = PullRequestSyncScope {
@@ -407,7 +404,7 @@ pub(crate) async fn open_provider_pull_requests(
                     }
                     open.push((repository.clone(), pr));
                     if open.len() > MAX_CANDIDATES {
-                        return Err(refused(MultiplanRejection::InvalidState));
+                        return Err(rejected(MultiplanRejection::InvalidState));
                     }
                 }
                 match cache.next_cursor {
@@ -431,16 +428,6 @@ pub async fn nearby(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multipla
     Ok(candidates)
 }
 
-pub async fn add_provider(
-    store: &SqlStore,
-    multiplan_id: &str,
-    identity: ProviderPrIdentity,
-    expected_revision: i64,
-    now_ms: i64,
-) -> Result<MultiplanAnalysis> {
-    add_providers(store, multiplan_id, vec![identity], expected_revision, now_ms).await
-}
-
 pub async fn add_providers(
     store: &SqlStore,
     multiplan_id: &str,
@@ -449,14 +436,14 @@ pub async fn add_providers(
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
     if identities.is_empty() {
-        return Err(refused(MultiplanRejection::InvalidState));
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
     let duplicate = identities.iter().enumerate().find(|(index, identity)| {
         included(&snapshot, identity) || identities[..*index].contains(identity)
     });
     if let Some((_, identity)) = duplicate {
-        return Err(refused(MultiplanRejection::DuplicatePr {
+        return Err(rejected(MultiplanRejection::DuplicatePr {
             pr_id: identity.remote_pull_request_id.clone(),
         }));
     }
@@ -466,7 +453,7 @@ pub async fn add_providers(
         let position = candidates
             .iter()
             .position(|pr| matches!(&pr.source, MultiplanPrSource::Provider { identity: candidate } if candidate == &identity))
-            .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+            .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
         let candidate = candidates.swap_remove(position);
         if !snapshot.multiplan.repository_ids.contains(&candidate.repository_id) {
             snapshot.multiplan.repository_ids.push(candidate.repository_id.clone());
@@ -496,15 +483,15 @@ pub async fn create_from_stack_at_identity(
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
     let path =
-        repository_identity.to_str().ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+        repository_identity.to_str().ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
     let repository = store
         .find_repository_by_canonical_git_dir(LocalDirectoryPath::parse(path)?)
         .await?
-        .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
     let stack = store
         .load_stack(stack_id.to_owned(), path.to_owned())
         .await?
-        .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
     stack.validated()?;
     let (multiplan_repository, _) = repository_binding(store, &repository.id, None).await?;
     let mut snapshot = new_snapshot(title, now_ms)?;
@@ -524,7 +511,7 @@ pub async fn create_from_stack_at_identity(
                     continue;
                 }
                 if !stack.nodes.iter().any(|parent| parent.branch_name == edge.parent_branch) {
-                    return Err(refused(MultiplanRejection::UnknownEndpoint {
+                    return Err(rejected(MultiplanRejection::UnknownEndpoint {
                         pr_id: edge.parent_branch.clone(),
                     }));
                 }
@@ -538,14 +525,14 @@ pub async fn create_from_stack_at_identity(
             }
         }
         if positions.len() == before {
-            return Err(refused(MultiplanRejection::DependencyCycle));
+            return Err(rejected(MultiplanRejection::DependencyCycle));
         }
     }
     for node in &stack.nodes {
         let id = stable_id(&[&snapshot.multiplan.id, stack_id, &node.branch_name]);
         let position = *positions
             .get(&node.branch_name)
-            .ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+            .ok_or_else(|| rejected(MultiplanRejection::InvalidState))?;
         let (source, status, ci) = match &node.provider_binding {
             None => (
                 MultiplanPrSource::Local { branch_ref: format!("refs/heads/{}", node.branch_name) },
@@ -557,9 +544,9 @@ pub async fn create_from_stack_at_identity(
                 let account = store
                     .find_provider_account(account_id.clone())
                     .await?
-                    .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+                    .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
                 if account.provider_kind != binding.provider {
-                    return Err(refused(MultiplanRejection::InvalidState));
+                    return Err(rejected(MultiplanRejection::InvalidState));
                 }
                 let provider_repository = store
                     .find_provider_repository_by_remote_id(
@@ -567,24 +554,24 @@ pub async fn create_from_stack_at_identity(
                         binding.remote_repository_id.clone(),
                     )
                     .await?
-                    .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+                    .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
                 let number = i32::try_from(binding.change_request_number)
-                    .map_err(|_| refused(MultiplanRejection::InvalidState))?;
+                    .map_err(|_| rejected(MultiplanRejection::InvalidState))?;
                 let pr = store
                     .find_pull_request_by_provider_repository_and_number(
                         provider_repository.id,
                         number,
                     )
                     .await?
-                    .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+                    .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
                 if pr.head_oid != binding.last_seen_head_oid {
-                    return Err(refused(MultiplanRejection::InvalidState));
+                    return Err(rejected(MultiplanRejection::InvalidState));
                 }
                 let status = match pr.state {
                     PullRequestState::Open => MultiplanPrStatus::WaitsYou,
                     PullRequestState::Merged => MultiplanPrStatus::Merged,
                     PullRequestState::Closed | PullRequestState::Locked => {
-                        return Err(refused(MultiplanRejection::InvalidState));
+                        return Err(rejected(MultiplanRejection::InvalidState));
                     }
                 };
                 (

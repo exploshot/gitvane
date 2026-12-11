@@ -223,9 +223,13 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
     fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
         Box::pin(async move {
             match self.deliver(entry).await {
-                Err(Error::ProviderRefused { .. } | Error::ProviderPermissionDenied { .. }) => {
-                    Ok(SendOutcome::Rejected)
-                }
+                Err(Error::Dispatch { phase, source }) => match *source {
+                    Error::ProviderRefused { .. } => Ok(SendOutcome::Invalid),
+                    Error::ProviderPermissionDenied { .. } => Ok(SendOutcome::Rejected),
+                    other => Err(Error::Dispatch { phase, source: Box::new(other) }),
+                },
+                Err(Error::ProviderRefused { .. }) => Ok(SendOutcome::Invalid),
+                Err(Error::ProviderPermissionDenied { .. }) => Ok(SendOutcome::Rejected),
                 outcome => outcome,
             }
         })
@@ -249,6 +253,32 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
 
 const PROVIDER_REPOSITORY_ABSENT: &str = "outbox replay found no synced provider repository";
 
+async fn replay_pull_request(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+    pull_request_id: &str,
+    number: u64,
+) -> Result<ReplayReport, Error> {
+    let provider = ServiceOutboxProvider {
+        store: environment.store(),
+        service: environment.provider(),
+        clock: &SystemClock,
+        repository: repository.clone(),
+        number,
+    };
+    replay_outbox(environment.store(), &provider, &SystemClock, pull_request_id).await
+}
+
+pub async fn replay_pull_request_outbox(
+    environment: &ProviderEnvironment,
+    repository: ProviderRepository,
+    pull_request_id: &str,
+    number: u64,
+) -> Result<ReplayReport, Error> {
+    let _exclusive = REPLAY_LOCK.lock().await;
+    replay_pull_request(environment, &repository, pull_request_id, number).await
+}
+
 pub async fn replay_repository_outbox(
     environment: &ProviderEnvironment,
     repository: ProviderRepository,
@@ -269,16 +299,11 @@ pub async fn replay_repository_outbox(
     let mut report = ReplayReport::default();
     let mut first_failure = None;
     for pull_request in store.list_pull_requests(record.id).await? {
-        let provider = ServiceOutboxProvider {
-            store,
-            service: environment.provider(),
-            clock: &SystemClock,
-            repository: repository.clone(),
-            number: u64::try_from(pull_request.number).map_err(|_| Error::Validation {
-                reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
-            })?,
-        };
-        match replay_outbox(store, &provider, &SystemClock, pull_request.id.as_str()).await {
+        let number = u64::try_from(pull_request.number).map_err(|_| Error::Validation {
+            reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
+        })?;
+        match replay_pull_request(environment, &repository, pull_request.id.as_str(), number).await
+        {
             Ok(replayed) => report.absorb(replayed),
             Err(failure) => {
                 first_failure.get_or_insert(failure);

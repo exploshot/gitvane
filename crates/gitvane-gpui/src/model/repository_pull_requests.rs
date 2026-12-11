@@ -9,6 +9,7 @@ use gitvane_core::repository_pull_requests::{
 use providers::avatar::{AvatarOrigin, AvatarUnavailable};
 use shared_errors::{Error, Result};
 use shared_types::durable::SurfaceDensity;
+use shared_types::outbox::ReplayReport;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{ProviderAccount, ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{
@@ -33,8 +34,9 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals,
-    author_picture, author_text, change_pill, row_detail, row_head, updated_ago,
+    OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, RepositoryOfflineMarks,
+    TeamScope, ViewerSignals, author_picture, author_text, change_pill, row_detail, row_head,
+    updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -380,6 +382,14 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
         PrSyncSummary::Unsupported => 0,
     };
     SyncOutcome { notice, reload, failed, skipped }
+}
+
+pub fn replay_held(report: ReplayReport) -> Result<()> {
+    if report.conflicts.is_empty() && report.uncertain.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::Validation { reason: copy::OUTBOX_REPLAY_HELD.to_owned() })
+    }
 }
 
 pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
@@ -1130,9 +1140,14 @@ impl RepositoryPullRequestsModel {
         })
     }
 
-    pub fn set_offline(&mut self, repository: &ProviderRepository, marks: OfflineMarks) {
-        if self.is_linked_to(repository) {
-            self.offline = marks;
+    pub fn set_offline(&mut self, target: &ProviderRepository, mut marks: RepositoryOfflineMarks) {
+        if self.is_linked_to(target) {
+            let remotes = marks.remove(&target.connection_id);
+            self.offline = remotes
+                .and_then(|mut m| m.remove(&target.remote_id))
+                .into_iter()
+                .flatten()
+                .collect();
         }
     }
 

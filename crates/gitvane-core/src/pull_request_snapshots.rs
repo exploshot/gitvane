@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
@@ -15,6 +15,7 @@ use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
+use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::OfflineSyncer;
 use workspace_runtime::pull_request_snapshot::{
@@ -26,10 +27,11 @@ use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
     SnapshotSyncReport,
 };
-use workspace_runtime::team_thread_mirror::mirror_pull_request_threads;
+use workspace_runtime::team_thread_mirror::{mirror_pull_request_threads, provider_threads};
 
 use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
+use crate::outbox_replay::resolve_outbox_anchor;
 use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::repository_identity_from_parts;
@@ -61,13 +63,6 @@ pub struct SyncedSnapshot {
     pub mirror_failure: Option<String>,
 }
 
-pub struct SnapshotSyncTarget {
-    pub scheduler: GitScheduler,
-    pub app_data_dir: PathBuf,
-    pub store: Arc<store::SqlStore>,
-    pub connection: Arc<dyn SubmissionConnection>,
-}
-
 fn not_cached(table: &'static str) -> Error {
     Error::RecordNotFound { table, detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned() }
 }
@@ -92,7 +87,15 @@ pub async fn execute_snapshot_operation(
                 .map(PullRequestSnapshotResult::Synced)
         }
         PullRequestSnapshotOperation::Pin { number } => {
-            pin_snapshot(target, linked, token, caller, number)
+            let key = snapshot_key(linked, &target.store, number).await?;
+            pin_pull_request_snapshot(
+                &target.store,
+                key,
+                linked.account.id.as_str().to_owned(),
+                SystemClock.unix_seconds()?,
+            )
+            .await?;
+            sync_snapshots(target, linked, token, caller, Some(number))
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
@@ -130,8 +133,22 @@ pub async fn execute_snapshot_operation(
             .await
             .map(PullRequestSnapshotResult::OutboxTransitioned)
         }
+        PullRequestSnapshotOperation::OutboxResolve {
+            pull_request_id,
+            idempotency_key,
+            resolution,
+        } => {
+            find_repository_outbox_entry(&target.store, linked, &pull_request_id, &idempotency_key)
+                .await?;
+            resolve_outbox_anchor(&target.store, &pull_request_id, &idempotency_key, resolution)
+                .await
+                .map(PullRequestSnapshotResult::OutboxTransitioned)
+        }
         PullRequestSnapshotOperation::List => {
-            list_snapshots(&target.store, linked).await.map(PullRequestSnapshotResult::List)
+            let repository = linked.cached_repository(&target.store).await?;
+            list_pull_request_snapshots(&target.store, repository.id.as_str().to_owned())
+                .await
+                .map(PullRequestSnapshotResult::List)
         }
         PullRequestSnapshotOperation::OutboxList => list_repository_outbox(&target.store, linked)
             .await
@@ -144,22 +161,22 @@ pub async fn execute_snapshot_operation(
     }
 }
 
-async fn pin_snapshot(
-    target: SnapshotServiceTarget,
+async fn find_repository_outbox_entry(
+    store: &store::SqlStore,
     linked: &LinkedAccount,
-    token: Option<ApiToken>,
-    caller: SpendCaller,
-    number: u64,
-) -> Result<SnapshotSyncReport, Error> {
-    let key = snapshot_key(linked, &target.store, number).await?;
-    pin_pull_request_snapshot(
-        &target.store,
-        key,
-        linked.account.id.as_str().to_owned(),
-        SystemClock.unix_seconds()?,
-    )
-    .await?;
-    sync_snapshots(target, linked, token, caller, Some(number)).await
+    pull_request_id: &str,
+    idempotency_key: &str,
+) -> Result<OutboxEntry, Error> {
+    list_repository_outbox(store, linked)
+        .await?
+        .into_iter()
+        .find(|entry| {
+            entry.pull_request_id == pull_request_id && entry.idempotency_key == idempotency_key
+        })
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::OUTBOX_TABLE,
+            detail: OUTBOX_ENTRY_NOT_IN_REPOSITORY.to_owned(),
+        })
 }
 
 async fn transition_repository_outbox(
@@ -169,16 +186,8 @@ async fn transition_repository_outbox(
     idempotency_key: &str,
     next: OutboxState,
 ) -> Result<OutboxEntry, Error> {
-    let entry = list_repository_outbox(store, linked)
-        .await?
-        .into_iter()
-        .find(|entry| {
-            entry.pull_request_id == pull_request_id && entry.idempotency_key == idempotency_key
-        })
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::OUTBOX_TABLE,
-            detail: OUTBOX_ENTRY_NOT_IN_REPOSITORY.to_owned(),
-        })?;
+    let entry =
+        find_repository_outbox_entry(store, linked, pull_request_id, idempotency_key).await?;
     if entry.state == OutboxState::Uncertain && next == OutboxState::Queued {
         return Err(Error::OutboxTransitionRefused {
             from: entry.state.to_string(),
@@ -194,14 +203,6 @@ async fn transition_repository_outbox(
             SystemClock.unix_seconds()?,
         )
         .await
-}
-
-pub async fn list_snapshots(
-    store: &store::SqlStore,
-    linked: &LinkedAccount,
-) -> Result<Vec<PullRequestSnapshotStatus>, Error> {
-    let repository = linked.cached_repository(store).await?;
-    list_pull_request_snapshots(store, repository.id.as_str().to_owned()).await
 }
 
 pub async fn sync_snapshots(
@@ -225,12 +226,10 @@ pub async fn sync_snapshots(
     let mut report = SnapshotSyncReport::default();
     for number in numbers {
         let synced = sync_pull_request_impl(
-            SnapshotSyncTarget {
-                scheduler: target.scheduler.clone(),
-                app_data_dir: target.app_data_dir.clone(),
-                store: Arc::clone(&target.store),
-                connection: Arc::clone(&connection),
-            },
+            &target.scheduler,
+            &target.app_data_dir,
+            &target.store,
+            Arc::clone(&connection),
             PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
         )
         .await;
@@ -278,23 +277,24 @@ pub async fn flush_repository_outbox(
     replay_repository_outbox(&environment, provider_repository, linked.account.id.as_str()).await
 }
 
-pub async fn sync_pull_request_impl(
-    target: SnapshotSyncTarget,
+async fn sync_pull_request_impl(
+    scheduler: &GitScheduler,
+    app_data_dir: &Path,
+    store: &Arc<store::SqlStore>,
+    connection: Arc<dyn SubmissionConnection>,
     key: PullRequestSnapshotKey,
 ) -> Result<SyncedSnapshot, Error> {
-    let repository = target
-        .store
+    let repository = store
         .find_provider_repository(store::RecordId::parse(&key.provider_repository_id)?)
         .await?
         .ok_or_else(|| not_cached(store::PROVIDER_REPOSITORY_TABLE))?;
-    let account = target
-        .store
+    let account = store
         .find_provider_account(repository.provider_account_id.clone())
         .await?
         .ok_or_else(|| not_cached(store::PROVIDER_ACCOUNT_TABLE))?;
-    let adapter = target.connection.adapter();
-    let source = AdapterSnapshotSource {
-        store: Arc::clone(&target.store),
+    let adapter = connection.adapter();
+    let source = Arc::new(AdapterSnapshotSource {
+        store: Arc::clone(store),
         repository_identity: repository_identity_from_parts(
             adapter.scope(),
             &repository.remote_repository_id,
@@ -304,32 +304,27 @@ pub async fn sync_pull_request_impl(
         login: account.login.clone().ok_or(Error::ReviewRepository {
             reason: ReviewRepositoryRejection::CredentialUnavailable,
         })?,
-        connection: target.connection,
-        app_data_dir: target.app_data_dir.clone(),
+        connection,
+        app_data_dir: app_data_dir.to_path_buf(),
         number: key.number,
+        provider_account_id: account.id.as_str().to_owned(),
         fetched_threads: tokio::sync::Mutex::new(None),
-    };
-    let source = Arc::new(source);
+    });
     let status = run_pull_request_snapshot_sync(
-        &target.scheduler,
-        &target.app_data_dir,
-        Arc::clone(&target.store),
+        scheduler,
+        app_data_dir,
+        Arc::clone(store),
         Arc::clone(&source) as Arc<dyn SnapshotSource>,
         key.clone(),
         SystemClock.unix_seconds()?,
     )
     .await?;
-    let comments = source.fetched_threads.lock().await.take();
-    let mirror_failure = match comments {
-        Some(comments) => mirror_pull_request_threads(
-            &target.store,
-            &key,
-            &status.manifest.provider_account_id,
-            &comments,
-        )
-        .await
-        .err()
-        .map(|error| error.to_string()),
+    let fetched = source.fetched_threads.lock().await.take();
+    let mirror_failure = match fetched {
+        Some(threads) => mirror_pull_request_threads(store, &key, &threads)
+            .await
+            .err()
+            .map(|error| error.to_string()),
         None => None,
     };
     Ok(SyncedSnapshot { status, mirror_failure })
@@ -352,12 +347,10 @@ impl OfflineSyncer for ProviderOfflineSyncer {
         Box::pin(async move {
             let connection = self.provider.connection_for_account(&provider_account_id).await?;
             let synced = sync_pull_request_impl(
-                SnapshotSyncTarget {
-                    scheduler: self.scheduler.clone(),
-                    app_data_dir: self.app_data_dir.clone(),
-                    store: Arc::clone(&self.store),
-                    connection,
-                },
+                &self.scheduler,
+                &self.app_data_dir,
+                &self.store,
+                connection,
                 key,
             )
             .await?;
@@ -377,7 +370,8 @@ struct AdapterSnapshotSource {
     login: String,
     app_data_dir: PathBuf,
     number: u64,
-    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderReviewComment>>>,
+    provider_account_id: String,
+    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
 }
 
 fn into_snapshot_fetch<T, U>(
@@ -390,6 +384,15 @@ fn into_snapshot_fetch<T, U>(
             SnapshotFetch::Fresh { value: convert(value), validator }
         }
     }
+}
+
+async fn collect_listing<T, F, Fut>(mut read: F) -> Result<Vec<T>, Error>
+where
+    F: FnMut(PageCursor) -> Fut,
+    Fut: Future<Output = Result<(Vec<T>, Option<String>), Error>>,
+{
+    let first = read(PageCursor::First).await?;
+    collect_pages(first, read).await
 }
 
 async fn collect_pages<T, F, Fut>(
@@ -439,11 +442,7 @@ impl AdapterSnapshotSource {
         request: &ChangeRequest,
         statuses: bool,
     ) -> Result<Vec<ProviderCheck>, Error> {
-        let first = self
-            .adapter()
-            .checks(&self.repository_identity, request, PageCursor::First, statuses)
-            .await?;
-        collect_pages((first.items, first.next_cursor), |cursor| async move {
+        collect_listing(|cursor| async move {
             let page =
                 self.adapter().checks(&self.repository_identity, request, cursor, statuses).await?;
             Ok((page.items, page.next_cursor))
@@ -452,11 +451,7 @@ impl AdapterSnapshotSource {
     }
 
     async fn commit_oids(&self) -> Result<Vec<String>, Error> {
-        let first = self
-            .adapter()
-            .change_request_commit_oids(&self.repository_identity, self.number, PageCursor::First)
-            .await?;
-        collect_pages((first.items, first.next.map(String::from)), |cursor| async move {
+        collect_listing(|cursor| async move {
             let page = self
                 .adapter()
                 .change_request_commit_oids(&self.repository_identity, self.number, cursor)
@@ -560,17 +555,14 @@ impl SnapshotSource for AdapterSnapshotSource {
 
     fn threads(&self) -> SnapshotFuture<'_, Vec<ProviderReviewComment>> {
         Box::pin(async move {
-            let first = self
-                .adapter()
-                .comments(&self.repository_identity, self.number, PageCursor::First)
-                .await?;
-            let comments = collect_pages((first.items, first.next_cursor), |cursor| async move {
+            let comments = collect_listing(|cursor| async move {
                 let page =
                     self.adapter().comments(&self.repository_identity, self.number, cursor).await?;
                 Ok((page.items, page.next_cursor))
             })
             .await?;
-            *self.fetched_threads.lock().await = Some(comments.clone());
+            *self.fetched_threads.lock().await =
+                Some(provider_threads(&self.provider_account_id, &comments)?);
             Ok(comments)
         })
     }

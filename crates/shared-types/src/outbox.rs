@@ -9,6 +9,7 @@ const FORCE_PUSHED_LABEL: &str = "forcePushed";
 const CLOSED_LABEL: &str = "closed";
 const DISCARDED_LABEL: &str = "discarded";
 const REJECTED_LABEL: &str = "rejected";
+const VALIDATION_LABEL: &str = "validation";
 const QUEUED_LABEL: &str = "queued";
 const SENDING_LABEL: &str = "sending";
 const UNCERTAIN_LABEL: &str = "uncertain";
@@ -24,6 +25,7 @@ pub enum OutboxConflictReason {
     Closed,
     Discarded,
     Rejected,
+    Validation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -54,6 +56,7 @@ impl std::fmt::Display for OutboxConflictReason {
             Self::Closed => CLOSED_LABEL,
             Self::Discarded => DISCARDED_LABEL,
             Self::Rejected => REJECTED_LABEL,
+            Self::Validation => VALIDATION_LABEL,
         })
     }
 }
@@ -127,10 +130,16 @@ impl OutboxOperation {
         resolution: OutboxAnchorResolution,
         current_head: &str,
     ) -> shared_errors::Result<Self> {
-        let Self::Reply(request) = self else {
-            return Err(shared_errors::Error::Validation {
-                reason: NOT_AN_ANCHORED_REPLY.to_owned(),
-            });
+        let request = match self {
+            Self::Reply(request) => request,
+            Self::Comment(_) if resolution == OutboxAnchorResolution::SendAsGeneral => {
+                return Ok(self);
+            }
+            _ => {
+                return Err(shared_errors::Error::Validation {
+                    reason: NOT_AN_ANCHORED_REPLY.to_owned(),
+                });
+            }
         };
         Ok(match resolution {
             OutboxAnchorResolution::ReAnchor => Self::Reply(ProviderReplyRequest {

@@ -48,7 +48,7 @@ enum ApprovedPackageStage {
     MergedRecovery,
 }
 
-fn rejected(reason: MultiplanRejection) -> Error {
+pub fn rejected(reason: MultiplanRejection) -> Error {
     Error::Multiplan { reason }
 }
 
@@ -64,11 +64,7 @@ pub fn list(store: &store::SqlStore) -> Result<Vec<Multiplan>> {
     store::list_multiplans(store)
 }
 
-pub fn show(store: &store::SqlStore, multiplan_id: &str) -> Result<MultiplanSnapshot> {
-    snapshot(store, multiplan_id)
-}
-
-fn pr_by_key<'a>(snapshot: &'a MultiplanSnapshot, key: &str) -> Result<&'a MultiplanPr> {
+pub(crate) fn pr_by_key<'a>(snapshot: &'a MultiplanSnapshot, key: &str) -> Result<&'a MultiplanPr> {
     let mut matches = snapshot.prs.iter().filter(|pr| pr.key == key);
     let pr = matches.next().ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
     if matches.next().is_some() {
@@ -282,13 +278,6 @@ pub fn approval_states(snapshot: &MultiplanSnapshot) -> Result<Vec<MultiplanPrAp
             })
         })
         .collect()
-}
-
-pub fn load_approval_states(
-    store: &store::SqlStore,
-    multiplan_id: &str,
-) -> Result<Vec<MultiplanPrApprovalState>> {
-    approval_states(&snapshot(store, multiplan_id)?)
 }
 
 pub fn approve(

@@ -16,7 +16,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     PrFacet, PrListSort, PullRequestCardState, PullRequestCardView, PullRequestRowView,
-    SavedAction, filter_label,
+    RepositoryOfflineMarks, SavedAction, filter_label,
 };
 use crate::molecules::{
     DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
@@ -43,9 +43,13 @@ pub struct PullRequestCentreHandlers<'a> {
     pub selected: Option<&'a str>,
     pub scroll: &'a ScrollHandle,
     pub multiplan_body: Option<AnyElement>,
+    pub offline: &'a RepositoryOfflineMarks,
+    pub now_seconds: i64,
 }
 
 struct ListInputs<'a> {
+    offline: &'a RepositoryOfflineMarks,
+    now_seconds: i64,
     query: &'a str,
     selected: Option<&'a str>,
     scroll: &'a ScrollHandle,
@@ -87,8 +91,16 @@ fn list(
         .filter(|group| !group.rows.is_empty())
         .collect();
     if !groups.is_empty() {
-        return pull_request_browser(&groups, inputs.selected, true, inputs.scroll, on_row)
-            .into_any_element();
+        return pull_request_browser(
+            &groups,
+            inputs.selected,
+            true,
+            inputs.offline,
+            inputs.now_seconds,
+            inputs.scroll,
+            on_row,
+        )
+        .into_any_element();
     }
     if !inputs.query.is_empty() {
         return empty_state(copy::REPO_PR_NO_MATCH, None, PR_EMPTY_SELECTOR).into_any_element();
@@ -275,6 +287,8 @@ pub fn pull_request_centre(
         selected,
         scroll,
         multiplan_body,
+        offline,
+        now_seconds,
     } = handlers;
     let card = match state {
         PullRequestCardState::Ready(view) => Some(view),
@@ -286,7 +300,7 @@ pub fn pull_request_centre(
         | PullRequestCardState::Loading
         | PullRequestCardState::Unavailable => (div(), 0),
         PullRequestCardState::Ready(view) => {
-            let inputs = ListInputs { query, selected, scroll };
+            let inputs = ListInputs { offline, now_seconds, query, selected, scroll };
             (ready(view, &inputs, on_action, on_row), view.chips.len())
         }
     };

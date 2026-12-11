@@ -219,7 +219,7 @@ pub async fn operate_local(
 }
 
 pub async fn thread_open(
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     linked: &LinkedAccount,
     number: u64,
     path: String,

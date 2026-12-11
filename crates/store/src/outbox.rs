@@ -90,6 +90,8 @@ fn unknown_operation() -> Error {
     Error::RecordNotFound { table: OUTBOX_TABLE, detail: UNKNOWN_OPERATION.to_owned() }
 }
 
+const CONFLICT_STATE_LABEL: &str = "Conflict";
+
 fn require_transition(
     idempotency_key: &str,
     found: OutboxState,
@@ -103,10 +105,14 @@ fn require_transition(
             found: format!("{found:?}"),
         });
     }
-    if !expected.can_transition_to(next) {
+    require_allowed_transition(expected, next)
+}
+
+fn require_allowed_transition(from: OutboxState, to: OutboxState) -> Result<()> {
+    if !from.can_transition_to(to) {
         return Err(Error::OutboxTransitionRefused {
-            from: format!("{expected:?}"),
-            to: format!("{next:?}"),
+            from: format!("{from:?}"),
+            to: format!("{to:?}"),
         });
     }
     Ok(())
@@ -191,9 +197,21 @@ impl SqlStore {
         require_consistent_head(&enqueue)?;
         self.durable().commit_optimistic(|snapshot| {
             let index_key = sequence_key(&pull_request_id, &enqueue.idempotency_key);
-            if snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)?.is_some()
-                || collides_with_draft(snapshot, &pull_request_id, &enqueue.idempotency_key)?
-            {
+            if let Some(index) = snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)? {
+                let live = snapshot
+                    .get(&OUTBOX_OPERATIONS, &operation_key(&pull_request_id, index.value))?
+                    .is_some();
+                return Err(if live {
+                    Error::OutboxDuplicateIdempotencyKey {
+                        idempotency_key: enqueue.idempotency_key.clone(),
+                    }
+                } else {
+                    Error::OutboxIdempotencyKeyAlreadySent {
+                        idempotency_key: enqueue.idempotency_key.clone(),
+                    }
+                });
+            }
+            if collides_with_draft(snapshot, &pull_request_id, &enqueue.idempotency_key)? {
                 return Err(Error::OutboxDuplicateIdempotencyKey {
                     idempotency_key: enqueue.idempotency_key.clone(),
                 });
@@ -275,6 +293,13 @@ impl SqlStore {
             let mut writes = WriteSet::new();
             if next.is_finished() {
                 writes.delete_if(&OUTBOX_OPERATIONS, &key, stored.version)?;
+                if next == OutboxState::Conflict(OutboxConflictReason::Discarded) {
+                    writes.delete_if(
+                        &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
+                        &sequence_key(&pull_request_id, &idempotency_key),
+                        index.version,
+                    )?;
+                }
             } else {
                 writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &encode_entry(&entry)?)?;
             }
@@ -300,8 +325,14 @@ impl SqlStore {
             let key = operation_key(&pull_request_id, index.value);
             let stored = snapshot.get(&OUTBOX_OPERATIONS, &key)?.ok_or_else(unknown_operation)?;
             let current = decode_entry(&stored.value)?;
-            let outdated = OutboxState::Conflict(OutboxConflictReason::OutdatedAnchor);
-            require_transition(&idempotency_key, current.state, outdated, OutboxState::Queued)?;
+            if !matches!(current.state, OutboxState::Conflict(_)) {
+                return Err(Error::OutboxStateMismatch {
+                    idempotency_key: idempotency_key.clone(),
+                    expected: CONFLICT_STATE_LABEL.to_owned(),
+                    found: format!("{:?}", current.state),
+                });
+            }
+            require_allowed_transition(current.state, OutboxState::Queued)?;
             let entry = OutboxEntry {
                 expected_head: current_head.clone(),
                 operation: current.operation.resolve_anchor(resolution, &current_head)?,

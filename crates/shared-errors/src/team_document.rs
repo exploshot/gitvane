@@ -46,4 +46,10 @@ pub enum TeamDocumentRejection {
     MalformedRecord,
     #[error("team document record refers to a parent that is not present")]
     MissingParent,
+    #[error("team document thread exceeds its size limit")]
+    ThreadTooLarge,
+    #[error("team document thread snapshot exceeds its size limit")]
+    SnapshotTooLarge,
+    #[error("team document blocking task did not complete")]
+    BlockingTaskFailed,
 }

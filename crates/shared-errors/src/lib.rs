@@ -627,6 +627,9 @@ pub enum Error {
     #[error("outbox idempotency key already enqueued: {idempotency_key}")]
     OutboxDuplicateIdempotencyKey { idempotency_key: String },
 
+    #[error("outbox idempotency key already sent: {idempotency_key}")]
+    OutboxIdempotencyKeyAlreadySent { idempotency_key: String },
+
     #[error("outbox operation {idempotency_key} is {found}, expected {expected}")]
     OutboxStateMismatch { idempotency_key: String, expected: String, found: String },
 

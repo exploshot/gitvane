@@ -16,7 +16,7 @@ impl Schema for Threads {
     const KIND: TeamDocumentKind = TeamDocumentKind::Threads;
     const CONTAINERS: &'static [ContainerShape] = &[
         ContainerShape { name: THREADS, parts: 2, position_last: false, allowed_last: &[] },
-        ContainerShape { name: COMMENTS, parts: 3, position_last: false, allowed_last: &[] },
+        ContainerShape { name: COMMENTS, parts: 4, position_last: false, allowed_last: &[] },
         ContainerShape { name: RESOLVED, parts: 1, position_last: false, allowed_last: &[] },
     ];
 }
@@ -26,6 +26,7 @@ pub type ReviewThreadDocument = TeamDocument<Threads>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewThreadComment {
     pub id: String,
+    pub author: String,
     pub body: String,
 }
 
@@ -46,13 +47,14 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
-    pub fn add_comment(&self, thread: &str, comment: &str, body: &str) -> Result<()> {
+    pub fn add_comment(&self, thread: &str, comment: &str, author: &str, body: &str) -> Result<()> {
         require_identifier(comment)?;
+        require_identifier(author)?;
         require_text(body)?;
         if !self.threads()?.iter().any(|open| open.id == thread) {
             return Err(rejected(TeamDocumentRejection::MissingParent));
         }
-        self.put(COMMENTS, &join(&[thread, comment, body]))?;
+        self.put(COMMENTS, &join(&[thread, comment, author, body]))?;
         self.commit();
         Ok(())
     }
@@ -72,7 +74,7 @@ impl ReviewThreadDocument {
         let resolved = self.keys(RESOLVED);
         let comment_keys = self.keys(COMMENTS);
         let comments =
-            comment_keys.iter().map(|key| split::<3>(key)).collect::<Result<Vec<_>>>()?;
+            comment_keys.iter().map(|key| split::<4>(key)).collect::<Result<Vec<_>>>()?;
         let mut threads: Vec<ReviewThread> = Vec::new();
         for key in self.keys(THREADS) {
             let [id, anchor] = split::<2>(&key)?;
@@ -85,9 +87,10 @@ impl ReviewThreadDocument {
                 resolved: resolved.binary_search_by(|found| found.as_str().cmp(id)).is_ok(),
                 comments: comments
                     .iter()
-                    .filter(|[thread, _, _]| *thread == id)
-                    .map(|[_, comment, body]| ReviewThreadComment {
+                    .filter(|[thread, _, _, _]| *thread == id)
+                    .map(|[_, comment, author, body]| ReviewThreadComment {
                         id: (*comment).to_owned(),
+                        author: (*author).to_owned(),
                         body: (*body).to_owned(),
                     })
                     .collect(),

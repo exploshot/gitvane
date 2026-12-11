@@ -42,7 +42,8 @@ use crate::model::{
     ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget,
     ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute, ThreadCompose,
     ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail, is_browsable,
-    node_file, ownership_window_start, patch_download_name, refused, sync_outcome, thread_slot,
+    node_file, ownership_window_start, patch_download_name, refused, replay_held, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -74,7 +75,8 @@ use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
 };
 use shared_types::{
-    DiffLine, DiffSide, DiffTarget, ReviewAnalysisScope, ReviewNodeId, ReviewRepositoryProgress,
+    DiffLine, DiffSide, DiffTarget, PrSyncSummary, ReviewAnalysisScope, ReviewNodeId,
+    ReviewRepositoryProgress,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -1526,6 +1528,7 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(summary) => {
+                    view.replay_outbox(&repository, &summary, cx);
                     let outcome = sync_outcome(&summary);
                     view.messages.update(cx, |messages, cx| {
                         messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
@@ -1535,6 +1538,24 @@ impl ReviewView {
                     }
                 }
                 Err(error) => view.report(copy::REPO_PR_SYNC_FAILED, &error, cx),
+            }
+        });
+    }
+
+    fn replay_outbox(
+        &mut self,
+        repository: &ProviderRepository,
+        summary: &PrSyncSummary,
+        cx: &mut Context<Self>,
+    ) {
+        let PrSyncSummary::Synced { provider_account_id, .. } = summary else {
+            return;
+        };
+        let replaying =
+            self.runtime.replay_repository_outbox(repository.clone(), provider_account_id.clone());
+        self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
+            if let Err(error) = outcome.and_then(replay_held) {
+                view.report(copy::OUTBOX_REPLAY_FAILED, &error, cx);
             }
         });
     }

@@ -5,6 +5,7 @@ pub mod agent_conflict;
 pub mod agent_tool;
 pub mod archive;
 pub mod branch;
+pub mod branch_review;
 pub mod bundle;
 pub mod cat_file;
 pub mod changelog;
@@ -88,6 +89,7 @@ const SETTINGS_ABOUT: &str = "Inspect and change application settings";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
 const SUBTREE_ABOUT: &str = "Inspect and manage subtrees";
+const BRANCH_REVIEW_ABOUT: &str = "Review a branch with team documents, no provider needed";
 const TEAM_DOCUMENT_ABOUT: &str = "Sync team documents over refs/gitvane";
 const LOG_ABOUT: &str = "Show commit history";
 const CHANGELOG_ABOUT: &str = "Group conventional commits between two revisions";
@@ -334,6 +336,11 @@ pub enum Command {
     Subtree {
         #[command(subcommand)]
         command: subtree::SubtreeCommand,
+    },
+    #[command(about = BRANCH_REVIEW_ABOUT)]
+    BranchReview {
+        #[command(subcommand)]
+        command: branch_review::BranchReviewCommand,
     },
     #[command(about = TEAM_DOCUMENT_ABOUT)]
     TeamDocument {
@@ -1001,6 +1008,7 @@ async fn dispatch(
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Submodule { command } => submodule::run(command, target, mcp).await,
         Command::Subtree { command } => subtree::run(command, target, mcp).await,
+        Command::BranchReview { command } => branch_review::run(command, target).await,
         Command::TeamDocument { command } => team_document::run(command, target).await,
         Command::Log {
             limit,

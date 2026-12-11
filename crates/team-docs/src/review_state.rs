@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use shared_errors::{Result, TeamDocumentRejection};
 
 use crate::document::{
@@ -39,7 +41,7 @@ pub enum ReviewVerdict {
 impl ReviewVerdict {
     const ALL: [Self; 3] = [Self::Approve, Self::Comment, Self::RequestChanges];
 
-    const fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::Approve => APPROVE,
             Self::Comment => COMMENT,
@@ -47,7 +49,7 @@ impl ReviewVerdict {
         }
     }
 
-    fn parse(text: &str) -> Result<Self> {
+    pub fn parse(text: &str) -> Result<Self> {
         Self::ALL
             .into_iter()
             .find(|verdict| verdict.as_str() == text)
@@ -79,6 +81,21 @@ impl ReviewStateDocument {
             .map(|[_, _, verdict]| ReviewVerdict::parse(verdict))
             .collect::<Result<Vec<_>>>()
             .map(|verdicts| verdicts.into_iter().max())
+    }
+
+    pub fn verdicts(&self, head: &str) -> Result<Vec<(String, ReviewVerdict)>> {
+        let mut latest: BTreeMap<String, ReviewVerdict> = BTreeMap::new();
+        for [reviewer, found_head, verdict] in
+            self.keys(VERDICTS).iter().map(|key| split::<3>(key)).collect::<Result<Vec<_>>>()?
+        {
+            if found_head != head {
+                continue;
+            }
+            let parsed = ReviewVerdict::parse(verdict)?;
+            let entry = latest.entry(reviewer.to_owned()).or_insert(parsed);
+            *entry = (*entry).max(parsed);
+        }
+        Ok(latest.into_iter().collect())
     }
 
     pub fn set_viewed(&self, reviewer: &str, head: &str, file: &str, viewed: bool) -> Result<()> {

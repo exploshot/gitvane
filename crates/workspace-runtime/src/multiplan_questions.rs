@@ -14,6 +14,8 @@ use store::{
     SqlStore, load_multiplan, refresh_multiplan_content_hashes, save_multiplan_at_revision,
 };
 
+use crate::multiplan::{pr_by_key, rejected};
+
 const MAX_PROMPT_BYTES: usize = 4_096;
 pub(crate) const MAX_OPTION_BYTES: usize = 1_024;
 const MAX_NOTE_BYTES: usize = 4_096;
@@ -100,10 +102,6 @@ impl MultiplanQuestionRule {
     }
 }
 
-fn refused(reason: MultiplanRejection) -> Error {
-    Error::Multiplan { reason }
-}
-
 pub(crate) fn text_valid(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
 }
@@ -114,18 +112,18 @@ fn note_valid(value: &Option<String>) -> bool {
 
 fn digest<T: Serialize>(value: &T) -> Result<String> {
     let bytes =
-        serde_json::to_vec(value).map_err(|_| refused(MultiplanRejection::InvalidQuestion))?;
+        serde_json::to_vec(value).map_err(|_| rejected(MultiplanRejection::InvalidQuestion))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 fn new_question_id() -> Result<String> {
     let mut bytes = [0_u8; QUESTION_ID_RANDOM_BYTES];
-    getrandom::fill(&mut bytes).map_err(|_| refused(MultiplanRejection::RandomUnavailable))?;
+    getrandom::fill(&mut bytes).map_err(|_| rejected(MultiplanRejection::RandomUnavailable))?;
     Ok(format!("question-{:x}", Sha256::digest(bytes)))
 }
 
 fn load_required(store: &SqlStore, multiplan_id: &str) -> Result<MultiplanSnapshot> {
-    load_multiplan(store, multiplan_id)?.ok_or_else(|| refused(MultiplanRejection::NotFound))
+    load_multiplan(store, multiplan_id)?.ok_or_else(|| rejected(MultiplanRejection::NotFound))
 }
 
 fn check_revision(snapshot: &MultiplanSnapshot, expected_revision: i64) -> Result<()> {
@@ -143,19 +141,14 @@ fn check_pr(snapshot: &MultiplanSnapshot, pr_id: Option<&str>) -> Result<()> {
     if let Some(pr_id) = pr_id
         && !snapshot.prs.iter().any(|pr| pr.id == pr_id)
     {
-        return Err(refused(MultiplanRejection::PullRequestNotFound));
+        return Err(rejected(MultiplanRejection::PullRequestNotFound));
     }
     Ok(())
 }
 
 pub fn resolve_pr_key(store: &SqlStore, multiplan_id: &str, key: &str) -> Result<String> {
     let snapshot = load_required(store, multiplan_id)?;
-    let mut matches = snapshot.prs.iter().filter(|pr| pr.key == key);
-    let first = matches.next().ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
-    if matches.next().is_some() {
-        return Err(refused(MultiplanRejection::AmbiguousPullRequestKey));
-    }
-    Ok(first.id.clone())
+    Ok(pr_by_key(&snapshot, key)?.id.clone())
 }
 
 fn question_index(
@@ -167,12 +160,12 @@ fn question_index(
         .questions
         .iter()
         .position(|question| question.id == question_id && question.pr_id.as_deref() == pr_id)
-        .ok_or_else(|| refused(MultiplanRejection::QuestionNotFound))
+        .ok_or_else(|| rejected(MultiplanRejection::QuestionNotFound))
 }
 
 fn check_hash(question: &MultiplanQuestion, expected_hash: &str) -> Result<()> {
     if question.content_hash != expected_hash {
-        return Err(refused(MultiplanRejection::StaleQuestionHash));
+        return Err(rejected(MultiplanRejection::StaleQuestionHash));
     }
     Ok(())
 }
@@ -229,7 +222,7 @@ pub fn set_agent_questions_enabled(
     now_ms: i64,
 ) -> Result<MultiplanQuestionList> {
     if now_ms < 0 {
-        return Err(refused(MultiplanRejection::InvalidClock));
+        return Err(rejected(MultiplanRejection::InvalidClock));
     }
     let mut snapshot = load_required(store, &request.multiplan_id)?;
     check_revision(&snapshot, request.expected_revision)?;
@@ -293,13 +286,13 @@ fn commit(
     material_changed: bool,
 ) -> Result<MultiplanQuestionMutation> {
     if now_ms < 0 {
-        return Err(refused(MultiplanRejection::InvalidClock));
+        return Err(rejected(MultiplanRejection::InvalidClock));
     }
     let question = snapshot
         .questions
         .iter()
         .find(|question| question.id == question_id)
-        .ok_or_else(|| refused(MultiplanRejection::QuestionNotFound))?;
+        .ok_or_else(|| rejected(MultiplanRejection::QuestionNotFound))?;
     let pr_id = question.pr_id.clone();
     let changed_build = match pr_id.as_deref() {
         Some(pr_id) => {
@@ -307,7 +300,7 @@ fn commit(
                 .prs
                 .iter()
                 .find(|pr| pr.id == pr_id)
-                .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+                .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
             pr.content_hash != store::pr_content_hash(&snapshot, pr_id)?
         }
         None => false,
@@ -327,7 +320,7 @@ fn commit(
         .questions
         .iter()
         .find(|question| question.id == question_id)
-        .ok_or_else(|| refused(MultiplanRejection::QuestionNotFound))?
+        .ok_or_else(|| rejected(MultiplanRejection::QuestionNotFound))?
         .clone();
     let decision =
         snapshot.decisions.iter().find(|decision| decision.question_id == question_id).cloned();
@@ -337,7 +330,7 @@ fn commit(
                 .prs
                 .iter()
                 .find(|pr| pr.id == pr_id)
-                .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+                .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
             (Some(pr.content_hash.clone()), Some(pr.repository_state.clone()))
         }
         None => (None, None),
@@ -375,20 +368,20 @@ fn add_question(
             .recommended_option_index
             .is_some_and(|index| index as usize >= request.options.len())
     {
-        return Err(refused(MultiplanRejection::InvalidQuestion));
+        return Err(rejected(MultiplanRejection::InvalidQuestion));
     }
     let mut snapshot = load_required(store, &request.multiplan_id)?;
     check_revision(&snapshot, request.expected_revision)?;
     check_pr(&snapshot, request.pr_id.as_deref())?;
     if source == MultiplanQuestionSource::Agent && !snapshot.multiplan.agent_questions_enabled {
-        return Err(refused(MultiplanRejection::AgentSuggestionsDisabled));
+        return Err(rejected(MultiplanRejection::AgentSuggestionsDisabled));
     }
     let id = match id_override {
         Some(id) => id,
         None => new_question_id()?,
     };
     if snapshot.questions.iter().any(|question| question.id == id) {
-        return Err(refused(MultiplanRejection::DuplicateQuestion));
+        return Err(rejected(MultiplanRejection::DuplicateQuestion));
     }
     let options: Vec<_> = request
         .options
@@ -458,11 +451,11 @@ fn rule_question(
     labels: &[&str],
 ) -> Result<String> {
     if labels.len() > MAX_OPTIONS {
-        return Err(refused(MultiplanRejection::InvalidQuestion));
+        return Err(rejected(MultiplanRejection::InvalidQuestion));
     }
     let id = rule_question_id(rule_id, pr_id, evidence_id)?;
     if snapshot.questions.iter().any(|question| question.id == id) {
-        return Err(refused(MultiplanRejection::DuplicateQuestion));
+        return Err(rejected(MultiplanRejection::DuplicateQuestion));
     }
     snapshot.questions.push(MultiplanQuestion {
         id: id.clone(),
@@ -645,7 +638,7 @@ pub fn sync_rule_question(
     now_ms: i64,
 ) -> Result<Option<MultiplanQuestionMutation>> {
     if !text_valid(&observation.evidence_id, MAX_OPTION_BYTES) {
-        return Err(refused(MultiplanRejection::InvalidQuestion));
+        return Err(rejected(MultiplanRejection::InvalidQuestion));
     }
     let rule_id = observation.rule.id().to_owned();
     let id = rule_question_id(&rule_id, &observation.pr_id, &observation.evidence_id)?;
@@ -705,7 +698,7 @@ pub fn answer_question(
     now_ms: i64,
 ) -> Result<MultiplanQuestionMutation> {
     if !text_valid(answered_by, MAX_OPTION_BYTES) || !note_valid(&request.note) || now_ms < 0 {
-        return Err(refused(MultiplanRejection::InvalidQuestion));
+        return Err(rejected(MultiplanRejection::InvalidQuestion));
     }
     let mut snapshot = load_required(store, &request.multiplan_id)?;
     check_revision(&snapshot, request.expected_revision)?;
@@ -713,10 +706,10 @@ pub fn answer_question(
     let question = &snapshot.questions[index];
     check_hash(question, &request.expected_question_hash)?;
     if question.state != MultiplanQuestionState::Open {
-        return Err(refused(MultiplanRejection::InvalidState));
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     if !question.options.iter().any(|option| option.id == request.option_id) {
-        return Err(refused(MultiplanRejection::InvalidOption));
+        return Err(rejected(MultiplanRejection::InvalidOption));
     }
     snapshot.questions[index].state = MultiplanQuestionState::Answered;
     snapshot.decisions.push(MultiplanDecision {
@@ -740,7 +733,7 @@ pub fn reopen_question(
     let index = question_index(&snapshot, &request.question_id, request.pr_id.as_deref())?;
     check_hash(&snapshot.questions[index], &request.expected_question_hash)?;
     if snapshot.questions[index].state != MultiplanQuestionState::Answered {
-        return Err(refused(MultiplanRejection::InvalidState));
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     snapshot.questions[index].state = MultiplanQuestionState::Open;
     snapshot.decisions.retain(|decision| decision.question_id != request.question_id);
@@ -760,7 +753,7 @@ pub fn resolve_suggestion(
     if snapshot.questions[index].source != MultiplanQuestionSource::Agent
         || snapshot.questions[index].state != MultiplanQuestionState::Suggested
     {
-        return Err(refused(MultiplanRejection::InvalidState));
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     let material_changed = request.resolution == MultiplanSuggestionResolution::Accept;
     snapshot.questions[index].state = match request.resolution {

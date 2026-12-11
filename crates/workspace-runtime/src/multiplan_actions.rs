@@ -11,7 +11,9 @@ use shared_types::review_target::valid_branch_name;
 use store::{PullRequestState, RecordId, SqlStore};
 
 use crate::blocking::run_blocking;
-use crate::multiplan::{LOCAL_BRANCH_PREFIX, load_and_analyse_multiplan, now_ms, repository_path};
+use crate::multiplan::{
+    LOCAL_BRANCH_PREFIX, load_and_analyse_multiplan, now_ms, rejected, repository_path,
+};
 use crate::multiplan_imports::current_analysis;
 use crate::multiplan_questions::{
     LOCAL_DECISION_ACTOR, answer_question, reopen_question, resolve_pr_key, resolve_suggestion,
@@ -38,10 +40,6 @@ pub struct OpenPullRequestTarget {
     pub title: String,
 }
 
-fn refused(reason: MultiplanRejection) -> Error {
-    Error::Multiplan { reason }
-}
-
 pub fn create(store: &SqlStore, title: String, now_ms: i64) -> Result<MultiplanAnalysis> {
     let snapshot = new_snapshot(title, now_ms)?;
     save_new(store, snapshot)
@@ -49,10 +47,10 @@ pub fn create(store: &SqlStore, title: String, now_ms: i64) -> Result<MultiplanA
 
 pub(crate) fn new_snapshot(title: String, now_ms: i64) -> Result<MultiplanSnapshot> {
     if now_ms < 0 {
-        return Err(refused(MultiplanRejection::InvalidClock));
+        return Err(rejected(MultiplanRejection::InvalidClock));
     }
     let mut random = [0_u8; ID_RANDOM_BYTES];
-    getrandom::fill(&mut random).map_err(|_| refused(MultiplanRejection::RandomUnavailable))?;
+    getrandom::fill(&mut random).map_err(|_| rejected(MultiplanRejection::RandomUnavailable))?;
     let mut snapshot = MultiplanSnapshot {
         multiplan: Multiplan {
             id: format!("multiplan-{:x}", Sha256::digest(random)),
@@ -85,7 +83,7 @@ pub(crate) fn save_new(
     store::refresh_multiplan_content_hashes(&mut snapshot)?;
     let analysis = crate::multiplan::analyse_multiplan(&snapshot, None)?;
     if analysis.graph.blocking_cycle.is_some() {
-        return Err(refused(MultiplanRejection::DependencyCycle));
+        return Err(rejected(MultiplanRejection::DependencyCycle));
     }
     store::save_multiplan_at_revision(store, snapshot, None)?;
     Ok(analysis)
@@ -105,7 +103,7 @@ pub async fn list(store: &SqlStore, repository_id: Option<&str>) -> Result<Vec<M
 pub fn history(store: &SqlStore, multiplan_id: &str) -> Result<Vec<Multiplan>> {
     let revisions = store::list_multiplan_revisions(store, multiplan_id)?;
     if revisions.is_empty() {
-        return Err(refused(MultiplanRejection::NotFound));
+        return Err(rejected(MultiplanRejection::NotFound));
     }
     Ok(revisions)
 }
@@ -116,7 +114,7 @@ pub fn at_revision(
     revision: i64,
 ) -> Result<MultiplanSnapshot> {
     store::load_multiplan_at_revision(store, multiplan_id, revision)?
-        .ok_or_else(|| refused(MultiplanRejection::NotFound))
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))
 }
 
 pub async fn next(
@@ -126,7 +124,7 @@ pub async fn next(
     limit: usize,
 ) -> Result<Vec<MultiplanRankedPr>> {
     if limit == 0 || limit > NEXT_LIMIT {
-        return Err(refused(MultiplanRejection::InvalidState));
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     let mut analysis = current_analysis(store, multiplan_id, current_pr_id).await?;
     analysis.next.truncate(limit);
@@ -163,7 +161,7 @@ fn checked_pr<'a>(
         .prs
         .iter()
         .find(|pr| pr.id == pr_id)
-        .ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+        .ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
     if pr.content_hash != expected_content_hash {
         return Err(stale(snapshot, expected_revision));
     }
@@ -188,7 +186,7 @@ pub(crate) fn commit_observing_heads(
     current_pr_id: Option<&str>,
 ) -> Result<MultiplanAnalysis> {
     if now_ms < 0 {
-        return Err(refused(MultiplanRejection::InvalidClock));
+        return Err(rejected(MultiplanRejection::InvalidClock));
     }
     snapshot.multiplan.revision =
         expected_revision.checked_add(1).ok_or_else(|| stale(&snapshot, expected_revision))?;
@@ -307,7 +305,7 @@ pub async fn window_set(
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
     if window.multiplan_id != multiplan_id {
-        return Err(refused(MultiplanRejection::InvalidState));
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     store::validate_multiplan_build_window(&window)?;
     let mut snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
@@ -326,7 +324,7 @@ pub async fn open_pull_request_target(
     let snapshot = checked_analysis(store, multiplan_id, expected_revision).await?.snapshot;
     let pr = checked_pr(&snapshot, &pr_id, expected_revision, expected_content_hash)?;
     if let Some(reason) = open_blocker(&snapshot, pr) {
-        return Err(refused(reason));
+        return Err(rejected(reason));
     }
     let stack_parent_branch = match stack_parent(&snapshot, pr) {
         Some(parent) => match &parent.source {
@@ -358,8 +356,8 @@ fn local_branch(pr: &MultiplanPr) -> Result<(&str, &str)> {
             .strip_prefix(LOCAL_BRANCH_PREFIX)
             .filter(|name| valid_branch_name(name))
             .map(|name| (branch_ref.as_str(), name))
-            .ok_or_else(|| refused(MultiplanRejection::InvalidState)),
-        MultiplanPrSource::Provider { .. } => Err(refused(MultiplanRejection::InvalidState)),
+            .ok_or_else(|| rejected(MultiplanRejection::InvalidState)),
+        MultiplanPrSource::Provider { .. } => Err(rejected(MultiplanRejection::InvalidState)),
     }
 }
 
@@ -386,19 +384,19 @@ pub fn link_pull_request(
     identity: ProviderPrIdentity,
 ) -> Result<MultiplanAnalysis> {
     let mut snapshot = store::load_multiplan(store, multiplan_id)?
-        .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
     let revision = snapshot.multiplan.revision;
     let mut matches = snapshot.prs.iter_mut().filter(|pr| pr.key == pr_key);
-    let pr = matches.next().ok_or_else(|| refused(MultiplanRejection::PullRequestNotFound))?;
+    let pr = matches.next().ok_or_else(|| rejected(MultiplanRejection::PullRequestNotFound))?;
     if matches.next().is_some() {
-        return Err(refused(MultiplanRejection::AmbiguousPullRequestKey));
+        return Err(rejected(MultiplanRejection::AmbiguousPullRequestKey));
     }
     pr.source = MultiplanPrSource::Provider { identity };
     commit(store, snapshot, revision, now_ms()?)
 }
 
 async fn provider_head_branch(store: &SqlStore, identity: &ProviderPrIdentity) -> Result<String> {
-    let unavailable = || refused(MultiplanRejection::InvalidState);
+    let unavailable = || rejected(MultiplanRejection::InvalidState);
     let repository = store
         .find_provider_repository_by_remote_id(
             RecordId::parse(&identity.provider_account_id)?,

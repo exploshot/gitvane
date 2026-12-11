@@ -15,7 +15,6 @@ use crate::{
     validation::canonical_oid,
 };
 
-const ABSENT_REVISION: &str = "none";
 pub const LOCAL_PULL_REQUEST_REF_PREFIX: &str = "refs/local-prs/";
 pub const MAX_LOCAL_PULL_REQUEST_ID_BYTES: usize = 64;
 pub const MAX_LOCAL_PULL_REQUEST_TITLE_BYTES: usize = 1024;
@@ -213,18 +212,18 @@ pub enum LocalReviewThreadRefusal {
     Corrupt(LocalPullRequestCorruption),
 }
 
-fn observed_text(observed: Option<&str>) -> String {
-    observed.map_or_else(|| ABSENT_REVISION.to_owned(), str::to_owned)
-}
-
 impl From<&LocalReviewThreadRefusal> for LocalReviewRefusal {
     fn from(refusal: &LocalReviewThreadRefusal) -> Self {
         match refusal {
-            LocalReviewThreadRefusal::Changed { expected_revision_oid, observed_revision_oid } => {
-                Self::Changed {
-                    expected_revision_oid: expected_revision_oid.clone(),
-                    observed: observed_text(observed_revision_oid.as_deref()),
-                }
+            LocalReviewThreadRefusal::Changed {
+                expected_revision_oid,
+                observed_revision_oid: Some(observed_revision_oid),
+            } => Self::Changed {
+                expected_revision_oid: expected_revision_oid.clone(),
+                observed_revision_oid: observed_revision_oid.clone(),
+            },
+            LocalReviewThreadRefusal::Changed { expected_revision_oid, .. } => {
+                Self::Removed { expected_revision_oid: expected_revision_oid.clone() }
             }
             LocalReviewThreadRefusal::PullRequestMissing => Self::PullRequestMissing,
             LocalReviewThreadRefusal::Corrupt(_) => Self::Corrupt,

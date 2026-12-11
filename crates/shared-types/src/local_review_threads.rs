@@ -5,8 +5,6 @@ use crate::{
     ReviewAnchor,
 };
 
-const ABSENT_REVISION: &str = "none";
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LocalReviewThread {
@@ -155,13 +153,15 @@ pub enum LocalReviewThreadRefusal {
 impl From<&LocalReviewThreadRefusal> for shared_errors::LocalReviewRefusal {
     fn from(refusal: &LocalReviewThreadRefusal) -> Self {
         match refusal {
-            LocalReviewThreadRefusal::Changed { expected_revision_oid, observed_revision_oid } => {
-                Self::Changed {
-                    expected_revision_oid: expected_revision_oid.as_str().to_owned(),
-                    observed: observed_revision_oid
-                        .as_ref()
-                        .map_or_else(|| ABSENT_REVISION.to_owned(), |oid| oid.as_str().to_owned()),
-                }
+            LocalReviewThreadRefusal::Changed {
+                expected_revision_oid,
+                observed_revision_oid: Some(observed_revision_oid),
+            } => Self::Changed {
+                expected_revision_oid: expected_revision_oid.as_str().to_owned(),
+                observed_revision_oid: observed_revision_oid.as_str().to_owned(),
+            },
+            LocalReviewThreadRefusal::Changed { expected_revision_oid, .. } => {
+                Self::Removed { expected_revision_oid: expected_revision_oid.as_str().to_owned() }
             }
             LocalReviewThreadRefusal::PullRequestNotOpen => Self::PullRequestNotOpen,
             LocalReviewThreadRefusal::ThreadMissing => Self::ThreadMissing,

@@ -4,8 +4,12 @@ pub enum LocalReviewRefusal {
     NamespaceLimit,
     #[error("a local pull request record is corrupt")]
     Corrupt,
-    #[error("the local pull request changed from {expected_revision_oid} to {observed}")]
-    Changed { expected_revision_oid: String, observed: String },
+    #[error(
+        "the local pull request changed from {expected_revision_oid} to {observed_revision_oid}"
+    )]
+    Changed { expected_revision_oid: String, observed_revision_oid: String },
+    #[error("the local pull request revision {expected_revision_oid} was removed")]
+    Removed { expected_revision_oid: String },
     #[error("the local pull request was not found")]
     PullRequestMissing,
     #[error("the local pull request is not open")]

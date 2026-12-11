@@ -473,7 +473,7 @@ fn fetch_disables_hooks_submodules_redirects_and_unsafe_transports() {
         "ssh://github.com/owner/repo.git",
         "ext::sh malicious",
         "https://secret@github.com/owner/repo.git",
-        "https://github.com:8443/owner/repo.git",
+        "https://github.com:port/owner/repo.git",
         "https://github.com/owner/repo.git?redirect=evil",
         "https://github.com/owner/../repo.git",
     ] {

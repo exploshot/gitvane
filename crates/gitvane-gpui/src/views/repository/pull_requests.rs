@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
-use gitvane_core::repository_pull_requests::FIRST_PAGE;
+use gitvane_core::repository_pull_requests::{FIRST_PAGE, RepositoryPullRequests};
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
@@ -267,9 +267,19 @@ impl RepositoryView {
         });
         let accounts = self.runtime.provider_accounts();
         let teams = self.runtime.viewer_teams();
-        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?, teams.await)) };
+        let offline_runtime = self.runtime.clone();
+        let work = async move {
+            let loaded = loading.await?;
+            let offline = match &loaded {
+                RepositoryPullRequests::Linked(linked) => {
+                    Some(offline_runtime.offline_marks(linked.repository.clone()).await)
+                }
+                _ => None,
+            };
+            Ok((loaded, accounts.await, now_seconds()?, teams.await, offline))
+        };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
-            let applied = outcome.and_then(|(loaded, accounts, now, teams)| {
+            let applied = outcome.and_then(|(loaded, accounts, now, teams, offline)| {
                 if view.repository_pull_requests.admits(generation) {
                     match teams {
                         Ok(stored) => view.repository_pull_requests.set_viewer_teams(stored),
@@ -290,7 +300,15 @@ impl RepositoryView {
                         view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
                     }
                 }
-                view.repository_pull_requests.apply_loaded(generation, &loaded, now)
+                view.repository_pull_requests.apply_loaded(generation, &loaded, now)?;
+                match offline {
+                    Some(Ok(marks)) => view.repository_pull_requests.set_offline(generation, marks),
+                    Some(Err(error)) => {
+                        view.report_operation_error(copy::OFFLINE_LOAD_FAILED, &error, cx)
+                    }
+                    None => {}
+                }
+                Ok(())
             });
             match applied {
                 Err(error) => {

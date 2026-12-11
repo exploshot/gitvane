@@ -31,7 +31,9 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
     ProviderPrIdentity,
 };
+use shared_types::outbox::{OutboxConflictReason, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
@@ -52,9 +54,10 @@ use workspace_runtime::pull_request_offline::{
     OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection, release_offline,
     take_offline,
 };
+use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
 
 use crate::copy;
-use crate::model::{ReviewTarget, SavedSnapshot, SavedViewEntry};
+use crate::model::{OfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
@@ -510,6 +513,51 @@ impl PullRequestRuntime {
             }
         }));
     }
+}
+
+pub async fn load_offline_marks(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+) -> Result<OfflineMarks> {
+    let store = environment.store();
+    let account =
+        environment.provider().connected_account_id(&repository.connection_id).await.ok_or_else(
+            || Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() },
+        )?;
+    let record = store
+        .find_provider_repository_by_remote_id(
+            store::RecordId::parse(&account)?,
+            repository.remote_id.clone(),
+        )
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_REPOSITORY_TABLE,
+            detail: copy::OFFLINE_REPOSITORY_NOT_CACHED.to_owned(),
+        })?;
+    let mut marks = OfflineMarks::new();
+    for status in list_pull_request_snapshots(store, record.id.as_str().to_owned()).await? {
+        let mark = marks.entry(status.manifest.key.number).or_default();
+        mark.ready = status.available_offline;
+        mark.synced_at =
+            status.manifest.resources.iter().filter_map(|state| state.fetched_at).max();
+    }
+    for pull_request in store.list_pull_requests(record.id).await? {
+        let number = u64::try_from(pull_request.number)
+            .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
+        for entry in store.list_outbox(pull_request.id.as_str().to_owned()).await? {
+            match entry.state {
+                OutboxState::Queued => marks.entry(number).or_default().queued += 1,
+                OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
+                    marks.entry(number).or_default().conflicts += 1;
+                }
+                OutboxState::Sending
+                | OutboxState::Uncertain
+                | OutboxState::Conflict(_)
+                | OutboxState::Sent => {}
+            }
+        }
+    }
+    Ok(marks)
 }
 
 async fn load_saved(store: &store::SqlStore) -> Result<SavedSnapshot> {

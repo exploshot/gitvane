@@ -33,8 +33,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture,
-    author_text, change_pill, row_detail, row_head, updated_ago,
+    OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals,
+    author_picture, author_text, change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -295,6 +295,7 @@ pub struct LinkedView {
     pub has_more: bool,
     pub paging: bool,
     pub counts: StateCounts,
+    pub offline: OfflineMarks,
 }
 
 impl LinkedView {
@@ -644,6 +645,7 @@ impl RepositoryPullRequestsModel {
                     has_more: false,
                     paging: false,
                     counts: NO_COUNTS,
+                    offline: view.offline.clone(),
                 },
             };
             next.loading = true;
@@ -1110,7 +1112,16 @@ impl RepositoryPullRequestsModel {
             has_more: has_more(&linked.page),
             paging: false,
             counts: NO_COUNTS,
+            offline: OfflineMarks::new(),
         })
+    }
+
+    pub fn set_offline(&mut self, generation: u64, marks: OfflineMarks) {
+        if let (true, Some(RepositoryPullRequestsBody::Linked(view))) =
+            (self.gate.admits(generation), &mut self.body)
+        {
+            view.offline = marks;
+        }
     }
 
     pub fn begin_open_backfill(&mut self) -> Option<u64> {

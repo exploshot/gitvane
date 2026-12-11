@@ -53,11 +53,18 @@ pub struct PullRequestRowOptions {
     pub density: PrDensity,
     pub shows_updated: bool,
     pub title_marks: Vec<Range<usize>>,
+    pub offline: Vec<String>,
 }
 
 impl PullRequestRowOptions {
     pub fn dashboard(shows_repository: bool, density: PrDensity) -> Self {
-        Self { shows_repository, density, shows_updated: true, title_marks: Vec::new() }
+        Self {
+            shows_repository,
+            density,
+            shows_updated: true,
+            title_marks: Vec::new(),
+            offline: Vec::new(),
+        }
     }
 }
 
@@ -102,6 +109,7 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
     );
     items
         .extend(row.detail.comments.clone().map(|comments| meta_text(comments).into_any_element()));
+    items.extend(options.offline.iter().cloned().map(|text| meta_text(text).into_any_element()));
     items.extend(row.detail.stack_designation.clone().map(|designation| {
         meta_text(copy::repo_pr_stack_row(&designation))
             .text_color(rgb(theme::palette().text_faint))

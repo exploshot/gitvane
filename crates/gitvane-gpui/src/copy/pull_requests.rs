@@ -68,6 +68,22 @@ pub const PR_NOTICE_TRUNCATED: &str = "More pull requests exist than are shown."
 pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be checked.";
 const PR_TEAM_SINGULAR: &str = "team";
 const PR_TEAM_PLURAL: &str = "teams";
+pub const OFFLINE_READY: &str = "offline-ready";
+pub const OFFLINE_REPOSITORY_NOT_CACHED: &str = "repository is not in the local cache";
+pub const OFFLINE_LOAD_FAILED: &str = "Could not read offline pull request state";
+
+pub fn offline_synced(ago: &str) -> String {
+    format!("synced {ago}")
+}
+
+pub fn offline_queued(count: usize) -> String {
+    format!("{count} queued")
+}
+
+pub fn offline_conflicts(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "conflict" } else { "conflicts" })
+}
+
 pub const AGO_NOW: &str = "just now";
 pub const AGO_MINUTES: &str = "m ago";
 pub const AGO_HOURS: &str = "h ago";

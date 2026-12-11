@@ -18,6 +18,7 @@ allow = [
   "Zlib",
   "Unicode-3.0",
   "0BSD",
+  "MPL-2.0",
 ]
 unused-allowed-license = "allow"
 
@@ -27,6 +28,10 @@ allow = ["BSL-1.0"]
 
 [[licenses.exceptions]]
 crate = "error-code@3.4.0"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "xxhash-rust@0.8.21"
 allow = ["BSL-1.0"]
 
 [[licenses.exceptions]]

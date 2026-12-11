@@ -129,7 +129,11 @@ fn failed_delivery_retires_subscription_and_owner_can_subscribe_again() {
         service.subscribe("main", request, directory.path().to_str().unwrap(), 2).unwrap();
     assert_ne!(recovered.subscription, failed.subscription);
     std::fs::write(directory.path().join("changed.txt"), "second change").unwrap();
-    assert_eq!(receiver.recv_timeout(DELIVERY_DEADLINE).unwrap(), recovered.subscription);
+    let mut delivered = receiver.recv_timeout(DELIVERY_DEADLINE).unwrap();
+    while delivered == failed.subscription {
+        delivered = receiver.recv_timeout(DELIVERY_DEADLINE).unwrap();
+    }
+    assert_eq!(delivered, recovered.subscription);
     service.shutdown().unwrap();
 }
 

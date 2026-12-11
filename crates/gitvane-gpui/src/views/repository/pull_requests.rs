@@ -610,9 +610,6 @@ impl RepositoryView {
         let PrSyncSummary::Synced { provider_account_id, .. } = summary else {
             return;
         };
-        if crate::runtime::is_remote_path(&self.path) {
-            return;
-        }
         let replaying =
             self.runtime.replay_repository_outbox(repository, provider_account_id.clone());
         self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {

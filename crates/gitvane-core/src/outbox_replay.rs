@@ -195,12 +195,14 @@ pub async fn replay_outbox(
                 advance(store, clock, &sending, OutboxState::Sent).await?;
                 report.sent.push(entry.idempotency_key);
             }
-            Ok(refusal @ (SendOutcome::Rejected | SendOutcome::Invalid)) => {
-                let reason = if matches!(refusal, SendOutcome::Invalid) {
-                    OutboxConflictReason::Validation
-                } else {
-                    OutboxConflictReason::Rejected
-                };
+            Ok(SendOutcome::Rejected) => {
+                let reason = OutboxConflictReason::Rejected;
+                advance(store, clock, &sending, OutboxState::Conflict(reason)).await?;
+                hold_thread(&mut held_threads, &entry);
+                report.conflicts.push((entry.idempotency_key, reason));
+            }
+            Ok(SendOutcome::Invalid) => {
+                let reason = OutboxConflictReason::Validation;
                 advance(store, clock, &sending, OutboxState::Conflict(reason)).await?;
                 hold_thread(&mut held_threads, &entry);
                 report.conflicts.push((entry.idempotency_key, reason));

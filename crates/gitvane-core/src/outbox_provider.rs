@@ -1,5 +1,5 @@
 use providers::contract::time::{Clock, SystemClock};
-use shared_errors::Error;
+use shared_errors::{DispatchPhase, Error};
 use shared_types::outbox::{OutboxEntry, OutboxOperation, ReplayReport};
 use shared_types::provider::{ProviderRepository, ProviderReviewComment, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{ReviewDraftReconciliationStatus, SubmitReviewDraftRequest};
@@ -223,6 +223,11 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
     fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
         Box::pin(async move {
             match self.deliver(entry).await {
+                Err(Error::Dispatch { source, .. }) => match *source {
+                    Error::ProviderRefused { .. } => Ok(SendOutcome::Invalid),
+                    Error::ProviderPermissionDenied { .. } => Ok(SendOutcome::Rejected),
+                    other => Err(other.with_dispatch_phase(DispatchPhase::PostSend)),
+                },
                 Err(Error::ProviderRefused { .. }) => Ok(SendOutcome::Invalid),
                 Err(Error::ProviderPermissionDenied { .. }) => Ok(SendOutcome::Rejected),
                 outcome => outcome,

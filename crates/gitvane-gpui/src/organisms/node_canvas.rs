@@ -356,7 +356,15 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
         .collect();
     let labels =
         (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
-    canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true, None)
+    canvas_layers(
+        viewport,
+        scene,
+        labels,
+        cards,
+        props.bounds,
+        on_action,
+        LayerFocus { fit_width: true, chain: None },
+    )
 }
 
 fn resize_action(on_action: &CanvasHandler, bounds: &CanvasBounds, unit: usize) -> ResizeBegin {
@@ -376,6 +384,12 @@ fn card_action(on_action: &CanvasHandler, action: CanvasAction) -> Rc<dyn Fn(&mu
     Rc::new(move |cx| handler(action.clone(), cx))
 }
 
+#[derive(Clone, Copy)]
+pub struct LayerFocus<'a> {
+    pub fit_width: bool,
+    pub chain: Option<&'a BTreeSet<usize>>,
+}
+
 pub fn canvas_layers(
     viewport: &Viewport,
     scene: &Scene,
@@ -383,9 +397,9 @@ pub fn canvas_layers(
     cards: Vec<AnyElement>,
     bounds: &CanvasBounds,
     on_action: &CanvasHandler,
-    fit_width: bool,
-    chain: Option<&BTreeSet<usize>>,
+    focus: LayerFocus<'_>,
 ) -> Div {
+    let LayerFocus { fit_width, chain } = focus;
     let window = viewport.visible_world(CULL_MARGIN_PX);
     let titles = scene
         .frames

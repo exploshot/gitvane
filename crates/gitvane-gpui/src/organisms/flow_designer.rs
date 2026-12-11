@@ -10,7 +10,9 @@ use crate::model::{
     node_state_label, node_state_tone, step_cards,
 };
 use crate::molecules::{FlowNodeCard, FlowPortChip, flow_node_card, flow_port_chip};
-use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards, wire_layer};
+use crate::organisms::{
+    CanvasHandler, LayerFocus, canvas_layers, framed_canvas, visible_cards, wire_layer,
+};
 use shared_types::flow::FlowDefinition;
 
 pub struct FlowDesigner<'a> {
@@ -68,8 +70,7 @@ pub fn flow_designer(
         cards,
         props.bounds,
         props.on_canvas,
-        false,
-        None,
+        LayerFocus { fit_width: false, chain: None },
     )
     .children(props.session.wire_preview().map(wire_layer));
     framed_canvas(props.focus, props.bounds, body, props.on_canvas)

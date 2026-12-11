@@ -39,7 +39,7 @@ use crate::molecules::{
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
 use crate::organisms::{
-    CanvasHandler, canvas_layers, discard_confirmation, framed_canvas, visible_cards,
+    CanvasHandler, LayerFocus, canvas_layers, discard_confirmation, framed_canvas, visible_cards,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -324,9 +324,16 @@ fn dependencies(
     });
     let labels =
         (detail == DetailLevel::Near).then_some(EdgeLabels { obstacles: &[], strict: false });
-    let body =
-        canvas_layers(viewport, scene, labels, cards, bounds, on_canvas, false, chain.as_ref())
-            .child(legend(view.path_line.as_deref()));
+    let body = canvas_layers(
+        viewport,
+        scene,
+        labels,
+        cards,
+        bounds,
+        on_canvas,
+        LayerFocus { fit_width: false, chain: chain.as_ref() },
+    )
+    .child(legend(view.path_line.as_deref()));
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()

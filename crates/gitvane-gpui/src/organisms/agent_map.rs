@@ -8,7 +8,7 @@ use crate::element_ids::{
 };
 use crate::model::{AgentMap, AgentMapSession, MapNode, MapTarget, Rect};
 use crate::molecules::{FlowNodeCard, empty_state, flow_node_card};
-use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
+use crate::organisms::{CanvasHandler, LayerFocus, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
 
 fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> Div {
@@ -51,8 +51,7 @@ pub fn agent_map(
                 cards,
                 &session.bounds,
                 on_canvas,
-                false,
-                None,
+                LayerFocus { fit_width: false, chain: None },
             ),
             on_canvas,
         )

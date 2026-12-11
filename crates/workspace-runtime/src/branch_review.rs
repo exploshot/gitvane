@@ -178,6 +178,16 @@ fn orphaned_at(stored: &ReviewAnchor, head: &str) -> ThreadAnchor {
     }
 }
 
+fn commit_time_of(
+    source: &git_engine::RevisionBlobSource,
+    commit_oid: &str,
+) -> Result<Option<i64>> {
+    match source.commit_time(commit_oid) {
+        Err(Error::RevisionInvalid { .. }) => Ok(None),
+        other => other,
+    }
+}
+
 fn digest_id(parts: &[&str]) -> Result<String> {
     let stamp = SystemClock.unix_seconds()?.to_string();
     let mut hasher = Sha256::new();
@@ -299,32 +309,39 @@ impl BranchReview {
     ) -> Result<Option<&'a ThreadAnchor>> {
         let mut available = Vec::new();
         for stored in anchors {
-            if source.has_commit(&stored.anchor.head_oid)? {
-                available.push(stored);
+            if let Some(time) = commit_time_of(source, &stored.anchor.head_oid)? {
+                available.push((stored, time));
             }
         }
-        let live = available
-            .iter()
-            .copied()
-            .filter(|stored| !matches!(stored.outcome, LocalReviewAnchorOutcome::Orphaned { .. }))
-            .collect::<Vec<_>>();
-        let candidates = if live.is_empty() { available } else { live };
-        let mut newest: Option<&ThreadAnchor> = None;
-        for candidate in candidates {
-            newest = match newest {
-                Some(best)
-                    if !git_engine::is_ancestor(
-                        &self.path,
-                        &best.anchor.head_oid,
-                        &candidate.anchor.head_oid,
-                    )? =>
-                {
-                    Some(best)
-                }
-                _ => Some(candidate),
-            };
+        let live = |stored: &ThreadAnchor| {
+            !matches!(stored.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
+        };
+        if available.iter().any(|(stored, _)| live(stored)) {
+            available.retain(|(stored, _)| live(stored));
         }
-        Ok(newest)
+        let mut maximal = Vec::new();
+        for (stored, time) in &available {
+            let mut superseded = false;
+            for (other, _) in &available {
+                if other.anchor.head_oid != stored.anchor.head_oid
+                    && source.is_ancestor(&stored.anchor.head_oid, &other.anchor.head_oid)?
+                {
+                    superseded = true;
+                    break;
+                }
+            }
+            if !superseded {
+                maximal.push((*stored, *time));
+            }
+        }
+        Ok(maximal
+            .into_iter()
+            .max_by(|(left, left_time), (right, right_time)| {
+                left_time
+                    .cmp(right_time)
+                    .then_with(|| left.anchor.head_oid.cmp(&right.anchor.head_oid))
+            })
+            .map(|(stored, _)| stored))
     }
 
     fn prune_superseded(
@@ -335,11 +352,16 @@ impl BranchReview {
         head: &str,
         bound: &str,
     ) -> Result<()> {
+        let bound_time = commit_time_of(source, bound)?;
         document.prune_thread_anchors(thread, |anchor_head| {
-            Ok(anchor_head != head
-                && anchor_head != bound
-                && source.has_commit(anchor_head)?
-                && git_engine::is_ancestor(&self.path, anchor_head, head)?)
+            if anchor_head == head || anchor_head == bound {
+                return Ok(false);
+            }
+            let Some(time) = commit_time_of(source, anchor_head)? else {
+                return Ok(false);
+            };
+            Ok(bound_time.is_some_and(|floor| time < floor)
+                || source.is_ancestor(anchor_head, head)?)
         })?;
         Ok(())
     }

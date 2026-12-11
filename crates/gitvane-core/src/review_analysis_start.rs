@@ -855,7 +855,9 @@ async fn probe_linked_head(
                 .canonical()
                 .to_str()
                 .ok_or_else(|| invalid(REVIEW_REPOSITORY_PATH_UNAVAILABLE))?;
-            let probe = match git_engine::review_head_commit_present(path, &head_oid) {
+            let probe = match git_engine::RevisionBlobSource::open(path)
+                .and_then(|source| source.has_commit(&head_oid))
+            {
                 Ok(true) => LinkedHeadProbe::Present,
                 Ok(false) => LinkedHeadProbe::Missing,
                 Err(error) => LinkedHeadProbe::Unavailable(error),

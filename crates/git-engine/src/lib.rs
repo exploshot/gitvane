@@ -329,7 +329,7 @@ pub use review_diff::{
     ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
     ReviewDiffInventoryFile, ReviewDiffLineEvidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
     ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy, checked_review_file_diff,
-    exact_tree_to_tree_review_evidence, review_commit_pair_present, review_head_commit_present,
+    exact_tree_to_tree_review_evidence, review_commit_pair_present,
 };
 pub use revision::{
     FirstParentCommit, FirstParentWindow, first_parent_root, first_parent_window, is_ancestor,

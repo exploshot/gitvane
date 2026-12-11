@@ -108,7 +108,8 @@ fn unreadable_linked_base_requests_complete_provider_inventory() {
     fs::remove_file(&object).expect("remove linked base object");
     fs::write(object, b"invalid commit object").expect("corrupt linked base");
     assert!(
-        git_engine::review_head_commit_present(path, &fence.before.head_oid)
+        git_engine::RevisionBlobSource::open(path)
+            .and_then(|source| source.has_commit(&fence.before.head_oid))
             .expect("linked head remains readable")
     );
     assert!(matches!(

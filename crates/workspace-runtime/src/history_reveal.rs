@@ -74,7 +74,9 @@ where
     let mut reopens = 0;
     loop {
         match step(snapshot.clone()).await {
-            Err(Error::Validation { .. }) if reopens < INDEX_REOPEN_LIMIT => {
+            Err(Error::Validation { .. } | Error::HistorySnapshotExpired)
+                if reopens < INDEX_REOPEN_LIMIT =>
+            {
                 reopens += 1;
                 snapshot = open_index(read, seed_filter).await?;
             }

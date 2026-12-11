@@ -1301,6 +1301,7 @@ impl LoadGate {
         match outcome {
             Ok(data) => LoadEffect::Ready(Box::new(data)),
             Err(error) if is_superseded(&error) => LoadEffect::Superseded(error.to_string()),
+            Err(error) if is_endpoint_unsupported(&error) => LoadEffect::EndpointUnsupported,
             Err(error @ Error::GitConfigurationUnreadable { .. }) => {
                 LoadEffect::Unreadable(error.to_string())
             }
@@ -1318,6 +1319,7 @@ pub enum LoadEffect {
     Ready(Box<RepositoryData>),
     Unavailable(RepositoryUnavailableReason),
     Unreadable(String),
+    EndpointUnsupported,
     Superseded(String),
     Failed(String),
 }

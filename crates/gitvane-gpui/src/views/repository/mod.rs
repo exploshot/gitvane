@@ -765,6 +765,11 @@ impl RepositoryView {
                 cx.notify();
                 return;
             }
+            LoadEffect::EndpointUnsupported => {
+                self.sync_operation_job(cx);
+                cx.notify();
+                return;
+            }
             LoadEffect::Superseded(_) if matches!(self.state, RepositoryState::Ready(_)) => {
                 self.pending.insert(LoadKind::Repository);
                 return;

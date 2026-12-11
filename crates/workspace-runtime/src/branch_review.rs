@@ -45,7 +45,8 @@ pub struct BranchReviewSnapshot {
     pub branch: String,
     pub head: String,
     pub threads: Vec<BranchReviewThread>,
-    pub stale_threads: usize,
+    pub reanchored_threads: usize,
+    pub outdated_threads: usize,
     pub verdicts: Vec<BranchReviewVerdict>,
 }
 
@@ -101,19 +102,38 @@ impl BranchReview {
     pub async fn snapshot(&self) -> Result<BranchReviewSnapshot> {
         let head = self.head()?;
         let mut threads = Vec::new();
-        let mut stale_threads = 0;
-        for thread in self.load::<Threads>()?.threads()? {
+        let mut reanchored_threads = 0;
+        let mut outdated_threads = 0;
+        let document = self.load::<Threads>()?;
+        for thread in document.threads()? {
+            if thread.outdated {
+                outdated_threads += 1;
+                continue;
+            }
             let (bound, place) = thread
                 .anchor
                 .split_once(ANCHOR_SEPARATOR)
                 .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })?;
-            if bound != head {
-                stale_threads += 1;
-                continue;
-            }
+            let place = if bound == head {
+                place.to_owned()
+            } else {
+                match self.remap(bound, &head, place)? {
+                    Some(remapped) => {
+                        let anchor = format!("{head}{ANCHOR_SEPARATOR}{remapped}");
+                        document.reanchor_thread(&thread.id, &thread.anchor, &anchor)?;
+                        reanchored_threads += 1;
+                        remapped
+                    }
+                    None => {
+                        document.mark_outdated(&thread.id)?;
+                        outdated_threads += 1;
+                        continue;
+                    }
+                }
+            };
             threads.push(BranchReviewThread {
                 id: thread.id,
-                anchor: place.to_owned(),
+                anchor: place,
                 resolved: thread.resolved,
                 comments: thread
                     .comments
@@ -126,6 +146,9 @@ impl BranchReview {
                     .collect(),
             });
         }
+        if reanchored_threads + outdated_threads > 0 {
+            self.persist(&document)?;
+        }
         let verdicts = self
             .load::<ReviewState>()?
             .verdicts(&head)?
@@ -136,8 +159,24 @@ impl BranchReview {
             branch: self.branch.clone(),
             head,
             threads,
-            stale_threads,
+            reanchored_threads,
+            outdated_threads,
             verdicts,
+        })
+    }
+
+    fn remap(&self, bound: &str, head: &str, place: &str) -> Result<Option<String>> {
+        let (path, line) = place
+            .rsplit_once(ANCHOR_SEPARATOR)
+            .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })?;
+        let line: u64 = line
+            .parse()
+            .map_err(|_| Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })?;
+        Ok(match git_engine::map_line_between_commits(&self.path, bound, head, path, line)? {
+            git_engine::LineMapping::Mapped { line } => {
+                Some(format!("{path}{ANCHOR_SEPARATOR}{line}"))
+            }
+            git_engine::LineMapping::Outdated => None,
         })
     }
 

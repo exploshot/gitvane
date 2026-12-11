@@ -14,7 +14,8 @@ const THREAD_RESOLVED: &str = "Resolved thread";
 const THREAD_REOPENED: &str = "Reopened thread";
 const RESOLVED_STATE: &str = "resolved";
 const OPEN_STATE: &str = "open";
-const STALE_SUFFIX: &str = "thread(s) on earlier heads hidden";
+const REANCHORED_SUFFIX: &str = "thread(s) re-anchored to this head";
+const OUTDATED_SUFFIX: &str = "thread(s) outdated";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BranchReviewCommand {
@@ -111,8 +112,11 @@ fn snapshot_text(snapshot: &BranchReviewSnapshot) -> String {
             text.push_str(&format!("  {}: {}\n", comment.author, comment.body));
         }
     }
-    if snapshot.stale_threads > 0 {
-        text.push_str(&format!("{} {STALE_SUFFIX}\n", snapshot.stale_threads));
+    if snapshot.reanchored_threads > 0 {
+        text.push_str(&format!("{} {REANCHORED_SUFFIX}\n", snapshot.reanchored_threads));
+    }
+    if snapshot.outdated_threads > 0 {
+        text.push_str(&format!("{} {OUTDATED_SUFFIX}\n", snapshot.outdated_threads));
     }
     text
 }

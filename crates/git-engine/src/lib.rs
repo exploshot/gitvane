@@ -442,6 +442,9 @@ pub use anchor_source::{
     RevisionTreeListingTruncation, VENDORED_TREE_DIRECTORY_NAMES,
 };
 
+mod line_mapping;
+pub use line_mapping::{LineMapping, map_line_between_commits};
+
 mod review_anchor;
 pub use review_anchor::{
     AnchorReconciliationRequest, AnchorRequest, MAX_ANCHOR_SPAN_LINES, MAX_REVISION_LINES,

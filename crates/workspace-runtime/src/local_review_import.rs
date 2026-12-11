@@ -10,7 +10,6 @@ use crate::local_review_quality::{thread, thread_refusal};
 
 const IMPORTED_HUMAN_AUTHOR: &str = "human";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
-const ORPHANED_WITHOUT_SOURCE: &str = "no reconcilable anchor";
 const REVIEW_MISSING: &str = "local pull request was not found";
 
 pub(crate) struct ImportedThreads {
@@ -106,16 +105,41 @@ fn reanchor(
         if thread.anchors.iter().any(|placed| placed.anchor.head_oid == record.head_oid) {
             continue;
         }
-        let placed = match thread.anchors.iter().find(|candidate| {
-            !matches!(candidate.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
-        }) {
-            Some(source) => reconciled(path, record, &thread.id, source)?,
-            None => orphaned_at_head(record, &thread.anchors)?,
+        let source = predecessor_anchor(path, record, &thread.anchors)?;
+        let placed = match source.outcome {
+            LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
+            _ => reconciled(path, record, &thread.id, source)?,
         };
         document.add_thread_anchor(&thread.id, &placed)?;
         changed = true;
     }
     Ok(changed)
+}
+
+fn predecessor_anchor<'a>(
+    path: &str,
+    record: &git_engine::LocalPullRequest,
+    anchors: &'a [ThreadAnchor],
+) -> Result<&'a ThreadAnchor> {
+    let mut current = record.clone();
+    while let Some(predecessor_oid) = git_engine::local_pull_request_predecessor_revision_oid(
+        path,
+        &current.revision_oid,
+        current.revision,
+    )? {
+        let git_engine::OpenLocalPullRequestOutcome::Found(predecessor) =
+            git_engine::open_local_pull_request_revision(path, &current.id, &predecessor_oid)?
+        else {
+            return Err(missing_reconciled());
+        };
+        if let Some(source) =
+            anchors.iter().find(|placed| placed.anchor.head_oid == predecessor.head_oid)
+        {
+            return Ok(source);
+        }
+        current = predecessor;
+    }
+    Err(missing_reconciled())
 }
 
 fn reconciled(
@@ -156,19 +180,11 @@ fn reconciled(
     Ok(ThreadAnchor { anchor, outcome })
 }
 
-fn orphaned_at_head(
-    record: &git_engine::LocalPullRequest,
-    anchors: &[ThreadAnchor],
-) -> Result<ThreadAnchor> {
-    let last = anchors.first().ok_or_else(missing_reconciled)?;
-    let reason = match &last.outcome {
-        LocalReviewAnchorOutcome::Orphaned { reason } => reason.clone(),
-        _ => ORPHANED_WITHOUT_SOURCE.to_owned(),
-    };
-    let mut anchor = last.anchor.clone();
+fn orphaned_at_head(record: &git_engine::LocalPullRequest, source: &ThreadAnchor) -> ThreadAnchor {
+    let mut anchor = source.anchor.clone();
     anchor.base_oid = record.base_oid.clone();
     anchor.head_oid = record.head_oid.clone();
-    Ok(ThreadAnchor { anchor, outcome: LocalReviewAnchorOutcome::Orphaned { reason } })
+    ThreadAnchor { anchor, outcome: source.outcome.clone() }
 }
 
 fn missing_reconciled() -> Error {

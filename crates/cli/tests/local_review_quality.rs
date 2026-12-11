@@ -1739,7 +1739,7 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
             shared_types::local_agent_review::LocalAgentSuggestionState::Accepted
         ));
         assert_eq!(threads.len(), 1);
-        assert_eq!(threads[0].id, suggestion_id);
+        assert_eq!(&threads[0].id, suggestion_id);
     } else {
         assert!(matches!(
             saved.state,

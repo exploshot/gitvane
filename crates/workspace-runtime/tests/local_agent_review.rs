@@ -765,16 +765,14 @@ async fn local_review_reads_complete_while_a_mutation_holds_the_repository() {
         let scope = Arc::clone(&scope);
         let scheduler = scheduler.clone();
         let path = std::path::PathBuf::from(&path);
+        let review_store = Arc::clone(&review_store);
         async move {
             tokio::time::timeout(
                 HELD_DEADLINE,
                 execute_read(
                     scope,
                     &scheduler,
-                    ReadServices {
-                        review_store: Some(Arc::clone(&review_store)),
-                        ..ReadServices::default()
-                    },
+                    ReadServices { review_store: Some(review_store), ..ReadServices::default() },
                     path,
                     operation,
                     None,

@@ -490,6 +490,25 @@ pub fn open_local_pull_request_revision(
     }
 }
 
+pub fn local_pull_request_predecessor_revision_oid(
+    repo_path: &str,
+    revision_oid: &str,
+    revision: u64,
+) -> Result<Option<String>, Error> {
+    if revision <= 1 {
+        return Ok(None);
+    }
+    let repository = open_repository(repo_path)?;
+    let oid = canonical_oid(revision_oid, NON_CANONICAL_REVISION_OID)?;
+    let commit = repository
+        .find_commit(oid)
+        .map_err(|error| git_err("find_local_pull_request_revision", error))?;
+    let predecessor = commit
+        .parent_id(0)
+        .map_err(|error| git_err("read_local_pull_request_predecessor", error))?;
+    Ok(Some(predecessor.to_string()))
+}
+
 pub fn matches_local_pull_request_head_advance(
     repo_path: &str,
     id: &LocalPullRequestId,

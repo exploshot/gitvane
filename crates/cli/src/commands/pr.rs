@@ -10,7 +10,8 @@ use gitvane_core::inbox_filters::{
 };
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_view_matches_impl, list_saved_pr_views_impl,
-    preview_saved_pr_view_matches_impl, reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
+    preview_saved_pr_view_matches_impl, reorder_saved_pr_views_impl, search_pull_requests_impl,
+    upsert_saved_pr_view_impl,
 };
 use gitvane_core::stack_submission_session::resolve_linked_account_blocking;
 use providers::contract::time::SystemClock;
@@ -115,6 +116,13 @@ pub enum PrCommand {
     Inbox {
         #[command(subcommand)]
         command: InboxCommand,
+    },
+    #[command(about = "Search cached pull requests across repositories with a query")]
+    Search {
+        #[arg(long, value_parser = crate::parse_text, help = "Provider account to search, default all")]
+        provider_account_id: Option<String>,
+        #[arg(long, value_parser = crate::parse_text, help = "Search query to apply")]
+        query: String,
     },
     #[command(about = "Manage saved pull request views")]
     View {
@@ -412,6 +420,7 @@ impl PrCommand {
             Self::Browse { .. }
                 | Self::Issue { .. }
                 | Self::Inbox { .. }
+                | Self::Search { .. }
                 | Self::View { .. }
                 | Self::Link { command: LinkCommand::Bind { .. } | LinkCommand::ReviewTab { .. } }
                 | Self::Link {
@@ -428,7 +437,8 @@ impl PrCommand {
                 command: InboxCommand::Sweep { .. }
                     | InboxCommand::Poll { .. }
                     | InboxCommand::List { .. }
-            } | Self::View { .. }
+            } | Self::Search { .. }
+                | Self::View { .. }
         )
     }
 
@@ -440,6 +450,12 @@ impl PrCommand {
                     | InboxCommand::Poll { provider_account_id }
                     | InboxCommand::List { provider_account_id, .. },
             } => {
+                if provider_account_id.is_none() {
+                    *provider_account_id = Some(granted_id.to_owned());
+                }
+                provider_account_id.as_deref()
+            }
+            Self::Search { provider_account_id, .. } => {
                 if provider_account_id.is_none() {
                     *provider_account_id = Some(granted_id.to_owned());
                 }
@@ -655,6 +671,11 @@ pub async fn run_global(
         }
         PrCommand::Inbox { command } => run_inbox(command, &sql).await,
         PrCommand::Issue { command } => crate::commands::pr_issue::run(command, &sql).await,
+        PrCommand::Search { provider_account_id, query } => {
+            let matches =
+                search_pull_requests_impl(&sql, provider_account_id, parse_query(&query)?).await?;
+            Output::new("pr.search", &matches, crate::views::pr_saved_view_matches(&matches))
+        }
         PrCommand::View { command } => run_view(command, &sql).await,
         PrCommand::Link {
             command: LinkCommand::Local { remote_url: Some(remote_url), local_repository_id: None },
@@ -1027,6 +1048,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::Browse { .. }
         | PrCommand::Issue { .. }
         | PrCommand::Inbox { .. }
+        | PrCommand::Search { .. }
         | PrCommand::View { .. } => {
             Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
         }

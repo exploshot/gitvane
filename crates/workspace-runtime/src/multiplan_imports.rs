@@ -47,7 +47,7 @@ fn provider_ci_status(status: Option<&str>) -> Result<MultiplanCiStatus> {
     }
 }
 
-fn stable_id(parts: &[&str]) -> String {
+pub(crate) fn stable_id(parts: &[&str]) -> String {
     let mut digest = Sha256::new();
     for part in parts {
         digest.update(part.len().to_be_bytes());
@@ -56,11 +56,11 @@ fn stable_id(parts: &[&str]) -> String {
     format!("{:x}", digest.finalize())
 }
 
-fn group_id(snapshot: &MultiplanSnapshot) -> String {
+pub(crate) fn group_id(snapshot: &MultiplanSnapshot) -> String {
     stable_id(&[&snapshot.multiplan.id, GROUP_LABEL])
 }
 
-fn ensure_group(snapshot: &mut MultiplanSnapshot) {
+pub(crate) fn ensure_group(snapshot: &mut MultiplanSnapshot) {
     let id = group_id(snapshot);
     if !snapshot.groups.iter().any(|group| group.id == id) {
         snapshot.groups.push(MultiplanGroup {
@@ -88,7 +88,7 @@ async fn linked_full_path(store: &SqlStore, local_id: &RecordId) -> Result<Optio
         .map(|provider_repository| provider_repository.full_path))
 }
 
-async fn repository_binding(
+pub(crate) async fn repository_binding(
     store: &SqlStore,
     id: &RecordId,
     provider_full_path: Option<&str>,

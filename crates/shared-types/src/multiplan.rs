@@ -356,6 +356,23 @@ pub struct MultiplanBuildWindow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "op", deny_unknown_fields)]
+pub enum MultiplanPatchOp {
+    #[serde(rename_all = "camelCase")]
+    AddPr { key: String, title: String, repository_id: String, branch: String },
+    #[serde(rename_all = "camelCase")]
+    AddStep { pr_key: String, label: String, selector: Option<MultiplanSelector> },
+    #[serde(rename_all = "camelCase")]
+    RemoveStep { pr_key: String, step_id: String },
+    #[serde(rename_all = "camelCase")]
+    SetSelector { pr_key: String, step_id: String, selector: Option<MultiplanSelector> },
+    #[serde(rename_all = "camelCase")]
+    AddDependency { from_pr_key: String, to_pr_key: String, kind: MultiplanDependencyKind },
+    #[serde(rename_all = "camelCase")]
+    RemoveDependency { from_pr_key: String, to_pr_key: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MultiplanSnapshot {
     pub multiplan: Multiplan,

@@ -204,15 +204,14 @@ pub async fn preview_saved_pr_view_matches_impl(
     })
 }
 
-pub async fn list_saved_pr_view_matches_impl(
+async fn matches_for_accounts(
     store: &store::SqlStore,
-    provider_account_id: String,
+    account_ids: Vec<store::RecordId>,
     filter: PrQuery,
 ) -> Result<SavedPrViewResults, Error> {
-    let account = resolve_account(store, &provider_account_id).await?;
     validated_filter(&filter)?;
     let matches =
-        store.list_pull_requests_matching_filter_for_accounts(vec![account.id], filter).await?;
+        store.list_pull_requests_matching_filter_for_accounts(account_ids, filter).await?;
     if matches.pull_requests.len() != matches.repositories.len() {
         return Err(Error::Validation { reason: RESULT_REPOSITORY_MISMATCH.to_string() });
     }
@@ -227,4 +226,27 @@ pub async fn list_saved_pr_view_matches_impl(
         })
         .collect();
     Ok(SavedPrViewResults { rows, truncated: matches.truncated })
+}
+
+pub async fn list_saved_pr_view_matches_impl(
+    store: &store::SqlStore,
+    provider_account_id: String,
+    filter: PrQuery,
+) -> Result<SavedPrViewResults, Error> {
+    let account = resolve_account(store, &provider_account_id).await?;
+    matches_for_accounts(store, vec![account.id], filter).await
+}
+
+pub async fn search_pull_requests_impl(
+    store: &store::SqlStore,
+    provider_account_id: Option<String>,
+    filter: PrQuery,
+) -> Result<SavedPrViewResults, Error> {
+    let account_ids = match provider_account_id {
+        Some(id) => vec![resolve_account(store, &id).await?.id],
+        None => {
+            store.list_provider_accounts().await?.into_iter().map(|account| account.id).collect()
+        }
+    };
+    matches_for_accounts(store, account_ids, filter).await
 }

@@ -9,13 +9,15 @@ use gitvane_core::multiplan_pull_request::{
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanAskRequest,
-    MultiplanBuildWindow, MultiplanQuestionTransitionRequest, MultiplanSuggestionResolution,
-    MultiplanSuggestionResolutionRequest,
+    MultiplanBuildWindow, MultiplanPatchOp, MultiplanQuestionTransitionRequest,
+    MultiplanSuggestionResolution, MultiplanSuggestionResolutionRequest,
 };
 use workspace_runtime::build_window;
 use workspace_runtime::multiplan;
 use workspace_runtime::multiplan_actions;
+use workspace_runtime::multiplan_patch;
 use workspace_runtime::multiplan_questions::{self, LOCAL_DECISION_ACTOR};
+use workspace_runtime::multiplan_selectors;
 
 use crate::commands::pr_create::{PullRequestCreateWriteArgs, preview_or_create};
 use crate::data_dir;
@@ -48,6 +50,16 @@ const MULTIPLAN_LIST: &str = "multiplan.list";
 const MULTIPLAN_CREATE: &str = "multiplan.create";
 const MULTIPLAN_ADD: &str = "multiplan.add";
 const MULTIPLAN_SHOW: &str = "multiplan.show";
+const MULTIPLAN_PATCH: &str = "multiplan.patch";
+const MULTIPLAN_REFRESH: &str = "multiplan.refresh";
+const MULTIPLAN_HISTORY: &str = "multiplan.history";
+const INVALID_PATCH_PAYLOAD: &str = "invalid multiplan patch operations";
+const PATCH_ABOUT: &str = "Apply add/remove step, dependency and selector edits atomically";
+const PATCH_OPS_HELP: &str = "JSON array of patch operations, each tagged by op";
+const PATCH_REVISION_HELP: &str = "Expected multiplan revision; a stale value is refused";
+const REFRESH_ABOUT: &str = "Re-sync a multiplan with provider state and save a revision on change";
+const HISTORY_ABOUT: &str = "List saved multiplan revisions, or show one with --revision";
+const HISTORY_REVISION_HELP: &str = "Revision to show in full";
 const MULTIPLAN_NEXT: &str = "multiplan.next";
 const MULTIPLAN_WINDOW: &str = "multiplan.window";
 const MULTIPLAN_GOAL: &str = "multiplan.goal";
@@ -102,6 +114,27 @@ pub enum MultiplanCommand {
         title: String,
         #[arg(long, help = STACK_HELP)]
         stack: Option<String>,
+    },
+    #[command(about = PATCH_ABOUT)]
+    Patch {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(long, value_parser = crate::parse_text, help = PATCH_OPS_HELP)]
+        ops: String,
+        #[arg(long = "expected-revision", help = PATCH_REVISION_HELP)]
+        revision: i64,
+    },
+    #[command(about = REFRESH_ABOUT)]
+    Refresh {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+    },
+    #[command(about = HISTORY_ABOUT)]
+    History {
+        #[arg(help = MULTIPLAN_ID_HELP)]
+        multiplan_id: String,
+        #[arg(long, help = HISTORY_REVISION_HELP)]
+        revision: Option<i64>,
     },
     #[command(about = ADD_ABOUT)]
     Add {
@@ -361,6 +394,32 @@ pub async fn run(command: MultiplanCommand, global: &crate::GlobalArgs) -> Resul
             .await?;
             let text = format!("{}\n", analysis.snapshot.multiplan.revision);
             Output::new(MULTIPLAN_ADD, &analysis, text)
+        }
+        MultiplanCommand::Patch { multiplan_id, ops, revision } => {
+            let ops: Vec<MultiplanPatchOp> =
+                crate::commands::json_payload::parse(&ops, INVALID_PATCH_PAYLOAD, None)?;
+            let analysis =
+                multiplan_patch::patch(&store, &multiplan_id, ops, revision, now_ms()?).await?;
+            let text = format!("{}\n", analysis.snapshot.multiplan.revision);
+            Output::new(MULTIPLAN_PATCH, &analysis, text)
+        }
+        MultiplanCommand::Refresh { multiplan_id } => {
+            let analysis = multiplan_selectors::refresh(&store, &multiplan_id, now_ms()?).await?;
+            let text = format!("{}\n", analysis.snapshot.multiplan.revision);
+            Output::new(MULTIPLAN_REFRESH, &analysis, text)
+        }
+        MultiplanCommand::History { multiplan_id, revision: None } => {
+            let revisions = multiplan_actions::history(&store, &multiplan_id)?;
+            let text = revisions
+                .iter()
+                .map(|multiplan| format!("{}\t{}\n", multiplan.revision, multiplan.content_hash))
+                .collect::<String>();
+            Output::new(MULTIPLAN_HISTORY, &revisions, text)
+        }
+        MultiplanCommand::History { multiplan_id, revision: Some(revision) } => {
+            let snapshot = multiplan_actions::at_revision(&store, &multiplan_id, revision)?;
+            let text = format!("{}\t{}\n", snapshot.multiplan.revision, snapshot.multiplan.title);
+            Output::new(MULTIPLAN_HISTORY, &snapshot, text)
         }
         MultiplanCommand::List => {
             let repository_id = match global.repo.as_ref() {

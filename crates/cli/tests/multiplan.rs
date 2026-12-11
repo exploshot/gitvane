@@ -530,3 +530,53 @@ fn multiplan_cli_next_ranks_same_group_before_same_repository_for_current_work()
     assert_eq!(shown[0], ("GV-2".to_owned(), 0));
     assert_eq!(shown[1], ("GV-1".to_owned(), 1));
 }
+
+#[tokio::test]
+async fn multiplan_patch_refresh_and_history_round_trip_without_a_stack() {
+    let directory = tempfile::tempdir().expect("multiplan data directory");
+    let git_repository = git2::Repository::init(directory.path()).expect("Git repository");
+    let git_directory = git_repository.path().canonicalize().expect("canonical Git directory");
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    store
+        .upsert_repository(RepositoryRecord {
+            id: RecordId::parse(REPOSITORY_ID).expect("repository ID"),
+            canonical_git_dir: LocalDirectoryPath::parse(
+                git_directory.to_str().expect("Git directory path"),
+            )
+            .expect("local directory"),
+            display_name: "Fixture".to_owned(),
+            last_opened_at: 1,
+            pinned_rank: None,
+        })
+        .await
+        .expect("repository");
+    store.close().await.expect("close store");
+    let created = multiplan_json(directory.path(), &["create", "--title", "Plan"]);
+    let id = created["result"]["snapshot"]["multiplan"]["id"].as_str().expect("id").to_owned();
+    let ops = format!(
+        r#"[
+            {{"op":"addPr","key":"A-1","title":"First","repositoryId":"{REPOSITORY_ID}","branch":"a-1"}},
+            {{"op":"addPr","key":"A-2","title":"Second","repositoryId":"{REPOSITORY_ID}","branch":"a-2"}},
+            {{"op":"addStep","prKey":"A-1","label":"Build","selector":null}},
+            {{"op":"addDependency","fromPrKey":"A-2","toPrKey":"A-1","kind":"production"}}
+        ]"#
+    );
+    let patched = multiplan_json(
+        directory.path(),
+        &["patch", &id, "--ops", &ops, "--expected-revision", "1"],
+    );
+    assert_eq!(patched["result"]["snapshot"]["prs"].as_array().expect("prs").len(), 2);
+    let revision = patched["result"]["snapshot"]["multiplan"]["revision"].as_i64().expect("rev");
+    assert_eq!(revision, 2);
+    let stale = multiplan_json(
+        directory.path(),
+        &["patch", &id, "--ops", &ops, "--expected-revision", "1"],
+    );
+    assert_eq!(stale["code"], "multiplan_revision_stale");
+    let refreshed = multiplan_json(directory.path(), &["refresh", &id]);
+    assert_eq!(refreshed["result"]["snapshot"]["prs"].as_array().expect("prs").len(), 2);
+    let history = multiplan_json(directory.path(), &["history", &id]);
+    assert_eq!(history["result"].as_array().expect("revisions").len(), 2);
+    let first = multiplan_json(directory.path(), &["history", &id, "--revision", "1"]);
+    assert_eq!(first["result"]["prs"].as_array().expect("prs").len(), 0);
+}

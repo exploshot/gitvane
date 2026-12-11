@@ -241,6 +241,8 @@ fn multiplan_rejections_have_distinct_registered_codes_and_classes() {
             "multiplan_dependency_cycle",
             ErrorClass::InvalidInput,
         ),
+        (MultiplanRejection::StepNotFound, "multiplan_step_not_found", ErrorClass::NotFound),
+        (MultiplanRejection::DuplicateStep, "multiplan_duplicate_step", ErrorClass::Conflict),
         (MultiplanRejection::NotFound, "multiplan_not_found", ErrorClass::NotFound),
         (
             MultiplanRejection::DuplicatePr { pr_id: "pr".into() },

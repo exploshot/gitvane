@@ -59,7 +59,8 @@ use conditional::{
 use diagnostics::{
     BodyExpectation, ConnectionFailure, CredentialSource, ErrorSignature, WriteDelivery,
     classify_conditional_response, classify_response, classify_transport,
-    is_body_secondary_rate_limit, is_secondary_rate_limit, status_delivery,
+    is_body_secondary_rate_limit, is_secondary_rate_limit, is_write_refusal_status,
+    status_delivery,
 };
 use headers::{
     HeaderReading, RATE_LIMIT_LIMIT_HEADERS, RATE_LIMIT_REMAINING_HEADERS,
@@ -231,7 +232,7 @@ fn is_route_segment(route: &[&str], index: usize) -> bool {
         _ => false,
     }
 }
-const GITHUB_VALIDATION_FAILED: &str = "Validation Failed";
+const WRITE_REFUSAL_DETAIL_MAX_CHARS: usize = 512;
 const RATE_LIMIT_COOLOFF_ACTIVE: &str = "the provider rate limit is in cool-off";
 const BACKGROUND_RESERVE_ACTIVE: &str =
     "the remaining provider budget is reserved for interactive requests until it resets";
@@ -1600,7 +1601,7 @@ impl ApiClient {
         if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
-        self.check_status(&url, &response)
+        self.check_write_status(&url, &response, self.call(None))
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
         if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
             return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
@@ -2185,21 +2186,32 @@ impl ApiClient {
         self.check_status_as(url, response, self.call(None))
     }
 
-    fn check_status_as(&self, url: &Url, response: &HttpResponse, call: SpendCall) -> Result<()> {
-        let provider = self.scope().instance().kind().label();
-        if provider == ProviderKind::GitHub.label()
-            && response.status == StatusCode::UNPROCESSABLE_ENTITY
-            && response.body.len() <= MAX_RESPONSE_BYTES
-            && serde_json::from_slice::<Value>(&response.body).is_ok_and(|body| {
-                body.get("message").and_then(Value::as_str) == Some(GITHUB_VALIDATION_FAILED)
-            })
-        {
-            return Err(Error::ProviderRefused {
-                provider: provider.to_owned(),
-                status_code: response.status.as_u16(),
-                detail: GITHUB_VALIDATION_FAILED.to_owned(),
-            });
+    fn check_write_status(
+        &self,
+        url: &Url,
+        response: &HttpResponse,
+        call: SpendCall,
+    ) -> Result<()> {
+        let provider = self.scope().instance().kind().label().to_owned();
+        match classify_response(response.status, &response.headers, &response.body) {
+            Some(ConnectionFailure::Authorization) => {
+                Err(Error::ProviderPermissionDenied { provider })
+            }
+            Some(failure) if is_write_refusal_status(response.status) => {
+                Err(Error::ProviderRefused {
+                    provider,
+                    status_code: response.status.as_u16(),
+                    detail: match provider_message(&response.body) {
+                        Some(message) => message,
+                        None => failure.detail().to_owned(),
+                    },
+                })
+            }
+            _ => self.check_status_as(url, response, call),
         }
+    }
+
+    fn check_status_as(&self, url: &Url, response: &HttpResponse, call: SpendCall) -> Result<()> {
         match classify_response(response.status, &response.headers, &response.body) {
             Some(failure) => Err(self.failure_error(call, url, response, failure)),
             None => Ok(()),
@@ -2250,6 +2262,24 @@ impl ApiClient {
 const GITHUB_STACK_GET_DOCUMENTATION_URL: &str =
     "https://docs.github.com/rest/pulls/stacks#get-a-pull-request-stack";
 pub(crate) const MISSING_NATIVE_STACK: &str = "the requested native stack does not exist";
+
+fn provider_message(body: &[u8]) -> Option<String> {
+    if body.len() > MAX_RESPONSE_BYTES {
+        return None;
+    }
+    let value = serde_json::from_slice::<Value>(body).ok()?;
+    let field = value.get("message").or_else(|| value.get("error"))?;
+    let text = match field.as_str() {
+        Some(text) => text.to_owned(),
+        None => field.to_string(),
+    };
+    Some(
+        text.chars()
+            .filter(|character| !character.is_control() && !is_bidi_control(*character))
+            .take(WRITE_REFUSAL_DETAIL_MAX_CHARS)
+            .collect(),
+    )
+}
 
 fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
     if response.body.is_empty() {

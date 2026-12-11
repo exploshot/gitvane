@@ -419,6 +419,47 @@ async fn github_retarget_validation_failure_is_a_typed_provider_refusal() {
 }
 
 #[tokio::test]
+async fn github_retarget_forbidden_is_a_typed_permission_denial() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let before = github_pull(scope.instance(), "main", true);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(before),
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::FORBIDDEN, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter
+        .retarget_base(&identity(&scope), REQUESTED_NUMBER, HEAD, "develop")
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Dispatch { phase: DispatchPhase::PostSend, source }
+            if matches!(source.as_ref(), Error::ProviderPermissionDenied { provider } if provider == "github")
+    ));
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn gitlab_retarget_conflict_is_a_typed_provider_refusal() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let before = gitlab_merge(scope.instance(), "main");
+    let transport =
+        ScriptedTransport::new(vec![response(before), response_with(StatusCode::CONFLICT, &[])]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error =
+        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Dispatch { phase: DispatchPhase::PostSend, source }
+            if matches!(source.as_ref(), Error::ProviderRefused { provider, status_code, .. }
+                if provider == "gitlab" && *status_code == StatusCode::CONFLICT.as_u16())
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn gitlab_retarget_target_branch_confirms_after_matching_readback() {
     let scope = account_scope(ProviderKind::GitLab);
     let before = gitlab_merge(scope.instance(), "main");

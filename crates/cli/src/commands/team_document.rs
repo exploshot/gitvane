@@ -2,7 +2,9 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
 use git_engine::Converged;
-use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
+use providers::team_document_iroh::{
+    PeerSyncOutcome, TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
+};
 use serde::Serialize;
 use shared_errors::Error;
 use std::net::SocketAddr;
@@ -38,14 +40,14 @@ pub enum TeamDocumentCommand {
     },
     #[command(about = "Serve team documents to trusted iroh peers until interrupted")]
     Serve,
-    #[command(about = "Sync a team document with a trusted iroh peer")]
+    #[command(about = "Sync a team document with trusted iroh peers")]
     SyncPeer {
         #[arg(help = "Document identifier", value_parser = crate::parse_text)]
         document: String,
-        #[arg(long, help = "Trusted device id of the peer", value_parser = crate::parse_text)]
-        peer: String,
-        #[arg(long, help = "Socket address of the peer, ip:port")]
-        address: SocketAddr,
+        #[arg(long, help = "Trusted device id of one peer; every trusted peer when omitted", value_parser = crate::parse_text)]
+        peer: Option<String>,
+        #[arg(long, help = "Socket address of the peer, ip:port; remembered for later syncs")]
+        address: Vec<SocketAddr>,
     },
 }
 
@@ -80,15 +82,41 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
         }
         TeamDocumentCommand::SyncPeer { document, peer, address } => {
             let (replica, endpoint) = bind(target).await?;
-            let skipped = endpoint
-                .sync_with(&replica, &document, &DeviceId::from_hex(&peer)?, address)
-                .await?;
-            let text = format!("{PEER_SYNCED_PREFIX}{peer}: {document}");
+            let routes = peer_routes(&replica.0, peer.as_deref(), &address)?;
+            let outcomes = endpoint.sync_peers(&replica, &document, &routes).await;
+            endpoint.close().await;
+            let peers = outcomes.into_iter().map(PeerOutcome::from).collect::<Vec<_>>();
+            let synced = peers.iter().filter(|outcome| outcome.error.is_none()).count();
+            let text =
+                format!("{PEER_SYNCED_PREFIX}{synced} of {} peer(s): {document}", peers.len());
+            let skipped: Vec<_> =
+                peers.iter().flat_map(|outcome| outcome.skipped.clone()).collect();
             let warning = skipped_warning(&skipped, None);
-            Ok(Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peer, skipped }, text)?
+            Ok(Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peers }, text)?
                 .with_warning(warning))
         }
     }
+}
+
+fn peer_routes(
+    replica: &PeerDocumentReplica,
+    peer: Option<&str>,
+    addresses: &[SocketAddr],
+) -> Result<Vec<(DeviceId, Vec<SocketAddr>)>, Error> {
+    if let Some(peer) = peer {
+        let id = DeviceId::from_hex(peer)?;
+        for address in addresses {
+            replica.remember_peer_address(&id, *address)?;
+        }
+    }
+    let routes = replica.peer_routes()?;
+    Ok(match peer {
+        Some(peer) => {
+            let id = DeviceId::from_hex(peer)?;
+            routes.into_iter().filter(|(device, _)| *device == id).collect()
+        }
+        None => routes,
+    })
 }
 
 struct IrohReplica(PeerDocumentReplica);
@@ -109,7 +137,8 @@ impl TeamDocumentReplica for IrohReplica {
 
 async fn bind(target: &Target) -> Result<(IrohReplica, TeamDocumentEndpoint), Failure> {
     let replica = target.local()?.peer_document_replica()?;
-    let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
+    let relay = std::env::var(TEAM_RELAY_URL_ENV).ok();
+    let endpoint = TeamDocumentEndpoint::bind(replica.key(), relay.as_deref()).await?;
     Ok((IrohReplica(replica), endpoint))
 }
 
@@ -150,6 +179,22 @@ struct EndpointAnnouncement {
 #[derive(Serialize)]
 struct PeerSynced {
     document: String,
+    peers: Vec<PeerOutcome>,
+}
+
+#[derive(Serialize)]
+struct PeerOutcome {
     peer: String,
     skipped: Vec<git_engine::SkippedTeamDocumentRef>,
+    error: Option<String>,
+}
+
+impl From<PeerSyncOutcome> for PeerOutcome {
+    fn from(outcome: PeerSyncOutcome) -> Self {
+        let peer = outcome.peer.to_hex();
+        match outcome.result {
+            Ok(skipped) => Self { peer, skipped, error: None },
+            Err(error) => Self { peer, skipped: Vec::new(), error: Some(error.to_string()) },
+        }
+    }
 }

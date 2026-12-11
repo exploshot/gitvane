@@ -1,7 +1,8 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
 use crate::engine::{
-    RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_TRUSTED_DEVICES, WriteSet,
+    RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES,
+    WriteSet,
 };
 use crate::sql::worker::SqlStore;
 
@@ -58,6 +59,26 @@ pub fn list_trusted_devices(store: &SqlStore) -> Result<Vec<String>> {
                 .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })
         })
         .collect()
+}
+
+pub fn remember_team_peer_address(store: &SqlStore, device: &str, address: &str) -> Result<()> {
+    identifier(device)?;
+    identifier(address)?;
+    store.durable().put(&TEAM_PEER_ADDRESSES, &RecordKey::new().text(device).text(address), &())
+}
+
+pub fn team_peer_addresses(store: &SqlStore, device: &str) -> Result<Vec<String>> {
+    identifier(device)?;
+    let mut addresses = Vec::new();
+    for (key, _) in store.durable().scan(&TEAM_PEER_ADDRESSES)? {
+        let mut texts = key.texts()?.into_iter();
+        match (texts.next(), texts.next()) {
+            (Some(owner), Some(address)) if owner == device => addresses.push(address),
+            (Some(_), Some(_)) => {}
+            _ => return Err(Error::TeamDocument { reason: TeamDocumentRejection::Decode }),
+        }
+    }
+    Ok(addresses)
 }
 
 pub fn append_team_change_after(

@@ -26,7 +26,7 @@ pub fn provider_threads(
     {
         grouped.entry(thread_id).or_default().push(comment);
     }
-    let threads = grouped
+    grouped
         .into_iter()
         .map(|(thread_id, members)| {
             let root = members
@@ -50,9 +50,12 @@ pub fn provider_threads(
                     .collect(),
             })
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect()
+}
+
+fn require_bounded(threads: &[ProviderThread]) -> Result<()> {
     let mut snapshot_bytes = 0usize;
-    for thread in &threads {
+    for thread in threads {
         let thread_bytes = thread_size(thread);
         if thread_bytes > MAX_THREAD_BYTES {
             return Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge });
@@ -62,7 +65,7 @@ pub fn provider_threads(
     if snapshot_bytes > MAX_SNAPSHOT_BYTES {
         return Err(Error::TeamDocument { reason: TeamDocumentRejection::SnapshotTooLarge });
     }
-    Ok(threads)
+    Ok(())
 }
 
 fn thread_size(thread: &ProviderThread) -> usize {
@@ -126,6 +129,7 @@ pub async fn mirror_pull_request_threads(
     key: &PullRequestSnapshotKey,
     threads: &[ProviderThread],
 ) -> Result<()> {
+    require_bounded(threads)?;
     let document = load_thread_document(store, key).await?;
     document.mirror_provider(threads)?;
     persist_thread_document(store, key, document).await

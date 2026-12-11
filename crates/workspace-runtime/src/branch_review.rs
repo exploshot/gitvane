@@ -47,6 +47,7 @@ pub struct BranchReviewSnapshot {
     pub threads: Vec<BranchReviewThread>,
     pub reanchored_threads: usize,
     pub outdated_threads: usize,
+    pub stale_threads: usize,
     pub verdicts: Vec<BranchReviewVerdict>,
 }
 
@@ -64,6 +65,12 @@ fn scoped_name<S: Schema>(root: &str, branch: &str) -> String {
     let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
     name.truncate(prefix.len() + 1 + digits);
     name
+}
+
+fn split_anchor(anchor: &str) -> Result<(&str, &str)> {
+    anchor
+        .split_once(ANCHOR_SEPARATOR)
+        .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })
 }
 
 fn digest_id(parts: &[&str]) -> Result<String> {
@@ -104,31 +111,39 @@ impl BranchReview {
         let mut threads = Vec::new();
         let mut reanchored_threads = 0;
         let mut outdated_threads = 0;
+        let mut stale_threads = 0;
         let document = self.load::<Threads>()?;
+        let source = git_engine::RevisionBlobSource::open(&self.path)?;
+        let head_reader = source.revision(&head)?;
         for thread in document.threads()? {
-            if thread.outdated {
-                outdated_threads += 1;
-                continue;
-            }
-            let (bound, place) = thread
-                .anchor
-                .split_once(ANCHOR_SEPARATOR)
-                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })?;
-            let place = if bound == head {
-                place.to_owned()
-            } else {
-                match self.remap(bound, &head, place)? {
-                    Some(remapped) => {
-                        let anchor = format!("{head}{ANCHOR_SEPARATOR}{remapped}");
-                        document.reanchor_thread(&thread.id, &thread.anchor, &anchor)?;
-                        reanchored_threads += 1;
-                        remapped
-                    }
-                    None => {
-                        document.mark_outdated(&thread.id)?;
-                        outdated_threads += 1;
+            let current = thread
+                .anchors
+                .iter()
+                .map(|anchor| split_anchor(anchor))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .find(|(bound, _)| *bound == head)
+                .map(|(_, place)| place.to_owned());
+            let place = match current {
+                Some(place) => place,
+                None => {
+                    let first = thread.anchors.first().ok_or(Error::TeamDocument {
+                        reason: TeamDocumentRejection::MalformedRecord,
+                    })?;
+                    let (bound, place) = split_anchor(first)?;
+                    if !source.has_commit(bound)? {
+                        stale_threads += 1;
                         continue;
                     }
+                    let Some(moved) = self.reconcile(&source, &head_reader, &head, bound, place)?
+                    else {
+                        outdated_threads += 1;
+                        continue;
+                    };
+                    document
+                        .reanchor_thread(&thread.id, &format!("{head}{ANCHOR_SEPARATOR}{moved}"))?;
+                    reanchored_threads += 1;
+                    moved
                 }
             };
             threads.push(BranchReviewThread {
@@ -146,7 +161,7 @@ impl BranchReview {
                     .collect(),
             });
         }
-        if reanchored_threads + outdated_threads > 0 {
+        if reanchored_threads > 0 {
             self.persist(&document)?;
         }
         let verdicts = self
@@ -161,22 +176,64 @@ impl BranchReview {
             threads,
             reanchored_threads,
             outdated_threads,
+            stale_threads,
             verdicts,
         })
     }
 
-    fn remap(&self, bound: &str, head: &str, place: &str) -> Result<Option<String>> {
-        let (path, line) = place
-            .rsplit_once(ANCHOR_SEPARATOR)
-            .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })?;
-        let line: u64 = line
-            .parse()
-            .map_err(|_| Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })?;
-        Ok(match git_engine::map_line_between_commits(&self.path, bound, head, path, line)? {
-            git_engine::LineMapping::Mapped { line } => {
-                Some(format!("{path}{ANCHOR_SEPARATOR}{line}"))
+    fn reconcile(
+        &self,
+        source: &git_engine::RevisionBlobSource,
+        head_reader: &git_engine::RevisionBlobReader<'_>,
+        head: &str,
+        bound: &str,
+        place: &str,
+    ) -> Result<Option<String>> {
+        let malformed = || Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord };
+        let (path, line) = place.rsplit_once(ANCHOR_SEPARATOR).ok_or_else(malformed)?;
+        let line: u32 = line.parse().map_err(|_| malformed())?;
+        let Some(text) = source.revision(bound)?.read_blob_text(path)? else {
+            return Ok(None);
+        };
+        let previous = git_engine::RevisionText::from_text(&text)?;
+        let anchor = match git_engine::build_anchor(
+            &git_engine::AnchorRequest {
+                file_path: path,
+                side: shared_types::DiffSide::New,
+                line_start: line,
+                line_end: line,
+                base_oid: bound,
+                head_oid: bound,
+            },
+            &previous,
+        ) {
+            Ok(anchor) => anchor,
+            Err(Error::ReviewAnchor { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let next = head_reader
+            .read_blob_text(path)?
+            .map(|text| git_engine::RevisionText::from_text(&text))
+            .transpose()?;
+        let transition = shared_types::HeadTransition {
+            previous_base_oid: bound.to_owned(),
+            previous_head_oid: bound.to_owned(),
+            next_base_oid: head.to_owned(),
+            next_head_oid: head.to_owned(),
+            renames: Vec::new(),
+        };
+        let resolution = git_engine::reconcile_anchor(&git_engine::AnchorReconciliationRequest {
+            anchor: &anchor,
+            transition: &transition,
+            previous: &previous,
+            next: next.as_ref(),
+        })?;
+        Ok(match resolution {
+            shared_types::AnchorResolution::Exact { anchor }
+            | shared_types::AnchorResolution::Relocated { anchor, .. } => {
+                Some(format!("{}{ANCHOR_SEPARATOR}{}", anchor.file_path, anchor.line_start))
             }
-            git_engine::LineMapping::Outdated => None,
+            shared_types::AnchorResolution::Orphaned { .. } => None,
         })
     }
 
@@ -225,7 +282,9 @@ impl BranchReview {
         let head = self.head()?;
         let current = document.threads()?.iter().any(|open| {
             open.id == thread
-                && open.anchor.split_once(ANCHOR_SEPARATOR).is_some_and(|(bound, _)| bound == head)
+                && open.anchors.iter().any(|anchor| {
+                    anchor.split_once(ANCHOR_SEPARATOR).is_some_and(|(bound, _)| bound == head)
+                })
         });
         if current {
             Ok(())

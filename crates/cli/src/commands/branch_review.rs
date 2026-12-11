@@ -16,6 +16,7 @@ const RESOLVED_STATE: &str = "resolved";
 const OPEN_STATE: &str = "open";
 const REANCHORED_SUFFIX: &str = "thread(s) re-anchored to this head";
 const OUTDATED_SUFFIX: &str = "thread(s) outdated";
+const STALE_SUFFIX: &str = "thread(s) on unavailable heads hidden";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BranchReviewCommand {
@@ -117,6 +118,9 @@ fn snapshot_text(snapshot: &BranchReviewSnapshot) -> String {
     }
     if snapshot.outdated_threads > 0 {
         text.push_str(&format!("{} {OUTDATED_SUFFIX}\n", snapshot.outdated_threads));
+    }
+    if snapshot.stale_threads > 0 {
+        text.push_str(&format!("{} {STALE_SUFFIX}\n", snapshot.stale_threads));
     }
     text
 }

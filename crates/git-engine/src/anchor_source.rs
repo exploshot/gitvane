@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
-use git2::{ObjectType, Repository, Tree, TreeWalkMode, TreeWalkResult};
+use git2::{ObjectType, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 
@@ -130,6 +130,16 @@ impl RevisionBlobSource {
         let tree = resolve_tree(&self.repository, commit_oid)?;
         self.tree_resolutions.set(self.tree_resolutions.get() + 1);
         Ok(RevisionBlobReader { repository: &self.repository, tree })
+    }
+
+    pub fn has_commit(&self, commit_oid: &str) -> Result<bool, Error> {
+        let oid = Oid::from_str(commit_oid)
+            .map_err(|_| Error::RevisionInvalid { revision: commit_oid.to_owned() })?;
+        match self.repository.find_commit(oid) {
+            Ok(_) => Ok(true),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
+            Err(error) => Err(git_err("anchor_source_has_commit", error)),
+        }
     }
 
     pub fn tree_resolution_count(&self) -> usize {

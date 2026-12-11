@@ -108,6 +108,8 @@ mod transport_conditional;
 mod transport_origin_identity;
 #[path = "../transport_rate_limit.rs"]
 mod transport_rate_limit;
+#[path = "../team_document_iroh_round_trip.rs"]
+mod team_document_iroh_round_trip;
 #[path = "../transport_redirect.rs"]
 mod transport_redirect;
 #[path = "../transport_refresh.rs"]

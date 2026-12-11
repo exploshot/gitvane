@@ -424,18 +424,28 @@ REQUIRED_TEST_NAMES = {
     ),
 }
 ADDED_TEST_NAMES = {
-    'gitvane-gpui': (
+    'gitvane-gpui/commit_detail': (
         'the_hash_action_dispatches_copy_hash_with_the_full_sha',
         'the_parent_row_dispatches_navigate_with_the_parent_sha',
         'the_idle_detail_renders_the_clock_notice_without_a_missing_sha',
         'a_missing_commit_renders_the_clock_notice_with_its_sha',
+    ),
+    'gitvane-gpui/commit_graph': (
         'the_first_page_of_three_branches_fills_the_page_and_carries_head',
         'the_limit_notice_appears_only_when_the_node_bound_is_reached',
+    ),
+    'gitvane-gpui/appearance_palette': (
         'island_tokens_match_the_vue_values_in_both_themes',
-        'three_repository_islands_are_inset_from_the_shell_and_separated_by_the_gap',
         'surface_variants_carry_distinct_tokens',
-        'the_toolbar_and_the_sidebar_float_as_islands_separated_by_the_gap',
         'alpha_tints_composite_over_the_diff_surface',
+    ),
+    'gitvane-gpui/surface_exclusivity': (
+        'three_repository_islands_are_inset_from_the_shell_and_separated_by_the_gap',
+    ),
+    'gitvane-gpui/remote_worker_view': (
+        'the_toolbar_and_the_sidebar_float_as_islands_separated_by_the_gap',
+    ),
+    'gitvane-gpui/pull_request_card': (
         'updated_ago_picks_the_largest_unit',
         'updated_ago_treats_a_future_timestamp_as_now',
         'every_notice_has_distinct_copy',
@@ -447,6 +457,8 @@ ADDED_TEST_NAMES = {
         'unavailable_account_row_has_no_web_url',
         'card_is_hidden_without_provider_accounts',
         'group_views_carry_notices_and_empty_lines',
+    ),
+    'gitvane-gpui/repository_model': (
         'sections_follow_the_fixed_order',
         'local_branches_list_the_current_branch_first',
         'remote_branches_group_per_remote_without_the_remote_prefix',
@@ -460,7 +472,11 @@ ADDED_TEST_NAMES = {
         'unavailable_lines_are_distinct_per_reason',
         'only_the_latest_load_is_admitted',
         'remote_branches_outside_their_remote_are_not_listed',
+    ),
+    'gitvane-gpui/shortcuts': (
         'numpad_add_and_subtract_zoom_the_workspace',
+    ),
+    'gitvane-gpui/context_menu': (
         'set_upstream_without_an_upstream_prompts_empty_and_refuses_submit',
     ),
     'git-engine': (
@@ -765,21 +781,22 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
         )
     if len(set(names)) != expected:
         raise ValueError(f'{package}: discovered test names are not unique')
-    missing = set(REQUIRED_TEST_NAMES.get(package, ())) - set(names)
+    consolidated_target = CONSOLIDATED_TESTS.get(package)
+    inventory = (
+        package
+        if consolidated_target is not None and target == consolidated_target[0]
+        else f'{package}/{target}'
+    )
+    missing = set(REQUIRED_TEST_NAMES.get(inventory, ())) - set(names)
     if missing:
         raise ValueError(f'{package}: required tests absent: {", ".join(sorted(missing))}')
-    missing_added = set(ADDED_TEST_NAMES.get(package, ())) - set(names)
+    missing_added = set(ADDED_TEST_NAMES.get(inventory, ())) - set(names)
     if missing_added:
         raise ValueError(f'{package}: added tests absent: {", ".join(sorted(missing_added))}')
     if package == 'git-engine':
         assert_restored_commit_row_tests(names)
     if skip is None:
-        consolidated_target = CONSOLIDATED_TESTS.get(package)
-        identity = (
-            package
-            if consolidated_target is not None and target == consolidated_target[0]
-            else f'{package}/{target}'
-        )
+        identity = inventory
         if features is not None:
             identity = f'{identity}+{features}'
         expected_digest = EXPECTED_NAME_DIGESTS.get(identity)
@@ -787,7 +804,7 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
             expected_digest = MACOS_NAME_DIGESTS.get(identity, expected_digest)
         if expected_digest is None:
             raise ValueError(f'{identity}: no approved test inventory')
-        added = set(ADDED_TEST_NAMES.get(package, ()))
+        added = set(ADDED_TEST_NAMES.get(package, ())) if inventory == package else set()
         baseline_names = (
             name for name in names
             if name not in added
@@ -804,7 +821,15 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
     print(f'lane population: {package} discovered {expected} tests')
 
 
+def assert_inventory_targets_exist():
+    identities = set(CONSOLIDATED_TESTS) | {f'{package}/{target}' for package, target, _ in ADDITIONAL_TESTS}
+    unknown = (set(REQUIRED_TEST_NAMES) | set(ADDED_TEST_NAMES)) - identities
+    if unknown:
+        raise ValueError(f'test name inventory keys without a discovered target: {sorted(unknown)}')
+
+
 def consolidated(launcher=None):
+    assert_inventory_targets_exist()
     for package, (target, expected) in CONSOLIDATED_TESTS.items():
         assert_discovered(package, target, expected, launcher=launcher)
         if package in FILTERED_TESTS:

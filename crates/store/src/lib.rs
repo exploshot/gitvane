@@ -385,7 +385,7 @@ pub use sql::{
     find_review_draft_submission_started_at, find_saved_pr_view, find_saved_pr_view_for_account,
     find_worktree, latest_local_check_run, latest_local_check_verdict, list_draft_comments,
     list_local_check_definitions, list_provider_accounts, list_provider_repositories,
-    list_pull_request_cache_targets, list_pull_request_inbox, list_pull_request_reviewers,
+    list_pull_request_cache_targets, list_pull_request_inbox, list_open_pull_request_numbers, list_pull_request_reviewers,
     list_pull_requests, list_pull_requests_matching_filter,
     list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,

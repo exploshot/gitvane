@@ -177,9 +177,10 @@ use crate::model::{
     StackOutcome, StackPlan, commit_range,
 };
 use crate::preview_host::{self, PreviewHost};
-use crate::pull_requests::{OfflineSet, ProviderRequestMode, load_offline_marks, take_offline_set};
+use crate::pull_requests::{
+    OfflineSet, ProviderRequestMode, load_offline_marks, provider_offline_syncer, take_offline_set,
+};
 use crate::remote::RemoteRuntime;
-use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
 use workspace_runtime::pull_request_offline::OfflineReport;
 
 mod local_review;
@@ -1097,12 +1098,7 @@ impl RepositoryRuntime {
         let scheduler = self.session.scheduler();
         run_on(&self.handle, async move {
             let environment = providers?.environment;
-            let syncer = ProviderOfflineSyncer {
-                scheduler,
-                app_data_dir: app_data_dir()?,
-                store: Arc::clone(environment.store()),
-                provider: Arc::clone(environment.provider()),
-            };
+            let syncer = provider_offline_syncer(scheduler, &environment)?;
             take_offline_set(&environment, &syncer, set).await
         })
     }

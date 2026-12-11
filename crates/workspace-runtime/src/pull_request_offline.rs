@@ -106,11 +106,11 @@ pub async fn repository_offline_selections(
     let repository =
         find_offline_repository(store, provider_account_id, repository_remote_id).await?;
     store
-        .list_pull_requests(repository.id)
+        .list_open_pull_request_numbers(repository.id)
         .await?
         .into_iter()
-        .map(|record| {
-            let number = u64::try_from(record.number)
+        .map(|number| {
+            let number = u64::try_from(number)
                 .map_err(|_| Error::Validation { reason: NUMBER_INVALID.to_owned() })?;
             Ok(OfflineSelection {
                 provider_account_id: provider_account_id.to_owned(),

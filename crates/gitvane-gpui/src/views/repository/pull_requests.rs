@@ -7,7 +7,7 @@ use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
@@ -122,8 +122,13 @@ impl RepositoryView {
                 self.take_offline(OfflineSet::ReviewTargets(targets), cx);
             }
             RepositoryPullRequestsAction::TakeRepositoryOffline => {
-                if let Some(repository) = self.repository_pull_requests.repository().cloned() {
-                    self.take_offline(OfflineSet::Repository(repository), cx);
+                match self.repository_pull_requests.repository().cloned() {
+                    Some(repository) => self.take_offline(OfflineSet::Repository(repository), cx),
+                    None => self.report_operation_error(
+                        copy::TAKE_OFFLINE_FAILED,
+                        &Error::Validation { reason: copy::PR_ACTION_NO_REPOSITORY.to_owned() },
+                        cx,
+                    ),
                 }
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),

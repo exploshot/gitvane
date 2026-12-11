@@ -29,6 +29,7 @@ use providers::contract::time::{Clock, SystemClock};
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::run_background_pass;
 use shared_errors::{Error, Result};
+use workspace_runtime::jobs::GitScheduler;
 use shared_types::flow::FlowExecution;
 use shared_types::multiplan::{
     Multiplan, MultiplanAnalysis, MultiplanApprovalReceipt, MultiplanAskRequest,
@@ -152,6 +153,18 @@ async fn repository_set(
         Ok(selections) => (selections, Vec::new()),
         Err(error) => (Vec::new(), vec![error]),
     }
+}
+
+pub fn provider_offline_syncer(
+    scheduler: GitScheduler,
+    environment: &ProviderEnvironment,
+) -> Result<ProviderOfflineSyncer> {
+    Ok(ProviderOfflineSyncer {
+        scheduler,
+        app_data_dir: workspace_runtime::app_data::app_data_dir()?,
+        store: Arc::clone(environment.store()),
+        provider: Arc::clone(environment.provider()),
+    })
 }
 
 pub async fn take_offline_set(
@@ -362,12 +375,7 @@ impl PullRequestRuntime {
     }
 
     fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {
-        Ok(ProviderOfflineSyncer {
-            scheduler: self.repositories()?.session.scheduler(),
-            app_data_dir: workspace_runtime::app_data::app_data_dir()?,
-            store: Arc::clone(self.environment.store()),
-            provider: Arc::clone(self.environment.provider()),
-        })
+        provider_offline_syncer(self.repositories()?.session.scheduler(), &self.environment)
     }
 
     pub fn recent_local_paths(&self) -> Result<Vec<String>> {

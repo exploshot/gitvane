@@ -39,17 +39,21 @@ pub fn list_trusted_devices(store: &SqlStore) -> Result<Vec<String>> {
         .collect()
 }
 
-pub fn append_team_change(
+pub fn append_team_change_after(
     store: &SqlStore,
     document: &str,
     change_id: &str,
     change: &[u8],
+    known_records: usize,
 ) -> Result<()> {
     identifier(document)?;
     identifier(change_id)?;
     let key = RecordKey::new().text(document).text(change_id);
     let value = change.to_vec();
     store.durable().commit_optimistic(|snapshot| {
+        if changes_in(snapshot, document)?.len() != known_records {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved });
+        }
         let mut writes = WriteSet::new();
         if snapshot.get(&TEAM_CHANGE_LOG, &key)?.is_none() {
             writes.put(&TEAM_CHANGE_LOG, &key, &value)?;

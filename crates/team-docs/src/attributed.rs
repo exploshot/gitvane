@@ -259,8 +259,7 @@ impl AttributedGraph {
                 return Err(rejected(TeamDocumentRejection::UnknownChange));
             }
             if let Some(&incumbent) = self.reverted_by.get(&target) {
-                self.settle_duplicate_revert(change, id, target, incumbent);
-                return Ok(());
+                return self.settle_duplicate_revert(change, id, target, incumbent);
             }
             if self.is_skipped(target) {
                 self.log.push(id);
@@ -293,16 +292,39 @@ impl AttributedGraph {
         id: ChangeId,
         target: ChangeId,
         incumbent: ChangeId,
-    ) {
-        let displaces = id.as_bytes() < incumbent.as_bytes();
-        let mut inverse = Vec::new();
-        if displaces && let Some(entry) = self.entries.get_mut(&incumbent) {
-            inverse = std::mem::take(&mut entry.inverse);
-            entry.skipped = true;
-            self.reverted_by.insert(target, id);
+    ) -> Result<()> {
+        if id.as_bytes() > incumbent.as_bytes() {
+            self.log.push(id);
+            self.entries.insert(id, LoggedChange { change, inverse: Vec::new(), skipped: true });
+            return Ok(());
         }
+        let displaced = self
+            .entries
+            .get(&incumbent)
+            .ok_or_else(|| rejected(TeamDocumentRejection::UnknownChange))?;
+        let displaced_ops = displaced.change.ops.clone();
+        let displaced_inverse = displaced.inverse.clone();
+        for op in &displaced_inverse {
+            op.apply(&self.document)?;
+        }
+        let mut inverse = Vec::with_capacity(change.ops.len());
+        if let Err(error) = self.apply_ops(&change.ops, &mut inverse) {
+            for op in &inverse {
+                op.apply(&self.document)?;
+            }
+            for op in &displaced_ops {
+                op.apply(&self.document)?;
+            }
+            return Err(error);
+        }
+        if let Some(entry) = self.entries.get_mut(&incumbent) {
+            entry.inverse = Vec::new();
+            entry.skipped = true;
+        }
+        self.reverted_by.insert(target, id);
         self.log.push(id);
-        self.entries.insert(id, LoggedChange { change, inverse, skipped: !displaces });
+        self.entries.insert(id, LoggedChange { change, inverse, skipped: false });
+        Ok(())
     }
 
     fn apply_ops(&self, ops: &[GraphOp], inverse: &mut Vec<GraphOp>) -> Result<()> {

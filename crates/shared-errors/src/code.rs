@@ -383,6 +383,8 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::InvalidAttribution } => "team_document_invalid_attribution", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::UnknownChange } => "team_document_unknown_change", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::AlreadyReverted } => "team_document_already_reverted", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved } => "team_document_change_log_moved", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::UnknownEdge } => "team_document_unknown_edge", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::LocalDeviceNotTrusted } => "team_document_local_device_not_trusted", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::LocalDeviceUntrust } => "team_document_local_device_untrust", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch } => "team_document_document_mismatch", InvalidInput,

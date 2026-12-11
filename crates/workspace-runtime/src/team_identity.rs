@@ -36,10 +36,6 @@ fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 
-fn device_refusal(device: String, reason: TeamDocumentRejection) -> Error {
-    Error::TeamDocumentDevice { device, reason }
-}
-
 fn local_vault() -> KeychainKeyVault {
     KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT)
 }
@@ -71,7 +67,10 @@ pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
     if store::list_trusted_devices(store)?.contains(&local) {
         Ok(key)
     } else {
-        Err(device_refusal(local, TeamDocumentRejection::LocalDeviceNotTrusted))
+        Err(Error::TeamDocumentDevice {
+            device: local,
+            reason: TeamDocumentRejection::LocalDeviceNotTrusted,
+        })
     }
 }
 
@@ -93,18 +92,27 @@ pub fn untrust(store: &SqlStore, device_hex: &str) -> Result<bool> {
     if let Some(key) = DeviceKey::load_existing(&local_vault())?
         && key.device_id().to_hex() == device
     {
-        return Err(device_refusal(device, TeamDocumentRejection::LocalDeviceUntrust));
+        return Err(Error::TeamDocumentDevice {
+            device,
+            reason: TeamDocumentRejection::LocalDeviceUntrust,
+        });
     }
     store::untrust_device(store, &device)
 }
 
 pub fn load_graph(store: &SqlStore, document: &str) -> Result<AttributedGraph> {
+    Ok(load_counted_graph(store, document)?.0)
+}
+
+fn load_counted_graph(store: &SqlStore, document: &str) -> Result<(AttributedGraph, usize)> {
     let trusted = store::list_trusted_devices(store)?
         .iter()
         .map(|hex| DeviceId::from_hex(hex))
         .collect::<Result<Vec<_>>>()?;
     let mut graph = AttributedGraph::new(document, LOCAL_PEER, trusted)?;
-    for bytes in store::list_team_changes(store, document)? {
+    let records = store::list_team_changes(store, document)?;
+    let known_records = records.len();
+    for bytes in records {
         if bytes.len() > MAX_CHANGE_BYTES {
             return Err(rejected(TeamDocumentRejection::TooLarge));
         }
@@ -112,15 +120,21 @@ pub fn load_graph(store: &SqlStore, document: &str) -> Result<AttributedGraph> {
             serde_json::from_slice(&bytes).map_err(|_| rejected(TeamDocumentRejection::Decode))?;
         graph.replay(change)?;
     }
-    Ok(graph)
+    Ok((graph, known_records))
 }
 
-pub fn persist_change(store: &SqlStore, change: &SignedChange) -> Result<()> {
+fn persist_change(store: &SqlStore, change: &SignedChange, known_records: usize) -> Result<()> {
     let bytes = serde_json::to_vec(change).map_err(|_| rejected(TeamDocumentRejection::Encode))?;
     if bytes.len() > MAX_CHANGE_BYTES {
         return Err(rejected(TeamDocumentRejection::TooLarge));
     }
-    store::append_team_change(store, &change.document, &change.id().to_hex(), &bytes)
+    store::append_team_change_after(
+        store,
+        &change.document,
+        &change.id().to_hex(),
+        &bytes,
+        known_records,
+    )
 }
 
 pub fn list_changes(store: &SqlStore, document: &str) -> Result<Vec<ChangeSummary>> {
@@ -135,10 +149,10 @@ pub fn revert_change(
     agent: Option<String>,
 ) -> Result<ChangeSummary> {
     let target = ChangeId::from_hex(change_hex)?;
-    let mut graph = load_graph(store, document)?;
+    let (mut graph, known_records) = load_counted_graph(store, document)?;
     let key = local_device_key(store)?;
     let change = graph.revert(&key, agent, target)?;
-    persist_change(store, &change)?;
+    persist_change(store, &change, known_records)?;
     Ok(summarize(&graph, &change))
 }
 
@@ -148,12 +162,12 @@ fn record_edit(
     agent: Option<String>,
     plan: impl FnOnce(&GraphDocument) -> Result<Vec<GraphOp>>,
 ) -> Result<ChangeSummary> {
-    let mut graph = load_graph(store, document)?;
+    let (mut graph, known_records) = load_counted_graph(store, document)?;
     let key = local_device_key(store)?;
     let ops = plan(graph.document())?;
     let change = SignedChange::sign(&key, document, agent, ops, None)?;
     graph.apply(change.clone())?;
-    persist_change(store, &change)?;
+    persist_change(store, &change, known_records)?;
     Ok(summarize(&graph, &change))
 }
 
@@ -183,7 +197,10 @@ pub fn unlink_nodes(
     to: &str,
     agent: Option<String>,
 ) -> Result<ChangeSummary> {
-    record_edit(store, document, agent, |_| {
+    record_edit(store, document, agent, |graph| {
+        if !graph.edges()?.iter().any(|(source, target)| source == from && target == to) {
+            return Err(rejected(TeamDocumentRejection::UnknownEdge));
+        }
         Ok(vec![GraphOp::RemoveEdge(from.to_owned(), to.to_owned())])
     })
 }

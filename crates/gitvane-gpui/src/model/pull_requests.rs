@@ -247,6 +247,10 @@ pub enum PullRequestBarAction {
     Cancel,
 }
 
+pub fn pull_request_row_key(connection_id: &str, pull_request_id: &str) -> String {
+    format!("{connection_id}-{pull_request_id}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestHead {
     pub branch: String,
@@ -575,7 +579,7 @@ pub(super) fn row_view(
         None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
     };
     PullRequestRowView {
-        key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
+        key: pull_request_row_key(&inbox.connection_id, &inbox.pull_request.id),
         connection_id: inbox.connection_id.clone(),
         repository_remote_id: inbox.repository_remote_id.clone(),
         title: inbox.pull_request.title.clone(),

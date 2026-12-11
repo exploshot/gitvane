@@ -26,9 +26,9 @@ use crate::element_ids::{
     MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
-    CanvasBounds, DetailLevel, MultiplanAction, MultiplanAnalysisView, MultiplanGraphNodeView,
-    MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover, MultiplanTab, Rect,
-    WindowField, stack_label,
+    CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
+    MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover,
+    MultiplanTab, Rect, WindowField, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
@@ -209,6 +209,7 @@ fn graph_node(
     opacity: f32,
 ) -> Div {
     let palette = theme::palette();
+    let next = node.next && detail == DetailLevel::Mid;
     let (label, meta) = match detail {
         DetailLevel::Far => (String::new(), String::new()),
         DetailLevel::Mid | DetailLevel::Near => {
@@ -220,8 +221,14 @@ fn graph_node(
         kind: &node.row.key,
         label: &label,
         meta,
-        accent: if node.on_path { palette.accent } else { palette.text_muted },
-        bar: node.on_path,
+        accent: if node.on_path {
+            palette.accent
+        } else if next {
+            palette.success
+        } else {
+            palette.text_muted
+        },
+        bar: node.on_path || next,
         rect,
         selected: focused,
         state: (detail == DetailLevel::Near)
@@ -284,7 +291,9 @@ fn dependencies(
             view.node_opacity(slot)?,
         ))
     });
-    let body = canvas_layers(viewport, scene, None, cards, bounds, on_canvas, false)
+    let labels =
+        (detail == DetailLevel::Near).then_some(EdgeLabels { obstacles: &[], strict: false });
+    let body = canvas_layers(viewport, scene, labels, cards, bounds, on_canvas, false)
         .child(legend(view.path_line.as_deref()));
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())

@@ -243,6 +243,15 @@ pub const MULTIPLAN_GRAPH_EMPTY: &str = "No pull requests match this lens";
 pub const MULTIPLAN_LEGEND_MUST: &str = "Must merge first";
 pub const MULTIPLAN_LEGEND_RELATED: &str = "Related";
 
+pub const MULTIPLAN_EDGE_STACK: &str = "Stacked";
+pub const MULTIPLAN_EDGE_PRODUCTION: &str = "Production dependency";
+pub const MULTIPLAN_EDGE_RELATES: &str = "Related";
+pub const MULTIPLAN_REVIEW_ROW_MISSING: &str = "The pull request is not in the loaded list";
+
+pub fn multiplan_edge_blocked(rationale: &str, blocker: &str) -> String {
+    format!("{rationale}{MULTIPLAN_META_SEPARATOR}blocked by {blocker}")
+}
+
 pub fn multiplan_critical_path(keys: &str, minutes: i64) -> String {
     format!("Critical path {keys} · {minutes} min")
 }

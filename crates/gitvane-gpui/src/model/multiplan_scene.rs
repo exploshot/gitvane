@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use shared_types::multiplan::{
-    MultiplanAnalysis, MultiplanCiStatus, MultiplanPr, MultiplanPrStatus,
+    MultiplanAnalysis, MultiplanCiStatus, MultiplanDependency, MultiplanDependencyKind,
+    MultiplanPr, MultiplanPrStatus,
 };
 
 use super::edge_router::route_edges;
@@ -9,7 +10,37 @@ use super::multiplan::{
     build_steps, cell_rect, needs_you_bucket, on_critical_edge, repository_label,
 };
 use super::node_canvas::{Anchor, Point2, Rect, Scene, SceneEdge, SceneFrame, step_target};
+use crate::copy;
 use crate::theme;
+
+fn edge_label(
+    edge: &MultiplanDependency,
+    prs: &HashMap<&str, &MultiplanPr>,
+    unmerged: &BTreeSet<&str>,
+    relates: bool,
+) -> String {
+    let rationale = match (&edge.evidence, edge.kind) {
+        (Some(evidence), _) => truncated(evidence),
+        (None, MultiplanDependencyKind::Stack) => copy::MULTIPLAN_EDGE_STACK.to_owned(),
+        (None, MultiplanDependencyKind::Production) => copy::MULTIPLAN_EDGE_PRODUCTION.to_owned(),
+        (None, MultiplanDependencyKind::Relates) => copy::MULTIPLAN_EDGE_RELATES.to_owned(),
+    };
+    match prs.get(edge.from_pr_id.as_str()) {
+        Some(blocker) if !relates && unmerged.contains(blocker.id.as_str()) => {
+            copy::multiplan_edge_blocked(&rationale, &blocker.key)
+        }
+        _ => rationale,
+    }
+}
+
+fn truncated(text: &str) -> String {
+    let mut chars = text.chars();
+    let head: String = chars.by_ref().take(theme::MULTIPLAN_EDGE_LABEL_MAX_CHARS).collect();
+    match chars.next() {
+        Some(_) => format!("{head}{}", copy::REF_LABEL_ELLIPSIS),
+        None => head,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MultiplanLens {
@@ -114,6 +145,8 @@ impl MultiplanScene {
         let rects: Vec<Rect> = placed.into_iter().map(|(_, rect)| rect).collect();
         let slot: HashMap<&str, usize> =
             visible.iter().enumerate().map(|(slot, (_, pr))| (pr.id.as_str(), slot)).collect();
+        let prs: HashMap<&str, &MultiplanPr> =
+            graph.nodes.iter().map(|pr| (pr.id.as_str(), pr)).collect();
         let tagged = graph
             .blocking_edges
             .iter()
@@ -129,7 +162,7 @@ impl MultiplanScene {
                         from,
                         to,
                         dash: relates.then_some(theme::MULTIPLAN_RELATES_DASH_PX),
-                        label: None,
+                        label: Some(edge_label(edge, &prs, &unmerged, relates)),
                         pinned: None,
                         lit: !relates && on_critical_edge(critical, edge),
                         directed: !relates,

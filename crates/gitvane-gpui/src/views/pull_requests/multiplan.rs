@@ -478,12 +478,28 @@ impl PullRequestPanel {
         if self.multiplan.read_only() {
             return;
         }
+        match self.multiplan.review_row_key(id) {
+            Ok(Some(key)) => return self.open_multiplan_review(&key, cx),
+            Ok(None) => {}
+            Err(error) => return self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
+        }
         if let Err(error) = self.multiplan.select_approval_pr(id) {
             self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
         } else {
             self.mark_multiplan_read(cx);
         }
         cx.notify();
+    }
+
+    fn open_multiplan_review(&mut self, key: &str, cx: &mut Context<Self>) {
+        match self.rows().into_iter().find(|row| row.key == key) {
+            Some(row) => self.open_row(&row, cx),
+            None => {
+                let error =
+                    Error::Validation { reason: copy::MULTIPLAN_REVIEW_ROW_MISSING.to_owned() };
+                self.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx);
+            }
+        }
     }
 
     fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {

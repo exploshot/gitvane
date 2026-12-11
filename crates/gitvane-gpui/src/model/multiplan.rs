@@ -21,7 +21,7 @@ use super::multiplan_panel::pr_questions;
 use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
 use super::{
     MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene, PillView, invalid,
-    stack_label,
+    pull_request_row_key, stack_label,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -128,6 +128,7 @@ pub enum MultiplanAction {
 pub struct MultiplanGraphNodeView {
     pub row: MultiplanRowView,
     pub on_path: bool,
+    pub next: bool,
 }
 
 type GraphCell = (usize, usize);
@@ -516,6 +517,12 @@ impl MultiplanGraphView {
                 .ok_or_else(|| missing_pr_for(id))
         };
         let scene = MultiplanScene::build(analysis, lens);
+        let next: BTreeSet<&str> = analysis
+            .next
+            .iter()
+            .take(theme::MULTIPLAN_NEXT_LIMIT)
+            .map(|ranked| ranked.pr_id.as_str())
+            .collect();
         let nodes = scene
             .cards
             .iter()
@@ -525,6 +532,7 @@ impl MultiplanGraphView {
                 Ok(MultiplanGraphNodeView {
                     row: row_view(&analysis.snapshot, &card.pr_id)?,
                     on_path,
+                    next: next.contains(card.pr_id.as_str()),
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -861,6 +869,16 @@ impl MultiplanTab {
         self.lens = lens;
         self.revalidate_graph_focus();
         Ok(())
+    }
+
+    pub fn review_row_key(&self, id: &str) -> Result<Option<String>> {
+        Ok(match &find_pr(self.loaded_snapshot()?, id)?.source {
+            MultiplanPrSource::Provider { identity } => Some(pull_request_row_key(
+                &identity.provider_account_id,
+                &identity.remote_pull_request_id,
+            )),
+            MultiplanPrSource::Local { .. } => None,
+        })
     }
 
     pub fn end_graph_drag(&mut self) -> Option<String> {

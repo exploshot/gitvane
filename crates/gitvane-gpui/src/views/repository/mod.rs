@@ -65,12 +65,12 @@ use crate::jobs::{
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    BRANCH_CONTAINS_DEBOUNCE, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel,
-    CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts, CommitHeader,
-    CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm, ComposerField,
-    ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent, ContextLoad,
-    ContextMenu, DependencyConfigDialog, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
+    BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
+    CodeSearchModel, CommandAction, CommandPalette, CommandsModel, CommitCard, CommitDrafts,
+    CommitHeader, CommitMoment, CommitSelection, CompareField, CompareFiles, CompareForm,
+    ComposerField, ComposerModel, ComposerRefusal, ContainsFilter, ContextAction, ContextIntent,
+    ContextLoad, ContextMenu, DependencyConfigDialog, DependencyInsightsModel, DetailEffect,
+    DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
     GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
     HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
@@ -146,6 +146,7 @@ mod commands;
 mod commit_card;
 mod context_menu;
 use context_menu::ContextReturn;
+mod branch_review;
 mod coupling;
 mod dependencies;
 mod dependency_tab;
@@ -374,6 +375,7 @@ pub struct RepositoryView {
     dependency_table_focus: FocusHandle,
     history_purge: HistoryPurgeModel,
     release: ReleaseModel,
+    branch_review: BranchReviewModel,
     stack: StackModel,
     stack_plan: StackPlanModel,
     stack_jobs: Vec<(u64, StackAttention)>,
@@ -573,6 +575,7 @@ impl RepositoryView {
             dependency_table_focus: cx.focus_handle(),
             history_purge: HistoryPurgeModel::default(),
             release: ReleaseModel::default(),
+            branch_review: BranchReviewModel::default(),
             stack: StackModel::default(),
             stack_plan: StackPlanModel::default(),
             stack_jobs: Vec::new(),
@@ -1170,6 +1173,7 @@ impl RepositoryView {
         .close();
         self.settings.close();
         self.release.close();
+        self.branch_review.close();
     }
 
     fn overlay_open(&self) -> bool {
@@ -1177,6 +1181,7 @@ impl RepositoryView {
             || self.management.tab().is_some()
             || self.history_purge.is_open()
             || self.release.is_open()
+            || self.branch_review.is_open()
             || self.settings.tab().is_some()
     }
 
@@ -1184,6 +1189,7 @@ impl RepositoryView {
         (self.operations.panel_open()
             || self.history_purge.is_open()
             || self.release.is_open()
+            || self.branch_review.is_open()
             || self.settings.tab().is_some())
         .then(|| {
             div()
@@ -1198,6 +1204,7 @@ impl RepositoryView {
                 .children(self.settings_panel(cx).map(fill_overlay))
                 .children(self.history_purge_panel(cx).map(fill_overlay))
                 .children(self.release_panel(cx).map(fill_overlay))
+                .children(self.branch_review_panel(cx).map(fill_overlay))
         })
     }
 
@@ -1234,6 +1241,9 @@ impl RepositoryView {
         } else if self.release.is_open() {
             self.release.close();
             cx.notify();
+        } else if self.branch_review.is_open() {
+            self.branch_review.close();
+            cx.notify();
         } else if self.diff_pane.collapse() {
             self.drag = None;
             cx.notify();
@@ -1252,6 +1262,7 @@ impl RepositoryView {
             || self.commands.open().is_some()
             || self.management.tab().is_some()
             || self.release.is_open()
+            || self.branch_review.is_open()
             || self.context.is_open()
             || self.submodule_modal_open()
             || self.revision_browser_open()
@@ -3779,6 +3790,10 @@ impl RepositoryView {
             RepositorySurface::Issues => self.show_subview(RepositorySubview::Issues, cx),
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
+            RepositorySurface::BranchReview => {
+                self.open_branch_review();
+                cx.notify();
+            }
             RepositorySurface::Releases => {
                 self.open_release();
                 cx.notify();

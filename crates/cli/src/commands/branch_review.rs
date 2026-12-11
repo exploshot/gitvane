@@ -69,7 +69,7 @@ fn parse_verdict(text: &str) -> Result<ReviewVerdict, String> {
 
 fn review(target: &Target, branch: &str) -> Result<BranchReview, Failure> {
     let local = target.local()?;
-    let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+    let store = std::sync::Arc::new(store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?);
     Ok(BranchReview::open(store, &local.admission()?, branch)?)
 }
 

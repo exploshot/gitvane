@@ -122,6 +122,12 @@ const ACTIONS: [ActionSpec; 11] = [
         true,
     ),
     action(
+        PaletteAction::Surface(RepositorySurface::BranchReview),
+        "action-branch-review",
+        copy::PALETTE_ACTION_BRANCH_REVIEW,
+        true,
+    ),
+    action(
         PaletteAction::Surface(RepositorySurface::Releases),
         "action-release",
         copy::PALETTE_ACTION_RELEASE,

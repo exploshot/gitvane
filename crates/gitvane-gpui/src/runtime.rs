@@ -183,6 +183,7 @@ use crate::pull_requests::{
 use crate::remote::RemoteRuntime;
 use workspace_runtime::pull_request_offline::OfflineReport;
 
+mod branch_review;
 mod local_review;
 mod pull_request_checkout;
 mod review_drafts;

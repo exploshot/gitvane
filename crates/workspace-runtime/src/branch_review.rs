@@ -5,9 +5,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
-use team_docs::{
-    NAME_SEPARATOR, ReviewState, ReviewThreadDocument, ReviewVerdict, Schema, TeamDocument, Threads,
-};
+use team_docs::{NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument, Threads};
+
+pub use team_docs::ReviewVerdict;
 
 use crate::repository_scope::RepositoryAdmission;
 use crate::team_identity::device_identity;
@@ -52,7 +52,7 @@ pub struct BranchReviewSnapshot {
 }
 
 pub struct BranchReview {
-    store: SqlStore,
+    store: Arc<SqlStore>,
     root: String,
     path: String,
     branch: String,
@@ -95,7 +95,7 @@ fn digest_id(parts: &[&str]) -> Result<String> {
 
 impl BranchReview {
     pub fn open(
-        store: SqlStore,
+        store: Arc<SqlStore>,
         admission: &Arc<RepositoryAdmission>,
         branch: &str,
     ) -> Result<Self> {

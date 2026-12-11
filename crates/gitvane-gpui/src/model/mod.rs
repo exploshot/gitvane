@@ -83,6 +83,7 @@ mod multiplan_panel;
 mod multiplan_scene;
 mod node_canvas;
 mod operations;
+mod outbox_conflicts;
 mod ownership_gaps;
 mod person_picture;
 mod pr_list_query;
@@ -384,6 +385,7 @@ pub use operations::{
     finish_plan, integration_commits_line, integration_label, integration_slug, recovery_plan,
     recovery_rows, session_from_outcome, session_rows, submit_plan, undo_offer,
 };
+pub use outbox_conflicts::{OutboxConflictView, OutboxList, outbox_conflict_views};
 pub use ownership_gaps::{
     OwnershipEffect, OwnershipGapsModel, OwnershipInputs, OwnershipLine, OwnershipRows,
     ownership_window_start,
@@ -417,8 +419,8 @@ pub use pull_requests::{
     PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
     PullRequestNotice, PullRequestRowDetail, PullRequestRowView, RepositoryOfflineMarks,
     ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, filter_label, is_browsable,
-    notice_text, pull_request_notices, row_offline_texts, state_pill, sync_failure_detail,
-    updated_ago,
+    notice_text, pull_request_notices, row_has_conflicts, row_offline_texts, state_pill,
+    sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

@@ -2379,6 +2379,16 @@ pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";
 pub const REPO_PR_DESCRIPTION_ID: &str = "repo-pr-description";
 pub const REPO_PR_OPEN_BROWSER_ID: &str = "repo-pr-open-browser";
+const OUTBOX_CONFLICT_PREFIX: &str = "outbox-conflict-";
+const OUTBOX_ACTION_PREFIX: &str = "outbox-action-";
+
+pub fn outbox_conflict_selector(key: &str) -> String {
+    format!("{OUTBOX_CONFLICT_PREFIX}{key}")
+}
+
+pub fn outbox_action_id(key: &str, label: &str) -> SharedString {
+    SharedString::from(format!("{OUTBOX_ACTION_PREFIX}{key}-{label}"))
+}
 
 pub fn verdict_id(prefix: &str, slug: &str) -> SharedString {
     SharedString::from(format!("{prefix}{slug}"))

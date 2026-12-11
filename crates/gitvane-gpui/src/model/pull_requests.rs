@@ -67,19 +67,26 @@ pub type OfflineMarks = std::collections::HashMap<u64, OfflineMark>;
 pub type RepositoryOfflineMarks =
     std::collections::HashMap<String, std::collections::HashMap<String, OfflineMarks>>;
 
+fn row_mark<'a>(
+    marks: &'a RepositoryOfflineMarks,
+    row: &PullRequestRowView,
+) -> Option<&'a OfflineMark> {
+    marks
+        .get(&row.connection_id)
+        .and_then(|connection| connection.get(&row.repository_remote_id))
+        .and_then(|repository| repository.get(&row.number))
+}
+
+pub fn row_has_conflicts(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
+    row_mark(marks, row).is_some_and(|mark| mark.conflicts > 0)
+}
+
 pub fn row_offline_texts(
     marks: &RepositoryOfflineMarks,
     row: &PullRequestRowView,
     now_seconds: i64,
 ) -> Vec<String> {
-    marks
-        .get(&row.connection_id)
-        .and_then(|connection| connection.get(&row.repository_remote_id))
-        .and_then(|repository| repository.get(&row.number))
-        .map(|mark| mark.texts(now_seconds))
-        .into_iter()
-        .flatten()
-        .collect()
+    row_mark(marks, row).map(|mark| mark.texts(now_seconds)).into_iter().flatten().collect()
 }
 
 impl OfflineMark {

@@ -1128,7 +1128,7 @@ fn collect_commit(
     walk: &mut ObjectWalk,
 ) -> Result<()> {
     let odb = repo.odb().map_err(corrupt)?;
-    let mut counted: BTreeMap<(Oid, ObjectType), usize> = BTreeMap::new();
+    let mut counted: BTreeMap<(Oid, i32), usize> = BTreeMap::new();
     let mut pending = vec![(oid, ObjectType::Commit, 0)];
     let mut entries = 0_usize;
     let mut bytes = 0_u64;
@@ -1137,11 +1137,11 @@ fn collect_commit(
         if depth > MAX_TREE_DEPTH {
             return Err(budget(Budget::TreeDepth));
         }
-        let covered = counted.get(&(oid, kind)).is_some_and(|previous| *previous >= depth);
+        let covered = counted.get(&(oid, kind as i32)).is_some_and(|previous| *previous >= depth);
         if covered {
             continue;
         }
-        let first = counted.insert((oid, kind), depth).is_none();
+        let first = counted.insert((oid, kind as i32), depth).is_none();
         let size = verify_object(&odb, oid, kind, walk)?;
         if first {
             bytes = bytes.checked_add(size).ok_or_else(|| budget(Budget::DiskBytes))?;

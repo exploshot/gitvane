@@ -74,6 +74,8 @@ pub enum TeamDocumentRejection {
     EmptyThreadPath,
     #[error("team thread body is empty")]
     EmptyThreadBody,
+    #[error("team document remote name exceeds the ref segment limit once escaped")]
+    RemoteNameTooLong,
     #[error("team thread line starts at 1")]
     ThreadLineZero,
 }

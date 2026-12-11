@@ -88,8 +88,8 @@ impl TeamDocumentEndpoint {
         let peer = EndpointId::from_bytes(peer.as_bytes())
             .map_err(|_| rejected(TeamDocumentRejection::UntrustedPeer))?;
         require_trusted(replica, &peer).await?;
-        let request =
-            encode_request(document, &replica.converge(document.to_owned(), None).await?.snapshot)?;
+        let local = replica.converge(document.to_owned(), None).await?;
+        let request = encode_request(document, &local.snapshot)?;
         let target = EndpointAddr::new(peer).with_ip_addr(address);
         let host = peer.to_string();
         let response = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
@@ -110,7 +110,13 @@ impl TeamDocumentEndpoint {
         .await;
         self.endpoint.close().await;
         let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
-        Ok(replica.converge(document.to_owned(), Some(response)).await?.skipped)
+        let mut skipped = local.skipped;
+        for entry in replica.converge(document.to_owned(), Some(response)).await?.skipped {
+            if !skipped.contains(&entry) {
+                skipped.push(entry);
+            }
+        }
+        Ok(skipped)
     }
 
     pub async fn serve<R: TeamDocumentReplica>(&self, replica: Arc<R>) -> Result<()> {

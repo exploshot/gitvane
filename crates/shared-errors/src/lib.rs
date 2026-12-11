@@ -152,6 +152,13 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
     }
 }
 
+fn cause_suffix(cause: &Option<String>) -> String {
+    match cause {
+        Some(cause) => format!(": {cause}"),
+        None => String::new(),
+    }
+}
+
 fn hook_output_display(stderr: &str) -> String {
     if stderr.is_empty() { String::new() } else { format!(": {stderr}") }
 }
@@ -343,6 +350,8 @@ pub enum Error {
     Multiplan { reason: MultiplanRejection },
     #[error("team document refused: {reason}")]
     TeamDocument { reason: TeamDocumentRejection },
+    #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]
+    TeamDocumentRef { ref_name: String, reason: TeamDocumentRejection, cause: Option<String> },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]

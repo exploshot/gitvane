@@ -129,6 +129,7 @@ async fn iroh_round_trip_converges_both_repositories_and_reports_skipped_refs() 
             ref_name: foreign_ref,
             peer: Some(FOREIGN_REF_PEER.to_owned()),
             reason: TeamDocumentRejection::InvalidEntry,
+            cause: None,
         }]
     );
     let expected = vec![CLIENT_NODE.to_owned(), SERVER_NODE.to_owned()];

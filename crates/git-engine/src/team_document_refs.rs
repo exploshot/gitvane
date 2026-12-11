@@ -26,6 +26,8 @@ const ESCAPED_REMOTE_ESCAPE_MARKER: &str = "%25";
 const ESCAPED_REF_SEPARATOR: &str = "%2F";
 const OP_PUBLISH: &str = "publish_team_document";
 const OP_READ: &str = "read_team_document_updates";
+const OP_PRUNE: &str = "prune_team_document_refs";
+const MAX_REF_SEGMENT_BYTES: usize = 255;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamDocumentUpdate {
@@ -40,6 +42,7 @@ pub struct SkippedTeamDocumentRef {
     pub ref_name: String,
     pub peer: Option<String>,
     pub reason: TeamDocumentRejection,
+    pub cause: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,11 +70,53 @@ fn local_ref(document: &str, peer: &str) -> Result<String, Error> {
     Ok(format!("{LOCAL_REF_PREFIX}{document}{REF_SEPARATOR}{peer}"))
 }
 
-fn fetched_ref_prefix(remote_name: &str) -> String {
+fn fetched_ref_prefix(remote_name: &str) -> Result<String, Error> {
     let escaped = remote_name
         .replace(REMOTE_ESCAPE_MARKER, ESCAPED_REMOTE_ESCAPE_MARKER)
         .replace(REF_SEPARATOR, ESCAPED_REF_SEPARATOR);
-    format!("{FETCHED_REF_PREFIX}{escaped}{REF_SEPARATOR}")
+    if escaped.len() > MAX_REF_SEGMENT_BYTES {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::RemoteNameTooLong });
+    }
+    Ok(format!("{FETCHED_REF_PREFIX}{escaped}{REF_SEPARATOR}"))
+}
+
+fn has_unescaped_marker(segment: &str) -> bool {
+    let mut rest = segment;
+    while let Some(index) = rest.find(REMOTE_ESCAPE_MARKER) {
+        let tail = &rest[index..];
+        match tail
+            .strip_prefix(ESCAPED_REMOTE_ESCAPE_MARKER)
+            .or_else(|| tail.strip_prefix(ESCAPED_REF_SEPARATOR))
+        {
+            Some(next) => rest = next,
+            None => return true,
+        }
+    }
+    false
+}
+
+fn prune_unescaped_remote_refs(repo_path: &str) -> Result<(), Error> {
+    let repo = open_repository(repo_path)?;
+    let pattern = format!("{FETCHED_REF_PREFIX}{FETCH_GLOB_SUFFIX}");
+    let mut stale = Vec::new();
+    for reference in repo.references_glob(&pattern).map_err(|error| git_err(OP_PRUNE, error))? {
+        let reference = reference.map_err(|error| git_err(OP_PRUNE, error))?;
+        let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
+        let Some(tail) = name.strip_prefix(FETCHED_REF_PREFIX) else {
+            continue;
+        };
+        let segment = match tail.split_once(REF_SEPARATOR) {
+            Some((segment, _)) => segment,
+            None => tail,
+        };
+        if has_unescaped_marker(segment) {
+            stale.push(reference);
+        }
+    }
+    for mut reference in stale {
+        reference.delete().map_err(|error| git_err(OP_PRUNE, error))?;
+    }
+    Ok(())
 }
 
 fn blob_of(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Oid, Error> {
@@ -167,14 +212,16 @@ pub fn fetch_team_documents(
     let remote_name = validated_remote_name(remote_name)?;
     let refspec = format!(
         "{FETCH_FORCE_PREFIX}{LOCAL_REF_PREFIX}{FETCH_GLOB_SUFFIX}{FETCH_DESTINATION_SEPARATOR}{}{FETCH_GLOB_SUFFIX}",
-        fetched_ref_prefix(&remote_name)
+        fetched_ref_prefix(&remote_name)?
     );
-    fetch_remote(
+    let outcome = fetch_remote(
         repo_path,
         &FetchRequest { remote_name, refspecs: vec![refspec], prune: true, download_tags: false },
         source,
         environment,
-    )
+    )?;
+    prune_unescaped_remote_refs(repo_path)?;
+    Ok(outcome)
 }
 
 pub fn seed_team_document_ref(
@@ -185,7 +232,7 @@ pub fn seed_team_document_ref(
 ) -> Result<(), Error> {
     let remote_name = validated_remote_name(remote_name)?;
     let ref_name = local_ref(document, peer)?;
-    let fetched = format!("{}{document}{REF_SEPARATOR}{peer}", fetched_ref_prefix(&remote_name));
+    let fetched = format!("{}{document}{REF_SEPARATOR}{peer}", fetched_ref_prefix(&remote_name)?);
     let repo = open_repository(repo_path)?;
     match repo.find_reference(&ref_name) {
         Ok(_) => return Ok(()),
@@ -243,6 +290,7 @@ pub fn read_team_document_updates(
                     ref_name: String::from_utf8_lossy(reference.name_bytes()).into_owned(),
                     peer: None,
                     reason: TeamDocumentRejection::NonUtf8Ref,
+                    cause: None,
                 });
                 continue;
             };
@@ -251,14 +299,18 @@ pub fn read_team_document_updates(
             };
             match read_update(&repo, &reference) {
                 Ok(bytes) => reads.updates.push(TeamDocumentUpdate { ref_name: name, peer, bytes }),
-                Err(error) => reads.skipped.push(SkippedTeamDocumentRef {
-                    ref_name: name,
-                    peer: Some(peer),
-                    reason: match error {
-                        Error::TeamDocument { reason } => reason,
-                        _ => TeamDocumentRejection::UnreadableRef,
-                    },
-                }),
+                Err(error) => {
+                    let (reason, cause) = match error {
+                        Error::TeamDocument { reason } => (reason, None),
+                        other => (TeamDocumentRejection::UnreadableRef, Some(other.to_string())),
+                    };
+                    reads.skipped.push(SkippedTeamDocumentRef {
+                        ref_name: name,
+                        peer: Some(peer),
+                        reason,
+                        cause,
+                    });
+                }
             }
         }
     }

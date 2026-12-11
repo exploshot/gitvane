@@ -162,7 +162,11 @@ fn merge_local_updates(
     if let Some(own) =
         reads.skipped.iter().find(|entry| entry.peer.as_deref() == Some(own_peer.as_str()))
     {
-        return Err(Error::TeamDocument { reason: own.reason });
+        return Err(Error::TeamDocumentRef {
+            ref_name: own.ref_name.clone(),
+            reason: own.reason,
+            cause: own.cause.clone(),
+        });
     }
     merge_reads(document, reads, &own_peer, skipped)
 }
@@ -183,6 +187,7 @@ fn merge_reads(
                     ref_name: update.ref_name,
                     peer: Some(update.peer),
                     reason,
+                    cause: None,
                 });
             }
             Err(error) => return Err(error),

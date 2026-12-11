@@ -3,7 +3,7 @@ use std::sync::Arc;
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, TeamDocumentRejection};
+use shared_errors::Error;
 use shared_types::outbox::{
     OutboxAnchorResolution, OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport,
 };
@@ -22,10 +22,6 @@ use crate::pull_request_snapshots::snapshot_key;
 const IDEMPOTENCY_PREFIX: &str = "team-thread";
 const SNAPSHOT_NOT_PINNED: &str = "pull request is not pinned";
 const PULL_REQUEST_NOT_CACHED: &str = "pull request is not in the local cache";
-const MAX_PATH_BYTES: usize = 4096;
-const MAX_LINE: u64 = 10_000_000;
-const MAX_BODY_BYTES: usize = 65_536;
-const THREAD_FIELD_TOO_LARGE: &str = "thread path, line or body exceeds its limit";
 const LOGIN_MISSING: &str = "linked account has no login to author the thread";
 const NUMBER_UNREPRESENTABLE: &str = "pull request number is not representable";
 
@@ -125,18 +121,6 @@ pub async fn open_local_thread(
     line: u64,
     body: String,
 ) -> Result<String, Error> {
-    if path.is_empty() {
-        return Err(Error::TeamDocument { reason: TeamDocumentRejection::EmptyThreadPath });
-    }
-    if body.is_empty() {
-        return Err(Error::TeamDocument { reason: TeamDocumentRejection::EmptyThreadBody });
-    }
-    if line == 0 {
-        return Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadLineZero });
-    }
-    if path.len() > MAX_PATH_BYTES || line > MAX_LINE || body.len() > MAX_BODY_BYTES {
-        return Err(Error::Validation { reason: THREAD_FIELD_TOO_LARGE.to_owned() });
-    }
     let key = snapshot_key(linked, store, number).await?;
     let document = load_thread_document(store, &key).await?;
     let author = linked

@@ -219,7 +219,7 @@ fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
     keys
 }
 
-fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
+pub(crate) fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
     doc.import(bytes).map_err(|error| match error {
         LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
             rejected(TeamDocumentRejection::OutdatedUpdate)

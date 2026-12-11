@@ -2,7 +2,7 @@ use loro::{ExportMode, LoroDoc, LoroError, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
-use crate::document::ReplicaDocument;
+use crate::document::{MAX_DOCUMENT_BYTES, ReplicaDocument, import_into};
 
 const PROVIDER_THREADS: &str = "provider_threads";
 const LOCAL_THREADS: &str = "local_threads";
@@ -11,6 +11,9 @@ const ANCHOR_SEPARATOR: &str = ":";
 const AUTHOR_SEPARATOR: &str = ": ";
 const BLOCK_SEPARATOR: &str = "\n\n";
 const KEY_SEPARATOR: &str = ":";
+pub const MAX_THREAD_PATH_BYTES: usize = 4096;
+pub const MAX_THREAD_LINE: u64 = 10_000_000;
+pub const MAX_THREAD_BODY_BYTES: usize = 65_536;
 
 fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
@@ -105,12 +108,47 @@ impl ThreadDocument {
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        self.doc.import(bytes).map_err(|error| match error {
-            LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
-                rejected(TeamDocumentRejection::OutdatedUpdate)
+        if bytes.len() > MAX_DOCUMENT_BYTES {
+            return Err(rejected(TeamDocumentRejection::TooLarge));
+        }
+        let scratch = LoroDoc::new();
+        import_into(&scratch, &self.snapshot()?)?;
+        import_into(&scratch, bytes)?;
+        Self::verify(&scratch)?;
+        import_into(&self.doc, bytes)
+    }
+
+    fn verify(doc: &LoroDoc) -> Result<()> {
+        Self::records(doc, PROVIDER_THREADS)?;
+        for container in [LOCAL_THREADS, POSTED_LOCAL_THREADS] {
+            for record in Self::records(doc, container)? {
+                Self::require_local_bounds(&record)?;
             }
-            _ => rejected(TeamDocumentRejection::Decode),
-        })?;
+        }
+        Ok(())
+    }
+
+    fn require_local_bounds(record: &ThreadRecord) -> Result<()> {
+        let path = record
+            .path
+            .as_deref()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| rejected(TeamDocumentRejection::EmptyThreadPath))?;
+        let line = record
+            .line
+            .filter(|line| *line > 0)
+            .ok_or_else(|| rejected(TeamDocumentRejection::ThreadLineZero))?;
+        if path.len() > MAX_THREAD_PATH_BYTES || line > MAX_THREAD_LINE {
+            return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
+        }
+        for comment in &record.comments {
+            if comment.body.is_empty() {
+                return Err(rejected(TeamDocumentRejection::EmptyThreadBody));
+            }
+            if comment.body.len() > MAX_THREAD_BODY_BYTES {
+                return Err(rejected(TeamDocumentRejection::ThreadTooLarge));
+            }
+        }
         Ok(())
     }
 
@@ -150,6 +188,7 @@ impl ThreadDocument {
         if record.origin.is_some() {
             return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
         }
+        Self::require_local_bounds(&record)?;
         self.doc
             .get_map(LOCAL_THREADS)
             .insert(local_id, Self::encode(&record)?)

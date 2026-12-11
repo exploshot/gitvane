@@ -501,7 +501,7 @@ impl PullRequestPanel {
             self.outbox.clear();
             return;
         };
-        let generation = self.outbox.begin(OutboxKey::of(row));
+        let generation = self.outbox.begin(OutboxKey::of(&row));
         let work = self.runtime.outbox_entries(
             row.connection_id.clone(),
             row.repository_remote_id.clone(),
@@ -522,7 +522,7 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
-        let key = OutboxKey::of(row);
+        let key = OutboxKey::of(&row);
         if !self.outbox.holds(&key) {
             return;
         }

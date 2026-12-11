@@ -64,8 +64,7 @@ use shared_types::remote_consent::{
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use shared_types::{
-    BranchRef, RefKind, RepositoryStatus, WorkspaceReview, WorkspaceSession,
-    WorkspaceTab as SessionTab,
+    BranchRef, RepositoryStatus, WorkspaceReview, WorkspaceSession, WorkspaceTab as SessionTab,
 };
 use shell_support::RepositoryParts;
 use store::SqlStore;
@@ -110,25 +109,14 @@ const SECOND_TOAST: u64 = 1;
 const GRANT_TIME: i64 = 1;
 const TABLE_WINDOW_WIDTHS: [f32; 4] = [900., 1100., 1280., 1920.];
 const WINDOW_HEIGHT: f32 = 800.;
-const UPSTREAM: &str = "origin/main";
-const SYNC_AHEAD: u32 = 154;
-const SYNC_BEHIND: u32 = 344;
 
 type RecentList = Arc<Mutex<Vec<RecentRepositoryEntry>>>;
 
 struct FakeSource {
     recent: RecentList,
     present: HashSet<String>,
-    head: HeadShape,
     recent_reads: Arc<AtomicUsize>,
     hold_recent: Arc<AtomicBool>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum HeadShape {
-    Attached,
-    Detached,
-    Diverged,
 }
 
 fn local_entry(path: &str) -> RecentRepositoryEntry {
@@ -186,13 +174,11 @@ impl DashboardSource for FakeSource {
     }
 
     fn status(&self, _path: String) -> DashboardFuture<'_, RepositoryStatus> {
-        let shape = self.head;
-        let detached = shape == HeadShape::Detached;
         Box::pin(async move {
             Ok(RepositoryStatus {
-                head: (!detached).then(|| LONG_BRANCH.to_owned()),
+                head: Some(LONG_BRANCH.to_owned()),
                 head_sha: Some("a".repeat(SHA_LENGTH)),
-                detached,
+                detached: false,
                 merge_state: None,
                 entries: Vec::new(),
             })
@@ -204,23 +190,7 @@ impl DashboardSource for FakeSource {
     }
 
     fn branches(&self, _path: String) -> DashboardFuture<'_, Vec<BranchRef>> {
-        let diverged = self.head == HeadShape::Diverged;
-        Box::pin(async move {
-            Ok(diverged
-                .then(|| BranchRef {
-                    name: LONG_BRANCH.to_owned(),
-                    full_name: format!("refs/heads/{LONG_BRANCH}"),
-                    kind: RefKind::LocalBranch,
-                    remote_name: None,
-                    target_sha: "a".repeat(SHA_LENGTH),
-                    is_head: true,
-                    upstream: Some(UPSTREAM.to_owned()),
-                    ahead: SYNC_AHEAD,
-                    behind: SYNC_BEHIND,
-                })
-                .into_iter()
-                .collect())
-        })
+        Box::pin(async move { Ok(Vec::new()) })
     }
 }
 
@@ -329,10 +299,6 @@ struct Fixture {
 }
 
 fn fixture(recent: Vec<RecentRepositoryEntry>) -> Fixture {
-    fixture_with(recent, HeadShape::Attached)
-}
-
-fn fixture_with(recent: Vec<RecentRepositoryEntry>, head: HeadShape) -> Fixture {
     let tokio = Runtime::new().expect("tokio runtime");
     let present = HashSet::from([PRESENT.to_owned(), SECOND_PRESENT.to_owned()]);
     let recent_reads = Arc::new(AtomicUsize::new(0));
@@ -341,7 +307,6 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, head: HeadShape) -> Fixture 
     let source = Arc::new(FakeSource {
         recent: Arc::clone(&recent),
         present,
-        head,
         recent_reads: Arc::clone(&recent_reads),
         hold_recent: Arc::clone(&hold_recent),
     });
@@ -527,7 +492,7 @@ impl Mounted<'_> {
     fn footer_shortcuts_focused(&mut self) -> bool {
         let footer = self.footer();
         let focus = footer.read_with(&*self.cx, |footer, _| footer.shortcuts_focus().clone());
-        self.cx.update(|window, _| focus.is_focused(window))
+        self.cx.update(|window, cx| focus.contains_focused(window, cx))
     }
 
     fn push(&mut self, severity: MessageSeverity) {
@@ -934,33 +899,58 @@ fn footer_badge_tracks_unread_messages_and_clears_when_the_list_opens() {
 }
 
 #[test]
-fn footer_branch_chip_is_hidden_until_a_repository_is_open() {
+fn footer_branch_is_hidden_without_an_open_repository() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    let mut mounted = restored(&mut cx, &fixture, store, data.path());
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     assert_eq!(mounted.row_paths().len(), 1);
     assert!(mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_none());
     assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_none());
-    fixture.actions.fail_open.store(false, Ordering::SeqCst);
-    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
+}
+
+fn footer_repository<'a>(
+    cx: &'a mut TestAppContext,
+    fixture: &Fixture,
+    directory: &Path,
+    data: &Path,
+) -> Mounted<'a> {
+    let store = Arc::new(store::open_app_sql_store(data).expect("app store"));
+    let canonical = grant_seeded_repository(fixture, &store, directory);
+    enable_session_restore(&store);
+    let path = canonical.to_str().expect("utf-8 path");
+    seed_session(&store, vec![vue_tab("tab-1", Some(path), SESSION_SURFACE)], "tab-1");
+    restored(cx, fixture, store, data)
+}
+
+#[test]
+fn attached_clean_branch_shows_the_chip_and_hides_the_change_count() {
+    let fixture = fixture(Vec::new());
+    let data = tempfile::tempdir().expect("data directory");
+    let repository = tempfile::tempdir().expect("repository directory");
+    seed_repository(repository.path());
+    let mut cx = TestAppContext::single();
+    let mut mounted = footer_repository(&mut cx, &fixture, repository.path(), data.path());
     mounted.wait_until("branch chip", |mounted| {
         mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_some()
     });
     assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(FOOTER_CHANGES_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(FOOTER_DETACHED_SELECTOR.to_owned()).is_none());
 }
 
 #[test]
 fn detached_head_shows_the_sans_detached_label_instead_of_a_branch_chip() {
-    let fixture = fixture_with(vec![local_entry(PRESENT)], HeadShape::Detached);
+    let fixture = fixture(Vec::new());
+    let data = tempfile::tempdir().expect("data directory");
+    let repository = tempfile::tempdir().expect("repository directory");
+    seed_repository(repository.path());
+    git(repository.path(), &["checkout", "--detach"]);
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    assert_eq!(mounted.row_paths().len(), 1);
-    fixture.actions.fail_open.store(false, Ordering::SeqCst);
-    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
+    let mut mounted = footer_repository(&mut cx, &fixture, repository.path(), data.path());
     mounted.wait_until("detached label", |mounted| {
         mounted.bounds(FOOTER_DETACHED_SELECTOR.to_owned()).is_some()
     });
@@ -970,35 +960,25 @@ fn detached_head_shows_the_sans_detached_label_instead_of_a_branch_chip() {
 
 #[test]
 fn diverged_branch_shows_the_amber_change_count_and_counters() {
-    let fixture = fixture_with(vec![local_entry(PRESENT)], HeadShape::Diverged);
+    let fixture = fixture(Vec::new());
+    let data = tempfile::tempdir().expect("data directory");
+    let repository = tempfile::tempdir().expect("repository directory");
+    let upstream = tempfile::tempdir().expect("upstream directory");
+    seed_repository(repository.path());
+    git(upstream.path(), &["init", "--bare", "-b", "main"]);
+    let upstream_path = upstream.path().to_str().expect("utf-8 path");
+    git(repository.path(), &["remote", "add", "origin", upstream_path]);
+    git(repository.path(), &["push", "-u", "origin", "main"]);
+    std::fs::write(repository.path().join("ahead.txt"), "ahead").expect("write file");
+    git(repository.path(), &["add", "."]);
+    git(repository.path(), &["commit", "-m", "ahead"]);
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    assert!(mounted.bounds(FOOTER_CHANGES_SELECTOR.to_owned()).is_none());
-    fixture.actions.fail_open.store(false, Ordering::SeqCst);
-    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
+    let mut mounted = footer_repository(&mut cx, &fixture, repository.path(), data.path());
     mounted.wait_until("change count", |mounted| {
         mounted.bounds(FOOTER_CHANGES_SELECTOR.to_owned()).is_some()
     });
     assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_some());
     assert!(mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_some());
-}
-
-#[test]
-fn attached_clean_branch_hides_the_change_count_span() {
-    let fixture = fixture(vec![local_entry(PRESENT)]);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, fixture.runtime.clone());
-    fixture.runtime.activate();
-    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
-    fixture.actions.fail_open.store(false, Ordering::SeqCst);
-    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
-    mounted.wait_until("branch chip", |mounted| {
-        mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_some()
-    });
-    assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_some());
-    assert!(mounted.bounds(FOOTER_CHANGES_SELECTOR.to_owned()).is_none());
 }
 
 #[test]
@@ -2251,6 +2231,10 @@ fn message_count(mounted: &mut Mounted<'_>) -> usize {
     mounted.messages.read_with(&*mounted.cx, |messages, _| messages.entries().len())
 }
 
+fn summary_count(mounted: &mut Mounted<'_>, summary: &str) -> usize {
+    mounted.message_summaries().iter().filter(|candidate| candidate.as_str() == summary).count()
+}
+
 #[test]
 fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_message() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
@@ -2266,8 +2250,10 @@ fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_messa
     });
     assert_eq!(mounted.tab_count(), paths.len());
     assert!(mounted.bounds(TAB_UNAVAILABLE_BODY_ID.to_owned()).is_some());
-    mounted.wait_until("one restore report", |mounted| message_count(mounted) > 0);
-    assert_eq!(message_count(&mut mounted), 1);
+    mounted.wait_until("one restore report", |mounted| {
+        summary_count(mounted, copy::TAB_RESTORE_UNAVAILABLE) > 0
+    });
+    assert_eq!(summary_count(&mut mounted, copy::TAB_RESTORE_UNAVAILABLE), 1);
     let kept = saved_session(&store);
     let kept_ids: Vec<String> = kept.tabs.iter().map(|tab| tab.id.clone()).collect();
     assert_eq!(kept_ids, paths);
@@ -2343,11 +2329,19 @@ fn git(directory: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
-fn grant_repository(fixture: &Fixture, store: &Arc<SqlStore>, directory: &Path) -> PathBuf {
+fn seed_repository(directory: &Path) {
     git(directory, &["init", "-b", "main"]);
     std::fs::write(directory.join("file.txt"), "content").expect("write file");
     git(directory, &["add", "."]);
     git(directory, &["commit", "-m", "seed"]);
+}
+
+fn grant_repository(fixture: &Fixture, store: &Arc<SqlStore>, directory: &Path) -> PathBuf {
+    seed_repository(directory);
+    grant_seeded_repository(fixture, store, directory)
+}
+
+fn grant_seeded_repository(fixture: &Fixture, store: &Arc<SqlStore>, directory: &Path) -> PathBuf {
     let first = dashboard_session(fixture, store);
     let canonical =
         fixture._tokio.block_on(first.open_repository(directory.to_path_buf())).expect("grant");
@@ -2409,7 +2403,13 @@ fn a_restoring_tab_is_pending_until_its_access_settles() {
     assert!(mounted.bounds(tab_restoring_selector(0)).is_none());
     assert!(mounted.bounds(tab_local_selector(0)).is_some());
     assert!(mounted.bounds(TAB_RESTORING_BODY_ID.to_owned()).is_none());
-    assert_eq!(message_count(&mut mounted), 0);
+    for restore_failure in [
+        copy::TAB_RESTORE_UNAVAILABLE,
+        copy::GRANT_RESTORE_FAILED,
+        copy::TAB_SESSION_RESTORE_FAILED,
+    ] {
+        assert_eq!(summary_count(&mut mounted, restore_failure), 0);
+    }
 }
 
 #[test]
@@ -2432,7 +2432,7 @@ fn a_failed_access_job_leaves_unavailable_tabs_and_one_message() {
     assert!(mounted.bounds(tab_restoring_selector(0)).is_none());
     assert!(mounted.bounds(tab_restoring_selector(1)).is_none());
     mounted.settle_launch_jobs();
-    assert_eq!(message_count(&mut mounted), 1);
+    assert_eq!(summary_count(&mut mounted, copy::GRANT_RESTORE_FAILED), 1);
     assert_eq!(saved_session(&store).tabs.len(), 2);
 }
 

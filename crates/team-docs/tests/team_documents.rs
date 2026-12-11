@@ -27,8 +27,8 @@ fn threads_converge() -> Result<()> {
     let (first, second) = replicas!(ReviewThreadDocument);
     first.open_thread("t1", "src/a.rs:10")?;
     exchange(&first, &second)?;
-    first.add_comment("t1", "c1", "from first")?;
-    second.add_comment("t1", "c2", "from second")?;
+    first.add_comment("t1", "c1", "ann", "from first")?;
+    second.add_comment("t1", "c2", "bob", "from second")?;
     second.set_resolved("t1", true)?;
     exchange(&first, &second)?;
     let threads = first.threads()?;
@@ -36,7 +36,7 @@ fn threads_converge() -> Result<()> {
     assert_eq!(threads.len(), 1);
     assert_eq!(threads[0].comments.len(), 2);
     assert!(threads[0].resolved);
-    assert!(first.add_comment("missing", "c3", "x").is_err());
+    assert!(first.add_comment("missing", "c3", "ann", "x").is_err());
     Ok(())
 }
 

@@ -60,4 +60,14 @@ pub enum TeamDocumentRejection {
     InvalidEntry,
     #[error("team document ref could not be read")]
     UnreadableRef,
+    #[error("team document already holds this thread")]
+    DuplicateThread,
+    #[error("team document thread already holds this comment")]
+    DuplicateComment,
+    #[error("team document holds the maximum number of threads")]
+    ThreadLimit,
+    #[error("team document thread holds the maximum number of comments")]
+    CommentLimit,
+    #[error("team document comment body exceeds its size limit")]
+    BodyTooLarge,
 }

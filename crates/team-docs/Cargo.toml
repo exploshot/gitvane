@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [dependencies]
 shared-errors = { workspace = true }
+shared-types = { workspace = true }
 loro = { workspace = true }
 ed25519-dalek = { workspace = true }
 getrandom = { workspace = true }

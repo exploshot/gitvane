@@ -5,7 +5,7 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 
 use crate::{Multiplan, ReadMarks, ReviewState, Threads, rejected};
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 pub(crate) const SEPARATOR: char = '\u{1f}';
 const META: &str = "meta";

@@ -4,7 +4,7 @@ use providers::contract::time::{Clock, SystemClock};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use store::{SqlStore, list_team_changes, replace_team_snapshot};
+use store::{SqlStore, list_team_changes, merge_team_snapshot};
 use team_docs::{ReviewStateDocument, ReviewThreadDocument, ReviewVerdict};
 
 use crate::repository_scope::RepositoryAdmission;
@@ -157,6 +157,7 @@ impl BranchReview {
         let author = self.reviewer()?;
         let comment = digest_id(&[thread, &author, body])?;
         let document = self.load_threads().await?;
+        self.require_current_thread(&document, thread)?;
         document.add_comment(thread, &comment, &author, body)?;
         self.persist_threads(&document)?;
         Ok(comment)
@@ -164,9 +165,7 @@ impl BranchReview {
 
     pub async fn set_resolved(&self, thread: &str, resolved: bool) -> Result<()> {
         let document = self.load_threads().await?;
-        if !document.threads()?.iter().any(|open| open.id == thread) {
-            return Err(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent });
-        }
+        self.require_current_thread(&document, thread)?;
         document.set_resolved(thread, resolved)?;
         self.persist_threads(&document)
     }
@@ -177,6 +176,19 @@ impl BranchReview {
         let document = self.load_state().await?;
         document.set_verdict(&reviewer, &head, verdict)?;
         self.persist_state(&document)
+    }
+
+    fn require_current_thread(&self, document: &ReviewThreadDocument, thread: &str) -> Result<()> {
+        let head = self.head()?;
+        let current = document.threads()?.iter().any(|open| {
+            open.id == thread
+                && open.anchor.split_once(ANCHOR_SEPARATOR).is_some_and(|(bound, _)| bound == head)
+        });
+        if current {
+            Ok(())
+        } else {
+            Err(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent })
+        }
     }
 
     fn reviewer(&self) -> Result<String> {
@@ -205,17 +217,21 @@ impl BranchReview {
 
     fn persist_threads(&self, document: &ReviewThreadDocument) -> Result<()> {
         let name = scoped_name(THREADS_PREFIX, &self.repository, &self.branch);
-        for stored in list_team_changes(&self.store, &name)? {
-            document.merge(&stored)?;
-        }
-        replace_team_snapshot(&self.store, &name, &document.snapshot()?)
+        merge_team_snapshot(&self.store, &name, |stored| {
+            for update in stored {
+                document.merge(update)?;
+            }
+            document.snapshot()
+        })
     }
 
     fn persist_state(&self, document: &ReviewStateDocument) -> Result<()> {
         let name = scoped_name(STATE_PREFIX, &self.repository, &self.branch);
-        for stored in list_team_changes(&self.store, &name)? {
-            document.merge(&stored)?;
-        }
-        replace_team_snapshot(&self.store, &name, &document.snapshot()?)
+        merge_team_snapshot(&self.store, &name, |stored| {
+            for update in stored {
+                document.merge(update)?;
+            }
+            document.snapshot()
+        })
     }
 }

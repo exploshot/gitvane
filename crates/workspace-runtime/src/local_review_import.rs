@@ -11,6 +11,7 @@ use crate::local_review_quality::thread;
 const IMPORTED_HUMAN_AUTHOR: &str = "human";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
 const REVIEW_MISSING: &str = "local pull request was not found";
+const REVISION_EXHAUSTED: &str = "local pull request revision space is exhausted";
 
 pub(crate) struct ImportedThreads {
     pub record: git_engine::LocalPullRequest,
@@ -60,8 +61,8 @@ pub(crate) fn import(
             return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
         }
     };
-    let manifest = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
-        git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } => threads,
+    let legacy = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
+        git_engine::ListLocalReviewThreadsOutcome::Listed { legacy_threads, .. } => legacy_threads,
         git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
             return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
         }
@@ -73,18 +74,59 @@ pub(crate) fn import(
     let document = load_scoped::<Threads>(store, &scope)?;
     let existing = document.threads()?;
     let mut imported = false;
-    for manifest_thread in manifest {
+    for manifest_thread in legacy.iter().flatten() {
         if existing.iter().any(|present| present.id == manifest_thread.id) {
             continue;
         }
-        document.import_thread(&converted(thread(manifest_thread)))?;
+        document.import_thread(&converted(thread(manifest_thread.clone())))?;
         imported = true;
     }
     let reanchored = reanchor(path, &record, &document)?;
     if imported || reanchored {
         persist_scoped(store, &scope, &document)?;
     }
+    let record = if legacy.is_some() { migrated(path, id, record)? } else { record };
     Ok(ImportedThreads { record, scope, document })
+}
+
+fn migrated(
+    path: &str,
+    id: &git_engine::LocalPullRequestId,
+    record: git_engine::LocalPullRequest,
+) -> Result<git_engine::LocalPullRequest> {
+    match git_engine::migrate_local_pull_request_manifest(
+        path,
+        id,
+        &record.revision_oid,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )? {
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated) => Ok(migrated),
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
+            Err(migration_failure(&reason))
+        }
+    }
+}
+
+fn migration_failure(refusal: &git_engine::LocalPullRequestAdvanceRefusal) -> Error {
+    use git_engine::LocalPullRequestAdvanceRefusal as Engine;
+    let reason = match refusal {
+        Engine::Changed { expected_revision_oid, observed_revision_oid: Some(observed) } => {
+            LocalReviewRefusal::Changed {
+                expected_revision_oid: expected_revision_oid.clone(),
+                observed_revision_oid: observed.clone(),
+            }
+        }
+        Engine::Changed { expected_revision_oid, .. } => {
+            LocalReviewRefusal::Removed { expected_revision_oid: expected_revision_oid.clone() }
+        }
+        Engine::Busy => LocalReviewRefusal::Busy,
+        Engine::Missing => LocalReviewRefusal::PullRequestMissing,
+        Engine::Corrupt(_) => LocalReviewRefusal::Corrupt,
+        Engine::RevisionExhausted => {
+            return Error::Validation { reason: REVISION_EXHAUSTED.to_owned() };
+        }
+    };
+    Error::LocalReviewRefused { reason }
 }
 
 fn reanchor(

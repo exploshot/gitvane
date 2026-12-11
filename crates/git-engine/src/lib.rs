@@ -222,13 +222,11 @@ pub use local_pull_request::{
     LocalReviewThreadRefusal, MAX_LOCAL_PR_MANIFEST_BYTES, MAX_LOCAL_PR_METADATA_COMMIT_BYTES,
     MAX_LOCAL_PR_METADATA_PARENTS, MAX_LOCAL_PR_METADATA_TREE_BYTES,
     MAX_LOCAL_PULL_REQUEST_ID_BYTES, MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, MAX_LOCAL_PULL_REQUESTS,
-    MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES, MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES,
-    MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD, MAX_LOCAL_REVIEW_ID_BYTES, MAX_LOCAL_REVIEW_THREADS,
     OpenLocalPullRequestOutcome, advance_local_pull_request_head, create_local_pull_request,
     list_local_pull_requests, list_local_review_threads,
     local_pull_request_predecessor_revision_oid, local_review_anchor,
-    matches_local_pull_request_head_advance, open_local_pull_request,
-    open_local_pull_request_revision, reconcile_local_review_threads,
+    matches_local_pull_request_head_advance, migrate_local_pull_request_manifest,
+    open_local_pull_request, open_local_pull_request_revision, reconcile_local_review_threads,
 };
 pub use local_pull_request_merge::{
     LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy,

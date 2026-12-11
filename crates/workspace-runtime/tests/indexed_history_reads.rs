@@ -192,8 +192,12 @@ impl Fixture {
                 Ok(())
             }),
         ));
-        let services =
-            ReadServices { graph_cache: None, graph_pages: None, history_index: Some(history) };
+        let services = ReadServices {
+            graph_cache: None,
+            graph_pages: None,
+            history_index: Some(history),
+            review_store: None,
+        };
         Self {
             _root: root,
             path,

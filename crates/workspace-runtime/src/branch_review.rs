@@ -358,7 +358,11 @@ impl BranchReview {
     fn require_current_thread(&self, document: &ReviewThreadDocument, thread: &str) -> Result<()> {
         let head = self.head()?;
         let current = document.threads()?.iter().any(|open| {
-            open.id == thread && open.anchors.iter().any(|anchor| anchor.anchor.head_oid == head)
+            open.id == thread
+                && open.anchors.iter().any(|anchor| {
+                    anchor.anchor.head_oid == head
+                        && !matches!(anchor.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
+                })
         });
         if current {
             Ok(())

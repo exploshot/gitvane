@@ -1725,30 +1725,21 @@ async fn concurrent_cli_settlements_hold_one_app_data_lock_through_git_and_store
     .await
     .expect("settled suggestion")
     .expect("suggestion exists");
-    let reopened = git_engine::open_local_pull_request(
+    let threads = workspace_runtime::local_review_threads::ReviewThreads::open(
+        &sql,
         repository_path,
         &git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
     )
-    .expect("reopen local review");
-    let git_engine::OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
-        panic!("local review missing")
-    };
-    let threads = git_engine::list_local_review_threads(
-        repository_path,
-        &git_engine::LocalPullRequestId::parse(REVIEW_ID).expect("review ID"),
-        &reopened.revision_oid,
-    )
+    .expect("open threads")
+    .threads()
     .expect("list threads");
-    let git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } = threads else {
-        panic!("thread listing unavailable")
-    };
     if accepted {
         assert!(matches!(
             saved.state,
             shared_types::local_agent_review::LocalAgentSuggestionState::Accepted
         ));
         assert_eq!(threads.len(), 1);
-        assert_eq!(threads[0].id.as_str(), suggestion_id.as_str());
+        assert_eq!(threads[0].id, suggestion_id);
     } else {
         assert!(matches!(
             saved.state,

@@ -7,10 +7,10 @@ use agents::{
 use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, CreateLocalReviewThreadRequest,
-    GitEnvironmentPolicy, ListLocalReviewThreadsOutcome, LocalPullRequest, LocalPullRequestId,
-    LocalPullRequestState, LocalReviewAuthor, LocalReviewThread, LocalReviewThreadMutationOutcome,
+    GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
+    LocalReviewAuthor, LocalReviewThread, LocalReviewThreadMutationOutcome,
     OpenLocalPullRequestOutcome, advance_local_pull_request_head, create_local_pull_request,
-    create_local_review_thread, list_local_review_threads, open_local_pull_request,
+    create_local_review_thread, open_local_pull_request,
 };
 use git2::{Repository, RepositoryInitOptions, Signature};
 use shared_errors::{
@@ -65,6 +65,7 @@ use workspace_runtime::local_agent_review::{
     start_local_agent_review,
 };
 use workspace_runtime::local_checks::LocalCheckGuest;
+use workspace_runtime::local_review_threads::ReviewThreads;
 use workspace_runtime::multiplan;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -1266,15 +1267,10 @@ async fn accepted_round_trip_suggestion_is_persisted_after_reload_inner() {
     assert_eq!(reports[0].suggestions.len(), 1);
     assert_eq!(reports[0].suggestions[0].id, report.suggestions[0].id);
     assert!(matches!(reports[0].suggestions[0].state, LocalAgentSuggestionState::Accepted));
-    let reopened = open_local_pull_request(repository_path, &staged.id).expect("reopen local PR");
-    let OpenLocalPullRequestOutcome::Found(reopened) = reopened else {
-        panic!("local PR missing");
-    };
-    let listed = list_local_review_threads(repository_path, &staged.id, &reopened.revision_oid)
-        .expect("review threads");
-    let ListLocalReviewThreadsOutcome::Listed { threads, .. } = listed else {
-        panic!("review threads unavailable");
-    };
+    let threads = ReviewThreads::open(&round_trip.store, repository_path, &staged.id)
+        .expect("review threads")
+        .threads()
+        .expect("thread list");
     assert_eq!(threads.len(), 2);
     assert!(threads.iter().any(|thread| {
         thread.id == FEEDBACK_THREAD

@@ -1,6 +1,7 @@
 use crate::agent_runs::RunServices;
+use crate::local_review_threads::ReviewThreads;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
-use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
+use git_engine::{LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, JobCancellationCause, Result};
@@ -13,7 +14,9 @@ use shared_types::local_agent_review::{
     LocalAgentReviewReport, LocalAgentSuggestion, LocalAgentSuggestionOutcome,
     LocalAgentSuggestionState, SettleLocalAgentSuggestionRequest, StartLocalAgentReviewRequest,
 };
-use shared_types::{DiffFile, DiffLineOrigin, DiffSide, LocalPullRequestRevisionOid};
+use shared_types::{
+    DiffFile, DiffLineOrigin, DiffSide, LocalPullRequestRevisionOid, LocalReviewAnchorOutcome,
+};
 use std::fs::File;
 use std::future::Future;
 use std::path::Path;
@@ -308,8 +311,6 @@ struct PromptDiffLine<'a> {
     content: &'a str,
 }
 
-type AnchorContent<'a> = (Option<&'a str>, Option<&'a str>, DiffLineOrigin, &'a [u8]);
-
 fn prompt_diff(files: &[DiffFile]) -> Vec<PromptDiffFile<'_>> {
     files
         .iter()
@@ -349,33 +350,6 @@ fn anchored(item: &UntrustedSuggestion, files: &[DiffFile]) -> bool {
                     DiffSide::New => line.new_lineno == Some(item.line),
                 })
             })
-    })
-}
-
-fn anchor_content<'a>(
-    item: &LocalAgentSuggestion,
-    files: &'a [DiffFile],
-) -> Option<AnchorContent<'a>> {
-    files.iter().filter(|file| !file.binary).find_map(|file| {
-        let matches_path = match item.side {
-            DiffSide::Old => file.old_path.as_deref() == Some(item.file_path.as_str()),
-            DiffSide::New => file.new_path.as_deref() == Some(item.file_path.as_str()),
-        };
-        if !matches_path {
-            return None;
-        }
-        file.hunks.iter().flat_map(|hunk| &hunk.lines).find_map(|line| {
-            let matches_line = match item.side {
-                DiffSide::Old => line.old_lineno == Some(item.line),
-                DiffSide::New => line.new_lineno == Some(item.line),
-            };
-            matches_line.then_some((
-                file.old_path.as_deref(),
-                file.new_path.as_deref(),
-                line.origin,
-                line.raw_content.as_slice(),
-            ))
-        })
     })
 }
 
@@ -746,6 +720,7 @@ pub async fn load_local_agent_suggestion(
 }
 
 pub fn accept_local_agent_suggestion(
+    store: &store::SqlStore,
     repository_path: &str,
     local_pull_request_id: &str,
     expected_revision_oid: &str,
@@ -789,27 +764,24 @@ pub fn accept_local_agent_suggestion(
         ));
     }
     let id = git_engine::LocalPullRequestId::parse(local_pull_request_id)?;
-    let request = git_engine::CreateLocalReviewThreadRequest {
-        id,
-        expected_revision_oid: expected_revision_oid.to_owned(),
+    let request = shared_types::CreateLocalReviewThreadRequest {
+        repository_path: repository_path.to_owned(),
+        local_pull_request_id: shared_types::LocalPullRequestId::new(local_pull_request_id),
+        expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
         thread_id: suggestion.id.clone(),
         comment_id: format!("{}{COMMENT_ID_SUFFIX}", suggestion.id),
-        author: git_engine::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() },
+        author: shared_types::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() },
         body,
         created_at: now_ms()? / MILLIS_PER_SECOND,
         file_path: suggestion.file_path.clone(),
         side: suggestion.side,
         line: suggestion.line,
     };
-    match git_engine::create_local_review_thread(
-        repository_path,
-        &request,
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )? {
-        git_engine::LocalReviewThreadMutationOutcome::Updated { .. } => {
+    match ReviewThreads::open(store, repository_path, &id)?.create(&request)? {
+        shared_types::LocalReviewThreadMutationOutcome::Updated { .. } => {
             Ok(LocalAgentSuggestionOutcome::Accepted)
         }
-        git_engine::LocalReviewThreadMutationOutcome::Refused(_) => Ok(
+        shared_types::LocalReviewThreadMutationOutcome::Refused { .. } => Ok(
             LocalAgentSuggestionOutcome::Unavailable(LocalAgentReviewAvailability::RevisionChanged),
         ),
     }
@@ -843,91 +815,30 @@ fn suggestion_body(suggestion: &LocalAgentSuggestion) -> String {
 }
 
 fn existing_suggestion_thread(
+    store: &store::SqlStore,
     repository_path: &str,
     id: &git_engine::LocalPullRequestId,
-    revision: &str,
     suggestion: &LocalAgentSuggestion,
 ) -> std::result::Result<Option<bool>, LocalAgentReviewAvailability> {
-    let listed = git_engine::list_local_review_threads(repository_path, id, revision)
-        .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
-    let ListLocalReviewThreadsOutcome::Listed { threads, .. } = listed else {
-        return Err(LocalAgentReviewAvailability::RevisionChanged);
-    };
+    let threads = ReviewThreads::open(store, repository_path, id)
+        .and_then(|opened| opened.threads())
+        .map_err(|error| match error {
+            Error::Store { .. } => LocalAgentReviewAvailability::StorageUnavailable,
+            _ => LocalAgentReviewAvailability::RepositoryUnavailable,
+        })?;
     Ok(threads.into_iter().find(|thread| thread.id == suggestion.id).map(|thread| {
         thread.anchor.file_path == suggestion.file_path
             && thread.anchor.side == suggestion.side
             && thread.anchor.line_start == suggestion.line
             && thread.anchor.line_end == suggestion.line
+            && !matches!(thread.anchor_outcome, LocalReviewAnchorOutcome::Orphaned { .. })
             && thread.comments.first().is_some_and(|comment| {
                 comment.id == format!("{}{COMMENT_ID_SUFFIX}", suggestion.id)
                     && comment.body == suggestion_body(suggestion)
                     && comment.author
-                        == git_engine::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() }
+                        == shared_types::LocalReviewAuthor::Agent { name: AGENT_NAME.to_owned() }
             })
     }))
-}
-
-async fn carry_pending_suggestions(
-    store: &store::SqlStore,
-    repository_path: &str,
-    local_pull_request_id: &str,
-    record: &LocalPullRequest,
-    suggestion: &LocalAgentSuggestion,
-) -> std::result::Result<bool, LocalAgentReviewAvailability> {
-    let reports = store::list_local_agent_reviews(
-        store,
-        repository_path.to_owned(),
-        local_pull_request_id.to_owned(),
-        now_ms().map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)?,
-    )
-    .await
-    .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)?;
-    let Some(report) = reports.into_iter().find(|report| report.run_id == suggestion.run_id) else {
-        return Err(LocalAgentReviewAvailability::SuggestionUnavailable);
-    };
-    if report.source_revision_oid.as_str() == record.revision_oid {
-        return store::settle_local_agent_suggestion(store, suggestion.id.clone(), true)
-            .await
-            .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable);
-    }
-    let id = git_engine::LocalPullRequestId::parse(local_pull_request_id)
-        .map_err(|_| LocalAgentReviewAvailability::PullRequestUnavailable)?;
-    let historical = git_engine::open_local_pull_request_revision(
-        repository_path,
-        &id,
-        report.source_revision_oid.as_str(),
-    )
-    .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
-    let OpenLocalPullRequestOutcome::Found(previous) = historical else {
-        return Err(LocalAgentReviewAvailability::RevisionChanged);
-    };
-    let previous_files =
-        git_engine::diff_tree_to_tree(repository_path, &previous.base_oid, &previous.head_oid)
-            .map_err(|_| LocalAgentReviewAvailability::DiffUnavailable)?;
-    let files = git_engine::diff_tree_to_tree(repository_path, &record.base_oid, &record.head_oid)
-        .map_err(|_| LocalAgentReviewAvailability::DiffUnavailable)?;
-    let stale_suggestion_ids = report
-        .suggestions
-        .iter()
-        .filter(|item| {
-            item.id != suggestion.id && matches!(&item.state, LocalAgentSuggestionState::Pending)
-        })
-        .filter(|item| {
-            let previous = anchor_content(item, &previous_files);
-            previous.is_none() || previous != anchor_content(item, &files)
-        })
-        .map(|item| item.id.clone())
-        .collect();
-    store::settle_and_carry_local_agent_suggestion(
-        store,
-        report.run_id,
-        suggestion.id.clone(),
-        report.source_revision_oid.as_str().to_owned(),
-        record.revision_oid.clone(),
-        stale_suggestion_ids,
-    )
-    .await
-    .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)
 }
 
 fn settlement_lock_error(detail: impl ToString) -> Error {
@@ -1007,12 +918,7 @@ pub async fn settle_admitted_local_agent_suggestion(
         Err(reason) => return Ok(unavailable(reason)),
     };
     if request.accept && matches!(&suggestion.state, LocalAgentSuggestionState::Accepted) {
-        return match existing_suggestion_thread(
-            repository_path,
-            &id,
-            &record.revision_oid,
-            &suggestion,
-        ) {
+        return match existing_suggestion_thread(store, repository_path, &id, &suggestion) {
             Ok(Some(true)) => Ok(LocalAgentSuggestionOutcome::Accepted),
             Ok(Some(false) | None) => {
                 Ok(unavailable(LocalAgentReviewAvailability::SuggestionUnavailable))
@@ -1024,12 +930,7 @@ pub async fn settle_admitted_local_agent_suggestion(
         return Ok(unavailable(LocalAgentReviewAvailability::SuggestionUnavailable));
     }
     if request.accept {
-        let existing = match existing_suggestion_thread(
-            repository_path,
-            &id,
-            &record.revision_oid,
-            &suggestion,
-        ) {
+        let existing = match existing_suggestion_thread(store, repository_path, &id, &suggestion) {
             Ok(existing) => existing,
             Err(reason) => return Ok(unavailable(reason)),
         };
@@ -1043,6 +944,7 @@ pub async fn settle_admitted_local_agent_suggestion(
                     return Ok(unavailable(LocalAgentReviewAvailability::RevisionChanged));
                 }
                 let accepted = match accept_local_agent_suggestion(
+                    store,
                     repository_path,
                     id.as_str(),
                     &record.revision_oid,
@@ -1060,16 +962,10 @@ pub async fn settle_admitted_local_agent_suggestion(
                 }
             }
         }
-        let updated = match current_pull_request(repository_path, &id) {
-            Ok(record) => record,
-            Err(reason) => return Ok(unavailable(reason)),
-        };
-        match carry_pending_suggestions(store, repository_path, id.as_str(), &updated, &suggestion)
-            .await
-        {
+        match store::settle_local_agent_suggestion(store, suggestion.id.clone(), true).await {
             Ok(true) => Ok(LocalAgentSuggestionOutcome::Accepted),
             Ok(false) => Ok(unavailable(LocalAgentReviewAvailability::SuggestionUnavailable)),
-            Err(reason) => Ok(unavailable(reason)),
+            Err(_) => Ok(unavailable(LocalAgentReviewAvailability::StorageUnavailable)),
         }
     } else {
         if record.revision_oid != request.expected_revision_oid.as_str()

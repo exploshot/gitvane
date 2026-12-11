@@ -9,6 +9,7 @@ use shared_types::review_draft_ipc::{
     SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
 use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::local_review_threads::ReviewThreads;
 
 use crate::GlobalArgs;
 use crate::commands::pr::linked_account;
@@ -127,6 +128,7 @@ fn read_refusal(reason: impl std::fmt::Debug) -> Error {
 }
 
 fn open_review(
+    store: &store::SqlStore,
     path: &str,
     id: &git_engine::LocalPullRequestId,
 ) -> Result<LocalReviewDetail, Error> {
@@ -142,12 +144,7 @@ fn open_review(
             return Err(read_refusal(reason));
         }
     };
-    let threads = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
-        git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } => threads,
-        git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
-            return Err(read_refusal(reason));
-        }
-    };
+    let threads = ReviewThreads::open(store, path, id)?.engine_threads()?;
     Ok(LocalReviewDetail { record, threads })
 }
 
@@ -341,7 +338,8 @@ pub async fn run(
         }
         ReviewCommand::Show { id } => {
             let id = git_engine::LocalPullRequestId::parse(&id)?;
-            let detail = open_review(review_path(local.path())?, &id)?;
+            let sql = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+            let detail = open_review(&sql, review_path(local.path())?, &id)?;
             let text = detail_text(&detail);
             Output::new(SHOW_COMMAND, &LocalReviewResult::Show(detail), text)
         }
@@ -358,16 +356,20 @@ pub async fn run(
                 path: None,
                 detail: format!("{REVIEW_CLOCK_INVALID}: {error}"),
             })?;
+            let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let detail = local
                 .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
                     context.checkpoint()?;
                     let path = review_path(&canonical)?;
+                    let threads = ReviewThreads::open(&sql, path, &id)?;
+                    let expected_revision_oid =
+                        shared_types::LocalPullRequestRevisionOid::new(revision);
                     let result = match (file, line) {
-                        (Some(file_path), Some(line)) => git_engine::create_local_review_thread(
-                            path,
-                            &git_engine::CreateLocalReviewThreadRequest {
-                                id: id.clone(),
-                                expected_revision_oid: revision,
+                        (Some(file_path), Some(line)) => {
+                            threads.create(&shared_types::CreateLocalReviewThreadRequest {
+                                repository_path: path.to_owned(),
+                                local_pull_request_id: id.clone(),
+                                expected_revision_oid,
                                 thread_id: thread,
                                 comment_id,
                                 author: git_engine::LocalReviewAuthor::Human,
@@ -380,22 +382,20 @@ pub async fn run(
                                     shared_types::DiffSide::New
                                 },
                                 line,
-                            },
-                            git_engine::GitEnvironmentPolicy::HonourCaller,
-                        )?,
-                        (None, None) => git_engine::reply_local_review_thread(
-                            path,
-                            &git_engine::ReplyLocalReviewThreadRequest {
-                                id: id.clone(),
-                                expected_revision_oid: revision,
+                            })?
+                        }
+                        (None, None) => {
+                            threads.reply(&shared_types::ReplyLocalReviewThreadRequest {
+                                repository_path: path.to_owned(),
+                                local_pull_request_id: id.clone(),
+                                expected_revision_oid,
                                 thread_id: thread,
                                 comment_id,
                                 author: git_engine::LocalReviewAuthor::Human,
                                 body,
                                 created_at,
-                            },
-                            git_engine::GitEnvironmentPolicy::HonourCaller,
-                        )?,
+                            })?
+                        }
                         _ => {
                             return Err(Error::Validation {
                                 reason: FILE_LINE_REQUIRED.to_owned(),
@@ -403,10 +403,10 @@ pub async fn run(
                         }
                     };
                     match result {
-                        git_engine::LocalReviewThreadMutationOutcome::Updated { .. } => {
-                            open_review(path, &id)
+                        shared_types::LocalReviewThreadMutationOutcome::Updated { .. } => {
+                            open_review(&sql, path, &id)
                         }
-                        git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
+                        shared_types::LocalReviewThreadMutationOutcome::Refused { reason } => {
                             Err(read_refusal(reason))
                         }
                     }

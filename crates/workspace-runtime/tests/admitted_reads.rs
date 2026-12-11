@@ -343,8 +343,12 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
     let pages = Arc::new(Mutex::new(
         git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
     ));
-    let services =
-        ReadServices { graph_cache: None, graph_pages: Some(pages.clone()), history_index: None };
+    let services = ReadServices {
+        graph_cache: None,
+        graph_pages: Some(pages.clone()),
+        history_index: None,
+        review_store: None,
+    };
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let operation = ReadOperation::GraphPage {
         request: GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 10 },
@@ -409,8 +413,12 @@ async fn desktop_graph_walk_does_not_hold_the_shared_store_mutex() {
     let pages = Arc::new(Mutex::new(
         git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
     ));
-    let services =
-        ReadServices { graph_cache: None, graph_pages: Some(pages.clone()), history_index: None };
+    let services = ReadServices {
+        graph_cache: None,
+        graph_pages: Some(pages.clone()),
+        history_index: None,
+        review_store: None,
+    };
     let result = execute_admitted_read(
         ReadAuthority::new(scope, admission, HistoryOwner::in_process()),
         &GitScheduler::new(Default::default()).unwrap(),

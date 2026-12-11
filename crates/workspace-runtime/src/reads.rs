@@ -50,6 +50,7 @@ const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for th
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
+const REVIEW_STORE_UNAVAILABLE: &str = "review thread store is unavailable for this read";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
 const METADATA_REFRESH_RETRIES: usize = 3;
@@ -996,6 +997,7 @@ pub struct ReadServices {
     pub graph_cache: Option<Arc<GraphCacheService>>,
     pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
     pub history_index: Option<Arc<HistoryIndexService>>,
+    pub review_store: Option<Arc<store::SqlStore>>,
 }
 
 pub type ReadAttemptHook = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
@@ -1283,6 +1285,13 @@ fn history_index(services: &ReadServices) -> Result<&Arc<HistoryIndexService>, E
         .ok_or_else(|| Error::Ipc { detail: HISTORY_INDEX_UNAVAILABLE.to_string() })
 }
 
+fn review_store(services: &ReadServices) -> Result<&Arc<store::SqlStore>, Error> {
+    services
+        .review_store
+        .as_ref()
+        .ok_or_else(|| Error::Ipc { detail: REVIEW_STORE_UNAVAILABLE.to_string() })
+}
+
 fn validated(result: ReadResult, request: &ReadOperation) -> Result<ReadResult, Error> {
     result.validate_indexed_history(request)?;
     Ok(result)
@@ -1343,9 +1352,13 @@ fn dispatch_read(
                 git_engine::search_history(path, &request, |completed| progress(completed, None))?;
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
         }
-        ReadOperation::LocalReviewSnapshot { id } => Ok(ReadResult::LocalReviewSnapshot(
-            crate::local_review_quality::read_snapshot(Path::new(path), &id)?,
-        )),
+        ReadOperation::LocalReviewSnapshot { id } => {
+            Ok(ReadResult::LocalReviewSnapshot(crate::local_review_quality::read_snapshot(
+                Path::new(path),
+                review_store(services)?,
+                &id,
+            )?))
+        }
         ReadOperation::LocalReviewDiff { id, expected_revision_oid } => {
             let outcome = crate::local_review_quality::diff(
                 Path::new(path),

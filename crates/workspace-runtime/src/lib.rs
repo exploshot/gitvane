@@ -59,6 +59,7 @@ pub mod local_check_remote;
 pub mod local_checks;
 pub mod local_review_import;
 pub mod local_review_quality;
+pub mod local_review_threads;
 pub mod message_insights;
 pub mod multiplan;
 pub mod multiplan_actions;

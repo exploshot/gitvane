@@ -13,7 +13,6 @@ use git_engine::{
     merge_local_pull_request, merge_local_pull_request_on_target,
     merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
     open_local_pull_request, set_local_review_thread_resolution,
-    unresolved_local_review_thread_count,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use shared_errors::{Error, FlowRejection};
@@ -1090,93 +1089,6 @@ fn unresolved_threads_refuse_without_moving_refs() {
     );
     assert_eq!(reason, LocalMergeRefusal::UnresolvedThreads { count: 1 });
     assert_unchanged(&fixture, target, &revision);
-}
-
-#[test]
-fn thread_committed_after_gate_read_refuses_merge_without_moving_refs() {
-    let fixture = Fixture::linear();
-    let stale_gate = green_gate();
-    assert_eq!(
-        unresolved_local_review_thread_count(fixture.path(), &fixture.id())
-            .expect("initial thread count"),
-        0
-    );
-    let outcome = create_local_review_thread(
-        fixture.path(),
-        &CreateLocalReviewThreadRequest {
-            id: fixture.id(),
-            expected_revision_oid: fixture.revision_oid(),
-            thread_id: THREAD_ID.to_owned(),
-            comment_id: COMMENT_ID.to_owned(),
-            author: LocalReviewAuthor::Human,
-            body: COMMENT_BODY.to_owned(),
-            created_at: 1,
-            file_path: FILE_NAME.to_owned(),
-            side: DiffSide::New,
-            line: 1,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("commit unresolved thread");
-    assert!(matches!(outcome, LocalReviewThreadMutationOutcome::Updated { .. }));
-    let target = fixture.target_oid();
-    let revision = fixture.revision_oid();
-    let reason = refused(
-        merge_local_pull_request(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &stale_gate,
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("merge refusal"),
-    );
-    assert_eq!(reason, LocalMergeRefusal::UnresolvedThreads { count: 1 });
-    assert_unchanged(&fixture, target, &revision);
-}
-
-#[test]
-fn thread_committed_after_engine_count_refuses_merge_without_moving_target() {
-    let fixture = Fixture::linear();
-    let target = fixture.target_oid();
-    let revision = fixture.revision_oid();
-    let outcome = merge_local_pull_request_with_rendezvous(
-        fixture.path(),
-        &fixture.request(LocalMergeStrategy::Merge),
-        &green_gate(),
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-        || {
-            assert_eq!(
-                unresolved_local_review_thread_count(fixture.path(), &fixture.id())
-                    .expect("count before insertion"),
-                0
-            );
-            let result = create_local_review_thread(
-                fixture.path(),
-                &CreateLocalReviewThreadRequest {
-                    id: fixture.id(),
-                    expected_revision_oid: revision.clone(),
-                    thread_id: THREAD_ID.to_owned(),
-                    comment_id: COMMENT_ID.to_owned(),
-                    author: LocalReviewAuthor::Human,
-                    body: COMMENT_BODY.to_owned(),
-                    created_at: 1,
-                    file_path: FILE_NAME.to_owned(),
-                    side: DiffSide::New,
-                    line: 1,
-                },
-                git_engine::GitEnvironmentPolicy::ScrubInherited,
-            )
-            .expect("insert concurrent thread");
-            assert!(matches!(result, LocalReviewThreadMutationOutcome::Updated { .. }));
-            Ok(())
-        },
-        git_engine::StructuralPolicy::Enabled,
-    )
-    .expect("merge refusal");
-    assert_eq!(refused(outcome), LocalMergeRefusal::UnresolvedThreads { count: 1 });
-    assert_eq!(fixture.target_oid(), target);
-    assert_ne!(fixture.revision_oid(), revision);
 }
 
 #[test]

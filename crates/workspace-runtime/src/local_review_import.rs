@@ -1,26 +1,24 @@
-use std::sync::Arc;
-
 use shared_errors::{Error, Result};
 use shared_types::{LocalReviewAuthor, LocalReviewThread};
 use store::SqlStore;
-use team_docs::{CommentMeta, ReviewThread, ReviewThreadComment, ThreadAnchor, Threads};
+use team_docs::{
+    CommentMeta, ReviewThread, ReviewThreadComment, ReviewThreadDocument, ThreadAnchor, Threads,
+};
 
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
 use crate::local_review_quality::{thread, thread_refusal};
-use crate::repository_scope::RepositoryAdmission;
 
 const IMPORTED_HUMAN_AUTHOR: &str = "human";
-const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
 const REVIEW_MISSING: &str = "local pull request was not found";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LocalReviewImportReport {
-    pub imported: usize,
-    pub skipped: usize,
+pub(crate) struct ImportedThreads {
+    pub record: git_engine::LocalPullRequest,
+    pub scope: ReviewScope,
+    pub document: ReviewThreadDocument,
 }
 
-fn read_refusal(reason: impl std::fmt::Debug) -> Error {
+pub(crate) fn read_refusal(reason: impl std::fmt::Debug) -> Error {
     Error::LocalReviewRefused { reason: format!("{reason:?}") }
 }
 
@@ -28,7 +26,7 @@ fn thread_refused(reason: git_engine::LocalReviewThreadRefusal) -> Error {
     read_refusal(thread_refusal(reason))
 }
 
-fn author_name(author: &LocalReviewAuthor) -> String {
+pub(crate) fn author_name(author: &LocalReviewAuthor) -> String {
     match author {
         LocalReviewAuthor::Human => IMPORTED_HUMAN_AUTHOR.to_owned(),
         LocalReviewAuthor::Agent { name } => name.clone(),
@@ -53,15 +51,11 @@ fn converted(thread: LocalReviewThread) -> ReviewThread {
     }
 }
 
-pub fn import_local_pull_request_threads(
+pub(crate) fn import(
     store: &SqlStore,
-    admission: &Arc<RepositoryAdmission>,
+    path: &str,
     id: &git_engine::LocalPullRequestId,
-) -> Result<LocalReviewImportReport> {
-    let path = admission
-        .canonical()
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+) -> Result<ImportedThreads> {
     let record = match git_engine::open_local_pull_request(path, id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(record) => record,
         git_engine::OpenLocalPullRequestOutcome::Missing => {
@@ -86,17 +80,16 @@ pub fn import_local_pull_request_threads(
     };
     let document = load_scoped::<Threads>(store, &scope)?;
     let existing = document.threads()?;
-    let mut report = LocalReviewImportReport { imported: 0, skipped: 0 };
+    let mut imported = false;
     for manifest_thread in manifest {
         if existing.iter().any(|present| present.id == manifest_thread.id) {
-            report.skipped += 1;
             continue;
         }
         document.import_thread(&converted(thread(manifest_thread)))?;
-        report.imported += 1;
+        imported = true;
     }
-    if report.imported > 0 {
+    if imported {
         persist_scoped(store, &scope, &document)?;
     }
-    Ok(report)
+    Ok(ImportedThreads { record, scope, document })
 }

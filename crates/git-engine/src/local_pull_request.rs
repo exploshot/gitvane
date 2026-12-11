@@ -775,9 +775,10 @@ pub fn create_local_review_thread(
             LocalReviewThreadRefusal::DuplicateThread,
         ));
     }
-    let anchor = match build_local_review_anchor(
+    let anchor = match local_review_anchor(
         repo_path,
-        &context.manifest,
+        &context.manifest.base_oid,
+        &context.manifest.head_oid,
         &request.file_path,
         request.side,
         request.line,
@@ -899,19 +900,6 @@ pub fn list_local_review_threads(
     })
 }
 
-pub fn unresolved_local_review_thread_count(
-    repo_path: &str,
-    id: &LocalPullRequestId,
-) -> Result<usize, Error> {
-    let repository = open_repository(repo_path)?;
-    let name = ref_name(id);
-    let reference = repository
-        .find_reference(&name)
-        .map_err(|error| git_err("count_local_review_threads_ref", error))?;
-    let metadata = read_reference_metadata(&repository, &reference, id)?;
-    Ok(metadata.manifest.threads.iter().filter(|thread| !thread.resolved).count())
-}
-
 struct ThreadMutationContext {
     repository: Repository,
     name: String,
@@ -1018,31 +1006,15 @@ fn write_thread_mutation(
     }
 }
 
-fn read_reference_metadata(
-    repository: &Repository,
-    reference: &Reference<'_>,
-    id: &LocalPullRequestId,
-) -> Result<MetadataRevision, Error> {
-    let oid = reference.target().ok_or_else(|| Error::Validation {
-        reason: "local pull request reference has no target".to_string(),
-    })?;
-    match read_metadata_revision(repository, oid, id, true) {
-        Ok(metadata) => Ok(metadata),
-        Err(ReadFailure::Unexpected(error)) => Err(error),
-        Err(ReadFailure::Corrupt(cause)) => Err(Error::Validation {
-            reason: format!("local pull request metadata is corrupt: {cause}"),
-        }),
-    }
-}
-
-fn build_local_review_anchor(
+pub fn local_review_anchor(
     repo_path: &str,
-    manifest: &Manifest,
+    base_oid: &str,
+    head_oid: &str,
     file_path: &str,
     side: DiffSide,
     line: u32,
 ) -> Result<Option<ReviewAnchor>, Error> {
-    let files = crate::diff::diff_tree_to_tree(repo_path, &manifest.base_oid, &manifest.head_oid)?;
+    let files = crate::diff::diff_tree_to_tree(repo_path, base_oid, head_oid)?;
     let in_diff = files.iter().any(|file| {
         let path_matches = match side {
             DiffSide::Old => file.old_path.as_deref() == Some(file_path),
@@ -1064,8 +1036,8 @@ fn build_local_review_anchor(
         return Ok(None);
     }
     let revision_oid = match side {
-        DiffSide::Old => &manifest.base_oid,
-        DiffSide::New => &manifest.head_oid,
+        DiffSide::Old => base_oid,
+        DiffSide::New => head_oid,
     };
     let source = crate::RevisionBlobSource::open(repo_path)?;
     let text = match source.revision(revision_oid)?.read_blob_text(file_path)? {
@@ -1079,8 +1051,8 @@ fn build_local_review_anchor(
             side,
             line_start: line,
             line_end: line,
-            base_oid: &manifest.base_oid,
-            head_oid: &manifest.head_oid,
+            base_oid,
+            head_oid,
         },
         &revision,
     )

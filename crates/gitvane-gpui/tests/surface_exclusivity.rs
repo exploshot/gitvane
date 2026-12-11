@@ -350,6 +350,7 @@ fn selecting_the_active_subview_closes_the_management_panel_and_starts_no_reload
         let jobs = mounted.jobs();
         let mut idle_at = None;
         mounted.settle("the subview load and its follow-up loads to finish", |mounted| {
+            mounted.redraw();
             let idle = jobs.read_with(&*mounted.cx, |jobs, _| jobs.active_count() == 0);
             let started = mounted.jobs_started();
             let quiet = idle && idle_at == Some(started);

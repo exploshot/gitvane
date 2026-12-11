@@ -26,10 +26,10 @@ mod app_data_run_directory;
 mod author_round_trip;
 #[path = "../branch_hygiene.rs"]
 mod branch_hygiene;
-#[path = "../branch_review_reanchor.rs"]
-mod branch_review_reanchor;
 #[path = "../branch_integration_protocol.rs"]
 mod branch_integration_protocol;
+#[path = "../branch_review_reanchor.rs"]
+mod branch_review_reanchor;
 #[path = "../build_window.rs"]
 mod build_window;
 #[path = "../changelog.rs"]

@@ -33,33 +33,6 @@ impl Schema for Threads {
     ];
 }
 
-fn newest_first<T>(items: Vec<T>, anchor: impl Fn(&T) -> &ThreadAnchor) -> Vec<T> {
-    let depths = items
-        .iter()
-        .map(|item| {
-            let mut current = anchor(item);
-            let mut depth = 0;
-            while let LocalReviewAnchorOutcome::Moved { previous } = &current.outcome {
-                let parent = items
-                    .iter()
-                    .map(&anchor)
-                    .find(|candidate| candidate.anchor.head_oid == previous.head_oid);
-                match parent {
-                    Some(parent) if depth < items.len() => {
-                        depth += 1;
-                        current = parent;
-                    }
-                    _ => break,
-                }
-            }
-            depth
-        })
-        .collect::<Vec<usize>>();
-    let mut ranked = depths.into_iter().zip(items).collect::<Vec<_>>();
-    ranked.sort_by_key(|(depth, _)| std::cmp::Reverse(*depth));
-    ranked.into_iter().map(|(_, item)| item).collect()
-}
-
 pub type ReviewThreadDocument = TeamDocument<Threads>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,25 +232,18 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
-    pub fn prune_thread_anchors(&self, thread: &str, keep: usize, head_oid: &str) -> Result<usize> {
+    pub fn prune_thread_anchors(&self, thread: &str, keep_heads: &[&str]) -> Result<usize> {
         require_identifier(thread)?;
-        let mut current = 0;
-        let mut older = Vec::new();
+        let mut doomed = Vec::new();
         for key in self.keys(THREADS) {
             let [id, encoded] = split::<2>(&key)?;
-            if id != thread {
-                continue;
-            }
-            let anchor = ThreadAnchor::parse(encoded)?;
-            if anchor.anchor.head_oid == head_oid {
-                current += 1;
-            } else {
-                older.push((key.clone(), anchor));
+            if id == thread
+                && !keep_heads.contains(&ThreadAnchor::parse(encoded)?.anchor.head_oid.as_str())
+            {
+                doomed.push(key);
             }
         }
-        let doomed =
-            newest_first(older, |(_, anchor)| anchor).split_off(keep.saturating_sub(current));
-        for (key, _) in &doomed {
+        for key in &doomed {
             self.remove(THREADS, key)?;
         }
         if !doomed.is_empty() {
@@ -327,9 +293,6 @@ impl ReviewThreadDocument {
                 resolved: resolved.binary_search_by(|found| found.as_str().cmp(id)).is_ok(),
                 comments: thread_comments,
             });
-        }
-        for thread in &mut threads {
-            thread.anchors = newest_first(std::mem::take(&mut thread.anchors), |anchor| anchor);
         }
         Ok(threads)
     }

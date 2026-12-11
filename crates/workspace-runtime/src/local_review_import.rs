@@ -17,6 +17,7 @@ pub(crate) struct ImportedThreads {
     pub record: git_engine::LocalPullRequest,
     pub scope: ReviewScope,
     pub document: ReviewThreadDocument,
+    pub legacy_pending: bool,
 }
 
 pub(crate) fn author_name(author: &LocalReviewAuthor) -> String {
@@ -85,22 +86,26 @@ pub(crate) fn import(
     if imported || reanchored {
         persist_scoped(store, &scope, &document)?;
     }
-    let record = if legacy.is_some() { migrated(path, id, record)? } else { record };
-    Ok(ImportedThreads { record, scope, document })
+    Ok(ImportedThreads { record, scope, document, legacy_pending: legacy.is_some() })
 }
 
-fn migrated(
+pub(crate) fn migrated_revision_oid(
     path: &str,
     id: &git_engine::LocalPullRequestId,
-    record: git_engine::LocalPullRequest,
-) -> Result<git_engine::LocalPullRequest> {
+    record: &git_engine::LocalPullRequest,
+) -> Result<String> {
     match git_engine::migrate_local_pull_request_manifest(
         path,
         id,
         &record.revision_oid,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )? {
-        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated) => Ok(migrated),
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated) => {
+            Ok(migrated.revision_oid)
+        }
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(
+            git_engine::LocalPullRequestAdvanceRefusal::Changed { .. },
+        ) => Ok(record.revision_oid.clone()),
         git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
             Err(migration_failure(&reason))
         }
@@ -150,7 +155,7 @@ fn reanchor(
             .ok_or_else(missing_reconciled)?;
         let placed = match source.outcome {
             LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
-            _ => reconciled(path, record, &thread.id, source)?,
+            _ => reconciled(path, record, source)?,
         };
         document.add_thread_anchor(&thread.id, &placed)?;
         changed = true;
@@ -180,25 +185,16 @@ fn predecessor_head_oids(path: &str, record: &git_engine::LocalPullRequest) -> R
 fn reconciled(
     path: &str,
     record: &git_engine::LocalPullRequest,
-    thread_id: &str,
     source: &ThreadAnchor,
 ) -> Result<ThreadAnchor> {
-    let carried = git_engine::LocalReviewThread {
-        id: thread_id.to_owned(),
-        anchor: source.anchor.clone(),
-        anchor_outcome: git_engine::LocalReviewAnchorOutcome::Kept,
-        comments: Vec::new(),
-        resolved: false,
-    };
-    let mut reconciled = git_engine::reconcile_local_review_threads(
+    let (mut anchor, outcome) = git_engine::reconcile_local_review_anchor(
         path,
         &record.base_oid,
         &source.anchor.head_oid,
         &record.head_oid,
-        vec![carried],
+        source.anchor.clone(),
     )?;
-    let thread = reconciled.pop().ok_or_else(missing_reconciled)?;
-    let outcome = match thread.anchor_outcome {
+    let outcome = match outcome {
         git_engine::LocalReviewAnchorOutcome::Kept => LocalReviewAnchorOutcome::Kept,
         git_engine::LocalReviewAnchorOutcome::Moved { previous } => {
             LocalReviewAnchorOutcome::Moved { previous }
@@ -207,7 +203,6 @@ fn reconciled(
             LocalReviewAnchorOutcome::Orphaned { reason }
         }
     };
-    let mut anchor = thread.anchor;
     if matches!(outcome, LocalReviewAnchorOutcome::Orphaned { .. }) {
         anchor.base_oid = record.base_oid.clone();
         anchor.head_oid = record.head_oid.clone();

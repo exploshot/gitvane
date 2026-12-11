@@ -226,7 +226,7 @@ pub use local_pull_request::{
     list_local_pull_requests, list_local_review_threads,
     local_pull_request_predecessor_revision_oid, local_review_anchor,
     matches_local_pull_request_head_advance, migrate_local_pull_request_manifest,
-    open_local_pull_request, open_local_pull_request_revision, reconcile_local_review_threads,
+    open_local_pull_request, open_local_pull_request_revision, reconcile_local_review_anchor,
 };
 pub use local_pull_request_merge::{
     LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy,

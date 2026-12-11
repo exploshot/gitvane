@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::time::SystemTime;
 
 use gitvane_core::pull_request_sync::SyncProgress;
-use gitvane_core::repository_pull_requests::{FIRST_PAGE, RepositoryPullRequests};
+use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,

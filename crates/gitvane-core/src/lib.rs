@@ -27,6 +27,8 @@ pub mod live_jobs;
 pub mod model_providers;
 pub mod multiplan_pull_request;
 pub mod oauth;
+pub mod outbox_provider;
+pub mod outbox_replay;
 pub mod pr_fact_refresh;
 pub mod provider_account_state;
 pub mod provider_accounts;

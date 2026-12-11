@@ -1,12 +1,15 @@
 use crate::provider::{
-    ProviderIssueCommentRequest, ProviderPullRequestActionRequest, ProviderReplyRequest,
-    ProviderResolveThreadRequest, ProviderReviewSubmit,
+    ProviderIssueCommentRequest, ProviderPullRequestAction, ProviderPullRequestActionRequest,
+    ProviderReplyRequest, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewSubmit,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OutboxConflictReason {
     HeadMoved,
+    OutdatedAnchor,
+    ForcePushed,
+    Closed,
     Discarded,
     Rejected,
 }
@@ -60,6 +63,23 @@ pub enum OutboxOperation {
 }
 
 impl OutboxOperation {
+    pub fn is_approval(&self) -> bool {
+        match self {
+            Self::Review(request) => request.action != ProviderReviewAction::Comment,
+            Self::PullRequestAction(request) => {
+                matches!(request.action, ProviderPullRequestAction::Merge { .. })
+            }
+            Self::Comment(_)
+            | Self::Reply(_)
+            | Self::ResolveThread(_)
+            | Self::ReviewDraft { .. } => false,
+        }
+    }
+
+    pub fn is_anchored(&self) -> bool {
+        matches!(self, Self::Reply(_))
+    }
+
     pub fn embedded_expected_head(&self) -> Option<&str> {
         match self {
             Self::Reply(request) => Some(&request.expected_head),

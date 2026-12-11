@@ -7,9 +7,9 @@ use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
-use shared_types::{BranchRef, RefKind};
+use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
 use super::operations::{push_failure, push_note};
 use super::{RepositoryEvent, RepositoryView};
@@ -542,12 +542,14 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let (sender, progress) = tokio::sync::mpsc::unbounded_channel();
+        let replayed = repository.clone();
         let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender), mode);
         self.follow_sync_progress(progress, cx);
         self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
             let resync = view.repository_pull_requests.finish_sync();
             match outcome {
                 Ok(summary) => {
+                    view.replay_outbox_after_sync(replayed, &summary, cx);
                     let outcome = sync_outcome(&summary);
                     view.repository_pull_requests.record_sync(outcome.failed);
                     view.messages.update(cx, |messages, cx| {
@@ -569,6 +571,34 @@ impl RepositoryView {
                 view.sync_repository_pull_requests(repository, ProviderRequestMode::Background, cx);
             }
             cx.notify();
+        });
+    }
+
+    fn replay_outbox_after_sync(
+        &mut self,
+        repository: ProviderRepository,
+        summary: &PrSyncSummary,
+        cx: &mut Context<Self>,
+    ) {
+        let PrSyncSummary::Synced { provider_account_id, .. } = summary else {
+            return;
+        };
+        if crate::runtime::is_remote_path(&self.path) {
+            return;
+        }
+        let replaying =
+            self.runtime.replay_repository_outbox(repository, provider_account_id.clone());
+        self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
+            let held = outcome.and_then(|report| {
+                if report.conflicts.is_empty() && report.uncertain.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Error::Validation { reason: copy::OUTBOX_REPLAY_HELD.to_owned() })
+                }
+            });
+            if let Err(error) = held {
+                view.report_operation_error(copy::OUTBOX_REPLAY_FAILED, &error, cx);
+            }
         });
     }
 

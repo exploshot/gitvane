@@ -32,6 +32,8 @@ use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
+use gitvane_core::outbox_provider::replay_repository_outbox;
+use gitvane_core::outbox_replay::ReplayReport;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
@@ -1586,6 +1588,18 @@ impl RepositoryRuntime {
             let providers = providers?;
             let sync = sync_repository_pull_requests(&providers.environment, repository, progress);
             mode.run(sync).await
+        })
+    }
+
+    pub fn replay_repository_outbox(
+        &self,
+        repository: ProviderRepository,
+        provider_account_id: String,
+    ) -> RuntimeFuture<ReplayReport> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            replay_repository_outbox(&providers.environment, repository, &provider_account_id).await
         })
     }
 

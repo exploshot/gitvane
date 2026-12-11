@@ -7,7 +7,7 @@ use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
 

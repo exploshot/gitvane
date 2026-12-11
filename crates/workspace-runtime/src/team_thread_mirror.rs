@@ -4,7 +4,10 @@ use std::sync::Arc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
+use store::{
+    SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot,
+    migrate_team_document,
+};
 use team_docs::{
     MAX_DOCUMENT_BYTES, ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument,
     ThreadOrigin,
@@ -12,6 +15,7 @@ use team_docs::{
 
 use crate::branch_review::scoped_document_name;
 
+const LEGACY_NAME_SEPARATOR: char = '/';
 const MAX_THREAD_BYTES: usize = 1_048_576;
 const SNAPSHOT_HISTORY_DIVISOR: usize = 2;
 const MAX_SNAPSHOT_BYTES: usize = MAX_DOCUMENT_BYTES / SNAPSHOT_HISTORY_DIVISOR;
@@ -21,6 +25,15 @@ pub fn thread_document_name(key: &PullRequestSnapshotKey) -> String {
         TeamDocumentKind::PullRequestThreads.document_prefix(),
         &key.provider_repository_id,
         &key.number.to_string(),
+    )
+}
+
+fn legacy_thread_document_name(key: &PullRequestSnapshotKey) -> String {
+    format!(
+        "{}{LEGACY_NAME_SEPARATOR}{}{LEGACY_NAME_SEPARATOR}{}",
+        TeamDocumentKind::PullRequestThreads.document_prefix(),
+        key.provider_repository_id,
+        key.number
     )
 }
 
@@ -103,7 +116,9 @@ pub async fn load_thread_document(
 ) -> Result<ThreadDocument> {
     let store = Arc::clone(store);
     let name = thread_document_name(key);
+    let legacy = legacy_thread_document_name(key);
     tokio::task::spawn_blocking(move || {
+        migrate_team_document(&store, &legacy, &name)?;
         let document = ThreadDocument::new(fresh_team_document_peer()?)?;
         for update in list_team_changes(&store, &name)? {
             document.merge(&update)?;

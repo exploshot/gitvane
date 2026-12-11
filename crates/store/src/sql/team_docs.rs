@@ -7,6 +7,7 @@ use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
 const TEAM_SNAPSHOT_ID: &str = "snapshot";
+const MIGRATED_CHANGE_PREFIX: &str = "migrated-";
 
 fn identifier(value: &str) -> Result<()> {
     if value.is_empty() || value.len() > MAX_IDENTIFIER_BYTES {
@@ -72,6 +73,31 @@ pub fn merge_team_snapshot(
         let merged = merge(&changes_in(snapshot, document)?)?;
         let mut writes = WriteSet::new();
         writes.put_if(&TEAM_CHANGE_LOG, &snapshot_key, expected, &merged)?;
+        Ok((writes, ()))
+    })
+}
+
+pub fn migrate_team_document(store: &SqlStore, from: &str, to: &str) -> Result<()> {
+    identifier(from)?;
+    identifier(to)?;
+    let prefix = RecordKey::new().text(from);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        for (key, record) in snapshot.scan_prefix(&TEAM_CHANGE_LOG, &prefix)? {
+            let change_id = key
+                .texts()?
+                .into_iter()
+                .nth(1)
+                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })?;
+            let direct = RecordKey::new().text(to).text(&change_id);
+            let target = if snapshot.get(&TEAM_CHANGE_LOG, &direct)?.is_none() {
+                direct
+            } else {
+                RecordKey::new().text(to).text(&format!("{MIGRATED_CHANGE_PREFIX}{change_id}"))
+            };
+            writes.put(&TEAM_CHANGE_LOG, &target, &record.value)?;
+            writes.delete(&TEAM_CHANGE_LOG, &key)?;
+        }
         Ok((writes, ()))
     })
 }

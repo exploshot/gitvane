@@ -61,7 +61,7 @@ pub async fn snapshot_key(
 
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
-    pub mirror_failure: Option<String>,
+    pub mirror_failure: Option<Error>,
 }
 
 fn not_cached(table: &'static str) -> Error {
@@ -246,8 +246,10 @@ pub async fn sync_snapshots(
         .await;
         match synced {
             Ok(synced) => {
-                if let Some(reason) = synced.mirror_failure {
-                    report.mirror_failed.push(SnapshotSyncFailure { number, reason });
+                if let Some(error) = synced.mirror_failure {
+                    report
+                        .mirror_failed
+                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
                 report.synced.push(synced.status);
             }
@@ -332,10 +334,7 @@ async fn sync_pull_request_impl(
     .await?;
     let fetched = source.fetched_threads.lock().await.take();
     let mirror_failure = match fetched {
-        Some(threads) => mirror_pull_request_threads(store, &key, &threads)
-            .await
-            .err()
-            .map(|error| error.to_string()),
+        Some(threads) => mirror_pull_request_threads(store, &key, &threads).await.err(),
         None => None,
     };
     Ok(SyncedSnapshot { status, mirror_failure })
@@ -365,10 +364,10 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
             )
             .await?;
-            if let Some(reason) = &synced.mirror_failure {
-                tracing::warn!(reason, "pull request thread mirror failed");
+            match synced.mirror_failure {
+                Some(error) => Err(error),
+                None => Ok(synced.status),
             }
-            Ok(synced.status)
         })
     }
 }

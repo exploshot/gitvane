@@ -99,15 +99,19 @@ fn skipped_warning(
     if skipped.is_empty() {
         return warning;
     }
-    let skipped = skipped
-        .iter()
-        .map(|entry| format!("{}: {}", entry.ref_name, entry.reason))
-        .collect::<Vec<_>>()
-        .join(SKIPPED_SEPARATOR);
+    let skipped =
+        skipped.iter().map(skipped_entry_text).collect::<Vec<_>>().join(SKIPPED_SEPARATOR);
     let skipped = format!("{SKIPPED_PREFIX}{skipped}");
     match warning {
         Some(existing) => Some(format!("{existing}\n{skipped}")),
         None => Some(skipped),
+    }
+}
+
+fn skipped_entry_text(entry: &git_engine::SkippedTeamDocumentRef) -> String {
+    match &entry.cause {
+        Some(cause) => format!("{}: {} ({cause})", entry.ref_name, entry.reason),
+        None => format!("{}: {}", entry.ref_name, entry.reason),
     }
 }
 

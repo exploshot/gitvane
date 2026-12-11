@@ -101,15 +101,10 @@ fn prune_unescaped_remote_refs(repo_path: &str) -> Result<(), Error> {
     let mut stale = Vec::new();
     for reference in repo.references_glob(&pattern).map_err(|error| git_err(OP_PRUNE, error))? {
         let reference = reference.map_err(|error| git_err(OP_PRUNE, error))?;
-        let name = String::from_utf8_lossy(reference.name_bytes()).into_owned();
-        let Some(tail) = name.strip_prefix(FETCHED_REF_PREFIX) else {
-            continue;
-        };
-        let segment = match tail.split_once(REF_SEPARATOR) {
-            Some((segment, _)) => segment,
-            None => tail,
-        };
-        if has_unescaped_marker(segment) {
+        let name = reference
+            .name()
+            .map_err(|_| Error::TeamDocument { reason: TeamDocumentRejection::NonUtf8Ref })?;
+        if has_unescaped_marker(name) {
             stale.push(reference);
         }
     }

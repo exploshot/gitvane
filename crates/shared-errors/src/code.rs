@@ -168,6 +168,9 @@ macro_rules! define_error_codes {
                     Error::Dispatch { source, .. } => source.code(),
                     Error::RemoteCall { code, .. } => code,
                     Error::PrimaryCleanup { primary, .. } => primary.code(),
+                    Error::TeamDocumentRef { reason, .. } => {
+                        Error::TeamDocument { reason: *reason }.code()
+                    }
                     $($pattern => $code,)+
                 }
             }
@@ -177,6 +180,9 @@ macro_rules! define_error_codes {
                     Error::Dispatch { source, .. } => source.class(),
                     Error::RemoteCall { class, .. } => *class,
                     Error::PrimaryCleanup { primary, .. } => primary.class(),
+                    Error::TeamDocumentRef { reason, .. } => {
+                        Error::TeamDocument { reason: *reason }.class()
+                    }
                     $($pattern => ErrorClass::$class,)+
                 }
             }
@@ -358,7 +364,6 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::RepositoryUnavailable } => MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
     Error::Multiplan { reason: MultiplanRejection::BuildUnavailable } => "multiplan_build_unavailable", Unavailable,
     Error::Multiplan { reason: MultiplanRejection::TimestampUnavailable } => "multiplan_timestamp_unavailable", Unavailable,
-    Error::TeamDocumentRef { .. } => "team_document_ref", Unavailable,
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,
     Error::TeamDocument { reason: TeamDocumentRejection::Decode } => "team_document_decode", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::Mutation } => "team_document_mutation", Internal,

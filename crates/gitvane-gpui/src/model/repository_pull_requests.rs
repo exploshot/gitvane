@@ -901,8 +901,6 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn begin_load(&mut self) -> u64 {
-        self.repository = None;
-        self.offline.clear();
         self.sync_wanted = false;
         self.state_views.clear();
         self.open_backfill = false;
@@ -1042,10 +1040,10 @@ impl RepositoryPullRequestsModel {
         }
         self.loading = false;
         self.page_failed = false;
-        self.repository = None;
-        self.offline.clear();
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
+            self.repository = None;
+            self.offline.clear();
             self.state_views.clear();
             self.clear_preview();
             self.views.apply(None);
@@ -1096,6 +1094,12 @@ impl RepositoryPullRequestsModel {
         let (targets, bases) = preview_inputs(&linked.page.items)?;
         self.preview.set_targets(targets);
         self.comparison.bases = bases;
+        if !self.repository.as_ref().is_some_and(|previous| {
+            previous.connection_id == linked.repository.connection_id
+                && previous.remote_id == linked.repository.remote_id
+        }) {
+            self.offline.clear();
+        }
         self.repository = Some(linked.repository.clone());
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(view))

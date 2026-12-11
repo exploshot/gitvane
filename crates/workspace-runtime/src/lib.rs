@@ -16,6 +16,7 @@ pub mod app_data;
 pub mod blocking;
 pub mod branch_hygiene;
 pub mod branch_integration;
+pub mod branch_review;
 pub mod build_window;
 pub mod changelog;
 pub mod ci_insights;

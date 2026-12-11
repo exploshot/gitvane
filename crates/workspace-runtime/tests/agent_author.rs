@@ -5,7 +5,6 @@ use git_engine::{
 };
 use git2::{Oid, Repository, Signature, Time};
 use shared_errors::{Error, Result};
-use shared_types::DiffSide;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
@@ -516,33 +515,13 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
         .expect("projection")
         .expect("current projection");
     assert_eq!(projection.record.revision_oid, advanced.revision_oid);
-    let review_edit = git_engine::create_local_review_thread(
-        repository_path,
-        &git_engine::CreateLocalReviewThreadRequest {
-            id: LocalPullRequestId::parse(ID).expect("id"),
-            expected_revision_oid: advanced.revision_oid.as_str().to_owned(),
-            thread_id: "review-thread".to_owned(),
-            comment_id: "review-comment".to_owned(),
-            author: git_engine::LocalReviewAuthor::Human,
-            body: "Please revise".to_owned(),
-            created_at: 1,
-            file_path: "author.txt".to_owned(),
-            side: DiffSide::New,
-            line: 1,
-        },
-        GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("review edit");
-    let git_engine::LocalReviewThreadMutationOutcome::Updated { .. } = review_edit else {
-        panic!("expected review edit");
-    };
     assert!(
         sql.delete_local_pull_request_projection(
             shared_types::LocalRepositoryIdentity::new(repository_path),
             shared_types::LocalPullRequestId::new(ID),
         )
         .await
-        .expect("remove projection after review edit")
+        .expect("remove projection")
     );
     assert_eq!(
         publish_author_artifact(

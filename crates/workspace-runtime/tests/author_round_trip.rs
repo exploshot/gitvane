@@ -6,11 +6,10 @@ use agents::{
 };
 use git_engine::{
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
-    CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, CreateLocalReviewThreadRequest,
-    GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
-    LocalReviewAuthor, LocalReviewThread, LocalReviewThreadMutationOutcome,
-    OpenLocalPullRequestOutcome, advance_local_pull_request_head, create_local_pull_request,
-    create_local_review_thread, open_local_pull_request,
+    CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, GitEnvironmentPolicy,
+    LocalPullRequest, LocalPullRequestId, LocalPullRequestState, OpenLocalPullRequestOutcome,
+    advance_local_pull_request_head, create_local_pull_request, create_local_review_thread,
+    open_local_pull_request,
 };
 use git2::{Repository, RepositoryInitOptions, Signature};
 use shared_errors::{
@@ -36,9 +35,11 @@ use shared_types::multiplan::{
     MultiplanSnapshot,
 };
 use shared_types::{
-    DiffSide, LocalCheckDefinition, LocalCheckResult, LocalCheckRun, LocalCheckStatus,
-    LocalCheckVerdict, LocalCommitOid, LocalPullRequestId as SharedLocalPullRequestId,
-    LocalPullRequestRevisionOid, LocalRepositoryIdentity,
+    CreateLocalReviewThreadRequest, DiffSide, LocalCheckDefinition, LocalCheckResult,
+    LocalCheckRun, LocalCheckStatus, LocalCheckVerdict, LocalCommitOid,
+    LocalPullRequestId as SharedLocalPullRequestId, LocalPullRequestRevisionOid,
+    LocalRepositoryIdentity, LocalReviewAuthor, LocalReviewThread,
+    LocalReviewThreadMutationOutcome,
 };
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -948,7 +949,6 @@ struct RoundTrip {
     services: RunServices,
     author_run_ids: Vec<AgentRunId>,
     staged: LocalPullRequest,
-    with_feedback: LocalPullRequest,
     feedback_thread: LocalReviewThread,
     revised: LocalPullRequest,
     report: LocalAgentReviewReport,
@@ -1048,11 +1048,12 @@ async fn reviewed_round_trip() -> RoundTrip {
     assert_eq!(staged.base_oid, base.to_string());
     assert_ne!(staged.head_oid, staged.base_oid);
 
-    let feedback = create_local_review_thread(
-        repository_path,
-        &CreateLocalReviewThreadRequest {
-            id: staged.id.clone(),
-            expected_revision_oid: staged.revision_oid.clone(),
+    let feedback = ReviewThreads::open(&store, repository_path, &staged.id)
+        .expect("review threads")
+        .create(&CreateLocalReviewThreadRequest {
+            repository_path: repository_path.to_owned(),
+            local_pull_request_id: SharedLocalPullRequestId::new(staged.id.as_str()),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(staged.revision_oid.clone()),
             thread_id: FEEDBACK_THREAD.to_owned(),
             comment_id: FEEDBACK_COMMENT.to_owned(),
             author: LocalReviewAuthor::Human,
@@ -1061,17 +1062,12 @@ async fn reviewed_round_trip() -> RoundTrip {
             file_path: FILE.to_owned(),
             side: DiffSide::New,
             line: FEEDBACK_LINE,
-        },
-        GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("inline feedback");
-    let LocalReviewThreadMutationOutcome::Updated {
-        pull_request: with_feedback,
-        thread: feedback_thread,
-    } = feedback
-    else {
+        })
+        .expect("inline feedback");
+    let LocalReviewThreadMutationOutcome::Updated { result } = feedback else {
         panic!("inline feedback refused");
     };
+    let feedback_thread = result.thread;
     let feedback_comment = feedback_thread.comments.first().expect("feedback comment");
     let revision_instructions = format!(
         "{INSTRUCTIONS}\nReview thread {} at {}: {}",
@@ -1083,12 +1079,7 @@ async fn reviewed_round_trip() -> RoundTrip {
         &services,
         &store,
         &path,
-        format!(
-            "local-pr:{}:{}:{}",
-            with_feedback.id.as_str(),
-            with_feedback.revision_oid,
-            with_feedback.head_oid
-        ),
+        format!("local-pr:{}:{}:{}", staged.id.as_str(), staged.revision_oid, staged.head_oid),
         &revision_instructions,
     )
     .await;
@@ -1099,12 +1090,12 @@ async fn reviewed_round_trip() -> RoundTrip {
         panic!("revision author artifact");
     };
     let before_publish =
-        open_local_pull_request(repository_path, &with_feedback.id).expect("review before publish");
+        open_local_pull_request(repository_path, &staged.id).expect("review before publish");
     assert!(matches!(
         before_publish,
         OpenLocalPullRequestOutcome::Found(ref record)
-            if record.revision_oid == with_feedback.revision_oid
-                && record.head_oid == with_feedback.head_oid
+            if record.revision_oid == staged.revision_oid
+                && record.head_oid == staged.head_oid
     ));
     assert_eq!(repository.head().expect("HEAD").target(), Some(base));
     let advanced = advance_local_pull_request_head(
@@ -1122,7 +1113,7 @@ async fn reviewed_round_trip() -> RoundTrip {
     };
     assert_eq!(revised.id, staged.id);
     assert_ne!(revised.head_oid, staged.head_oid);
-    assert_ne!(revised.revision_oid, with_feedback.revision_oid);
+    assert_ne!(revised.revision_oid, staged.revision_oid);
 
     let reviewed = start_local_agent_review(
         &services,
@@ -1167,8 +1158,7 @@ async fn reviewed_round_trip() -> RoundTrip {
         services,
         author_run_ids: vec![author.run.run_id, revision.run.run_id],
         staged,
-        with_feedback,
-        feedback_thread: *feedback_thread,
+        feedback_thread,
         revised,
         report,
         revision_inputs,
@@ -1228,7 +1218,7 @@ async fn revision_runner_receives_created_human_feedback_and_anchor_inner() {
             comment.body
         )
     );
-    assert_ne!(round_trip.revised.revision_oid, round_trip.with_feedback.revision_oid);
+    assert_ne!(round_trip.revised.revision_oid, round_trip.staged.revision_oid);
 }
 
 #[test]

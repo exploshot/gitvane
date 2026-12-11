@@ -98,7 +98,6 @@ fn merge_refusal(reason: &LocalMergeRefusal) -> &'static str {
 fn thread_refusal(reason: &LocalReviewThreadRefusal) -> &'static str {
     match reason {
         LocalReviewThreadRefusal::Changed { .. } => copy::LOCAL_REVIEW_CHANGED,
-        LocalReviewThreadRefusal::PullRequestMissing => copy::LOCAL_REVIEW_MISSING,
         LocalReviewThreadRefusal::PullRequestNotOpen => copy::LOCAL_REVIEW_NOT_OPEN,
         LocalReviewThreadRefusal::ThreadMissing => copy::LOCAL_REVIEW_THREAD_MISSING,
         LocalReviewThreadRefusal::DuplicateThread | LocalReviewThreadRefusal::DuplicateComment => {
@@ -108,8 +107,6 @@ fn thread_refusal(reason: &LocalReviewThreadRefusal) -> &'static str {
         | LocalReviewThreadRefusal::CommentLimit { .. }
         | LocalReviewThreadRefusal::BodyTooLarge { .. } => copy::LOCAL_REVIEW_LIMIT,
         LocalReviewThreadRefusal::AnchorOutsideDiff => copy::LOCAL_REVIEW_ANCHOR_OUTSIDE,
-        LocalReviewThreadRefusal::Busy => copy::LOCAL_REVIEW_BUSY,
-        LocalReviewThreadRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT,
     }
 }
 

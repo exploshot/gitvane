@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{GRAPH_EMPTY_SELECTOR, GRAPH_LIST_SELECTOR};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
@@ -13,6 +14,7 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, TestAppContext};
+use providers::transport::SpendCaller;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -64,7 +66,13 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     let session = open_session(&tokio, data.path());
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(session.store(), SpendCaller::ManualRefresh)
+            .expect("provider environment"),
+    );
+    let cache = Arc::new(store::open_gui_cache_store(data.path()).expect("cache store"));
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
+        .with_providers(environment, cache);
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let mut cx = TestAppContext::single();
     let messages = cx.new(|_| MessageCentre::new());

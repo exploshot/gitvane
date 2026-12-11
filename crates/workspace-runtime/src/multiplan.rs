@@ -1567,7 +1567,11 @@ pub fn load_and_analyse_multiplan(
 }
 
 pub fn multiplan_history(store: &store::SqlStore, multiplan_id: &str) -> Result<Vec<i64>> {
-    store::list_multiplan_revision_numbers(store, multiplan_id)
+    let revisions = store::list_multiplan_revision_numbers(store, multiplan_id)?;
+    if revisions.is_empty() {
+        return Err(rejected(MultiplanRejection::NotFound));
+    }
+    Ok(revisions)
 }
 
 pub fn analyse_multiplan_at_revision(

@@ -1,11 +1,9 @@
 use std::marker::PhantomData;
 
 use loro::{ExportMode, LoroDoc, LoroError};
-use shared_errors::{Result, TeamDocumentRejection};
+use shared_errors::{Error, Result, TeamDocumentRejection};
 
-use crate::{Multiplan, ReviewState};
-use crate::{ReadMarks, Threads, rejected};
-use shared_errors::Error;
+use crate::{Multiplan, ReadMarks, ReviewState, Threads, rejected};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -13,7 +11,7 @@ pub(crate) const SEPARATOR: char = '\u{1f}';
 const META: &str = "meta";
 const VERSION_MARK: char = '@';
 const POSITION_DIGITS: usize = 20;
-const NAME_SEPARATOR: char = '/';
+pub const NAME_SEPARATOR: char = '-';
 const UNREGISTERED_DOCUMENT: &str = "document name is not registered to a schema";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +44,10 @@ impl TeamDocumentKind {
     }
 
     pub fn for_document(name: &str) -> Option<Self> {
-        let (prefix, _) = name.split_once(NAME_SEPARATOR)?;
-        Self::ALL.into_iter().find(|kind| kind.document_prefix() == prefix)
+        Self::ALL.into_iter().find(|kind| {
+            name.strip_prefix(kind.document_prefix())
+                .is_some_and(|rest| rest.starts_with(NAME_SEPARATOR))
+        })
     }
 
     fn new_document(self, peer: u64) -> Result<Box<dyn ReplicaDocument>> {

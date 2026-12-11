@@ -13,8 +13,8 @@ use loro::{ExportMode, LoroDoc, LoroError};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
 pub use document::{
-    ContainerShape, MAX_DOCUMENT_BYTES, ReplicaDocument, SCHEMA_VERSION, Schema, TeamDocument,
-    TeamDocumentKind, open_document,
+    ContainerShape, MAX_DOCUMENT_BYTES, NAME_SEPARATOR, ReplicaDocument, SCHEMA_VERSION, Schema,
+    TeamDocument, TeamDocumentKind, open_document,
 };
 pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
 pub use read_marks::{ReadMarks, ReadMarksDocument};

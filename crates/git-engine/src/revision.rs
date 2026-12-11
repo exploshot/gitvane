@@ -12,6 +12,7 @@ const MIN_OID_PREFIX_LENGTH: usize = 4;
 const OID_HEX_LENGTH: usize = 40;
 const MISSING_COMMIT_SUMMARY: &str = "commit has no summary";
 const FIRST_PARENT_ROOT: &str = "first_parent_root";
+const SHALLOW_ROOT: &str = "shallow repository has no stable root commit";
 const FIRST_PARENT_WALK: &str = "first_parent_window";
 const FIRST_PARENT_SUMMARY_CHARS: usize = 1_024;
 
@@ -76,13 +77,26 @@ pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error
 
 pub fn first_parent_root(repo_path: &str, revision: &str) -> Result<String, Error> {
     let repo = open_repository(repo_path)?;
-    let mut commit = revparse_peeled(&repo, revision, ObjectType::Commit)?
-        .into_commit()
-        .map_err(|_| Error::RevisionNotCommit { revision: revision.to_owned() })?;
-    while commit.parent_count() > 0 {
-        commit = commit.parent(0).map_err(|error| git_err(FIRST_PARENT_ROOT, error))?;
+    if repo.is_shallow() {
+        return Err(Error::Validation { reason: SHALLOW_ROOT.to_owned() });
     }
-    Ok(commit.id().to_string())
+    let tip = revparse_peeled(&repo, revision, ObjectType::Commit)?.id();
+    let root = first_parent_walk(&repo, tip, FIRST_PARENT_ROOT)?
+        .last()
+        .ok_or_else(|| Error::RevisionNotCommit { revision: revision.to_owned() })?
+        .map_err(|error| git_err(FIRST_PARENT_ROOT, error))?;
+    Ok(root.to_string())
+}
+
+fn first_parent_walk<'repo>(
+    repo: &'repo Repository,
+    tip: Oid,
+    operation: &'static str,
+) -> Result<git2::Revwalk<'repo>, Error> {
+    let mut walk = repo.revwalk().map_err(|error| git_err(operation, error))?;
+    walk.simplify_first_parent().map_err(|error| git_err(operation, error))?;
+    walk.push(tip).map_err(|error| git_err(operation, error))?;
+    Ok(walk)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,9 +119,7 @@ pub fn first_parent_window(
 ) -> Result<FirstParentWindow, Error> {
     let oid = parse_oid(commit_sha)?;
     let repo = open_repository(repo_path)?;
-    let mut walk = repo.revwalk().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
-    walk.simplify_first_parent().map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
-    walk.push(oid).map_err(|error| git_err(FIRST_PARENT_WALK, error))?;
+    let walk = first_parent_walk(&repo, oid, FIRST_PARENT_WALK)?;
     let mut commits = Vec::new();
     let mut truncated = false;
     for next in walk {

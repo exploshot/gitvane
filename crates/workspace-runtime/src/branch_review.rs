@@ -5,7 +5,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
-use team_docs::{ReviewState, ReviewThreadDocument, ReviewVerdict, Schema, TeamDocument, Threads};
+use team_docs::{
+    NAME_SEPARATOR, ReviewState, ReviewThreadDocument, ReviewVerdict, Schema, TeamDocument, Threads,
+};
 
 use crate::repository_scope::RepositoryAdmission;
 use crate::team_identity::device_identity;
@@ -55,7 +57,12 @@ pub struct BranchReview {
 }
 
 fn scoped_name<S: Schema>(root: &str, branch: &str) -> String {
-    format!("{}/{:x}/{branch}", S::KIND.document_prefix(), Sha256::digest(root.as_bytes()))
+    let prefix = S::KIND.document_prefix();
+    let digits = git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH - prefix.len() - 1;
+    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(branch).finalize();
+    let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
+    name.truncate(prefix.len() + 1 + digits);
+    name
 }
 
 fn digest_id(parts: &[&str]) -> Result<String> {

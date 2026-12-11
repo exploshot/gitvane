@@ -4,7 +4,7 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use crate::transport::LazyPublication;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, TeamDocumentRejection};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use team_docs::ReplicaDocument;
 
@@ -47,6 +47,7 @@ pub struct TeamDocumentReplica {
     pub scheduler: GitScheduler,
     pub gate: Arc<dyn MutationAdmission>,
     pub peer: u64,
+    pub data_dir: PathBuf,
 }
 
 #[derive(Serialize)]
@@ -69,6 +70,7 @@ impl TeamDocumentReplica {
         };
         let peer = self.peer;
         let name = document.clone();
+        let data_dir = self.data_dir.clone();
         run_publication_job(
             Arc::clone(&self.scope),
             Arc::clone(&self.admission),
@@ -82,7 +84,7 @@ impl TeamDocumentReplica {
                 if let Some(remote) = &remote {
                     merged.merge(remote)?;
                 }
-                fold_local_store(&name, merged.as_ref())?;
+                fold_local_store(&data_dir, &name, merged.as_ref())?;
                 let snapshot = merged.snapshot()?;
                 git_engine::publish_team_document(path, &name, &peer_ref_name(peer), &snapshot)?;
                 Ok(snapshot)
@@ -278,9 +280,10 @@ impl PeerDocumentReplica {
         gate: Arc<dyn MutationAdmission>,
     ) -> Result<Self, Error> {
         let repository = repository_key(&admission)?;
-        let store = store::open_peer_sql_store(&crate::app_data::app_data_dir()?)?;
+        let data_dir = crate::app_data::app_data_dir()?;
+        let store = store::open_peer_sql_store(&data_dir)?;
         let key = crate::team_identity::local_device_key(&store)?;
-        let template = TeamDocumentReplica { scope, admission, scheduler, gate, peer: 0 };
+        let template = TeamDocumentReplica { scope, admission, scheduler, gate, peer: 0, data_dir };
         Ok(Self { template, repository, store, key })
     }
 

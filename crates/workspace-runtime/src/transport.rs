@@ -3,6 +3,7 @@ use crate::mutations::{HeldPublication, MutationAdmission};
 use crate::repository_scope::{
     RepositoryAdmission, RepositoryScope, admit_and_validate_scheduled_repository,
 };
+use crate::team_document_sync::{TeamDocumentSyncOutcome, TeamDocumentSyncRequest};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
@@ -16,6 +17,7 @@ use std::sync::Arc;
 mod wire;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
+const PEER_UNRESOLVED: &str = "team document sync has no resolved peer";
 const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
 const SETTLEMENT_OPERATION: &str = "repository_mutation";
 #[derive(Debug, Clone)]
@@ -29,6 +31,7 @@ pub enum TransportOperation {
     PushSubtree { request: SubtreePushRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
+    TeamDocumentSync { request: TeamDocumentSyncRequest },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
@@ -41,6 +44,7 @@ pub enum TransportResult {
     PushSubtree(SubtreePushOutcome),
     DeleteRemoteBranch(DeleteRemoteBranchOutcome),
     RemoteTip(String),
+    TeamDocumentSync(TeamDocumentSyncOutcome),
 }
 impl shared_types::remote_protocol::RpcOperation for TransportOperation {
     fn method(&self) -> shared_types::remote_protocol::RpcMethod {
@@ -59,6 +63,7 @@ impl TransportOperation {
             Self::PushSubtree { .. } => "push_subtree",
             Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
             Self::RemoteTip { .. } => "remote_tip",
+            Self::TeamDocumentSync { .. } => "team_document_sync",
         }
     }
 }
@@ -72,6 +77,7 @@ impl TransportResult {
         into_push_refspec => PushRefspec: PushOutcome,
         into_push_subtree => PushSubtree: SubtreePushOutcome,
         into_remote_tip => RemoteTip: String,
+        into_team_document_sync => TeamDocumentSync: TeamDocumentSyncOutcome,
     );
     pub fn matches(&self, operation: &TransportOperation) -> bool {
         matches!(
@@ -85,6 +91,7 @@ impl TransportResult {
                 | (Self::PushSubtree(_), TransportOperation::PushSubtree { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
                 | (Self::RemoteTip(_), TransportOperation::RemoteTip { .. })
+                | (Self::TeamDocumentSync(_), TransportOperation::TeamDocumentSync { .. })
         )
     }
 }
@@ -157,6 +164,12 @@ where
         )?)?,
     });
     let TransportAuthority { scope, admission, credentials, data_dir } = authority;
+    let team_peer = match &operation {
+        TransportOperation::TeamDocumentSync { request } => Some(
+            crate::team_document_sync::team_document_peer(&admission, &request.document).await?,
+        ),
+        _ => None,
+    };
     let common = admission.common().to_path_buf();
     scheduler
         .run(GitOperationKind::BackgroundTransportMutation, Some(common), job, move |context| {
@@ -186,6 +199,7 @@ where
                         &context,
                         environment,
                         &data_dir,
+                        team_peer,
                         &checkpoint,
                     )
                 },
@@ -255,6 +269,7 @@ fn dispatch_transport(
     context: &JobContext,
     environment: git_engine::GitEnvironmentPolicy,
     data_dir: &Path,
+    team_peer: Option<u64>,
     authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
@@ -295,6 +310,19 @@ fn dispatch_transport(
         TransportOperation::RemoteTip { remote_name, branch_name } => {
             git_engine::remote_tip(path, &remote_name, &branch_name, credentials, environment)
                 .map(TransportResult::RemoteTip)
+        }
+        TransportOperation::TeamDocumentSync { request } => {
+            let peer = team_peer
+                .ok_or_else(|| Error::Validation { reason: PEER_UNRESOLVED.to_owned() })?;
+            crate::team_document_sync::synchronise(
+                path,
+                &request,
+                peer,
+                credentials,
+                authority,
+                environment,
+            )
+            .map(TransportResult::TeamDocumentSync)
         }
         TransportOperation::Push { request } => git_engine::push_branch_with_checkpoint(
             path,

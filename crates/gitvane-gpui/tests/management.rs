@@ -654,6 +654,7 @@ fn the_remote_tab_is_listed_with_an_input() {
             ManagementTab::Subtrees,
             ManagementTab::BranchHealth,
             ManagementTab::Remotes,
+            ManagementTab::TeamDocuments,
         ]
     );
     assert!(ManagementTab::Remotes.input().is_some());

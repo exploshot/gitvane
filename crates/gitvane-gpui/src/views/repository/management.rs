@@ -16,7 +16,7 @@ use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
     ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, SubtreeMode, SubtreePushPlan,
-    SubtreeSubmission, branch_busy_blocker,
+    SubtreeSubmission, TeamDocumentSyncPlan, branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -50,6 +50,10 @@ impl RepositoryView {
             },
             ManagementAction::DismissBranchForm => self.menu_action(MenuAction::Dismiss, cx),
             ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
+            ManagementAction::SyncTeamDocument => match self.management.sync_team_document() {
+                Ok(plan) => self.spawn_team_document_sync(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             ManagementAction::RenameRemote(index) => {
                 self.spawn_or_refuse(self.management.rename_remote(index), cx)
             }
@@ -213,7 +217,8 @@ impl RepositoryView {
             ManagementTab::Stashes
             | ManagementTab::Submodules
             | ManagementTab::Subtrees
-            | ManagementTab::Remotes => {}
+            | ManagementTab::Remotes
+            | ManagementTab::TeamDocuments => {}
             ManagementTab::BranchHealth => {
                 let base = match &self.state {
                     RepositoryState::Ready(data) => self
@@ -405,6 +410,48 @@ impl RepositoryView {
             Ok(SubtreeSubmission::Push(plan)) => self.spawn_subtree_push(plan, cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
+    }
+
+    fn spawn_team_document_sync(&mut self, plan: TeamDocumentSyncPlan, cx: &mut Context<Self>) {
+        let TeamDocumentSyncPlan { request, job, failure } = plan;
+        let syncing = self.runtime.transport(
+            self.path.clone(),
+            TransportOperation::TeamDocumentSync { request },
+            None,
+        );
+        let working = async move {
+            let settlement = syncing.await?;
+            let warning = settlement.warning;
+            match settlement.result? {
+                TransportResult::TeamDocumentSync(outcome) => Ok((outcome, warning)),
+                _ => Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() }),
+            }
+        };
+        self.spawn_tracked(job, working, cx, move |view, outcome, cx| match outcome {
+            Ok((outcome, warning)) => {
+                view.announce(copy::MANAGEMENT_DONE, cx);
+                let skipped: Vec<String> = outcome
+                    .skipped
+                    .iter()
+                    .map(|entry| format!("{}: {}", entry.ref_name, entry.reason))
+                    .collect();
+                if !skipped.is_empty() {
+                    view.push_management_lines(
+                        MessageSeverity::Warning,
+                        copy::TEAM_DOCUMENT_SKIPPED,
+                        &skipped,
+                        cx,
+                    );
+                }
+                if let Some(warning) = warning {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.push_severity(MessageSeverity::Warning, warning, None, None, cx)
+                    });
+                }
+                view.management.clear_drafts();
+            }
+            Err(error) => view.report_operation_error(failure, &error, cx),
+        });
     }
 
     fn spawn_subtree_push(&mut self, plan: SubtreePushPlan, cx: &mut Context<Self>) {

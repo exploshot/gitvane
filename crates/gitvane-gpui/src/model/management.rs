@@ -15,6 +15,7 @@ use shared_types::{
     Worktree, WorktreeRemoveWithBranchRequest, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
 
 use super::Listing;
 use super::consequence::{ConsequenceRead, ConsequenceView};
@@ -54,16 +55,18 @@ pub enum ManagementTab {
     Subtrees,
     BranchHealth,
     Remotes,
+    TeamDocuments,
 }
 
 impl ManagementTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Worktrees,
         Self::Stashes,
         Self::Submodules,
         Self::Subtrees,
         Self::BranchHealth,
         Self::Remotes,
+        Self::TeamDocuments,
     ];
 
     pub fn label(self) -> &'static str {
@@ -74,6 +77,7 @@ impl ManagementTab {
             Self::Subtrees => copy::MANAGE_SUBTREES,
             Self::BranchHealth => copy::MANAGE_BRANCH_HEALTH,
             Self::Remotes => copy::MANAGE_REMOTES,
+            Self::TeamDocuments => copy::MANAGE_TEAM_DOCUMENTS,
         }
     }
 
@@ -85,6 +89,7 @@ impl ManagementTab {
             Self::Subtrees => element_ids::SLUG_SUBTREES,
             Self::BranchHealth => element_ids::SLUG_BRANCH_HEALTH,
             Self::Remotes => element_ids::SLUG_REMOTES,
+            Self::TeamDocuments => element_ids::SLUG_TEAM_DOCUMENTS,
         }
     }
 
@@ -97,6 +102,12 @@ impl ManagementTab {
                 ManagementAction::SaveStash,
             ),
             Self::Remotes => (REMOTE_FIELDS, None, copy::REMOTE_ADD, ManagementAction::AddRemote),
+            Self::TeamDocuments => (
+                TEAM_DOCUMENT_FIELDS,
+                None,
+                copy::TEAM_DOCUMENT_SYNC,
+                ManagementAction::SyncTeamDocument,
+            ),
             Self::Subtrees => (
                 SUBTREE_FIELDS,
                 Some(copy::SUBTREE_SQUASH),
@@ -129,6 +140,10 @@ const REMOTE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_NAME, copy::REMOTE_NAME_PLACEHOLDER),
     field(copy::FIELD_URL, copy::REMOTE_URL_PLACEHOLDER),
 ];
+const TEAM_DOCUMENT_FIELDS: &[ManagementField] = &[
+    field(copy::FIELD_DOCUMENT, copy::TEAM_DOCUMENT_PLACEHOLDER),
+    field(copy::FIELD_REMOTE, copy::REMOTE_NAME_PLACEHOLDER),
+];
 const SUBTREE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_PREFIX, copy::SUBTREE_PREFIX_PLACEHOLDER),
     field(copy::FIELD_REPOSITORY, copy::REMOTE_URL_PLACEHOLDER),
@@ -160,6 +175,7 @@ pub enum ManagementAction {
     CreateBranch,
     DismissBranchForm,
     AddRemote,
+    SyncTeamDocument,
     RenameRemote(usize),
     RemoveRemote(usize),
     RemoveWorktree(usize),
@@ -268,6 +284,7 @@ pub enum ManagementRefusal {
     SubtreeIndex,
     NoSplitCommit,
     SubtreeSpec,
+    TeamDocumentSpec,
     PushBranchRequired,
     RemoteSpec,
     RemoteName,
@@ -285,6 +302,7 @@ impl ManagementRefusal {
             Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
             Self::NoSplitCommit => copy::REFUSAL_NO_SPLIT_COMMIT,
             Self::SubtreeSpec => copy::REFUSAL_SUBTREE_SPEC,
+            Self::TeamDocumentSpec => copy::REFUSAL_TEAM_DOCUMENT_SPEC,
             Self::PushBranchRequired => copy::REFUSAL_SUBTREE_PUSH_BRANCH,
             Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
             Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
@@ -354,6 +372,13 @@ pub fn stash_plan(message: &str, include_untracked: bool) -> ManagementPlan {
 #[derive(Debug, Clone)]
 pub struct ManagementPlan {
     pub operation: MutationOperation,
+    pub job: &'static str,
+    pub failure: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct TeamDocumentSyncPlan {
+    pub request: TeamDocumentSyncRequest,
     pub job: &'static str,
     pub failure: &'static str,
 }
@@ -472,7 +497,8 @@ impl ManagementModel {
             ManagementTab::Stashes
             | ManagementTab::BranchHealth
             | ManagementTab::Subtrees
-            | ManagementTab::Remotes => {}
+            | ManagementTab::Remotes
+            | ManagementTab::TeamDocuments => {}
         }
     }
 
@@ -1210,6 +1236,24 @@ impl ManagementModel {
         })
     }
 
+    pub fn sync_team_document(&self) -> Result<TeamDocumentSyncPlan, ManagementRefusal> {
+        let (Some(document), Some(remote_name)) =
+            (single_word(&self.drafts[PRIMARY_FIELD]), single_word(&self.drafts[SECONDARY_FIELD]))
+        else {
+            return Err(ManagementRefusal::TeamDocumentSpec);
+        };
+        git_engine::validated_team_document_identifier(document)
+            .map_err(|_| ManagementRefusal::TeamDocumentSpec)?;
+        Ok(TeamDocumentSyncPlan {
+            request: TeamDocumentSyncRequest {
+                remote_name: remote_name.to_owned(),
+                document: document.to_owned(),
+            },
+            job: copy::JOB_SYNCING_TEAM_DOCUMENT,
+            failure: copy::TEAM_DOCUMENT_SYNC_FAILED,
+        })
+    }
+
     pub fn rename_remote(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
         let remote = self.remotes.get(index).ok_or(ManagementRefusal::RemoteName)?;
         let new_name =
@@ -1297,6 +1341,7 @@ impl ManagementModel {
             | ManagementAction::CreateBranch
             | ManagementAction::DismissBranchForm
             | ManagementAction::AddRemote
+            | ManagementAction::SyncTeamDocument
             | ManagementAction::RenameRemote(_)
             | ManagementAction::RemoveRemote(_)
             | ManagementAction::RemoveWorktree(_)
@@ -1592,6 +1637,7 @@ impl ManagementModel {
             Some(ManagementTab::Remotes) => {
                 rows_or(self.remotes.iter().enumerate().map(remote_row), copy::REMOTES_EMPTY)
             }
+            Some(ManagementTab::TeamDocuments) => ManagementBody::Notice(copy::TEAM_DOCUMENTS_HINT),
             Some(ManagementTab::BranchHealth) => match &self.hygiene {
                 None => ManagementBody::Loading,
                 Some(report) => match &report.health {

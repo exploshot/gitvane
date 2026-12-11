@@ -608,3 +608,22 @@ fn pull_request_snapshot_results_reject_mismatched_operations() {
             .matches(&PullRequestSnapshotOperation::OutboxFlush)
     );
 }
+
+#[test]
+fn team_document_sync_round_trips_as_a_repository_transport() {
+    use workspace_runtime::team_document_sync::TeamDocumentSyncRequest;
+    let operation = RepositoryOperation::Transport(TransportOperation::TeamDocumentSync {
+        request: TeamDocumentSyncRequest {
+            remote_name: "origin".to_owned(),
+            document: "multiplan".to_owned(),
+        },
+    });
+    assert_eq!(operation.method(), RpcMethod::RepositoryTransport);
+    let encoded = serde_json::to_value(&operation).unwrap();
+    assert_eq!(encoded["request"]["operation"], "teamDocumentSync");
+    assert_eq!(encoded["request"]["parameters"]["request"]["document"], "multiplan");
+    let decoded: RepositoryOperation = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
+    let invalid = request("teamDocumentSync", json!({"remoteName": "origin", "document": "../x"}));
+    assert!(serde_json::from_value::<RepositoryOperation>(invalid).is_err());
+}

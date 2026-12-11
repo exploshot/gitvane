@@ -22,45 +22,20 @@ pub struct TeamDocumentSyncOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TeamDocumentSyncRequest {
+    pub remote_name: String,
+    pub document: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SkippedTeamDocument {
     pub ref_name: String,
     pub reason: TeamDocumentRejection,
 }
 
-pub struct TeamDocumentSyncRequest {
-    pub remote_name: String,
-    pub document: String,
-    pub peer: u64,
-    pub environment: git_engine::GitEnvironmentPolicy,
-}
-
-#[derive(Serialize)]
-struct SyncIdentity<'a> {
-    remote_name: &'a str,
-    document: &'a str,
-    peer: u64,
-}
-
 pub fn peer_ref_name(peer: u64) -> String {
     format!("{peer:016x}")
-}
-
-pub async fn sync_team_document(
-    scope: Arc<RepositoryScope>,
-    admission: Arc<RepositoryAdmission>,
-    scheduler: &GitScheduler,
-    credentials: Arc<dyn git_engine::CredentialSource>,
-    gate: Arc<dyn MutationAdmission>,
-    request: TeamDocumentSyncRequest,
-) -> Result<TeamDocumentSyncOutcome, Error> {
-    let remote_name = request.remote_name.clone();
-    let document = request.document.clone();
-    let identity =
-        SyncIdentity { remote_name: &remote_name, document: &document, peer: request.peer };
-    run_publication_job(scope, admission, scheduler, gate, &identity, move |path, checkpoint| {
-        synchronise(path, &request, credentials.as_ref(), checkpoint)
-    })
-    .await
 }
 
 #[derive(Clone)]
@@ -228,25 +203,22 @@ fn fold_local_store(name: &str, document: &dyn ReplicaDocument) -> Result<(), Er
     })
 }
 
-fn synchronise(
+pub(crate) fn synchronise(
     path: &str,
     request: &TeamDocumentSyncRequest,
+    peer_id: u64,
     credentials: &dyn git_engine::CredentialSource,
     checkpoint: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
+    environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
     checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
-    let peer = peer_ref_name(request.peer);
-    let document = team_docs::open_document(&request.document, request.peer)?;
+    let peer = peer_ref_name(peer_id);
+    let document = team_docs::open_document(&request.document, peer_id)?;
     let mut skipped = Vec::new();
-    git_engine::fetch_team_documents(path, &request.remote_name, credentials, request.environment)?;
+    git_engine::fetch_team_documents(path, &request.remote_name, credentials, environment)?;
     git_engine::seed_team_document_ref(path, &request.remote_name, &request.document, &peer)?;
-    let merged_updates = merge_local_updates(
-        path,
-        &request.document,
-        request.peer,
-        document.as_ref(),
-        &mut skipped,
-    )?;
+    let merged_updates =
+        merge_local_updates(path, &request.document, peer_id, document.as_ref(), &mut skipped)?;
     fold_local_store(&request.document, document.as_ref())?;
     git_engine::publish_team_document(path, &request.document, &peer, &document.snapshot()?)?;
     git_engine::push_team_document(
@@ -256,7 +228,7 @@ fn synchronise(
         &peer,
         credentials,
         checkpoint,
-        request.environment,
+        environment,
     )?;
     Ok(TeamDocumentSyncOutcome {
         document: request.document.clone(),

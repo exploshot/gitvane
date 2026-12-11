@@ -7,6 +7,15 @@ pub const MANAGE_SUBTREES: &str = "Subtrees";
 pub const MANAGE_BRANCH_HEALTH: &str = "Branch health";
 pub const MANAGE_BRANCHES: &str = "Branch";
 pub const MANAGE_REMOTES: &str = "Remotes";
+pub const MANAGE_TEAM_DOCUMENTS: &str = "Team documents";
+pub const TEAM_DOCUMENTS_HINT: &str = "Sync a team document through a remote";
+pub const TEAM_DOCUMENT_SYNC: &str = "Sync document";
+pub const TEAM_DOCUMENT_PLACEHOLDER: &str = "multiplan";
+pub const JOB_SYNCING_TEAM_DOCUMENT: &str = "Syncing team document";
+pub const TEAM_DOCUMENT_SYNC_FAILED: &str = "Could not sync the team document";
+pub const TEAM_DOCUMENT_SKIPPED: &str = "The team document sync skipped refs it could not verify";
+pub const REFUSAL_TEAM_DOCUMENT_SPEC: &str =
+    "Enter a valid document identifier and a remote without spaces";
 pub const MANAGE_CLOSE: &str = "Close";
 
 pub const BRANCH_CREATE: &str = "Create branch";
@@ -289,6 +298,8 @@ pub const MANAGEMENT_REFRESH: &str = "Refresh";
 pub const HEALTH_CONTROLS: &str = "Cleanup";
 pub const HEALTH_DAYS_PLACEHOLDER: &str = "1 to 3650";
 pub const FIELD_NAME: &str = "Name";
+pub const FIELD_DOCUMENT: &str = "Document";
+pub const FIELD_REMOTE: &str = "Remote";
 pub const FIELD_MESSAGE: &str = "Message";
 pub const FIELD_URL: &str = "URL";
 pub const FIELD_PREFIX: &str = "Prefix";

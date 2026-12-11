@@ -1,4 +1,5 @@
 use super::TransportOperation;
+use crate::team_document_sync::TeamDocumentSyncRequest;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::Error;
 use shared_types::{
@@ -23,6 +24,7 @@ enum WireOperation {
     PushSubtree { request: SubtreePushRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
     RemoteTip { remote_name: String, branch_name: String },
+    TeamDocumentSync { request: TeamDocumentSyncRequest },
 }
 
 fn text_valid(value: &str, limit: usize) -> bool {
@@ -50,6 +52,10 @@ pub(super) fn validate(operation: &TransportOperation) -> Result<(), Error> {
         }
         TransportOperation::RemoteTip { remote_name, branch_name } => {
             text_valid(remote_name, MAX_NAME_BYTES) && text_valid(branch_name, MAX_NAME_BYTES)
+        }
+        TransportOperation::TeamDocumentSync { request } => {
+            text_valid(&request.remote_name, MAX_NAME_BYTES)
+                && git_engine::validated_team_document_identifier(&request.document).is_ok()
         }
         TransportOperation::Push { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
@@ -100,6 +106,9 @@ impl From<&TransportOperation> for WireOperation {
                 remote_name: remote_name.clone(),
                 branch_name: branch_name.clone(),
             },
+            TransportOperation::TeamDocumentSync { request } => {
+                Self::TeamDocumentSync { request: request.clone() }
+            }
         }
     }
 }
@@ -129,6 +138,7 @@ impl<'de> Deserialize<'de> for TransportOperation {
             WireOperation::RemoteTip { remote_name, branch_name } => {
                 Self::RemoteTip { remote_name, branch_name }
             }
+            WireOperation::TeamDocumentSync { request } => Self::TeamDocumentSync { request },
         };
         validate(&operation).map_err(serde::de::Error::custom)?;
         Ok(operation)

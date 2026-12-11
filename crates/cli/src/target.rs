@@ -1550,18 +1550,11 @@ impl Local {
         (workspace_runtime::team_document_sync::TeamDocumentSyncOutcome, Option<String>),
         Failure,
     > {
-        let credentials: Arc<dyn git_engine::CredentialSource> = self.credential_source.clone();
-        let result = workspace_runtime::team_document_sync::sync_team_document(
-            self.scope(),
-            self.admission()?,
-            &self.scheduler,
-            Arc::clone(&credentials),
-            Arc::clone(&self.gate),
-            request,
-        )
-        .await;
-        let settlement = settle_credentials_off_runtime(credentials, result).await;
-        Ok((settlement.result?, settlement.warning))
+        let operation = TransportOperation::TeamDocumentSync { request };
+        let source = self.default_credentials(&operation)?;
+        let result = self.execute_transport(operation, source.clone()).await;
+        let response = settle_transport_result(source, result).await?;
+        Ok((response.result.into_team_document_sync()?, response.warning))
     }
 
     fn default_credentials(
@@ -1579,6 +1572,14 @@ impl Local {
                     path,
                     &request.remote_name,
                     git_engine::RemoteIntent::Fetch,
+                    git_engine::GitEnvironmentPolicy::HonourCaller,
+                )?
+            }
+            TransportOperation::TeamDocumentSync { request } => {
+                git_engine::configured_remote_credential_identity(
+                    path,
+                    &request.remote_name,
+                    git_engine::RemoteIntent::Push,
                     git_engine::GitEnvironmentPolicy::HonourCaller,
                 )?
             }
@@ -1673,6 +1674,9 @@ impl Local {
             }
             TransportOperation::RemoteTip { remote_name, .. } => {
                 (Some(remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
+            TransportOperation::TeamDocumentSync { request } => {
+                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
         };
         let Some(name) = name else {

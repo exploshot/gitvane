@@ -1392,6 +1392,7 @@ pub const SLUG_SUBTREES: &str = "subtrees";
 pub const SLUG_BRANCH_HEALTH: &str = "branch-health";
 pub const SLUG_BRANCHES: &str = "branches";
 pub const SLUG_REMOTES: &str = "remotes";
+pub const SLUG_TEAM_DOCUMENTS: &str = "team-documents";
 const ISSUE_ROW_PREFIX: &str = "issue-row-";
 const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
 const MANAGEMENT_ROW_PREFIX: &str = "management-row-";

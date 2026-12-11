@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use shared_errors::{Error, Result, TeamDocumentRejection};
-use team_docs::{AttributedGraph, DeviceKey, GraphOp, KeyVault};
+use team_docs::{AttributedGraph, DeviceKey, GraphOp, KeyVault, SignedChange};
 
 const AGENT: &str = "reviewer-agent";
 const PEER: u64 = 1;
@@ -41,8 +41,14 @@ fn device_key_persists_through_the_vault() -> Result<()> {
 fn agent_change_is_attributed_and_revertible() -> Result<()> {
     let key = DeviceKey::load_or_create(&MemoryVault::default())?;
     let mut graph = AttributedGraph::new(DOCUMENT, PEER, [key.device_id()])?;
-    let change =
-        graph.record(&key, Some(AGENT.to_owned()), vec![GraphOp::AddNode("pr1".into())])?;
+    let change = SignedChange::sign(
+        &key,
+        DOCUMENT,
+        Some(AGENT.to_owned()),
+        vec![GraphOp::AddNode("pr1".into())],
+        None,
+    )?;
+    graph.apply(change.clone())?;
     assert_eq!(change.attribution.device, key.device_id());
     assert_eq!(change.attribution.agent.as_deref(), Some(AGENT));
     assert_eq!(graph.document().nodes(), vec!["pr1".to_owned()]);
@@ -59,7 +65,9 @@ fn tampered_or_untrusted_changes_are_refused() -> Result<()> {
     let key = DeviceKey::load_or_create(&MemoryVault::default())?;
     let stranger = DeviceKey::load_or_create(&MemoryVault::default())?;
     let mut source = AttributedGraph::new(DOCUMENT, PEER, [key.device_id()])?;
-    let change = source.record(&key, None, vec![GraphOp::AddNode("pr1".into())])?;
+    let change =
+        SignedChange::sign(&key, DOCUMENT, None, vec![GraphOp::AddNode("pr1".into())], None)?;
+    source.apply(change.clone())?;
     let mut replica = AttributedGraph::new(DOCUMENT, PEER + 1, [key.device_id()])?;
     let mut tampered = change.clone();
     tampered.ops = vec![GraphOp::AddNode("pr2".into())];

@@ -34,9 +34,10 @@ fn rejected(reason: TeamDocumentRejection) -> Error {
 }
 
 pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
-    let key = DeviceKey::load_or_create(&KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT))?;
+    let (key, created) =
+        DeviceKey::load_or_create_marked(&KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT))?;
     let local = key.device_id().to_hex();
-    if !store::list_trusted_devices(store)?.contains(&local) {
+    if created || !store::list_trusted_devices(store)?.contains(&local) {
         store::trust_device(store, &local)?;
     }
     Ok(key)

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    DESCRIPTOR_LIMIT_RAISE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
-    WINDOW_BOUNDS_RESTORE_FAILED,
+    DESCRIPTOR_LIMIT_RAISE_FAILED, DEVICE_IDENTITY_UNAVAILABLE, LEGACY_STATE_DISCARDED,
+    LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -91,6 +91,7 @@ fn main() {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),
     };
+    let device_identity = workspace_runtime::team_identity::device_identity(&store);
     let restored_window = store::get_window_bounds(&store);
     let window_store = Arc::clone(&store);
     let mut binding_failures = Vec::new();
@@ -228,6 +229,12 @@ fn main() {
             })
             .detach();
             WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
+            if let Err(error) = device_identity {
+                let detail = Some(error.to_string());
+                messages.update(cx, |messages, cx| {
+                    messages.push(DEVICE_IDENTITY_UNAVAILABLE, detail, cx)
+                });
+            }
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());
                 messages.update(cx, |messages, cx| {

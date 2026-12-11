@@ -130,7 +130,7 @@ impl SignedChange {
         out
     }
 
-    fn sign(
+    pub fn sign(
         key: &DeviceKey,
         document: &str,
         agent: Option<String>,
@@ -176,6 +176,7 @@ impl SignedChange {
 struct LoggedChange {
     change: SignedChange,
     inverse: Vec<GraphOp>,
+    skipped: bool,
 }
 
 pub struct AttributedGraph {
@@ -211,17 +212,6 @@ impl AttributedGraph {
         self.reverted.contains(&id)
     }
 
-    pub fn record(
-        &mut self,
-        key: &DeviceKey,
-        agent: Option<String>,
-        ops: Vec<GraphOp>,
-    ) -> Result<SignedChange> {
-        let change = SignedChange::sign(key, &self.name, agent, ops, None)?;
-        self.apply(change.clone())?;
-        Ok(change)
-    }
-
     pub fn revert(
         &mut self,
         key: &DeviceKey,
@@ -235,6 +225,9 @@ impl AttributedGraph {
             .entries
             .get(&target)
             .ok_or_else(|| rejected(TeamDocumentRejection::UnknownChange))?;
+        if entry.skipped {
+            return Err(rejected(TeamDocumentRejection::AlreadyReverted));
+        }
         let change =
             SignedChange::sign(key, &self.name, agent, entry.inverse.clone(), Some(target))?;
         self.apply(change.clone())?;
@@ -261,7 +254,12 @@ impl AttributedGraph {
             if !self.entries.contains_key(&target) {
                 return Err(rejected(TeamDocumentRejection::UnknownChange));
             }
-            if self.reverted.contains(&target) {
+            let skipped = self.reverted.contains(&target)
+                || self.entries.get(&target).is_some_and(|entry| entry.skipped);
+            if skipped {
+                self.log.push(id);
+                self.entries
+                    .insert(id, LoggedChange { change, inverse: Vec::new(), skipped: true });
                 return Ok(());
             }
         }
@@ -279,7 +277,7 @@ impl AttributedGraph {
             }
         }
         self.log.push(id);
-        self.entries.insert(id, LoggedChange { change, inverse });
+        self.entries.insert(id, LoggedChange { change, inverse, skipped: false });
         Ok(())
     }
 

@@ -1,8 +1,10 @@
 use std::collections::HashSet;
+
 use providers::contract::time::Clock;
 use shared_errors::Error;
 use shared_types::outbox::{
-    OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState, ReplayReport,
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState,
+    ReplayReport,
 };
 use store::{PULL_REQUEST_TABLE, PullRequestRecord, PullRequestState, RecordId};
 

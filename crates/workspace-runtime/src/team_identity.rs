@@ -37,8 +37,10 @@ pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
     let (key, created) =
         DeviceKey::load_or_create_marked(&KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT))?;
     let local = key.device_id().to_hex();
-    if created || !store::list_trusted_devices(store)?.contains(&local) {
+    if created {
         store::trust_device(store, &local)?;
+    } else if !store::list_trusted_devices(store)?.contains(&local) {
+        return Err(rejected(TeamDocumentRejection::UntrustedDevice));
     }
     Ok(key)
 }

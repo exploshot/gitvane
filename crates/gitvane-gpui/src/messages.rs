@@ -5,8 +5,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
+    InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
@@ -959,6 +959,13 @@ impl MessageCentre {
             cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_details(id, cx)),
         )
         .track_focus(&toast.focus)
+        .on_mouse_down(MouseButton::Left, {
+            let focus = toast.focus.clone();
+            cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                window.focus(&focus, cx);
+                this.sync_focus(window, cx);
+            })
+        })
         .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
             this.set_hovered(id, *hovered, window, cx);
         }))

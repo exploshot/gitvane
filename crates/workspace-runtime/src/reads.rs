@@ -1380,9 +1380,10 @@ fn dispatch_read(
             validated(ReadResult::HistorySearch(outcome), &ReadOperation::HistorySearch { request })
         }
         ReadOperation::LocalReviewSnapshot { id } => {
+            let store = review_store(services)?;
             Ok(ReadResult::LocalReviewSnapshot(crate::local_review_quality::read_snapshot(
                 Path::new(path),
-                &review_store(services)?,
+                &store,
                 &id,
             )?))
         }

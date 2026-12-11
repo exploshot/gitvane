@@ -698,6 +698,9 @@ async fn run_pr_configuration(
         })?;
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
     }
+    if !export && let Some(expected_proposal_digest) = expected_proposal_digest {
+        service.approve(identity.clone(), expected_proposal_digest.clone())?;
+    }
     let source = service.read_configuration(&path, &identity, detection_only).await?;
     if let PreviewConfigurationOutcome::Unavailable(reason) = source {
         return configuration_unavailable(name, export, reason);
@@ -722,9 +725,6 @@ async fn run_pr_configuration(
             }
         };
         return Output::new(name, &outcome, format!("{outcome:?}\n"));
-    }
-    if let Some(expected_proposal_digest) = expected_proposal_digest {
-        service.approve(identity.clone(), expected_proposal_digest.clone())?;
     }
     let settings = service.settings(identity)?;
     let view = ConfigurationView { source, settings };

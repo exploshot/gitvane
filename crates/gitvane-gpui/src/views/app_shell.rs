@@ -61,10 +61,10 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    FeedbackView, LocalPullRequestRequested, OfflineStateChanged, PlanStackRequested,
-    ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
-    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
-    SettingsClosed, SettingsView, StatusFooter,
+    FeedbackView, LocalPullRequestRequested, MultiplanReviewRequested, OfflineStateChanged,
+    PlanStackRequested, ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested,
+    RepositoryEvent, RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView,
+    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
@@ -405,6 +405,12 @@ impl AppShell {
             .detach();
             cx.subscribe(&panel, |this, _, event: &ReviewRequested, cx| {
                 this.open_review(event.0.clone(), cx)
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, event: &MultiplanReviewRequested, cx| {
+                if this.navigation.page() == ShellPage::PullRequests {
+                    this.open_review(event.0.clone(), cx)
+                }
             })
             .detach();
         }
@@ -851,6 +857,11 @@ impl AppShell {
         }
         self.navigation.select(page);
         self.show_page(cx);
+        if page != ShellPage::PullRequests
+            && let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned()
+        {
+            panel.update(cx, |panel, _| panel.cancel_pending_review_open());
+        }
         if page == ShellPage::PullRequests {
             self.load_local_pull_requests(cx);
         }

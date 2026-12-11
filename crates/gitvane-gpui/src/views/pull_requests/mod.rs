@@ -149,6 +149,7 @@ pub struct PullRequestPanel {
     graph_bounds: CanvasBounds,
     graph_focus: FocusHandle,
     multiplan_generation: u64,
+    review_open_generation: u64,
     query: String,
     search: Option<SearchInput>,
     nearby_search: Option<SearchInput>,
@@ -200,6 +201,7 @@ impl PullRequestPanel {
             graph_bounds: Rc::new(Cell::new(Rect::default())),
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
+            review_open_generation: 0,
             query: String::new(),
             search: None,
             nearby_search: None,
@@ -853,6 +855,10 @@ impl EventEmitter<OfflineStateChanged> for PullRequestPanel {}
 pub struct ReviewRequested(pub ReviewTarget);
 
 impl EventEmitter<ReviewRequested> for PullRequestPanel {}
+
+pub struct MultiplanReviewRequested(pub ReviewTarget);
+
+impl EventEmitter<MultiplanReviewRequested> for PullRequestPanel {}
 
 pub struct RepositoryActionRequested(pub RepositoryAction);
 

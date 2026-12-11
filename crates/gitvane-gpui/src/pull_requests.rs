@@ -243,10 +243,11 @@ impl PullRequestRuntime {
     ) -> RuntimeFuture<ReviewTarget> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let resolved = resolve_provider_pull_request(&environment, identity.clone()).await?;
+            let remote_id = identity.repository_remote_id.clone();
+            let resolved = resolve_provider_pull_request(&environment, identity).await?;
             Ok(ReviewTarget {
                 connection_id: resolved.connection_id,
-                remote_id: identity.repository_remote_id,
+                remote_id,
                 full_path: resolved.full_path,
                 avatar_origin: AvatarOrigin::for_connection(resolved.kind, &resolved.web_url),
                 web_url: Some(resolved.web_url),

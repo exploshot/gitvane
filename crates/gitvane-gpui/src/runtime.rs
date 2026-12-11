@@ -172,8 +172,8 @@ use workspace_runtime::workdir_files::{
 use crate::jobs::{is_cancelled, retry_superseded};
 use crate::model::{
     AccountViews, FlowDecision, InspectionRequest, Listing, LocalPullRequestDraft, MarkChange,
-    OfflineMarks, PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference,
-    PullRequestCheckoutTarget, RangeSummary, RepositoryData, ReviewMarksSnapshot, ReviewTarget,
+    PageRequest, PreviewRuntimeState, PreviewTarget, ProviderReference, PullRequestCheckoutTarget,
+    RangeSummary, RepositoryData, RepositoryOfflineMarks, ReviewMarksSnapshot, ReviewTarget,
     StackOutcome, StackPlan, commit_range,
 };
 use crate::preview_host::{self, PreviewHost};
@@ -1076,13 +1076,15 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn offline_marks(&self, repository: ProviderRepository) -> RuntimeFuture<OfflineMarks> {
+    pub fn offline_marks(
+        &self,
+        repository: ProviderRepository,
+    ) -> RuntimeFuture<RepositoryOfflineMarks> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_offline_marks(
                 &providers?.environment,
-                &repository.connection_id,
-                &repository.remote_id,
+                vec![(repository.connection_id, repository.remote_id)],
             )
             .await
         })

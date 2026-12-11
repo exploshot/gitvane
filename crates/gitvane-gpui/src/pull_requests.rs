@@ -314,22 +314,7 @@ impl PullRequestRuntime {
         repositories: Vec<(String, String)>,
     ) -> RuntimeFuture<RepositoryOfflineMarks> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move {
-            let mut marks = RepositoryOfflineMarks::new();
-            for (connection_id, remote_id) in repositories {
-                if environment.provider().connected_account_id(&connection_id).await.is_none() {
-                    continue;
-                }
-                match load_offline_marks(&environment, &connection_id, &remote_id).await {
-                    Ok(loaded) => {
-                        marks.entry(connection_id).or_default().insert(remote_id, loaded);
-                    }
-                    Err(Error::RecordNotFound { .. }) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            Ok(marks)
-        })
+        run_on(&self.handle, async move { load_offline_marks(&environment, repositories).await })
     }
 
     pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
@@ -569,37 +554,45 @@ impl PullRequestRuntime {
 
 pub async fn load_offline_marks(
     environment: &ProviderEnvironment,
-    connection_id: &str,
-    remote_id: &str,
-) -> Result<OfflineMarks> {
+    repositories: Vec<(String, String)>,
+) -> Result<RepositoryOfflineMarks> {
     let store = environment.store();
-    let account =
-        environment.provider().connected_account_id(connection_id).await.ok_or_else(|| {
-            Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }
-        })?;
-    let record = find_offline_repository(store, &account, remote_id).await?;
-    let mut marks = OfflineMarks::new();
-    for status in list_pull_request_snapshots(store, record.id.as_str().to_owned()).await? {
-        let mark = marks.entry(status.manifest.key.number).or_default();
-        mark.ready = status.available_offline;
-        mark.synced_at =
-            status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
-    }
-    for (number, entry) in store.list_repository_outbox(record.id).await? {
-        let number = u64::try_from(number)
-            .map_err(|_| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
-        match entry.state {
-            OutboxState::Queued => marks.entry(number).or_default().queued += 1,
-            OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
-                marks.entry(number).or_default().conflicts += 1;
-            }
-            OutboxState::Sending
-            | OutboxState::Uncertain
-            | OutboxState::Conflict(_)
-            | OutboxState::Sent => {}
+    let mut repository_marks = RepositoryOfflineMarks::new();
+    for (connection_id, remote_id) in repositories {
+        let Some(account) = environment.provider().connected_account_id(&connection_id).await
+        else {
+            continue;
+        };
+        let record = match find_offline_repository(store, &account, &remote_id).await {
+            Ok(record) => record,
+            Err(Error::RecordNotFound { .. }) => continue,
+            Err(error) => return Err(error),
+        };
+        let mut marks = OfflineMarks::new();
+        for status in list_pull_request_snapshots(store, record.id.as_str().to_owned()).await? {
+            let mark = marks.entry(status.manifest.key.number).or_default();
+            mark.ready = status.available_offline;
+            mark.synced_at =
+                status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
         }
+        for (number, entry) in store.list_repository_outbox(record.id).await? {
+            let number = u64::try_from(number).map_err(|_| Error::Validation {
+                reason: copy::REPO_PR_NUMBER_INVALID.to_owned(),
+            })?;
+            match entry.state {
+                OutboxState::Queued => marks.entry(number).or_default().queued += 1,
+                OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
+                    marks.entry(number).or_default().conflicts += 1;
+                }
+                OutboxState::Sending
+                | OutboxState::Uncertain
+                | OutboxState::Conflict(_)
+                | OutboxState::Sent => {}
+            }
+        }
+        repository_marks.entry(connection_id).or_default().insert(remote_id, marks);
     }
-    Ok(marks)
+    Ok(repository_marks)
 }
 
 fn review_unresolved() -> Error {

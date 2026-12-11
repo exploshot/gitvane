@@ -153,6 +153,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.outbox-flush",
     "pr.outbox-retry",
     "pr.outbox-discard",
+    "pr.outbox-resolve",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];

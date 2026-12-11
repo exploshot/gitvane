@@ -23,6 +23,7 @@ use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::SpendCaller;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
+use shared_types::outbox::OutboxAnchorResolution;
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::{ProviderMergeMethod, ProviderPullRequestAction};
 use shared_types::pull_request_inbox::{
@@ -183,6 +184,15 @@ pub enum PrCommand {
         #[arg(help = "Idempotency key of the entry")]
         idempotency_key: String,
     },
+    #[command(about = "Re-anchor or send as general one outdated-anchor outbox entry")]
+    OutboxResolve {
+        #[arg(help = "Pull request record id of the entry")]
+        pull_request_id: String,
+        #[arg(help = "Idempotency key of the entry")]
+        idempotency_key: String,
+        #[arg(value_enum, help = "How to resolve the outdated anchor")]
+        resolution: OutboxResolutionArg,
+    },
     #[command(about = "Open a local review thread on a pull request")]
     ThreadOpen {
         #[arg(help = "Pull request number")]
@@ -280,6 +290,21 @@ pub enum PrCommand {
         #[command(flatten)]
         token: TokenArgs,
     },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
+pub enum OutboxResolutionArg {
+    ReAnchor,
+    SendAsGeneral,
+}
+
+impl From<OutboxResolutionArg> for OutboxAnchorResolution {
+    fn from(value: OutboxResolutionArg) -> Self {
+        match value {
+            OutboxResolutionArg::ReAnchor => Self::ReAnchor,
+            OutboxResolutionArg::SendAsGeneral => Self::SendAsGeneral,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum, PartialEq, Eq)]
@@ -965,6 +990,14 @@ fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperati
             PullRequestSnapshotOperation::OutboxDiscard {
                 pull_request_id: pull_request_id.clone(),
                 idempotency_key: idempotency_key.clone(),
+            },
+            TokenArgs::default(),
+        )),
+        PrCommand::OutboxResolve { pull_request_id, idempotency_key, resolution } => Some((
+            PullRequestSnapshotOperation::OutboxResolve {
+                pull_request_id: pull_request_id.clone(),
+                idempotency_key: idempotency_key.clone(),
+                resolution: (*resolution).into(),
             },
             TokenArgs::default(),
         )),

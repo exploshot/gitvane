@@ -325,6 +325,7 @@ impl RepositoryView {
                         view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                 }
+                Ok(()) if !view.repository_pull_requests.admits(generation) => {}
                 Ok(()) => {
                     view.refresh_offline_marks(cx);
                     view.announce_pull_request_notices(cx);
@@ -626,6 +627,7 @@ impl RepositoryView {
             if let Err(error) = held {
                 view.report_operation_error(copy::OUTBOX_REPLAY_FAILED, &error, cx);
             }
+            view.refresh_offline_marks(cx);
         });
     }
 

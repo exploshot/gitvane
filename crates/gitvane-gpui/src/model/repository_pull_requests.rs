@@ -902,6 +902,7 @@ impl RepositoryPullRequestsModel {
 
     pub fn begin_load(&mut self) -> u64 {
         self.repository = None;
+        self.offline.clear();
         self.sync_wanted = false;
         self.state_views.clear();
         self.open_backfill = false;
@@ -1042,6 +1043,7 @@ impl RepositoryPullRequestsModel {
         self.loading = false;
         self.page_failed = false;
         self.repository = None;
+        self.offline.clear();
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.state_views.clear();

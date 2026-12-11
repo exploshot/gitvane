@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use store::{SqlStore, list_team_changes, merge_team_snapshot};
+use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin};
 
 const THREAD_DOCUMENT_PREFIX: &str = "pr-threads";
@@ -55,8 +55,7 @@ pub async fn load_thread_document(
     key: &PullRequestSnapshotKey,
 ) -> Result<ThreadDocument> {
     let name = thread_document_name(key);
-    let peer = store.team_document_peer(key.provider_repository_id.clone(), name.clone()).await?;
-    let document = ThreadDocument::new(peer)?;
+    let document = ThreadDocument::new(fresh_team_document_peer()?)?;
     for update in list_team_changes(store, &name)? {
         document.merge(&update)?;
     }

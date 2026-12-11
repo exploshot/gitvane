@@ -207,6 +207,7 @@ pub use sql::team_docs::{
     append_team_change, list_team_changes, list_trusted_devices, merge_team_snapshot, trust_device,
     untrust_device,
 };
+pub use sql::team_document_peers::fresh_team_document_peer;
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
     ModelPoolBindingLane, PoolTransitionContext,

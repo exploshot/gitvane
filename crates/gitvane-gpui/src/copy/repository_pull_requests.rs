@@ -46,6 +46,7 @@ pub const JOB_LOADING_REPO_PRS: &str = "Loading repository pull requests";
 pub const REPO_PR_LOAD_MORE_FAILED: &str = "Could not load more pull requests";
 pub const JOB_LOADING_MORE_REPO_PRS: &str = "Loading more pull requests";
 pub const OUTBOX_REPLAY_FAILED: &str = "Could not send queued review actions";
+pub const OUTBOX_REPLAY_HELD: &str = "Some queued review actions need attention: they conflict with the pull request or could not be confirmed.";
 pub const JOB_REPLAYING_OUTBOX: &str = "Sending queued review actions";
 pub const JOB_SYNCING_REPO_PRS: &str = "Syncing repository pull requests";
 pub const MESSAGE_SYNC_PAGE_SMALLER_RETRY: &str =

@@ -77,7 +77,7 @@ impl OutboxOperation {
     }
 
     pub fn is_anchored(&self) -> bool {
-        matches!(self, Self::Reply(_) | Self::ReviewDraft { .. })
+        matches!(self, Self::Reply(_))
     }
 
     pub fn embedded_expected_head(&self) -> Option<&str> {

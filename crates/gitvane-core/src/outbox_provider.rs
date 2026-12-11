@@ -15,15 +15,14 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::{
     ProviderService, pull_request_action_on_provider, submit_review_to_provider,
 };
-use crate::review_drafts::{
-    ReviewProviderFuture, apply_review_draft_anchors, plan_review_draft_anchors,
-    reconcile_review_draft_submission_impl, resolve_planned_review_draft_anchors,
-    submit_review_draft_impl,
-};
+use crate::review_drafts::{ReviewProviderFuture, reconcile_review_draft_submission_impl};
 
 const MARKER_OPEN: &str = "<!-- gitvane-outbox:";
 const MARKER_CLOSE: &str = " -->";
 const MARKER_SCAN_PAGES: usize = 20;
+const DRAFT_SUBMISSION_EXPLICIT: &str =
+    "a review draft is submitted by its author, never by replay";
+static REPLAY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 enum Scan {
     Found,
@@ -107,7 +106,11 @@ impl ServiceOutboxProvider<'_> {
                         expected_head: request.expected_head.clone(),
                         expected_base: None,
                         verdict: review_verdict(request.action),
-                        body: marked(&request.body, key),
+                        body: if request.body.is_empty() {
+                            String::new()
+                        } else {
+                            marked(&request.body, key)
+                        },
                         comments: Vec::new(),
                     },
                 )
@@ -129,19 +132,8 @@ impl ServiceOutboxProvider<'_> {
                     SendOutcome::Unconfirmed
                 })
             }
-            OutboxOperation::ReviewDraft { review_draft_id } => {
-                let receipt = submit_review_draft_impl(
-                    self.store,
-                    self.service,
-                    self.clock,
-                    self.draft_request(review_draft_id),
-                )
-                .await?;
-                Ok(if receipt.confirmed {
-                    SendOutcome::Confirmed
-                } else {
-                    SendOutcome::Unconfirmed
-                })
+            OutboxOperation::ReviewDraft { .. } => {
+                Err(Error::Validation { reason: DRAFT_SUBMISSION_EXPLICIT.to_owned() })
             }
         }
     }
@@ -161,6 +153,9 @@ impl ServiceOutboxProvider<'_> {
         let marker = format!("{MARKER_OPEN}{}{MARKER_CLOSE}", entry.idempotency_key);
         match &entry.operation {
             OutboxOperation::ResolveThread(_) | OutboxOperation::PullRequestAction(_) => {
+                Ok(DeliveryPresence::NotDelivered)
+            }
+            OutboxOperation::Review(request) if request.body.is_empty() => {
                 Ok(DeliveryPresence::NotDelivered)
             }
             OutboxOperation::ReviewDraft { review_draft_id } => {
@@ -186,7 +181,12 @@ impl ServiceOutboxProvider<'_> {
             OutboxOperation::Comment(_)
             | OutboxOperation::Reply(_)
             | OutboxOperation::Review(_) => {
-                Ok(match self.scan(|comment| comment.body.contains(&marker)).await? {
+                let connection = self.service.connection(&self.repository.connection_id).await?;
+                let login = connection.account.login.as_str();
+                let found = self
+                    .scan(|comment| comment.author.login == login && comment.body.contains(&marker))
+                    .await?;
+                Ok(match found {
                     Scan::Found => DeliveryPresence::Delivered,
                     Scan::Absent => DeliveryPresence::NotDelivered,
                     Scan::Truncated => DeliveryPresence::Undetermined,
@@ -211,29 +211,23 @@ impl ServiceOutboxProvider<'_> {
                     AnchorFate::Unresolvable
                 })
             }
-            OutboxOperation::ReviewDraft { review_draft_id } => {
-                let plan = plan_review_draft_anchors(self.store, review_draft_id.clone()).await?;
-                if plan.stale_requests().is_empty() {
-                    return Ok(AnchorFate::Resolvable);
-                }
-                let validated = resolve_planned_review_draft_anchors(self.workdir, &plan)?;
-                if !validated.fully_resolved() {
-                    return Ok(AnchorFate::Unresolvable);
-                }
-                apply_review_draft_anchors(self.store, plan, validated, self.clock).await?;
-                Ok(AnchorFate::Resolvable)
-            }
             OutboxOperation::Comment(_)
             | OutboxOperation::ResolveThread(_)
             | OutboxOperation::Review(_)
-            | OutboxOperation::PullRequestAction(_) => Ok(AnchorFate::Resolvable),
+            | OutboxOperation::PullRequestAction(_)
+            | OutboxOperation::ReviewDraft { .. } => Ok(AnchorFate::Resolvable),
         }
     }
 }
 
 impl OutboxProvider for ServiceOutboxProvider<'_> {
     fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
-        Box::pin(self.deliver(entry))
+        Box::pin(async move {
+            match self.deliver(entry).await {
+                Err(Error::Validation { .. }) => Ok(SendOutcome::Rejected),
+                outcome => outcome,
+            }
+        })
     }
 
     fn delivery<'a>(
@@ -271,7 +265,9 @@ pub async fn replay_repository_outbox(
             table: store::PROVIDER_REPOSITORY_TABLE,
             detail: format!("{PROVIDER_REPOSITORY_ABSENT}: {}", repository.full_path),
         })?;
+    let _exclusive = REPLAY_LOCK.lock().await;
     let mut report = ReplayReport::default();
+    let mut first_failure = None;
     for pull_request in store.list_pull_requests(record.id).await? {
         let provider = ServiceOutboxProvider {
             store,
@@ -283,11 +279,17 @@ pub async fn replay_repository_outbox(
             })?,
             workdir,
         };
-        let replayed =
-            replay_outbox(store, &provider, &SystemClock, pull_request.id.as_str()).await?;
-        report.absorb(replayed);
+        match replay_outbox(store, &provider, &SystemClock, pull_request.id.as_str()).await {
+            Ok(replayed) => report.absorb(replayed),
+            Err(failure) => {
+                first_failure.get_or_insert(failure);
+            }
+        }
     }
-    Ok(report)
+    match first_failure {
+        Some(failure) => Err(failure),
+        None => Ok(report),
+    }
 }
 
 const PULL_REQUEST_NUMBER_UNREPRESENTABLE: &str =

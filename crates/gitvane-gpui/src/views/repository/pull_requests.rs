@@ -7,7 +7,7 @@ use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
@@ -592,7 +592,14 @@ impl RepositoryView {
             self.path.clone(),
         );
         self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
-            if let Err(error) = outcome {
+            let held = outcome.and_then(|report| {
+                if report.conflicts.is_empty() && report.uncertain.is_empty() {
+                    Ok(())
+                } else {
+                    Err(Error::Validation { reason: copy::OUTBOX_REPLAY_HELD.to_owned() })
+                }
+            });
+            if let Err(error) = held {
                 view.report_operation_error(copy::OUTBOX_REPLAY_FAILED, &error, cx);
             }
         });

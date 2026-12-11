@@ -80,6 +80,7 @@ pub mod profile_writer;
 pub mod pull_request_checkout;
 pub mod pull_request_inbox_sweep;
 pub mod pull_request_snapshot;
+pub mod pull_request_snapshot_remote;
 pub mod reads;
 pub mod recent_repositories;
 pub mod remote_codec;

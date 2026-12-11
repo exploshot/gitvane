@@ -2,23 +2,33 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use providers::contract::auth::ApiToken;
 use providers::contract::dto::ChangeRequest;
 use providers::contract::identity;
 use providers::contract::time::{Clock, SystemClock};
 use providers::review_repository::ReviewRepositoryIdentity;
+use providers::transport::SpendCaller;
 use providers::transport::conditional::ConditionalFetch;
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
+use shared_types::outbox::{OutboxEntry, ReplayReport};
+use shared_types::provider::ProviderRepository;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
-    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, run_pull_request_snapshot_sync,
+    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
+    run_pull_request_snapshot_sync,
+};
+use workspace_runtime::pull_request_snapshot_remote::{
+    PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
 
 use crate::cli_provider::{HeadlessConnection, LinkedAccount};
+use crate::outbox_provider::replay_repository_outbox;
 use crate::provider_adapter::Adapter;
+use crate::provider_environment::ProviderEnvironment;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
 use crate::stack_submission::SubmissionConnection;
 
@@ -41,6 +51,107 @@ pub struct SnapshotSyncTarget {
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
     pub connection: Arc<HeadlessConnection>,
+}
+
+pub struct SnapshotServiceTarget {
+    pub scheduler: GitScheduler,
+    pub app_data_dir: PathBuf,
+    pub store: Arc<store::SqlStore>,
+}
+
+pub async fn execute_snapshot_operation(
+    target: SnapshotServiceTarget,
+    linked: &LinkedAccount,
+    token: Option<ApiToken>,
+    operation: PullRequestSnapshotOperation,
+) -> Result<PullRequestSnapshotResult, Error> {
+    match operation {
+        PullRequestSnapshotOperation::Sync { number } => {
+            sync_snapshots(target, linked, token, number)
+                .await
+                .map(PullRequestSnapshotResult::Synced)
+        }
+        PullRequestSnapshotOperation::List => {
+            list_snapshots(&target.store, linked).await.map(PullRequestSnapshotResult::List)
+        }
+        PullRequestSnapshotOperation::OutboxList => list_repository_outbox(&target.store, linked)
+            .await
+            .map(PullRequestSnapshotResult::OutboxList),
+        PullRequestSnapshotOperation::OutboxFlush => flush_repository_outbox(target.store, linked)
+            .await
+            .map(PullRequestSnapshotResult::OutboxFlushed),
+    }
+}
+
+pub async fn list_snapshots(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+) -> Result<Vec<PullRequestSnapshotStatus>, Error> {
+    let repository = linked.cached_repository(store).await?;
+    list_pull_request_snapshots(store, repository.id.as_str().to_owned()).await
+}
+
+pub async fn sync_snapshots(
+    target: SnapshotServiceTarget,
+    linked: &LinkedAccount,
+    token: Option<ApiToken>,
+    number: Option<u64>,
+) -> Result<Vec<PullRequestSnapshotStatus>, Error> {
+    let numbers = match number {
+        Some(number) => vec![number],
+        None => list_snapshots(&target.store, linked)
+            .await?
+            .into_iter()
+            .map(|status| status.manifest.key.number)
+            .collect(),
+    };
+    let connection = Arc::new(linked.connect(token)?);
+    let mut synced = Vec::with_capacity(numbers.len());
+    for number in numbers {
+        synced.push(
+            sync_pull_request_impl(
+                SnapshotSyncTarget {
+                    scheduler: target.scheduler.clone(),
+                    app_data_dir: target.app_data_dir.clone(),
+                    store: Arc::clone(&target.store),
+                    connection: Arc::clone(&connection),
+                },
+                linked,
+                number,
+            )
+            .await?,
+        );
+    }
+    Ok(synced)
+}
+
+pub async fn list_repository_outbox(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+) -> Result<Vec<OutboxEntry>, Error> {
+    let repository = linked.cached_repository(store).await?;
+    let mut entries = Vec::new();
+    for pull_request in store.list_pull_requests(repository.id).await? {
+        entries.extend(store.list_outbox(pull_request.id.as_str().to_owned()).await?);
+    }
+    Ok(entries)
+}
+
+pub async fn flush_repository_outbox(
+    store: Arc<store::SqlStore>,
+    linked: &LinkedAccount,
+) -> Result<ReplayReport, Error> {
+    let repository = linked.cached_repository(&store).await?;
+    let account = &linked.profile.account;
+    let provider_repository = ProviderRepository {
+        connection_id: account.connection_id.clone(),
+        remote_id: repository.remote_repository_id,
+        web_url: format!("{}/{}", account.web_origin.trim_end_matches('/'), repository.full_path),
+        full_path: repository.full_path,
+        can_write: true,
+    };
+    let environment = ProviderEnvironment::from_store(store, SpendCaller::Cli)?;
+    replay_repository_outbox(&environment, provider_repository, linked.account.id.as_str()).await
 }
 
 pub async fn sync_pull_request_impl(

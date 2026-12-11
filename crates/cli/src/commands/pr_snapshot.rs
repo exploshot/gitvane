@@ -1,25 +1,34 @@
 use std::sync::Arc;
 
-use gitvane_core::cli_provider::{HeadlessConnection, LinkedAccount};
+use gitvane_core::cli_provider::LinkedAccount;
 use gitvane_core::pull_request_snapshots::{
-    SnapshotSyncTarget, snapshot_key, sync_pull_request_impl,
+    SnapshotServiceTarget, execute_snapshot_operation, snapshot_key, sync_snapshots,
 };
+use providers::contract::auth::ApiToken;
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
+use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
 use workspace_runtime::pull_request_snapshot::{
-    list_pull_request_snapshots, pin_pull_request_snapshot, read_pull_request_snapshot,
-    unpin_pull_request_snapshot,
+    pin_pull_request_snapshot, read_pull_request_snapshot, unpin_pull_request_snapshot,
+};
+use workspace_runtime::pull_request_snapshot_remote::{
+    PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
 
+use crate::commands::pr::linked_account;
+use crate::commands::transport::TokenArgs;
 use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::target::Local;
+use crate::target::{Local, Target};
 
 const PIN_COMMAND: &str = "pr.pin";
 const UNPIN_COMMAND: &str = "pr.unpin";
 const SNAPSHOT_COMMAND: &str = "pr.snapshot";
 const SNAPSHOT_LIST_COMMAND: &str = "pr.snapshot-list";
+const SNAPSHOT_SYNC_COMMAND: &str = "pr.snapshot-sync";
+const OUTBOX_LIST_COMMAND: &str = "pr.outbox-list";
+const OUTBOX_FLUSH_COMMAND: &str = "pr.outbox-flush";
 const NOT_PINNED: &str = "pull request is not pinned";
 const UNPINNED_TEXT: &str = "pull request unpinned\n";
 const ALREADY_UNPINNED_TEXT: &str = "pull request was not pinned\n";
@@ -54,7 +63,7 @@ pub async fn pin(
     local: &Local,
     store: &Arc<store::SqlStore>,
     linked: &LinkedAccount,
-    connection: HeadlessConnection,
+    token: Option<ApiToken>,
     number: u64,
 ) -> Result<Output, Failure> {
     let key = snapshot_key(linked, store, number).await?;
@@ -65,18 +74,77 @@ pub async fn pin(
         SystemClock.unix_seconds()?,
     )
     .await?;
-    let manifest = sync_pull_request_impl(
-        SnapshotSyncTarget {
-            scheduler: local.scheduler().clone(),
-            app_data_dir: data_dir::app_data_dir()?,
-            store: Arc::clone(store),
-            connection: Arc::new(connection),
-        },
-        linked,
-        number,
+    let synced = sync_snapshots(service_target(local, store)?, linked, token, Some(number)).await?;
+    Output::new(PIN_COMMAND, &synced, synced.iter().map(manifest_text).collect())
+}
+
+fn service_target(
+    local: &Local,
+    store: &Arc<store::SqlStore>,
+) -> Result<SnapshotServiceTarget, Failure> {
+    Ok(SnapshotServiceTarget {
+        scheduler: local.scheduler().clone(),
+        app_data_dir: data_dir::app_data_dir()?,
+        store: Arc::clone(store),
+    })
+}
+
+fn outbox_text(entries: &[OutboxEntry]) -> String {
+    entries
+        .iter()
+        .map(|entry| {
+            format!("{} {} {:?}\n", entry.pull_request_id, entry.idempotency_key, entry.state)
+        })
+        .collect()
+}
+
+fn replay_text(report: &ReplayReport) -> String {
+    format!(
+        "sent {} conflicts {} uncertain {}\n",
+        report.sent.len(),
+        report.conflicts.len(),
+        report.uncertain.len()
     )
-    .await?;
-    Output::new(PIN_COMMAND, &manifest, manifest_text(&manifest))
+}
+
+fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
+    match result {
+        PullRequestSnapshotResult::Synced(statuses) => Output::new(
+            SNAPSHOT_SYNC_COMMAND,
+            &statuses,
+            statuses.iter().map(manifest_text).collect(),
+        ),
+        PullRequestSnapshotResult::List(statuses) => Output::new(
+            SNAPSHOT_LIST_COMMAND,
+            &statuses,
+            statuses.iter().map(manifest_text).collect(),
+        ),
+        PullRequestSnapshotResult::OutboxList(entries) => {
+            Output::new(OUTBOX_LIST_COMMAND, &entries, outbox_text(&entries))
+        }
+        PullRequestSnapshotResult::OutboxFlushed(report) => {
+            Output::new(OUTBOX_FLUSH_COMMAND, &report, replay_text(&report))
+        }
+    }
+}
+
+pub async fn operate(
+    target: &Target,
+    operation: PullRequestSnapshotOperation,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let result = match target {
+        Target::Remote(_) => target.pull_request_snapshot(operation).await?,
+        Target::Local(_) => {
+            let local = target.local()?;
+            let store = crate::commands::pr::sql_store()?;
+            let linked = linked_account(&store, local).await?;
+            let token = token.provider_token(&linked.profile)?;
+            execute_snapshot_operation(service_target(local, &store)?, &linked, token, operation)
+                .await?
+        }
+    };
+    result_output(result)
 }
 
 pub async fn unpin(
@@ -93,27 +161,13 @@ pub async fn unpin(
 pub async fn snapshot(
     store: &store::SqlStore,
     linked: &LinkedAccount,
-    number: Option<u64>,
+    number: u64,
 ) -> Result<Output, Failure> {
-    match number {
-        Some(number) => {
-            let manifest =
-                read_pull_request_snapshot(store, snapshot_key(linked, store, number).await?)
-                    .await?
-                    .ok_or_else(|| Error::RecordNotFound {
-                        table: store::PULL_REQUEST_SNAPSHOT_TABLE,
-                        detail: NOT_PINNED.to_owned(),
-                    })?;
-            Output::new(SNAPSHOT_COMMAND, &manifest, manifest_text(&manifest))
-        }
-        None => {
-            let manifests = list_pull_request_snapshots(
-                store,
-                linked.cached_repository(store).await?.id.as_str().to_owned(),
-            )
-            .await?;
-            let text = manifests.iter().map(manifest_text).collect();
-            Output::new(SNAPSHOT_LIST_COMMAND, &manifests, text)
-        }
-    }
+    let manifest = read_pull_request_snapshot(store, snapshot_key(linked, store, number).await?)
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+            detail: NOT_PINNED.to_owned(),
+        })?;
+    Output::new(SNAPSHOT_COMMAND, &manifest, manifest_text(&manifest))
 }

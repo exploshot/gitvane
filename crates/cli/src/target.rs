@@ -50,6 +50,7 @@ use workspace_runtime::{
         MutationAdmission, MutationOperation, MutationResult, execute_admitted_guarded_mutation,
         execute_guarded_mutation,
     },
+    pull_request_snapshot_remote::{PullRequestSnapshotOperation, PullRequestSnapshotResult},
     reads::{ReadOperation, ReadResult, ReadServices, execute_read},
     repository_leases::RepositoryLeaseHandoff,
     repository_operation::{
@@ -87,6 +88,7 @@ const TRANSPORT_COMMAND: &str = "transport";
 const AGENT_RUN_COMMAND: &str = "agent run";
 const FLOW_COMMAND: &str = "flow";
 const CHECKS_COMMAND: &str = "checks";
+const PR_SNAPSHOT_COMMAND: &str = "pr.snapshot";
 const CONFLICT_DISPATCH_COMMAND: &str = "agent conflict dispatch";
 const JOB_PROGRESS_COMMAND: &str = "job.progress";
 const JOB_NOT_FOUND_CODE: &str = "job_not_found";
@@ -661,6 +663,26 @@ impl Target {
                         Ok(result)
                     }
                     _ => Err(result_mismatch(CHECKS_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn pull_request_snapshot(
+        &self,
+        operation: PullRequestSnapshotOperation,
+    ) -> Result<PullRequestSnapshotResult, Failure> {
+        match self {
+            Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+            Self::Remote(remote) => {
+                match remote
+                    .request(RepositoryOperation::PullRequestSnapshot(operation.clone()))
+                    .await?
+                {
+                    RepositoryResult::PullRequestSnapshot(result) if result.matches(&operation) => {
+                        Ok(result)
+                    }
+                    _ => Err(result_mismatch(PR_SNAPSHOT_COMMAND)),
                 }
             }
         }

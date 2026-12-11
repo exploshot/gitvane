@@ -6,6 +6,9 @@ use crate::jobs::JobLane;
 use crate::live_control::{LiveOperation, LiveResult};
 use crate::local_check_remote::{LocalCheckOperation, LocalCheckResult};
 use crate::mutations::{MutationOperation, MutationResult};
+use crate::pull_request_snapshot_remote::{
+    PullRequestSnapshotOperation, PullRequestSnapshotResult,
+};
 use crate::reads::{ReadOperation, ReadResult};
 use crate::transport::{TransportOperation, TransportResult};
 use serde::{Deserialize, Serialize};
@@ -49,6 +52,7 @@ pub enum RepositoryOperation {
     AgentRun(AgentRunOperation),
     Flow(FlowOperation),
     LocalCheck(LocalCheckOperation),
+    PullRequestSnapshot(PullRequestSnapshotOperation),
     LiveControl(LiveOperation),
     #[serde(rename_all = "camelCase")]
     ConflictDispatch {
@@ -76,6 +80,7 @@ pub enum RepositoryResult {
     AgentRun(AgentRunResult),
     Flow(FlowResult),
     LocalCheck(LocalCheckResult),
+    PullRequestSnapshot(PullRequestSnapshotResult),
     LiveControl(LiveResult),
     ConflictDispatch(AgentRun),
 }
@@ -99,6 +104,7 @@ impl RpcOperation for RepositoryOperation {
             Self::AgentRun(_) => RpcMethod::RepositoryAgentRun,
             Self::Flow(operation) => operation.method(),
             Self::LocalCheck(operation) => operation.method(),
+            Self::PullRequestSnapshot(operation) => operation.method(),
             Self::LiveControl(operation) => operation.method(),
             Self::ConflictDispatch { .. } => RpcMethod::RepositoryConflictDispatch,
         }
@@ -108,6 +114,7 @@ impl RpcOperation for RepositoryOperation {
             Self::LiveControl(operation) => operation.interrupted_outcome_unknown(),
             Self::Flow(operation) => operation.interrupted_outcome_unknown(),
             Self::LocalCheck(operation) => operation.interrupted_outcome_unknown(),
+            Self::PullRequestSnapshot(operation) => operation.interrupted_outcome_unknown(),
             _ => true,
         }
     }
@@ -210,6 +217,10 @@ impl RepositoryResult {
             (Self::LocalCheck(result), RepositoryOperation::LocalCheck(operation)) => {
                 result.matches(operation)
             }
+            (
+                Self::PullRequestSnapshot(result),
+                RepositoryOperation::PullRequestSnapshot(operation),
+            ) => result.matches(operation),
             (Self::LiveControl(result), RepositoryOperation::LiveControl(operation)) => {
                 result.matches(operation)
             }

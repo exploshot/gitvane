@@ -145,6 +145,10 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.request-reviewers",
     "pr.labels",
     "pr.checkout",
+    "pr.pin",
+    "pr.unpin",
+    "pr.snapshot-sync",
+    "pr.outbox-flush",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];

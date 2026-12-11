@@ -64,7 +64,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use gitvane_core::cli_provider::resolve_linked_account;
 use gitvane_core::live_jobs::LiveJobController;
+use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, execute_snapshot_operation};
+use gitvane_core::repository_provider_links::repository_link_discovery;
 use providers_remote::{
     Cancellation, CloneProgressReceiver, CloneProgressSink, InvalidationDiscontinuitySource,
     InvalidationReceiver, InvalidationSink, ReadHandler, TerminalReceipt, WorkerFrameReceiver,
@@ -1947,6 +1950,37 @@ impl DaemonReadBinding {
         Ok(RepositoryResult::LocalCheck(result))
     }
 
+    async fn execute_pull_request_snapshot(
+        &self,
+        request: RpcRequest<RepositoryOperation>,
+        cancellation: Cancellation,
+    ) -> Result<RepositoryResult> {
+        let (session, grant) = self.grant(&request)?;
+        let operation_guard = GrantOperation::begin(Arc::clone(&grant))?;
+        self.scope.validate_repository_admission(&grant.admission)?;
+        let stop =
+            RequestStop { job: job_id(&session, &request.id.value().to_string()), cancellation };
+        let RepositoryOperation::PullRequestSnapshot(operation) = request.params else {
+            return Err(refusal(SESSION_REFUSED));
+        };
+        stop.checkpoint()?;
+        let store = self.flow_store().await?;
+        stop.checkpoint()?;
+        self.scope.validate_repository_admission(&grant.admission)?;
+        operation_guard.checkpoint()?;
+        let discovery =
+            repository_link_discovery(grant.admission.canonical(), grant.admission.common())?;
+        let linked = resolve_linked_account(&store, discovery).await?;
+        let target = SnapshotServiceTarget {
+            scheduler: self.scheduler.clone(),
+            app_data_dir: self.data_dir.clone(),
+            store,
+        };
+        execute_snapshot_operation(target, &linked, None, operation)
+            .await
+            .map(RepositoryResult::PullRequestSnapshot)
+    }
+
     async fn execute_flow(
         &self,
         request: RpcRequest<RepositoryOperation>,
@@ -3150,6 +3184,9 @@ impl ReadHandler for DaemonReadBinding {
         if matches!(request.params, RepositoryOperation::LocalCheck(_)) {
             return Box::pin(self.execute_local_check(request, cancellation)).await;
         }
+        if matches!(request.params, RepositoryOperation::PullRequestSnapshot(_)) {
+            return Box::pin(self.execute_pull_request_snapshot(request, cancellation)).await;
+        }
         if matches!(request.params, RepositoryOperation::Flow(_)) {
             return Box::pin(self.execute_flow(request, cancellation)).await;
         }
@@ -3478,9 +3515,9 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
-                RepositoryOperation::Flow(_) | RepositoryOperation::LocalCheck(_) => {
-                    Err(refusal(SESSION_REFUSED))
-                }
+                RepositoryOperation::Flow(_)
+                | RepositoryOperation::LocalCheck(_)
+                | RepositoryOperation::PullRequestSnapshot(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::ConflictDispatch { .. } => Err(refusal(SESSION_REFUSED)),
             }
         };

@@ -1,6 +1,8 @@
 use providers::contract::time::Clock;
 use shared_errors::Error;
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
+use shared_types::outbox::{
+    OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState, ReplayReport,
+};
 use store::{PULL_REQUEST_TABLE, PullRequestRecord, PullRequestState, RecordId};
 
 use crate::review_drafts::ReviewProviderFuture;
@@ -33,21 +35,6 @@ pub trait OutboxProvider {
         entry: &'a OutboxEntry,
         current_head: &'a str,
     ) -> ReviewProviderFuture<'a, AnchorFate>;
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct ReplayReport {
-    pub sent: Vec<String>,
-    pub conflicts: Vec<(String, OutboxConflictReason)>,
-    pub uncertain: Vec<String>,
-}
-
-impl ReplayReport {
-    pub fn absorb(&mut self, other: Self) {
-        self.sent.extend(other.sent);
-        self.conflicts.extend(other.conflicts);
-        self.uncertain.extend(other.uncertain);
-    }
 }
 
 const PULL_REQUEST_ABSENT: &str = "outbox replay found no synced pull request";

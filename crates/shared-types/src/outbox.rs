@@ -108,3 +108,19 @@ pub struct OutboxEntry {
     pub state: OutboxState,
     pub enqueued_at: i64,
 }
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplayReport {
+    pub sent: Vec<String>,
+    pub conflicts: Vec<(String, OutboxConflictReason)>,
+    pub uncertain: Vec<String>,
+}
+
+impl ReplayReport {
+    pub fn absorb(&mut self, other: Self) {
+        self.sent.extend(other.sent);
+        self.conflicts.extend(other.conflicts);
+        self.uncertain.extend(other.uncertain);
+    }
+}

@@ -125,7 +125,7 @@ fn label_width(label: &str) -> f32 {
     label.chars().count() as f32 * theme::CANVAS_LABEL_CHAR_PX + 2.0 * theme::SPACE_4_PX
 }
 
-fn edge_label(label: &str, at: Point2) -> Div {
+fn edge_label(label: &str, width: f32, at: Point2) -> Div {
     let palette = theme::palette();
     div()
         .absolute()
@@ -139,6 +139,7 @@ fn edge_label(label: &str, at: Point2) -> Div {
         .child(
             div()
                 .flex_none()
+                .min_w(px(width))
                 .whitespace_nowrap()
                 .px(px(theme::SPACE_4_PX))
                 .radius_sm()
@@ -431,7 +432,7 @@ pub fn canvas_layers(
                 let start = viewport.to_screen(at);
                 let (width, height) = (label_width(label), theme::CANVAS_LABEL_HEIGHT_PX);
                 obstacles.push(Rect::new(start.0, start.1 - height * HALF, width, height));
-                pinned.push(edge_label(label, (start.0 + width * HALF, start.1)));
+                pinned.push(edge_label(label, width, (start.0 + width * HALF, start.1)));
             }
             (Some(label), None, true) => {
                 routed.push((screen, label, edge.lit || edge.dash.is_none()))
@@ -448,7 +449,7 @@ pub fn canvas_layers(
     let labels: Vec<Div> = routed
         .iter()
         .zip(placements)
-        .filter_map(|((_, label, _), at)| Some(edge_label(label, at?)))
+        .filter_map(|((_, label, _), at)| Some(edge_label(label, label_width(label), at?)))
         .collect();
     div()
         .absolute()

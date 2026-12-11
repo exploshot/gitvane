@@ -282,8 +282,12 @@ impl LinkedAccount {
         Ok(detail)
     }
 
-    pub fn connect(&self, token: Option<ApiToken>) -> Result<HeadlessConnection> {
-        HeadlessConnection::open(&self.profile, token)
+    pub fn connect(
+        &self,
+        token: Option<ApiToken>,
+        caller: SpendCaller,
+    ) -> Result<HeadlessConnection> {
+        HeadlessConnection::open(&self.profile, token, caller)
     }
 
     pub async fn sync(
@@ -507,7 +511,11 @@ pub struct HeadlessConnection {
 }
 
 impl HeadlessConnection {
-    pub fn open(profile: &ProviderProfile, token: Option<ApiToken>) -> Result<Self> {
+    pub fn open(
+        profile: &ProviderProfile,
+        token: Option<ApiToken>,
+        caller: SpendCaller,
+    ) -> Result<Self> {
         let credential = match token {
             Some(supplied) => AdapterCredential::Supplied(supplied),
             None => AdapterCredential::Token(provider_adapter::headless_token(
@@ -515,7 +523,7 @@ impl HeadlessConnection {
                 &OsApiCredentialStore,
             )?),
         };
-        let restored = provider_adapter::restore_adapter(profile, credential, SpendCaller::Cli)?;
+        let restored = provider_adapter::restore_adapter(profile, credential, caller)?;
         let can_review = provider_adapter::review_permitted(
             restored.adapter.scope().instance().kind(),
             profile.oauth.as_ref().map(|grant| grant.scopes.as_slice()),

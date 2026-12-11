@@ -82,7 +82,7 @@ pub async fn execute_snapshot_operation(
 ) -> Result<PullRequestSnapshotResult, Error> {
     match operation {
         PullRequestSnapshotOperation::Sync { number } => {
-            sync_snapshots(target, linked, token, number)
+            sync_snapshots(target, linked, token, caller, number)
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
@@ -95,7 +95,7 @@ pub async fn execute_snapshot_operation(
                 SystemClock.unix_seconds()?,
             )
             .await?;
-            sync_snapshots(target, linked, token, Some(number))
+            sync_snapshots(target, linked, token, caller, Some(number))
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
@@ -209,6 +209,7 @@ pub async fn sync_snapshots(
     target: SnapshotServiceTarget,
     linked: &LinkedAccount,
     token: Option<ApiToken>,
+    caller: SpendCaller,
     number: Option<u64>,
 ) -> Result<SnapshotSyncReport, Error> {
     let explicit = number.is_some();
@@ -221,7 +222,7 @@ pub async fn sync_snapshots(
             .map(|status| status.manifest.key.number)
             .collect(),
     };
-    let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token)?);
+    let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token, caller)?);
     let mut report = SnapshotSyncReport::default();
     for number in numbers {
         let synced = sync_pull_request_impl(

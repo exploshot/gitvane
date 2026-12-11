@@ -22,8 +22,9 @@ pub(crate) use hover_card::{
 };
 pub use pull_request_commands::{pull_request_command_work, spawn_pull_request_command};
 pub use pull_requests::{
-    AccountsRestored, AccountsSettingsRequested, LocalPullRequestRequested, OfflineStateChanged,
-    PlanStackRequested, PullRequestPanel, RepositoryActionRequested, ReviewRequested,
+    AccountsRestored, AccountsSettingsRequested, LocalPullRequestRequested,
+    MultiplanReviewRequested, OfflineStateChanged, PlanStackRequested, PullRequestPanel,
+    RepositoryActionRequested, ReviewRequested,
 };
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use review::{ReviewEvent, ReviewView};

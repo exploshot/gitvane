@@ -30,7 +30,8 @@ fn edge_label(
         (Some(blocker), false) if unmerged.contains(blocker.id.as_str()) => {
             copy::multiplan_edge_blocked(&rationale, &blocker.key)
         }
-        (Some(_), false) | (Some(_), true) | (None, false) | (None, true) => rationale,
+        (None, false) => copy::multiplan_edge_blocker_unknown(&rationale),
+        (Some(_), false) | (Some(_), true) | (None, true) => rationale,
     }
 }
 

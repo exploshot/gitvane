@@ -3,7 +3,9 @@ use std::sync::Arc;
 use git2::{Oid, Repository, Signature, Time};
 use tempfile::TempDir;
 use workspace_runtime::branch_review::BranchReview;
-use workspace_runtime::{GrantSource, RepositoryScope, repository_identity_from_directory};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const BRANCH: &str = "feature";
 const BRANCH_REF: &str = "refs/heads/feature";

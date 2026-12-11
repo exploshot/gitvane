@@ -29,6 +29,9 @@ const MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES: usize = 128;
 const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
 const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
 const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
+const MAX_LOCAL_REVIEW_THREADS: usize = 64;
+const MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD: usize = 32;
+const MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES: usize = 2 * 1024;
 const PREVIOUS_SCHEMA_VERSION: u32 = 1;
 const LEGACY_THREADS_SCHEMA_VERSION: u32 = 2;
 const SCHEMA_VERSION: u32 = 3;
@@ -745,6 +748,11 @@ pub fn migrate_local_pull_request_manifest(
         }
         Err(ReadFailure::Unexpected(error)) => return Err(error),
     };
+    if current.manifest.state != STATE_OPEN {
+        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
+            LocalPullRequestAdvanceRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState),
+        ));
+    }
     let Some(revision) = current.manifest.revision.checked_add(1) else {
         return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
             LocalPullRequestAdvanceRefusal::RevisionExhausted,
@@ -903,7 +911,7 @@ fn validate_review_id(value: &str) -> Result<(), Error> {
 
 fn validate_comment(comment: &LocalReviewComment) -> Result<(), Error> {
     validate_review_id(&comment.id)?;
-    if comment.body.len() > team_docs::MAX_COMMENT_BODY_BYTES
+    if comment.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES
         || comment.body.is_empty()
         || comment.body.as_bytes().contains(&0)
         || comment.created_at < 0
@@ -921,7 +929,7 @@ fn validate_comment(comment: &LocalReviewComment) -> Result<(), Error> {
 }
 
 fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
-    if threads.len() > team_docs::MAX_REVIEW_THREADS {
+    if threads.len() > MAX_LOCAL_REVIEW_THREADS {
         return Err(Error::Validation { reason: "local review thread limit exceeded".to_string() });
     }
     let mut thread_ids = std::collections::BTreeSet::new();
@@ -949,7 +957,8 @@ fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
                 reason: "duplicate local review thread id".to_string(),
             });
         }
-        if thread.comments.is_empty() || thread.comments.len() > team_docs::MAX_COMMENTS_PER_THREAD
+        if thread.comments.is_empty()
+            || thread.comments.len() > MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD
         {
             return Err(Error::Validation {
                 reason: "local review comment count is invalid".to_string(),

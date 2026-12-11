@@ -92,17 +92,21 @@ pub(crate) fn migrated_revision_oid(
     path: &str,
     id: &git_engine::LocalPullRequestId,
     record: &git_engine::LocalPullRequest,
-) -> String {
+) -> Result<String> {
     match git_engine::migrate_local_pull_request_manifest(
         path,
         id,
         &record.revision_oid,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
-    ) {
-        Ok(git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated)) => {
-            migrated.revision_oid
+    )? {
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(migrated) => {
+            Ok(migrated.revision_oid)
         }
-        _ => record.revision_oid.clone(),
+        git_engine::AdvanceLocalPullRequestHeadOutcome::Refused(refusal) => {
+            Err(Error::Validation {
+                reason: format!("local pull request migration refused: {refusal:?}"),
+            })
+        }
     }
 }
 

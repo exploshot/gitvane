@@ -34,8 +34,9 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals,
-    author_picture, author_text, change_pill, row_detail, row_head, updated_ago,
+    OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, RepositoryOfflineMarks,
+    TeamScope, ViewerSignals, author_picture, author_text, change_pill, row_detail, row_head,
+    updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -1139,9 +1140,14 @@ impl RepositoryPullRequestsModel {
         })
     }
 
-    pub fn set_offline(&mut self, repository: &ProviderRepository, marks: OfflineMarks) {
-        if self.is_linked_to(repository) {
-            self.offline = marks;
+    pub fn set_offline(&mut self, target: &ProviderRepository, mut marks: RepositoryOfflineMarks) {
+        if self.is_linked_to(target) {
+            let remotes = marks.remove(&target.connection_id);
+            self.offline = remotes
+                .and_then(|mut m| m.remove(&target.remote_id))
+                .into_iter()
+                .flatten()
+                .collect();
         }
     }
 

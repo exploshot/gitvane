@@ -419,8 +419,8 @@ impl MultiplanGraphView {
         self.nodes.iter()
     }
 
-    pub fn node_opacity(&self, slot: usize) -> f32 {
-        self.opacity.get(slot).map_or(1.0, |value| *value)
+    pub fn node_opacity(&self, slot: usize) -> Option<f32> {
+        self.opacity.get(slot).copied()
     }
 
     fn translated(&self, delta: Point2) -> Self {
@@ -558,7 +558,8 @@ impl MultiplanGraphView {
                 Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
             })
             .transpose()?;
-        Ok(Self { nodes, scene, opacity: Vec::new(), path_line, cycle_line })
+        let opacity = vec![1.0; nodes.len()];
+        Ok(Self { nodes, scene, opacity, path_line, cycle_line })
     }
 }
 

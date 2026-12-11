@@ -129,7 +129,7 @@ fn programme_page(
         Some(frame) => frame,
         None => &view.graph,
     };
-    let empty = view.graph.nodes().next().is_none() && tab.lens == MultiplanLens::All;
+    let empty = view.graph.nodes().next().is_none() && tab.lens == MultiplanLens::All && editable;
     let editor = (tab.popover == Some(MultiplanPopover::Window))
         .then(|| window_editor(tab, on).into_any_element());
     let add = |kind| add_popover(kind, tab, handlers.nearby_search, on);
@@ -272,7 +272,7 @@ fn dependencies(
             rect,
             viewport.scale,
             detail,
-            view.node_opacity(slot),
+            view.node_opacity(slot)?,
         ))
     });
     let body = canvas_layers(viewport, scene, None, cards, bounds, on_canvas, false)

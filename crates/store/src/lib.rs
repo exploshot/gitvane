@@ -303,8 +303,8 @@ pub use sql::agent_tooling::{
 pub use sql::flow_executions::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES};
 pub use sql::microvm::{MicroVmRecord, NewMicroVmRecord};
 pub use sql::multiplan::{
-    delete_multiplan, list_multiplan_revisions, list_multiplans, load_multiplan,
-    load_multiplan_at_revision, multiplan_prs_for_repository, pr_content_hash,
+    delete_multiplan, list_multiplan_revision_numbers, list_multiplan_revisions, list_multiplans,
+    load_multiplan, load_multiplan_at_revision, multiplan_prs_for_repository, pr_content_hash,
     question_content_hash, refresh_multiplan_content_hashes, save_multiplan_at_revision,
     validate_multiplan_build_window, with_multiplan_merge_guard, with_multiplan_revision_guard,
 };

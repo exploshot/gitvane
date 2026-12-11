@@ -6,7 +6,7 @@ use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
 use super::{PullRequestPanel, RepositoryActionRequested};
-use crate::atoms::{SliderRange, slider_state, sync_slider};
+use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::tracked_view;
@@ -245,13 +245,13 @@ impl PullRequestPanel {
         let current = self.multiplan.revision_index().filter(|_| total > 1)?;
         let line = self.multiplan.revision_line()?;
         let entity = cx.entity();
-        let state = slider_state(
+        let state = released_slider_state(
             prefixed_id(MULTIPLAN_REVISION_SLIDER_ID, &total.to_string()),
             SliderRange { min: 0.0, max: (total - 1) as f32, step: 1.0 },
             current as f32,
-            Some(Rc::new(move |chosen, cx| {
+            Rc::new(move |chosen, cx| {
                 entity.update(cx, |panel, cx| panel.select_revision(chosen as usize, cx))
-            })),
+            }),
             window,
             cx,
         );
@@ -407,6 +407,9 @@ impl PullRequestPanel {
     }
 
     pub(super) fn pick_multiplan_pr(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.multiplan.read_only() {
+            return;
+        }
         if let Err(error) = self.multiplan.select_approval_pr(id) {
             self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
         } else {

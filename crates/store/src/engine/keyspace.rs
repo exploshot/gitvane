@@ -280,6 +280,10 @@ impl RecordKey {
         Some(u64::from_be_bytes(*tail))
     }
 
+    pub fn trailing_i64(&self) -> Option<i64> {
+        self.trailing_u64().map(|raw| (raw ^ (1 << (u64::BITS - 1))).cast_signed())
+    }
+
     pub fn from_encoded(bytes: &[u8]) -> Self {
         Self(bytes.to_vec())
     }

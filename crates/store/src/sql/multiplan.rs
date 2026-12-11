@@ -1579,6 +1579,22 @@ pub fn list_multiplan_revisions(store: &SqlStore, id: &str) -> Result<Vec<Multip
     })
 }
 
+pub fn list_multiplan_revision_numbers(store: &SqlStore, id: &str) -> Result<Vec<i64>> {
+    if !id_ok(id) {
+        return Err(invalid());
+    }
+    let id = id.to_owned();
+    let durable = store.durable_handle();
+    store.read_blocking(move || {
+        durable
+            .snapshot()?
+            .keys_in_prefix(&MULTIPLAN_REVISIONS, &multiplan_key(&id))?
+            .iter()
+            .map(|key| key.trailing_i64().ok_or_else(invalid))
+            .collect()
+    })
+}
+
 pub fn load_multiplan_at_revision(
     store: &SqlStore,
     id: &str,

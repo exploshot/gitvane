@@ -1,7 +1,7 @@
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
+use providers::team_document_iroh::TeamDocumentEndpoint;
 use serde::Serialize;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -49,16 +49,16 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
     match command {
         TeamDocumentCommand::Sync { document, remote } => sync(target, document, remote).await,
         TeamDocumentCommand::Serve => {
-            let replica = Arc::new(StoreBackedReplica::open(target)?);
-            let endpoint = TeamDocumentEndpoint::bind(&replica.key).await?;
+            let replica = Arc::new(target.local()?.peer_document_replica()?);
+            let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
             let (announcement, text) = announce(&endpoint);
-            println!("{text}");
+            eprintln!("{text}");
             endpoint.serve(replica).await?;
             Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
         }
         TeamDocumentCommand::SyncPeer { document, peer, address } => {
-            let replica = StoreBackedReplica::open(target)?;
-            let endpoint = TeamDocumentEndpoint::bind(&replica.key).await?;
+            let replica = target.local()?.peer_document_replica()?;
+            let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
             endpoint.sync_with(&replica, &document, &DeviceId::from_hex(&peer)?, address).await?;
             let text = format!("{PEER_SYNCED_PREFIX}{peer}: {document}");
             Ok(Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peer }, text)?)
@@ -94,41 +94,6 @@ async fn sync(target: &Target, document: String, remote: String) -> Result<Outpu
         }
     };
     Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
-}
-
-struct StoreBackedReplica {
-    template: workspace_runtime::team_document_sync::TeamDocumentReplica,
-    repository: String,
-    store: store::SqlStore,
-    key: team_docs::DeviceKey,
-}
-
-impl StoreBackedReplica {
-    fn open(target: &Target) -> Result<Self, Failure> {
-        let (template, repository) = target.local()?.team_document_replica()?;
-        let store = store::open_peer_sql_store(&workspace_runtime::app_data::app_data_dir()?)?;
-        let key = workspace_runtime::team_identity::local_device_key(&store)?;
-        Ok(Self { template, repository, store, key })
-    }
-}
-
-impl TeamDocumentReplica for StoreBackedReplica {
-    async fn converge(
-        &self,
-        document: String,
-        remote: Option<Vec<u8>>,
-    ) -> shared_errors::Result<Vec<u8>> {
-        let peer = self.store.team_document_peer(self.repository.clone(), document.clone()).await?;
-        let replica = workspace_runtime::team_document_sync::TeamDocumentReplica {
-            peer,
-            ..self.template.clone()
-        };
-        replica.converge(document, remote).await
-    }
-
-    async fn trusted_devices(&self) -> shared_errors::Result<Vec<String>> {
-        store::list_trusted_devices(&self.store)
-    }
 }
 
 fn announce(endpoint: &TeamDocumentEndpoint) -> (EndpointAnnouncement, String) {

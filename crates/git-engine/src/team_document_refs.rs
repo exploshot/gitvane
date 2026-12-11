@@ -204,12 +204,16 @@ fn is_document_ref(name: &str, document: &str) -> bool {
         }) else {
             return false;
         };
-        return !remote.is_empty() && tail.0 == document && validated_team_document_identifier(tail.1).is_ok();
+        return !remote.is_empty()
+            && tail.0 == document
+            && validated_team_document_identifier(tail.1).is_ok();
     } else {
         return false;
     };
     match tail.split_once(REF_SEPARATOR) {
-        Some((found, peer)) => found == document && validated_team_document_identifier(peer).is_ok(),
+        Some((found, peer)) => {
+            found == document && validated_team_document_identifier(peer).is_ok()
+        }
         None => false,
     }
 }

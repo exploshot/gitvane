@@ -238,3 +238,44 @@ fn synchronise(
         skipped,
     })
 }
+
+pub struct PeerDocumentReplica {
+    template: TeamDocumentReplica,
+    repository: String,
+    store: store::SqlStore,
+    key: team_docs::DeviceKey,
+}
+
+impl PeerDocumentReplica {
+    pub fn open(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        scheduler: GitScheduler,
+        gate: Arc<dyn MutationAdmission>,
+    ) -> Result<Self, Error> {
+        let repository = admission
+            .common()
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
+            .to_owned();
+        let store = store::open_peer_sql_store(&crate::app_data::app_data_dir()?)?;
+        let key = crate::team_identity::local_device_key(&store)?;
+        let template = TeamDocumentReplica { scope, admission, scheduler, gate, peer: 0 };
+        Ok(Self { template, repository, store, key })
+    }
+
+    pub fn key(&self) -> &team_docs::DeviceKey {
+        &self.key
+    }
+}
+
+impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica {
+    async fn converge(&self, document: String, remote: Option<Vec<u8>>) -> Result<Vec<u8>, Error> {
+        let peer = self.store.team_document_peer(self.repository.clone(), document.clone()).await?;
+        TeamDocumentReplica { peer, ..self.template.clone() }.converge(document, remote).await
+    }
+
+    async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
+        store::list_trusted_devices(&self.store)
+    }
+}

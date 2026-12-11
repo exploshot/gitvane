@@ -1516,23 +1516,15 @@ impl Local {
         Ok(store.team_document_peer(repository, document.to_owned()).await?)
     }
 
-    pub fn team_document_replica(
+    pub fn peer_document_replica(
         &self,
-    ) -> Result<(workspace_runtime::team_document_sync::TeamDocumentReplica, String), Failure> {
-        let admission = self.admission()?;
-        let repository = admission
-            .common()
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
-            .to_owned();
-        let replica = workspace_runtime::team_document_sync::TeamDocumentReplica {
-            scope: self.scope(),
-            admission,
-            scheduler: self.scheduler.clone(),
-            gate: Arc::clone(&self.gate),
-            peer: 0,
-        };
-        Ok((replica, repository))
+    ) -> Result<workspace_runtime::team_document_sync::PeerDocumentReplica, Failure> {
+        Ok(workspace_runtime::team_document_sync::PeerDocumentReplica::open(
+            self.scope(),
+            self.admission()?,
+            self.scheduler.clone(),
+            Arc::clone(&self.gate),
+        )?)
     }
 
     pub async fn team_document_sync(

@@ -18,6 +18,7 @@ const CLOSE_DONE: u32 = 0;
 const CLOSE_REFUSED: u32 = 1;
 const CLOSE_REASON_DONE: &[u8] = b"done";
 const CLOSE_REASON_REFUSED: &[u8] = b"untrusted peer";
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_CONCURRENT_EXCHANGES: usize = 8;
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
@@ -51,7 +52,7 @@ pub struct TeamDocumentEndpoint {
 impl TeamDocumentEndpoint {
     pub async fn bind(key: &DeviceKey) -> Result<Self> {
         let endpoint = Endpoint::builder(Minimal)
-            .secret_key(SecretKey::from_bytes(&key.secret_bytes()))
+            .secret_key(SecretKey::from_bytes(key.secret_bytes()))
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(RelayMode::Disabled)
             .bind()
@@ -98,8 +99,9 @@ impl TeamDocumentEndpoint {
             connection.close(VarInt::from_u32(CLOSE_DONE), CLOSE_REASON_DONE);
             Ok::<_, Error>(response)
         })
-        .await
-        .map_err(|_| transport(&host, TransportCause::TimedOut))??;
+        .await;
+        self.endpoint.close().await;
+        let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
         replica.converge(document.to_owned(), Some(response)).await?;
         Ok(())
     }
@@ -107,35 +109,43 @@ impl TeamDocumentEndpoint {
     pub async fn serve<R: TeamDocumentReplica>(&self, replica: Arc<R>) -> Result<()> {
         let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_EXCHANGES));
         while let Some(incoming) = self.endpoint.accept().await {
-            let permit = Arc::clone(&permits)
-                .acquire_owned()
-                .await
-                .map_err(|_| transport(LOCAL_HOST, TransportCause::Other))?;
             let replica = Arc::clone(&replica);
+            let permits = Arc::clone(&permits);
             tokio::spawn(async move {
-                if let Err(error) = answer(incoming, replica.as_ref()).await {
+                if let Err(error) = answer(incoming, replica.as_ref(), &permits).await {
                     tracing::warn!(%error, "team document peer exchange failed");
                 }
-                drop(permit);
             });
         }
         Ok(())
     }
 }
 
-async fn answer<R: TeamDocumentReplica>(incoming: Incoming, replica: &R) -> Result<()> {
+async fn admit<R: TeamDocumentReplica>(incoming: Incoming, replica: &R) -> Result<Connection> {
     let connection: Connection = incoming
         .accept()
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?
         .await
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?;
-    let remote = connection.remote_id();
-    if let Err(error) = require_trusted(replica, &remote).await {
+    if let Err(error) = require_trusted(replica, &connection.remote_id()).await {
         connection.close(VarInt::from_u32(CLOSE_REFUSED), CLOSE_REASON_REFUSED);
         return Err(error);
     }
-    let host = remote.to_string();
+    Ok(connection)
+}
+
+async fn answer<R: TeamDocumentReplica>(
+    incoming: Incoming,
+    replica: &R,
+    permits: &Semaphore,
+) -> Result<()> {
+    let connection = tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica))
+        .await
+        .map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
+    let host = connection.remote_id().to_string();
     tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+        let _permit =
+            permits.acquire().await.map_err(|_| transport(&host, TransportCause::Other))?;
         let protocol = || transport(&host, TransportCause::Protocol);
         let (mut send, mut recv) = connection.accept_bi().await.map_err(|_| protocol())?;
         let request = recv.read_to_end(MAX_REQUEST_BYTES).await.map_err(|_| protocol())?;

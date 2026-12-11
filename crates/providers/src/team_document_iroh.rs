@@ -1,0 +1,203 @@
+use git_engine::{
+    MAX_TEAM_DOCUMENT_BYTES, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH,
+    validated_team_document_identifier,
+};
+use iroh::endpoint::{Connection, Incoming, VarInt, presets::Minimal};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
+use std::future::Future;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use team_docs::{DeviceId, DeviceKey};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+const ALPN: &[u8] = b"gitvane/team-document/1";
+const LOCAL_HOST: &str = "local team document endpoint";
+const CLOSE_DONE: u32 = 0;
+const CLOSE_REFUSED: u32 = 1;
+const CLOSE_REASON_DONE: &[u8] = b"done";
+const CLOSE_REASON_REFUSED: &[u8] = b"untrusted peer";
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_CONCURRENT_EXCHANGES: usize = 8;
+const MAX_PENDING_HANDSHAKES: usize = 64;
+const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
+
+pub trait TeamDocumentReplica: Send + Sync + 'static {
+    fn converge(
+        &self,
+        document: String,
+        remote: Option<Vec<u8>>,
+    ) -> impl Future<Output = Result<Vec<u8>>> + Send;
+
+    fn trusted_devices(&self) -> impl Future<Output = Result<Vec<String>>> + Send;
+}
+
+fn device_of(endpoint: &EndpointId) -> String {
+    DeviceId::from_bytes(*endpoint.as_bytes()).to_hex()
+}
+
+async fn require_trusted<R: TeamDocumentReplica>(replica: &R, peer: &EndpointId) -> Result<()> {
+    if replica.trusted_devices().await?.contains(&device_of(peer)) {
+        Ok(())
+    } else {
+        Err(rejected(TeamDocumentRejection::UntrustedPeer))
+    }
+}
+
+pub struct TeamDocumentEndpoint {
+    endpoint: Endpoint,
+}
+
+impl TeamDocumentEndpoint {
+    pub async fn bind(key: &DeviceKey) -> Result<Self> {
+        let endpoint = Endpoint::builder(Minimal)
+            .secret_key(SecretKey::from_bytes(key.secret_bytes()))
+            .alpns(vec![ALPN.to_vec()])
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .map_err(|_| transport(LOCAL_HOST, TransportCause::Other))?;
+        Ok(Self { endpoint })
+    }
+
+    pub fn id(&self) -> String {
+        self.endpoint.id().to_string()
+    }
+
+    pub fn bound_sockets(&self) -> Vec<SocketAddr> {
+        self.endpoint.bound_sockets()
+    }
+
+    pub async fn sync_with<R: TeamDocumentReplica>(
+        self,
+        replica: &R,
+        document: &str,
+        peer: &DeviceId,
+        address: SocketAddr,
+    ) -> Result<()> {
+        validated_team_document_identifier(document)?;
+        let peer = EndpointId::from_bytes(peer.as_bytes())
+            .map_err(|_| rejected(TeamDocumentRejection::UntrustedPeer))?;
+        require_trusted(replica, &peer).await?;
+        let request =
+            encode_request(document, &replica.converge(document.to_owned(), None).await?)?;
+        let target = EndpointAddr::new(peer).with_ip_addr(address);
+        let host = peer.to_string();
+        let response = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+            let connection = self
+                .endpoint
+                .connect(target, ALPN)
+                .await
+                .map_err(|_| transport(&host, TransportCause::Unreachable))?;
+            let protocol = || transport(&host, TransportCause::Protocol);
+            let (mut send, mut recv) = connection.open_bi().await.map_err(|_| protocol())?;
+            send.write_all(&request).await.map_err(|_| protocol())?;
+            send.finish().map_err(|_| protocol())?;
+            let response =
+                recv.read_to_end(MAX_TEAM_DOCUMENT_BYTES).await.map_err(|_| protocol())?;
+            connection.close(VarInt::from_u32(CLOSE_DONE), CLOSE_REASON_DONE);
+            Ok::<_, Error>(response)
+        })
+        .await;
+        self.endpoint.close().await;
+        let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
+        replica.converge(document.to_owned(), Some(response)).await?;
+        Ok(())
+    }
+
+    pub async fn serve<R: TeamDocumentReplica>(&self, replica: Arc<R>) -> Result<()> {
+        let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_EXCHANGES));
+        let handshakes = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
+        while let Some(incoming) = self.endpoint.accept().await {
+            let Ok(handshake) = Arc::clone(&handshakes).try_acquire_owned() else {
+                incoming.refuse();
+                continue;
+            };
+            let replica = Arc::clone(&replica);
+            let permits = Arc::clone(&permits);
+            tokio::spawn(async move {
+                if let Err(error) = answer(incoming, replica.as_ref(), &permits, handshake).await {
+                    tracing::warn!(%error, "team document peer exchange failed");
+                }
+            });
+        }
+        Ok(())
+    }
+
+    pub async fn close(self) {
+        self.endpoint.close().await;
+    }
+}
+
+async fn admit<R: TeamDocumentReplica>(incoming: Incoming, replica: &R) -> Result<Connection> {
+    let connection: Connection = incoming
+        .accept()
+        .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?
+        .await
+        .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?;
+    if let Err(error) = require_trusted(replica, &connection.remote_id()).await {
+        connection.close(VarInt::from_u32(CLOSE_REFUSED), CLOSE_REASON_REFUSED);
+        return Err(error);
+    }
+    Ok(connection)
+}
+
+async fn answer<R: TeamDocumentReplica>(
+    incoming: Incoming,
+    replica: &R,
+    permits: &Semaphore,
+    handshake: OwnedSemaphorePermit,
+) -> Result<()> {
+    let admitted = tokio::time::timeout(HANDSHAKE_TIMEOUT, admit(incoming, replica)).await;
+    drop(handshake);
+    let connection = admitted.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
+    let host = connection.remote_id().to_string();
+    tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+        let _permit =
+            permits.acquire().await.map_err(|_| transport(&host, TransportCause::Other))?;
+        let protocol = || transport(&host, TransportCause::Protocol);
+        let (mut send, mut recv) = connection.accept_bi().await.map_err(|_| protocol())?;
+        let request = recv.read_to_end(MAX_REQUEST_BYTES).await.map_err(|_| protocol())?;
+        let (document, remote_bytes) = decode_request(&request)?;
+        let merged = replica.converge(document, Some(remote_bytes)).await?;
+        send.write_all(&merged).await.map_err(|_| protocol())?;
+        send.finish().map_err(|_| protocol())?;
+        connection.closed().await;
+        Ok::<_, Error>(())
+    })
+    .await
+    .map_err(|_| transport(&host, TransportCause::TimedOut))?
+}
+
+fn encode_request(document: &str, snapshot: &[u8]) -> Result<Vec<u8>> {
+    let length = u8::try_from(document.len())
+        .map_err(|_| rejected(TeamDocumentRejection::MalformedPeerRequest))?;
+    let mut request = Vec::with_capacity(1 + document.len() + snapshot.len());
+    request.push(length);
+    request.extend_from_slice(document.as_bytes());
+    request.extend_from_slice(snapshot);
+    Ok(request)
+}
+
+fn decode_request(request: &[u8]) -> Result<(String, Vec<u8>)> {
+    let malformed = || rejected(TeamDocumentRejection::MalformedPeerRequest);
+    let (length, rest) = request.split_first().ok_or_else(malformed)?;
+    let length = usize::from(*length);
+    if length > MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH || rest.len() < length {
+        return Err(malformed());
+    }
+    let (document, snapshot) = rest.split_at(length);
+    let document = std::str::from_utf8(document).map_err(|_| malformed())?;
+    validated_team_document_identifier(document)?;
+    Ok((document.to_owned(), snapshot.to_vec()))
+}
+
+fn rejected(reason: TeamDocumentRejection) -> Error {
+    Error::TeamDocument { reason }
+}
+
+fn transport(host: &str, cause: TransportCause) -> Error {
+    Error::Transport { host: host.to_owned(), username: None, cause }
+}

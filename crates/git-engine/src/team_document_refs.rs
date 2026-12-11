@@ -18,8 +18,8 @@ const DOCUMENT_ENTRY: &str = "document.loro";
 const COMMIT_MESSAGE: &str = "team document update";
 const SIGNATURE_NAME: &str = "gitvane";
 const SIGNATURE_EMAIL: &str = "gitvane@localhost";
-const MAX_IDENTIFIER_LENGTH: usize = 64;
-const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH: usize = 64;
+pub const MAX_TEAM_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 const SEED_MESSAGE: &str = "seed team document ref from fetched own ref";
 const NON_UTF8_REF: &str = "team document ref name is not valid UTF-8";
 const OVERSIZE_DOCUMENT: &str = "team document blob exceeds the size limit";
@@ -46,9 +46,9 @@ pub struct TeamDocumentReads {
     pub skipped: Vec<SkippedTeamDocumentRef>,
 }
 
-fn validated_identifier(identifier: &str) -> Result<(), Error> {
+pub fn validated_team_document_identifier(identifier: &str) -> Result<(), Error> {
     let valid = !identifier.is_empty()
-        && identifier.len() <= MAX_IDENTIFIER_LENGTH
+        && identifier.len() <= MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH
         && identifier
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
@@ -60,8 +60,8 @@ pub fn team_document_ref_name(document: &str, peer: &str) -> Result<String, Erro
 }
 
 fn local_ref(document: &str, peer: &str) -> Result<String, Error> {
-    validated_identifier(document)?;
-    validated_identifier(peer)?;
+    validated_team_document_identifier(document)?;
+    validated_team_document_identifier(peer)?;
     Ok(format!("{LOCAL_REF_PREFIX}{document}{REF_SEPARATOR}{peer}"))
 }
 
@@ -77,7 +77,7 @@ fn blob_of(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Oid, Error> {
         .odb()
         .and_then(|odb| odb.read_header(entry.id()))
         .map_err(|error| git_err(OP_READ, error))?;
-    if size > MAX_DOCUMENT_BYTES {
+    if size > MAX_TEAM_DOCUMENT_BYTES {
         return Err(Error::Validation { reason: OVERSIZE_DOCUMENT.to_owned() });
     }
     Ok(entry.id())
@@ -89,7 +89,7 @@ pub fn publish_team_document(
     peer: &str,
     bytes: &[u8],
 ) -> Result<String, Error> {
-    if bytes.len() > MAX_DOCUMENT_BYTES {
+    if bytes.len() > MAX_TEAM_DOCUMENT_BYTES {
         return Err(Error::Validation { reason: OVERSIZE_DOCUMENT.to_owned() });
     }
     let ref_name = local_ref(document, peer)?;
@@ -204,12 +204,16 @@ fn is_document_ref(name: &str, document: &str) -> bool {
         }) else {
             return false;
         };
-        return !remote.is_empty() && tail.0 == document && validated_identifier(tail.1).is_ok();
+        return !remote.is_empty()
+            && tail.0 == document
+            && validated_team_document_identifier(tail.1).is_ok();
     } else {
         return false;
     };
     match tail.split_once(REF_SEPARATOR) {
-        Some((found, peer)) => found == document && validated_identifier(peer).is_ok(),
+        Some((found, peer)) => {
+            found == document && validated_team_document_identifier(peer).is_ok()
+        }
         None => false,
     }
 }
@@ -224,7 +228,7 @@ pub fn read_team_document_updates(
     repo_path: &str,
     document: &str,
 ) -> Result<TeamDocumentReads, Error> {
-    validated_identifier(document)?;
+    validated_team_document_identifier(document)?;
     let repo = open_repository(repo_path)?;
     let mut reads = TeamDocumentReads { updates: Vec::new(), skipped: Vec::new() };
     for prefix in [LOCAL_REF_PREFIX, FETCHED_REF_PREFIX] {

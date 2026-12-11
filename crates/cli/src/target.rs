@@ -1528,14 +1528,19 @@ impl Local {
     }
 
     pub async fn team_document_peer(&self, document: &str) -> Result<u64, Failure> {
-        let repository = self
-            .admission()?
-            .common()
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?
-            .to_owned();
-        let store = store::open_peer_sql_store(&workspace_runtime::app_data::app_data_dir()?)?;
-        Ok(store.team_document_peer(repository, document.to_owned()).await?)
+        let admission = self.admission()?;
+        Ok(workspace_runtime::team_document_sync::team_document_peer(&admission, document).await?)
+    }
+
+    pub fn peer_document_replica(
+        &self,
+    ) -> Result<workspace_runtime::team_document_sync::PeerDocumentReplica, Failure> {
+        Ok(workspace_runtime::team_document_sync::PeerDocumentReplica::open(
+            self.scope(),
+            self.admission()?,
+            self.scheduler.clone(),
+            Arc::clone(&self.gate),
+        )?)
     }
 
     pub async fn team_document_sync(

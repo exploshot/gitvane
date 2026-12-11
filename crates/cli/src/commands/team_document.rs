@@ -1,12 +1,22 @@
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
+use providers::team_document_iroh::TeamDocumentEndpoint;
+use serde::Serialize;
+use shared_errors::Error;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use team_docs::DeviceId;
 use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_name};
 
 const SYNC_COMMAND: &str = "team-document.sync";
 const SYNC_COMPLETE: &str = "Synced team document";
 const SKIPPED_PREFIX: &str = "skipped team document refs: ";
 const SKIPPED_SEPARATOR: &str = "; ";
+const SERVE_COMMAND: &str = "team-document.serve";
+const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
+const ENDPOINT_PREFIX: &str = "iroh endpoint ";
+const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
 const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -23,10 +33,47 @@ pub enum TeamDocumentCommand {
         )]
         remote: String,
     },
+    #[command(about = "Serve team documents to trusted iroh peers until interrupted")]
+    Serve,
+    #[command(about = "Sync a team document with a trusted iroh peer")]
+    SyncPeer {
+        #[arg(help = "Document identifier", value_parser = crate::parse_text)]
+        document: String,
+        #[arg(long, help = "Trusted device id of the peer", value_parser = crate::parse_text)]
+        peer: String,
+        #[arg(long, help = "Socket address of the peer, ip:port")]
+        address: SocketAddr,
+    },
 }
 
 pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output, Failure> {
-    let TeamDocumentCommand::Sync { document, remote } = command;
+    match command {
+        TeamDocumentCommand::Sync { document, remote } => sync(target, document, remote).await,
+        TeamDocumentCommand::Serve => {
+            let replica = Arc::new(target.local()?.peer_document_replica()?);
+            let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
+            let (announcement, text) = announce(&endpoint);
+            eprintln!("{text}");
+            tokio::select! {
+                served = endpoint.serve(replica) => served?,
+                interrupt = tokio::signal::ctrl_c() => {
+                    interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })?
+                }
+            }
+            endpoint.close().await;
+            Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
+        }
+        TeamDocumentCommand::SyncPeer { document, peer, address } => {
+            let replica = target.local()?.peer_document_replica()?;
+            let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
+            endpoint.sync_with(&replica, &document, &DeviceId::from_hex(&peer)?, address).await?;
+            let text = format!("{PEER_SYNCED_PREFIX}{peer}: {document}");
+            Ok(Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peer }, text)?)
+        }
+    }
+}
+
+async fn sync(target: &Target, document: String, remote: String) -> Result<Output, Failure> {
     let local = target.local()?;
     let peer = local.team_document_peer(&document).await?;
     let request = TeamDocumentSyncRequest {
@@ -54,4 +101,22 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
         }
     };
     Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
+}
+
+fn announce(endpoint: &TeamDocumentEndpoint) -> (EndpointAnnouncement, String) {
+    let sockets: Vec<String> = endpoint.bound_sockets().iter().map(ToString::to_string).collect();
+    let text = format!("{ENDPOINT_PREFIX}{} {}", endpoint.id(), sockets.join(" "));
+    (EndpointAnnouncement { id: endpoint.id(), sockets }, text)
+}
+
+#[derive(Serialize)]
+struct EndpointAnnouncement {
+    id: String,
+    sockets: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct PeerSynced {
+    document: String,
+    peer: String,
 }

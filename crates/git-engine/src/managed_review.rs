@@ -1090,14 +1090,45 @@ fn pin(
     transaction.commit().map_err(corrupt)
 }
 
+#[derive(Default)]
+struct ObjectWalk {
+    seen: BTreeSet<Oid>,
+}
+
+fn verify_object(
+    odb: &git2::Odb<'_>,
+    oid: Oid,
+    kind: ObjectType,
+    walk: &mut ObjectWalk,
+) -> Result<u64> {
+    let (size, actual_kind) =
+        odb.read_header(oid).map_err(|_| refused(Rejection::MissingCommit))?;
+    if size > MAX_OBJECT_BYTES {
+        return Err(budget(Budget::ObjectBytes));
+    }
+    if actual_kind != kind {
+        return Err(refused(Rejection::CorruptRepository));
+    }
+    if walk.seen.insert(oid) {
+        if walk.seen.len() > MAX_FETCH_OBJECTS {
+            return Err(budget(Budget::ObjectCount));
+        }
+        let object = odb.read(oid).map_err(corrupt)?;
+        if Oid::hash_object(actual_kind, object.data()).map_err(corrupt)? != oid {
+            return Err(refused(Rejection::CorruptRepository));
+        }
+    }
+    Ok(size as u64)
+}
+
 fn collect_commit(
     repo: &Repository,
     oid: Oid,
     control: &ManagedReviewControl,
-) -> Result<BTreeSet<Oid>> {
+    walk: &mut ObjectWalk,
+) -> Result<()> {
     let odb = repo.odb().map_err(corrupt)?;
-    let mut seen = BTreeSet::new();
-    let mut tree_depths = BTreeMap::new();
+    let mut counted: BTreeMap<(Oid, i32), usize> = BTreeMap::new();
     let mut pending = vec![(oid, ObjectType::Commit, 0)];
     let mut entries = 0_usize;
     let mut bytes = 0_u64;
@@ -1106,37 +1137,18 @@ fn collect_commit(
         if depth > MAX_TREE_DEPTH {
             return Err(budget(Budget::TreeDepth));
         }
-        let fresh = seen.insert(oid);
-        if kind == ObjectType::Tree {
-            if tree_depths.get(&oid).is_some_and(|previous| *previous >= depth) {
-                continue;
-            }
-            tree_depths.insert(oid, depth);
-        } else if !fresh {
+        let covered = counted.get(&(oid, kind as i32)).is_some_and(|previous| *previous >= depth);
+        if covered {
             continue;
         }
-        if seen.len() > MAX_FETCH_OBJECTS {
-            return Err(budget(Budget::ObjectCount));
-        }
-        let (size, actual_kind) =
-            odb.read_header(oid).map_err(|_| refused(Rejection::MissingCommit))?;
-        if size > MAX_OBJECT_BYTES {
-            return Err(budget(Budget::ObjectBytes));
-        }
-        if fresh {
-            bytes = bytes.checked_add(size as u64).ok_or_else(|| budget(Budget::DiskBytes))?;
+        let first = counted.insert((oid, kind as i32), depth).is_none();
+        let size = verify_object(&odb, oid, kind, walk)?;
+        if first {
+            bytes = bytes.checked_add(size).ok_or_else(|| budget(Budget::DiskBytes))?;
         }
         if bytes > MAX_REPOSITORY_BYTES {
             return Err(budget(Budget::DiskBytes));
         }
-        if actual_kind != kind {
-            return Err(refused(Rejection::CorruptRepository));
-        }
-        let object = odb.read(oid).map_err(corrupt)?;
-        if Oid::hash_object(actual_kind, object.data()).map_err(corrupt)? != oid {
-            return Err(refused(Rejection::CorruptRepository));
-        }
-        drop(object);
         match kind {
             ObjectType::Commit => {
                 let commit = repo.find_commit(oid).map_err(corrupt)?;
@@ -1164,7 +1176,7 @@ fn collect_commit(
             _ => return Err(refused(Rejection::CorruptRepository)),
         }
     }
-    Ok(seen)
+    Ok(())
 }
 fn verify_pair(
     repo: &Repository,
@@ -1223,16 +1235,13 @@ fn request_objects(
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,
 ) -> Result<BTreeSet<Oid>> {
-    let mut objects = BTreeSet::new();
+    let mut walk = ObjectWalk::default();
     let commits =
         [request.base, request.head].into_iter().chain(range_oids(repo, request, control)?);
     for oid in commits {
-        objects.extend(collect_commit(repo, oid, control)?);
-        if objects.len() > MAX_FETCH_OBJECTS {
-            return Err(budget(Budget::ObjectCount));
-        }
+        collect_commit(repo, oid, control, &mut walk)?;
     }
-    Ok(objects)
+    Ok(walk.seen)
 }
 fn copy_commit(
     from: &Repository,
@@ -1242,7 +1251,9 @@ fn copy_commit(
     usage: &mut DiskUsage,
 ) -> Result<()> {
     usage_cache::invalidate(to.path())?;
-    let objects = collect_commit(from, oid, control)?;
+    let mut walk = ObjectWalk::default();
+    collect_commit(from, oid, control, &mut walk)?;
+    let objects = walk.seen;
     let destination = open(to.path(), DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
     let object_directory = child_directory_relaxed(&destination, "objects")?;
     let from = from.odb().map_err(corrupt)?;

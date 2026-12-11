@@ -380,7 +380,13 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
             copy::MULTIPLAN_QUEUE_SEARCH_PLACEHOLDER,
             edit(on, MultiplanAction::EditQueue),
         ))
-        .children((queue.matching == 0).then(|| muted_text(copy::MULTIPLAN_NO_MATCH)))
+        .children((queue.matching == 0).then(|| {
+            muted_text(if tab.queue_query().is_empty() {
+                copy::MULTIPLAN_QUEUE_EMPTY
+            } else {
+                copy::MULTIPLAN_NO_MATCH
+            })
+        }))
         .child(v_flex().id(MULTIPLAN_QUEUE_LIST_ID).flex_1().gap_3().overflow_y_scroll().children(
             queue.groups.into_iter().map(|group| {
                 v_flex()

@@ -19,6 +19,8 @@ pub const MULTIPLAN_REPOSITORY_ACTION_FAILED: &str = "Could not open the PR repo
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
 pub const MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER: &str =
     "Search pull requests by key, title, or repository";
+pub const MULTIPLAN_QUEUE_EMPTY: &str = "The work queue has no pull requests.";
+pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
@@ -144,6 +146,10 @@ pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
 
 pub fn multiplan_missing_edge(id: &str) -> String {
     format!("{MULTIPLAN_MISSING_EDGE}: {id}")
+}
+
+pub fn multiplan_missing_group(id: &str) -> String {
+    format!("{MULTIPLAN_MISSING_GROUP}: {id}")
 }
 
 pub fn multiplan_missing_pr(id: &str) -> String {

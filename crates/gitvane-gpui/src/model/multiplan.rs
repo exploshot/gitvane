@@ -369,6 +369,10 @@ fn missing_edge(id: &str) -> Error {
     Error::Validation { reason: copy::multiplan_missing_edge(id) }
 }
 
+fn missing_group_for(id: &str) -> Error {
+    Error::Validation { reason: copy::multiplan_missing_group(id) }
+}
+
 pub(super) fn missing_pr_for(id: &str) -> Error {
     Error::Validation { reason: copy::multiplan_missing_pr(id) }
 }
@@ -669,7 +673,7 @@ fn queue_groups(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanQueueGroup>
                         .groups
                         .iter()
                         .find(|section| section.id == pr.group_id)
-                        .ok_or_else(|| missing_pr_for(&pr.group_id))?;
+                        .ok_or_else(|| missing_group_for(&pr.group_id))?;
                     let search_text =
                         format!("{} {} {repository} {}", pr.key, pr.title, section.label)
                             .to_lowercase();
@@ -1015,6 +1019,9 @@ impl MultiplanTab {
     }
 
     pub fn focus_graph(&mut self, id: &str) -> Result<()> {
+        if self.shown().is_some_and(|view| view.graph.rect_of(id).is_none()) {
+            self.set_lens(MultiplanLens::All)?;
+        }
         let rect = self
             .shown()
             .and_then(|view| view.graph.rect_of(id))

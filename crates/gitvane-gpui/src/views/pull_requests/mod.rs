@@ -38,7 +38,8 @@ use crate::model::{
     PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
     RepositoryAction, RepositoryPullRequestsAction, ReviewTarget, SavedPullRequests, SourceState,
     SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
-    is_browsable, local_pull_request_count, pull_request_notices, sync_failure_detail,
+    is_browsable, local_pull_request_count, pull_request_notices, review_targets,
+    sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, PanelHandlers,
@@ -499,6 +500,12 @@ impl PullRequestPanel {
             MultiplanLoad::Failed => SourceState::Failed,
             MultiplanLoad::Loaded => SourceState::Ready(self.multiplan.choices()),
         }
+    }
+
+    pub fn review_targets(&self) -> Vec<ReviewTarget> {
+        self.pull_requests
+            .as_ref()
+            .map_or_else(Vec::new, |loaded| review_targets(loaded, self.now_seconds))
     }
 
     pub fn check_items(&self) -> Vec<QueueItem> {

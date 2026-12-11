@@ -220,6 +220,16 @@ pub fn check_items(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<Queu
         .collect()
 }
 
+pub fn review_targets(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<ReviewTarget> {
+    loaded
+        .groups
+        .iter()
+        .filter(|group| group.bucket == PrInboxBucket::ReviewRequested)
+        .flat_map(|group| &group.rows)
+        .map(|row| ReviewTarget::from_row(&row_view(row, false, now_seconds)))
+        .collect()
+}
+
 pub fn plan_items(state: &SourceState<Vec<MultiplanChoice>>) -> Vec<QueueItem> {
     let SourceState::Ready(choices) = state else {
         return Vec::new();

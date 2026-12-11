@@ -30,8 +30,8 @@ use crate::model::{
     WindowField, stack_label,
 };
 use crate::molecules::{
-    DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card, panel_header,
-    selectable_tab, step_circle,
+    DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
+    offline_actions, panel_header, selectable_tab, step_circle,
 };
 use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
 use crate::theme;
@@ -141,18 +141,10 @@ fn programme_page(
             dismiss(on),
         ))
         .children((!tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
-        .child(icon_button(
+        .child(offline_actions(
             MULTIPLAN_TAKE_OFFLINE_ID,
-            IconName::Pin,
-            copy::MULTIPLAN_TAKE_OFFLINE_ACTION,
-            IconButtonKind::Compact,
-            press_if(!tab.busy() && tab.has_provider_prs(), tap(on, MultiplanAction::TakeOffline)),
-        ))
-        .child(icon_button(
             MULTIPLAN_RELEASE_OFFLINE_ID,
-            IconName::Trash,
-            copy::MULTIPLAN_RELEASE_OFFLINE_ACTION,
-            IconButtonKind::Compact,
+            press_if(!tab.busy() && tab.has_provider_prs(), tap(on, MultiplanAction::TakeOffline)),
             press_if(
                 !tab.busy() && tab.has_provider_prs(),
                 tap(on, MultiplanAction::ReleaseOffline),

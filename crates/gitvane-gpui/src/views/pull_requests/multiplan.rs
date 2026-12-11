@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
-use workspace_runtime::pull_request_offline::OfflineSelection;
 
 use super::{PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
@@ -15,7 +14,7 @@ use crate::model::{
 };
 use crate::organisms::{CanvasAction, pan_zoom_action};
 use crate::pull_requests::{
-    PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
+    OfflineSet, PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
 };
 
 const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
@@ -39,12 +38,12 @@ impl PullRequestPanel {
             MultiplanAction::ToggleNearby(id) => self.multiplan.toggle_nearby(id),
             MultiplanAction::AddSelected => return self.add_multiplan_prs(cx),
             MultiplanAction::TakeOffline => {
-                let request = self.multiplan.offline_selections();
-                return self.take_offline(request, cx);
+                let set = self.multiplan.offline_selections().map(OfflineSet::Selections);
+                return self.take_offline(set, cx);
             }
             MultiplanAction::ReleaseOffline => {
-                let request = self.multiplan.offline_selections();
-                return self.release_offline(request, cx);
+                let set = self.multiplan.offline_selections().map(OfflineSet::Selections);
+                return self.release_offline(set, cx);
             }
             MultiplanAction::StackRepository(path) => {
                 return self.choose_multiplan_stack_repository(&path, cx);
@@ -208,16 +207,12 @@ impl PullRequestPanel {
         );
     }
 
-    pub(super) fn take_offline(
-        &mut self,
-        request: Result<Vec<OfflineSelection>>,
-        cx: &mut Context<Self>,
-    ) {
-        let selections = match request {
-            Ok(selections) => selections,
+    pub(crate) fn take_offline(&mut self, set: Result<OfflineSet>, cx: &mut Context<Self>) {
+        let set = match set {
+            Ok(set) => set,
             Err(error) => return self.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
         };
-        let work = self.runtime.take_offline(selections);
+        let work = self.runtime.take_offline(set);
         self.spawn_tracked(
             copy::JOB_TAKING_OFFLINE,
             work,
@@ -233,16 +228,12 @@ impl PullRequestPanel {
         );
     }
 
-    pub(super) fn release_offline(
-        &mut self,
-        request: Result<Vec<OfflineSelection>>,
-        cx: &mut Context<Self>,
-    ) {
-        let selections = match request {
-            Ok(selections) => selections,
+    pub(crate) fn release_offline(&mut self, set: Result<OfflineSet>, cx: &mut Context<Self>) {
+        let set = match set {
+            Ok(set) => set,
             Err(error) => return self.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
         };
-        let work = self.runtime.release_offline(selections);
+        let work = self.runtime.release_offline(set);
         self.spawn_tracked(
             copy::JOB_RELEASING_OFFLINE,
             work,
@@ -256,6 +247,24 @@ impl PullRequestPanel {
                 Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
             },
         );
+    }
+
+    pub(crate) fn take_review_queue_offline(&mut self, cx: &mut Context<Self>) {
+        let set = self.review_queue_set();
+        self.take_offline(set, cx);
+    }
+
+    pub(crate) fn release_review_queue_offline(&mut self, cx: &mut Context<Self>) {
+        let set = self.review_queue_set();
+        self.release_offline(set, cx);
+    }
+
+    fn review_queue_set(&self) -> Result<OfflineSet> {
+        let targets = self.review_targets();
+        if targets.is_empty() {
+            return Err(Error::Validation { reason: copy::REVIEW_QUEUE_EMPTY.to_owned() });
+        }
+        Ok(OfflineSet::ReviewTargets(targets))
     }
 
     pub(super) fn add_multiplan_prs(&mut self, cx: &mut Context<Self>) {

@@ -15,6 +15,7 @@ use gitvane_core::inbox_filters::{
 };
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::provider_service::ProviderService;
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
 use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
 use gitvane_core::saved_pr_views::{
@@ -48,11 +49,12 @@ use workspace_runtime::multiplan_imports::{
 };
 use workspace_runtime::multiplan_questions::ask_question;
 use workspace_runtime::pull_request_offline::{
-    OfflineRelease, OfflineReport, OfflineSelection, release_offline, take_offline,
+    OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection, release_offline,
+    take_offline,
 };
 
 use crate::copy;
-use crate::model::{SavedSnapshot, SavedViewEntry};
+use crate::model::{ReviewTarget, SavedSnapshot, SavedViewEntry};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
@@ -87,6 +89,36 @@ impl ProviderRequestMode {
         match self {
             Self::Interactive => request.await,
             Self::Background => run_background_pass(request).await,
+        }
+    }
+}
+
+pub enum OfflineSet {
+    Selections(Vec<OfflineSelection>),
+    ReviewTargets(Vec<ReviewTarget>),
+}
+
+impl OfflineSet {
+    async fn resolve(self, provider: &ProviderService) -> Result<Vec<OfflineSelection>> {
+        match self {
+            Self::Selections(selections) => Ok(selections),
+            Self::ReviewTargets(targets) => {
+                let mut selections = Vec::with_capacity(targets.len());
+                for target in targets {
+                    let provider_account_id = provider
+                        .connected_account_id(&target.connection_id)
+                        .await
+                        .ok_or_else(|| Error::Validation {
+                            reason: copy::OFFLINE_ACCOUNT_NOT_CONNECTED.to_owned(),
+                        })?;
+                    selections.push(OfflineSelection {
+                        provider_account_id,
+                        repository_remote_id: target.remote_id,
+                        pull_request: OfflinePullRequestRef::Number(target.number),
+                    });
+                }
+                Ok(selections)
+            }
         }
     }
 }
@@ -231,21 +263,22 @@ impl PullRequestRuntime {
         run_on(&self.handle, async move { create(environment.store(), title, now_ms()?) })
     }
 
-    pub fn take_offline(&self, selections: Vec<OfflineSelection>) -> RuntimeFuture<OfflineReport> {
+    pub fn take_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineReport> {
         let syncer = self.offline_syncer();
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
             let syncer = syncer?;
+            let selections = set.resolve(environment.provider()).await?;
             take_offline(environment.store(), &syncer, selections, now_seconds()?).await
         })
     }
 
-    pub fn release_offline(
-        &self,
-        selections: Vec<OfflineSelection>,
-    ) -> RuntimeFuture<OfflineRelease> {
+    pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move { release_offline(environment.store(), &selections) })
+        run_on(&self.handle, async move {
+            let selections = set.resolve(environment.provider()).await?;
+            release_offline(environment.store(), &selections)
+        })
     }
 
     fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {

@@ -67,6 +67,35 @@ pub struct LinkedAccount {
     pub linked_remote_id: Option<String>,
 }
 
+pub async fn linked_account_for_repository(
+    sql: &SqlStore,
+    service: &crate::provider_service::ProviderService,
+    provider_account_id: &str,
+    repository: ProviderRepositoryRecord,
+) -> Result<Option<LinkedAccount>> {
+    let Some(account) = sql.find_provider_account(RecordId::parse(provider_account_id)?).await?
+    else {
+        return Ok(None);
+    };
+    let mut matching = Vec::new();
+    for profile in store::list_provider_profiles(sql)?.profiles {
+        if service.connected_account_id(&profile.account.connection_id).await.as_deref()
+            == Some(provider_account_id)
+        {
+            matching.push(profile);
+        }
+    }
+    let [profile] = matching.as_slice() else {
+        return Ok(None);
+    };
+    Ok(Some(LinkedAccount {
+        profile: profile.clone(),
+        account,
+        full_path: repository.full_path,
+        linked_remote_id: Some(repository.remote_repository_id),
+    }))
+}
+
 #[derive(Debug, Clone)]
 pub struct PullRequestCreation {
     pub head_branch: String,

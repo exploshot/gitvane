@@ -1,9 +1,10 @@
 use git_engine::{
-    MAX_TEAM_DOCUMENT_BYTES, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH,
+    MAX_TEAM_DOCUMENT_BYTES, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef,
     validated_team_document_identifier,
 };
 use iroh::endpoint::{Connection, Incoming, VarInt, presets::Minimal};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -24,12 +25,18 @@ const MAX_CONCURRENT_EXCHANGES: usize = 8;
 const MAX_PENDING_HANDSHAKES: usize = 64;
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
 
+#[derive(Debug, Clone, Serialize)]
+pub struct Converged {
+    pub snapshot: Vec<u8>,
+    pub skipped: Vec<SkippedTeamDocumentRef>,
+}
+
 pub trait TeamDocumentReplica: Send + Sync + 'static {
     fn converge(
         &self,
         document: String,
         remote: Option<Vec<u8>>,
-    ) -> impl Future<Output = Result<Vec<u8>>> + Send;
+    ) -> impl Future<Output = Result<Converged>> + Send;
 
     fn trusted_devices(&self) -> impl Future<Output = Result<Vec<String>>> + Send;
 }
@@ -76,13 +83,13 @@ impl TeamDocumentEndpoint {
         document: &str,
         peer: &DeviceId,
         address: SocketAddr,
-    ) -> Result<()> {
+    ) -> Result<Vec<SkippedTeamDocumentRef>> {
         validated_team_document_identifier(document)?;
         let peer = EndpointId::from_bytes(peer.as_bytes())
             .map_err(|_| rejected(TeamDocumentRejection::UntrustedPeer))?;
         require_trusted(replica, &peer).await?;
         let request =
-            encode_request(document, &replica.converge(document.to_owned(), None).await?)?;
+            encode_request(document, &replica.converge(document.to_owned(), None).await?.snapshot)?;
         let target = EndpointAddr::new(peer).with_ip_addr(address);
         let host = peer.to_string();
         let response = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
@@ -103,8 +110,7 @@ impl TeamDocumentEndpoint {
         .await;
         self.endpoint.close().await;
         let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
-        replica.converge(document.to_owned(), Some(response)).await?;
-        Ok(())
+        Ok(replica.converge(document.to_owned(), Some(response)).await?.skipped)
     }
 
     pub async fn serve<R: TeamDocumentReplica>(&self, replica: Arc<R>) -> Result<()> {
@@ -162,7 +168,14 @@ async fn answer<R: TeamDocumentReplica>(
         let request = recv.read_to_end(MAX_REQUEST_BYTES).await.map_err(|_| protocol())?;
         let (document, remote_bytes) = decode_request(&request)?;
         let merged = replica.converge(document, Some(remote_bytes)).await?;
-        send.write_all(&merged).await.map_err(|_| protocol())?;
+        for skipped in &merged.skipped {
+            tracing::warn!(
+                ref_name = %skipped.ref_name,
+                reason = %skipped.reason,
+                "team document ref skipped"
+            );
+        }
+        send.write_all(&merged.snapshot).await.map_err(|_| protocol())?;
         send.finish().map_err(|_| protocol())?;
         connection.closed().await;
         Ok::<_, Error>(())

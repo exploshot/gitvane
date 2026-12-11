@@ -11,7 +11,6 @@ use crate::local_pull_request::LOCAL_PULL_REQUEST_REF_PREFIX;
 use crate::local_pull_request::{
     LocalPullRequestCorruption, LocalPullRequestForMerge, MarkLocalPullRequestMergedOutcome,
     local_pull_request_for_merge, prepare_local_pull_request_merge,
-    unresolved_local_review_thread_count,
 };
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::structural_replay;
@@ -100,7 +99,6 @@ pub struct MergeLocalPullRequestRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalMergeGate {
     pub checks: LocalCheckVerdict,
-    pub unresolved_threads: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +137,7 @@ pub fn merge_local_pull_request(
         request,
         gate,
         environment,
-        || Ok(()),
+        || Ok(0),
         policy,
     )
 }
@@ -158,7 +156,7 @@ pub fn merge_local_pull_request_on_target(
         expected_target_oid,
         gate,
         environment,
-        || Ok(()),
+        || Ok(0),
         policy,
     )
 }
@@ -173,7 +171,7 @@ pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
     policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
-    F: FnOnce() -> Result<(), Error>,
+    F: FnOnce() -> Result<usize, Error>,
 {
     merge_local_pull_request_at_target(
         repo_path,
@@ -196,7 +194,7 @@ pub fn merge_local_pull_request_with_rendezvous<F>(
     policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
-    F: FnOnce() -> Result<(), Error>,
+    F: FnOnce() -> Result<usize, Error>,
 {
     merge_local_pull_request_at_target(
         repo_path,
@@ -219,7 +217,7 @@ fn merge_local_pull_request_at_target<F>(
     policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
-    F: FnOnce() -> Result<(), Error>,
+    F: FnOnce() -> Result<usize, Error>,
 {
     if let Some(refusal) = gate_refusal(gate)? {
         return Ok(MergeLocalPullRequestOutcome::Refused(refusal));
@@ -240,12 +238,6 @@ where
     };
     if pull_request.state != LocalPullRequestState::Open {
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::NotOpen));
-    }
-    let unresolved_threads = unresolved_local_review_thread_count(repo_path, &request.id)?;
-    if unresolved_threads > 0 {
-        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::UnresolvedThreads {
-            count: unresolved_threads,
-        }));
     }
     if pull_request.head_oid != request.expected_head_oid {
         return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::HeadChanged {
@@ -350,7 +342,12 @@ where
                 }));
             }
         };
-    rendezvous()?;
+    let unresolved_threads = rendezvous()?;
+    if unresolved_threads > 0 {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::UnresolvedThreads {
+            count: unresolved_threads,
+        }));
+    }
     let metadata_ref = format!("{LOCAL_PULL_REQUEST_REF_PREFIX}{}", request.id.as_str());
     let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
     if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
@@ -365,12 +362,6 @@ where
             return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing));
         }
         if observed_metadata.as_deref() != Some(pull_request.revision_oid.as_str()) {
-            let count = unresolved_local_review_thread_count(repo_path, &request.id)?;
-            if count > 0 {
-                return Ok(MergeLocalPullRequestOutcome::Refused(
-                    LocalMergeRefusal::UnresolvedThreads { count },
-                ));
-            }
             return Ok(MergeLocalPullRequestOutcome::Refused(
                 LocalMergeRefusal::ChangedDuringMerge,
             ));
@@ -607,9 +598,6 @@ fn gate_refusal(gate: &LocalMergeGate) -> Result<Option<LocalMergeRefusal>, Erro
             validate_failed_checks(failed)?;
             return Ok(Some(LocalMergeRefusal::ChecksRed { failed: failed.clone() }));
         }
-    }
-    if gate.unresolved_threads > 0 {
-        return Ok(Some(LocalMergeRefusal::UnresolvedThreads { count: gate.unresolved_threads }));
     }
     Ok(None)
 }

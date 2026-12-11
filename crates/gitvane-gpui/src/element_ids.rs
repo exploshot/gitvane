@@ -1958,6 +1958,8 @@ pub const STACK_RENAME_ID: &str = "stack-rename";
 pub const STACK_PLAN_ENTRY_ID: &str = "stack-plan-entry";
 pub const PR_PLAN_STACK_ID: &str = "pull-request-plan-stack";
 pub const REPO_PR_PLAN_STACK_ID: &str = "repo-pull-request-plan-stack";
+pub const REPO_PR_TAKE_MARKED_OFFLINE_ID: &str = "repo-pull-request-take-marked-offline";
+pub const REPO_PR_TAKE_REPOSITORY_OFFLINE_ID: &str = "repo-pull-request-take-repository-offline";
 pub const STACK_PLAN_SELECTOR: &str = "stack-plan";
 pub const STACK_PLAN_DRAFT_ROW_ID: &str = "stack-plan-draft-row";
 pub const STACK_PLAN_BACK_ID: &str = "stack-plan-back";
@@ -2378,6 +2380,16 @@ pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";
 pub const REPO_PR_DESCRIPTION_ID: &str = "repo-pr-description";
 pub const REPO_PR_OPEN_BROWSER_ID: &str = "repo-pr-open-browser";
+const OUTBOX_CONFLICT_PREFIX: &str = "outbox-conflict-";
+const OUTBOX_ACTION_PREFIX: &str = "outbox-action-";
+
+pub fn outbox_conflict_selector(key: &str) -> String {
+    format!("{OUTBOX_CONFLICT_PREFIX}{key}")
+}
+
+pub fn outbox_action_id(key: &str, label: &str) -> SharedString {
+    SharedString::from(format!("{OUTBOX_ACTION_PREFIX}{key}-{label}"))
+}
 
 pub fn verdict_id(prefix: &str, slug: &str) -> SharedString {
     SharedString::from(format!("{prefix}{slug}"))

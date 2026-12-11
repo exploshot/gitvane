@@ -34,6 +34,16 @@ pub enum PullRequestSnapshotOperation {
         idempotency_key: String,
         resolution: OutboxAnchorResolution,
     },
+    ThreadOpen {
+        number: u64,
+        path: String,
+        line: u64,
+        body: String,
+    },
+    ThreadPostBack {
+        number: u64,
+        local_id: String,
+    },
 }
 
 impl RpcOperation for PullRequestSnapshotOperation {
@@ -46,7 +56,9 @@ impl RpcOperation for PullRequestSnapshotOperation {
             | Self::OutboxFlush
             | Self::OutboxRetry { .. }
             | Self::OutboxDiscard { .. }
-            | Self::OutboxResolve { .. } => RpcMethod::RepositoryMutation,
+            | Self::OutboxResolve { .. }
+            | Self::ThreadOpen { .. }
+            | Self::ThreadPostBack { .. } => RpcMethod::RepositoryMutation,
         }
     }
 
@@ -80,6 +92,8 @@ pub enum PullRequestSnapshotResult {
     OutboxList(Vec<OutboxEntry>),
     OutboxFlushed(ReplayReport),
     OutboxTransitioned(OutboxEntry),
+    ThreadOpened(String),
+    ThreadPostedBack(ReplayReport),
 }
 
 impl PullRequestSnapshotResult {
@@ -101,6 +115,8 @@ impl PullRequestSnapshotResult {
                 | (Self::List(_), PullRequestSnapshotOperation::List)
                 | (Self::OutboxList(_), PullRequestSnapshotOperation::OutboxList)
                 | (Self::OutboxFlushed(_), PullRequestSnapshotOperation::OutboxFlush)
+                | (Self::ThreadOpened(_), PullRequestSnapshotOperation::ThreadOpen { .. })
+                | (Self::ThreadPostedBack(_), PullRequestSnapshotOperation::ThreadPostBack { .. })
         )
     }
 }

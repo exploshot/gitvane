@@ -578,5 +578,5 @@ async fn multiplan_patch_refresh_and_history_round_trip_without_a_stack() {
     let history = multiplan_json(directory.path(), &["history", &id]);
     assert_eq!(history["result"].as_array().expect("revisions").len(), 2);
     let first = multiplan_json(directory.path(), &["history", &id, "--revision", "1"]);
-    assert_eq!(first["result"]["prs"].as_array().expect("prs").len(), 0);
+    assert_eq!(first["result"]["snapshot"]["prs"].as_array().expect("prs").len(), 0);
 }

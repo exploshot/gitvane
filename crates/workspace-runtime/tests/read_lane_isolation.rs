@@ -212,6 +212,7 @@ async fn explicit_background_lane_admits_bulk_and_graph_reads_while_interactive_
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
+        review_store: None,
     };
     for kind in [GitOperationKind::Read, GitOperationKind::HeavyRead] {
         let scheduler = GitScheduler::new(SchedulerLimits {
@@ -268,6 +269,7 @@ async fn admitted_remote_reads_use_the_requested_background_lane() {
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
+        review_store: None,
     };
     for operation in [
         ReadOperation::CommitGraph { seed_filter: None },
@@ -342,6 +344,7 @@ async fn background_overlap_does_not_hold_worktree_state_diff_list_or_refresh_ad
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
+        review_store: None,
     };
     let (overlap, release) =
         hold_started(&scheduler, GitOperationKind::BackgroundRead, Some(common.to_str().unwrap()))
@@ -441,7 +444,12 @@ async fn background_review_fetch_allows_repository_reads_and_excludes_other_muta
         result_bytes: ISOLATED_RESULT_BYTES,
     })
     .unwrap();
-    let services = ReadServices { graph_cache: None, graph_pages: None, history_index: None };
+    let services = ReadServices {
+        graph_cache: None,
+        graph_pages: None,
+        history_index: None,
+        review_store: None,
+    };
     let (fetch, release) = hold_started(
         &scheduler,
         GitOperationKind::BackgroundTransportMutation,
@@ -532,6 +540,7 @@ async fn change_token_and_initial_commit_graph_execute_while_ordinary_reads_satu
         graph_cache: Some(Arc::new(GraphCacheService::new(database).unwrap())),
         graph_pages: None,
         history_index: None,
+        review_store: None,
     };
 
     let mut holders = Vec::new();
@@ -612,7 +621,12 @@ async fn change_token_stays_queued_behind_an_active_mutation_on_the_same_reposit
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
     let common = scope.admit(&path).unwrap().common().to_path_buf();
     let scheduler = GitScheduler::new(SchedulerLimits::default()).unwrap();
-    let services = ReadServices { graph_cache: None, graph_pages: None, history_index: None };
+    let services = ReadServices {
+        graph_cache: None,
+        graph_pages: None,
+        history_index: None,
+        review_store: None,
+    };
 
     let (mutation, release) =
         hold_started(&scheduler, GitOperationKind::Mutation, Some(common.to_str().unwrap())).await;

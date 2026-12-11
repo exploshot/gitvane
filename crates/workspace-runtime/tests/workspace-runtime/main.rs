@@ -122,8 +122,12 @@ mod local_checks;
 mod local_clone;
 #[path = "../local_review_create_publish.rs"]
 mod local_review_create_publish;
+#[path = "../local_review_merge_gate.rs"]
+mod local_review_merge_gate;
 #[path = "../local_review_quality_conversions.rs"]
 mod local_review_quality_conversions;
+#[path = "../local_review_reanchor.rs"]
+mod local_review_reanchor;
 #[path = "../long_read_status.rs"]
 mod long_read_status;
 #[path = "../merge_recovery_protocol.rs"]

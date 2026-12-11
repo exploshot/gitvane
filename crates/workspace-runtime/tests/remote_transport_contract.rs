@@ -573,6 +573,24 @@ fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
             PullRequestSnapshotResult::OutboxFlushed(ReplayReport::default()),
             false,
         ),
+        (
+            PullRequestSnapshotOperation::ThreadOpen {
+                number: 7,
+                path: "src/lib.rs".to_owned(),
+                line: 1,
+                body: "note".to_owned(),
+            },
+            PullRequestSnapshotResult::ThreadOpened("local".to_owned()),
+            false,
+        ),
+        (
+            PullRequestSnapshotOperation::ThreadPostBack {
+                number: 7,
+                local_id: "local".to_owned(),
+            },
+            PullRequestSnapshotResult::ThreadPostedBack(ReplayReport::default()),
+            false,
+        ),
     ];
     for (operation, result, read) in operations {
         let operation = RepositoryOperation::PullRequestSnapshot(operation);

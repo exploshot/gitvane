@@ -66,9 +66,13 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
         TeamDocumentCommand::SyncPeer { document, peer, address } => {
             let replica = target.local()?.peer_document_replica()?;
             let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
-            endpoint.sync_with(&replica, &document, &DeviceId::from_hex(&peer)?, address).await?;
+            let skipped = endpoint
+                .sync_with(&replica, &document, &DeviceId::from_hex(&peer)?, address)
+                .await?;
             let text = format!("{PEER_SYNCED_PREFIX}{peer}: {document}");
-            Ok(Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peer }, text)?)
+            let warning = skipped_warning(&skipped, None);
+            Ok(Output::new(SYNC_PEER_COMMAND, &PeerSynced { document, peer, skipped }, text)?
+                .with_warning(warning))
         }
     }
 }
@@ -84,23 +88,27 @@ async fn sync(target: &Target, document: String, remote: String) -> Result<Outpu
         outcome.merged_updates,
         outcome.records
     );
-    let warning = match (warning, outcome.skipped.is_empty()) {
-        (warning, true) => warning,
-        (warning, false) => {
-            let skipped = outcome
-                .skipped
-                .iter()
-                .map(|entry| format!("{}: {}", entry.ref_name, entry.reason))
-                .collect::<Vec<_>>()
-                .join(SKIPPED_SEPARATOR);
-            let skipped = format!("{SKIPPED_PREFIX}{skipped}");
-            match warning {
-                Some(existing) => Some(format!("{existing}\n{skipped}")),
-                None => Some(skipped),
-            }
-        }
-    };
+    let warning = skipped_warning(&outcome.skipped, warning);
     Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
+}
+
+fn skipped_warning(
+    skipped: &[git_engine::SkippedTeamDocumentRef],
+    warning: Option<String>,
+) -> Option<String> {
+    if skipped.is_empty() {
+        return warning;
+    }
+    let skipped = skipped
+        .iter()
+        .map(|entry| format!("{}: {}", entry.ref_name, entry.reason))
+        .collect::<Vec<_>>()
+        .join(SKIPPED_SEPARATOR);
+    let skipped = format!("{SKIPPED_PREFIX}{skipped}");
+    match warning {
+        Some(existing) => Some(format!("{existing}\n{skipped}")),
+        None => Some(skipped),
+    }
 }
 
 fn announce(endpoint: &TeamDocumentEndpoint) -> (EndpointAnnouncement, String) {
@@ -119,4 +127,5 @@ struct EndpointAnnouncement {
 struct PeerSynced {
     document: String,
     peer: String,
+    skipped: Vec<git_engine::SkippedTeamDocumentRef>,
 }

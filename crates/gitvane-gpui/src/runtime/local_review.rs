@@ -81,9 +81,7 @@ fn merge_refusal(reason: &LocalMergeRefusal) -> &'static str {
         LocalMergeRefusal::ChecksRed { .. } => copy::LOCAL_REVIEW_CHECKS_RED,
         LocalMergeRefusal::ChecksNotRun => copy::LOCAL_REVIEW_CHECKS_NOT_RUN,
         LocalMergeRefusal::UnresolvedThreads { .. } => copy::LOCAL_REVIEW_UNRESOLVED_THREADS,
-        LocalMergeRefusal::ThreadStateUnavailable | LocalMergeRefusal::CheckStateUnavailable => {
-            copy::LOCAL_REVIEW_STATE_UNAVAILABLE
-        }
+        LocalMergeRefusal::CheckStateUnavailable => copy::LOCAL_REVIEW_STATE_UNAVAILABLE,
         LocalMergeRefusal::Missing => copy::LOCAL_REVIEW_MISSING,
         LocalMergeRefusal::NotOpen => copy::LOCAL_REVIEW_NOT_OPEN,
         LocalMergeRefusal::HeadChanged { .. }
@@ -492,12 +490,7 @@ impl RepositoryRuntime {
                 body,
                 created_at: now_seconds()?,
             };
-            let outcome = block_on(local_review_quality::reply_thread(
-                canonical,
-                store,
-                request,
-                GitEnvironmentPolicy::ScrubInherited,
-            ))?;
+            let outcome = block_on(local_review_quality::reply_thread(canonical, store, request))?;
             thread_mutation(outcome)
         })
     }
@@ -517,12 +510,8 @@ impl RepositoryRuntime {
                 thread_id,
                 resolved,
             };
-            let outcome = block_on(local_review_quality::resolve_thread(
-                canonical,
-                store,
-                request,
-                GitEnvironmentPolicy::ScrubInherited,
-            ))?;
+            let outcome =
+                block_on(local_review_quality::resolve_thread(canonical, store, request))?;
             thread_mutation(outcome)
         })
     }

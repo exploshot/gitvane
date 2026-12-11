@@ -15,8 +15,7 @@ use shared_types::{
     LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestSource,
     LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
     LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
-    LocalReviewThreadListOutcome, LocalReviewThreadListing, LocalReviewThreadMutation,
-    LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
+    LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
     LocalReviewUnreadableCause as Cause, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
     ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
@@ -30,6 +29,7 @@ use crate::local_checks::{
     run_local_check_suite_contained, run_review_check_suite_contained_with_checkpoint,
     run_review_check_suite_contained_with_gate,
 };
+use crate::local_review_threads::ReviewThreads;
 use crate::mutations::{
     LocalMergePolicy, merge_local_pull_request_mutation_on_target_with_checkpoint as merge_mutation,
 };
@@ -322,7 +322,11 @@ pub enum LocalReviewSnapshotRead {
     Unreadable { cause: Cause },
 }
 
-pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReviewSnapshotRead> {
+pub fn read_snapshot(
+    path: &Path,
+    store: &store::SqlStore,
+    id: &LocalPullRequestId,
+) -> Result<LocalReviewSnapshotRead> {
     let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
     match git_engine::open_local_pull_request(path_str(path)?, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
@@ -333,6 +337,7 @@ pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReview
             let record = record(identity(path)?, &value);
             let threads = list_threads(
                 path,
+                store,
                 ListLocalReviewThreadsRequest {
                     repository_path: path_str(path)?.to_owned(),
                     local_pull_request_id: id.clone(),
@@ -430,117 +435,31 @@ pub fn thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalRevie
     }
 }
 
-fn review_author(value: LocalReviewAuthor) -> git_engine::LocalReviewAuthor {
-    match value {
-        LocalReviewAuthor::Human => git_engine::LocalReviewAuthor::Human,
-        LocalReviewAuthor::Agent { name } => git_engine::LocalReviewAuthor::Agent { name },
-    }
-}
-
-pub fn thread_mutation_outcome(
-    value: git_engine::LocalReviewThreadMutationOutcome,
-    publish_result: impl FnOnce(&git_engine::LocalPullRequest) -> Result<()>,
-) -> LocalReviewThreadMutationOutcome {
-    match value {
-        git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
-            LocalReviewThreadMutationOutcome::Refused { reason: thread_refusal(reason) }
-        }
-        git_engine::LocalReviewThreadMutationOutcome::Updated { pull_request, thread: changed } => {
-            let revision_oid = LocalPullRequestRevisionOid::new(pull_request.revision_oid.clone());
-            let (projection, projection_failure) = match publish_result(&pull_request) {
-                Ok(()) => (LocalPullRequestProjection::Current, None),
-                Err(error) => (
-                    LocalPullRequestProjection::RebuildPending {
-                        authoritative_revision_oid: revision_oid.clone(),
-                    },
-                    Some(projection_failure(error)),
-                ),
-            };
-            LocalReviewThreadMutationOutcome::Updated {
-                result: Box::new(LocalReviewThreadMutation {
-                    revision_oid,
-                    thread: thread(*changed),
-                    projection,
-                    projection_failure,
-                }),
-            }
-        }
-    }
-}
-
-async fn publish_thread_mutation(
-    path: &Path,
-    store: &store::SqlStore,
-    outcome: git_engine::LocalReviewThreadMutationOutcome,
-) -> Result<LocalReviewThreadMutationOutcome> {
-    let identity = identity(path)?;
-    let published = match &outcome {
-        git_engine::LocalReviewThreadMutationOutcome::Updated { pull_request, .. } => {
-            publish(store, record(identity, pull_request)).await
-        }
-        git_engine::LocalReviewThreadMutationOutcome::Refused(_) => Ok(()),
-    };
-    Ok(thread_mutation_outcome(outcome, |_| published))
-}
-
 pub async fn resolve_thread(
     path: &Path,
     store: &store::SqlStore,
     request: ResolveLocalReviewThreadRequest,
-    environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome> {
-    let engine = git_engine::SetLocalReviewThreadResolutionRequest {
-        id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
-        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
-        thread_id: request.thread_id,
-        resolved: request.resolved,
-    };
-    let outcome =
-        git_engine::set_local_review_thread_resolution(path_str(path)?, &engine, environment)?;
-    publish_thread_mutation(path, store, outcome).await
+    let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
+    ReviewThreads::open(store, path_str(path)?, &id)?.resolve(&request)
 }
 
 pub async fn reply_thread(
     path: &Path,
     store: &store::SqlStore,
     request: ReplyLocalReviewThreadRequest,
-    environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome> {
-    let engine = git_engine::ReplyLocalReviewThreadRequest {
-        id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
-        expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
-        thread_id: request.thread_id,
-        comment_id: request.comment_id,
-        author: review_author(request.author),
-        body: request.body,
-        created_at: request.created_at,
-    };
-    let outcome = git_engine::reply_local_review_thread(path_str(path)?, &engine, environment)?;
-    publish_thread_mutation(path, store, outcome).await
+    let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
+    ReviewThreads::open(store, path_str(path)?, &id)?.reply(&request)
 }
 
 pub fn list_threads(
     path: &Path,
+    store: &store::SqlStore,
     request: ListLocalReviewThreadsRequest,
 ) -> Result<LocalReviewThreadListOutcome> {
     let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
-    match git_engine::list_local_review_threads(
-        path_str(path)?,
-        &id,
-        request.expected_revision_oid.as_str(),
-    )? {
-        git_engine::ListLocalReviewThreadsOutcome::Listed { revision_oid, threads } => {
-            Ok(LocalReviewThreadListOutcome::Listed {
-                result: LocalReviewThreadListing {
-                    revision_oid: LocalPullRequestRevisionOid::new(revision_oid),
-                    threads: threads.into_iter().map(thread).collect(),
-                },
-            })
-        }
-        git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
-            Ok(LocalReviewThreadListOutcome::Refused { reason: thread_refusal(reason) })
-        }
-    }
+    ReviewThreads::open(store, path_str(path)?, &id)?.listing(&request)
 }
 
 pub async fn run_checks(
@@ -902,14 +821,6 @@ async fn merge_with_target(
         crate::multiplan::merge_guard(store, worktree, request.id.as_str(), &request.target_branch)
             .await?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    let unresolved = admitted(scope.as_deref(), admission, path, || {
-        git_engine::unresolved_local_review_thread_count(worktree, &id)
-    })?;
-    let Ok(unresolved) = u64::try_from(unresolved) else {
-        return Ok(MergeLocalPullRequestOutcome::Refused {
-            reason: LocalMergeRefusal::ThreadStateUnavailable,
-        });
-    };
     let Ok(checks) = store
         .latest_local_check_verdict(
             LocalRepositoryIdentity::new(common),
@@ -929,6 +840,7 @@ async fn merge_with_target(
         Some(guard) => {
             let worktree = worktree.to_owned();
             let target_oid = expected_target_oid.map(str::to_owned);
+            let recount_id = id.clone();
             store::with_multiplan_merge_guard(
                 store,
                 guard.multiplan_id.clone(),
@@ -938,6 +850,10 @@ async fn merge_with_target(
                     reason: MultiplanRejection::TimestampUnavailable,
                 })?,
                 move || {
+                    let unresolved_threads_at_ref_update = || {
+                        checkpoint()?;
+                        ReviewThreads::open(store, &worktree, &recount_id)?.unresolved()
+                    };
                     let outcome = admitted(
                         mutation_scope.as_deref(),
                         admission,
@@ -948,9 +864,8 @@ async fn merge_with_target(
                                 request,
                                 target_oid.as_deref(),
                                 checks,
-                                unresolved,
                                 LocalMergePolicy { environment, structural },
-                                checkpoint,
+                                unresolved_threads_at_ref_update,
                             )
                         },
                     )?;
@@ -965,9 +880,11 @@ async fn merge_with_target(
                 request,
                 expected_target_oid,
                 checks,
-                unresolved,
                 LocalMergePolicy { environment, structural },
-                checkpoint,
+                || {
+                    checkpoint()?;
+                    ReviewThreads::open(store, worktree, &id)?.unresolved()
+                },
             )
         })?,
     };

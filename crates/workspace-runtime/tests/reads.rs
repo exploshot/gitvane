@@ -52,6 +52,7 @@ async fn retained_plain_log_cursor_round_trips_through_admitted_reads() {
         graph_cache: None,
         graph_pages: Some(Arc::new(Mutex::new(pages))),
         history_index: None,
+        review_store: None,
     };
     let first_page = execute_read(
         Arc::clone(&scope),
@@ -192,8 +193,12 @@ async fn graph_cache_read_refuses_a_repository_that_no_longer_opens() {
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
     let database = Arc::new(store::open_in_memory().unwrap());
     let cache = Arc::new(GraphCacheService::new(database).unwrap());
-    let services =
-        ReadServices { graph_cache: Some(cache.clone()), graph_pages: None, history_index: None };
+    let services = ReadServices {
+        graph_cache: Some(cache.clone()),
+        graph_pages: None,
+        history_index: None,
+        review_store: None,
+    };
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let initial = execute_read(
         Arc::clone(&scope),
@@ -369,6 +374,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default()).unwrap(),
         ))),
         history_index: None,
+        review_store: None,
     };
     let target = DiffTarget::WorkdirToIndex;
     let file = execute_read(

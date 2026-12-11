@@ -701,6 +701,13 @@ pub fn list_pull_requests(
     pull_request::list_for_provider_repository(snapshot, provider_repository_id)
 }
 
+pub fn list_open_pull_request_numbers(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<i32>> {
+    pull_request::open_numbers_for_provider_repository(snapshot, provider_repository_id)
+}
+
 pub fn list_pull_request_reviewers(
     snapshot: &Snapshot,
     pull_request_id: &RecordId,

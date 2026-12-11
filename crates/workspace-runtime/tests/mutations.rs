@@ -44,11 +44,7 @@ async fn generic_mutation_cannot_merge_a_local_pull_request() {
         scope,
         &scheduler,
         path,
-        MutationOperation::MergeLocalPullRequest {
-            request,
-            checks: LocalCheckVerdict::Green,
-            unresolved_threads: 0,
-        },
+        MutationOperation::MergeLocalPullRequest { request, checks: LocalCheckVerdict::Green },
         None,
     )
     .await;

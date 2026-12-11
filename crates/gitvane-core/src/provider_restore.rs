@@ -25,7 +25,7 @@ impl Default for ProviderRestoreGate {
 
 impl ProviderRestoreGate {
     pub fn claim(&self) -> Option<ProviderRestoreClaim<'_>> {
-        self.begin().then_some(ProviderRestoreClaim { gate: self, settled: false })
+        self.begin().then(|| ProviderRestoreClaim { gate: self, settled: false })
     }
 
     pub fn begin(&self) -> bool {

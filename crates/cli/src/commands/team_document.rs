@@ -23,6 +23,8 @@ const SERVE_COMMAND: &str = "team-document.serve";
 const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
 const ENDPOINT_PREFIX: &str = "iroh endpoint ";
 const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
+const PEER_COUNT_SEPARATOR: &str = " of ";
+const PEER_COUNT_SUFFIX: &str = " peer(s): ";
 const RELAY_URL_NOT_UNICODE: &str = "team document relay url variable is not valid UTF-8";
 const DEFAULT_REMOTE: &str = "origin";
 
@@ -111,8 +113,15 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
                 })
                 .collect::<Vec<_>>();
             let synced = peers.iter().filter(|outcome| outcome.error.is_none()).count();
-            let text =
-                format!("{PEER_SYNCED_PREFIX}{synced} of {} peer(s): {document}", peers.len());
+            if synced == 0 {
+                if let Some(error) = first_error {
+                    return Err(error.into());
+                }
+            }
+            let text = format!(
+                "{PEER_SYNCED_PREFIX}{synced}{PEER_COUNT_SEPARATOR}{}{PEER_COUNT_SUFFIX}{document}",
+                peers.len()
+            );
             let skipped: Vec<_> =
                 peers.iter().flat_map(|outcome| outcome.skipped.clone()).collect();
             let warning = skipped_warning(&skipped, None);
@@ -130,13 +139,24 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
     }
 }
 
+fn all_failed(outcomes: &[PeerSyncOutcome]) -> Option<Error> {
+    if outcomes.iter().any(|outcome| outcome.result.is_ok()) {
+        return None;
+    }
+    outcomes.iter().find_map(|outcome| outcome.result.as_ref().err().cloned())
+}
+
 fn peer_routes(
     replica: &PeerDocumentReplica,
     peer: Option<&str>,
     addresses: &[SocketAddr],
 ) -> Result<Vec<(DeviceId, Vec<SocketAddr>)>, Error> {
     let Some(peer) = peer else {
-        return replica.peer_routes();
+        let routes = replica.peer_routes()?;
+        if routes.is_empty() {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer });
+        }
+        return Ok(routes);
     };
     let id = DeviceId::from_hex(peer)?;
     let (device, mut known) = replica

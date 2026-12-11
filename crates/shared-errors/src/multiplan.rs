@@ -70,4 +70,8 @@ pub enum MultiplanRejection {
     InvalidDependency,
     #[error("multiplan blocking dependencies contain a cycle")]
     DependencyCycle,
+    #[error("multiplan step was not found")]
+    StepNotFound,
+    #[error("multiplan step already exists")]
+    DuplicateStep,
 }

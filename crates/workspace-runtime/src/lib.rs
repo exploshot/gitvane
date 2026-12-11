@@ -61,6 +61,7 @@ pub mod message_insights;
 pub mod multiplan;
 pub mod multiplan_actions;
 pub mod multiplan_imports;
+pub mod multiplan_patch;
 pub mod multiplan_questions;
 pub mod multiplan_selectors;
 pub mod mutations;

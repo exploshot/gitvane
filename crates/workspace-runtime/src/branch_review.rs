@@ -3,7 +3,7 @@ use std::sync::Arc;
 use providers::contract::time::{Clock, SystemClock};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_errors::{Error, LocalReviewRefusal, Result, TeamDocumentRejection};
 use shared_types::{DiffSide, LocalReviewAnchorOutcome, LocalReviewAuthor, ReviewAnchor};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
@@ -88,10 +88,9 @@ fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
 }
 
 pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {
-    let digits = git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH - prefix.len() - 1;
     let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
     let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
-    name.truncate(prefix.len() + 1 + digits);
+    name.truncate(git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH);
     name
 }
 
@@ -164,7 +163,9 @@ impl BranchReview {
             .to_str()
             .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?
             .to_owned();
-        let root = git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))?;
+        let root = store::branch_review_root(&store, &path, branch, || {
+            git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
+        })?;
         Ok(Self { store, root, path, branch: branch.to_owned() })
     }
 
@@ -359,17 +360,18 @@ impl BranchReview {
 
     fn require_current_thread(&self, document: &ReviewThreadDocument, thread: &str) -> Result<()> {
         let head = self.head()?;
-        let current = document.threads()?.iter().any(|open| {
-            open.id == thread
-                && open.anchors.iter().any(|anchor| {
-                    anchor.anchor.head_oid == head
-                        && !matches!(anchor.outcome, LocalReviewAnchorOutcome::Orphaned { .. })
-                })
-        });
-        if current {
-            Ok(())
-        } else {
-            Err(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent })
+        let threads = document.threads()?;
+        let placed = threads
+            .iter()
+            .filter(|open| open.id == thread)
+            .flat_map(|open| open.anchors.iter())
+            .find(|anchor| anchor.anchor.head_oid == head);
+        match placed {
+            Some(anchor) if matches!(anchor.outcome, LocalReviewAnchorOutcome::Orphaned { .. }) => {
+                Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::ThreadOrphaned })
+            }
+            Some(_) => Ok(()),
+            None => Err(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent }),
         }
     }
 

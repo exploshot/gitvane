@@ -8,6 +8,7 @@ mod branch_upstream;
 mod conflict_agent;
 mod flow;
 mod insight_unavailability;
+mod local_review;
 mod multiplan;
 mod settings_edit;
 pub use branch_integration::BranchIntegrationRejection;
@@ -15,6 +16,7 @@ pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
+pub use local_review::LocalReviewRefusal;
 pub use multiplan::MultiplanRejection;
 pub use settings_edit::SettingsEditRejection;
 mod team_document;
@@ -1081,7 +1083,7 @@ pub enum Error {
     ReviewRepository { reason: ReviewRepositoryRejection },
 
     #[error("local review refused: {reason}")]
-    LocalReviewRefused { reason: String },
+    LocalReviewRefused { reason: LocalReviewRefusal },
 
     #[error("start pull request refused: {reason}")]
     PullRequestStart { reason: PullRequestStartRejection },

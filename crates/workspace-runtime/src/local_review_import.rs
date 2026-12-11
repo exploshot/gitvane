@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::{Error, LocalReviewRefusal, Result};
 use shared_types::{LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread};
 use store::SqlStore;
 use team_docs::{
@@ -16,14 +16,6 @@ pub(crate) struct ImportedThreads {
     pub record: git_engine::LocalPullRequest,
     pub scope: ReviewScope,
     pub document: ReviewThreadDocument,
-}
-
-pub(crate) fn read_refusal(reason: impl std::fmt::Debug) -> Error {
-    Error::LocalReviewRefused { reason: format!("{reason:?}") }
-}
-
-fn thread_refused(reason: git_engine::LocalReviewThreadRefusal) -> Error {
-    read_refusal(reason)
 }
 
 pub(crate) fn author_name(author: &LocalReviewAuthor) -> String {
@@ -65,13 +57,13 @@ pub(crate) fn import(
             });
         }
         git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
-            return Err(read_refusal(reason));
+            return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
         }
     };
     let manifest = match git_engine::list_local_review_threads(path, id, &record.revision_oid)? {
         git_engine::ListLocalReviewThreadsOutcome::Listed { threads, .. } => threads,
         git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
-            return Err(thread_refused(reason));
+            return Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&reason) });
         }
     };
     let scope = ReviewScope::LocalPullRequest {
@@ -101,11 +93,19 @@ fn reanchor(
     document: &ReviewThreadDocument,
 ) -> Result<bool> {
     let mut changed = false;
+    let mut predecessor_heads: Option<Vec<String>> = None;
     for thread in document.threads()? {
         if thread.anchors.iter().any(|placed| placed.anchor.head_oid == record.head_oid) {
             continue;
         }
-        let source = predecessor_anchor(path, record, &thread.anchors)?;
+        let heads = match &predecessor_heads {
+            Some(heads) => heads,
+            None => predecessor_heads.insert(predecessor_head_oids(path, record)?),
+        };
+        let source = heads
+            .iter()
+            .find_map(|head| thread.anchors.iter().find(|placed| placed.anchor.head_oid == *head))
+            .ok_or_else(missing_reconciled)?;
         let placed = match source.outcome {
             LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
             _ => reconciled(path, record, &thread.id, source)?,
@@ -116,11 +116,8 @@ fn reanchor(
     Ok(changed)
 }
 
-fn predecessor_anchor<'a>(
-    path: &str,
-    record: &git_engine::LocalPullRequest,
-    anchors: &'a [ThreadAnchor],
-) -> Result<&'a ThreadAnchor> {
+fn predecessor_head_oids(path: &str, record: &git_engine::LocalPullRequest) -> Result<Vec<String>> {
+    let mut heads = Vec::new();
     let mut current = record.clone();
     while let Some(predecessor_oid) = git_engine::local_pull_request_predecessor_revision_oid(
         path,
@@ -132,14 +129,10 @@ fn predecessor_anchor<'a>(
         else {
             return Err(missing_reconciled());
         };
-        if let Some(source) =
-            anchors.iter().find(|placed| placed.anchor.head_oid == predecessor.head_oid)
-        {
-            return Ok(source);
-        }
+        heads.push(predecessor.head_oid.clone());
         current = predecessor;
     }
-    Err(missing_reconciled())
+    Ok(heads)
 }
 
 fn reconciled(

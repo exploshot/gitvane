@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Subcommand;
 use providers::transport::SpendCaller;
 use serde::de::DeserializeOwned;
-use shared_errors::{Error, ErrorClass};
+use shared_errors::{Error, ErrorClass, LocalReviewRefusal};
 use shared_types::review_draft_ipc::{
     SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
@@ -123,8 +123,8 @@ fn review_path(path: &std::path::Path) -> Result<&str, Error> {
     path.to_str().ok_or_else(|| Error::Validation { reason: REVIEW_PATH_INVALID.to_owned() })
 }
 
-fn read_refusal(reason: impl std::fmt::Debug) -> Error {
-    Error::LocalReviewRefused { reason: format!("{reason:?}") }
+fn read_refusal(reason: impl Into<LocalReviewRefusal>) -> Error {
+    Error::LocalReviewRefused { reason: reason.into() }
 }
 
 fn open_review(
@@ -141,7 +141,7 @@ fn open_review(
             });
         }
         git_engine::OpenLocalPullRequestOutcome::Refused(reason) => {
-            return Err(read_refusal(reason));
+            return Err(read_refusal(&reason));
         }
     };
     let threads = ReviewThreads::open(store, path, id)?.engine_threads()?;
@@ -310,7 +310,7 @@ pub async fn run(
                             Ok(LocalReviewRecord::from(value))
                         }
                         git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
-                            Err(read_refusal(reason))
+                            Err(read_refusal(&reason))
                         }
                     }
                 })
@@ -411,7 +411,7 @@ pub async fn run(
                             open_review(&sql, path, &id)
                         }
                         shared_types::LocalReviewThreadMutationOutcome::Refused { reason } => {
-                            Err(read_refusal(reason))
+                            Err(read_refusal(&reason))
                         }
                     }
                 })

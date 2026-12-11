@@ -4,6 +4,7 @@ mod agent_run_metrics;
 mod agent_run_usage;
 pub mod agent_runs;
 pub mod agent_tooling;
+pub mod branch_review_roots;
 mod bus;
 pub mod conditional_validators;
 mod db_models;

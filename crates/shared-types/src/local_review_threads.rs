@@ -149,3 +149,30 @@ pub enum LocalReviewThreadRefusal {
     },
     AnchorOutsideDiff,
 }
+
+impl From<&LocalReviewThreadRefusal> for shared_errors::LocalReviewRefusal {
+    fn from(refusal: &LocalReviewThreadRefusal) -> Self {
+        match refusal {
+            LocalReviewThreadRefusal::Changed {
+                expected_revision_oid,
+                observed_revision_oid: Some(observed_revision_oid),
+            } => Self::Changed {
+                expected_revision_oid: expected_revision_oid.as_str().to_owned(),
+                observed_revision_oid: observed_revision_oid.as_str().to_owned(),
+            },
+            LocalReviewThreadRefusal::Changed { expected_revision_oid, .. } => {
+                Self::Removed { expected_revision_oid: expected_revision_oid.as_str().to_owned() }
+            }
+            LocalReviewThreadRefusal::PullRequestNotOpen => Self::PullRequestNotOpen,
+            LocalReviewThreadRefusal::ThreadMissing => Self::ThreadMissing,
+            LocalReviewThreadRefusal::DuplicateThread => Self::DuplicateThread,
+            LocalReviewThreadRefusal::DuplicateComment => Self::DuplicateComment,
+            LocalReviewThreadRefusal::ThreadLimit { max } => Self::ThreadLimit { max: *max },
+            LocalReviewThreadRefusal::CommentLimit { max } => Self::CommentLimit { max: *max },
+            LocalReviewThreadRefusal::BodyTooLarge { max_bytes } => {
+                Self::BodyTooLarge { max_bytes: *max_bytes }
+            }
+            LocalReviewThreadRefusal::AnchorOutsideDiff => Self::AnchorOutsideDiff,
+        }
+    }
+}

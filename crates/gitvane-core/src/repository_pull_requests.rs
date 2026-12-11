@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use providers::contract::time::SystemClock;
-use shared_errors::{Error, InsightUnavailability, Result};
+use shared_errors::{Error, InsightUnavailability, LocalReviewRefusal, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
@@ -27,8 +27,6 @@ const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
 const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];
 const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
-const LOCAL_LIST_NAMESPACE_LIMIT: &str = "there are too many local pull requests to list";
-const LOCAL_LIST_CORRUPT: &str = "a local pull request record is corrupt";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotLinkedReason {
@@ -54,7 +52,7 @@ pub struct LinkedPullRequests {
 pub enum LocalListing {
     Listed(Vec<git_engine::LocalPullRequest>),
     Unavailable(NotLinkedReason),
-    Refused(String),
+    Refused(LocalReviewRefusal),
 }
 
 #[derive(Debug, Clone)]
@@ -129,15 +127,6 @@ pub fn unavailable_reason(error: &Error) -> Option<NotLinkedReason> {
     })
 }
 
-fn local_list_refusal_reason(refusal: &git_engine::LocalPullRequestReadRefusal) -> &'static str {
-    match refusal {
-        git_engine::LocalPullRequestReadRefusal::NamespaceLimit { .. } => {
-            LOCAL_LIST_NAMESPACE_LIMIT
-        }
-        git_engine::LocalPullRequestReadRefusal::Corrupt(_) => LOCAL_LIST_CORRUPT,
-    }
-}
-
 async fn list_local(path: PathBuf) -> Result<git_engine::ListLocalPullRequestsOutcome> {
     run_blocking(LOCAL_LIST_OPERATION, move || git_engine::list_local_pull_requests(utf8(&path)?))
         .await
@@ -147,9 +136,7 @@ pub fn local_pull_request_records(path: &str) -> Result<Vec<git_engine::LocalPul
     match git_engine::list_local_pull_requests(path)? {
         git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
         git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
-            Err(Error::LocalReviewRefused {
-                reason: local_list_refusal_reason(&refusal).to_owned(),
-            })
+            Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::from(&refusal) })
         }
     }
 }
@@ -164,7 +151,7 @@ async fn list_local_beside_linked(path: PathBuf) -> Result<LocalListing> {
             Ok(LocalListing::Listed(records))
         }
         Ok(git_engine::ListLocalPullRequestsOutcome::Refused(refusal)) => {
-            Ok(LocalListing::Refused(local_list_refusal_reason(&refusal).to_owned()))
+            Ok(LocalListing::Refused(LocalReviewRefusal::from(&refusal)))
         }
         Err(error) => match unavailable_reason(&error) {
             Some(reason) => Ok(LocalListing::Unavailable(reason)),

@@ -898,7 +898,7 @@ impl AppShell {
                     Ok(loaded) => {
                         match loaded.local_listing_problem() {
                             Some(LocalListing::Refused(reason)) => {
-                                failures.push(Error::Validation { reason: reason.clone() });
+                                failures.push(Error::LocalReviewRefused { reason: reason.clone() });
                             }
                             Some(LocalListing::Unavailable(reason)) => {
                                 failures.push(Error::Validation {

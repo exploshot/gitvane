@@ -169,6 +169,20 @@ pub enum PrCommand {
     OutboxList,
     #[command(about = "Send queued review outbox entries of the repository")]
     OutboxFlush,
+    #[command(about = "Requeue one review outbox entry")]
+    OutboxRetry {
+        #[arg(help = "Pull request record id of the entry")]
+        pull_request_id: String,
+        #[arg(help = "Idempotency key of the entry")]
+        idempotency_key: String,
+    },
+    #[command(about = "Discard one review outbox entry")]
+    OutboxDiscard {
+        #[arg(help = "Pull request record id of the entry")]
+        pull_request_id: String,
+        #[arg(help = "Idempotency key of the entry")]
+        idempotency_key: String,
+    },
     #[command(about = "Open a local review thread on a pull request")]
     ThreadOpen {
         #[arg(help = "Pull request number")]
@@ -928,9 +942,32 @@ fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperati
         PrCommand::SnapshotSync { number, token } => {
             Some((PullRequestSnapshotOperation::Sync { number: *number }, token.clone()))
         }
+        PrCommand::Pin { number, token } => {
+            Some((PullRequestSnapshotOperation::Pin { number: *number }, token.clone()))
+        }
+        PrCommand::Unpin { number } => {
+            Some((PullRequestSnapshotOperation::Unpin { number: *number }, TokenArgs::default()))
+        }
+        PrCommand::Snapshot { number: Some(number) } => {
+            Some((PullRequestSnapshotOperation::Read { number: *number }, TokenArgs::default()))
+        }
         PrCommand::Snapshot { number: None } => {
             Some((PullRequestSnapshotOperation::List, TokenArgs::default()))
         }
+        PrCommand::OutboxRetry { pull_request_id, idempotency_key } => Some((
+            PullRequestSnapshotOperation::OutboxRetry {
+                pull_request_id: pull_request_id.clone(),
+                idempotency_key: idempotency_key.clone(),
+            },
+            TokenArgs::default(),
+        )),
+        PrCommand::OutboxDiscard { pull_request_id, idempotency_key } => Some((
+            PullRequestSnapshotOperation::OutboxDiscard {
+                pull_request_id: pull_request_id.clone(),
+                idempotency_key: idempotency_key.clone(),
+            },
+            TokenArgs::default(),
+        )),
         PrCommand::OutboxList => {
             Some((PullRequestSnapshotOperation::OutboxList, TokenArgs::default()))
         }
@@ -976,20 +1013,6 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let linked = linked_account(&sql, local).await?;
             let result = linked.show(&sql, id).await?;
             Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
-        }
-        PrCommand::Pin { number, token } => {
-            let linked = linked_account(&sql, local).await?;
-            let connection =
-                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
-            crate::commands::pr_snapshot::pin(local, &sql, &linked, connection, number).await
-        }
-        PrCommand::Unpin { number } => {
-            let linked = linked_account(&sql, local).await?;
-            crate::commands::pr_snapshot::unpin(&sql, &linked, number).await
-        }
-        PrCommand::Snapshot { number: Some(number) } => {
-            let linked = linked_account(&sql, local).await?;
-            crate::commands::pr_snapshot::snapshot(&sql, &linked, number).await
         }
         PrCommand::ThreadOpen { number, path, line, body } => {
             let linked = linked_account(&sql, local).await?;

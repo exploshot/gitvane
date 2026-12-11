@@ -151,6 +151,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.unpin",
     "pr.snapshot-sync",
     "pr.outbox-flush",
+    "pr.outbox-retry",
+    "pr.outbox-discard",
 ];
 const GRANTED_PROVIDER_TOOLS: &[&str] =
     &["account.provider.map", "issue.provider.list", "issue.provider.show"];

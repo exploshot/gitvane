@@ -2986,26 +2986,15 @@ pub const BRANCH_REVIEW_CLOSE_ID: &str = "branch-review-close";
 pub const BRANCH_REVIEW_LOAD_ID: &str = "branch-review-load";
 pub const BRANCH_REVIEW_OPEN_THREAD_ID: &str = "branch-review-open-thread";
 pub const BRANCH_REVIEW_REPLY_ID: &str = "branch-review-reply";
-pub const BRANCH_REVIEW_APPROVE_ID: &str = "branch-review-approve";
-pub const BRANCH_REVIEW_COMMENT_ID: &str = "branch-review-comment";
-pub const BRANCH_REVIEW_REQUEST_CHANGES_ID: &str = "branch-review-request-changes";
 pub const BRANCH_REVIEW_SLUG_BRANCH: &str = "branch";
 pub const BRANCH_REVIEW_SLUG_PATH: &str = "path";
 pub const BRANCH_REVIEW_SLUG_LINE: &str = "line";
 pub const BRANCH_REVIEW_SLUG_BODY: &str = "body";
 const BRANCH_REVIEW_FIELD_PREFIX: &str = "branch-review-field-";
-const BRANCH_REVIEW_SELECT_PREFIX: &str = "branch-review-select-";
-const BRANCH_REVIEW_RESOLVE_PREFIX: &str = "branch-review-resolve-";
-const BRANCH_REVIEW_COMMENT_BODY_PREFIX: &str = "branch-review-comment-body-";
+const BRANCH_REVIEW_VERDICT_PREFIX: &str = "branch-review-verdict-";
 pub fn branch_review_field_id(slug: &str) -> SharedString {
     SharedString::from(format!("{BRANCH_REVIEW_FIELD_PREFIX}{slug}"))
 }
-pub fn branch_review_select_id(thread: &str) -> SharedString {
-    SharedString::from(format!("{BRANCH_REVIEW_SELECT_PREFIX}{thread}"))
-}
-pub fn branch_review_resolve_id(thread: &str) -> SharedString {
-    SharedString::from(format!("{BRANCH_REVIEW_RESOLVE_PREFIX}{thread}"))
-}
-pub fn branch_review_comment_body_id(thread: &str, comment: &str) -> SharedString {
-    SharedString::from(format!("{BRANCH_REVIEW_COMMENT_BODY_PREFIX}{thread}-{comment}"))
+pub fn branch_review_verdict_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{BRANCH_REVIEW_VERDICT_PREFIX}{slug}"))
 }

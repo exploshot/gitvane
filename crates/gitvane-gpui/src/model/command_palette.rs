@@ -76,7 +76,7 @@ const fn action(
     ActionSpec { action, key, label, needs_repository }
 }
 
-const ACTIONS: [ActionSpec; 11] = [
+const ACTIONS: [ActionSpec; 12] = [
     action(
         PaletteAction::RepositorySettings,
         "action-repository-settings",

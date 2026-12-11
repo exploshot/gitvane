@@ -1,5 +1,6 @@
-use workspace_runtime::branch_review::{BranchReviewSnapshot, ReviewVerdict};
+use workspace_runtime::branch_review::{BranchReviewSnapshot, ReviewVerdict as StoredVerdict};
 
+use super::ReviewVerdict;
 use crate::copy;
 use crate::element_ids::{
     BRANCH_REVIEW_SLUG_BODY, BRANCH_REVIEW_SLUG_BRANCH, BRANCH_REVIEW_SLUG_LINE,
@@ -91,6 +92,12 @@ impl BranchReviewModel {
 
     pub fn close(&mut self) {
         self.open = false;
+        self.unload();
+    }
+
+    fn unload(&mut self) {
+        self.snapshot = None;
+        self.selected = None;
     }
 
     pub fn text(&self, field: BranchReviewField) -> &str {
@@ -104,7 +111,10 @@ impl BranchReviewModel {
 
     pub fn set_text(&mut self, field: BranchReviewField, text: String) {
         match field {
-            BranchReviewField::Branch => self.branch = text,
+            BranchReviewField::Branch => {
+                self.branch = text;
+                self.unload();
+            }
             BranchReviewField::Path => self.path = text,
             BranchReviewField::Line => self.line = text,
             BranchReviewField::Body => self.body = text,
@@ -129,6 +139,13 @@ impl BranchReviewModel {
             return Err(BranchReviewRefusal::BranchRequired);
         }
         Ok(branch.to_owned())
+    }
+
+    pub fn loaded_branch(&self) -> Result<String, BranchReviewRefusal> {
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.branch.clone())
+            .ok_or(BranchReviewRefusal::BranchRequired)
     }
 
     pub fn accept(&mut self, snapshot: BranchReviewSnapshot, wrote: bool) {
@@ -163,5 +180,25 @@ impl BranchReviewModel {
             return Err(BranchReviewRefusal::BodyRequired);
         }
         Ok(body.to_owned())
+    }
+}
+
+impl From<ReviewVerdict> for StoredVerdict {
+    fn from(verdict: ReviewVerdict) -> Self {
+        match verdict {
+            ReviewVerdict::Comment => Self::Comment,
+            ReviewVerdict::Approve => Self::Approve,
+            ReviewVerdict::RequestChanges => Self::RequestChanges,
+        }
+    }
+}
+
+impl From<StoredVerdict> for ReviewVerdict {
+    fn from(verdict: StoredVerdict) -> Self {
+        match verdict {
+            StoredVerdict::Comment => Self::Comment,
+            StoredVerdict::Approve => Self::Approve,
+            StoredVerdict::RequestChanges => Self::RequestChanges,
+        }
     }
 }

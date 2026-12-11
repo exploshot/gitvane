@@ -44,7 +44,10 @@ impl RepositoryView {
             }
             BranchReviewAction::Verdict(verdict) => Ok(Some(BranchReviewWrite::Verdict(verdict))),
         };
-        let branch = self.branch_review.branch();
+        let branch = match &write {
+            Ok(Some(_)) => self.branch_review.loaded_branch(),
+            _ => self.branch_review.branch(),
+        };
         match (branch, write) {
             (Ok(branch), Ok(write)) => self.run_branch_review(branch, write, cx),
             (Err(refusal), _) | (_, Err(refusal)) => self.refuse_management(refusal.line(), cx),

@@ -163,7 +163,9 @@ pub use issues::{
 };
 pub use layer_build::layer_build;
 pub use local_pull_requests::local_pull_requests_list;
-pub use local_review::{LocalReviewHandler, LocalReviewWorkspace, local_review_workspace};
+pub use local_review::{
+    LocalReviewHandler, LocalReviewWorkspace, local_review_workspace, review_thread,
+};
 pub use management::{
     ManagementForm, ManagementHandler, confirmation_card, health_base_picker, management_form,
     management_panel, management_toolbar,

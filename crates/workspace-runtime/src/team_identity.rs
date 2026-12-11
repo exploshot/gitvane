@@ -2,7 +2,7 @@ use providers::device_key_vault::KeychainKeyVault;
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::SqlStore;
-use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, SignedChange};
+use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, SignedChange, rejected};
 
 const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
 const DEVICE_NOT_TRUSTED: &str = "The local device is not trusted";
@@ -31,8 +31,17 @@ pub struct ChangeSummary {
     pub reverted: bool,
 }
 
-fn rejected(reason: TeamDocumentRejection) -> Error {
-    Error::TeamDocument { reason }
+impl ChangeSummary {
+    fn of(change: &SignedChange, reverted: bool) -> Self {
+        Self {
+            id: change.id().to_hex(),
+            device: change.attribution.device.to_hex(),
+            agent: change.attribution.agent.clone(),
+            operations: change.ops.len(),
+            reverts: change.reverts.map(|id| id.to_hex()),
+            reverted,
+        }
+    }
 }
 
 fn read_local_key(store: &SqlStore) -> Result<DeviceKey> {
@@ -104,14 +113,7 @@ pub fn list_changes(store: &SqlStore, document: &str) -> Result<Vec<ChangeSummar
     let graph = load_graph(store, document)?;
     Ok(graph
         .changes()
-        .map(|change| ChangeSummary {
-            id: change.id().to_hex(),
-            device: change.attribution.device.to_hex(),
-            agent: change.attribution.agent.clone(),
-            operations: change.ops.len(),
-            reverts: change.reverts.map(|id| id.to_hex()),
-            reverted: graph.is_reverted(change.id()),
-        })
+        .map(|change| ChangeSummary::of(change, graph.is_reverted(change.id())))
         .collect())
 }
 
@@ -126,12 +128,5 @@ pub fn revert_change(
     let key = local_device_key(store)?;
     let change = graph.revert(&key, agent, target)?;
     persist_change(store, &change)?;
-    Ok(ChangeSummary {
-        id: change.id().to_hex(),
-        device: change.attribution.device.to_hex(),
-        agent: change.attribution.agent.clone(),
-        operations: change.ops.len(),
-        reverts: change.reverts.map(|id| id.to_hex()),
-        reverted: false,
-    })
+    Ok(ChangeSummary::of(&change, false))
 }

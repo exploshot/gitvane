@@ -1,8 +1,12 @@
-use loro::{ExportMode, LoroDoc, LoroValue, ValueOrContainer};
+use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_errors::{Result, TeamDocumentRejection};
 
-use crate::document::{MAX_DOCUMENT_BYTES, ReplicaDocument, import_into};
+use crate::document::{
+    MAX_DOCUMENT_BYTES, ReplicaDocument, export_snapshot, export_updates, import_into, new_doc,
+    sorted_keys,
+};
+use crate::rejected;
 
 const PROVIDER_THREADS: &str = "provider_threads";
 const LOCAL_THREADS: &str = "local_threads";
@@ -14,10 +18,6 @@ const KEY_SEPARATOR: &str = ":";
 const MAX_THREAD_PATH_BYTES: usize = 4096;
 const MAX_THREAD_LINE: u64 = 10_000_000;
 const MAX_THREAD_BODY_BYTES: usize = 65_536;
-
-fn rejected(reason: TeamDocumentRejection) -> Error {
-    Error::TeamDocument { reason }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadComment {
@@ -86,9 +86,7 @@ impl ReplicaDocument for ThreadDocument {
 
 impl ThreadDocument {
     pub fn new(peer: u64) -> Result<Self> {
-        let doc = LoroDoc::new();
-        doc.set_peer_id(peer).map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
-        Ok(Self { doc })
+        Ok(Self { doc: new_doc(peer)? })
     }
 
     pub fn from_snapshot(peer: u64, snapshot: &[u8]) -> Result<Self> {
@@ -98,13 +96,11 @@ impl ThreadDocument {
     }
 
     pub fn snapshot(&self) -> Result<Vec<u8>> {
-        self.doc.export(ExportMode::snapshot()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+        export_snapshot(&self.doc)
     }
 
     pub fn all_updates(&self) -> Result<Vec<u8>> {
-        self.doc
-            .export(ExportMode::all_updates())
-            .map_err(|_| rejected(TeamDocumentRejection::Encode))
+        export_updates(&self.doc)
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
@@ -154,18 +150,12 @@ impl ThreadDocument {
 
     pub fn mirror_provider(&self, threads: &[ProviderThread]) -> Result<()> {
         let map = self.doc.get_map(PROVIDER_THREADS);
-        let mut current = Vec::new();
-        map.for_each(|key, _| current.push(key.to_owned()));
         let kept: Vec<String> =
             threads.iter().map(|thread| Self::provider_key(&thread.origin)).collect();
-        for key in current.iter().filter(|key| !kept.contains(key)) {
-            map.delete(key).map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        for key in sorted_keys(&self.doc, PROVIDER_THREADS).iter().filter(|key| !kept.contains(key))
+        {
+            map.delete(key).map_err(mutation_failed)?;
         }
-        self.put_provider(threads)
-    }
-
-    fn put_provider(&self, threads: &[ProviderThread]) -> Result<()> {
-        let map = self.doc.get_map(PROVIDER_THREADS);
         for thread in threads {
             Self::require_identifier(&thread.origin.provider)?;
             Self::require_identifier(&thread.origin.thread_id)?;
@@ -177,7 +167,7 @@ impl ThreadDocument {
                 comments: thread.comments.clone(),
             };
             map.insert(&Self::provider_key(&thread.origin), Self::encode(&record)?)
-                .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+                .map_err(mutation_failed)?;
         }
         self.doc.commit();
         Ok(())
@@ -192,7 +182,7 @@ impl ThreadDocument {
         self.doc
             .get_map(LOCAL_THREADS)
             .insert(local_id, Self::encode(&record)?)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+            .map_err(mutation_failed)?;
         self.doc.commit();
         Ok(())
     }
@@ -225,11 +215,8 @@ impl ThreadDocument {
         self.doc
             .get_map(POSTED_LOCAL_THREADS)
             .insert(idempotency_key, Self::encode(&record)?)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
-        self.doc
-            .get_map(LOCAL_THREADS)
-            .delete(local_id)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+            .map_err(mutation_failed)?;
+        self.doc.get_map(LOCAL_THREADS).delete(local_id).map_err(mutation_failed)?;
         self.doc.commit();
         Ok(())
     }

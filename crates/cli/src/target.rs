@@ -60,6 +60,7 @@ use workspace_runtime::{
         GrantSource, RepositoryAdmission, RepositoryScope, repository_identity_from_directory,
     },
     stack_mutation::execute_guarded_stack_mutation,
+    team_document_sync::{PeerDocumentReplica, TeamDocumentSyncOutcome, TeamDocumentSyncRequest},
     transport::{TransportOperation, TransportResult, execute_guarded_transport},
 };
 
@@ -1528,10 +1529,8 @@ impl Local {
         settle_transport_result(source, result).await
     }
 
-    pub fn peer_document_replica(
-        &self,
-    ) -> Result<workspace_runtime::team_document_sync::PeerDocumentReplica, Failure> {
-        Ok(workspace_runtime::team_document_sync::PeerDocumentReplica::open(
+    pub fn peer_document_replica(&self) -> Result<PeerDocumentReplica, Failure> {
+        Ok(PeerDocumentReplica::open(
             self.scope(),
             self.admission()?,
             self.scheduler.clone(),
@@ -1541,11 +1540,8 @@ impl Local {
 
     pub async fn team_document_sync(
         &self,
-        request: workspace_runtime::team_document_sync::TeamDocumentSyncRequest,
-    ) -> Result<
-        (workspace_runtime::team_document_sync::TeamDocumentSyncOutcome, Option<String>),
-        Failure,
-    > {
+        request: TeamDocumentSyncRequest,
+    ) -> Result<(TeamDocumentSyncOutcome, Option<String>), Failure> {
         let response = self
             .transport(TransportOperation::TeamDocumentSync { request }, &TokenArgs::default())
             .await?;

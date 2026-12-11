@@ -10,7 +10,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use team_docs::{DeviceId, DeviceKey};
+use team_docs::{DeviceId, DeviceKey, rejected};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const ALPN: &[u8] = b"gitvane/team-document/1";
@@ -211,10 +211,6 @@ fn decode_request(request: &[u8]) -> Result<(String, Vec<u8>)> {
     let document = std::str::from_utf8(document).map_err(|_| malformed())?;
     validated_team_document_identifier(document)?;
     Ok((document.to_owned(), snapshot.to_vec()))
-}
-
-fn rejected(reason: TeamDocumentRejection) -> Error {
-    Error::TeamDocument { reason }
 }
 
 fn transport(host: &str, cause: TransportCause) -> Error {

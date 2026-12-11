@@ -216,8 +216,6 @@ mod stack_group_engine;
 mod stack_resolution;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
-#[path = "../team_documents.rs"]
-mod team_documents;
 #[path = "../window_bounds.rs"]
 mod window_bounds;
 #[path = "../worktree_view_state.rs"]

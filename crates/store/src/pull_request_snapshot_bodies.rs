@@ -158,14 +158,16 @@ impl SqlStore {
             let snapshot = durable.snapshot()?;
             let prefix = manifest_key(&key);
             let mut bytes = 0u64;
-            let mut add = |key: &RecordKey, value: &[u8]| {
+            let mut add = |key: &RecordKey, value_len: usize| {
                 bytes = bytes
-                    .checked_add((key.as_bytes().len() + value.len()) as u64)
+                    .checked_add((key.as_bytes().len() + value_len) as u64)
                     .ok_or_else(|| Error::Validation { reason: BODY_BYTES_OVERFLOW.to_owned() })?;
                 Ok::<(), Error>(())
             };
             if let Some(record) = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &prefix)? {
-                add(&prefix, &record.value)?;
+                let encoded = serde_json::to_vec(&record.value)
+                    .map_err(store_err("encode", PULL_REQUEST_SNAPSHOT_MANIFESTS.name()))?;
+                add(&prefix, encoded.len())?;
             }
             for keyspace in [
                 &PULL_REQUEST_SNAPSHOT_COMMENTS,
@@ -174,7 +176,7 @@ impl SqlStore {
                 &PULL_REQUEST_SNAPSHOT_COMMITS,
             ] {
                 for (record_key, record) in snapshot.scan_prefix(keyspace, &prefix)? {
-                    add(&record_key, &record.value)?;
+                    add(&record_key, record.value.len())?;
                 }
             }
             Ok(bytes)

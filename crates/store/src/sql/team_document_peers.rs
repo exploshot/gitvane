@@ -9,11 +9,15 @@ fn key(repository: &str, document: &str) -> RecordKey {
     RecordKey::new().text(repository).text(document)
 }
 
-pub fn team_document_peer(engine: &Engine, repository: &str, document: &str) -> Result<u64> {
+pub fn fresh_team_document_peer() -> Result<u64> {
     let mut entropy = [0_u8; size_of::<u64>()];
     getrandom::fill(&mut entropy)
         .map_err(|error| Error::Validation { reason: format!("{PEER_ENTROPY_FAILED}: {error}") })?;
-    let fresh = u64::from_le_bytes(entropy);
+    Ok(u64::from_le_bytes(entropy))
+}
+
+pub fn team_document_peer(engine: &Engine, repository: &str, document: &str) -> Result<u64> {
+    let fresh = fresh_team_document_peer()?;
     let key = key(repository, document);
     engine.commit_optimistic(|snapshot| {
         if let Some(record) = snapshot.get(&TEAM_DOCUMENT_PEERS, &key)? {

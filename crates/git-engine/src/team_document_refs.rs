@@ -34,7 +34,8 @@ pub struct TeamDocumentUpdate {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SkippedTeamDocumentRef {
     pub ref_name: String,
     pub peer: Option<String>,

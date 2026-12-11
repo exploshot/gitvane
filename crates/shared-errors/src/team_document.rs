@@ -70,4 +70,10 @@ pub enum TeamDocumentRejection {
     CommentLimit,
     #[error("team document comment body exceeds its size limit")]
     BodyTooLarge,
+    #[error("team thread path is empty")]
+    EmptyThreadPath,
+    #[error("team thread body is empty")]
+    EmptyThreadBody,
+    #[error("team thread line starts at 1")]
+    ThreadLineZero,
 }

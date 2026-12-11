@@ -81,10 +81,13 @@ impl ReviewScope {
 }
 
 fn scoped_name<S: Schema>(scope: &ReviewScope) -> String {
-    let prefix = S::KIND.document_prefix();
-    let digits = git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH - prefix.len() - 1;
     let (root, key) = scope.key();
-    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(key).finalize();
+    scoped_document_name(S::KIND.document_prefix(), root, &key)
+}
+
+pub(crate) fn scoped_document_name(prefix: &str, root: &str, scope: &str) -> String {
+    let digits = git_engine::MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH - prefix.len() - 1;
+    let digest = Sha256::new().chain_update(root).chain_update([0]).chain_update(scope).finalize();
     let mut name = format!("{prefix}{NAME_SEPARATOR}{digest:x}");
     name.truncate(prefix.len() + 1 + digits);
     name

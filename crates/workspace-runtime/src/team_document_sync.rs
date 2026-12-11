@@ -2,8 +2,9 @@ use crate::jobs::{GitOperationKind, GitScheduler};
 use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use crate::transport::LazyPublication;
+use providers::team_document_iroh::Converged;
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, TeamDocumentRejection};
+use shared_errors::Error;
 use std::sync::Arc;
 use team_docs::ReplicaDocument;
 
@@ -17,14 +18,7 @@ pub struct TeamDocumentSyncOutcome {
     pub document: String,
     pub merged_updates: usize,
     pub records: usize,
-    pub skipped: Vec<SkippedTeamDocument>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SkippedTeamDocument {
-    pub ref_name: String,
-    pub reason: TeamDocumentRejection,
+    pub skipped: Vec<git_engine::SkippedTeamDocumentRef>,
 }
 
 pub struct TeamDocumentSyncRequest {
@@ -84,7 +78,7 @@ impl TeamDocumentReplica {
         &self,
         document: String,
         remote: Option<Vec<u8>>,
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<Converged, Error> {
         let identity = ConvergeIdentity {
             document: &document,
             peer: self.peer,
@@ -101,14 +95,15 @@ impl TeamDocumentReplica {
             move |path, checkpoint| {
                 checkpoint(git_engine::TransportCheckpointPhase::FetchBeforeTipUpdate)?;
                 let merged = team_docs::open_document(&name, peer)?;
-                merge_local_updates(path, &name, peer, merged.as_ref(), &mut Vec::new())?;
+                let mut skipped = Vec::new();
+                merge_local_updates(path, &name, peer, merged.as_ref(), &mut skipped)?;
                 if let Some(remote) = &remote {
                     merged.merge(remote)?;
                 }
                 fold_local_store(&name, merged.as_ref())?;
                 let snapshot = merged.snapshot()?;
                 git_engine::publish_team_document(path, &name, &peer_ref_name(peer), &snapshot)?;
-                Ok(snapshot)
+                Ok(Converged { snapshot, skipped })
             },
         )
         .await
@@ -181,7 +176,7 @@ fn merge_local_updates(
     document_name: &str,
     peer: u64,
     document: &dyn ReplicaDocument,
-    skipped: &mut Vec<SkippedTeamDocument>,
+    skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
 ) -> Result<usize, Error> {
     let own_peer = peer_ref_name(peer);
     let reads = git_engine::read_team_document_updates(path, document_name)?;
@@ -197,20 +192,19 @@ fn merge_reads(
     document: &dyn ReplicaDocument,
     reads: git_engine::TeamDocumentReads,
     own_peer: &str,
-    skipped: &mut Vec<SkippedTeamDocument>,
+    skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
 ) -> Result<usize, Error> {
-    skipped.extend(
-        reads
-            .skipped
-            .into_iter()
-            .map(|entry| SkippedTeamDocument { ref_name: entry.ref_name, reason: entry.reason }),
-    );
+    skipped.extend(reads.skipped);
     let mut merged = 0;
     for update in reads.updates {
         match document.merge(&update.bytes) {
             Ok(()) => merged += 1,
             Err(Error::TeamDocument { reason }) if update.peer != own_peer => {
-                skipped.push(SkippedTeamDocument { ref_name: update.ref_name, reason });
+                skipped.push(git_engine::SkippedTeamDocumentRef {
+                    ref_name: update.ref_name,
+                    peer: Some(update.peer),
+                    reason,
+                });
             }
             Err(error) => return Err(error),
         }
@@ -309,7 +303,11 @@ impl PeerDocumentReplica {
 }
 
 impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica {
-    async fn converge(&self, document: String, remote: Option<Vec<u8>>) -> Result<Vec<u8>, Error> {
+    async fn converge(
+        &self,
+        document: String,
+        remote: Option<Vec<u8>>,
+    ) -> Result<Converged, Error> {
         let peer = self.store.team_document_peer(self.repository.clone(), document.clone()).await?;
         TeamDocumentReplica { peer, ..self.template.clone() }.converge(document, remote).await
     }

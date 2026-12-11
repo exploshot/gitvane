@@ -1007,6 +1007,22 @@ fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperati
         PrCommand::OutboxFlush => {
             Some((PullRequestSnapshotOperation::OutboxFlush, TokenArgs::default()))
         }
+        PrCommand::ThreadOpen { number, path, line, body } => Some((
+            PullRequestSnapshotOperation::ThreadOpen {
+                number: *number,
+                path: path.clone(),
+                line: *line,
+                body: body.clone(),
+            },
+            TokenArgs::default(),
+        )),
+        PrCommand::ThreadPostBack { number, local_id } => Some((
+            PullRequestSnapshotOperation::ThreadPostBack {
+                number: *number,
+                local_id: local_id.clone(),
+            },
+            TokenArgs::default(),
+        )),
         _ => None,
     }
 }
@@ -1046,14 +1062,6 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let linked = linked_account(&sql, local).await?;
             let result = linked.show(&sql, id).await?;
             Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
-        }
-        PrCommand::ThreadOpen { number, path, line, body } => {
-            let linked = linked_account(&sql, local).await?;
-            crate::commands::pr_snapshot::thread_open(&sql, &linked, number, path, line, body).await
-        }
-        PrCommand::ThreadPostBack { number, local_id } => {
-            let linked = linked_account(&sql, local).await?;
-            crate::commands::pr_snapshot::thread_post_back(&sql, &linked, number, &local_id).await
         }
         PrCommand::SnapshotUsage { number } => {
             let linked = linked_account(&sql, local).await?;

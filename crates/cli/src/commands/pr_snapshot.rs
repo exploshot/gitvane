@@ -5,7 +5,6 @@ use gitvane_core::pull_request_snapshots::{
     SnapshotServiceTarget, execute_snapshot_operation, snapshot_key,
 };
 use gitvane_core::snapshot_quota::pull_request_snapshot_usage;
-use gitvane_core::team_thread_post_back::{open_local_thread, post_back_local_thread};
 use providers::transport::SpendCaller;
 use shared_errors::{Error, ErrorClass};
 use shared_types::outbox::{OutboxEntry, ReplayReport};
@@ -184,6 +183,12 @@ fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
         PullRequestSnapshotResult::OutboxFlushed(report) => {
             Output::new(OUTBOX_FLUSH_COMMAND, &report, replay_text(&report))
         }
+        PullRequestSnapshotResult::ThreadOpened(local_id) => {
+            Output::new(THREAD_OPEN_COMMAND, &local_id, format!("{local_id}\n"))
+        }
+        PullRequestSnapshotResult::ThreadPostedBack(report) => {
+            Output::new(THREAD_POST_BACK_COMMAND, &report, replay_text(&report))
+        }
     }
 }
 
@@ -216,30 +221,6 @@ pub async fn operate_local(
     )
     .await?;
     operation_output(&operation, result)
-}
-
-pub async fn thread_open(
-    store: &Arc<store::SqlStore>,
-    linked: &LinkedAccount,
-    number: u64,
-    path: String,
-    line: u64,
-    body: String,
-) -> Result<Output, Failure> {
-    let local_id = open_local_thread(store, linked, number, path, line, body).await?;
-    Output::new(THREAD_OPEN_COMMAND, &local_id, format!("{local_id}\n"))
-}
-
-pub async fn thread_post_back(
-    store: &Arc<store::SqlStore>,
-    linked: &LinkedAccount,
-    number: u64,
-    local_id: &str,
-) -> Result<Output, Failure> {
-    let report =
-        post_back_local_thread(Arc::clone(store), linked, SpendCaller::Cli, number, local_id)
-            .await?;
-    Output::new(THREAD_POST_BACK_COMMAND, &report, replay_text(&report))
 }
 
 pub async fn usage(

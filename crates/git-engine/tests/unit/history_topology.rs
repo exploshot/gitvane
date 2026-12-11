@@ -337,6 +337,7 @@ fn real_commit_graph_fast_path_matches_raw_order_and_parent_edges() {
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
     std::fs::write(repo.path().join("shallow"), format!("{merge}\n")).unwrap();
     assert_eq!(serde_json::to_value(collect()).unwrap(), serde_json::to_value(&expected).unwrap());
+    std::fs::remove_file(repo.path().join("shallow")).unwrap();
     std::fs::write(repo.path().join("info/grafts"), format!("{merge}\n")).unwrap();
     let metadata = read_with_program(
         repo.path(),

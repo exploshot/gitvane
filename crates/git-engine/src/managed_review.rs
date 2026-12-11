@@ -1093,8 +1093,99 @@ fn pin(
 #[derive(Default)]
 struct ObjectWalk {
     seen: BTreeSet<Oid>,
-    tree_depths: BTreeMap<Oid, usize>,
+    verified_trees: BTreeMap<Oid, (usize, Totals)>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Totals {
     bytes: u64,
+    entries: usize,
+}
+
+impl Totals {
+    fn add(&mut self, other: Totals) -> Result<()> {
+        self.bytes =
+            self.bytes.checked_add(other.bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
+        self.entries =
+            self.entries.checked_add(other.entries).ok_or_else(|| budget(Budget::TreeEntries))?;
+        if self.bytes > MAX_REPOSITORY_BYTES {
+            return Err(budget(Budget::DiskBytes));
+        }
+        if self.entries > MAX_TREE_ENTRIES {
+            return Err(budget(Budget::TreeEntries));
+        }
+        Ok(())
+    }
+}
+
+fn verify_object(
+    odb: &git2::Odb<'_>,
+    oid: Oid,
+    kind: ObjectType,
+    walk: &mut ObjectWalk,
+) -> Result<u64> {
+    let (size, actual_kind) =
+        odb.read_header(oid).map_err(|_| refused(Rejection::MissingCommit))?;
+    if size > MAX_OBJECT_BYTES {
+        return Err(budget(Budget::ObjectBytes));
+    }
+    if actual_kind != kind {
+        return Err(refused(Rejection::CorruptRepository));
+    }
+    if walk.seen.insert(oid) {
+        if walk.seen.len() > MAX_FETCH_OBJECTS {
+            return Err(budget(Budget::ObjectCount));
+        }
+        let object = odb.read(oid).map_err(corrupt)?;
+        if Oid::hash_object(actual_kind, object.data()).map_err(corrupt)? != oid {
+            return Err(refused(Rejection::CorruptRepository));
+        }
+    }
+    Ok(size as u64)
+}
+
+fn visit_tree(
+    repo: &Repository,
+    odb: &git2::Odb<'_>,
+    oid: Oid,
+    depth: usize,
+    control: &ManagedReviewControl,
+    walk: &mut ObjectWalk,
+) -> Result<Totals> {
+    control.check()?;
+    if depth > MAX_TREE_DEPTH {
+        return Err(budget(Budget::TreeDepth));
+    }
+    if let Some((verified_depth, totals)) = walk.verified_trees.get(&oid) {
+        if *verified_depth >= depth {
+            return Ok(*totals);
+        }
+    }
+    let mut totals = Totals::default();
+    totals.add(Totals { bytes: verify_object(odb, oid, ObjectType::Tree, walk)?, entries: 0 })?;
+    let tree = repo.find_tree(oid).map_err(corrupt)?;
+    totals.add(Totals { bytes: 0, entries: tree.len() })?;
+    let mut children = BTreeSet::new();
+    for entry in tree.iter() {
+        if entry.filemode() == GITLINK_MODE {
+            continue;
+        }
+        let kind = entry.kind().ok_or_else(|| refused(Rejection::CorruptRepository))?;
+        if !children.insert(entry.id()) {
+            continue;
+        }
+        let child = match kind {
+            ObjectType::Tree => visit_tree(repo, odb, entry.id(), depth + 1, control, walk)?,
+            ObjectType::Blob => Totals {
+                bytes: verify_object(odb, entry.id(), ObjectType::Blob, walk)?,
+                entries: 0,
+            },
+            _ => return Err(refused(Rejection::CorruptRepository)),
+        };
+        totals.add(child)?;
+    }
+    walk.verified_trees.insert(oid, (depth, totals));
+    Ok(totals)
 }
 
 fn collect_commit(
@@ -1103,74 +1194,13 @@ fn collect_commit(
     control: &ManagedReviewControl,
     walk: &mut ObjectWalk,
 ) -> Result<()> {
+    control.check()?;
     let odb = repo.odb().map_err(corrupt)?;
-    let ObjectWalk { seen, tree_depths, bytes } = walk;
-    let mut pending = vec![(oid, ObjectType::Commit, 0)];
-    let mut entries = 0_usize;
-    while let Some((oid, kind, depth)) = pending.pop() {
-        control.check()?;
-        if depth > MAX_TREE_DEPTH {
-            return Err(budget(Budget::TreeDepth));
-        }
-        let fresh = seen.insert(oid);
-        if kind == ObjectType::Tree {
-            if tree_depths.get(&oid).is_some_and(|previous| *previous >= depth) {
-                continue;
-            }
-            tree_depths.insert(oid, depth);
-        } else if !fresh {
-            continue;
-        }
-        if seen.len() > MAX_FETCH_OBJECTS {
-            return Err(budget(Budget::ObjectCount));
-        }
-        let (size, actual_kind) =
-            odb.read_header(oid).map_err(|_| refused(Rejection::MissingCommit))?;
-        if size > MAX_OBJECT_BYTES {
-            return Err(budget(Budget::ObjectBytes));
-        }
-        if fresh {
-            *bytes = bytes.checked_add(size as u64).ok_or_else(|| budget(Budget::DiskBytes))?;
-        }
-        if *bytes > MAX_REPOSITORY_BYTES {
-            return Err(budget(Budget::DiskBytes));
-        }
-        if actual_kind != kind {
-            return Err(refused(Rejection::CorruptRepository));
-        }
-        let object = odb.read(oid).map_err(corrupt)?;
-        if Oid::hash_object(actual_kind, object.data()).map_err(corrupt)? != oid {
-            return Err(refused(Rejection::CorruptRepository));
-        }
-        drop(object);
-        match kind {
-            ObjectType::Commit => {
-                let commit = repo.find_commit(oid).map_err(corrupt)?;
-                pending.push((commit.tree_id(), ObjectType::Tree, depth));
-            }
-            ObjectType::Tree => {
-                let tree = repo.find_tree(oid).map_err(corrupt)?;
-                entries =
-                    entries.checked_add(tree.len()).ok_or_else(|| budget(Budget::TreeEntries))?;
-                if entries > MAX_TREE_ENTRIES {
-                    return Err(budget(Budget::TreeEntries));
-                }
-                for entry in tree.iter() {
-                    if entry.filemode() == GITLINK_MODE {
-                        continue;
-                    }
-                    let kind = entry.kind().ok_or_else(|| refused(Rejection::CorruptRepository))?;
-                    if !matches!(kind, ObjectType::Tree | ObjectType::Blob) {
-                        return Err(refused(Rejection::CorruptRepository));
-                    }
-                    pending.push((entry.id(), kind, depth + usize::from(kind == ObjectType::Tree)));
-                }
-            }
-            ObjectType::Blob => {}
-            _ => return Err(refused(Rejection::CorruptRepository)),
-        }
-    }
-    Ok(())
+    let mut totals = Totals::default();
+    totals
+        .add(Totals { bytes: verify_object(&odb, oid, ObjectType::Commit, walk)?, entries: 0 })?;
+    let commit = repo.find_commit(oid).map_err(corrupt)?;
+    totals.add(visit_tree(repo, &odb, commit.tree_id(), 0, control, walk)?)
 }
 fn verify_pair(
     repo: &Repository,
@@ -1234,9 +1264,6 @@ fn request_objects(
         [request.base, request.head].into_iter().chain(range_oids(repo, request, control)?);
     for oid in commits {
         collect_commit(repo, oid, control, &mut walk)?;
-        if walk.seen.len() > MAX_FETCH_OBJECTS {
-            return Err(budget(Budget::ObjectCount));
-        }
     }
     Ok(walk.seen)
 }

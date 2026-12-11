@@ -5,6 +5,7 @@ pub mod advisory;
 pub mod avatar;
 pub mod contract;
 pub mod credential_store;
+pub mod device_key_vault;
 pub mod egress;
 pub mod feedback;
 pub mod git_config_credentials;

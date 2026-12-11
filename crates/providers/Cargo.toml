@@ -24,6 +24,7 @@ image = { workspace = true }
 git-engine = { workspace = true }
 iroh = { workspace = true }
 shared-errors = { workspace = true }
+team-docs = { workspace = true }
 store = { workspace = true }
 keyring = { workspace = true }
 rustix = { workspace = true, features = ["fs", "process"] }

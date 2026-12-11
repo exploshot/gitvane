@@ -92,7 +92,7 @@ impl CloneProgressPublisher for LocalPublisher {
 
 pub struct LiveJobController {
     local: LocalCloneRegistry,
-    store_path: std::path::PathBuf,
+    store_path: workspace_runtime::app_data::DataDirectory,
     verification_probe: Option<workspace_runtime::guest_layers::VerificationProbe>,
     operation_lock_probe: Option<store::guest_layer_cache::OperationLockProbe>,
     clones: Mutex<BTreeMap<RemoteCloneJobId, CloneEntry>>,
@@ -103,10 +103,13 @@ pub struct LiveJobController {
 }
 
 impl LiveJobController {
-    pub fn with_data_dir(scope: Arc<RepositoryScope>, data_dir: std::path::PathBuf) -> Self {
+    pub fn with_data_dir(
+        scope: Arc<RepositoryScope>,
+        data_dir: impl Into<workspace_runtime::app_data::DataDirectory>,
+    ) -> Self {
         Self {
             local: LocalCloneRegistry::new(scope),
-            store_path: data_dir,
+            store_path: data_dir.into(),
             verification_probe: None,
             operation_lock_probe: None,
             clones: Mutex::new(BTreeMap::new()),
@@ -169,7 +172,7 @@ impl LiveJobController {
                 Ok(LiveResult::WorkerOutputAcknowledged { subscription, delivered })
             }
             LiveOperation::LayerStatus => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 workspace_runtime::guest_layers::status_with_probe(
                     data,
                     self.verification_probe.clone(),
@@ -178,7 +181,7 @@ impl LiveJobController {
                 .map(LiveResult::LayerStatus)
             }
             LiveOperation::LayerFetch { name } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
                 match name {
                     Some(name) => workspace_runtime::guest_layers::fetch(data, &name, &fetcher)
@@ -190,7 +193,7 @@ impl LiveJobController {
                 }
             }
             LiveOperation::LayerImportBegin { name } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 let started = self
                     .imports
                     .begin(data, &name, providers::guest_layers::import_blob_count)
@@ -198,7 +201,7 @@ impl LiveJobController {
                 Ok(LiveResult::LayerImportStarted { token: started.token, needed: started.needed })
             }
             LiveOperation::LayerImportChunk { token, digest, offset, data: encoded } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 self.imports
                     .append(
                         data,
@@ -212,7 +215,7 @@ impl LiveJobController {
                     .map(|()| LiveResult::LayerImportAccepted)
             }
             LiveOperation::LayerImportCommit { token } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 let session = self.imports.take(&token)?;
                 let source = providers::guest_layers::LocalGuestLayerSource::new(
                     session.root().to_path_buf(),
@@ -226,12 +229,12 @@ impl LiveJobController {
                 })
             }
             LiveOperation::LayerImportAbort { token } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 self.imports.take(&token)?.discard(data).await?;
                 Ok(LiveResult::LayerImportAccepted)
             }
             LiveOperation::LayerPrune => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 self.imports.expire()?;
                 workspace_runtime::guest_layers::prune_with_lock_probe(
                     data,
@@ -242,7 +245,7 @@ impl LiveJobController {
                 .map(LiveResult::LayerPruned)
             }
             LiveOperation::LayerRemove { name } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 workspace_runtime::guest_layers::remove_with_lock_probe(
                     data,
                     name,
@@ -253,12 +256,12 @@ impl LiveJobController {
                 .map(LiveResult::LayerRemoved)
             }
             LiveOperation::UserLayerStatus => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 workspace_runtime::user_layers::status(data).await.map(LiveResult::UserLayerStatus)
             }
             LiveOperation::UserLayerBuild { request } => {
                 request.validate()?;
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 let resource = crate::agent_run_setup::discover_daemon_resource_directory()?
                     .ok_or_else(user_layer_unavailable)?;
                 crate::user_layers::build(&resource, data, request)
@@ -266,13 +269,13 @@ impl LiveJobController {
                     .map(LiveResult::UserLayerBuilt)
             }
             LiveOperation::UserLayerActivate { name } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 workspace_runtime::user_layers::activate(data, &name)
                     .await
                     .map(LiveResult::UserLayerActivated)
             }
             LiveOperation::UserLayerRemove { name } => {
-                let data = &self.store_path;
+                let data = self.store_path.path()?;
                 workspace_runtime::user_layers::remove(data, &name).await?;
                 Ok(LiveResult::UserLayerRemoved)
             }
@@ -613,7 +616,7 @@ impl LiveJobController {
     }
 
     fn database(&self) -> Result<Arc<store::SqlStore>> {
-        let path = &self.store_path;
+        let path = self.store_path.path()?;
         Ok(Arc::new(store::open_peer_sql_store(path).map_err(|_| unavailable(STORE_UNAVAILABLE))?))
     }
 

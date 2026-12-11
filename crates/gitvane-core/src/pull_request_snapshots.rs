@@ -560,17 +560,39 @@ impl SnapshotSource for AdapterSnapshotSource {
         })
     }
 
-    fn threads(&self) -> SnapshotFuture<'_, Vec<ProviderReviewComment>> {
+    fn threads(
+        &self,
+        validator: Option<&str>,
+    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>> {
+        let validator = validator.map(str::to_owned);
         Box::pin(async move {
-            let comments = collect_listing(|cursor| async move {
-                let page =
-                    self.adapter().comments(&self.repository_identity, self.number, cursor).await?;
-                Ok((page.items, page.next_cursor))
-            })
-            .await?;
-            *self.fetched_threads.lock().await =
-                Some(provider_threads(&self.provider_account_id, &comments)?);
-            Ok(comments)
+            let fetched = self
+                .adapter()
+                .comments_if_changed(
+                    &self.repository_identity,
+                    self.number,
+                    PageCursor::First,
+                    None,
+                    validator.as_deref(),
+                )
+                .await?;
+            match fetched {
+                ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
+                ConditionalFetch::Fresh { value, validator } => {
+                    let comments =
+                        collect_pages((value.items, value.next_cursor), |cursor| async move {
+                            let page = self
+                                .adapter()
+                                .comments(&self.repository_identity, self.number, cursor)
+                                .await?;
+                            Ok((page.items, page.next_cursor))
+                        })
+                        .await?;
+                    *self.fetched_threads.lock().await =
+                        Some(provider_threads(&self.provider_account_id, &comments)?);
+                    Ok(SnapshotFetch::Fresh { value: comments, validator })
+                }
+            }
         })
     }
 

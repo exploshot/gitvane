@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
+use providers::transport::SpendCaller;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderAccountListing, ProviderAccountView};
 use shared_types::{
@@ -53,7 +54,7 @@ impl LinkedSubmissionProvider {
         token: Option<ApiToken>,
         warnings: CredentialWarningSink,
     ) -> Result<Arc<dyn SubmissionProvider>> {
-        let connection = Arc::new(linked.connect(token)?);
+        let connection = Arc::new(linked.connect(token, SpendCaller::Cli)?);
         let repository = linked.cached_repository(store).await?;
         let key = ProviderRepositoryKey {
             provider: linked.profile.account.kind,

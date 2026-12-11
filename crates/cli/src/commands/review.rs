@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
+use providers::transport::SpendCaller;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, ErrorClass};
 use shared_types::review_draft_ipc::{
@@ -445,7 +446,8 @@ pub async fn run(
             let sql = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
             let request: SubmitReviewDraftRequest = parse_payload(&payload, INVALID_SUBMISSION)?;
             let linked = linked_account(&sql, local).await?;
-            let connection = linked.connect(token.provider_token(&linked.profile)?)?;
+            let connection =
+                linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;
             let common = local.admission()?.common().to_path_buf();
             let sql = Arc::clone(&sql);
             let result = local

@@ -1229,7 +1229,12 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
         .output()
         .expect("review command");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
     let refused: Value = serde_json::from_slice(&output.stdout).expect("review refusal JSON");
     assert_eq!(refused["result"]["data"]["kind"], "unavailable", "{refused}");
     assert_eq!(refused["result"]["data"]["data"], "runtimeUnavailable", "{refused}");

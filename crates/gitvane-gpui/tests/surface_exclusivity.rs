@@ -291,13 +291,15 @@ fn history_restores_the_graph_after_any_subview() {
     mounted.settle("the clicked row to show its accent bar", |mounted| {
         mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR)
     });
+    let selected = mounted.bounds(&oldest);
+    assert!(selected.is_some());
     for (subview, _) in subviews() {
         mounted.show(subview);
         mounted.show(RepositorySubview::History);
         assert!(mounted.present(GRAPH_LIST_SELECTOR), "{subview:?}");
         assert!(ISLANDS.iter().all(|island| mounted.present(island)), "{subview:?}");
         assert!(mounted.visible_panels().is_empty(), "{subview:?}");
-        assert_eq!(mounted.bounds(&oldest), scrolled, "{subview:?}");
+        assert_eq!(mounted.bounds(&oldest), selected, "{subview:?}");
         assert!(mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR), "{subview:?}");
     }
 }
@@ -346,8 +348,14 @@ fn selecting_the_active_subview_closes_the_management_panel_and_starts_no_reload
         assert!(mounted.present(panel), "{subview:?}");
         assert_eq!(mounted.subview(), subview);
         let jobs = mounted.jobs();
-        mounted.settle("the subview load to finish", |mounted| {
-            jobs.read_with(&*mounted.cx, |jobs, _| jobs.active_count() == 0)
+        let mut idle_at = None;
+        mounted.settle("the subview load and its follow-up loads to finish", |mounted| {
+            mounted.redraw();
+            let idle = jobs.read_with(&*mounted.cx, |jobs, _| jobs.active_count() == 0);
+            let started = mounted.jobs_started();
+            let quiet = idle && idle_at == Some(started);
+            idle_at = idle.then_some(started);
+            quiet
         });
         let started = mounted.jobs_started();
         mounted.show(subview);

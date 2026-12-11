@@ -307,8 +307,9 @@ fn management_overlays_switch_to_history_while_purge_and_settings_keep_the_subvi
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
     for (subview, panel) in subviews() {
-        for (overlay, selector) in OVERLAY_SURFACES {
-            let floats = selector == MANAGEMENT_PANEL_SELECTOR;
+        for (overlay, _) in OVERLAY_SURFACES {
+            let floats =
+                matches!(overlay, RepositorySurface::Stashes | RepositorySurface::Worktrees);
             mounted.show(subview);
             mounted.open(overlay);
             let kept = if floats { RepositorySubview::History } else { subview };

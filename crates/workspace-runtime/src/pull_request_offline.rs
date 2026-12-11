@@ -37,7 +37,6 @@ impl From<ProviderPrIdentity> for OfflineSelection {
 }
 
 pub struct OfflineReport {
-    pub synced: Vec<PullRequestSnapshotStatus>,
     pub failed: Vec<Error>,
 }
 
@@ -92,10 +91,10 @@ async fn pin_and_sync(
     selection: &OfflineSelection,
     key: PullRequestSnapshotKey,
     now: i64,
-) -> Result<PullRequestSnapshotStatus, Error> {
+) -> Result<(), Error> {
     pin_pull_request_snapshot(store, key.clone(), selection.provider_account_id.clone(), now)
         .await?;
-    syncer.sync(&selection.provider_account_id, key).await
+    syncer.sync(&selection.provider_account_id, key).await.map(|_| ())
 }
 
 fn require_selection(selections: &[OfflineSelection]) -> Result<(), Error> {
@@ -113,17 +112,17 @@ pub async fn take_offline(
 ) -> Result<OfflineReport, Error> {
     require_selection(&selections)?;
     let mut seen = HashSet::new();
-    let mut report = OfflineReport { synced: Vec::new(), failed: Vec::new() };
+    let mut report = OfflineReport { failed: Vec::new() };
     for selection in selections {
         let outcome = match resolve_offline_key(store, &selection).await {
             Ok(key) if seen.insert(key.clone()) => {
-                pin_and_sync(store, syncer, &selection, key, now).await.map(Some)
+                pin_and_sync(store, syncer, &selection, key, now).await
             }
-            Ok(_) => Ok(None),
+            Ok(_) => Ok(()),
             Err(error) => Err(error),
         };
         match outcome {
-            Ok(status) => report.synced.extend(status),
+            Ok(()) => {}
             Err(error) => report.failed.push(error),
         }
     }

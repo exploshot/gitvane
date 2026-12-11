@@ -39,7 +39,7 @@ fn overflow_entries(
         (copy::REPO_PR_GO_TO_BRANCH, branch.bar_action(), control_block(branch, row, view))
     });
     let take_offline = (!view.local_repository_open).then(|| {
-        (copy::OFFLINE_TAKE_ROW_ACTION, PullRequestBarAction::TakeOffline(target.clone()), None)
+        (copy::OFFLINE_TAKE_ACTION, PullRequestBarAction::TakeOffline(target.clone()), None)
     });
     copies
         .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser(target), None)])

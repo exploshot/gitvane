@@ -603,14 +603,17 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
+        if let PullRequestBarAction::TakeOffline(target) = &action {
+            let set = Ok(OfflineSet::ReviewTargets(vec![target.clone()]));
+            self.bar.apply(PullRequestBarAction::SetOverflow(false), &row, false);
+            self.take_offline(set, cx);
+            cx.notify();
+            return;
+        }
         match self.bar.apply(action, &row, false) {
             PullRequestBarEffect::None => {}
             PullRequestBarEffect::OpenReview(target) => cx.emit(ReviewRequested(target)),
             PullRequestBarEffect::OpenInBrowser(_) => self.open_selected_in_browser(cx),
-            PullRequestBarEffect::TakeOffline(target) => {
-                let set = Ok(OfflineSet::ReviewTargets(vec![target]));
-                self.take_offline(set, cx)
-            }
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }

@@ -268,7 +268,7 @@ impl PullRequestRuntime {
             let syncer = syncer?;
             let (selections, unresolved) = set.resolve(environment.provider()).await;
             let mut report = if selections.is_empty() && !unresolved.is_empty() {
-                OfflineReport { synced: Vec::new(), failed: Vec::new() }
+                OfflineReport { failed: Vec::new() }
             } else {
                 take_offline(environment.store(), &syncer, selections, now_seconds()?).await?
             };

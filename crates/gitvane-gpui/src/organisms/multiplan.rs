@@ -145,8 +145,8 @@ fn programme_page(
             offline_actions(
                 MULTIPLAN_TAKE_OFFLINE_ID,
                 MULTIPLAN_RELEASE_OFFLINE_ID,
-                press(tap(on, MultiplanAction::TakeOffline)),
-                press(tap(on, MultiplanAction::ReleaseOffline)),
+                press_if(!tab.busy(), tap(on, MultiplanAction::TakeOffline)),
+                press_if(!tab.busy(), tap(on, MultiplanAction::ReleaseOffline)),
             )
         }))
         .child(icon_button(

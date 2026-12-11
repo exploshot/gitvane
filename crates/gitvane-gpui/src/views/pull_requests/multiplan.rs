@@ -219,8 +219,8 @@ impl PullRequestPanel {
             cx,
             |panel, outcome, cx| match outcome {
                 Ok(report) => {
-                    for failure in &report.failed {
-                        panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, &failure.error, cx);
+                    for error in &report.failed {
+                        panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
                     }
                 }
                 Err(error) => panel.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
@@ -240,8 +240,8 @@ impl PullRequestPanel {
             cx,
             |panel, outcome, cx| match outcome {
                 Ok(release) => {
-                    for failure in &release.failed {
-                        panel.report_error(copy::RELEASE_OFFLINE_FAILED, &failure.error, cx);
+                    for error in &release.failed {
+                        panel.report_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
                     }
                 }
                 Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),

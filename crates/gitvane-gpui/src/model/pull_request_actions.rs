@@ -164,7 +164,6 @@ pub enum PullRequestBarEffect {
     None,
     OpenReview(ReviewTarget),
     OpenInBrowser(ReviewTarget),
-    TakeOffline(ReviewTarget),
     Copy(String),
     Run(PullRequestCommand),
     Refused(&'static str),
@@ -322,9 +321,9 @@ impl PullRequestBarState {
                 self.overflow_open = false;
                 PullRequestBarEffect::OpenInBrowser(target)
             }
-            PullRequestBarAction::TakeOffline(target) => {
+            PullRequestBarAction::TakeOffline(_) => {
                 self.overflow_open = false;
-                PullRequestBarEffect::TakeOffline(target)
+                PullRequestBarEffect::None
             }
             PullRequestBarAction::SetOverflow(open) => {
                 self.overflow_open = open;

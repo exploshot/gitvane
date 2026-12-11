@@ -272,7 +272,8 @@ fn wip_item(
 
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.display_len();
-    let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
+    let visible = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
+    let window = visible.start..(visible.end + theme::GRAPH_DOCK_OVERSCAN_ROWS).min(total);
     let graph_rows = props.model.rows(window.clone());
     let rows = graph_rows
         .into_iter()

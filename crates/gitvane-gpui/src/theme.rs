@@ -729,6 +729,8 @@ pub const REF_ROW_HEAD_BAR_PX: f32 = 2.0;
 pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
+pub const GRAPH_DOCK_OVERSCAN_ROWS: usize =
+    (DIFF_MAX_HEIGHT_PX / COMMIT_ROW_HEIGHT_PX) as usize + 1;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
 pub const PR_FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
 

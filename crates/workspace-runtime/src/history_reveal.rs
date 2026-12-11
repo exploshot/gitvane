@@ -247,7 +247,7 @@ where
                 detail: CURSOR_POSITION_INVALID.to_owned(),
             })?;
             fetch(cursor.snapshot_id.clone(), start).await.map_err(|error| match error {
-                Error::Validation { .. } => {
+                Error::Validation { .. } | Error::HistorySnapshotExpired => {
                     Error::GraphCursorExpired { snapshot_id: cursor.snapshot_id.clone() }
                 }
                 other => other,

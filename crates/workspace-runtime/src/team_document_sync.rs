@@ -47,11 +47,10 @@ pub async fn sync_team_document(
     gate: Arc<dyn MutationAdmission>,
     request: TeamDocumentSyncRequest,
 ) -> Result<TeamDocumentSyncOutcome, Error> {
-    let identity = SyncIdentity {
-        remote_name: &request.remote_name,
-        document: &request.document,
-        peer: request.peer,
-    };
+    let remote_name = request.remote_name.clone();
+    let document = request.document.clone();
+    let identity =
+        SyncIdentity { remote_name: &remote_name, document: &document, peer: request.peer };
     run_publication_job(scope, admission, scheduler, gate, &identity, move |path, checkpoint| {
         synchronise(path, &request, credentials.as_ref(), checkpoint)
     })

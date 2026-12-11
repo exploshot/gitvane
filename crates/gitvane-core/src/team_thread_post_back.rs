@@ -3,7 +3,7 @@ use std::sync::Arc;
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, ReviewRepositoryRejection};
+use shared_errors::Error;
 use shared_types::outbox::{OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport};
 use shared_types::provider::ProviderIssueCommentRequest;
 use team_docs::{ThreadComment, ThreadRecord};
@@ -19,6 +19,11 @@ use crate::pull_request_snapshots::snapshot_key;
 const IDEMPOTENCY_PREFIX: &str = "team-thread";
 const SNAPSHOT_NOT_PINNED: &str = "pull request is not pinned";
 const PULL_REQUEST_NOT_CACHED: &str = "pull request is not in the local cache";
+const MAX_PATH_BYTES: usize = 4096;
+const MAX_LINE: u64 = 10_000_000;
+const MAX_BODY_BYTES: usize = 65_536;
+const THREAD_FIELD_TOO_LARGE: &str = "thread path, line or body exceeds its limit";
+const LOGIN_MISSING: &str = "linked account has no login to author the thread";
 const NUMBER_UNREPRESENTABLE: &str = "pull request number is not representable";
 
 pub async fn post_back_local_thread(
@@ -101,12 +106,18 @@ pub async fn open_local_thread(
     line: u64,
     body: String,
 ) -> Result<String, Error> {
+    if path.len() > MAX_PATH_BYTES || line > MAX_LINE || body.len() > MAX_BODY_BYTES {
+        return Err(Error::Validation { reason: THREAD_FIELD_TOO_LARGE.to_owned() });
+    }
     let key = snapshot_key(linked, store, number).await?;
     let document = load_thread_document(store, &key).await?;
     let author = linked.account.login.clone().ok_or(Error::ReviewRepository {
         reason: ReviewRepositoryRejection::CredentialUnavailable,
     })?;
-    let local_id = format!("{:x}", Sha256::digest(format!("{path}\0{line}\0{body}")));
+    let local_id = format!(
+        "{:x}",
+        Sha256::digest(format!("{path}\0{line}\0{body}\0{}", SystemClock.unix_seconds()?))
+    );
     document.open_local(
         &local_id,
         ThreadRecord {

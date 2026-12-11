@@ -277,9 +277,9 @@ impl PeerDocumentReplica {
         admission: Arc<RepositoryAdmission>,
         scheduler: GitScheduler,
         gate: Arc<dyn MutationAdmission>,
+        data_dir: PathBuf,
     ) -> Result<Self, Error> {
         let repository = repository_key(&admission)?;
-        let data_dir = crate::app_data::app_data_dir()?;
         let store = store::open_peer_sql_store(&data_dir)?;
         let key = crate::team_identity::local_device_key(&store)?;
         let template = TeamDocumentReplica { scope, admission, scheduler, gate, peer: 0, data_dir };

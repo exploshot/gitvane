@@ -587,7 +587,8 @@ fn a_reveal_superseded_during_a_reload_and_a_view_closed_mid_reveal_leave_no_job
         |mounted| mounted.active_jobs() == 0,
         "a superseded reload reveal left a job running",
     );
-    assert_eq!(mounted.selected(), Some(local));
+    let diagnostic = mounted.diagnostic();
+    assert_eq!(mounted.selected(), Some(local), "{diagnostic}");
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.close_repository();
     mounted.wait_until(

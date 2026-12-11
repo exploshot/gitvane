@@ -17,7 +17,7 @@ use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewC
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::pull_request_offline::OfflineSyncer;
+use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
     SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
     pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
@@ -352,7 +352,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
         &self,
         provider_account_id: &str,
         key: PullRequestSnapshotKey,
-    ) -> SnapshotFuture<'_, PullRequestSnapshotStatus> {
+    ) -> SnapshotFuture<'_, OfflineSync> {
         let provider_account_id = provider_account_id.to_owned();
         Box::pin(async move {
             let connection = self.provider.connection_for_account(&provider_account_id).await?;
@@ -364,10 +364,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
             )
             .await?;
-            match synced.mirror_failure {
-                Some(error) => Err(error),
-                None => Ok(synced.status),
-            }
+            Ok(OfflineSync { status: synced.status, mirror_failure: synced.mirror_failure })
         })
     }
 }

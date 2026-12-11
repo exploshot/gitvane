@@ -179,7 +179,7 @@ pub async fn take_offline_set(
 ) -> Result<OfflineReport> {
     let (selections, unresolved) = set.resolve(environment).await;
     let mut report = if selections.is_empty() && !unresolved.is_empty() {
-        OfflineReport { failed: Vec::new() }
+        OfflineReport { failed: Vec::new(), mirror_failed: Vec::new() }
     } else {
         take_offline(environment.store(), syncer, selections, now_seconds()?).await?
     };

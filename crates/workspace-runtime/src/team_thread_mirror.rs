@@ -118,7 +118,13 @@ pub async fn load_thread_document(
     let name = thread_document_name(key);
     let legacy = legacy_thread_document_name(key);
     tokio::task::spawn_blocking(move || {
-        migrate_team_document(&store, &legacy, &name)?;
+        migrate_team_document(&store, &legacy, &name, |updates| {
+            let migrated = ThreadDocument::new(fresh_team_document_peer()?)?;
+            for update in updates {
+                migrated.merge(update)?;
+            }
+            migrated.snapshot()
+        })?;
         let document = ThreadDocument::new(fresh_team_document_peer()?)?;
         for update in list_team_changes(&store, &name)? {
             document.merge(&update)?;

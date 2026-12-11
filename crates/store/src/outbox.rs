@@ -193,9 +193,21 @@ impl SqlStore {
         require_consistent_head(&enqueue)?;
         self.durable().commit_optimistic(|snapshot| {
             let index_key = sequence_key(&pull_request_id, &enqueue.idempotency_key);
-            if snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)?.is_some()
-                || collides_with_draft(snapshot, &pull_request_id, &enqueue.idempotency_key)?
-            {
+            if let Some(index) = snapshot.get(&OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY, &index_key)? {
+                let live = snapshot
+                    .get(&OUTBOX_OPERATIONS, &operation_key(&pull_request_id, index.value))?
+                    .is_some();
+                return Err(if live {
+                    Error::OutboxDuplicateIdempotencyKey {
+                        idempotency_key: enqueue.idempotency_key.clone(),
+                    }
+                } else {
+                    Error::OutboxIdempotencyKeyAlreadySent {
+                        idempotency_key: enqueue.idempotency_key.clone(),
+                    }
+                });
+            }
+            if collides_with_draft(snapshot, &pull_request_id, &enqueue.idempotency_key)? {
                 return Err(Error::OutboxDuplicateIdempotencyKey {
                     idempotency_key: enqueue.idempotency_key.clone(),
                 });

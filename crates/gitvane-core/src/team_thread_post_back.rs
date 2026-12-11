@@ -98,7 +98,7 @@ pub async fn post_back_local_thread(
             .await;
         match enqueued {
             Ok(_) => {}
-            Err(Error::OutboxDuplicateIdempotencyKey { .. }) => {
+            Err(Error::OutboxIdempotencyKeyAlreadySent { .. }) => {
                 document.record_posted(&request.local_id, &idempotency_key)?;
                 persist_thread_document(&store, &key, &document)?;
                 return Ok(ReplayReport::default());

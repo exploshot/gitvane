@@ -16,7 +16,7 @@ use gitvane_core::inbox_filters::{
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_commands::repository_browser_url;
 use gitvane_core::provider_environment::ProviderEnvironment;
-use gitvane_core::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
+use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
 use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
 use gitvane_core::saved_pr_views::{

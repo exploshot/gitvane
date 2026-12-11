@@ -1,4 +1,3 @@
-use crate::credential_store;
 use git_engine::{
     MAX_TEAM_DOCUMENT_BYTES, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH,
     validated_team_document_identifier,
@@ -6,18 +5,14 @@ use git_engine::{
 use iroh::endpoint::{Connection, Incoming, VarInt, presets::Minimal};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
-use std::collections::HashSet;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use team_docs::{DeviceId, DeviceKey};
 use tokio::sync::Semaphore;
 
 const ALPN: &[u8] = b"gitvane/team-document/1";
-const SECRET_SERVICE: &str = "gitvane-team-document-iroh";
-const SECRET_ACCOUNT: &str = "device";
-const SECRET_INVALID: &str = "stored team document device key is invalid";
-const PEER_INVALID: &str = "team document peer id is invalid";
 const LOCAL_HOST: &str = "local team document endpoint";
 const CLOSE_DONE: u32 = 0;
 const CLOSE_REFUSED: u32 = 1;
@@ -33,29 +28,20 @@ pub trait TeamDocumentReplica: Send + Sync + 'static {
         document: String,
         remote: Option<Vec<u8>>,
     ) -> impl Future<Output = Result<Vec<u8>>> + Send;
+
+    fn trusted_devices(&self) -> impl Future<Output = Result<Vec<String>>> + Send;
 }
 
-pub struct TeamDocumentPeers {
-    trusted: HashSet<EndpointId>,
+fn device_of(endpoint: &EndpointId) -> String {
+    DeviceId::from_bytes(*endpoint.as_bytes()).to_hex()
 }
 
-impl TeamDocumentPeers {
-    pub fn new<'a>(trusted: impl IntoIterator<Item = &'a str>) -> Result<Self> {
-        let trusted = trusted.into_iter().map(parse_peer).collect::<Result<_>>()?;
-        Ok(Self { trusted })
+async fn require_trusted<R: TeamDocumentReplica>(replica: &R, peer: &EndpointId) -> Result<()> {
+    if replica.trusted_devices().await?.contains(&device_of(peer)) {
+        Ok(())
+    } else {
+        Err(rejected(TeamDocumentRejection::UntrustedPeer))
     }
-
-    fn require(&self, peer: &EndpointId) -> Result<()> {
-        if self.trusted.contains(peer) {
-            Ok(())
-        } else {
-            Err(rejected(TeamDocumentRejection::UntrustedPeer))
-        }
-    }
-}
-
-pub fn parse_peer(peer: &str) -> Result<EndpointId> {
-    peer.parse().map_err(|_| Error::Validation { reason: PEER_INVALID.to_owned() })
 }
 
 pub struct TeamDocumentEndpoint {
@@ -63,9 +49,9 @@ pub struct TeamDocumentEndpoint {
 }
 
 impl TeamDocumentEndpoint {
-    pub async fn bind() -> Result<Self> {
+    pub async fn bind(key: &DeviceKey) -> Result<Self> {
         let endpoint = Endpoint::builder(Minimal)
-            .secret_key(device_secret()?)
+            .secret_key(SecretKey::from_bytes(&key.secret_bytes()))
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(RelayMode::Disabled)
             .bind()
@@ -85,14 +71,14 @@ impl TeamDocumentEndpoint {
     pub async fn sync_with<R: TeamDocumentReplica>(
         &self,
         replica: &R,
-        peers: &TeamDocumentPeers,
         document: &str,
-        peer: &str,
+        peer: &DeviceId,
         address: SocketAddr,
     ) -> Result<()> {
         validated_team_document_identifier(document)?;
-        let peer = parse_peer(peer)?;
-        peers.require(&peer)?;
+        let peer = EndpointId::from_bytes(peer.as_bytes())
+            .map_err(|_| rejected(TeamDocumentRejection::UntrustedPeer))?;
+        require_trusted(replica, &peer).await?;
         let request =
             encode_request(document, &replica.converge(document.to_owned(), None).await?)?;
         let target = EndpointAddr::new(peer).with_ip_addr(address);
@@ -118,11 +104,7 @@ impl TeamDocumentEndpoint {
         Ok(())
     }
 
-    pub async fn serve<R: TeamDocumentReplica>(
-        &self,
-        replica: Arc<R>,
-        peers: Arc<TeamDocumentPeers>,
-    ) -> Result<()> {
+    pub async fn serve<R: TeamDocumentReplica>(&self, replica: Arc<R>) -> Result<()> {
         let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_EXCHANGES));
         while let Some(incoming) = self.endpoint.accept().await {
             let permit = Arc::clone(&permits)
@@ -130,9 +112,8 @@ impl TeamDocumentEndpoint {
                 .await
                 .map_err(|_| transport(LOCAL_HOST, TransportCause::Other))?;
             let replica = Arc::clone(&replica);
-            let peers = Arc::clone(&peers);
             tokio::spawn(async move {
-                if let Err(error) = answer(incoming, replica.as_ref(), &peers).await {
+                if let Err(error) = answer(incoming, replica.as_ref()).await {
                     tracing::warn!(%error, "team document peer exchange failed");
                 }
                 drop(permit);
@@ -142,18 +123,14 @@ impl TeamDocumentEndpoint {
     }
 }
 
-async fn answer<R: TeamDocumentReplica>(
-    incoming: Incoming,
-    replica: &R,
-    peers: &TeamDocumentPeers,
-) -> Result<()> {
+async fn answer<R: TeamDocumentReplica>(incoming: Incoming, replica: &R) -> Result<()> {
     let connection: Connection = incoming
         .accept()
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?
         .await
         .map_err(|_| transport(LOCAL_HOST, TransportCause::Protocol))?;
     let remote = connection.remote_id();
-    if let Err(error) = peers.require(&remote) {
+    if let Err(error) = require_trusted(replica, &remote).await {
         connection.close(VarInt::from_u32(CLOSE_REFUSED), CLOSE_REASON_REFUSED);
         return Err(error);
     }
@@ -194,18 +171,6 @@ fn decode_request(request: &[u8]) -> Result<(String, Vec<u8>)> {
     let document = std::str::from_utf8(document).map_err(|_| malformed())?;
     validated_team_document_identifier(document)?;
     Ok((document.to_owned(), snapshot.to_vec()))
-}
-
-fn device_secret() -> Result<SecretKey> {
-    match credential_store::read(SECRET_SERVICE, SECRET_ACCOUNT)? {
-        Some(bytes) => SecretKey::try_from(bytes.as_slice())
-            .map_err(|_| Error::Validation { reason: SECRET_INVALID.to_owned() }),
-        None => {
-            let secret = SecretKey::generate();
-            credential_store::write(SECRET_SERVICE, SECRET_ACCOUNT, &secret.to_bytes())?;
-            Ok(secret)
-        }
-    }
 }
 
 fn rejected(reason: TeamDocumentRejection) -> Error {

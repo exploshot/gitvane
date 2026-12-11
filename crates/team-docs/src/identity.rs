@@ -142,6 +142,10 @@ impl DeviceKey {
         DeviceId(self.signing.verifying_key().to_bytes())
     }
 
+    pub fn secret_bytes(&self) -> [u8; KEY_BYTES] {
+        self.signing.to_bytes()
+    }
+
     pub(crate) fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_BYTES] {
         self.signing.sign(message).to_bytes()
     }

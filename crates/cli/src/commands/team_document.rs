@@ -6,7 +6,7 @@ use providers::team_document_iroh::{
     PeerSyncOutcome, TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
 };
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{Error, TeamDocumentRejection};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
@@ -22,6 +22,9 @@ const SERVE_COMMAND: &str = "team-document.serve";
 const SYNC_PEER_COMMAND: &str = "team-document.sync-peer";
 const ENDPOINT_PREFIX: &str = "iroh endpoint ";
 const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
+const PEER_COUNT_SEPARATOR: &str = " of ";
+const PEER_COUNT_SUFFIX: &str = " peer(s): ";
+const RELAY_URL_NOT_UNICODE: &str = "team document relay url is not valid unicode";
 const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -46,7 +49,11 @@ pub enum TeamDocumentCommand {
         document: String,
         #[arg(long, help = "Trusted device id of one peer; every trusted peer when omitted", value_parser = crate::parse_text)]
         peer: Option<String>,
-        #[arg(long, help = "Socket address of the peer, ip:port; remembered for later syncs")]
+        #[arg(
+            long,
+            requires = "peer",
+            help = "Socket address of the peer, ip:port; remembered for later syncs"
+        )]
         address: Vec<SocketAddr>,
     },
 }
@@ -85,10 +92,15 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             let routes = peer_routes(&replica.0, peer.as_deref(), &address)?;
             let outcomes = endpoint.sync_peers(&replica, &document, &routes).await;
             endpoint.close().await;
+            if let Some(failed) = all_failed(&outcomes) {
+                return Err(failed.into());
+            }
             let peers = outcomes.into_iter().map(PeerOutcome::from).collect::<Vec<_>>();
             let synced = peers.iter().filter(|outcome| outcome.error.is_none()).count();
-            let text =
-                format!("{PEER_SYNCED_PREFIX}{synced} of {} peer(s): {document}", peers.len());
+            let text = format!(
+                "{PEER_SYNCED_PREFIX}{synced}{PEER_COUNT_SEPARATOR}{}{PEER_COUNT_SUFFIX}{document}",
+                peers.len()
+            );
             let skipped: Vec<_> =
                 peers.iter().flat_map(|outcome| outcome.skipped.clone()).collect();
             let warning = skipped_warning(&skipped, None);
@@ -98,25 +110,36 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
     }
 }
 
+fn all_failed(outcomes: &[PeerSyncOutcome]) -> Option<Error> {
+    if outcomes.iter().any(|outcome| outcome.result.is_ok()) {
+        return None;
+    }
+    outcomes.iter().find_map(|outcome| outcome.result.as_ref().err().cloned())
+}
+
 fn peer_routes(
     replica: &PeerDocumentReplica,
     peer: Option<&str>,
     addresses: &[SocketAddr],
 ) -> Result<Vec<(DeviceId, Vec<SocketAddr>)>, Error> {
-    if let Some(peer) = peer {
-        let id = DeviceId::from_hex(peer)?;
+    let selected = peer.map(DeviceId::from_hex).transpose()?;
+    if let Some(id) = &selected {
+        if !replica.trusted_devices()?.contains(&id.to_hex()) {
+            return Err(team_docs::rejected(TeamDocumentRejection::UntrustedPeer));
+        }
         for address in addresses {
-            replica.remember_peer_address(&id, *address)?;
+            replica.remember_peer_address(id, *address)?;
         }
     }
-    let routes = replica.peer_routes()?;
-    Ok(match peer {
-        Some(peer) => {
-            let id = DeviceId::from_hex(peer)?;
-            routes.into_iter().filter(|(device, _)| *device == id).collect()
-        }
-        None => routes,
-    })
+    let routes: Vec<_> = replica
+        .peer_routes()?
+        .into_iter()
+        .filter(|(device, _)| selected.is_none_or(|id| *device == id))
+        .collect();
+    if routes.is_empty() {
+        return Err(team_docs::rejected(TeamDocumentRejection::UntrustedPeer));
+    }
+    Ok(routes)
 }
 
 struct IrohReplica(PeerDocumentReplica);
@@ -137,7 +160,13 @@ impl TeamDocumentReplica for IrohReplica {
 
 async fn bind(target: &Target) -> Result<(IrohReplica, TeamDocumentEndpoint), Failure> {
     let replica = target.local()?.peer_document_replica()?;
-    let relay = std::env::var(TEAM_RELAY_URL_ENV).ok();
+    let relay = match std::env::var(TEAM_RELAY_URL_ENV) {
+        Ok(url) => Some(url),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() }.into());
+        }
+    };
     let endpoint = TeamDocumentEndpoint::bind(replica.key(), relay.as_deref()).await?;
     Ok((IrohReplica(replica), endpoint))
 }

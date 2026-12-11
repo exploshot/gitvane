@@ -69,16 +69,18 @@ pub fn remember_team_peer_address(store: &SqlStore, device: &str, address: &str)
 
 pub fn team_peer_addresses(store: &SqlStore, device: &str) -> Result<Vec<String>> {
     identifier(device)?;
-    let mut addresses = Vec::new();
-    for (key, _) in store.durable().scan(&TEAM_PEER_ADDRESSES)? {
-        let mut texts = key.texts()?.into_iter();
-        match (texts.next(), texts.next()) {
-            (Some(owner), Some(address)) if owner == device => addresses.push(address),
-            (Some(_), Some(_)) => {}
-            _ => return Err(Error::TeamDocument { reason: TeamDocumentRejection::Decode }),
-        }
-    }
-    Ok(addresses)
+    store
+        .durable()
+        .snapshot()?
+        .scan_prefix(&TEAM_PEER_ADDRESSES, &RecordKey::new().text(device))?
+        .into_iter()
+        .map(|(key, _)| {
+            key.texts()?
+                .into_iter()
+                .nth(1)
+                .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::Decode })
+        })
+        .collect()
 }
 
 pub fn append_team_change_after(

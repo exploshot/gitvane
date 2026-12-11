@@ -2461,6 +2461,37 @@ impl SqlStore {
         .await
     }
 
+    pub async fn align_pull_request_observation(
+        &self,
+        provider_repository_id: RecordId,
+        number: i32,
+        head_oid: CommitOid,
+        base_oid: Option<CommitOid>,
+        observed_at: i64,
+    ) -> Result<HeadReconciliation> {
+        let durable = self.durable_handle();
+        self.write(
+            payload_bytes_of(&(
+                &provider_repository_id,
+                &number,
+                &head_oid,
+                &base_oid,
+                &observed_at,
+            ))?,
+            move || {
+                store::align_pull_request_observation(
+                    &durable,
+                    &provider_repository_id,
+                    number,
+                    &head_oid,
+                    base_oid.as_ref(),
+                    observed_at,
+                )
+            },
+        )
+        .await
+    }
+
     pub async fn insert_review_pull_request_if_missing(
         &self,
         record: PullRequestRecord,

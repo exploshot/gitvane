@@ -26,6 +26,7 @@ const MAX_SNAPSHOT_PAGES: usize = 100;
 const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
+const COMMIT_COUNT_INVALID: &str = "pull request commit count exceeds the supported range";
 
 pub async fn snapshot_key(
     linked: &LinkedAccount,
@@ -168,10 +169,14 @@ impl AdapterSnapshotSource {
     }
 
     async fn pin_objects(&self, head_oid: &str, base_oid: &str) -> Result<Vec<CommitNode>, Error> {
-        let oids = self.commit_oids().await?;
+        let range_commits = match self.current_request(head_oid).await?.commit_count {
+            Some(count) => usize::try_from(count)
+                .map_err(|_| Error::Validation { reason: COMMIT_COUNT_INVALID.to_owned() })?,
+            None => self.commit_oids().await?.len(),
+        };
         let mut request =
             managed_review_request(&self.review_identity, base_oid, head_oid, self.number)?;
-        request.range_commits = oids.len();
+        request.range_commits = range_commits;
         let credentials = self
             .adapter()
             .review_repository_credentials(&self.review_identity, &self.login)
@@ -187,7 +192,7 @@ impl AdapterSnapshotSource {
                 &control,
             )?;
             drop(lease);
-            git_engine::managed_review_commit_nodes(&root, &request, &control, &oids)
+            git_engine::managed_review_commit_nodes(&root, &request, &control)
         })
         .await
         .map_err(|_| Error::ReviewRepository {

@@ -1183,7 +1183,7 @@ fn verify_pair(
     request_objects(repo, request, control)?;
     Ok(())
 }
-fn range_oids(
+pub(crate) fn range_oids(
     repo: &Repository,
     request: &ManagedReviewRequest,
     control: &ManagedReviewControl,

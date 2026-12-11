@@ -33,7 +33,7 @@ use crate::sql::repositories::review_analysis;
 use crate::sql::repositories::review_draft;
 use crate::sql::repositories::saved_pr_view;
 use crate::sql::repositories::worktree;
-use crate::sql::subjects::REPOSITORY_PROVIDER_LINK_TABLE;
+use crate::sql::subjects::{PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE};
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, OutboxConflictReason, OutboxState, ProviderHost,
     PullRequestSyncFailure, RecordId, StoredProviderKind,
@@ -548,56 +548,85 @@ pub(crate) fn upsert_pull_request(
     engine: &DurableEngine,
     record: &PullRequestRecord,
 ) -> Result<HeadReconciliation> {
+    engine.commit_optimistic(|snapshot| stage_pull_request_upsert(snapshot, record))
+}
+
+pub(crate) fn align_pull_request_observation(
+    engine: &DurableEngine,
+    provider_repository_id: &RecordId,
+    number: i32,
+    head_oid: &CommitOid,
+    base_oid: Option<&CommitOid>,
+    observed_at: i64,
+) -> Result<HeadReconciliation> {
     engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let mut staged = StagedPullRequests::new();
-        let change =
-            pull_request::stage_upsert_metadata(snapshot, &mut writes, &mut staged, record)?;
+        let mut record = pull_request::find_by_provider_repository_and_number(
+            snapshot,
+            provider_repository_id,
+            number,
+        )?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: PULL_REQUEST_TABLE,
+            detail: format!("{provider_repository_id}#{number}"),
+        })?;
+        record.head_oid = head_oid.clone();
+        record.base_oid = base_oid.cloned();
+        record.fetched_at = observed_at;
+        stage_pull_request_upsert(snapshot, &record)
+    })
+}
+
+fn stage_pull_request_upsert(
+    snapshot: &Snapshot,
+    record: &PullRequestRecord,
+) -> Result<(WriteSet, HeadReconciliation)> {
+    let mut writes = WriteSet::new();
+    let mut staged = StagedPullRequests::new();
+    let change = pull_request::stage_upsert_metadata(snapshot, &mut writes, &mut staged, record)?;
+    pull_request::stage_recompute_stack_membership(
+        snapshot,
+        &mut writes,
+        &mut staged,
+        &record.provider_repository_id,
+    )?;
+    if let Some(previous_repository_id) = &change.previous_repository_id {
         pull_request::stage_recompute_stack_membership(
             snapshot,
             &mut writes,
             &mut staged,
+            previous_repository_id,
+        )?;
+    }
+    if change.observation_changed {
+        pull_request_sync::stage_revision_advance(
+            snapshot,
+            &mut writes,
             &record.provider_repository_id,
         )?;
         if let Some(previous_repository_id) = &change.previous_repository_id {
-            pull_request::stage_recompute_stack_membership(
-                snapshot,
-                &mut writes,
-                &mut staged,
-                previous_repository_id,
-            )?;
-        }
-        if change.observation_changed {
             pull_request_sync::stage_revision_advance(
                 snapshot,
                 &mut writes,
-                &record.provider_repository_id,
+                previous_repository_id,
             )?;
-            if let Some(previous_repository_id) = &change.previous_repository_id {
-                pull_request_sync::stage_revision_advance(
-                    snapshot,
-                    &mut writes,
-                    previous_repository_id,
-                )?;
-            }
         }
-        review_analysis::stage_review_effects(
-            snapshot,
-            &mut writes,
-            &[ReviewAnalysisEffect {
-                pull_request_id: record.id.clone(),
-                inserted: change.inserted,
-                invalidates_comparison: change.head_changed || change.base_changed,
-            }],
-            record.fetched_at,
-        )?;
-        let reconciliation = HeadReconciliation {
-            advanced_drafts: change.drafts.advanced_drafts,
-            staled_comments: change.drafts.staled_comments,
-            head_changed: change.head_changed,
-        };
-        Ok((writes, reconciliation))
-    })
+    }
+    review_analysis::stage_review_effects(
+        snapshot,
+        &mut writes,
+        &[ReviewAnalysisEffect {
+            pull_request_id: record.id.clone(),
+            inserted: change.inserted,
+            invalidates_comparison: change.head_changed || change.base_changed,
+        }],
+        record.fetched_at,
+    )?;
+    let reconciliation = HeadReconciliation {
+        advanced_drafts: change.drafts.advanced_drafts,
+        staled_comments: change.drafts.staled_comments,
+        head_changed: change.head_changed,
+    };
+    Ok((writes, reconciliation))
 }
 
 pub(crate) fn insert_review_pull_request_if_missing(

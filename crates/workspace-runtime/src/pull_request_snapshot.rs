@@ -247,15 +247,17 @@ async fn align_cached_pull_request(
     metadata: &SnapshotMetadata,
     now: i64,
 ) -> Result<(), Error> {
-    let mut record =
-        cached_pull_request(store, key).await?.ok_or_else(|| Error::RecordNotFound {
-            table: store::PULL_REQUEST_TABLE,
-            detail: PULL_REQUEST_NOT_FOUND.to_owned(),
-        })?;
-    record.head_oid = store::CommitOid::parse(&metadata.head_oid)?;
-    record.base_oid = metadata.base_oid.as_deref().map(store::CommitOid::parse).transpose()?;
-    record.fetched_at = now;
-    store.upsert_pull_request(record).await?;
+    let number = i32::try_from(key.number)
+        .map_err(|_| Error::Validation { reason: PULL_REQUEST_NUMBER_INVALID.to_owned() })?;
+    store
+        .align_pull_request_observation(
+            store::RecordId::parse(&key.provider_repository_id)?,
+            number,
+            store::CommitOid::parse(&metadata.head_oid)?,
+            metadata.base_oid.as_deref().map(store::CommitOid::parse).transpose()?,
+            now,
+        )
+        .await?;
     Ok(())
 }
 

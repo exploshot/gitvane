@@ -60,7 +60,7 @@ pub async fn pin(
     let key = snapshot_key(linked, store, number).await?;
     pin_pull_request_snapshot(
         store,
-        key,
+        key.clone(),
         linked.account.id.as_str().to_owned(),
         SystemClock.unix_seconds()?,
     )
@@ -72,8 +72,7 @@ pub async fn pin(
             store: Arc::clone(store),
             connection: Arc::new(connection),
         },
-        linked,
-        number,
+        key,
     )
     .await?;
     Output::new(PIN_COMMAND, &manifest, manifest_text(&manifest))

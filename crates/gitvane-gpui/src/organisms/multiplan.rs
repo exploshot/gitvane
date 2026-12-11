@@ -16,12 +16,13 @@ use crate::element_ids::{
     MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID,
     MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
     MULTIPLAN_LENS_PREFIX, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_REFRESH_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
-    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID,
+    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
+    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID,
+    MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID,
+    MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID,
+    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID,
+    MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, MultiplanAction, MultiplanAnalysisView, MultiplanGraphNodeView,
@@ -140,6 +141,23 @@ fn programme_page(
             dismiss(on),
         ))
         .children((!tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
+        .child(icon_button(
+            MULTIPLAN_TAKE_OFFLINE_ID,
+            IconName::Pin,
+            copy::MULTIPLAN_TAKE_OFFLINE_ACTION,
+            IconButtonKind::Compact,
+            press_if(!tab.busy() && tab.has_provider_prs(), tap(on, MultiplanAction::TakeOffline)),
+        ))
+        .child(icon_button(
+            MULTIPLAN_RELEASE_OFFLINE_ID,
+            IconName::Trash,
+            copy::MULTIPLAN_RELEASE_OFFLINE_ACTION,
+            IconButtonKind::Compact,
+            press_if(
+                !tab.busy() && tab.has_provider_prs(),
+                tap(on, MultiplanAction::ReleaseOffline),
+            ),
+        ))
         .child(icon_button(
             MULTIPLAN_REFRESH_ID,
             IconName::RefreshCw,

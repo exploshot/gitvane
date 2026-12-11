@@ -16,6 +16,7 @@ use gitvane_core::inbox_filters::{
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
+use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
@@ -46,6 +47,9 @@ use workspace_runtime::multiplan_imports::{
     add_providers, create_from_stack, current_analysis, nearby,
 };
 use workspace_runtime::multiplan_questions::ask_question;
+use workspace_runtime::pull_request_offline::{
+    OfflineRelease, OfflineReport, OfflineSelection, release_offline, take_offline,
+};
 
 use crate::copy;
 use crate::model::{SavedSnapshot, SavedViewEntry};
@@ -225,6 +229,32 @@ impl PullRequestRuntime {
     pub fn create_multiplan(&self, title: String) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { create(environment.store(), title, now_ms()?) })
+    }
+
+    pub fn take_offline(&self, selections: Vec<OfflineSelection>) -> RuntimeFuture<OfflineReport> {
+        let syncer = self.offline_syncer();
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            let syncer = syncer?;
+            take_offline(environment.store(), &syncer, selections, now_seconds()?).await
+        })
+    }
+
+    pub fn release_offline(
+        &self,
+        selections: Vec<OfflineSelection>,
+    ) -> RuntimeFuture<OfflineRelease> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { release_offline(environment.store(), &selections) })
+    }
+
+    fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {
+        Ok(ProviderOfflineSyncer {
+            scheduler: self.repositories()?.session.scheduler(),
+            app_data_dir: workspace_runtime::app_data::app_data_dir()?,
+            store: Arc::clone(self.environment.store()),
+            provider: Arc::clone(self.environment.provider()),
+        })
     }
 
     pub fn recent_local_paths(&self) -> Result<Vec<String>> {

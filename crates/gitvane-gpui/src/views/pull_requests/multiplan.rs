@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
+use workspace_runtime::pull_request_offline::OfflineSelection;
 
 use super::{PullRequestPanel, RepositoryActionRequested};
 use crate::copy;
@@ -37,6 +38,14 @@ impl PullRequestPanel {
             }
             MultiplanAction::ToggleNearby(id) => self.multiplan.toggle_nearby(id),
             MultiplanAction::AddSelected => return self.add_multiplan_prs(cx),
+            MultiplanAction::TakeOffline => {
+                let request = self.multiplan.offline_selections();
+                return self.take_offline(request, cx);
+            }
+            MultiplanAction::ReleaseOffline => {
+                let request = self.multiplan.offline_selections();
+                return self.release_offline(request, cx);
+            }
             MultiplanAction::StackRepository(path) => {
                 return self.choose_multiplan_stack_repository(&path, cx);
             }
@@ -196,6 +205,56 @@ impl PullRequestPanel {
             nearby,
             cx,
             |panel, nearby, _| panel.multiplan.set_nearby(nearby),
+        );
+    }
+
+    pub(super) fn take_offline(
+        &mut self,
+        request: Result<Vec<OfflineSelection>>,
+        cx: &mut Context<Self>,
+    ) {
+        let selections = match request {
+            Ok(selections) => selections,
+            Err(error) => return self.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
+        };
+        let work = self.runtime.take_offline(selections);
+        self.spawn_tracked(
+            copy::JOB_TAKING_OFFLINE,
+            work,
+            cx,
+            |panel, outcome, cx| match outcome {
+                Ok(report) => {
+                    for failure in &report.failed {
+                        panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, &failure.error, cx);
+                    }
+                }
+                Err(error) => panel.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
+            },
+        );
+    }
+
+    pub(super) fn release_offline(
+        &mut self,
+        request: Result<Vec<OfflineSelection>>,
+        cx: &mut Context<Self>,
+    ) {
+        let selections = match request {
+            Ok(selections) => selections,
+            Err(error) => return self.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
+        };
+        let work = self.runtime.release_offline(selections);
+        self.spawn_tracked(
+            copy::JOB_RELEASING_OFFLINE,
+            work,
+            cx,
+            |panel, outcome, cx| match outcome {
+                Ok(release) => {
+                    for failure in &release.failed {
+                        panel.report_error(copy::RELEASE_OFFLINE_FAILED, &failure.error, cx);
+                    }
+                }
+                Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
+            },
         );
     }
 

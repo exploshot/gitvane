@@ -845,6 +845,22 @@ impl ProviderService {
         ))
     }
 
+    pub async fn connection_for_account(
+        &self,
+        provider_account_id: &str,
+    ) -> Result<Arc<Connection>, Error> {
+        let connection_id = {
+            let state = self.state.lock().await;
+            state
+                .account_ids
+                .iter()
+                .find(|(_, stored)| stored.as_str() == provider_account_id)
+                .map(|(connection_id, _)| connection_id.clone())
+                .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?
+        };
+        self.connection(&connection_id).await
+    }
+
     pub async fn connected_account_id(&self, connection_id: &str) -> Option<String> {
         let state = self.state.lock().await;
         state.account_ids.get(connection_id).cloned()

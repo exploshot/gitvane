@@ -69,8 +69,11 @@ const HOST_WORKTREE_RELATIVE: &str = "worktrees/feature";
 const HOST_GRANT: &str = "fixture-host-grant-one";
 const LOWER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION - 1;
 const HIGHER_PROTOCOL_VERSION: u16 = REMOTE_PROTOCOL_VERSION + 1;
-const PINNED_REFUSAL_FRAME: &[u8] =
-    br#"{"kind":"protocolVersionRefusal","serverVersion":25,"clientVersion":24}"#;
+fn pinned_refusal_frame() -> String {
+    format!(
+        r#"{{"kind":"protocolVersionRefusal","serverVersion":{REMOTE_PROTOCOL_VERSION},"clientVersion":{LOWER_PROTOCOL_VERSION}}}"#
+    )
+}
 fn grant() -> Result<RemoteGrantId> {
     RemoteGrantId::try_from(GRANT.to_owned())
 }
@@ -431,13 +434,15 @@ fn refusal_codec_decodes_pinned_wire_fixture_without_encoding() -> TestResult {
     let mut hello = hello()?;
     hello.protocol_version = LOWER_PROTOCOL_VERSION;
     assert!(matches!(
-        decode_welcome(PINNED_REFUSAL_FRAME, &hello),
+        decode_welcome(pinned_refusal_frame().as_bytes(), &hello),
         Err(Error::RemoteProtocolVersionMismatch { server_version, client_version })
             if server_version == REMOTE_PROTOCOL_VERSION && client_version == LOWER_PROTOCOL_VERSION
     ));
-    let missing_kind = br#"{"serverVersion":25,"clientVersion":24}"#;
+    let missing_kind = format!(
+        r#"{{"serverVersion":{REMOTE_PROTOCOL_VERSION},"clientVersion":{LOWER_PROTOCOL_VERSION}}}"#
+    );
     assert!(matches!(
-        decode_welcome(missing_kind, &hello),
+        decode_welcome(missing_kind.as_bytes(), &hello),
         Err(Error::RemoteProtocol { reason: RemoteProtocolRefusal::InvalidEnvelope })
     ));
     Ok(())

@@ -6,7 +6,7 @@ use team_docs::{
 };
 
 use crate::branch_review::{ReviewScope, load_scoped, persist_scoped};
-use crate::local_review_quality::{thread, thread_refusal};
+use crate::local_review_quality::thread;
 
 const IMPORTED_HUMAN_AUTHOR: &str = "human";
 const REVIEW_REF_TABLE: &str = "local_pull_request";
@@ -23,7 +23,7 @@ pub(crate) fn read_refusal(reason: impl std::fmt::Debug) -> Error {
 }
 
 fn thread_refused(reason: git_engine::LocalReviewThreadRefusal) -> Error {
-    read_refusal(thread_refusal(reason))
+    read_refusal(reason)
 }
 
 pub(crate) fn author_name(author: &LocalReviewAuthor) -> String {

@@ -1,17 +1,16 @@
 use git_engine::{
-    LocalPullRequest, LocalPullRequestCorruption, LocalPullRequestId as EnginePullRequestId,
-    LocalPullRequestState, LocalReviewAnchorOutcome as EngineAnchorOutcome,
-    LocalReviewAuthor as EngineAuthor, LocalReviewComment as EngineComment,
-    LocalReviewThread as EngineThread, LocalReviewThreadRefusal as EngineThreadRefusal,
+    LocalPullRequest, LocalPullRequestId as EnginePullRequestId, LocalPullRequestState,
+    LocalReviewAnchorOutcome as EngineAnchorOutcome, LocalReviewAuthor as EngineAuthor,
+    LocalReviewComment as EngineComment, LocalReviewThread as EngineThread,
 };
 use shared_types::{
     DiffSide, LocalCommitOid, LocalPullRequestId, LocalPullRequestRecord,
     LocalPullRequestRevisionOid, LocalPullRequestSource, LocalPullRequestState as DtoState,
     LocalRepositoryIdentity, LocalReviewAnchorOutcome as DtoAnchorOutcome,
     LocalReviewAuthor as DtoAuthor, LocalReviewComment as DtoComment, LocalReviewThread,
-    LocalReviewThreadRefusal as DtoThreadRefusal, LocalReviewUnreadableCause, ReviewAnchor,
+    ReviewAnchor,
 };
-use workspace_runtime::local_review_quality::{record, source, thread, thread_refusal};
+use workspace_runtime::local_review_quality::{record, source, thread};
 
 fn anchor(line: u32) -> ReviewAnchor {
     ReviewAnchor {
@@ -131,67 +130,5 @@ fn thread_projects_anchor_and_author_variants() {
     assert_outcome(
         EngineAnchorOutcome::Orphaned { reason: "FileRemoved".to_owned() },
         DtoAnchorOutcome::Orphaned { reason: "FileRemoved".to_owned() },
-    );
-}
-
-#[test]
-fn thread_refusal_projects_all_variants() {
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::Changed {
-            expected_revision_oid: "expected".to_owned(),
-            observed_revision_oid: Some("observed".to_owned()),
-        }),
-        DtoThreadRefusal::Changed {
-            expected_revision_oid: LocalPullRequestRevisionOid::new("expected"),
-            observed_revision_oid: Some(LocalPullRequestRevisionOid::new("observed")),
-        }
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::Changed {
-            expected_revision_oid: "expected".to_owned(),
-            observed_revision_oid: None,
-        }),
-        DtoThreadRefusal::Changed {
-            expected_revision_oid: LocalPullRequestRevisionOid::new("expected"),
-            observed_revision_oid: None,
-        }
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::PullRequestMissing),
-        DtoThreadRefusal::PullRequestMissing
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::PullRequestNotOpen),
-        DtoThreadRefusal::PullRequestNotOpen
-    );
-    assert_eq!(thread_refusal(EngineThreadRefusal::ThreadMissing), DtoThreadRefusal::ThreadMissing);
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::DuplicateThread),
-        DtoThreadRefusal::DuplicateThread
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::DuplicateComment),
-        DtoThreadRefusal::DuplicateComment
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::ThreadLimit { max: 4 }),
-        DtoThreadRefusal::ThreadLimit { max: 4 }
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::CommentLimit { max: 5 }),
-        DtoThreadRefusal::CommentLimit { max: 5 }
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::BodyTooLarge { max_bytes: 6 }),
-        DtoThreadRefusal::BodyTooLarge { max_bytes: 6 }
-    );
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::AnchorOutsideDiff),
-        DtoThreadRefusal::AnchorOutsideDiff
-    );
-    assert_eq!(thread_refusal(EngineThreadRefusal::Busy), DtoThreadRefusal::Busy);
-    assert_eq!(
-        thread_refusal(EngineThreadRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState)),
-        DtoThreadRefusal::Corrupt { cause: LocalReviewUnreadableCause::Manifest }
     );
 }

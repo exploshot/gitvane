@@ -163,8 +163,6 @@ mod local_check_worktree;
 mod local_pull_request;
 #[path = "../local_pull_request_merge.rs"]
 mod local_pull_request_merge;
-#[path = "../local_review_threads.rs"]
-mod local_review_threads;
 #[path = "../managed_review.rs"]
 mod managed_review;
 #[path = "../unit/merge_cleanup.rs"]

@@ -15,7 +15,7 @@ use shared_types::{
     LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestSource,
     LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
     LocalReviewComment, LocalReviewProjectionFailure, LocalReviewThread,
-    LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
+    LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome,
     LocalReviewUnreadableCause as Cause, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
     ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
@@ -405,33 +405,6 @@ pub fn thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
             })
             .collect(),
         resolved: value.resolved,
-    }
-}
-
-pub fn thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
-    use git_engine::LocalReviewThreadRefusal as Engine;
-    match value {
-        Engine::Changed { expected_revision_oid, observed_revision_oid } => {
-            LocalReviewThreadRefusal::Changed {
-                expected_revision_oid: LocalPullRequestRevisionOid::new(expected_revision_oid),
-                observed_revision_oid: observed_revision_oid.map(LocalPullRequestRevisionOid::new),
-            }
-        }
-        Engine::PullRequestMissing => LocalReviewThreadRefusal::PullRequestMissing,
-        Engine::PullRequestNotOpen => LocalReviewThreadRefusal::PullRequestNotOpen,
-        Engine::ThreadMissing => LocalReviewThreadRefusal::ThreadMissing,
-        Engine::DuplicateThread => LocalReviewThreadRefusal::DuplicateThread,
-        Engine::DuplicateComment => LocalReviewThreadRefusal::DuplicateComment,
-        Engine::ThreadLimit { max } => LocalReviewThreadRefusal::ThreadLimit { max: max as u64 },
-        Engine::CommentLimit { max } => LocalReviewThreadRefusal::CommentLimit { max: max as u64 },
-        Engine::BodyTooLarge { max_bytes } => {
-            LocalReviewThreadRefusal::BodyTooLarge { max_bytes: max_bytes as u64 }
-        }
-        Engine::AnchorOutsideDiff => LocalReviewThreadRefusal::AnchorOutsideDiff,
-        Engine::Busy => LocalReviewThreadRefusal::Busy,
-        Engine::Corrupt(cause) => {
-            LocalReviewThreadRefusal::Corrupt { cause: corruption_cause(cause) }
-        }
     }
 }
 

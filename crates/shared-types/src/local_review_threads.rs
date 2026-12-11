@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     DiffSide, LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRevisionOid,
-    LocalReviewUnreadableCause, ReviewAnchor,
+    ReviewAnchor,
 };
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -133,7 +133,6 @@ pub enum LocalReviewThreadRefusal {
         #[serde(rename = "observedRevisionOid")]
         observed_revision_oid: Option<LocalPullRequestRevisionOid>,
     },
-    PullRequestMissing,
     PullRequestNotOpen,
     ThreadMissing,
     DuplicateThread,
@@ -149,8 +148,4 @@ pub enum LocalReviewThreadRefusal {
         max_bytes: u64,
     },
     AnchorOutsideDiff,
-    Busy,
-    Corrupt {
-        cause: LocalReviewUnreadableCause,
-    },
 }

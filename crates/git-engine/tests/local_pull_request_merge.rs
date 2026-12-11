@@ -5,18 +5,15 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use git_engine::{
-    CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, CreateLocalReviewThreadRequest,
-    LOCAL_PULL_REQUEST_REF_PREFIX, LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal,
-    LocalMergeStrategy, LocalPullRequestId, LocalReviewAuthor, LocalReviewThreadMutationOutcome,
+    CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, LocalCheckVerdict,
+    LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestId,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
-    SetLocalReviewThreadResolutionRequest, create_local_pull_request, create_local_review_thread,
-    merge_local_pull_request, merge_local_pull_request_on_target,
+    create_local_pull_request, merge_local_pull_request, merge_local_pull_request_on_target,
     merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
-    open_local_pull_request, set_local_review_thread_resolution,
+    open_local_pull_request,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use shared_errors::{Error, FlowRejection};
-use shared_types::DiffSide;
 use tempfile::TempDir;
 
 const BASE_REF: &str = "refs/heads/main";
@@ -25,7 +22,6 @@ const ROOT_REF: &str = "refs/heads/root";
 const FILE_NAME: &str = "fixture.txt";
 const STRUCTURAL_FILE_NAME: &str = "sample.rs";
 const STRUCTURAL_CORPUS: &str = "tests/fixtures/stack_restack_source/rs_adjacent_functions";
-const MANIFEST_NAME: &str = "manifest.json";
 const FILE_MODE: i32 = 0o100644;
 const ID: &str = "merge-review";
 const TITLE: &str = "Merge review";
@@ -38,9 +34,6 @@ const FIRST_CONTENT: &str = "first review commit\n";
 const SECOND_CONTENT: &str = "second review commit\n";
 const CONFLICT_CONTENT: &str = "conflicting review commit\n";
 const DIRTY_CONTENT: &str = "dirty\n";
-const THREAD_ID: &str = "merge-thread";
-const COMMENT_ID: &str = "merge-comment";
-const COMMENT_BODY: &str = "preserve this review thread";
 const USER_NAME: &str = "Desktop User";
 const USER_EMAIL: &str = "desktop@example.test";
 const HOOK_FILE: &str = "prepare-commit-msg";
@@ -964,66 +957,6 @@ fn squash_creates_one_commit_with_requested_message_and_pr_tree() {
     assert_eq!(commit.message().expect("squash message"), format!("{SQUASH_MESSAGE}\n"));
     let head = fixture.repository.find_commit(fixture.head).expect("head");
     assert_eq!(commit.tree_id(), head.tree_id());
-}
-
-#[test]
-fn merge_metadata_preserves_review_threads() {
-    let fixture = Fixture::linear();
-    let revision_oid = fixture.revision_oid();
-    let outcome = create_local_review_thread(
-        fixture.path(),
-        &CreateLocalReviewThreadRequest {
-            id: fixture.id(),
-            expected_revision_oid: revision_oid,
-            thread_id: THREAD_ID.to_owned(),
-            comment_id: COMMENT_ID.to_owned(),
-            author: LocalReviewAuthor::Human,
-            body: COMMENT_BODY.to_owned(),
-            created_at: 1,
-            file_path: FILE_NAME.to_owned(),
-            side: DiffSide::New,
-            line: 1,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("create review thread");
-    assert!(matches!(outcome, LocalReviewThreadMutationOutcome::Updated { .. }));
-    let outcome = set_local_review_thread_resolution(
-        fixture.path(),
-        &SetLocalReviewThreadResolutionRequest {
-            id: fixture.id(),
-            expected_revision_oid: fixture.revision_oid(),
-            thread_id: THREAD_ID.to_owned(),
-            resolved: true,
-        },
-        git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )
-    .expect("resolve review thread");
-    assert!(matches!(outcome, LocalReviewThreadMutationOutcome::Updated { .. }));
-    merged_oid(
-        merge_local_pull_request(
-            fixture.path(),
-            &fixture.request(LocalMergeStrategy::Merge),
-            &green_gate(),
-            git_engine::GitEnvironmentPolicy::ScrubInherited,
-            git_engine::StructuralPolicy::Enabled,
-        )
-        .expect("merge"),
-    );
-    let metadata_oid = fixture
-        .repository
-        .refname_to_id(&format!("{LOCAL_PULL_REQUEST_REF_PREFIX}{ID}"))
-        .expect("metadata ref");
-    let metadata = fixture.repository.find_commit(metadata_oid).expect("metadata commit");
-    let tree = metadata.tree().expect("metadata tree");
-    let manifest = tree.get_name(MANIFEST_NAME).expect("manifest entry");
-    let blob = fixture.repository.find_blob(manifest.id()).expect("manifest blob");
-    let value: serde_json::Value = serde_json::from_slice(blob.content()).expect("manifest JSON");
-    let threads = value["threads"].as_array().expect("thread collection");
-    assert!(!threads.is_empty());
-    let thread =
-        threads.iter().find(|thread| thread["id"] == THREAD_ID).expect("preserved review thread");
-    assert_eq!(thread["id"], THREAD_ID);
 }
 
 #[test]

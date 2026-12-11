@@ -31,15 +31,15 @@ fn reason(error: Error) -> Option<TeamDocumentRejection> {
 #[test]
 fn device_key_persists_through_the_vault() -> Result<()> {
     let vault = MemoryVault::default();
-    let first = DeviceKey::load_or_create(&vault)?;
-    let second = DeviceKey::load_or_create(&vault)?;
+    let first = DeviceKey::load_or_create_marked(&vault)?.0;
+    let second = DeviceKey::load_or_create_marked(&vault)?.0;
     assert_eq!(first.device_id(), second.device_id());
     Ok(())
 }
 
 #[test]
 fn agent_change_is_attributed_and_revertible() -> Result<()> {
-    let key = DeviceKey::load_or_create(&MemoryVault::default())?;
+    let key = DeviceKey::load_or_create_marked(&MemoryVault::default())?.0;
     let mut graph = AttributedGraph::new(DOCUMENT, PEER, [key.device_id()])?;
     let change = SignedChange::sign(
         &key,
@@ -62,8 +62,8 @@ fn agent_change_is_attributed_and_revertible() -> Result<()> {
 
 #[test]
 fn tampered_or_untrusted_changes_are_refused() -> Result<()> {
-    let key = DeviceKey::load_or_create(&MemoryVault::default())?;
-    let stranger = DeviceKey::load_or_create(&MemoryVault::default())?;
+    let key = DeviceKey::load_or_create_marked(&MemoryVault::default())?.0;
+    let stranger = DeviceKey::load_or_create_marked(&MemoryVault::default())?.0;
     let mut source = AttributedGraph::new(DOCUMENT, PEER, [key.device_id()])?;
     let change =
         SignedChange::sign(&key, DOCUMENT, None, vec![GraphOp::AddNode("pr1".into())], None)?;

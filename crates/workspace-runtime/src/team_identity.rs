@@ -5,6 +5,8 @@ use store::SqlStore;
 use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, SignedChange};
 
 const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
+const DEVICE_NOT_TRUSTED: &str = "The local device is not trusted";
+const LOCAL_DEVICE_UNTRUST: &str = "The local device cannot be untrusted";
 const LOCAL_PEER: u64 = 1;
 const MAX_CHANGE_BYTES: usize = 1 << 20;
 
@@ -33,20 +35,27 @@ fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 
-pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
+fn read_local_key(store: &SqlStore) -> Result<DeviceKey> {
     let (key, created) =
         DeviceKey::load_or_create_marked(&KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT))?;
-    let local = key.device_id().to_hex();
     if created {
-        store::trust_device(store, &local)?;
-    } else if !store::list_trusted_devices(store)?.contains(&local) {
-        return Err(rejected(TeamDocumentRejection::UntrustedDevice));
+        store::trust_device(store, &key.device_id().to_hex())?;
     }
     Ok(key)
 }
 
+pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
+    let key = read_local_key(store)?;
+    let local = key.device_id().to_hex();
+    if store::list_trusted_devices(store)?.contains(&local) {
+        Ok(key)
+    } else {
+        Err(Error::Validation { reason: format!("{DEVICE_NOT_TRUSTED}: {local}") })
+    }
+}
+
 pub fn device_identity(store: &SqlStore) -> Result<DeviceIdentity> {
-    Ok(DeviceIdentity { device_id: local_device_key(store)?.device_id().to_hex() })
+    Ok(DeviceIdentity { device_id: read_local_key(store)?.device_id().to_hex() })
 }
 
 pub fn trusted_devices(store: &SqlStore) -> Result<TrustedDevices> {
@@ -59,7 +68,11 @@ pub fn trust(store: &SqlStore, device_hex: &str) -> Result<()> {
 }
 
 pub fn untrust(store: &SqlStore, device_hex: &str) -> Result<bool> {
-    store::untrust_device(store, &DeviceId::from_hex(device_hex)?.to_hex())
+    let device = DeviceId::from_hex(device_hex)?.to_hex();
+    if device == device_identity(store)?.device_id {
+        return Err(Error::Validation { reason: format!("{LOCAL_DEVICE_UNTRUST}: {device}") });
+    }
+    store::untrust_device(store, &device)
 }
 
 pub fn load_graph(store: &SqlStore, document: &str) -> Result<AttributedGraph> {

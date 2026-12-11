@@ -7,6 +7,8 @@ pub const MULTIPLAN_ADD_PRS_ACTION: &str = "Add pull requests";
 pub const JOB_LOADING_MULTIPLANS: &str = "Loading multiplans";
 pub const JOB_LOADING_PROGRAMMES: &str = "Loading programme summaries";
 pub const JOB_LOADING_MULTIPLAN: &str = "Loading multiplan";
+pub const JOB_LOADING_MULTIPLAN_HISTORY: &str = "Loading multiplan history";
+pub const MULTIPLAN_HISTORY_FAILED: &str = "Could not load the multiplan history";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
 pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
@@ -48,6 +50,10 @@ pub const MULTIPLAN_READ_FAILED: &str = "Could not mark the PR read";
 pub const MULTIPLAN_READ_UNREAD: &str = "Unread";
 pub const MULTIPLAN_READ_READ: &str = "Read";
 pub const MULTIPLAN_READ_CHANGED: &str = "Changed";
+
+pub fn multiplan_revision_position(revision: i64, position: usize, total: usize) -> String {
+    format!("Revision {revision} · {position} of {total}")
+}
 
 pub fn multiplan_totals(prs: usize, repositories: usize, approved: usize) -> String {
     format!(

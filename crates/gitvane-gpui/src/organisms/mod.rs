@@ -173,7 +173,7 @@ pub use modal_overlay::{
     scrim_modal,
 };
 pub use model_provider_form::model_provider_form;
-pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view};
+pub use multiplan::{MultiplanHandlers, multiplan as multiplan_view, revision_scrubber};
 pub use multiplan_panel::{MultiplanDetailHandlers, PanelHandlers, multiplan_detail};
 pub use node_canvas::{
     CanvasAction, CanvasHandler, HunkSource, NodeCanvas, canvas_layers, framed_canvas, node_canvas,

@@ -84,6 +84,19 @@ impl Snapshot {
         self.scan_prefix_from(keyspace, prefix, prefix, usize::MAX)
     }
 
+    pub fn keys_in_prefix<V>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+    ) -> Result<Vec<RecordKey>, Error> {
+        let mut keys = Vec::new();
+        self.walk_prefix(keyspace, prefix, prefix, |record_key, _| {
+            keys.push(RecordKey::from_encoded(record_key));
+            Ok(true)
+        })?;
+        Ok(keys)
+    }
+
     pub fn any_in_prefix<V: DeserializeOwned>(
         &self,
         keyspace: &Keyspace<V>,

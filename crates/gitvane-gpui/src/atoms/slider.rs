@@ -24,12 +24,38 @@ pub fn slider_state(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<SliderState> {
+    keyed_slider(key, range, start, on_change, false, window, cx)
+}
+
+pub fn released_slider_state(
+    key: impl Into<ElementId>,
+    range: SliderRange,
+    start: f32,
+    on_release: SliderChange,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<SliderState> {
+    keyed_slider(key, range, start, Some(on_release), true, window, cx)
+}
+
+fn keyed_slider(
+    key: impl Into<ElementId>,
+    range: SliderRange,
+    start: f32,
+    on_change: Option<SliderChange>,
+    on_release: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<SliderState> {
     window.use_keyed_state(key, cx, |_, cx| {
         if let Some(on_change) = on_change {
             cx.subscribe_self(move |_, event: &SliderEvent, cx| {
-                if let SliderEvent::Change(value) = event {
-                    on_change(value.end().clamp(range.min, range.max), cx);
-                }
+                let value = match event {
+                    SliderEvent::Release(value) if on_release => value,
+                    SliderEvent::Change(value) if !on_release => value,
+                    SliderEvent::Release(_) | SliderEvent::Change(_) => return,
+                };
+                on_change(value.end().clamp(range.min, range.max), cx);
             })
             .detach();
         }

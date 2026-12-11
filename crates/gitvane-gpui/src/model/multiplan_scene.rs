@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use shared_types::multiplan::{
     MultiplanAnalysis, MultiplanCiStatus, MultiplanPr, MultiplanPrStatus,
@@ -8,7 +8,7 @@ use super::edge_router::route_edges;
 use super::multiplan::{
     build_steps, cell_rect, needs_you_bucket, on_critical_edge, repository_label,
 };
-use super::node_canvas::{Rect, Scene, SceneEdge, SceneFrame, step_target};
+use super::node_canvas::{Anchor, Point2, Rect, Scene, SceneEdge, SceneFrame, step_target};
 use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +25,13 @@ pub enum MultiplanLens {
 pub struct MultiplanSceneCard {
     pub pr_id: String,
     pub step: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneBlend {
+    pub scene: MultiplanScene,
+    pub opacity: Vec<f32>,
+    pub departed: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -156,5 +163,88 @@ impl MultiplanScene {
 
     pub fn walk(&self, current: Option<usize>, delta: isize) -> Option<usize> {
         step_target(&self.scene.ids, current, delta)
+    }
+
+    pub fn slot_of(&self, pr_id: &str) -> Option<usize> {
+        self.cards.iter().position(|card| card.pr_id == pr_id)
+    }
+
+    pub fn carried_anchor(&self, to: &Self, world: Point2) -> Option<(Point2, Point2)> {
+        let anchor = Anchor::at(&self.scene.nodes, world)?;
+        let card = self.cards.get(anchor.node)?;
+        let carried = Anchor { node: to.slot_of(&card.pr_id)?, fraction: anchor.fraction };
+        Some((anchor.world_point(&self.scene.nodes)?, carried.world_point(&to.scene.nodes)?))
+    }
+
+    pub fn translated(&self, (dx, dy): Point2) -> Self {
+        let shift = |rect: &Rect| Rect::new(rect.x + dx, rect.y + dy, rect.width, rect.height);
+        let frames = self
+            .scene
+            .frames
+            .iter()
+            .map(|frame| SceneFrame { rect: shift(&frame.rect), title: frame.title.clone() })
+            .collect();
+        let nodes = self.scene.nodes.iter().map(shift).collect();
+        let scene = Scene::new(self.scene.ids.clone(), nodes, self.scene.edges.clone(), frames);
+        Self { cards: self.cards.clone(), scene }
+    }
+
+    pub fn blend(&self, from: &Self, progress: f32) -> SceneBlend {
+        let before: HashMap<&str, &Rect> = from
+            .cards
+            .iter()
+            .zip(&from.scene.nodes)
+            .map(|(card, rect)| (card.pr_id.as_str(), rect))
+            .collect();
+        let present: HashSet<&str> = self.cards.iter().map(|card| card.pr_id.as_str()).collect();
+        let mut rects = Vec::with_capacity(self.cards.len());
+        let mut opacity = Vec::with_capacity(self.cards.len());
+        for (card, target) in self.cards.iter().zip(&self.scene.nodes) {
+            match before.get(card.pr_id.as_str()) {
+                Some(origin) => {
+                    rects.push(origin.lerp(target, progress));
+                    opacity.push(1.0);
+                }
+                None => {
+                    rects.push(*target);
+                    opacity.push(progress);
+                }
+            }
+        }
+        let departed: Vec<usize> = from
+            .cards
+            .iter()
+            .enumerate()
+            .filter(|(_, card)| !present.contains(card.pr_id.as_str()))
+            .map(|(slot, _)| slot)
+            .collect();
+        for slot in &departed {
+            rects.extend(from.scene.nodes.get(*slot));
+            opacity.push(1.0 - progress);
+        }
+        let ends: Vec<(usize, usize)> =
+            self.scene.edges.iter().map(|edge| (edge.from, edge.to)).collect();
+        let routes = route_edges(&rects, &ends);
+        let frames = self
+            .scene
+            .frames
+            .iter()
+            .map(|frame| {
+                let origin = from.scene.frames.iter().find(|old| old.title == frame.title);
+                SceneFrame {
+                    rect: origin.map_or(frame.rect, |old| old.rect.lerp(&frame.rect, progress)),
+                    title: frame.title.clone(),
+                }
+            })
+            .collect();
+        let cards = self
+            .cards
+            .iter()
+            .cloned()
+            .chain(departed.iter().filter_map(|slot| from.cards.get(*slot).cloned()))
+            .collect();
+        let scene = Scene::new((0..rects.len()).collect(), rects, self.scene.edges.clone(), frames)
+            .with_routes(routes);
+        SceneBlend { scene: Self { cards, scene }, opacity, departed }
     }
 }

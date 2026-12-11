@@ -40,7 +40,7 @@ use shared_types::stack::StackListing;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
-use workspace_runtime::multiplan::now_ms;
+use workspace_runtime::multiplan::{analyse_multiplan_at_revision, multiplan_history, now_ms};
 use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,
 };
@@ -213,6 +213,22 @@ impl PullRequestRuntime {
     pub fn multiplan_analysis(&self, id: String) -> RuntimeFuture<MultiplanAnalysis> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move { current_analysis(environment.store(), &id, None).await })
+    }
+
+    pub fn multiplan_history(&self, id: String) -> RuntimeFuture<Vec<i64>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { multiplan_history(environment.store(), &id) })
+    }
+
+    pub fn multiplan_analysis_at(
+        &self,
+        id: String,
+        revision: i64,
+    ) -> RuntimeFuture<MultiplanAnalysis> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            analyse_multiplan_at_revision(environment.store(), &id, revision)
+        })
     }
 
     pub fn multiplan_nearby(&self, id: String) -> RuntimeFuture<Vec<MultiplanPr>> {

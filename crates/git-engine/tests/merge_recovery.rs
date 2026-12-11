@@ -9,6 +9,7 @@ use shared_types::{
     MergeStatus,
 };
 
+const FILESYSTEM_TIMESTAMP_TICK: std::time::Duration = std::time::Duration::from_millis(50);
 const CONFLICT: &str = "conflict.txt";
 const KEEP: &str = "keep.txt";
 const HEAD_ONLY: &str = "head-only.txt";
@@ -628,6 +629,7 @@ fn lane_merge_recovery_refuses_in_place_merge_head_aba() {
     let session = fixture.token();
     let merge_head = fixture.repo.path().join("MERGE_HEAD");
     let original = std::fs::read(&merge_head).unwrap();
+    std::thread::sleep(FILESYSTEM_TIMESTAMP_TICK);
     std::fs::write(&merge_head, format!("{}\n", fixture.ours)).unwrap();
     std::fs::write(&merge_head, original).unwrap();
     assert_stale_both(&fixture, &session);

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -280,6 +281,7 @@ fn dependencies(
     let viewport = tab.canvas.viewport();
     let focus = tab.graph_focus();
     let detail = DetailLevel::from_zoom(viewport.scale);
+    let chain = focus.and_then(|id| view.chain_of(id));
     let cards = visible_cards(scene, viewport, |slot, rect| {
         let node = view.nodes().nth(slot)?;
         Some(graph_node(
@@ -288,7 +290,7 @@ fn dependencies(
             rect,
             viewport.scale,
             detail,
-            view.node_opacity(slot)?,
+            view.node_opacity(slot)? * chain_opacity(chain.as_ref(), slot),
         ))
     });
     let labels =
@@ -309,6 +311,13 @@ fn dependencies(
                 .flex_1()
                 .min_h(px(theme::MULTIPLAN_GRAPH_HEIGHT_PX)),
         )
+}
+
+fn chain_opacity(chain: Option<&BTreeSet<usize>>, slot: usize) -> f32 {
+    match chain {
+        Some(chain) if !chain.contains(&slot) => theme::MULTIPLAN_DIMMED_OPACITY,
+        _ => 1.0,
+    }
 }
 
 fn lens_tabs(tab: &MultiplanTab, on: &Act) -> Div {

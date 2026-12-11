@@ -11,6 +11,7 @@ pub const JOB_LOADING_MULTIPLAN_HISTORY: &str = "Loading multiplan history";
 pub const MULTIPLAN_HISTORY_FAILED: &str = "Could not load the multiplan history";
 pub const MULTIPLAN_LIST_FAILED: &str = "Could not load multiplans";
 pub const MULTIPLAN_LOAD_FAILED: &str = "Could not load the multiplan";
+pub const MULTIPLAN_CYCLE_FOUND: &str = "Multiplan has a blocking cycle";
 pub const MULTIPLAN_MISSING_PR: &str = "Multiplan PR unavailable";
 pub const MULTIPLAN_MISSING_EDGE: &str = "Multiplan dependency unavailable";
 pub const MULTIPLAN_NO_PR_SELECTED: &str = "No multiplan PR is selected";

@@ -190,6 +190,7 @@ pub struct MultiplanGraphView {
     nodes: Vec<MultiplanGraphNodeView>,
     scene: MultiplanScene,
     opacity: Vec<f32>,
+    blocking: Vec<(usize, usize)>,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
 }
@@ -428,6 +429,24 @@ impl MultiplanGraphView {
         self.opacity.get(slot).copied()
     }
 
+    pub fn chain_of(&self, id: &str) -> Option<BTreeSet<usize>> {
+        let start = self.index_of(id)?;
+        let reach = |forward: bool| {
+            let mut seen = BTreeSet::from([start]);
+            let mut frontier = vec![start];
+            while let Some(at) = frontier.pop() {
+                for &(from, to) in &self.blocking {
+                    let (here, there) = if forward { (from, to) } else { (to, from) };
+                    if here == at && seen.insert(there) {
+                        frontier.push(there);
+                    }
+                }
+            }
+            seen
+        };
+        Some(&reach(true) | &reach(false))
+    }
+
     fn translated(&self, delta: Point2) -> Self {
         Self { scene: self.scene.translated(delta), ..self.clone() }
     }
@@ -439,6 +458,7 @@ impl MultiplanGraphView {
             nodes: self.nodes.iter().cloned().chain(departed).collect(),
             scene: blend.scene,
             opacity: blend.opacity,
+            blocking: self.blocking.clone(),
             path_line: self.path_line.clone(),
             cycle_line: self.cycle_line.clone(),
         }
@@ -571,7 +591,13 @@ impl MultiplanGraphView {
             })
             .transpose()?;
         let opacity = vec![1.0; nodes.len()];
-        Ok(Self { nodes, scene, opacity, path_line, cycle_line })
+        let slot_of = |id: &str| scene.cards.iter().position(|card| card.pr_id == id);
+        let blocking = graph
+            .blocking_edges
+            .iter()
+            .filter_map(|edge| Some((slot_of(&edge.from_pr_id)?, slot_of(&edge.to_pr_id)?)))
+            .collect();
+        Ok(Self { nodes, scene, opacity, blocking, path_line, cycle_line })
     }
 }
 
@@ -691,6 +717,10 @@ impl MultiplanTab {
 
     fn shown(&self) -> Option<&MultiplanAnalysisView> {
         shown_view(&self.past, &self.analysis)
+    }
+
+    pub fn cycle_line(&self) -> Option<&str> {
+        self.shown().and_then(|view| view.graph.cycle_line.as_deref())
     }
 
     pub fn read_only(&self) -> bool {

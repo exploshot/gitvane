@@ -4,8 +4,8 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    CommandPalette, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RefRowKind,
-    RefRowView, RowView, palette_entries,
+    AgentsMode, CommandPalette, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
+    RefRowKind, RefRowView, RowView, palette_entries,
 };
 use gitvane_gpui::shortcuts::{
     FETCH_REPOSITORY_ID, OPEN_COMMAND_PALETTE_ID, OPEN_SETTINGS_ID, Platform,
@@ -329,6 +329,9 @@ fn repository_actions_stay_listed_but_disabled_without_an_open_repository() {
     let opened = actions(true);
     assert_eq!(closed.len(), opened.len());
     assert!(opened.iter().all(|entry| entry.disabled_reason.is_none()));
-    assert_eq!(closed.iter().filter(|entry| entry.disabled_reason.is_none()).count(), 2);
+    assert_eq!(
+        closed.iter().filter(|entry| entry.disabled_reason.is_none()).count(),
+        1 + AgentsMode::EVERY.len()
+    );
     assert!(closed.iter().any(|entry| entry.disabled_reason.is_some()));
 }

@@ -32,7 +32,7 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxList, PrFacet, PrListSort,
+    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListSort,
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCardState,
     PullRequestCommand, PullRequestKey, PullRequestNotice, PullRequestRowView,
     PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem, Rect,
@@ -496,12 +496,16 @@ impl PullRequestPanel {
     }
 
     fn load_outbox(&mut self, cx: &mut Context<Self>) {
-        let generation = self.outbox.begin();
         let Some(row) = self.selected_row().filter(|row| row_has_conflicts(&self.offline, row))
         else {
             self.outbox.clear();
             return;
         };
+        let generation = self.outbox.begin(OutboxKey {
+            connection_id: row.connection_id.clone(),
+            repository_remote_id: row.repository_remote_id.clone(),
+            number: row.number,
+        });
         let work = self.runtime.outbox_entries(
             row.connection_id.clone(),
             row.repository_remote_id.clone(),
@@ -522,6 +526,14 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
+        let key = OutboxKey {
+            connection_id: row.connection_id.clone(),
+            repository_remote_id: row.repository_remote_id.clone(),
+            number: row.number,
+        };
+        if !self.outbox.holds(&key) {
+            return;
+        }
         let work = self.runtime.resolve_outbox(
             row.connection_id.clone(),
             row.repository_remote_id.clone(),

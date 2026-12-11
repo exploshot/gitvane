@@ -13,20 +13,37 @@ pub struct OutboxConflictView {
     pub actions: Vec<(PullRequestSnapshotOperation, &'static str)>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxKey {
+    pub connection_id: String,
+    pub repository_remote_id: String,
+    pub number: u64,
+}
+
 #[derive(Debug, Default)]
 pub struct OutboxList {
+    key: Option<OutboxKey>,
     views: Vec<OutboxConflictView>,
     generation: u64,
 }
 
 impl OutboxList {
-    pub fn begin(&mut self) -> u64 {
+    pub fn begin(&mut self, key: OutboxKey) -> u64 {
+        if self.key.as_ref() != Some(&key) {
+            self.views.clear();
+        }
+        self.key = Some(key);
         self.generation += 1;
         self.generation
     }
 
     pub fn clear(&mut self) {
+        self.key = None;
         self.views.clear();
+    }
+
+    pub fn holds(&self, key: &OutboxKey) -> bool {
+        self.key.as_ref() == Some(key)
     }
 
     pub fn admits(&self, generation: u64) -> bool {

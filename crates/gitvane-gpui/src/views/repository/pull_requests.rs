@@ -27,7 +27,7 @@ use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, PrDensity, PrFacet,
-    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    OutboxKey, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
     PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
@@ -829,7 +829,6 @@ impl RepositoryView {
     }
 
     fn load_outbox(&mut self, cx: &mut Context<Self>) {
-        let generation = self.outbox.begin();
         let model = &self.repository_pull_requests;
         let Some(row) = model.selected_row().filter(|row| {
             model.offline().get(&row.number).is_some_and(|mark| mark.has_conflicts())
@@ -837,6 +836,11 @@ impl RepositoryView {
             self.outbox.clear();
             return;
         };
+        let generation = self.outbox.begin(OutboxKey {
+            connection_id: row.connection_id.clone(),
+            repository_remote_id: row.repository_remote_id.clone(),
+            number: row.number,
+        });
         let work = self.runtime.outbox_entries(
             row.connection_id.clone(),
             row.repository_remote_id.clone(),
@@ -857,6 +861,14 @@ impl RepositoryView {
         let Some(row) = self.repository_pull_requests.selected_row() else {
             return;
         };
+        let key = OutboxKey {
+            connection_id: row.connection_id.clone(),
+            repository_remote_id: row.repository_remote_id.clone(),
+            number: row.number,
+        };
+        if !self.outbox.holds(&key) {
+            return;
+        }
         let work = self.runtime.resolve_outbox(
             row.connection_id.clone(),
             row.repository_remote_id.clone(),

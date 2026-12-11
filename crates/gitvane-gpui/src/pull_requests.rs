@@ -707,7 +707,10 @@ async fn linked_account(
         find_offline_repository(store, &provider_account_id, repository_remote_id).await?;
     linked_account_for_repository(store, environment.provider(), &provider_account_id, repository)
         .await?
-        .ok_or_else(|| Error::Validation { reason: copy::OUTBOX_PROFILE_MISSING.to_owned() })
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_ACCOUNT_TABLE,
+            detail: copy::OUTBOX_PROFILE_MISSING.to_owned(),
+        })
 }
 
 async fn repository_outbox(

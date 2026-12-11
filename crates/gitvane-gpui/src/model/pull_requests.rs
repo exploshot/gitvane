@@ -62,12 +62,6 @@ pub struct OfflineMark {
     pub conflicts: usize,
 }
 
-impl OfflineMark {
-    pub fn has_conflicts(&self) -> bool {
-        self.conflicts > 0
-    }
-}
-
 pub type OfflineMarks = std::collections::HashMap<u64, OfflineMark>;
 
 pub type RepositoryOfflineMarks =
@@ -96,12 +90,16 @@ pub fn row_offline_texts(
 }
 
 impl OfflineMark {
+    pub fn has_conflicts(&self) -> bool {
+        self.conflicts > 0
+    }
+
     pub fn texts(&self, now_seconds: i64) -> Vec<String> {
         [
             self.ready.then(|| copy::OFFLINE_READY.to_owned()),
             self.synced_at.map(|synced| copy::offline_synced(&updated_ago(now_seconds, synced))),
             (self.queued > 0).then(|| copy::offline_queued(self.queued)),
-            (self.conflicts > 0).then(|| copy::offline_conflicts(self.conflicts)),
+            self.has_conflicts().then(|| copy::offline_conflicts(self.conflicts)),
         ]
         .into_iter()
         .flatten()

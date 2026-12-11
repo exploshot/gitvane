@@ -308,8 +308,6 @@ mod stashes;
 mod structural_helper;
 #[path = "../structural_helper_sidecar.rs"]
 mod structural_helper_sidecar;
-#[path = "../team_document_transport.rs"]
-mod team_document_transport;
 #[path = "../structural_identity.rs"]
 mod structural_identity;
 #[path = "../structural_match.rs"]
@@ -334,6 +332,8 @@ mod subtrees;
 mod suggestion_apply;
 #[path = "../tags.rs"]
 mod tags;
+#[path = "../team_document_transport.rs"]
+mod team_document_transport;
 #[path = "../transport_tls.rs"]
 mod transport_tls;
 #[allow(dead_code)]

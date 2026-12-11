@@ -232,7 +232,7 @@ pub fn read_team_document_updates(
         let references = repo.references_glob(&pattern).map_err(|error| git_err(OP_READ, error))?;
         for reference in references {
             let reference = reference.map_err(|error| git_err(OP_READ, error))?;
-            let Some(name) = reference.name().map(str::to_owned) else {
+            let Ok(name) = reference.name().map(str::to_owned) else {
                 reads.skipped.push(SkippedTeamDocumentRef {
                     ref_name: String::from_utf8_lossy(reference.name_bytes()).into_owned(),
                     reason: NON_UTF8_REF.to_owned(),

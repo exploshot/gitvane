@@ -199,8 +199,7 @@ where
                         credentials.as_ref(),
                         &context,
                         environment,
-                        &data_dir,
-                        team_peer,
+                        DispatchScope { data_dir: &data_dir, team_peer },
                         &checkpoint,
                     )
                 },
@@ -263,16 +262,21 @@ impl<'a> LazyPublication<'a> {
     }
 }
 
+struct DispatchScope<'a> {
+    data_dir: &'a Path,
+    team_peer: Option<u64>,
+}
+
 fn dispatch_transport(
     path: &str,
     operation: TransportOperation,
     credentials: &dyn git_engine::CredentialSource,
     context: &JobContext,
     environment: git_engine::GitEnvironmentPolicy,
-    data_dir: &Path,
-    team_peer: Option<u64>,
+    scope: DispatchScope<'_>,
     authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
+    let DispatchScope { data_dir, team_peer } = scope;
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
     let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
     match operation {

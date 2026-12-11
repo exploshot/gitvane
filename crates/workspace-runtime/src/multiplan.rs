@@ -284,13 +284,6 @@ pub fn approval_states(snapshot: &MultiplanSnapshot) -> Result<Vec<MultiplanPrAp
         .collect()
 }
 
-pub fn load_approval_states(
-    store: &store::SqlStore,
-    multiplan_id: &str,
-) -> Result<Vec<MultiplanPrApprovalState>> {
-    approval_states(&snapshot(store, multiplan_id)?)
-}
-
 pub fn approve(
     store: &store::SqlStore,
     multiplan_id: &str,

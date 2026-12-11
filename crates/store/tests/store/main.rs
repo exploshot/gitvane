@@ -75,8 +75,6 @@ mod multiplan_goal_migration;
 mod multiplan_revisions;
 #[path = "../outbox.rs"]
 mod outbox;
-#[path = "../team_documents.rs"]
-mod team_documents;
 #[cfg(unix)]
 #[path = "../owned_remote_data.rs"]
 mod owned_remote_data;
@@ -218,6 +216,8 @@ mod stack_group_engine;
 mod stack_resolution;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
+#[path = "../team_documents.rs"]
+mod team_documents;
 #[path = "../window_bounds.rs"]
 mod window_bounds;
 #[path = "../worktree_view_state.rs"]

@@ -1,21 +1,23 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
-    MultiplanAnalysis, MultiplanCiStatus, MultiplanDependency, MultiplanDependencyKind,
-    MultiplanGroup, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource, MultiplanPrStatus,
-    MultiplanRepository, MultiplanRepositoryState, MultiplanSize, MultiplanSnapshot,
-    ProviderPrIdentity,
+    MultiplanAnalysis, MultiplanApproval, MultiplanCiStatus, MultiplanDependency,
+    MultiplanDependencyKind, MultiplanGroup, MultiplanPr, MultiplanPrLiveState, MultiplanPrSource,
+    MultiplanPrStatus, MultiplanRepository, MultiplanRepositoryState, MultiplanSize,
+    MultiplanSnapshot, MultiplanVerifyOutcome, ProviderPrIdentity,
 };
 use store::{
     LocalDirectoryPath, PullRequestRecord, PullRequestState, PullRequestSyncScope,
     PullRequestSyncStatus, RecordId, SqlStore,
 };
 
-use crate::multiplan_actions::{checked_analysis, commit, new_snapshot, save_new};
-use crate::multiplan_questions::add_scope_question;
+use crate::multiplan_actions::{
+    checked_analysis, commit, commit_observing_heads, new_snapshot, save_new,
+};
+use crate::multiplan_questions::{add_scope_question, sync_closed_question};
 
 const MAX_CANDIDATES: usize = 4_096;
 const GROUP_LABEL: &str = "Pull requests";
@@ -198,11 +200,46 @@ fn live_state(record: &store::PullRequestRecord) -> MultiplanPrLiveState {
     }
 }
 
+fn invalidate_head_evidence(pr: &mut MultiplanPr, approvals: &mut [MultiplanApproval]) {
+    pr.ci = MultiplanCiStatus::Unknown;
+    for check in &mut pr.verify_checks {
+        if check.outcome != MultiplanVerifyOutcome::Planned {
+            check.outcome = MultiplanVerifyOutcome::Planned;
+            check.evidence = None;
+            check.observed_at_ms = None;
+        }
+    }
+    if pr.status == MultiplanPrStatus::ReadyMerge {
+        pr.status = MultiplanPrStatus::NotStarted;
+    }
+    for approval in approvals.iter_mut().filter(|approval| approval.pr_id == pr.id) {
+        if !approval.approved_content_hash.starts_with(store::INVALIDATED_APPROVAL_PREFIX) {
+            approval.approved_content_hash =
+                format!("{}{}", store::INVALIDATED_APPROVAL_PREFIX, approval.approved_content_hash);
+        }
+    }
+}
+
+pub(crate) struct ObservedHeads {
+    pub(crate) heads: Vec<(String, String)>,
+    pub(crate) changed: bool,
+}
+
+impl ObservedHeads {
+    pub(crate) fn differ_from(&self, recorded: &HashMap<String, String>) -> bool {
+        self.heads.iter().any(|(pr_id, head)| recorded.get(pr_id) != Some(head))
+    }
+}
+
 pub(crate) async fn refresh_provider_facts(
     store: &SqlStore,
     snapshot: &mut MultiplanSnapshot,
-) -> Result<()> {
+    recorded_heads: &HashMap<String, String>,
+) -> Result<ObservedHeads> {
     let mut released = Vec::new();
+    let mut observed_heads = Vec::new();
+    let mut changed = false;
+    let mut closed_states = Vec::new();
     for pr in &mut snapshot.prs {
         let MultiplanPrSource::Provider { identity } = &pr.source else {
             continue;
@@ -237,27 +274,50 @@ pub(crate) async fn refresh_provider_facts(
             pr.repository_state = PROVIDER_PR_UNAVAILABLE;
             continue;
         };
+        let head = record.head_oid.as_str();
+        let head_changed = recorded_heads.get(&pr.id).is_some_and(|recorded| recorded != head);
+        observed_heads.push((pr.id.clone(), head.to_owned()));
+        if head_changed {
+            changed = true;
+            invalidate_head_evidence(pr, &mut snapshot.approvals);
+        }
+        let provider_ci = if head_changed {
+            MultiplanCiStatus::Unknown
+        } else {
+            provider_ci_status(record.facts.ci_status.as_deref())?
+        };
+        closed_states.push((pr.id.clone(), record.state == PullRequestState::Closed));
         match record.state {
             PullRequestState::Open => {
-                pr.ci = provider_ci_status(record.facts.ci_status.as_deref())?;
+                pr.ci = provider_ci;
                 pr.live_state = Some(live_state(&record));
+                if pr.status == MultiplanPrStatus::Closed {
+                    pr.status = MultiplanPrStatus::NotStarted;
+                }
             }
             PullRequestState::Merged => {
-                pr.ci = provider_ci_status(record.facts.ci_status.as_deref())?;
+                pr.ci = provider_ci;
                 pr.live_state = Some(live_state(&record));
                 pr.status = MultiplanPrStatus::Merged;
             }
-            PullRequestState::Closed | PullRequestState::Locked => {
+            PullRequestState::Closed => {
+                pr.live_state = Some(live_state(&record));
+                pr.status = MultiplanPrStatus::Closed;
+            }
+            PullRequestState::Locked => {
                 pr.repository_state = PROVIDER_PR_UNAVAILABLE;
             }
         }
+    }
+    for (pr_id, closed) in closed_states {
+        sync_closed_question(snapshot, &pr_id, closed)?;
     }
     let prs = &snapshot.prs;
     snapshot
         .multiplan
         .repository_ids
         .retain(|id| !released.contains(id) || prs.iter().any(|pr| &pr.repository_id == id));
-    Ok(())
+    Ok(ObservedHeads { heads: observed_heads, changed })
 }
 
 pub async fn current_analysis(
@@ -267,7 +327,28 @@ pub async fn current_analysis(
 ) -> Result<MultiplanAnalysis> {
     let mut snapshot = store::load_multiplan(store, multiplan_id)?
         .ok_or_else(|| refused(MultiplanRejection::NotFound))?;
-    refresh_provider_facts(store, &mut snapshot).await?;
+    let recorded_heads = store::load_multiplan_pr_heads(store, multiplan_id)?;
+    let observed = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
+    let revision = snapshot.multiplan.revision;
+    if observed.changed {
+        let at_ms = snapshot.multiplan.updated_at_ms;
+        match commit_observing_heads(
+            store,
+            snapshot.clone(),
+            revision,
+            at_ms,
+            observed.heads,
+            current_pr_id,
+        ) {
+            Err(Error::MultiplanRevisionStale { .. }) => {}
+            committed => return committed,
+        }
+    } else if observed.differ_from(&recorded_heads) {
+        match store::record_multiplan_pr_heads(store, multiplan_id, revision, observed.heads) {
+            Err(Error::MultiplanRevisionStale { .. }) | Ok(()) => {}
+            Err(error) => return Err(error),
+        }
+    }
     crate::multiplan::analyse_multiplan(&snapshot, current_pr_id)
 }
 

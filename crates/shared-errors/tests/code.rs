@@ -288,6 +288,14 @@ fn multiplan_rejections_have_distinct_registered_codes_and_classes() {
             ErrorClass::Refused,
         ),
         (
+            MultiplanRejection::MergeFirstWithinStack {
+                from_pr_id: "a".into(),
+                to_pr_id: "b".into(),
+            },
+            "multiplan_merge_first_within_stack",
+            ErrorClass::Refused,
+        ),
+        (
             MultiplanRejection::UnknownWorkContext { pr_id: "pr".into() },
             "multiplan_unknown_work_context",
             ErrorClass::NotFound,

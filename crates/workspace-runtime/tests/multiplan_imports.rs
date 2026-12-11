@@ -617,3 +617,58 @@ async fn provider_ci_import_preserves_known_states_and_rejects_unknown_values() 
     ));
     assert_eq!(list(&store, None).await.expect("list").len(), 1);
 }
+
+#[tokio::test]
+async fn new_provider_head_invalidates_ci_and_approval_recorded_for_the_old_head() {
+    use shared_types::multiplan::{MultiplanApproval, MultiplanCiStatus};
+    let (_directory, store, path, mut stack) = stack_fixture().await;
+    let cached =
+        bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("success")).await;
+    assert!(store.create_stack(stack, None).await.expect("stack"));
+    let imported =
+        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
+    let multiplan_id = imported.snapshot.multiplan.id.clone();
+    let parent_id =
+        imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent").id.clone();
+    let bound = workspace_runtime::multiplan_selectors::refresh(&store, &multiplan_id, 3)
+        .await
+        .expect("bind head");
+    let mut snapshot = bound.snapshot;
+    let parent = snapshot.prs.iter().find(|pr| pr.id == parent_id).expect("parent");
+    assert_eq!(parent.ci, MultiplanCiStatus::Green);
+    snapshot.approvals.push(MultiplanApproval {
+        pr_id: parent_id.clone(),
+        approved_content_hash: parent.content_hash.clone(),
+        approved_by: "reviewer".to_owned(),
+        approved_at_ms: 4,
+        decisions: Vec::new(),
+    });
+    let revision = snapshot.multiplan.revision;
+    snapshot.multiplan.revision = revision + 1;
+    store::save_multiplan_at_revision(&store, snapshot, revision).expect("save approval");
+    store
+        .upsert_pull_request(store::PullRequestRecord {
+            fetched_at: cached.fetched_at + 1,
+            head_oid: CommitOid::parse(&"b".repeat(40)).expect("new head"),
+            ..cached
+        })
+        .await
+        .expect("new head");
+    let refreshed = workspace_runtime::multiplan_selectors::refresh(&store, &multiplan_id, 5)
+        .await
+        .expect("refresh new head");
+    let parent = refreshed.snapshot.prs.iter().find(|pr| pr.id == parent_id).expect("parent");
+    assert_eq!(parent.ci, MultiplanCiStatus::Unknown);
+    let approval = refreshed
+        .snapshot
+        .approvals
+        .iter()
+        .find(|approval| approval.pr_id == parent_id)
+        .expect("approval kept");
+    assert!(approval.approved_content_hash.starts_with(store::INVALIDATED_APPROVAL_PREFIX));
+    assert_eq!(
+        workspace_runtime::multiplan::approval_state(&refreshed.snapshot, &parent_id)
+            .expect("state"),
+        shared_types::multiplan::MultiplanApprovalState::Changed
+    );
+}

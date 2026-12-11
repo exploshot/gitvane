@@ -38,6 +38,7 @@ pub const MULTIPLAN_STATUS_NEEDS_FIX: &str = "Needs fix";
 pub const MULTIPLAN_STATUS_READY_MERGE: &str = "Ready to merge";
 pub const MULTIPLAN_STATUS_IN_PROGRESS: &str = "In progress";
 pub const MULTIPLAN_STATUS_MERGED: &str = "Merged";
+pub const MULTIPLAN_STATUS_CLOSED: &str = "Closed";
 
 pub const MULTIPLAN_CI_GREEN: &str = "CI green";
 pub const MULTIPLAN_CI_RED: &str = "CI red";
@@ -96,6 +97,7 @@ pub const MULTIPLAN_APPROVAL_APPROVED: &str = "Approved";
 pub const MULTIPLAN_APPROVE_BUSY: &str = "Another approval action is in progress";
 pub const MULTIPLAN_APPROVE_NEEDS_PR: &str = "Select a PR to approve";
 pub const MULTIPLAN_APPROVE_MERGED: &str = "This PR is already merged";
+pub const MULTIPLAN_APPROVE_CLOSED: &str = "This PR is closed";
 pub const MULTIPLAN_APPROVE_ALREADY: &str = "This PR is already approved";
 pub const MULTIPLAN_APPROVE_UNAVAILABLE: &str = "The repository is unavailable";
 pub const MULTIPLAN_APPROVE_NEEDS_CONFIRMATION: &str = "Tick the confirmation to approve";

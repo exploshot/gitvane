@@ -19,8 +19,8 @@ use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::engine::{
-    MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS, MULTIPLAN_REVISIONS, MULTIPLANS, RecordKey,
-    RecordVersion, Snapshot, WriteSet,
+    MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_PR_HEADS, MULTIPLAN_REPOSITORY_PRS, MULTIPLAN_REVISIONS,
+    MULTIPLANS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
 use crate::sql::repositories::{provider_repository, repository, repository_provider_link};
@@ -44,7 +44,7 @@ const MAX_WEEKDAY: i32 = 6;
 const CLOCK_FIELD_BYTES: usize = 2;
 const HOURS_PER_DAY: u8 = 24;
 const MINUTES_PER_HOUR: u8 = 60;
-const INVALIDATED_APPROVAL_PREFIX: &str = "invalidated:";
+pub const INVALIDATED_APPROVAL_PREFIX: &str = "invalidated:";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct MultiplanRow {
@@ -519,6 +519,7 @@ pub(crate) fn status_text(value: MultiplanPrStatus) -> &'static str {
         MultiplanPrStatus::ReadyMerge => "ready-merge",
         MultiplanPrStatus::InProgress => "in-progress",
         MultiplanPrStatus::Merged => "merged",
+        MultiplanPrStatus::Closed => "closed",
     }
 }
 
@@ -530,6 +531,7 @@ pub(crate) fn status_from(value: &str) -> Result<MultiplanPrStatus> {
         "ready-merge" => Ok(MultiplanPrStatus::ReadyMerge),
         "in-progress" => Ok(MultiplanPrStatus::InProgress),
         "merged" => Ok(MultiplanPrStatus::Merged),
+        "closed" => Ok(MultiplanPrStatus::Closed),
         _ => Err(invalid()),
     }
 }
@@ -576,6 +578,7 @@ fn dependency_text(value: MultiplanDependencyKind) -> &'static str {
     match value {
         MultiplanDependencyKind::Stack => "stack",
         MultiplanDependencyKind::Production => "production",
+        MultiplanDependencyKind::MergeFirst => "merge-first",
         MultiplanDependencyKind::Relates => "relates",
     }
 }
@@ -584,6 +587,7 @@ fn dependency_from(value: &str) -> Result<MultiplanDependencyKind> {
     match value {
         "stack" => Ok(MultiplanDependencyKind::Stack),
         "production" => Ok(MultiplanDependencyKind::Production),
+        "merge-first" => Ok(MultiplanDependencyKind::MergeFirst),
         "relates" => Ok(MultiplanDependencyKind::Relates),
         _ => Err(invalid()),
     }
@@ -1405,7 +1409,17 @@ pub fn save_multiplan_at_revision(
     snapshot: MultiplanSnapshot,
     expected_revision: impl Into<Option<i64>>,
 ) -> Result<()> {
+    save_multiplan_observing_heads(store, snapshot, expected_revision, Vec::new())
+}
+
+pub fn save_multiplan_observing_heads(
+    store: &SqlStore,
+    snapshot: MultiplanSnapshot,
+    expected_revision: impl Into<Option<i64>>,
+    heads: Vec<(String, String)>,
+) -> Result<()> {
     let expected_revision = expected_revision.into();
+    validate_heads(&heads)?;
     validate_snapshot(&snapshot)?;
     if expected_revision.is_some_and(|revision| {
         revision < 0 || revision.checked_add(1) != Some(snapshot.multiplan.revision)
@@ -1428,6 +1442,7 @@ pub fn save_multiplan_at_revision(
             let mut writes = WriteSet::new();
             stage_entity_owners(engine_snapshot, &mut writes, previous.as_ref(), &stored)?;
             stage_multiplan(&mut writes, previous.as_ref(), &stored)?;
+            stage_pr_heads(engine_snapshot, &mut writes, &stored, &heads)?;
             Ok((writes, ()))
         })
     })
@@ -1614,6 +1629,84 @@ pub fn load_multiplan_at_revision(
     })
 }
 
+fn pr_head_key(multiplan_id: &str, pr_id: &str) -> RecordKey {
+    multiplan_key(multiplan_id).text(pr_id)
+}
+
+pub fn load_multiplan_pr_heads(store: &SqlStore, id: &str) -> Result<HashMap<String, String>> {
+    if !id_ok(id) {
+        return Err(invalid());
+    }
+    let id = id.to_owned();
+    let durable = store.durable_handle();
+    store.read_blocking(move || {
+        Ok(durable
+            .snapshot()?
+            .scan_prefix(&MULTIPLAN_PR_HEADS, &multiplan_key(&id))?
+            .into_iter()
+            .map(|(_, record)| record.value)
+            .collect())
+    })
+}
+
+fn validate_heads(heads: &[(String, String)]) -> Result<()> {
+    if heads.iter().any(|(pr_id, head)| !id_ok(pr_id) || head.is_empty()) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn stage_pr_heads(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    stored: &StoredMultiplan,
+    heads: &[(String, String)],
+) -> Result<()> {
+    let plan_pr_ids: HashSet<&str> = stored.prs.iter().map(|pr| pr.id.as_str()).collect();
+    let existing =
+        snapshot.scan_prefix(&MULTIPLAN_PR_HEADS, &multiplan_key(&stored.multiplan.id))?;
+    for (key, record) in &existing {
+        if !plan_pr_ids.contains(record.value.0.as_str()) {
+            writes.delete(&MULTIPLAN_PR_HEADS, key)?;
+        }
+    }
+    for head in heads {
+        if existing.iter().all(|(_, record)| &record.value != head) {
+            writes.put(&MULTIPLAN_PR_HEADS, &pr_head_key(&stored.multiplan.id, &head.0), head)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn record_multiplan_pr_heads(
+    store: &SqlStore,
+    id: &str,
+    expected_revision: i64,
+    heads: Vec<(String, String)>,
+) -> Result<()> {
+    if !id_ok(id) {
+        return Err(invalid());
+    }
+    validate_heads(&heads)?;
+    let id = id.to_owned();
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&id, &heads))?, move || {
+        durable.commit_optimistic(|snapshot| {
+            let loaded = load_stored(snapshot, &id)?.ok_or_else(invalid)?;
+            if loaded.stored.multiplan.revision != expected_revision {
+                return Err(Error::MultiplanRevisionStale {
+                    multiplan_id: id.clone(),
+                    expected_revision: Some(expected_revision),
+                    actual_revision: Some(loaded.stored.multiplan.revision),
+                });
+            }
+            let mut writes = WriteSet::new();
+            stage_pr_heads(snapshot, &mut writes, &loaded.stored, &heads)?;
+            Ok((writes, ()))
+        })
+    })
+}
+
 pub fn list_multiplans(store: &SqlStore) -> Result<Vec<Multiplan>> {
     let durable = store.durable_handle();
     store.read_blocking(move || {
@@ -1647,6 +1740,7 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
             let mut writes = WriteSet::new();
             writes.delete_if(&MULTIPLANS, &multiplan_key(&id), loaded.version)?;
             writes.delete_prefix(&MULTIPLAN_REVISIONS, &multiplan_key(&id))?;
+            writes.delete_prefix(&MULTIPLAN_PR_HEADS, &multiplan_key(&id))?;
             for (entity, entity_id) in entity_ids(&loaded.stored) {
                 writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, &entity_id))?;
             }

@@ -271,6 +271,7 @@ fn status_pill(status: MultiplanPrStatus) -> PillView {
         MultiplanPrStatus::ReadyMerge => (copy::MULTIPLAN_STATUS_READY_MERGE, BadgeTone::Success),
         MultiplanPrStatus::InProgress => (copy::MULTIPLAN_STATUS_IN_PROGRESS, BadgeTone::Accent),
         MultiplanPrStatus::Merged => (copy::MULTIPLAN_STATUS_MERGED, BadgeTone::Success),
+        MultiplanPrStatus::Closed => (copy::MULTIPLAN_STATUS_CLOSED, BadgeTone::Danger),
     };
     PillView::new(label, tone)
 }

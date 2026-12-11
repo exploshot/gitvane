@@ -32,6 +32,8 @@ pub enum MultiplanRejection {
     DuplicateDependencyId { edge_id: String },
     #[error("multiplan.invalid_stack_relation")]
     InvalidStackRelation { from_pr_id: String, to_pr_id: String },
+    #[error("multiplan.merge_first_within_stack")]
+    MergeFirstWithinStack { from_pr_id: String, to_pr_id: String },
     #[error("multiplan.unknown_work_context")]
     UnknownWorkContext { pr_id: String },
     #[error("multiplan.invalid_estimated_minutes")]

@@ -294,7 +294,8 @@ impl MultiplanTab {
                 MultiplanPrStatus::InProgress => MultiplanDetailState::Running,
                 MultiplanPrStatus::NotStarted
                 | MultiplanPrStatus::ReadyMerge
-                | MultiplanPrStatus::Merged => MultiplanDetailState::Ready,
+                | MultiplanPrStatus::Merged
+                | MultiplanPrStatus::Closed => MultiplanDetailState::Ready,
             },
             heading: if pr.key == pr.title {
                 pr.title.clone()

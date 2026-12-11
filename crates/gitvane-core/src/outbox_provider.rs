@@ -1,0 +1,294 @@
+use providers::contract::time::{Clock, SystemClock};
+use shared_errors::Error;
+use shared_types::outbox::{OutboxEntry, OutboxOperation};
+use shared_types::provider::{ProviderRepository, ProviderReviewComment, ProviderReviewReceipt};
+use shared_types::review_draft_ipc::{ReviewDraftReconciliationStatus, SubmitReviewDraftRequest};
+
+use crate::outbox_replay::{
+    AnchorFate, DeliveryPresence, OutboxProvider, ReplayReport, SendOutcome, replay_outbox,
+};
+use crate::provider_adapter::{
+    ProviderCommentWrite, ReviewSubmission, review_verdict, write_review_comment,
+};
+use crate::provider_commands::{page_cursor, repository_identity};
+use crate::provider_environment::ProviderEnvironment;
+use crate::provider_service::{
+    ProviderService, pull_request_action_on_provider, submit_review_to_provider,
+};
+use crate::review_drafts::{
+    ReviewProviderFuture, apply_review_draft_anchors, plan_review_draft_anchors,
+    reconcile_review_draft_submission_impl, resolve_planned_review_draft_anchors,
+    submit_review_draft_impl,
+};
+
+const MARKER_OPEN: &str = "<!-- gitvane-outbox:";
+const MARKER_CLOSE: &str = " -->";
+const MARKER_SCAN_PAGES: usize = 20;
+
+enum Scan {
+    Found,
+    Absent,
+    Truncated,
+}
+
+pub struct ServiceOutboxProvider<'a> {
+    pub store: &'a store::SqlStore,
+    pub service: &'a ProviderService,
+    pub clock: &'a dyn Clock,
+    pub repository: ProviderRepository,
+    pub number: u64,
+    pub workdir: &'a str,
+}
+
+fn marked(body: &str, key: &str) -> String {
+    format!("{body}\n\n{MARKER_OPEN}{key}{MARKER_CLOSE}")
+}
+
+fn written(receipt: &ProviderReviewReceipt) -> SendOutcome {
+    if receipt.confirmed { SendOutcome::Confirmed } else { SendOutcome::Unconfirmed }
+}
+
+impl ServiceOutboxProvider<'_> {
+    fn draft_request(&self, review_draft_id: &str) -> SubmitReviewDraftRequest {
+        SubmitReviewDraftRequest {
+            review_draft_id: review_draft_id.to_owned(),
+            repository: self.repository.clone(),
+            number: self.number,
+        }
+    }
+
+    async fn scan(&self, matches: impl Fn(&ProviderReviewComment) -> bool) -> Result<Scan, Error> {
+        let connection = self.service.connection(&self.repository.connection_id).await?;
+        let identity = repository_identity(connection.adapter.scope(), &self.repository)?;
+        let mut cursor = page_cursor(None)?;
+        for _ in 0..MARKER_SCAN_PAGES {
+            let page = connection.adapter.comments(&identity, self.number, cursor).await?;
+            if page.items.iter().any(&matches) {
+                return Ok(Scan::Found);
+            }
+            match page.next_cursor {
+                Some(next) => cursor = page_cursor(Some(next))?,
+                None => return Ok(Scan::Absent),
+            }
+        }
+        Ok(Scan::Truncated)
+    }
+
+    async fn deliver(&self, entry: &OutboxEntry) -> Result<SendOutcome, Error> {
+        let key = entry.idempotency_key.as_str();
+        match &entry.operation {
+            OutboxOperation::Comment(request) => {
+                let write = ProviderCommentWrite::IssueComment(
+                    shared_types::provider::ProviderIssueCommentRequest {
+                        body: marked(&request.body, key),
+                        ..request.clone()
+                    },
+                );
+                self.write(&request.repository, write).await
+            }
+            OutboxOperation::Reply(request) => {
+                let write =
+                    ProviderCommentWrite::Reply(shared_types::provider::ProviderReplyRequest {
+                        body: marked(&request.body, key),
+                        ..request.clone()
+                    });
+                self.write(&request.repository, write).await
+            }
+            OutboxOperation::ResolveThread(request) => {
+                self.write(&request.repository, ProviderCommentWrite::Resolve(request.clone()))
+                    .await
+            }
+            OutboxOperation::Review(request) => {
+                let receipt = submit_review_to_provider(
+                    self.service,
+                    request.repository.clone(),
+                    ReviewSubmission {
+                        number: request.number,
+                        expected_head: request.expected_head.clone(),
+                        expected_base: None,
+                        verdict: review_verdict(request.action),
+                        body: marked(&request.body, key),
+                        comments: Vec::new(),
+                    },
+                )
+                .await?;
+                Ok(written(&receipt))
+            }
+            OutboxOperation::PullRequestAction(request) => {
+                let receipt = pull_request_action_on_provider(
+                    self.service,
+                    request.repository.clone(),
+                    request.number,
+                    &request.expected_head,
+                    &request.action,
+                )
+                .await?;
+                Ok(if receipt.confirmed {
+                    SendOutcome::Confirmed
+                } else {
+                    SendOutcome::Unconfirmed
+                })
+            }
+            OutboxOperation::ReviewDraft { review_draft_id } => {
+                let receipt = submit_review_draft_impl(
+                    self.store,
+                    self.service,
+                    self.clock,
+                    self.draft_request(review_draft_id),
+                )
+                .await?;
+                Ok(if receipt.confirmed {
+                    SendOutcome::Confirmed
+                } else {
+                    SendOutcome::Unconfirmed
+                })
+            }
+        }
+    }
+
+    async fn write(
+        &self,
+        repository: &ProviderRepository,
+        write: ProviderCommentWrite,
+    ) -> Result<SendOutcome, Error> {
+        let connection = self.service.connection(&repository.connection_id).await?;
+        let receipt =
+            write_review_comment(&connection.adapter, connection.can_review(), write).await?;
+        Ok(written(&receipt))
+    }
+
+    async fn presence(&self, entry: &OutboxEntry) -> Result<DeliveryPresence, Error> {
+        let marker = format!("{MARKER_OPEN}{}{MARKER_CLOSE}", entry.idempotency_key);
+        match &entry.operation {
+            OutboxOperation::ResolveThread(_) | OutboxOperation::PullRequestAction(_) => {
+                Ok(DeliveryPresence::NotDelivered)
+            }
+            OutboxOperation::ReviewDraft { review_draft_id } => {
+                let outcome = reconcile_review_draft_submission_impl(
+                    self.store,
+                    self.service,
+                    self.clock,
+                    self.draft_request(review_draft_id),
+                )
+                .await?;
+                Ok(match outcome.status {
+                    ReviewDraftReconciliationStatus::Submitted => DeliveryPresence::Delivered,
+                    ReviewDraftReconciliationStatus::ReturnedToDraft => {
+                        DeliveryPresence::NotDelivered
+                    }
+                    ReviewDraftReconciliationStatus::Partial
+                    | ReviewDraftReconciliationStatus::Staged
+                    | ReviewDraftReconciliationStatus::Undetermined => {
+                        DeliveryPresence::Undetermined
+                    }
+                })
+            }
+            OutboxOperation::Comment(_)
+            | OutboxOperation::Reply(_)
+            | OutboxOperation::Review(_) => {
+                Ok(match self.scan(|comment| comment.body.contains(&marker)).await? {
+                    Scan::Found => DeliveryPresence::Delivered,
+                    Scan::Absent => DeliveryPresence::NotDelivered,
+                    Scan::Truncated => DeliveryPresence::Undetermined,
+                })
+            }
+        }
+    }
+
+    async fn anchor_fate(&self, entry: &OutboxEntry) -> Result<AnchorFate, Error> {
+        match &entry.operation {
+            OutboxOperation::Reply(request) => {
+                let thread = request.thread_id.as_str();
+                let live = self
+                    .scan(|comment| {
+                        comment.thread_id.as_deref() == Some(thread)
+                            && comment.outdated != Some(true)
+                    })
+                    .await?;
+                Ok(if matches!(live, Scan::Found) {
+                    AnchorFate::Resolvable
+                } else {
+                    AnchorFate::Unresolvable
+                })
+            }
+            OutboxOperation::ReviewDraft { review_draft_id } => {
+                let plan = plan_review_draft_anchors(self.store, review_draft_id.clone()).await?;
+                if plan.stale_requests().is_empty() {
+                    return Ok(AnchorFate::Resolvable);
+                }
+                let validated = resolve_planned_review_draft_anchors(self.workdir, &plan)?;
+                if !validated.fully_resolved() {
+                    return Ok(AnchorFate::Unresolvable);
+                }
+                apply_review_draft_anchors(self.store, plan, validated, self.clock).await?;
+                Ok(AnchorFate::Resolvable)
+            }
+            OutboxOperation::Comment(_)
+            | OutboxOperation::ResolveThread(_)
+            | OutboxOperation::Review(_)
+            | OutboxOperation::PullRequestAction(_) => Ok(AnchorFate::Resolvable),
+        }
+    }
+}
+
+impl OutboxProvider for ServiceOutboxProvider<'_> {
+    fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
+        Box::pin(self.deliver(entry))
+    }
+
+    fn delivery<'a>(
+        &'a self,
+        entry: &'a OutboxEntry,
+    ) -> ReviewProviderFuture<'a, DeliveryPresence> {
+        Box::pin(self.presence(entry))
+    }
+
+    fn anchor<'a>(
+        &'a self,
+        entry: &'a OutboxEntry,
+        _current_head: &'a str,
+    ) -> ReviewProviderFuture<'a, AnchorFate> {
+        Box::pin(self.anchor_fate(entry))
+    }
+}
+
+const PROVIDER_REPOSITORY_ABSENT: &str = "outbox replay found no synced provider repository";
+
+pub async fn replay_repository_outbox(
+    environment: &ProviderEnvironment,
+    repository: ProviderRepository,
+    provider_account_id: &str,
+    workdir: &str,
+) -> Result<ReplayReport, Error> {
+    let store = environment.store();
+    let record = store
+        .find_provider_repository_by_remote_id(
+            store::RecordId::parse(provider_account_id)?,
+            repository.remote_id.clone(),
+        )
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_REPOSITORY_TABLE,
+            detail: format!("{PROVIDER_REPOSITORY_ABSENT}: {}", repository.full_path),
+        })?;
+    let mut report = ReplayReport::default();
+    for pull_request in store.list_pull_requests(record.id).await? {
+        let provider = ServiceOutboxProvider {
+            store,
+            service: environment.provider(),
+            clock: &SystemClock,
+            repository: repository.clone(),
+            number: u64::try_from(pull_request.number).map_err(|_| Error::Validation {
+                reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
+            })?,
+            workdir,
+        };
+        let replayed =
+            replay_outbox(store, &provider, &SystemClock, pull_request.id.as_str()).await?;
+        report.absorb(replayed);
+    }
+    Ok(report)
+}
+
+const PULL_REQUEST_NUMBER_UNREPRESENTABLE: &str =
+    "stored pull request number is not representable as an unsigned number";

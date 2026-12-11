@@ -80,8 +80,6 @@ const UNREPRESENTABLE_STORED_PULL_REQUEST_NUMBER: &str =
     "stored pull request number is not representable as an unsigned index";
 const SUBMISSION_RECEIPT_LOST: &str =
     "provider accepted the submission but the confirmed state could not be persisted";
-const SUBMISSION_ROLLBACK_FAILED: &str =
-    "provider submission failed and the rollback to drafting also failed";
 const SUBMISSION_TIMED_OUT: &str =
     "the provider did not answer the submission in time; check the change request before reopening";
 const TOO_MANY_DRAFT_COMMENTS: &str = "review draft comment count exceeds the store ceiling";
@@ -442,34 +440,13 @@ pub async fn submit_review_draft_within(
             land_provider_receipt(store, clock, draft_id, receipt).await
         }
         Ok(Err(err)) => {
-            if matches!(
-                err,
-                Error::ReviewPartiallySubmitted { .. } | Error::ReviewDraftCleanupIncomplete { .. }
-            ) {
-                let receipt = ProviderReviewReceipt {
-                    confirmed: false,
-                    receipt_id: None,
-                    detail: err.to_string(),
-                };
-                land_provider_receipt(store, clock, draft_id, receipt).await?;
-                return Err(err);
-            }
-            match store
-                .transition_review_draft_state(
-                    draft_id,
-                    store::OutboxState::Sending,
-                    store::OutboxState::Queued,
-                    clock.unix_seconds()?,
-                )
-                .await
-            {
-                Ok(()) => Err(err),
-                Err(rollback_error) => Err(Error::Validation {
-                    reason: format!(
-                        "{SUBMISSION_ROLLBACK_FAILED}: submission_error={err:?} rollback_error={rollback_error}"
-                    ),
-                }),
-            }
+            let receipt = ProviderReviewReceipt {
+                confirmed: false,
+                receipt_id: None,
+                detail: err.to_string(),
+            };
+            land_provider_receipt(store, clock, draft_id, receipt).await?;
+            Err(err)
         }
     }
 }
@@ -649,6 +626,14 @@ pub struct AnchorReconciliationPlan {
 #[derive(Clone, serde::Serialize)]
 pub struct ValidatedAnchorResolutions {
     resolutions: Vec<shared_types::AnchorResolution>,
+}
+
+impl ValidatedAnchorResolutions {
+    pub fn fully_resolved(&self) -> bool {
+        self.resolutions.iter().all(|resolution| {
+            !matches!(resolution, shared_types::AnchorResolution::Orphaned { .. })
+        })
+    }
 }
 
 impl AnchorReconciliationPlan {

@@ -42,6 +42,14 @@ pub struct ReplayReport {
     pub uncertain: Vec<String>,
 }
 
+impl ReplayReport {
+    pub fn absorb(&mut self, other: Self) {
+        self.sent.extend(other.sent);
+        self.conflicts.extend(other.conflicts);
+        self.uncertain.extend(other.uncertain);
+    }
+}
+
 const PULL_REQUEST_ABSENT: &str = "outbox replay found no synced pull request";
 
 fn conflict_reason(
@@ -75,6 +83,18 @@ async fn move_entry(
     Ok(())
 }
 
+async fn advance(
+    store: &store::SqlStore,
+    clock: &dyn Clock,
+    entry: &OutboxEntry,
+    next: OutboxState,
+) -> Result<(), Error> {
+    if matches!(entry.operation, OutboxOperation::ReviewDraft { .. }) {
+        return Ok(());
+    }
+    move_entry(store, clock, entry, next).await
+}
+
 fn at(entry: &OutboxEntry, state: OutboxState) -> OutboxEntry {
     OutboxEntry { state, ..entry.clone() }
 }
@@ -95,9 +115,6 @@ pub async fn replay_outbox(
     let entries = store.list_outbox(pull_request_id.to_owned()).await?;
     let mut report = ReplayReport::default();
     for entry in entries {
-        if matches!(entry.operation, OutboxOperation::ReviewDraft { .. }) {
-            continue;
-        }
         let mut entry = entry;
         if entry.state == OutboxState::Sending {
             move_entry(store, clock, &entry, OutboxState::Uncertain).await?;
@@ -106,12 +123,12 @@ pub async fn replay_outbox(
         if entry.state == OutboxState::Uncertain {
             match provider.delivery(&entry).await? {
                 DeliveryPresence::Delivered => {
-                    move_entry(store, clock, &entry, OutboxState::Sent).await?;
+                    advance(store, clock, &entry, OutboxState::Sent).await?;
                     report.sent.push(entry.idempotency_key);
                     continue;
                 }
                 DeliveryPresence::NotDelivered => {
-                    move_entry(store, clock, &entry, OutboxState::Queued).await?;
+                    advance(store, clock, &entry, OutboxState::Queued).await?;
                     entry = at(&entry, OutboxState::Queued);
                 }
                 DeliveryPresence::Undetermined => {
@@ -136,25 +153,25 @@ pub async fn replay_outbox(
             report.conflicts.push((entry.idempotency_key, reason));
             continue;
         }
-        move_entry(store, clock, &entry, OutboxState::Sending).await?;
+        advance(store, clock, &entry, OutboxState::Sending).await?;
         let sending = at(&entry, OutboxState::Sending);
         match provider.send(&sending).await {
             Ok(SendOutcome::Confirmed) => {
-                move_entry(store, clock, &sending, OutboxState::Sent).await?;
+                advance(store, clock, &sending, OutboxState::Sent).await?;
                 report.sent.push(entry.idempotency_key);
             }
             Ok(SendOutcome::Rejected) => {
                 let rejected = OutboxState::Conflict(OutboxConflictReason::Rejected);
-                move_entry(store, clock, &sending, rejected).await?;
+                advance(store, clock, &sending, rejected).await?;
                 report.conflicts.push((entry.idempotency_key, OutboxConflictReason::Rejected));
             }
             Ok(SendOutcome::Unconfirmed) => {
-                move_entry(store, clock, &sending, OutboxState::Uncertain).await?;
+                advance(store, clock, &sending, OutboxState::Uncertain).await?;
                 report.uncertain.push(entry.idempotency_key);
                 break;
             }
             Err(failure) => {
-                move_entry(store, clock, &sending, OutboxState::Uncertain).await?;
+                advance(store, clock, &sending, OutboxState::Uncertain).await?;
                 return Err(failure);
             }
         }

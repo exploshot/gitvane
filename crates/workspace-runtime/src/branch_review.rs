@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use providers::contract::time::{Clock, SystemClock};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
@@ -18,14 +19,14 @@ const BRANCH_TOO_LONG: &str = "branch name is too long";
 const MAX_BRANCH_BYTES: usize = 128;
 const EMPTY_PATH: &str = "review path must be set";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchReviewComment {
     pub id: String,
     pub author: String,
     pub body: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchReviewThread {
     pub id: String,
     pub anchor: String,
@@ -33,13 +34,13 @@ pub struct BranchReviewThread {
     pub comments: Vec<BranchReviewComment>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchReviewVerdict {
     pub reviewer: String,
     pub verdict: ReviewVerdict,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BranchReviewSnapshot {
     pub branch: String,
     pub head: String,

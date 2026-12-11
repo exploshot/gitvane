@@ -1776,11 +1776,6 @@ pub const DEPENDENCY_SURFACE_CARD: &str = "card";
 pub fn dependency_status_id(surface: &str, key: &str) -> SharedString {
     SharedString::from(format!("{DEPENDENCY_STATUS_PREFIX}{surface}-{key}"))
 }
-pub const DEPENDENCY_BANNER_SELECTOR: &str = "dependency-insights-banner";
-pub const DEPENDENCY_BANNER_TAG_ID: &str = "dependency-insights-banner-tag";
-pub const DEPENDENCY_BANNER_ONLINE_ID: &str = "dependency-insights-banner-online";
-pub const DEPENDENCY_BANNER_SCAN_ID: &str = "dependency-insights-banner-scan";
-pub const DEPENDENCY_BANNER_SETTINGS_ID: &str = "dependency-insights-banner-settings";
 const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 
 pub fn dependency_row_selector(path: &str) -> String {

@@ -32,26 +32,7 @@ pub const DEPENDENCY_RANGE_SEMVER: &str = "Semantic version";
 pub const DEPENDENCY_RANGE_ECOSYSTEM: &str = "Ecosystem version";
 pub const DEPENDENCY_BASE_EVIDENCE: &str = "Base revision advisory evidence";
 pub const DEPENDENCY_HEAD_EVIDENCE: &str = "Head revision advisory evidence";
-pub const DEPENDENCY_HISTORY_TAG: &str = "History";
-pub const DEPENDENCY_HISTORY_HINT: &str =
-    "Historical dependencies checked against current advisories";
-pub const DEPENDENCY_WORKING_TAG: &str = "Working tree";
-pub const DEPENDENCY_WORKING_HINT: &str =
-    "Working-tree manifests checked against current advisories";
-pub const DEPENDENCY_REVIEW_TAG: &str = "Review";
-pub const DEPENDENCY_REVIEW_HINT: &str =
-    "Dependencies at the reviewed head checked against current advisories";
-pub const DEPENDENCY_PR_TAG: &str = "PR";
-pub const DEPENDENCY_PR_HINT: &str =
-    "Dependencies at the pull request head checked against current advisories";
-pub const DEPENDENCY_ONLINE_ON: &str = "Online";
-pub const DEPENDENCY_ONLINE_OFF: &str = "Offline";
-pub const DEPENDENCY_ONLINE_ENABLED_HINT: &str =
-    "Online release lookup is enabled for public registry dependencies only.";
-pub const DEPENDENCY_ONLINE_DISABLED_HINT: &str =
-    "Online scan and release lookup are off. Advisory matching stays local.";
 pub const DEPENDENCY_SETTINGS: &str = "Dependency settings";
-pub const DEPENDENCY_SCAN: &str = "Analyze online";
 pub const DEPENDENCY_MAJOR_UPGRADE: &str = "Major upgrade available";
 pub const DEPENDENCY_COMPARE_TITLE: &str = "Compared with parent revision";
 pub const DEPENDENCY_EVIDENCE_TITLE: &str = "Advisory evidence";

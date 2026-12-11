@@ -4744,11 +4744,10 @@ impl RepositoryView {
                     self.diff_file_list(cx).flex_none().max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
                 });
                 let detail_pane = self.dependency_detail_pane(cx);
-                let banner = self.dependency_banner(cx);
-                if files.is_none() && detail_pane.is_none() && banner.is_none() {
+                if files.is_none() && detail_pane.is_none() {
                     diff
                 } else {
-                    v_flex().flex_1().min_h_0().children(banner).children(files).child(
+                    v_flex().flex_1().min_h_0().children(files).child(
                         div()
                             .flex()
                             .flex_1()

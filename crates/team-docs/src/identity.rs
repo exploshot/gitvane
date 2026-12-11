@@ -116,10 +116,6 @@ pub struct DeviceKey {
 }
 
 impl DeviceKey {
-    pub fn load_or_create(vault: &dyn KeyVault) -> Result<Self> {
-        Self::load_or_create_marked(vault).map(|(key, _)| key)
-    }
-
     pub fn load_or_create_marked(vault: &dyn KeyVault) -> Result<(Self, bool)> {
         if let Some(secret) = vault.read()? {
             return Ok((Self::from_secret(&secret)?, false));

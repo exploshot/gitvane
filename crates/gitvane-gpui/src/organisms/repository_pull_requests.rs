@@ -1,5 +1,8 @@
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, SharedString, Stateful, div};
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, div};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
@@ -33,6 +36,7 @@ pub struct RepositoryPullRequestsView<'a> {
     pub body: Option<&'a RepositoryPullRequestsBody>,
     pub syncing: bool,
     pub selected: Option<&'a str>,
+    pub marked: &'a BTreeSet<u64>,
     pub local_form: &'a LocalPullRequestForm,
     pub filter: &'a PullRequestFilter,
     pub density: PrDensity,
@@ -48,7 +52,14 @@ fn repository_list(
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
     let RepositoryPullRequestsView {
-        selected, filter, density, scroll, now_seconds, offline, ..
+        selected,
+        marked,
+        filter,
+        density,
+        scroll,
+        now_seconds,
+        offline,
+        ..
     } = *panel;
     let row_height_px = density.row_height_px();
     let window = scrolled_rows(scroll, rows.len(), row_height_px);
@@ -68,13 +79,28 @@ fn repository_list(
                         .flat_map(|mark| mark.texts(now_seconds))
                         .collect(),
                 },
-                selected == Some(row.key.as_str()),
-                action_click(on_action, RepositoryPullRequestsAction::Select(row.number)),
+                selected == Some(row.key.as_str()) || marked.contains(&row.number),
+                row_click(on_action, row.number),
             )
             .into_any_element()
         })
         .collect();
     virtual_list(PR_BROWSER_ID, scroll, rows.len(), window, row_height_px, shown)
+}
+
+fn row_click(
+    on_action: &RepositoryPullRequestsHandler,
+    number: u64,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let handler = Rc::clone(on_action);
+    move |_, window, cx| {
+        let action = if window.modifiers().secondary(cx) {
+            RepositoryPullRequestsAction::ToggleMark(number)
+        } else {
+            RepositoryPullRequestsAction::Select(number)
+        };
+        handler(action, cx)
+    }
 }
 
 fn local_row(

@@ -1,4 +1,6 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
+)]
 pub enum TeamDocumentRejection {
     #[error("team document could not be encoded")]
     Encode,
@@ -52,4 +54,10 @@ pub enum TeamDocumentRejection {
     SnapshotTooLarge,
     #[error("team document blocking task did not complete")]
     BlockingTaskFailed,
+    #[error("team document ref name is not valid UTF-8")]
+    NonUtf8Ref,
+    #[error("team document ref does not hold exactly one document blob")]
+    InvalidEntry,
+    #[error("team document ref could not be read")]
+    UnreadableRef,
 }

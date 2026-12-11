@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    DESCRIPTOR_LIMIT_RAISE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
-    WINDOW_BOUNDS_RESTORE_FAILED,
+    DESCRIPTOR_LIMIT_RAISE_FAILED, DEVICE_IDENTITY_UNAVAILABLE, LEGACY_STATE_DISCARDED,
+    LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -145,6 +145,16 @@ fn main() {
             sweep_report(&error);
         }
     });
+    let (identity_report, identity_inbox) = tokio::sync::oneshot::channel::<Option<String>>();
+    let identity_store = Arc::clone(&store);
+    handle.spawn_blocking(move || {
+        let failure = workspace_runtime::team_identity::device_identity(&identity_store)
+            .err()
+            .map(|error| error.to_string());
+        if identity_report.send(failure).is_err() {
+            tracing::warn!("device identity result could not be reported");
+        }
+    });
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
         .with_bus(bus)
@@ -228,6 +238,22 @@ fn main() {
             })
             .detach();
             WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
+            let identity_messages = messages.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let failure = match identity_inbox.await {
+                    Ok(failure) => failure,
+                    Err(lost) => Some(lost.to_string()),
+                };
+                if let Some(detail) = failure {
+                    deliver_from_task(
+                        &identity_messages,
+                        DEVICE_IDENTITY_UNAVAILABLE,
+                        Some(detail),
+                        cx,
+                    );
+                }
+            })
+            .detach();
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());
                 messages.update(cx, |messages, cx| {

@@ -93,7 +93,13 @@ async fn sync(target: &Target, document: String, remote: String) -> Result<Outpu
     let warning = match (warning, outcome.skipped.is_empty()) {
         (warning, true) => warning,
         (warning, false) => {
-            let skipped = format!("{SKIPPED_PREFIX}{}", outcome.skipped.join(SKIPPED_SEPARATOR));
+            let skipped = outcome
+                .skipped
+                .iter()
+                .map(|entry| format!("{}: {}", entry.ref_name, entry.reason))
+                .collect::<Vec<_>>()
+                .join(SKIPPED_SEPARATOR);
+            let skipped = format!("{SKIPPED_PREFIX}{skipped}");
             match warning {
                 Some(existing) => Some(format!("{existing}\n{skipped}")),
                 None => Some(skipped),

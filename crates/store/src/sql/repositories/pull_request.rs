@@ -273,6 +273,17 @@ pub(crate) fn filter_views_for_provider_repository(
         .collect()
 }
 
+pub(crate) fn open_numbers_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<i32>> {
+    Ok(filter_views_for_provider_repository(snapshot, provider_repository_id)?
+        .into_iter()
+        .filter(|view| view.state == PullRequestState::Open)
+        .map(|view| view.number)
+        .collect())
+}
+
 pub(crate) fn stored_for_provider_repository(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,

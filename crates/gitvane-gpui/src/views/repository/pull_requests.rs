@@ -7,7 +7,7 @@ use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
@@ -34,8 +34,8 @@ use crate::organisms::{
     RepositoryPullRequestsView, pull_request_detail, pull_request_detail_empty,
     pull_request_detail_pane, repository_pull_request_header, repository_pull_requests_panel,
 };
-use crate::pull_requests::ProviderRequestMode;
 use crate::pull_requests::now_seconds;
+use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
 use providers::avatar::AvatarOrigin;
 
@@ -113,6 +113,26 @@ impl RepositoryView {
             RepositoryPullRequestsAction::SubmitViewName => self.submit_pull_request_view(cx),
             RepositoryPullRequestsAction::RemoveView(id) => self.remove_pull_request_view(id, cx),
             RepositoryPullRequestsAction::PlanStack => self.open_stack_plan(cx),
+            RepositoryPullRequestsAction::ToggleMark(number) => {
+                self.repository_pull_requests.toggle_mark(number)
+            }
+            RepositoryPullRequestsAction::TakeMarkedOffline => {
+                let targets = self.repository_pull_requests.marked_targets();
+                self.repository_pull_requests.clear_marks();
+                self.take_offline(OfflineSet::ReviewTargets(targets), cx);
+            }
+            RepositoryPullRequestsAction::TakeRepositoryOffline => {
+                match self.repository_pull_requests.repository().cloned() {
+                    Some(repository) => self.take_offline(OfflineSet::Repository(repository), cx),
+                    None => self.report_operation_error(
+                        copy::TAKE_OFFLINE_FAILED,
+                        &Error::Validation {
+                            reason: copy::PR_TAKE_REPOSITORY_NO_REPOSITORY.to_owned(),
+                        },
+                        cx,
+                    ),
+                }
+            }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
                 self.repository_pull_requests.local_form_mut().clear();
@@ -251,6 +271,19 @@ impl RepositoryView {
     pub(super) fn reload_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
         let generation = self.repository_pull_requests.begin_reload();
         self.spawn_repository_pull_requests_load(generation, false, cx);
+    }
+
+    fn take_offline(&mut self, set: OfflineSet, cx: &mut Context<Self>) {
+        let work = self.runtime.take_offline(set);
+        self.spawn_tracked(copy::JOB_TAKING_OFFLINE, work, cx, |view, outcome, cx| match outcome {
+            Ok(report) => {
+                for error in &report.failed {
+                    view.report_operation_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
+                }
+                view.refresh_offline_marks(cx);
+            }
+            Err(error) => view.report_operation_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
+        });
     }
 
     pub(crate) fn refresh_offline_marks(&mut self, cx: &mut Context<Self>) {
@@ -822,6 +855,7 @@ impl RepositoryView {
                 body: model.body(),
                 syncing: model.syncing(),
                 selected: model.selected_row().map(|row| row.key.as_str()),
+                marked: model.marked(),
                 local_form: model.local_form(),
                 filter: model.filter(),
                 density: PrDensity::current(),

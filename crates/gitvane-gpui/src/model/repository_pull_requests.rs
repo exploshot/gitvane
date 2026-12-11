@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
@@ -333,6 +333,9 @@ pub enum RepositoryPullRequestsAction {
     Sync,
     Select(u64),
     PlanStack,
+    ToggleMark(u64),
+    TakeMarkedOffline,
+    TakeRepositoryOffline,
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),
@@ -426,6 +429,7 @@ pub struct RepositoryPullRequestsModel {
     page_failed: bool,
     resync: bool,
     selected: Option<u64>,
+    marked: BTreeSet<u64>,
     ci: Option<CiInsightsBody>,
     bar: PullRequestBarState,
     local_form: LocalPullRequestForm,
@@ -663,6 +667,7 @@ impl RepositoryPullRequestsModel {
             let previous = std::mem::replace(view, next);
             self.state_views.insert(previous_state, previous);
             self.selected = None;
+            self.marked.clear();
             self.ci = None;
             self.page_failed = false;
         }
@@ -917,6 +922,7 @@ impl RepositoryPullRequestsModel {
         self.state_views.clear();
         self.open_backfill = false;
         self.deselect();
+        self.marked.clear();
         self.loading = true;
         self.gate.begin()
     }
@@ -1096,6 +1102,43 @@ impl RepositoryPullRequestsModel {
         if !present {
             self.deselect();
         }
+        self.retain_marks();
+    }
+
+    fn retain_marks(&mut self) {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                let visible: BTreeSet<u64> =
+                    view.visible(&self.filter).iter().map(|row| row.number).collect();
+                self.marked.retain(|number| visible.contains(number));
+            }
+            _ => self.marked.clear(),
+        }
+    }
+
+    pub fn toggle_mark(&mut self, number: u64) {
+        if !self.marked.remove(&number) {
+            self.marked.insert(number);
+        }
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marked.clear();
+    }
+
+    pub fn marked(&self) -> &BTreeSet<u64> {
+        &self.marked
+    }
+
+    pub fn marked_targets(&self) -> Vec<ReviewTarget> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return Vec::new();
+        };
+        self.marked
+            .iter()
+            .filter_map(|number| view.row(*number))
+            .map(ReviewTarget::from_row)
+            .collect()
     }
 
     fn apply_linked(

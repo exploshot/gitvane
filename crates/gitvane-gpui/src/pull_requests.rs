@@ -16,7 +16,7 @@ use gitvane_core::inbox_filters::{
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_pull_request_lookup::resolve_provider_pull_request;
-use gitvane_core::provider_service::{PROVIDER_ACCOUNT_NOT_CONNECTED, ProviderService};
+use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
 use gitvane_core::pull_request_snapshots::ProviderOfflineSyncer;
 use gitvane_core::saved_pr_views::{
@@ -35,6 +35,7 @@ use shared_types::multiplan::{
 };
 use shared_types::outbox::{OutboxConflictReason, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
@@ -43,6 +44,7 @@ use shared_types::stack::StackListing;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::multiplan::{analyse_multiplan_at_revision, multiplan_history, now_ms};
 use workspace_runtime::multiplan_actions::{
     QuestionCommand, apply_question_command, create, goal_set, mark_read_now, window_set,
@@ -53,7 +55,7 @@ use workspace_runtime::multiplan_imports::{
 use workspace_runtime::multiplan_questions::ask_question;
 use workspace_runtime::pull_request_offline::{
     OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection,
-    find_offline_repository, release_offline, take_offline,
+    find_offline_repository, release_offline, repository_offline_selections, take_offline,
 };
 use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
 
@@ -102,18 +104,23 @@ impl ProviderRequestMode {
 pub enum OfflineSet {
     Selections(Vec<OfflineSelection>),
     ReviewTargets(Vec<ReviewTarget>),
+    Repository(ProviderRepository),
 }
 
 impl OfflineSet {
-    async fn resolve(self, provider: &ProviderService) -> (Vec<OfflineSelection>, Vec<Error>) {
+    async fn resolve(
+        self,
+        environment: &ProviderEnvironment,
+    ) -> (Vec<OfflineSelection>, Vec<Error>) {
         let targets = match self {
             Self::Selections(selections) => return (selections, Vec::new()),
+            Self::Repository(repository) => return repository_set(environment, repository).await,
             Self::ReviewTargets(targets) => targets,
         };
         let mut selections = Vec::with_capacity(targets.len());
         let mut failed = Vec::new();
         for target in targets {
-            match provider.connected_account_id(&target.connection_id).await {
+            match environment.provider().connected_account_id(&target.connection_id).await {
                 Some(provider_account_id) => selections.push(OfflineSelection {
                     provider_account_id,
                     repository_remote_id: target.remote_id,
@@ -125,6 +132,52 @@ impl OfflineSet {
         }
         (selections, failed)
     }
+}
+
+async fn repository_set(
+    environment: &ProviderEnvironment,
+    repository: ProviderRepository,
+) -> (Vec<OfflineSelection>, Vec<Error>) {
+    let Some(account) =
+        environment.provider().connected_account_id(&repository.connection_id).await
+    else {
+        return (
+            Vec::new(),
+            vec![Error::Validation { reason: PROVIDER_ACCOUNT_NOT_CONNECTED.to_owned() }],
+        );
+    };
+    match repository_offline_selections(environment.store(), &account, &repository.remote_id).await
+    {
+        Ok(selections) => (selections, Vec::new()),
+        Err(error) => (Vec::new(), vec![error]),
+    }
+}
+
+pub fn provider_offline_syncer(
+    scheduler: GitScheduler,
+    environment: &ProviderEnvironment,
+) -> Result<ProviderOfflineSyncer> {
+    Ok(ProviderOfflineSyncer {
+        scheduler,
+        app_data_dir: workspace_runtime::app_data::app_data_dir()?,
+        store: Arc::clone(environment.store()),
+        provider: Arc::clone(environment.provider()),
+    })
+}
+
+pub async fn take_offline_set(
+    environment: &ProviderEnvironment,
+    syncer: &ProviderOfflineSyncer,
+    set: OfflineSet,
+) -> Result<OfflineReport> {
+    let (selections, unresolved) = set.resolve(environment).await;
+    let mut report = if selections.is_empty() && !unresolved.is_empty() {
+        OfflineReport { failed: Vec::new() }
+    } else {
+        take_offline(environment.store(), syncer, selections, now_seconds()?).await?
+    };
+    report.failed.extend(unresolved);
+    Ok(report)
 }
 
 pub struct PullRequestRuntime {
@@ -310,17 +363,7 @@ impl PullRequestRuntime {
     pub fn take_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineReport> {
         let syncer = self.offline_syncer();
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move {
-            let syncer = syncer?;
-            let (selections, unresolved) = set.resolve(environment.provider()).await;
-            let mut report = if selections.is_empty() && !unresolved.is_empty() {
-                OfflineReport { failed: Vec::new() }
-            } else {
-                take_offline(environment.store(), &syncer, selections, now_seconds()?).await?
-            };
-            report.failed.extend(unresolved);
-            Ok(report)
-        })
+        run_on(&self.handle, async move { take_offline_set(&environment, &syncer?, set).await })
     }
 
     pub fn offline_marks(
@@ -334,7 +377,7 @@ impl PullRequestRuntime {
     pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
         let environment = Arc::clone(&self.environment);
         run_on(&self.handle, async move {
-            let (selections, unresolved) = set.resolve(environment.provider()).await;
+            let (selections, unresolved) = set.resolve(&environment).await;
             let mut release = if selections.is_empty() && !unresolved.is_empty() {
                 OfflineRelease { released: 0, failed: Vec::new() }
             } else {
@@ -346,12 +389,7 @@ impl PullRequestRuntime {
     }
 
     fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {
-        Ok(ProviderOfflineSyncer {
-            scheduler: self.repositories()?.session.scheduler(),
-            app_data_dir: workspace_runtime::app_data::app_data_dir()?,
-            store: Arc::clone(self.environment.store()),
-            provider: Arc::clone(self.environment.provider()),
-        })
+        provider_offline_syncer(self.repositories()?.session.scheduler(), &self.environment)
     }
 
     pub fn recent_local_paths(&self) -> Result<Vec<String>> {

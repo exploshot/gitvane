@@ -21,7 +21,7 @@ use super::multiplan_panel::pr_questions;
 use super::node_canvas::{MULTIPLAN_FIT_MAX_SCALE, PanZoom, Point2, Rect, Scene, hit_test};
 use super::{
     MultiplanApprovalView, MultiplanLens, MultiplanPanelInput, MultiplanScene, PillView, invalid,
-    pull_request_row_key, stack_label,
+    stack_label,
 };
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -871,12 +871,9 @@ impl MultiplanTab {
         Ok(())
     }
 
-    pub fn review_row_key(&self, id: &str) -> Result<Option<String>> {
+    pub fn review_identity(&self, id: &str) -> Result<Option<ProviderPrIdentity>> {
         Ok(match &find_pr(self.loaded_snapshot()?, id)?.source {
-            MultiplanPrSource::Provider { identity } => Some(pull_request_row_key(
-                &identity.provider_account_id,
-                &identity.remote_pull_request_id,
-            )),
+            MultiplanPrSource::Provider { identity } => Some(identity.clone()),
             MultiplanPrSource::Local { .. } => None,
         })
     }

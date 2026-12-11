@@ -416,8 +416,8 @@ pub use pull_requests::{
     CiCounts, LabelView, MergeabilityView, PillView, PullRequestBarAction, PullRequestCardState,
     PullRequestCardView, PullRequestGroupView, PullRequestHead, PullRequestNotice,
     PullRequestRowDetail, PullRequestRowView, ReviewSummary, ReviewerView, RowChange, RowCi,
-    ViewerSignals, filter_label, is_browsable, notice_text, pull_request_notices,
-    pull_request_row_key, state_pill, sync_failure_detail, updated_ago,
+    ViewerSignals, filter_label, is_browsable, notice_text, pull_request_notices, state_pill,
+    sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

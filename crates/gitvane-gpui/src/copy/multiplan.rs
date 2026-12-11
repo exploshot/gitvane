@@ -102,6 +102,7 @@ pub const MULTIPLAN_APPROVE_NEEDS_CONFIRMATION: &str = "Tick the confirmation to
 pub const JOB_APPROVING_MULTIPLAN: &str = "Approving multiplan PR";
 pub const JOB_STARTING_MULTIPLAN_BUILD: &str = "Starting multiplan build";
 pub const JOB_OPENING_MULTIPLAN_PR: &str = "Opening multiplan pull request";
+pub const JOB_OPENING_MULTIPLAN_REVIEW: &str = "Opening pull request review";
 pub const JOB_REFRESHING_MULTIPLAN_BUILDS: &str = "Refreshing queued builds";
 pub const MULTIPLAN_APPROVE_FAILED: &str = "Could not approve the PR";
 pub const MULTIPLAN_OPEN_PR_FAILED: &str = "Could not open the pull request";
@@ -246,7 +247,7 @@ pub const MULTIPLAN_LEGEND_RELATED: &str = "Related";
 pub const MULTIPLAN_EDGE_STACK: &str = "Stacked";
 pub const MULTIPLAN_EDGE_PRODUCTION: &str = "Production dependency";
 pub const MULTIPLAN_EDGE_RELATES: &str = "Related";
-pub const MULTIPLAN_REVIEW_ROW_MISSING: &str = "The pull request is not in the loaded list";
+pub const MULTIPLAN_REVIEW_UNRESOLVED: &str = "The pull request is not synced on this device";
 
 pub fn multiplan_edge_blocked(rationale: &str, blocker: &str) -> String {
     format!("{rationale}{MULTIPLAN_META_SEPARATOR}blocked by {blocker}")

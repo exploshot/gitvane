@@ -25,11 +25,11 @@ fn edge_label(
         (None, MultiplanDependencyKind::Production) => copy::MULTIPLAN_EDGE_PRODUCTION.to_owned(),
         (None, MultiplanDependencyKind::Relates) => copy::MULTIPLAN_EDGE_RELATES.to_owned(),
     };
-    match prs.get(edge.from_pr_id.as_str()) {
-        Some(blocker) if !relates && unmerged.contains(blocker.id.as_str()) => {
+    match (prs.get(edge.from_pr_id.as_str()), relates) {
+        (Some(blocker), false) if unmerged.contains(blocker.id.as_str()) => {
             copy::multiplan_edge_blocked(&rationale, &blocker.key)
         }
-        _ => rationale,
+        (Some(_), false) | (Some(_), true) | (None, false) | (None, true) => rationale,
     }
 }
 

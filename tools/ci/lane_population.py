@@ -212,7 +212,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2491),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1013),
+    'store': ('store_integration', 1012),
     'providers': ('providers_integration', 1047),
     'shared-errors': ('shared_errors_integration', 61),
     'shared-types': ('shared_types_integration', 523),
@@ -415,7 +415,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2490),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1012),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1011),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (

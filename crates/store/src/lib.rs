@@ -105,7 +105,6 @@ mod pull_request_snapshot_bodies;
 pub use pull_request_snapshot_bodies::SnapshotBody;
 mod review_marks;
 mod stack_resolution;
-mod team_documents;
 pub use dependency_policy::{get_dependency_policy_state, update_dependency_policy_state};
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
 pub use legacy_state_notice::{
@@ -133,7 +132,6 @@ pub use review_marks::{
     StoredReviewMark, StoredReviewMarkHead,
 };
 pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
-pub use team_documents::MAX_TEAM_DOCUMENT_BYTES;
 #[cfg(unix)]
 mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};

@@ -99,8 +99,8 @@ fn prune_unescaped_remote_refs(repo_path: &str) -> Result<(), Error> {
     let repo = open_repository(repo_path)?;
     let pattern = format!("{FETCHED_REF_PREFIX}{FETCH_GLOB_SUFFIX}");
     let mut stale = Vec::new();
-    for reference in repo.references_glob(&pattern).map_err(|error| git_err(OP_PRUNE, error))? {
-        let reference = reference.map_err(|error| git_err(OP_PRUNE, error))?;
+    for reference in repo.references_glob(&pattern).map_err(failed(OP_PRUNE))? {
+        let reference = reference.map_err(failed(OP_PRUNE))?;
         let malformed = match reference.name() {
             Ok(name) => has_unescaped_marker(name),
             Err(_) => true,
@@ -110,27 +110,40 @@ fn prune_unescaped_remote_refs(repo_path: &str) -> Result<(), Error> {
         }
     }
     for mut reference in stale {
-        reference.delete().map_err(|error| git_err(OP_PRUNE, error))?;
+        reference.delete().map_err(failed(OP_PRUNE))?;
     }
     Ok(())
 }
 
 fn blob_of(repo: &Repository, commit: &git2::Commit<'_>) -> Result<Oid, Error> {
-    let tree = commit.tree().map_err(|error| git_err(OP_READ, error))?;
+    let tree = commit.tree().map_err(failed(OP_READ))?;
     if tree.len() != 1 {
         return Err(Error::TeamDocument { reason: TeamDocumentRejection::InvalidEntry });
     }
     let entry = tree
         .get_name(DOCUMENT_ENTRY)
         .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::InvalidEntry })?;
-    let (size, _) = repo
-        .odb()
-        .and_then(|odb| odb.read_header(entry.id()))
-        .map_err(|error| git_err(OP_READ, error))?;
+    let (size, _) =
+        repo.odb().and_then(|odb| odb.read_header(entry.id())).map_err(failed(OP_READ))?;
     if size > MAX_TEAM_DOCUMENT_BYTES {
         return Err(Error::TeamDocument { reason: TeamDocumentRejection::TooLarge });
     }
     Ok(entry.id())
+}
+
+fn failed(operation: &'static str) -> impl Fn(git2::Error) -> Error {
+    move |error| git_err(operation, error)
+}
+
+fn find_commit<'repo>(
+    repo: &'repo Repository,
+    ref_name: &str,
+) -> Result<Option<git2::Commit<'repo>>, Error> {
+    match repo.find_reference(ref_name) {
+        Ok(reference) => reference.peel_to_commit().map(Some).map_err(failed(OP_PUBLISH)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(failed(OP_PUBLISH)(error)),
+    }
 }
 
 pub fn publish_team_document(
@@ -144,31 +157,22 @@ pub fn publish_team_document(
     }
     let ref_name = local_ref(document, peer)?;
     let repo = open_repository(repo_path)?;
-    let blob = repo.blob(bytes).map_err(|error| git_err(OP_PUBLISH, error))?;
-    let parent = match repo.find_reference(&ref_name) {
-        Ok(reference) => {
-            Some(reference.peel_to_commit().map_err(|error| git_err(OP_PUBLISH, error))?)
-        }
-        Err(error) if error.code() == ErrorCode::NotFound => None,
-        Err(error) => return Err(git_err(OP_PUBLISH, error)),
-    };
+    let blob = repo.blob(bytes).map_err(failed(OP_PUBLISH))?;
+    let parent = find_commit(&repo, &ref_name)?;
     if let Some(parent) = &parent
         && blob_of(&repo, parent)? == blob
     {
         return Ok(parent.id().to_string());
     }
-    let mut builder = repo.treebuilder(None).map_err(|error| git_err(OP_PUBLISH, error))?;
-    builder
-        .insert(DOCUMENT_ENTRY, blob, FileMode::Blob.into())
-        .map_err(|error| git_err(OP_PUBLISH, error))?;
-    let tree_oid = builder.write().map_err(|error| git_err(OP_PUBLISH, error))?;
-    let tree = repo.find_tree(tree_oid).map_err(|error| git_err(OP_PUBLISH, error))?;
-    let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL)
-        .map_err(|error| git_err(OP_PUBLISH, error))?;
+    let mut builder = repo.treebuilder(None).map_err(failed(OP_PUBLISH))?;
+    builder.insert(DOCUMENT_ENTRY, blob, FileMode::Blob.into()).map_err(failed(OP_PUBLISH))?;
+    let tree_oid = builder.write().map_err(failed(OP_PUBLISH))?;
+    let tree = repo.find_tree(tree_oid).map_err(failed(OP_PUBLISH))?;
+    let signature = Signature::now(SIGNATURE_NAME, SIGNATURE_EMAIL).map_err(failed(OP_PUBLISH))?;
     let parents: Vec<&git2::Commit<'_>> = parent.iter().collect();
     let commit = repo
         .commit(Some(&ref_name), &signature, &signature, COMMIT_MESSAGE, &tree, &parents)
-        .map_err(|error| git_err(OP_PUBLISH, error))?;
+        .map_err(failed(OP_PUBLISH))?;
     Ok(commit.to_string())
 }
 
@@ -187,7 +191,7 @@ pub fn push_team_document(
     let oid = repo
         .find_reference(&ref_name)
         .and_then(|reference| reference.peel_to_commit())
-        .map_err(|error| git_err(OP_PUBLISH, error))?
+        .map_err(failed(OP_PUBLISH))?
         .id();
     let url =
         effective_remote_url(&repo, repo_path, &remote_name, environment, RemoteIntent::Push)?;
@@ -230,20 +234,13 @@ pub fn seed_team_document_ref(
     let ref_name = local_ref(document, peer)?;
     let fetched = format!("{}{document}{REF_SEPARATOR}{peer}", fetched_ref_prefix(&remote_name)?);
     let repo = open_repository(repo_path)?;
-    match repo.find_reference(&ref_name) {
-        Ok(_) => return Ok(()),
-        Err(error) if error.code() == ErrorCode::NotFound => {}
-        Err(error) => return Err(git_err(OP_PUBLISH, error)),
+    if find_commit(&repo, &ref_name)?.is_some() {
+        return Ok(());
     }
-    let oid = match repo.find_reference(&fetched) {
-        Ok(reference) => {
-            reference.peel_to_commit().map_err(|error| git_err(OP_PUBLISH, error))?.id()
-        }
-        Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),
-        Err(error) => return Err(git_err(OP_PUBLISH, error)),
+    let Some(commit) = find_commit(&repo, &fetched)? else {
+        return Ok(());
     };
-    repo.reference(&ref_name, oid, false, SEED_MESSAGE)
-        .map_err(|error| git_err(OP_PUBLISH, error))?;
+    repo.reference(&ref_name, commit.id(), false, SEED_MESSAGE).map_err(failed(OP_PUBLISH))?;
     Ok(())
 }
 
@@ -264,8 +261,8 @@ fn document_ref_peer<'a>(name: &'a str, document: &str) -> Option<&'a str> {
 }
 
 fn read_update(repo: &Repository, reference: &git2::Reference<'_>) -> Result<Vec<u8>, Error> {
-    let commit = reference.peel_to_commit().map_err(|error| git_err(OP_READ, error))?;
-    let blob = repo.find_blob(blob_of(repo, &commit)?).map_err(|error| git_err(OP_READ, error))?;
+    let commit = reference.peel_to_commit().map_err(failed(OP_READ))?;
+    let blob = repo.find_blob(blob_of(repo, &commit)?).map_err(failed(OP_READ))?;
     Ok(blob.content().to_vec())
 }
 
@@ -278,9 +275,9 @@ pub fn read_team_document_updates(
     let mut reads = TeamDocumentReads { updates: Vec::new(), skipped: Vec::new() };
     for prefix in [LOCAL_REF_PREFIX, FETCHED_REF_PREFIX] {
         let pattern = format!("{prefix}{FETCH_GLOB_SUFFIX}");
-        let references = repo.references_glob(&pattern).map_err(|error| git_err(OP_READ, error))?;
+        let references = repo.references_glob(&pattern).map_err(failed(OP_READ))?;
         for reference in references {
-            let reference = reference.map_err(|error| git_err(OP_READ, error))?;
+            let reference = reference.map_err(failed(OP_READ))?;
             let Ok(name) = reference.name().map(str::to_owned) else {
                 reads.skipped.push(SkippedTeamDocumentRef {
                     ref_name: String::from_utf8_lossy(reference.name_bytes()).into_owned(),

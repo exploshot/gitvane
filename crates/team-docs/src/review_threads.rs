@@ -120,6 +120,11 @@ fn require_body(body: &str) -> Result<()> {
 
 impl ReviewThreadDocument {
     pub fn open_thread(&self, thread: &str, anchor: &ThreadAnchor) -> Result<()> {
+        self.require_new_thread(thread)?;
+        self.add_thread_anchor(thread, anchor)
+    }
+
+    fn require_new_thread(&self, thread: &str) -> Result<()> {
         require_identifier(thread)?;
         let open = self.threads()?;
         if open.iter().any(|existing| existing.id == thread) {
@@ -128,8 +133,6 @@ impl ReviewThreadDocument {
         if open.len() >= MAX_REVIEW_THREADS {
             return Err(rejected(TeamDocumentRejection::ThreadLimit));
         }
-        self.put(THREADS, &join(&[thread, &anchor.encode()?]))?;
-        self.commit();
         Ok(())
     }
 
@@ -160,14 +163,7 @@ impl ReviewThreadDocument {
     }
 
     pub fn import_thread(&self, thread: &ReviewThread) -> Result<()> {
-        require_identifier(&thread.id)?;
-        let open = self.threads()?;
-        if open.iter().any(|existing| existing.id == thread.id) {
-            return Err(rejected(TeamDocumentRejection::DuplicateThread));
-        }
-        if open.len() >= MAX_REVIEW_THREADS {
-            return Err(rejected(TeamDocumentRejection::ThreadLimit));
-        }
+        self.require_new_thread(&thread.id)?;
         if thread.anchors.is_empty() {
             return Err(rejected(TeamDocumentRejection::MalformedRecord));
         }

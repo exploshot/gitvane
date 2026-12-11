@@ -79,17 +79,11 @@ impl ReviewStateDocument {
     }
 
     pub fn verdict(&self, reviewer: &str, head: &str) -> Result<Option<ReviewVerdict>> {
-        self.keys(VERDICTS)
-            .iter()
-            .map(|key| split::<3>(key))
-            .collect::<Result<Vec<_>>>()?
+        Ok(self
+            .verdicts(head)?
             .into_iter()
-            .filter(|[found_reviewer, found_head, _]| {
-                *found_reviewer == reviewer && *found_head == head
-            })
-            .map(|[_, _, verdict]| ReviewVerdict::parse(verdict))
-            .collect::<Result<Vec<_>>>()
-            .map(|verdicts| verdicts.into_iter().max())
+            .find(|(found, _)| found == reviewer)
+            .map(|(_, verdict)| verdict))
     }
 
     pub fn verdicts(&self, head: &str) -> Result<Vec<(String, ReviewVerdict)>> {

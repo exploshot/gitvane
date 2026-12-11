@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_errors::{Result, TeamDocumentRejection};
 
-use crate::GraphDocument;
 use crate::identity::{Attribution, ChangeId, DeviceId, DeviceKey};
+use crate::{GraphDocument, rejected};
 
 const SIGNING_DOMAIN: &[u8] = b"gitvane.team-change.v2\0";
 const NONCE_BYTES: usize = 16;
@@ -16,10 +16,6 @@ const OP_ADD_NODE: u8 = 1;
 const OP_REMOVE_NODE: u8 = 2;
 const OP_ADD_EDGE: u8 = 3;
 const OP_REMOVE_EDGE: u8 = 4;
-
-fn rejected(reason: TeamDocumentRejection) -> Error {
-    Error::TeamDocument { reason }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GraphOp {

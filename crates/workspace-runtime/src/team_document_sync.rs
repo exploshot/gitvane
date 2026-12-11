@@ -168,15 +168,6 @@ fn merge_local_updates(
             cause: own.cause.clone(),
         });
     }
-    merge_reads(document, reads, &own_peer, skipped)
-}
-
-fn merge_reads(
-    document: &dyn ReplicaDocument,
-    reads: git_engine::TeamDocumentReads,
-    own_peer: &str,
-    skipped: &mut Vec<git_engine::SkippedTeamDocumentRef>,
-) -> Result<usize, Error> {
     skipped.extend(reads.skipped);
     let mut merged = 0;
     for update in reads.updates {

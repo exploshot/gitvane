@@ -377,18 +377,14 @@ pub struct ManagementPlan {
 }
 
 #[derive(Debug, Clone)]
-pub struct TeamDocumentSyncPlan {
-    pub request: TeamDocumentSyncRequest,
+pub struct RequestPlan<R> {
+    pub request: R,
     pub job: &'static str,
     pub failure: &'static str,
 }
 
-#[derive(Debug, Clone)]
-pub struct SubtreePushPlan {
-    pub request: SubtreePushRequest,
-    pub job: &'static str,
-    pub failure: &'static str,
-}
+pub type TeamDocumentSyncPlan = RequestPlan<TeamDocumentSyncRequest>;
+pub type SubtreePushPlan = RequestPlan<SubtreePushRequest>;
 
 #[derive(Debug, Clone)]
 pub enum SubtreeSubmission {
@@ -1244,7 +1240,7 @@ impl ManagementModel {
         };
         git_engine::validated_team_document_identifier(document)
             .map_err(|_| ManagementRefusal::TeamDocumentSpec)?;
-        Ok(TeamDocumentSyncPlan {
+        Ok(RequestPlan {
             request: TeamDocumentSyncRequest {
                 remote_name: remote_name.to_owned(),
                 document: document.to_owned(),
@@ -1477,7 +1473,7 @@ impl ManagementModel {
         if !target.drafted || self.drafts[TERTIARY_FIELD].trim().is_empty() {
             return Err(ManagementRefusal::PushBranchRequired);
         }
-        Ok(SubtreePushPlan {
+        Ok(RequestPlan {
             request: SubtreePushRequest {
                 prefix: target.prefix,
                 remote_url: target.remote_url,

@@ -1,7 +1,9 @@
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result, TeamDocumentRejection};
+use shared_errors::{Result, TeamDocumentRejection};
+
+use crate::rejected;
 
 pub const KEY_BYTES: usize = 32;
 pub const SIGNATURE_BYTES: usize = 64;
@@ -27,10 +29,6 @@ fn decode_hex(hex: &str) -> Result<[u8; KEY_BYTES]> {
         *slot = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
     }
     Ok(bytes)
-}
-
-fn rejected(reason: TeamDocumentRejection) -> Error {
-    Error::TeamDocument { reason }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

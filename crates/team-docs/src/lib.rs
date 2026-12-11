@@ -9,8 +9,12 @@ mod threads;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
 pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault};
-use loro::{ExportMode, LoroDoc, LoroError};
+use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
+
+use crate::document::{
+    export_snapshot, export_updates, import_into, mutation_failed, new_doc, sorted_keys,
+};
 
 pub use document::{
     ContainerShape, MAX_DOCUMENT_BYTES, NAME_SEPARATOR, ReplicaDocument, SCHEMA_VERSION, Schema,
@@ -31,7 +35,7 @@ const NODES: &str = "nodes";
 const EDGES: &str = "edges";
 const EDGE_SEPARATOR: &str = "->";
 
-pub(crate) fn rejected(reason: TeamDocumentRejection) -> Error {
+pub fn rejected(reason: TeamDocumentRejection) -> Error {
     Error::TeamDocument { reason }
 }
 
@@ -41,53 +45,43 @@ pub struct GraphDocument {
 
 impl GraphDocument {
     pub fn new(peer: u64) -> Result<Self> {
-        let doc = LoroDoc::new();
-        doc.set_peer_id(peer).map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
-        Ok(Self { doc })
+        Ok(Self { doc: new_doc(peer)? })
     }
 
     pub fn from_snapshot(peer: u64, snapshot: &[u8]) -> Result<Self> {
         let document = Self::new(peer)?;
-        document.import(snapshot)?;
+        import_into(&document.doc, snapshot)?;
         document.repair_dangling_edges()?;
         Ok(document)
     }
 
     pub fn snapshot(&self) -> Result<Vec<u8>> {
-        self.doc.export(ExportMode::snapshot()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+        export_snapshot(&self.doc)
     }
 
     pub fn all_updates(&self) -> Result<Vec<u8>> {
-        self.doc
-            .export(ExportMode::all_updates())
-            .map_err(|_| rejected(TeamDocumentRejection::Encode))
+        export_updates(&self.doc)
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
-        self.import(bytes)?;
+        import_into(&self.doc, bytes)?;
         self.repair_dangling_edges()
     }
 
     pub fn add_node(&self, node: &str) -> Result<()> {
         Self::require_identifier(node)?;
-        self.doc
-            .get_map(NODES)
-            .insert(node, true)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        self.doc.get_map(NODES).insert(node, true).map_err(mutation_failed)?;
         self.doc.commit();
         Ok(())
     }
 
     pub fn remove_node(&self, node: &str) -> Result<()> {
-        self.doc
-            .get_map(NODES)
-            .delete(node)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        self.doc.get_map(NODES).delete(node).map_err(mutation_failed)?;
         let edges = self.doc.get_map(EDGES);
-        for key in Self::sorted_keys(&self.doc, EDGES) {
+        for key in sorted_keys(&self.doc, EDGES) {
             let (from, to) = Self::split_edge(&key)?;
             if from == node || to == node {
-                edges.delete(&key).map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+                edges.delete(&key).map_err(mutation_failed)?;
             }
         }
         self.doc.commit();
@@ -104,47 +98,31 @@ impl GraphDocument {
         if !Self::contains(&nodes, from) || !Self::contains(&nodes, to) {
             return Err(rejected(TeamDocumentRejection::MissingEndpoint));
         }
-        self.doc
-            .get_map(EDGES)
-            .insert(&Self::edge_key(from, to), true)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        self.doc.get_map(EDGES).insert(&Self::edge_key(from, to), true).map_err(mutation_failed)?;
         self.doc.commit();
         Ok(())
     }
 
     pub fn remove_edge(&self, from: &str, to: &str) -> Result<()> {
-        self.doc
-            .get_map(EDGES)
-            .delete(&Self::edge_key(from, to))
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        self.doc.get_map(EDGES).delete(&Self::edge_key(from, to)).map_err(mutation_failed)?;
         self.doc.commit();
         Ok(())
     }
 
     pub fn nodes(&self) -> Vec<String> {
-        Self::sorted_keys(&self.doc, NODES)
+        sorted_keys(&self.doc, NODES)
     }
 
     pub fn edges(&self) -> Result<Vec<(String, String)>> {
-        Self::sorted_keys(&self.doc, EDGES)
+        sorted_keys(&self.doc, EDGES)
             .iter()
             .map(|key| Self::split_edge(key).map(|(from, to)| (from.to_owned(), to.to_owned())))
             .collect()
     }
 
-    fn import(&self, bytes: &[u8]) -> Result<()> {
-        self.doc.import(bytes).map_err(|error| match error {
-            LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
-                rejected(TeamDocumentRejection::OutdatedUpdate)
-            }
-            _ => rejected(TeamDocumentRejection::Decode),
-        })?;
-        Ok(())
-    }
-
     fn repair_dangling_edges(&self) -> Result<()> {
         let nodes = self.nodes();
-        let dangling: Vec<String> = Self::sorted_keys(&self.doc, EDGES)
+        let dangling: Vec<String> = sorted_keys(&self.doc, EDGES)
             .into_iter()
             .filter(|key| match Self::split_edge(key) {
                 Ok((from, to)) => !Self::contains(&nodes, from) || !Self::contains(&nodes, to),
@@ -156,7 +134,7 @@ impl GraphDocument {
         }
         let edges = self.doc.get_map(EDGES);
         for key in &dangling {
-            edges.delete(key).map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+            edges.delete(key).map_err(mutation_failed)?;
         }
         self.doc.commit();
         Ok(())
@@ -179,12 +157,5 @@ impl GraphDocument {
 
     fn edge_key(from: &str, to: &str) -> String {
         format!("{from}{EDGE_SEPARATOR}{to}")
-    }
-
-    fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
-        let mut keys = Vec::new();
-        doc.get_map(container).for_each(|key, _| keys.push(key.to_owned()));
-        keys.sort();
-        keys
     }
 }

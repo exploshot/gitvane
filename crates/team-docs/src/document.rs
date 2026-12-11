@@ -131,13 +131,11 @@ impl<S: Schema> TeamDocument<S> {
     }
 
     pub fn snapshot(&self) -> Result<Vec<u8>> {
-        self.doc.export(ExportMode::snapshot()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+        export_snapshot(&self.doc)
     }
 
     pub fn all_updates(&self) -> Result<Vec<u8>> {
-        self.doc
-            .export(ExportMode::all_updates())
-            .map_err(|_| rejected(TeamDocumentRejection::Encode))
+        export_updates(&self.doc)
     }
 
     pub fn merge(&self, bytes: &[u8]) -> Result<()> {
@@ -145,9 +143,7 @@ impl<S: Schema> TeamDocument<S> {
     }
 
     fn bare(peer: u64) -> Result<Self> {
-        let doc = LoroDoc::new();
-        doc.set_peer_id(peer).map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
-        Ok(Self { doc, schema: PhantomData })
+        Ok(Self { doc: new_doc(peer)?, schema: PhantomData })
     }
 
     fn import(&self, bytes: &[u8]) -> Result<()> {
@@ -155,8 +151,7 @@ impl<S: Schema> TeamDocument<S> {
             return Err(rejected(TeamDocumentRejection::TooLarge));
         }
         let scratch = LoroDoc::new();
-        let held = self.snapshot()?;
-        scratch.import(&held).map_err(|_| rejected(TeamDocumentRejection::Decode))?;
+        import_into(&scratch, &self.snapshot()?)?;
         import_into(&scratch, bytes)?;
         Self::verify(&scratch)?;
         import_into(&self.doc, bytes)
@@ -190,18 +185,12 @@ impl<S: Schema> TeamDocument<S> {
     }
 
     pub(crate) fn put(&self, container: &str, key: &str) -> Result<()> {
-        self.doc
-            .get_map(container)
-            .insert(key, true)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
+        self.doc.get_map(container).insert(key, true).map_err(mutation_failed)?;
         Ok(())
     }
 
     pub(crate) fn remove(&self, container: &str, key: &str) -> Result<()> {
-        self.doc
-            .get_map(container)
-            .delete(key)
-            .map_err(|_| rejected(TeamDocumentRejection::Mutation))
+        self.doc.get_map(container).delete(key).map_err(mutation_failed)
     }
 
     pub(crate) fn commit(&self) {
@@ -213,7 +202,25 @@ impl<S: Schema> TeamDocument<S> {
     }
 }
 
-fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
+pub(crate) fn mutation_failed<E>(_: E) -> Error {
+    rejected(TeamDocumentRejection::Mutation)
+}
+
+pub(crate) fn new_doc(peer: u64) -> Result<LoroDoc> {
+    let doc = LoroDoc::new();
+    doc.set_peer_id(peer).map_err(mutation_failed)?;
+    Ok(doc)
+}
+
+pub(crate) fn export_snapshot(doc: &LoroDoc) -> Result<Vec<u8>> {
+    doc.export(ExportMode::snapshot()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+}
+
+pub(crate) fn export_updates(doc: &LoroDoc) -> Result<Vec<u8>> {
+    doc.export(ExportMode::all_updates()).map_err(|_| rejected(TeamDocumentRejection::Encode))
+}
+
+pub(crate) fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
     let mut keys = Vec::new();
     doc.get_map(container).for_each(|key, _| keys.push(key.to_owned()));
     keys.sort();

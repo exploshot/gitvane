@@ -128,7 +128,7 @@ fn reanchor(
         let source = heads
             .iter()
             .find_map(|head| thread.anchors.iter().find(|placed| placed.anchor.head_oid == *head))
-            .ok_or_else(missing_reconciled)?;
+            .ok_or_else(malformed_record)?;
         let placed = match source.outcome {
             LocalReviewAnchorOutcome::Orphaned { .. } => orphaned_at_head(record, source),
             _ => reconciled(path, record, source)?,
@@ -150,7 +150,7 @@ fn predecessor_head_oids(path: &str, record: &git_engine::LocalPullRequest) -> R
         let git_engine::OpenLocalPullRequestOutcome::Found(predecessor) =
             git_engine::open_local_pull_request_revision(path, &current.id, &predecessor_oid)?
         else {
-            return Err(missing_reconciled());
+            return Err(malformed_record());
         };
         heads.push(predecessor.head_oid.clone());
         current = predecessor;
@@ -184,6 +184,6 @@ fn orphaned_at_head(record: &git_engine::LocalPullRequest, source: &ThreadAnchor
     ThreadAnchor { anchor, outcome: source.outcome.clone() }
 }
 
-fn missing_reconciled() -> Error {
-    Error::TeamDocument { reason: shared_errors::TeamDocumentRejection::MalformedRecord }
+pub(crate) fn malformed_record() -> Error {
+    team_docs::rejected(shared_errors::TeamDocumentRejection::MalformedRecord)
 }

@@ -2,7 +2,7 @@ use providers::device_key_vault::KeychainKeyVault;
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, TeamLogHead};
-use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, GraphOp, SignedChange};
+use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, GraphOp, SignedChange, rejected};
 
 const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
 const LOCAL_PEER: u64 = 1;
@@ -35,24 +35,21 @@ pub struct ChangeSummary {
     pub reverted: bool,
 }
 
-fn rejected(reason: TeamDocumentRejection) -> Error {
-    Error::TeamDocument { reason }
+impl ChangeSummary {
+    fn of(change: &SignedChange, reverted: bool) -> Self {
+        Self {
+            id: change.id().to_hex(),
+            device: change.attribution.device.to_hex(),
+            agent: change.attribution.agent.clone(),
+            operations: change.ops.len(),
+            reverts: change.reverts.map(|id| id.to_hex()),
+            reverted,
+        }
+    }
 }
 
 fn local_vault() -> KeychainKeyVault {
     KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT)
-}
-
-fn summarize(graph: &AttributedGraph, change: &SignedChange) -> ChangeSummary {
-    let id = change.id();
-    ChangeSummary {
-        id: id.to_hex(),
-        device: change.attribution.device.to_hex(),
-        agent: change.attribution.agent.clone(),
-        operations: change.ops.len(),
-        reverts: change.reverts.map(|target| target.to_hex()),
-        reverted: graph.is_reverted(id),
-    }
 }
 
 fn read_local_key(store: &SqlStore) -> Result<DeviceKey> {
@@ -130,7 +127,10 @@ fn persist_change(store: &SqlStore, change: &SignedChange, head: TeamLogHead) ->
 
 pub fn list_changes(store: &SqlStore, document: &str) -> Result<Vec<ChangeSummary>> {
     let (graph, _) = load_log(store, document)?;
-    Ok(graph.changes().map(|change| summarize(&graph, change)).collect())
+    Ok(graph
+        .changes()
+        .map(|change| ChangeSummary::of(change, graph.is_reverted(change.id())))
+        .collect())
 }
 
 pub fn revert_change(
@@ -144,7 +144,7 @@ pub fn revert_change(
     let key = local_device_key(store)?;
     let change = graph.revert(&key, agent, target)?;
     persist_change(store, &change, head)?;
-    Ok(summarize(&graph, &change))
+    Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))
 }
 
 pub fn edit_edge(
@@ -183,5 +183,5 @@ pub fn edit_edge(
     let change = SignedChange::sign(&key, document, agent, ops, None)?;
     graph.apply(change.clone())?;
     persist_change(store, &change, head)?;
-    Ok(summarize(&graph, &change))
+    Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))
 }

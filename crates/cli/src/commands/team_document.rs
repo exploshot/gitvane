@@ -7,7 +7,9 @@ use shared_errors::Error;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
-use workspace_runtime::team_document_sync::{TeamDocumentSyncRequest, peer_ref_name};
+use workspace_runtime::team_document_sync::{
+    PeerDocumentReplica, TeamDocumentSyncRequest, peer_ref_name,
+};
 
 const SYNC_COMMAND: &str = "team-document.sync";
 const SYNC_COMPLETE: &str = "Synced team document";
@@ -48,10 +50,22 @@ pub enum TeamDocumentCommand {
 
 pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output, Failure> {
     match command {
-        TeamDocumentCommand::Sync { document, remote } => sync(target, document, remote).await,
+        TeamDocumentCommand::Sync { document, remote } => {
+            let request = TeamDocumentSyncRequest { remote_name: remote, document };
+            let (outcome, warning) = target.local()?.team_document_sync(request).await?;
+            let text = format!(
+                "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
+                outcome.document,
+                peer_ref_name(outcome.peer),
+                outcome.merged_updates,
+                outcome.records
+            );
+            let warning = skipped_warning(&outcome.skipped, warning);
+            Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
+        }
         TeamDocumentCommand::Serve => {
-            let replica = Arc::new(target.local()?.peer_document_replica()?);
-            let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
+            let (replica, endpoint) = bind(target).await?;
+            let replica = Arc::new(replica);
             let (announcement, text) = announce(&endpoint);
             eprintln!("{text}");
             tokio::select! {
@@ -64,8 +78,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
         }
         TeamDocumentCommand::SyncPeer { document, peer, address } => {
-            let replica = target.local()?.peer_document_replica()?;
-            let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
+            let (replica, endpoint) = bind(target).await?;
             let skipped = endpoint
                 .sync_with(&replica, &document, &DeviceId::from_hex(&peer)?, address)
                 .await?;
@@ -77,19 +90,10 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
     }
 }
 
-async fn sync(target: &Target, document: String, remote: String) -> Result<Output, Failure> {
-    let local = target.local()?;
-    let request = TeamDocumentSyncRequest { remote_name: remote, document };
-    let (outcome, warning) = local.team_document_sync(request).await?;
-    let text = format!(
-        "{SYNC_COMPLETE} {} as peer {}: {} update(s) merged, {} record(s)",
-        outcome.document,
-        peer_ref_name(outcome.peer),
-        outcome.merged_updates,
-        outcome.records
-    );
-    let warning = skipped_warning(&outcome.skipped, warning);
-    Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
+async fn bind(target: &Target) -> Result<(PeerDocumentReplica, TeamDocumentEndpoint), Failure> {
+    let replica = target.local()?.peer_document_replica()?;
+    let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
+    Ok((replica, endpoint))
 }
 
 fn skipped_warning(
@@ -99,13 +103,12 @@ fn skipped_warning(
     if skipped.is_empty() {
         return warning;
     }
-    let skipped =
-        skipped.iter().map(skipped_entry_text).collect::<Vec<_>>().join(SKIPPED_SEPARATOR);
-    let skipped = format!("{SKIPPED_PREFIX}{skipped}");
-    match warning {
-        Some(existing) => Some(format!("{existing}\n{skipped}")),
-        None => Some(skipped),
-    }
+    let entries = skipped.iter().map(skipped_entry_text).collect::<Vec<_>>();
+    let skipped = format!("{SKIPPED_PREFIX}{}", entries.join(SKIPPED_SEPARATOR));
+    Some(match warning {
+        Some(existing) => format!("{existing}\n{skipped}"),
+        None => skipped,
+    })
 }
 
 fn skipped_entry_text(entry: &git_engine::SkippedTeamDocumentRef) -> String {

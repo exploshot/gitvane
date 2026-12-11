@@ -516,7 +516,7 @@ impl BranchReview {
                 Err(Error::LocalReviewRefused { reason: LocalReviewRefusal::ThreadOrphaned })
             }
             Some(_) => Ok(()),
-            None => Err(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent }),
+            None => Err(team_docs::rejected(TeamDocumentRejection::MissingParent)),
         }
     }
 

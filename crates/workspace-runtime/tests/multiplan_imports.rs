@@ -672,3 +672,44 @@ async fn new_provider_head_invalidates_ci_and_approval_recorded_for_the_old_head
         shared_types::multiplan::MultiplanApprovalState::Changed
     );
 }
+
+#[tokio::test]
+async fn current_analysis_invalidates_on_head_change_and_restores_ci_on_next_read() {
+    use shared_types::multiplan::MultiplanCiStatus;
+    let (_directory, store, path, mut stack) = stack_fixture().await;
+    let cached =
+        bind_parent(&store, &mut stack, store::PullRequestState::Open, Some("success")).await;
+    assert!(store.create_stack(stack, None).await.expect("stack"));
+    let imported =
+        create_from_stack(&store, "Release".to_owned(), &path, "stack", 2).await.expect("import");
+    let multiplan_id = imported.snapshot.multiplan.id.clone();
+    let parent_id =
+        imported.snapshot.prs.iter().find(|pr| pr.key == "parent").expect("parent").id.clone();
+    workspace_runtime::multiplan_selectors::refresh(&store, &multiplan_id, 3)
+        .await
+        .expect("bind head");
+    store
+        .upsert_pull_request(store::PullRequestRecord {
+            fetched_at: cached.fetched_at + 1,
+            head_oid: CommitOid::parse(&"b".repeat(40)).expect("new head"),
+            ..cached
+        })
+        .await
+        .expect("new head");
+    let ci_of = |analysis: &shared_types::multiplan::MultiplanAnalysis| {
+        analysis.snapshot.prs.iter().find(|pr| pr.id == parent_id).expect("parent").ci
+    };
+    let first = workspace_runtime::multiplan_imports::current_analysis(&store, &multiplan_id, None)
+        .await
+        .expect("first read");
+    assert_eq!(ci_of(&first), MultiplanCiStatus::Unknown);
+    assert_eq!(
+        store::load_multiplan_pr_heads(&store, &multiplan_id).expect("heads").get(&parent_id),
+        Some(&"b".repeat(40))
+    );
+    let second =
+        workspace_runtime::multiplan_imports::current_analysis(&store, &multiplan_id, None)
+            .await
+            .expect("second read");
+    assert_eq!(ci_of(&second), MultiplanCiStatus::Green);
+}

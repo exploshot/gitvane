@@ -45,6 +45,12 @@ pub struct SkippedTeamDocumentRef {
     pub cause: Option<String>,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Converged {
+    pub snapshot: Vec<u8>,
+    pub skipped: Vec<SkippedTeamDocumentRef>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamDocumentReads {
     pub updates: Vec<TeamDocumentUpdate>,

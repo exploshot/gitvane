@@ -348,10 +348,13 @@ async fn serve_claimed(
                 git_engine::GraphPageLimits::default(),
             )?))),
             history_index: Some(Arc::clone(&history_index)),
-            review_store: Some(Arc::new(store::open_peer_sql_store(&daemon_data_directory(
-                &config.path,
-                owned,
-            )?)?)),
+            review_store: Some(workspace_runtime::reads::ReviewStoreSource::on_demand({
+                let config_directory = config.path.clone();
+                move || {
+                    let data_dir = daemon_data_directory(&config_directory, owned)?;
+                    store::open_peer_sql_store(&data_dir).map(Arc::new)
+                }
+            })),
         };
         let leases = Arc::new(
             agents::LeaseService::new(MAX_AGENT_WORKERS, Arc::new(agents::SystemLeaseClock))

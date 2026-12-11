@@ -2,7 +2,7 @@ use crate::jobs::{GitOperationKind, GitScheduler};
 use crate::mutations::MutationAdmission;
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use crate::transport::LazyPublication;
-use providers::team_document_iroh::Converged;
+use git_engine::Converged;
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use std::path::{Path, PathBuf};
@@ -269,10 +269,11 @@ impl PeerDocumentReplica {
         scheduler: GitScheduler,
         gate: Arc<dyn MutationAdmission>,
         data_dir: PathBuf,
+        vault: &dyn team_docs::KeyVault,
     ) -> Result<Self, Error> {
         let repository = repository_key(&admission)?;
         let store = store::open_peer_sql_store(&data_dir)?;
-        let key = crate::team_identity::local_device_key(&store)?;
+        let key = crate::team_identity::local_device_key(&store, vault)?;
         let template = TeamDocumentReplica { scope, admission, scheduler, gate, peer: 0, data_dir };
         Ok(Self { template, repository, store, key })
     }
@@ -280,10 +281,8 @@ impl PeerDocumentReplica {
     pub fn key(&self) -> &team_docs::DeviceKey {
         &self.key
     }
-}
 
-impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica {
-    async fn converge(
+    pub async fn converge(
         &self,
         document: String,
         remote: Option<Vec<u8>>,
@@ -292,7 +291,7 @@ impl providers::team_document_iroh::TeamDocumentReplica for PeerDocumentReplica 
         TeamDocumentReplica { peer, ..self.template.clone() }.converge(document, remote).await
     }
 
-    async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
+    pub fn trusted_devices(&self) -> Result<Vec<String>, Error> {
         store::list_trusted_devices(&self.store)
     }
 }

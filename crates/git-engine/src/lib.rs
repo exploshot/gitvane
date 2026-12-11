@@ -368,7 +368,7 @@ pub use subtrees::{
 };
 pub use tags::{create_tag, delete_tag, list_tags};
 pub use team_document_refs::{
-    MAX_TEAM_DOCUMENT_BYTES, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef,
+    Converged, MAX_TEAM_DOCUMENT_BYTES, MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH, SkippedTeamDocumentRef,
     TeamDocumentReads, TeamDocumentUpdate, fetch_team_documents, publish_team_document,
     push_team_document, read_team_document_updates, seed_team_document_ref,
     validated_team_document_identifier,

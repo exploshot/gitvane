@@ -1,5 +1,6 @@
 use clap::{Args, Subcommand};
-use workspace_runtime::team_identity::EdgeEdit;
+use providers::device_key_vault::KeychainKeyVault;
+use workspace_runtime::team_identity::{EdgeEdit, LOCAL_DEVICE_ACCOUNT};
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -77,12 +78,14 @@ pub enum DeviceCommand {
 
 fn edit_edge(
     store: &store::SqlStore,
+    vault: &KeychainKeyVault,
     args: EdgeArgs,
     edit: EdgeEdit,
     command: &'static str,
 ) -> Result<Output, Failure> {
     let change = workspace_runtime::team_identity::edit_edge(
         store,
+        vault,
         &args.document,
         &args.from,
         &args.to,
@@ -94,13 +97,14 @@ fn edit_edge(
 
 pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
     let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
+    let vault = KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT);
     match command {
         DeviceCommand::Identity => {
-            let identity = workspace_runtime::team_identity::device_identity(&store)?;
+            let identity = workspace_runtime::team_identity::device_identity(&store, &vault)?;
             Output::new(IDENTITY_COMMAND, &identity, format!("{}\n", identity.device_id))
         }
         DeviceCommand::List => {
-            let devices = workspace_runtime::team_identity::trusted_devices(&store)?;
+            let devices = workspace_runtime::team_identity::trusted_devices(&store, &vault)?;
             let text =
                 devices.trusted.iter().map(|device| format!("{device}\n")).collect::<String>();
             Output::new(LIST_COMMAND, &devices, text)
@@ -122,18 +126,21 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
             Output::new(CHANGES_COMMAND, &changes, text)
         }
         DeviceCommand::Revert { document, change, agent } => {
-            let reverted =
-                workspace_runtime::team_identity::revert_change(&store, &document, &change, agent)?;
+            let reverted = workspace_runtime::team_identity::revert_change(
+                &store, &vault, &document, &change, agent,
+            )?;
             Output::new(REVERT_COMMAND, &reverted, format!("{}\n", reverted.id))
         }
-        DeviceCommand::Link(args) => edit_edge(&store, args, EdgeEdit::Link, LINK_COMMAND),
-        DeviceCommand::Unlink(args) => edit_edge(&store, args, EdgeEdit::Unlink, UNLINK_COMMAND),
+        DeviceCommand::Link(args) => edit_edge(&store, &vault, args, EdgeEdit::Link, LINK_COMMAND),
+        DeviceCommand::Unlink(args) => {
+            edit_edge(&store, &vault, args, EdgeEdit::Unlink, UNLINK_COMMAND)
+        }
         DeviceCommand::Trust { device } => {
             workspace_runtime::team_identity::trust(&store, &device)?;
             Output::new(TRUST_COMMAND, &device, format!("{device}\n"))
         }
         DeviceCommand::Untrust { device } => {
-            let removed = workspace_runtime::team_identity::untrust(&store, &device)?;
+            let removed = workspace_runtime::team_identity::untrust(&store, &vault, &device)?;
             Output::new(UNTRUST_COMMAND, &removed, format!("{removed}\n"))
         }
     }

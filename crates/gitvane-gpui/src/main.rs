@@ -148,7 +148,10 @@ fn main() {
     let (identity_report, identity_inbox) = tokio::sync::oneshot::channel::<Option<String>>();
     let identity_store = Arc::clone(&store);
     handle.spawn_blocking(move || {
-        let failure = workspace_runtime::team_identity::device_identity(&identity_store)
+        let vault = providers::device_key_vault::KeychainKeyVault::new(
+            workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT,
+        );
+        let failure = workspace_runtime::team_identity::device_identity(&identity_store, &vault)
             .err()
             .map(|error| error.to_string());
         if identity_report.send(failure).is_err() {

@@ -1,7 +1,8 @@
 use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
-use providers::team_document_iroh::TeamDocumentEndpoint;
+use git_engine::Converged;
+use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
 use serde::Serialize;
 use shared_errors::Error;
 use std::net::SocketAddr;
@@ -90,10 +91,26 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
     }
 }
 
-async fn bind(target: &Target) -> Result<(PeerDocumentReplica, TeamDocumentEndpoint), Failure> {
+struct IrohReplica(PeerDocumentReplica);
+
+impl TeamDocumentReplica for IrohReplica {
+    async fn converge(
+        &self,
+        document: String,
+        remote: Option<Vec<u8>>,
+    ) -> Result<Converged, Error> {
+        self.0.converge(document, remote).await
+    }
+
+    async fn trusted_devices(&self) -> Result<Vec<String>, Error> {
+        self.0.trusted_devices()
+    }
+}
+
+async fn bind(target: &Target) -> Result<(IrohReplica, TeamDocumentEndpoint), Failure> {
     let replica = target.local()?.peer_document_replica()?;
     let endpoint = TeamDocumentEndpoint::bind(replica.key()).await?;
-    Ok((replica, endpoint))
+    Ok((IrohReplica(replica), endpoint))
 }
 
 fn skipped_warning(

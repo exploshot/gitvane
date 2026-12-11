@@ -1,6 +1,8 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use git2::{Oid, Repository, Signature, Time};
+use shared_errors::Result;
+use team_docs::KeyVault;
 use tempfile::TempDir;
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::repository_scope::{
@@ -19,6 +21,20 @@ const THREAD_LINE: u64 = 3;
 const SHIFTED_PLACE: &str = "src.txt:5";
 const RENAMED_PLACE: &str = "moved.txt:3";
 const NEWLINE_ONLY_LINES: usize = 1_000_001;
+
+#[derive(Default)]
+struct MemoryVault(Mutex<Option<Vec<u8>>>);
+
+impl KeyVault for MemoryVault {
+    fn read(&self) -> Result<Option<Vec<u8>>> {
+        Ok(self.0.lock().expect("vault").clone())
+    }
+
+    fn write(&self, secret: &[u8]) -> Result<()> {
+        *self.0.lock().expect("vault") = Some(secret.to_vec());
+        Ok(())
+    }
+}
 
 struct Fixture {
     _directory: TempDir,
@@ -59,7 +75,8 @@ fn fixture(files: &[(&str, &str)]) -> Fixture {
         .expect("grant");
     let admission = Arc::new(scope.admit(&path).expect("admission"));
     let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
-    let review = BranchReview::open(store, &admission, BRANCH).expect("review");
+    let review = BranchReview::open(store, Arc::new(MemoryVault::default()), &admission, BRANCH)
+        .expect("review");
     Fixture { _directory: directory, repository, review }
 }
 

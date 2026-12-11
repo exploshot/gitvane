@@ -53,7 +53,7 @@ fn identity(path: &Path) -> Result<LocalRepositoryIdentity> {
     Ok(LocalRepositoryIdentity::new(path_str(path)?))
 }
 
-fn timestamp() -> Result<i64> {
+pub(crate) fn timestamp() -> Result<i64> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::Validation { reason: INVALID_CLOCK.to_owned() })?;

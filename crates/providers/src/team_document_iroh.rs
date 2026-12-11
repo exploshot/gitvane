@@ -4,7 +4,6 @@ use git_engine::{
 };
 use iroh::endpoint::{Connection, Incoming, VarInt, presets::Minimal};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
-use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
 use std::future::Future;
 use std::net::SocketAddr;
@@ -25,11 +24,7 @@ const MAX_CONCURRENT_EXCHANGES: usize = 8;
 const MAX_PENDING_HANDSHAKES: usize = 64;
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Converged {
-    pub snapshot: Vec<u8>,
-    pub skipped: Vec<SkippedTeamDocumentRef>,
-}
+pub use git_engine::Converged;
 
 pub trait TeamDocumentReplica: Send + Sync + 'static {
     fn converge(

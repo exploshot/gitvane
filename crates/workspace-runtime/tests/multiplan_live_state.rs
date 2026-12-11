@@ -159,14 +159,21 @@ fn merge_first_edge() -> MultiplanDependency {
 
 #[test]
 fn closed_predecessor_blocks_dependant() {
-    for kind_edge in [stack_edge, merge_first_edge] {
-        let closed = snapshot(
-            vec![
-                pr("parent", MultiplanPrStatus::Closed, None),
-                pr("child", MultiplanPrStatus::NotStarted, None),
-            ],
-            vec![kind_edge()],
-        );
+    let stack_members = snapshot(
+        vec![
+            stacked(pr("parent", MultiplanPrStatus::Closed, None), 0),
+            stacked(pr("child", MultiplanPrStatus::NotStarted, None), 1),
+        ],
+        vec![stack_edge()],
+    );
+    let independent = snapshot(
+        vec![
+            pr("parent", MultiplanPrStatus::Closed, None),
+            pr("child", MultiplanPrStatus::NotStarted, None),
+        ],
+        vec![merge_first_edge()],
+    );
+    for closed in [stack_members, independent] {
         assert_eq!(bucket_of(&closed, "child"), Some(MultiplanBucket::Waiting));
         assert_eq!(bucket_of(&closed, "parent"), None);
     }

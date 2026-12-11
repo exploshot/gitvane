@@ -1536,6 +1536,9 @@ impl Local {
             self.scheduler.clone(),
             Arc::clone(&self.gate),
             data_dir::app_data_dir()?,
+            &providers::device_key_vault::KeychainKeyVault::new(
+                workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT,
+            ),
         )?)
     }
 

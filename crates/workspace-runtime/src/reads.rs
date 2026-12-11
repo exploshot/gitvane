@@ -997,7 +997,33 @@ pub struct ReadServices {
     pub graph_cache: Option<Arc<GraphCacheService>>,
     pub graph_pages: Option<Arc<Mutex<git_engine::GraphPageStore>>>,
     pub history_index: Option<Arc<HistoryIndexService>>,
-    pub review_store: Option<Arc<store::SqlStore>>,
+    pub review_store: Option<ReviewStoreSource>,
+}
+
+#[derive(Clone)]
+pub struct ReviewStoreSource {
+    opened: Arc<std::sync::OnceLock<Arc<store::SqlStore>>>,
+    open: Arc<dyn Fn() -> Result<Arc<store::SqlStore>, Error> + Send + Sync>,
+}
+
+impl ReviewStoreSource {
+    pub fn ready(store: Arc<store::SqlStore>) -> Self {
+        Self::on_demand(move || Ok(Arc::clone(&store)))
+    }
+
+    pub fn on_demand(
+        open: impl Fn() -> Result<Arc<store::SqlStore>, Error> + Send + Sync + 'static,
+    ) -> Self {
+        Self { opened: Arc::default(), open: Arc::new(open) }
+    }
+
+    fn get(&self) -> Result<Arc<store::SqlStore>, Error> {
+        if let Some(store) = self.opened.get() {
+            return Ok(Arc::clone(store));
+        }
+        let store = (self.open)()?;
+        Ok(Arc::clone(self.opened.get_or_init(|| store)))
+    }
 }
 
 pub type ReadAttemptHook = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
@@ -1285,11 +1311,12 @@ fn history_index(services: &ReadServices) -> Result<&Arc<HistoryIndexService>, E
         .ok_or_else(|| Error::Ipc { detail: HISTORY_INDEX_UNAVAILABLE.to_string() })
 }
 
-fn review_store(services: &ReadServices) -> Result<&Arc<store::SqlStore>, Error> {
+fn review_store(services: &ReadServices) -> Result<Arc<store::SqlStore>, Error> {
     services
         .review_store
         .as_ref()
-        .ok_or_else(|| Error::Ipc { detail: REVIEW_STORE_UNAVAILABLE.to_string() })
+        .ok_or_else(|| Error::Ipc { detail: REVIEW_STORE_UNAVAILABLE.to_string() })?
+        .get()
 }
 
 fn validated(result: ReadResult, request: &ReadOperation) -> Result<ReadResult, Error> {
@@ -1355,7 +1382,7 @@ fn dispatch_read(
         ReadOperation::LocalReviewSnapshot { id } => {
             Ok(ReadResult::LocalReviewSnapshot(crate::local_review_quality::read_snapshot(
                 Path::new(path),
-                review_store(services)?,
+                &review_store(services)?,
                 &id,
             )?))
         }

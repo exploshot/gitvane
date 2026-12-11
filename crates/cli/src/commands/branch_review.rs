@@ -70,7 +70,10 @@ fn parse_verdict(text: &str) -> Result<ReviewVerdict, String> {
 fn review(target: &Target, branch: &str) -> Result<BranchReview, Failure> {
     let local = target.local()?;
     let store = std::sync::Arc::new(store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?);
-    Ok(BranchReview::open(store, &local.admission()?, branch)?)
+    let vault = std::sync::Arc::new(providers::device_key_vault::KeychainKeyVault::new(
+        workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT,
+    ));
+    Ok(BranchReview::open(store, vault, &local.admission()?, branch)?)
 }
 
 pub async fn run(command: BranchReviewCommand, target: &Target) -> Result<Output, Failure> {

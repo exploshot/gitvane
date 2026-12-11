@@ -1,10 +1,11 @@
-use providers::device_key_vault::KeychainKeyVault;
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, TeamLogHead};
-use team_docs::{AttributedGraph, ChangeId, DeviceId, DeviceKey, GraphOp, SignedChange, rejected};
+use team_docs::{
+    AttributedGraph, ChangeId, DeviceId, DeviceKey, GraphOp, KeyVault, SignedChange, rejected,
+};
 
-const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
+pub const LOCAL_DEVICE_ACCOUNT: &str = "local-device";
 const LOCAL_PEER: u64 = 1;
 const MAX_CHANGE_BYTES: usize = 1 << 20;
 
@@ -48,20 +49,16 @@ impl ChangeSummary {
     }
 }
 
-fn local_vault() -> KeychainKeyVault {
-    KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT)
-}
-
-fn read_local_key(store: &SqlStore) -> Result<DeviceKey> {
-    let (key, created) = DeviceKey::load_or_create_marked(&local_vault())?;
+fn read_local_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
+    let (key, created) = DeviceKey::load_or_create_marked(vault)?;
     if created {
         store::trust_device(store, &key.device_id().to_hex())?;
     }
     Ok(key)
 }
 
-pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
-    let key = read_local_key(store)?;
+pub fn local_device_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
+    let key = read_local_key(store, vault)?;
     let local = key.device_id().to_hex();
     if store::list_trusted_devices(store)?.contains(&local) {
         Ok(key)
@@ -73,12 +70,12 @@ pub fn local_device_key(store: &SqlStore) -> Result<DeviceKey> {
     }
 }
 
-pub fn device_identity(store: &SqlStore) -> Result<DeviceIdentity> {
-    Ok(DeviceIdentity { device_id: read_local_key(store)?.device_id().to_hex() })
+pub fn device_identity(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceIdentity> {
+    Ok(DeviceIdentity { device_id: read_local_key(store, vault)?.device_id().to_hex() })
 }
 
-pub fn trusted_devices(store: &SqlStore) -> Result<TrustedDevices> {
-    let local = device_identity(store)?.device_id;
+pub fn trusted_devices(store: &SqlStore, vault: &dyn KeyVault) -> Result<TrustedDevices> {
+    let local = device_identity(store, vault)?.device_id;
     Ok(TrustedDevices { local, trusted: store::list_trusted_devices(store)? })
 }
 
@@ -86,9 +83,9 @@ pub fn trust(store: &SqlStore, device_hex: &str) -> Result<()> {
     store::trust_device(store, &DeviceId::from_hex(device_hex)?.to_hex())
 }
 
-pub fn untrust(store: &SqlStore, device_hex: &str) -> Result<bool> {
+pub fn untrust(store: &SqlStore, vault: &dyn KeyVault, device_hex: &str) -> Result<bool> {
     let device = DeviceId::from_hex(device_hex)?.to_hex();
-    if let Some(key) = DeviceKey::load_existing(&local_vault())?
+    if let Some(key) = DeviceKey::load_existing(vault)?
         && key.device_id().to_hex() == device
     {
         return Err(Error::TeamDocumentDevice {
@@ -135,13 +132,14 @@ pub fn list_changes(store: &SqlStore, document: &str) -> Result<Vec<ChangeSummar
 
 pub fn revert_change(
     store: &SqlStore,
+    vault: &dyn KeyVault,
     document: &str,
     change_hex: &str,
     agent: Option<String>,
 ) -> Result<ChangeSummary> {
     let target = ChangeId::from_hex(change_hex)?;
     let (mut graph, head) = load_log(store, document)?;
-    let key = local_device_key(store)?;
+    let key = local_device_key(store, vault)?;
     let change = graph.revert(&key, agent, target)?;
     persist_change(store, &change, head)?;
     Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))
@@ -149,6 +147,7 @@ pub fn revert_change(
 
 pub fn edit_edge(
     store: &SqlStore,
+    vault: &dyn KeyVault,
     document: &str,
     from: &str,
     to: &str,
@@ -156,7 +155,7 @@ pub fn edit_edge(
     edit: EdgeEdit,
 ) -> Result<ChangeSummary> {
     let (mut graph, head) = load_log(store, document)?;
-    let key = local_device_key(store)?;
+    let key = local_device_key(store, vault)?;
     let ops = match edit {
         EdgeEdit::Link => {
             let present = graph.document().nodes();

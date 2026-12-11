@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use providers::contract::time::{Clock, SystemClock};
+use crate::local_review_quality::timestamp;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -12,7 +12,7 @@ use shared_types::{
 };
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
 use team_docs::{
-    CommentMeta, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
+    CommentMeta, KeyVault, NAME_SEPARATOR, ReviewState, ReviewThreadDocument, Schema, TeamDocument,
     ThreadAnchor, Threads,
 };
 
@@ -66,6 +66,7 @@ pub struct BranchReviewSnapshot {
 
 pub struct BranchReview {
     store: Arc<SqlStore>,
+    vault: Arc<dyn KeyVault + Send + Sync>,
     root: String,
     path: String,
     branch: String,
@@ -127,7 +128,7 @@ pub(crate) fn persist_scoped<S: Schema>(
 }
 
 fn human_meta() -> Result<CommentMeta> {
-    Ok(CommentMeta { created_at: SystemClock.unix_seconds()?, kind: LocalReviewAuthor::Human })
+    Ok(CommentMeta { created_at: timestamp()?, kind: LocalReviewAuthor::Human })
 }
 
 fn place_of(anchor: &ReviewAnchor) -> String {
@@ -189,7 +190,7 @@ fn commit_time_of(
 }
 
 fn digest_id(parts: &[&str]) -> Result<String> {
-    let stamp = SystemClock.unix_seconds()?.to_string();
+    let stamp = timestamp()?.to_string();
     let mut hasher = Sha256::new();
     for part in parts.iter().copied().chain(std::iter::once(stamp.as_str())) {
         hasher.update(part.as_bytes());
@@ -201,6 +202,7 @@ fn digest_id(parts: &[&str]) -> Result<String> {
 impl BranchReview {
     pub fn open(
         store: Arc<SqlStore>,
+        vault: Arc<dyn KeyVault + Send + Sync>,
         admission: &Arc<RepositoryAdmission>,
         branch: &str,
     ) -> Result<Self> {
@@ -216,7 +218,7 @@ impl BranchReview {
         let root = store::branch_review_root(&store, &path, branch, || {
             git_engine::first_parent_root(&path, &format!("{BRANCH_REF_PREFIX}{branch}"))
         })?;
-        Ok(Self { store, root, path, branch: branch.to_owned() })
+        Ok(Self { store, vault, root, path, branch: branch.to_owned() })
     }
 
     pub fn head(&self) -> Result<String> {
@@ -521,7 +523,7 @@ impl BranchReview {
     }
 
     fn reviewer(&self) -> Result<String> {
-        Ok(device_identity(&self.store)?.device_id)
+        Ok(device_identity(&self.store, self.vault.as_ref())?.device_id)
     }
 
     fn scope(&self) -> ReviewScope {

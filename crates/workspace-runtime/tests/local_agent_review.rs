@@ -128,6 +128,32 @@ fn settlement(
     }
 }
 
+fn advance_head(path: &str, record: &git_engine::LocalPullRequest) {
+    let id = LocalPullRequestId::parse(ID).expect("id");
+    let OpenLocalPullRequestOutcome::Found(current) =
+        open_local_pull_request(path, &id).expect("PR")
+    else {
+        panic!("PR missing")
+    };
+    let repository = Repository::open(path).expect("repository");
+    let next_head = commit(
+        &repository,
+        Some(Oid::from_str(&record.head_oid).expect("head")),
+        "keep\nadvanced\n",
+    );
+    let advanced = git_engine::advance_local_pull_request_head(
+        path,
+        &AdvanceLocalPullRequestHeadRequest {
+            id,
+            expected_revision_oid: current.revision_oid,
+            head: next_head.to_string(),
+        },
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("advance");
+    assert!(matches!(advanced, AdvanceLocalPullRequestHeadOutcome::Advanced(_)));
+}
+
 #[tokio::test]
 async fn generated_review_prompt_passes_agent_run_input_validation() {
     let (_directory, path, record) = fixture();
@@ -472,6 +498,7 @@ async fn rejection_requires_the_pinned_pr_to_exist_at_the_expected_revision() {
         .expect("thread"),
         LocalAgentSuggestionOutcome::Accepted
     ));
+    advance_head(&path, &record);
     assert!(matches!(
         settle_admitted_local_agent_suggestion(&store, &path, &request).await.expect("stale"),
         LocalAgentSuggestionOutcome::Unavailable(LocalAgentReviewAvailability::RevisionChanged)
@@ -563,6 +590,7 @@ async fn fake_reviewer_pins_revision_and_accepts_only_validated_suggestion() {
         &threads[0].comments[0].author,
         shared_types::LocalReviewAuthor::Agent { .. }
     ));
+    advance_head(&path, &record);
     let stale = start_local_agent_review(&fake, &store, request).await.expect("stale review");
     assert!(matches!(
         stale,
@@ -772,7 +800,12 @@ async fn local_review_reads_complete_while_a_mutation_holds_the_repository() {
                 execute_read(
                     scope,
                     &scheduler,
-                    ReadServices { review_store: Some(review_store), ..ReadServices::default() },
+                    ReadServices {
+                        review_store: Some(workspace_runtime::reads::ReviewStoreSource::ready(
+                            review_store,
+                        )),
+                        ..ReadServices::default()
+                    },
                     path,
                     operation,
                     None,

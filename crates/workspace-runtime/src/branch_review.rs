@@ -73,6 +73,16 @@ fn split_anchor(anchor: &str) -> Result<(&str, &str)> {
         .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord })
 }
 
+fn readable_text(
+    reader: &git_engine::RevisionBlobReader<'_>,
+    path: &str,
+) -> Result<Option<String>> {
+    match reader.read_blob_text(path) {
+        Err(Error::Validation { .. }) => Ok(None),
+        other => other,
+    }
+}
+
 fn digest_id(parts: &[&str]) -> Result<String> {
     let stamp = SystemClock.unix_seconds()?.to_string();
     let mut hasher = Sha256::new();
@@ -116,32 +126,34 @@ impl BranchReview {
         let source = git_engine::RevisionBlobSource::open(&self.path)?;
         let head_reader = source.revision(&head)?;
         for thread in document.threads()? {
-            let current = thread
+            let anchors = thread
                 .anchors
                 .iter()
                 .map(|anchor| split_anchor(anchor))
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .find(|(bound, _)| *bound == head)
-                .map(|(_, place)| place.to_owned());
-            let place = match current {
-                Some(place) => place,
+                .collect::<Result<Vec<_>>>()?;
+            let place = match anchors.iter().find(|(bound, _)| *bound == head) {
+                Some((_, place)) => (*place).to_owned(),
                 None => {
-                    let first = thread.anchors.first().ok_or(Error::TeamDocument {
-                        reason: TeamDocumentRejection::MalformedRecord,
-                    })?;
-                    let (bound, place) = split_anchor(first)?;
-                    if !source.has_commit(bound)? {
+                    let mut available = None;
+                    for (bound, place) in &anchors {
+                        if source.has_commit(bound)? {
+                            available = Some((*bound, *place));
+                            break;
+                        }
+                    }
+                    let Some((bound, place)) = available else {
                         stale_threads += 1;
                         continue;
-                    }
+                    };
                     let Some(moved) = self.reconcile(&source, &head_reader, &head, bound, place)?
                     else {
                         outdated_threads += 1;
                         continue;
                     };
-                    document
-                        .reanchor_thread(&thread.id, &format!("{head}{ANCHOR_SEPARATOR}{moved}"))?;
+                    document.add_thread_anchor(
+                        &thread.id,
+                        &format!("{head}{ANCHOR_SEPARATOR}{moved}"),
+                    )?;
                     reanchored_threads += 1;
                     moved
                 }
@@ -191,8 +203,11 @@ impl BranchReview {
     ) -> Result<Option<String>> {
         let malformed = || Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord };
         let (path, line) = place.rsplit_once(ANCHOR_SEPARATOR).ok_or_else(malformed)?;
-        let line: u32 = line.parse().map_err(|_| malformed())?;
-        let Some(text) = source.revision(bound)?.read_blob_text(path)? else {
+        let line: u64 = line.parse().map_err(|_| malformed())?;
+        let Ok(line) = u32::try_from(line) else {
+            return Ok(None);
+        };
+        let Some(text) = readable_text(&source.revision(bound)?, path)? else {
             return Ok(None);
         };
         let previous = git_engine::RevisionText::from_text(&text)?;
@@ -211,8 +226,7 @@ impl BranchReview {
             Err(Error::ReviewAnchor { .. }) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let next = head_reader
-            .read_blob_text(path)?
+        let next = readable_text(head_reader, path)?
             .map(|text| git_engine::RevisionText::from_text(&text))
             .transpose()?;
         let transition = shared_types::HeadTransition {

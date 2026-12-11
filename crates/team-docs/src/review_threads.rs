@@ -70,15 +70,9 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
-    pub fn reanchor_thread(&self, thread: &str, anchor: &str) -> Result<()> {
+    pub fn add_thread_anchor(&self, thread: &str, anchor: &str) -> Result<()> {
         require_identifier(thread)?;
         require_text(anchor)?;
-        for key in self.keys(THREADS) {
-            let [id, _] = split::<2>(&key)?;
-            if id == thread {
-                self.remove(THREADS, &key)?;
-            }
-        }
         self.put(THREADS, &join(&[thread, anchor]))?;
         self.commit();
         Ok(())

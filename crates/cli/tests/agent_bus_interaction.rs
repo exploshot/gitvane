@@ -734,6 +734,7 @@ async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient()
         launch,
     )
     .expect("GUI run services")
+    .with_history_root(root.clone())
     .with_mcp_host(Arc::new(InProcessMcpHost))
     .with_bus(gui.clone())
     .with_runner_for_test(Arc::new(DoorbellRunner { revisions }));

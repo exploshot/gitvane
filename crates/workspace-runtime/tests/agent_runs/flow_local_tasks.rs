@@ -887,7 +887,8 @@ async fn list_retirement_and_restart_reconciliation_are_idempotent() {
         DEFAULT_RUN_CAPACITY,
         launch_without_explicit_profile(),
     )
-    .expect("restarted services");
+    .expect("restarted services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
     restarted.reconcile().await.expect("restart reconciliation");
     restarted.reconcile().await.expect("repeated reconciliation");
     let after = fixture.store.get_agent_run(idle.run_id).await.expect("unchanged settled row");
@@ -987,7 +988,8 @@ async fn restart_reconciliation_retires_linked_idle_without_prior_read() {
         DEFAULT_RUN_CAPACITY,
         launch_without_explicit_profile(),
     )
-    .expect("restarted services");
+    .expect("restarted services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
     let report = restarted.reconcile().await.expect("restart reconciliation");
     assert!(report.examined >= 1);
     let retired = fixture.store.get_agent_run(idle.run_id).await.expect("settled row").run;

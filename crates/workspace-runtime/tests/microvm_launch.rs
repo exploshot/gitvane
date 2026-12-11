@@ -705,6 +705,7 @@ async fn assert_micro_vm_lifecycle(
         launch,
     )
     .expect("run services")
+    .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(runner_trait);
     assert_eq!(
         services.select_runner(IsolationClass::MicroVm).expect("VM runner").isolation(),

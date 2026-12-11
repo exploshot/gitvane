@@ -912,6 +912,7 @@ async fn unread_prior_attempt_output_refuses_resume_after_restart() {
             fixture.launch.clone(),
         )
         .expect("restarted services")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(DirectProcessRunner::new(
             Arc::clone(&fixture.leases),
             Arc::clone(&fixture.store),
@@ -1057,6 +1058,7 @@ async fn unconfirmed_start_retains_output_capacity_without_safe_recovery() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(ProvenDeadRunner {
             direct: DirectProcessRunner::new(
                 Arc::clone(&fixture.leases),
@@ -1114,6 +1116,7 @@ async fn cancelled_resume_before_transition_leaves_paused_capacity_free() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(DirectProcessRunner::new(
             Arc::clone(&fixture.leases),
             Arc::clone(&fixture.store),
@@ -1158,6 +1161,7 @@ async fn cancelled_resume_after_transition_recovers_queued_reservation() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(ProvenDeadRunner {
             direct: DirectProcessRunner::new(
                 Arc::clone(&fixture.leases),
@@ -1218,6 +1222,7 @@ async fn cancelled_resume_requeues_when_runner_has_no_recovery_record() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(RunnerLostRecoveryRunner {
             direct: DirectProcessRunner::new(
                 Arc::clone(&fixture.leases),
@@ -1928,7 +1933,8 @@ async fn restart_without_verified_artifact_reference_refuses_replay() {
             DEFAULT_RUN_CAPACITY,
             fixture.launch.clone(),
         )
-        .expect("restarted services");
+        .expect("restarted services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         assert!(matches!(
             restarted.read_validated_output(run.run_id).await,
             Err(Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } })

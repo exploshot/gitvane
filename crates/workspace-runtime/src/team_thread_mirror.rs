@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::provider::ProviderReviewComment;
@@ -7,6 +8,8 @@ use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_sn
 use team_docs::{ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin};
 
 const THREAD_DOCUMENT_PREFIX: &str = "pr-threads";
+const MAX_THREAD_BYTES: usize = 1_048_576;
+const MAX_SNAPSHOT_BYTES: usize = 16_777_216;
 
 pub fn thread_document_name(key: &PullRequestSnapshotKey) -> String {
     format!("{THREAD_DOCUMENT_PREFIX}/{}/{}", key.provider_repository_id, key.number)
@@ -50,38 +53,84 @@ pub fn provider_threads(
         .collect()
 }
 
-pub async fn load_thread_document(
-    store: &SqlStore,
-    key: &PullRequestSnapshotKey,
-) -> Result<ThreadDocument> {
-    let name = thread_document_name(key);
-    let document = ThreadDocument::new(fresh_team_document_peer()?)?;
-    for update in list_team_changes(store, &name)? {
-        document.merge(&update)?;
+fn require_bounded(threads: &[ProviderThread]) -> Result<()> {
+    let mut snapshot_bytes = 0usize;
+    for thread in threads {
+        let thread_bytes = thread_size(thread);
+        if thread_bytes > MAX_THREAD_BYTES {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadTooLarge });
+        }
+        snapshot_bytes = snapshot_bytes.saturating_add(thread_bytes);
     }
-    Ok(document)
+    if snapshot_bytes > MAX_SNAPSHOT_BYTES {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::SnapshotTooLarge });
+    }
+    Ok(())
 }
 
-pub fn persist_thread_document(
-    store: &SqlStore,
+fn thread_size(thread: &ProviderThread) -> usize {
+    let comments: usize = thread
+        .comments
+        .iter()
+        .map(|comment| {
+            comment.author.len()
+                + comment.body.len()
+                + comment.external_id.as_ref().map_or(0, String::len)
+        })
+        .sum();
+    comments
+        + thread.path.as_ref().map_or(0, String::len)
+        + thread.origin.provider.len()
+        + thread.origin.thread_id.len()
+}
+
+fn blocking_failed(_: tokio::task::JoinError) -> Error {
+    Error::TeamDocument { reason: TeamDocumentRejection::BlockingTaskFailed }
+}
+
+pub async fn load_thread_document(
+    store: &Arc<SqlStore>,
     key: &PullRequestSnapshotKey,
-    document: &ThreadDocument,
-) -> Result<()> {
+) -> Result<ThreadDocument> {
+    let store = Arc::clone(store);
     let name = thread_document_name(key);
-    merge_team_snapshot(store, &name, |stored| {
-        for update in stored {
-            document.merge(update)?;
+    tokio::task::spawn_blocking(move || {
+        let document = ThreadDocument::new(fresh_team_document_peer()?)?;
+        for update in list_team_changes(&store, &name)? {
+            document.merge(&update)?;
         }
-        document.snapshot()
+        Ok(document)
     })
+    .await
+    .map_err(blocking_failed)?
+}
+
+pub async fn persist_thread_document(
+    store: &Arc<SqlStore>,
+    key: &PullRequestSnapshotKey,
+    document: ThreadDocument,
+) -> Result<()> {
+    let store = Arc::clone(store);
+    let name = thread_document_name(key);
+    tokio::task::spawn_blocking(move || {
+        merge_team_snapshot(&store, &name, |stored| {
+            for update in stored {
+                document.merge(update)?;
+            }
+            document.snapshot()
+        })
+    })
+    .await
+    .map_err(blocking_failed)?
 }
 
 pub async fn mirror_pull_request_threads(
-    store: &SqlStore,
+    store: &Arc<SqlStore>,
     key: &PullRequestSnapshotKey,
     threads: &[ProviderThread],
 ) -> Result<()> {
+    require_bounded(threads)?;
     let document = load_thread_document(store, key).await?;
     document.mirror_provider(threads)?;
-    persist_thread_document(store, key, &document)
+    persist_thread_document(store, key, document).await
 }

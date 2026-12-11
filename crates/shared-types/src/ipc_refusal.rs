@@ -1665,6 +1665,7 @@ pub enum IpcReviewRepositoryRefusal {
     CorruptRepository,
     PreparationPanicked,
     StorageUnavailable,
+    PinnedQuotaExceeded,
     OverBudget { resource: IpcReviewRepositoryBudget },
 }
 
@@ -1692,6 +1693,9 @@ impl From<&shared_errors::ReviewRepositoryRejection> for IpcReviewRepositoryRefu
             }
             shared_errors::ReviewRepositoryRejection::StorageUnavailable => {
                 Self::StorageUnavailable
+            }
+            shared_errors::ReviewRepositoryRejection::PinnedQuotaExceeded => {
+                Self::PinnedQuotaExceeded
             }
             shared_errors::ReviewRepositoryRejection::OverBudget { resource } => {
                 Self::OverBudget { resource: resource.into() }

@@ -17,6 +17,7 @@ use crate::engine::{
 use crate::error::store_err;
 use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_repository};
 
+const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
 const INVALID_BODY_KEY: &str = "snapshot body key is shorter than its manifest prefix";
 
 pub trait SnapshotBody: Serialize + DeserializeOwned {
@@ -145,6 +146,33 @@ impl SqlStore {
             }
             Ok((writes, pruned))
         })
+    }
+
+    pub async fn pull_request_snapshot_body_bytes(
+        &self,
+        key: PullRequestSnapshotKey,
+    ) -> Result<u64> {
+        require_repository(&key.provider_repository_id)?;
+        let durable = self.durable_handle();
+        self.read(move || {
+            let snapshot = durable.snapshot()?;
+            let prefix = manifest_key(&key);
+            let mut bytes = 0u64;
+            for keyspace in [
+                &PULL_REQUEST_SNAPSHOT_COMMENTS,
+                &PULL_REQUEST_SNAPSHOT_CHECKS,
+                &PULL_REQUEST_SNAPSHOT_FILES,
+                &PULL_REQUEST_SNAPSHOT_COMMITS,
+            ] {
+                for (_, record) in snapshot.scan_prefix(keyspace, &prefix)? {
+                    bytes = bytes.checked_add(record.value.len() as u64).ok_or_else(|| {
+                        Error::Validation { reason: BODY_BYTES_OVERFLOW.to_owned() }
+                    })?;
+                }
+            }
+            Ok(bytes)
+        })
+        .await
     }
 
     pub async fn read_pull_request_snapshot_bodies<T: SnapshotBody + Send + 'static>(

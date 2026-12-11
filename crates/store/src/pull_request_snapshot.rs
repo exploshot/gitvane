@@ -133,6 +133,21 @@ impl SqlStore {
         .await
     }
 
+    pub async fn list_all_pull_request_snapshots(
+        &self,
+    ) -> Result<Vec<PullRequestSnapshotManifest>> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            Ok(durable
+                .snapshot()?
+                .scan_prefix(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &RecordKey::new())?
+                .into_iter()
+                .map(|(_, record)| record.value)
+                .collect())
+        })
+        .await
+    }
+
     pub async fn list_pull_request_snapshots(
         &self,
         provider_repository_id: String,

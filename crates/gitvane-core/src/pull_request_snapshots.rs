@@ -20,6 +20,7 @@ use workspace_runtime::pull_request_snapshot::{
 use crate::cli_provider::{HeadlessConnection, LinkedAccount};
 use crate::provider_adapter::Adapter;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
+use crate::snapshot_quota::pinned_review_keys;
 use crate::stack_submission::SubmissionConnection;
 
 const MAX_SNAPSHOT_PAGES: usize = 100;
@@ -52,6 +53,7 @@ pub async fn sync_pull_request_impl(
     let repository = linked.cached_repository(&target.store).await?;
     let adapter = target.connection.adapter();
     let source = AdapterSnapshotSource {
+        store: Arc::clone(&target.store),
         repository_identity: linked.repository_identity(&target.store, &target.connection).await?,
         review_identity: managed_review_identity(adapter, &linked.account, &repository)?,
         login: linked.account.login.clone().ok_or(Error::ReviewRepository {
@@ -73,6 +75,7 @@ pub async fn sync_pull_request_impl(
 }
 
 struct AdapterSnapshotSource {
+    store: Arc<store::SqlStore>,
     connection: Arc<HeadlessConnection>,
     repository_identity: identity::RepositoryIdentity,
     review_identity: ReviewRepositoryIdentity,
@@ -177,9 +180,10 @@ impl AdapterSnapshotSource {
             .review_repository_credentials(&self.review_identity, &self.login)
             .await?;
         let app_data_dir = self.app_data_dir.clone();
+        let protected = pinned_review_keys(&self.store).await?;
         tokio::task::spawn_blocking(move || {
             let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
-            let control = git_engine::ManagedReviewControl::new();
+            let control = git_engine::ManagedReviewControl::new().with_protected(protected);
             let lease = git_engine::ensure_managed_review_repository(
                 &root,
                 &request,

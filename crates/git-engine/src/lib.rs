@@ -525,7 +525,7 @@ pub use stack_export_projection::{
 pub use managed_review::{
     ManagedReviewControl, ManagedReviewKey, ManagedReviewLease, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot, ensure_managed_review_repository,
-    open_managed_review_repository,
+    managed_review_repository_bytes, open_managed_review_repository,
 };
 #[cfg(unix)]
 pub use managed_review_commits::managed_review_commit_nodes;

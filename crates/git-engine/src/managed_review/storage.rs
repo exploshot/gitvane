@@ -117,11 +117,16 @@ pub(super) fn mark_analysis(path: &Path, directory: &OwnedFd) -> Result<()> {
     File::from(fd).set_modified(SystemTime::now()).map_err(storage)
 }
 
-pub(super) fn reserve(root: &ManagedReviewRoot, target: &ManagedReviewKey) -> Result<()> {
+pub(super) fn reserve(
+    root: &ManagedReviewRoot,
+    target: &ManagedReviewKey,
+    protected: &BTreeSet<ManagedReviewKey>,
+) -> Result<()> {
     let mut charged = STAGING_RESERVATION_BYTES;
     let mut repositories = 1;
     let mut preparations = 1;
     let mut candidates = Vec::new();
+    let mut protected_charged = false;
     for hostname in names(&root.directory)? {
         validate_host(&hostname)?;
         let host = child_directory(&root.directory, &hostname, false)?;
@@ -173,6 +178,10 @@ pub(super) fn reserve(root: &ManagedReviewRoot, target: &ManagedReviewKey) -> Re
             let measured = usage(&directory)?;
             charged =
                 charged.checked_add(measured.bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
+            if protected.contains(&key) {
+                protected_charged = true;
+                continue;
+            }
             let Some(activity) = eviction_lease(&directory)? else {
                 continue;
             };
@@ -195,6 +204,7 @@ pub(super) fn reserve(root: &ManagedReviewRoot, target: &ManagedReviewKey) -> Re
     candidates.sort_by(|left, right| {
         left.analyzed.cmp(&right.analyzed).then_with(|| left.path.cmp(&right.path))
     });
+    let mut evictions = Vec::new();
     for candidate in candidates {
         if charged <= MAX_SANDBOX_BYTES
             && repositories <= MAX_SANDBOX_REPOSITORIES
@@ -202,20 +212,27 @@ pub(super) fn reserve(root: &ManagedReviewRoot, target: &ManagedReviewKey) -> Re
         {
             continue;
         }
-        contained(root, &candidate.path, &candidate.directory)?;
-        verify_binding(&candidate.path, candidate.lock.descriptor())?;
-        usage_cache::invalidate(&candidate.path)?;
-        let mut measured = DiskUsage { bytes: 0, entries: 0 };
-        scan(&candidate.directory, 0, &mut measured, true)?;
-        unlinkat(&candidate.host, candidate.name.as_str(), AtFlags::REMOVEDIR).map_err(storage)?;
         charged = charged.checked_sub(candidate.bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
         repositories -= 1;
+        evictions.push(candidate);
+    }
+    if protected_charged && (charged > MAX_SANDBOX_BYTES || repositories > MAX_SANDBOX_REPOSITORIES)
+    {
+        return Err(refused(Rejection::PinnedQuotaExceeded));
     }
     if charged > MAX_SANDBOX_BYTES {
         return Err(budget(Budget::DiskBytes));
     }
     if repositories > MAX_SANDBOX_REPOSITORIES {
         return Err(budget(Budget::RepositoryCount));
+    }
+    for candidate in evictions {
+        contained(root, &candidate.path, &candidate.directory)?;
+        verify_binding(&candidate.path, candidate.lock.descriptor())?;
+        usage_cache::invalidate(&candidate.path)?;
+        let mut measured = DiskUsage { bytes: 0, entries: 0 };
+        scan(&candidate.directory, 0, &mut measured, true)?;
+        unlinkat(&candidate.host, candidate.name.as_str(), AtFlags::REMOVEDIR).map_err(storage)?;
     }
     Ok(())
 }

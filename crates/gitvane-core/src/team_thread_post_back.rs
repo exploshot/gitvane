@@ -3,7 +3,7 @@ use std::sync::Arc;
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
 use sha2::{Digest, Sha256};
-use shared_errors::Error;
+use shared_errors::{Error, TeamDocumentRejection};
 use shared_types::outbox::{
     OutboxAnchorResolution, OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport,
 };
@@ -125,6 +125,15 @@ pub async fn open_local_thread(
     line: u64,
     body: String,
 ) -> Result<String, Error> {
+    if path.is_empty() {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::EmptyThreadPath });
+    }
+    if body.is_empty() {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::EmptyThreadBody });
+    }
+    if line == 0 {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::ThreadLineZero });
+    }
     if path.len() > MAX_PATH_BYTES || line > MAX_LINE || body.len() > MAX_BODY_BYTES {
         return Err(Error::Validation { reason: THREAD_FIELD_TOO_LARGE.to_owned() });
     }

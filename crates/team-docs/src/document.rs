@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 use loro::{ExportMode, LoroDoc, LoroError};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
-use crate::{Multiplan, ReadMarks, ReviewState, Threads, rejected};
+use crate::{Multiplan, ReadMarks, ReviewState, ThreadDocument, Threads, rejected};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -20,10 +20,17 @@ pub enum TeamDocumentKind {
     ReadMarks,
     ReviewState,
     Multiplan,
+    PullRequestThreads,
 }
 
 impl TeamDocumentKind {
-    pub const ALL: [Self; 4] = [Self::Threads, Self::ReadMarks, Self::ReviewState, Self::Multiplan];
+    pub const ALL: [Self; 5] = [
+        Self::Threads,
+        Self::ReadMarks,
+        Self::ReviewState,
+        Self::Multiplan,
+        Self::PullRequestThreads,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -31,6 +38,7 @@ impl TeamDocumentKind {
             Self::ReadMarks => "read_marks",
             Self::ReviewState => "review_state",
             Self::Multiplan => "multiplan",
+            Self::PullRequestThreads => "pull_request_threads",
         }
     }
 
@@ -40,6 +48,7 @@ impl TeamDocumentKind {
             Self::ReadMarks => "read-marks",
             Self::ReviewState => "branch-review-state",
             Self::Multiplan => "multiplan",
+            Self::PullRequestThreads => "pr-threads",
         }
     }
 
@@ -56,6 +65,7 @@ impl TeamDocumentKind {
             Self::ReadMarks => Box::new(TeamDocument::<ReadMarks>::new(peer)?),
             Self::ReviewState => Box::new(TeamDocument::<ReviewState>::new(peer)?),
             Self::Multiplan => Box::new(TeamDocument::<Multiplan>::new(peer)?),
+            Self::PullRequestThreads => Box::new(ThreadDocument::new(peer)?),
         })
     }
 }

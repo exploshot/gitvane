@@ -60,4 +60,10 @@ pub enum TeamDocumentRejection {
     InvalidEntry,
     #[error("team document ref could not be read")]
     UnreadableRef,
+    #[error("team thread path is empty")]
+    EmptyThreadPath,
+    #[error("team thread body is empty")]
+    EmptyThreadBody,
+    #[error("team thread line starts at 1")]
+    ThreadLineZero,
 }

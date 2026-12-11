@@ -5,14 +5,19 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use shared_types::provider::ProviderReviewComment;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use store::{SqlStore, fresh_team_document_peer, list_team_changes, merge_team_snapshot};
-use team_docs::{ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin};
+use team_docs::{ProviderThread, TeamDocumentKind, ThreadComment, ThreadDocument, ThreadOrigin};
 
-const THREAD_DOCUMENT_PREFIX: &str = "pr-threads";
+use crate::branch_review::scoped_document_name;
+
 const MAX_THREAD_BYTES: usize = 1_048_576;
 const MAX_SNAPSHOT_BYTES: usize = 16_777_216;
 
 pub fn thread_document_name(key: &PullRequestSnapshotKey) -> String {
-    format!("{THREAD_DOCUMENT_PREFIX}/{}/{}", key.provider_repository_id, key.number)
+    scoped_document_name(
+        TeamDocumentKind::PullRequestThreads.document_prefix(),
+        &key.provider_repository_id,
+        &key.number.to_string(),
+    )
 }
 
 pub fn provider_threads(

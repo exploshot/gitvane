@@ -2,6 +2,8 @@ use loro::{ExportMode, LoroDoc, LoroError, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
+use crate::document::ReplicaDocument;
+
 const PROVIDER_THREADS: &str = "provider_threads";
 const LOCAL_THREADS: &str = "local_threads";
 const POSTED_LOCAL_THREADS: &str = "posted_local_threads";
@@ -59,6 +61,23 @@ fn text(value: ValueOrContainer) -> Option<String> {
     match value.into_value() {
         Ok(LoroValue::String(text)) => Some(text.to_string()),
         _ => None,
+    }
+}
+
+impl ReplicaDocument for ThreadDocument {
+    fn merge(&self, bytes: &[u8]) -> Result<()> {
+        ThreadDocument::merge(self, bytes)
+    }
+
+    fn snapshot(&self) -> Result<Vec<u8>> {
+        ThreadDocument::snapshot(self)
+    }
+
+    fn record_count(&self) -> usize {
+        [PROVIDER_THREADS, LOCAL_THREADS, POSTED_LOCAL_THREADS]
+            .into_iter()
+            .map(|container| self.doc.get_map(container).len())
+            .sum()
     }
 }
 

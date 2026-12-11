@@ -731,7 +731,7 @@ fn inventory_fence(captured: &CapturedReview) -> ReviewInventoryFence {
 
 async fn prepare_repository(
     app_data_dir: PathBuf,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     target: &ReviewTarget,
     scope: &ReviewAnalysisScope,
     connection: &Connection,
@@ -776,7 +776,9 @@ async fn prepare_repository(
     let prepare_request = request.clone();
     let prepare_cancellation = cancellation.cloned();
     let protected = crate::snapshot_quota::pinned_review_keys(store).await?;
+    let settings_store = Arc::clone(store);
     let lease = tokio::task::spawn_blocking(move || {
+        let quota_bytes = crate::snapshot_quota::offline_quota_bytes(&settings_store)?;
         let control = match prepare_cancellation {
             Some(cancellation) => {
                 git_engine::ManagedReviewControl::with_checkpoint(Arc::new(move || {
@@ -785,7 +787,8 @@ async fn prepare_repository(
             }
             None => git_engine::ManagedReviewControl::new(),
         }
-        .with_protected(protected);
+        .with_protected(protected)
+        .with_sandbox_quota(quota_bytes);
         git_engine::ensure_managed_review_repository(
             &prepare_root,
             &prepare_request,

@@ -28,6 +28,15 @@ pub enum OutboxConflictReason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum OutboxAnchorResolution {
+    ReAnchor,
+    SendAsGeneral,
+}
+
+const NOT_AN_ANCHORED_REPLY: &str = "only an anchored reply can be re-anchored or sent as general";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum OutboxState {
     Queued,
     Sending,
@@ -110,6 +119,37 @@ impl OutboxOperation {
             | Self::Reply(_)
             | Self::ResolveThread(_)
             | Self::ReviewDraft { .. } => false,
+        }
+    }
+
+    pub fn resolve_anchor(
+        self,
+        resolution: OutboxAnchorResolution,
+        current_head: &str,
+    ) -> shared_errors::Result<Self> {
+        let Self::Reply(request) = self else {
+            return Err(shared_errors::Error::Validation {
+                reason: NOT_AN_ANCHORED_REPLY.to_owned(),
+            });
+        };
+        Ok(match resolution {
+            OutboxAnchorResolution::ReAnchor => Self::Reply(ProviderReplyRequest {
+                expected_head: current_head.to_owned(),
+                ..request
+            }),
+            OutboxAnchorResolution::SendAsGeneral => Self::Comment(ProviderIssueCommentRequest {
+                repository: request.repository,
+                number: request.number,
+                body: request.body,
+            }),
+        })
+    }
+
+    pub fn thread_id(&self) -> Option<&str> {
+        match self {
+            Self::Reply(request) => Some(&request.thread_id),
+            Self::ResolveThread(request) => Some(&request.thread_id),
+            _ => None,
         }
     }
 

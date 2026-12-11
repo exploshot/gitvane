@@ -124,6 +124,7 @@ pub const fn setting_copy(id: SettingId) -> SettingCopy {
         SettingId::GraphNodeLimit => setting("Graph node limit", "Commits kept in a graph snapshot.", "Graph", ""),
         SettingId::RefreshIntervalMs => setting("Refresh interval", "Delay between status refreshes.", "Refresh", ""),
         SettingId::ReconciliationIntervalMs => setting("Reconciliation interval", "Delay between full reconciliations.", "Refresh", ""),
+        SettingId::OfflineQuotaBytes => setting("Offline storage quota", "Disk budget of offline pull request snapshots.", "Offline", "disk space snapshots"),
         SettingId::KeyboardBindings => setting("Shortcuts", "Chord bound to each shortcut id.", "Shortcuts", "hotkeys keybindings chords"),
         SettingId::ReviewerCli => setting("Reviewer CLI", "Agent CLI for review runs.", "Agent CLIs", ""),
         SettingId::FeatureCli => setting("Feature CLI", "Agent CLI for feature runs.", "Agent CLIs", ""),

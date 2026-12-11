@@ -49,7 +49,7 @@ pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TREE_ENTRIES: usize = 100_000;
 pub const MAX_TREE_DEPTH: usize = 64;
 pub const MAX_REPOSITORY_BYTES: u64 = 512 * 1024 * 1024;
-pub const MAX_SANDBOX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub const MAX_SANDBOX_BYTES: u64 = shared_types::durable::DEFAULT_OFFLINE_QUOTA_BYTES;
 pub const MAX_SANDBOX_REPOSITORIES: usize = 32;
 pub const MAX_ACTIVE_PREPARATIONS: usize = 2;
 pub const FETCH_DEADLINE: Duration = Duration::from_secs(120);
@@ -284,6 +284,7 @@ pub struct ManagedReviewControl {
     checkpoint: Option<Arc<dyn Fn() -> Result<()> + Send + Sync>>,
     progress: Arc<Mutex<ManagedReviewTransferProgress>>,
     protected: Arc<BTreeSet<ManagedReviewKey>>,
+    sandbox_bytes: u64,
 }
 impl Default for ManagedReviewControl {
     fn default() -> Self {
@@ -298,6 +299,7 @@ impl ManagedReviewControl {
             deadline: Instant::now() + FETCH_DEADLINE,
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
             protected: Arc::default(),
+            sandbox_bytes: MAX_SANDBOX_BYTES,
         }
     }
     pub fn with_deadline(deadline: Instant) -> Self {
@@ -307,6 +309,7 @@ impl ManagedReviewControl {
             deadline: deadline.min(Instant::now() + FETCH_DEADLINE),
             progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
             protected: Arc::default(),
+            sandbox_bytes: MAX_SANDBOX_BYTES,
         }
     }
     pub fn with_checkpoint(checkpoint: Arc<dyn Fn() -> Result<()> + Send + Sync>) -> Self {
@@ -314,6 +317,9 @@ impl ManagedReviewControl {
     }
     pub fn with_protected(self, protected: BTreeSet<ManagedReviewKey>) -> Self {
         Self { protected: Arc::new(protected), ..self }
+    }
+    pub fn with_sandbox_quota(self, sandbox_bytes: u64) -> Self {
+        Self { sandbox_bytes, ..self }
     }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
@@ -776,7 +782,7 @@ fn prepare(
         verify_binding(&root.path, &root.directory)?;
         let host = child_directory(&root.directory, request.key.host(), true)?;
         if !exists(&host, request.key.remote_id())? {
-            storage::reserve(root, &request.key, &control.protected)?;
+            storage::reserve(root, &request.key, &control.protected, control.sandbox_bytes)?;
         }
         let directory = child_directory(&host, request.key.remote_id(), true)?;
         verify_binding(&path, &directory)?;
@@ -807,7 +813,7 @@ fn prepare(
         return lease(root, path, directory);
     }
     let root_lock = Lock::acquire(&root.directory, control)?;
-    storage::reserve(root, &request.key, &control.protected)?;
+    storage::reserve(root, &request.key, &control.protected, control.sandbox_bytes)?;
     let stage = child_directory(&host, &stage_name, true)?;
     let stage_path = root.path.join(request.key.host()).join(&stage_name);
     drop(root_lock);

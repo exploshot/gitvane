@@ -139,6 +139,9 @@ pub const DEFAULT_REFRESH_INTERVAL_MS: u32 = 15_000;
 pub const MIN_RECONCILIATION_INTERVAL_MS: u32 = 15_000;
 pub const MAX_RECONCILIATION_INTERVAL_MS: u32 = 300_000;
 pub const DEFAULT_RECONCILIATION_INTERVAL_MS: u32 = 60_000;
+pub const MIN_OFFLINE_QUOTA_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+pub const MAX_OFFLINE_QUOTA_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+pub const DEFAULT_OFFLINE_QUOTA_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const INVALID_PERFORMANCE: &str = "performance setting is outside its allowed range";
 const INVALID_KEYBOARD_BINDING: &str = "invalid keyboard shortcut binding";
 const MIN_FUNCTION_KEY: u8 = 1;
@@ -151,6 +154,7 @@ pub struct PerformanceSettings {
     pub graph_node_limit: u32,
     pub refresh_interval_ms: u32,
     pub reconciliation_interval_ms: u32,
+    pub offline_quota_bytes: u64,
 }
 
 impl Default for PerformanceSettings {
@@ -160,6 +164,7 @@ impl Default for PerformanceSettings {
             graph_node_limit: DEFAULT_GRAPH_NODE_LIMIT,
             refresh_interval_ms: DEFAULT_REFRESH_INTERVAL_MS,
             reconciliation_interval_ms: DEFAULT_RECONCILIATION_INTERVAL_MS,
+            offline_quota_bytes: DEFAULT_OFFLINE_QUOTA_BYTES,
         }
     }
 }
@@ -172,6 +177,8 @@ impl PerformanceSettings {
                 .contains(&self.refresh_interval_ms)
             || !(MIN_RECONCILIATION_INTERVAL_MS..=MAX_RECONCILIATION_INTERVAL_MS)
                 .contains(&self.reconciliation_interval_ms)
+            || !(MIN_OFFLINE_QUOTA_BYTES..=MAX_OFFLINE_QUOTA_BYTES)
+                .contains(&self.offline_quota_bytes)
         {
             return Err(shared_errors::Error::Validation {
                 reason: INVALID_PERFORMANCE.to_owned(),

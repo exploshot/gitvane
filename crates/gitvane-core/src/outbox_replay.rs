@@ -1,6 +1,10 @@
+use std::collections::HashSet;
+
 use providers::contract::time::Clock;
 use shared_errors::Error;
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
+use shared_types::outbox::{
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState,
+};
 use store::{PULL_REQUEST_TABLE, PullRequestRecord, PullRequestState, RecordId};
 
 use crate::review_drafts::ReviewProviderFuture;
@@ -99,6 +103,35 @@ fn at(entry: &OutboxEntry, state: OutboxState) -> OutboxEntry {
     OutboxEntry { state, ..entry.clone() }
 }
 
+fn hold_thread(held_threads: &mut HashSet<String>, entry: &OutboxEntry) {
+    if let Some(thread) = entry.operation.thread_id() {
+        held_threads.insert(thread.to_owned());
+    }
+}
+
+pub async fn resolve_outbox_anchor(
+    store: &store::SqlStore,
+    pull_request_id: &str,
+    idempotency_key: &str,
+    resolution: OutboxAnchorResolution,
+) -> Result<OutboxEntry, Error> {
+    let record =
+        store.find_pull_request(RecordId::parse(pull_request_id)?).await?.ok_or_else(|| {
+            Error::RecordNotFound {
+                table: PULL_REQUEST_TABLE,
+                detail: format!("{PULL_REQUEST_ABSENT}: {pull_request_id}"),
+            }
+        })?;
+    store
+        .resolve_outbox_anchor(
+            pull_request_id.to_owned(),
+            idempotency_key.to_owned(),
+            resolution,
+            record.head_oid.as_str().to_owned(),
+        )
+        .await
+}
+
 pub async fn replay_outbox(
     store: &store::SqlStore,
     provider: &impl OutboxProvider,
@@ -114,8 +147,18 @@ pub async fn replay_outbox(
         })?;
     let entries = store.list_outbox(pull_request_id.to_owned()).await?;
     let mut report = ReplayReport::default();
+    let mut held_threads: HashSet<String> = HashSet::new();
     for entry in entries {
         let mut entry = entry;
+        if let Some(thread) = entry.operation.thread_id() {
+            if held_threads.contains(thread) {
+                continue;
+            }
+            if matches!(entry.state, OutboxState::Conflict(_)) {
+                held_threads.insert(thread.to_owned());
+                continue;
+            }
+        }
         let is_draft = matches!(entry.operation, OutboxOperation::ReviewDraft { .. });
         if is_draft && matches!(entry.state, OutboxState::Queued | OutboxState::Sending) {
             continue;
@@ -157,6 +200,7 @@ pub async fn replay_outbox(
         }
         if let Some(reason) = reason {
             move_entry(store, clock, &entry, OutboxState::Conflict(reason)).await?;
+            hold_thread(&mut held_threads, &entry);
             report.conflicts.push((entry.idempotency_key, reason));
             continue;
         }
@@ -170,6 +214,7 @@ pub async fn replay_outbox(
             Ok(SendOutcome::Rejected) => {
                 let rejected = OutboxState::Conflict(OutboxConflictReason::Rejected);
                 advance(store, clock, &sending, rejected).await?;
+                hold_thread(&mut held_threads, &entry);
                 report.conflicts.push((entry.idempotency_key, OutboxConflictReason::Rejected));
             }
             Ok(SendOutcome::Unconfirmed) => {

@@ -47,6 +47,12 @@ pub async fn pinned_review_keys(
     Ok(keys)
 }
 
+pub fn offline_quota_bytes(store: &store::SqlStore) -> Result<u64, Error> {
+    Ok(workspace_runtime::operational_settings::app_settings(store)?
+        .performance
+        .offline_quota_bytes)
+}
+
 pub async fn pull_request_snapshot_usage(
     store: &store::SqlStore,
     app_data_dir: PathBuf,

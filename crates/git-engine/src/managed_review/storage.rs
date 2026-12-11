@@ -121,6 +121,7 @@ pub(super) fn reserve(
     root: &ManagedReviewRoot,
     target: &ManagedReviewKey,
     protected: &BTreeSet<ManagedReviewKey>,
+    quota_bytes: u64,
 ) -> Result<()> {
     let mut charged = STAGING_RESERVATION_BYTES;
     let mut repositories = 1;
@@ -212,7 +213,7 @@ pub(super) fn reserve(
     });
     let mut evictions = Vec::new();
     for candidate in candidates {
-        if charged <= MAX_SANDBOX_BYTES
+        if charged <= quota_bytes
             && repositories <= MAX_SANDBOX_REPOSITORIES
             && candidate.bytes <= MAX_REPOSITORY_BYTES
         {
@@ -222,12 +223,12 @@ pub(super) fn reserve(
         repositories -= 1;
         evictions.push(candidate);
     }
-    if charged.saturating_sub(unpinned_fixed_bytes) > MAX_SANDBOX_BYTES
+    if charged.saturating_sub(unpinned_fixed_bytes) > quota_bytes
         || repositories.saturating_sub(unpinned_fixed_count) > MAX_SANDBOX_REPOSITORIES
     {
         return Err(refused(Rejection::PinnedQuotaExceeded));
     }
-    if charged > MAX_SANDBOX_BYTES {
+    if charged > quota_bytes {
         return Err(budget(Budget::DiskBytes));
     }
     if repositories > MAX_SANDBOX_REPOSITORIES {

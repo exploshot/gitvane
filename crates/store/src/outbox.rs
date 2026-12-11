@@ -1,5 +1,8 @@
 use shared_errors::{Error, Result};
-use shared_types::outbox::{OutboxEnqueue, OutboxEntry, OutboxOperation, OutboxState};
+use shared_types::outbox::{
+    OutboxAnchorResolution, OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation,
+    OutboxState,
+};
 
 use crate::SqlStore;
 use crate::engine::{
@@ -268,6 +271,38 @@ impl SqlStore {
             } else {
                 writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &encode_entry(&entry)?)?;
             }
+            Ok((writes, entry))
+        })
+    }
+
+    pub async fn resolve_outbox_anchor(
+        &self,
+        pull_request_id: String,
+        idempotency_key: String,
+        resolution: OutboxAnchorResolution,
+        current_head: String,
+    ) -> Result<OutboxEntry> {
+        require_set(&[&pull_request_id, &idempotency_key, &current_head])?;
+        self.durable().commit_optimistic(|snapshot| {
+            let index = snapshot
+                .get(
+                    &OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY,
+                    &sequence_key(&pull_request_id, &idempotency_key),
+                )?
+                .ok_or_else(unknown_operation)?;
+            let key = operation_key(&pull_request_id, index.value);
+            let stored = snapshot.get(&OUTBOX_OPERATIONS, &key)?.ok_or_else(unknown_operation)?;
+            let current = decode_entry(&stored.value)?;
+            let outdated = OutboxState::Conflict(OutboxConflictReason::OutdatedAnchor);
+            require_transition(&idempotency_key, current.state, outdated, OutboxState::Queued)?;
+            let entry = OutboxEntry {
+                expected_head: current_head.clone(),
+                operation: current.operation.resolve_anchor(resolution, &current_head)?,
+                state: OutboxState::Queued,
+                ..current
+            };
+            let mut writes = WriteSet::new();
+            writes.put_if(&OUTBOX_OPERATIONS, &key, stored.version, &encode_entry(&entry)?)?;
             Ok((writes, entry))
         })
     }

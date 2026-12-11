@@ -23,7 +23,7 @@ use crate::provider_adapter::Adapter;
 use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
-use crate::snapshot_quota::pinned_review_keys;
+use crate::snapshot_quota::{offline_quota_bytes, pinned_review_keys};
 use crate::stack_submission::SubmissionConnection;
 
 const MAX_SNAPSHOT_PAGES: usize = 100;
@@ -230,9 +230,12 @@ impl AdapterSnapshotSource {
             .await?;
         let app_data_dir = self.app_data_dir.clone();
         let protected = pinned_review_keys(&self.store).await?;
+        let quota_bytes = offline_quota_bytes(&self.store)?;
         tokio::task::spawn_blocking(move || {
             let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
-            let control = git_engine::ManagedReviewControl::new().with_protected(protected);
+            let control = git_engine::ManagedReviewControl::new()
+                .with_protected(protected)
+                .with_sandbox_quota(quota_bytes);
             let lease = git_engine::ensure_managed_review_repository(
                 &root,
                 &request,

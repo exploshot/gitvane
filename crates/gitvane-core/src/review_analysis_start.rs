@@ -776,6 +776,7 @@ async fn prepare_repository(
     let prepare_request = request.clone();
     let prepare_cancellation = cancellation.cloned();
     let protected = crate::snapshot_quota::pinned_review_keys(store).await?;
+    let quota_bytes = crate::snapshot_quota::offline_quota_bytes(store)?;
     let lease = tokio::task::spawn_blocking(move || {
         let control = match prepare_cancellation {
             Some(cancellation) => {
@@ -785,7 +786,8 @@ async fn prepare_repository(
             }
             None => git_engine::ManagedReviewControl::new(),
         }
-        .with_protected(protected);
+        .with_protected(protected)
+        .with_sandbox_quota(quota_bytes);
         git_engine::ensure_managed_review_repository(
             &prepare_root,
             &prepare_request,

@@ -426,6 +426,7 @@ enum SettingsKey {
     PerformanceGraphNodeLimit,
     PerformanceRefreshIntervalMs,
     PerformanceReconciliationIntervalMs,
+    PerformanceOfflineQuotaBytes,
     KeyboardBinding(String),
     KeyboardResetAll,
     AgentsReviewerCli,
@@ -473,6 +474,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.performance.graphNodeLimit", SettingsKey::PerformanceGraphNodeLimit),
     ("app.performance.refreshIntervalMs", SettingsKey::PerformanceRefreshIntervalMs),
     ("app.performance.reconciliationIntervalMs", SettingsKey::PerformanceReconciliationIntervalMs),
+    ("app.performance.offlineQuotaBytes", SettingsKey::PerformanceOfflineQuotaBytes),
     ("keyboard.repo-fetch", SettingsKey::KeyboardBinding(String::new())),
     ("keyboard.resetAll", SettingsKey::KeyboardResetAll),
     ("app.agents.reviewerCli", SettingsKey::AgentsReviewerCli),
@@ -589,6 +591,9 @@ impl SettingsKey {
             }
             Self::PerformanceReconciliationIntervalMs => {
                 setting_value(&settings.app.performance.reconciliation_interval_ms)
+            }
+            Self::PerformanceOfflineQuotaBytes => {
+                setting_value(&settings.app.performance.offline_quota_bytes)
             }
             Self::KeyboardBinding(id) => match settings.app.keyboard.bindings.get(id) {
                 Some(value) => setting_value(value),
@@ -798,6 +803,10 @@ impl SettingsKey {
             Self::PerformanceReconciliationIntervalMs => {
                 settings.app.performance.reconciliation_interval_ms =
                     number(shared_types::PerformanceSettings::default().reconciliation_interval_ms)?
+            }
+            Self::PerformanceOfflineQuotaBytes => {
+                settings.app.performance.offline_quota_bytes =
+                    value.parse().map_err(|_| invalid())?
             }
             Self::KeyboardBinding(id) => {
                 if value == SETTINGS_DEFAULT_VALUE {

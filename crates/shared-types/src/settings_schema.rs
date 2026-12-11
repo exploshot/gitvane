@@ -261,6 +261,7 @@ const GRAPH_NODE_LIMIT_STEP: u64 = 1_000;
 const REFRESH_INTERVAL_STEP_MS: u64 = 1_000;
 const RECONCILIATION_INTERVAL_STEP_MS: u64 = 5_000;
 const CORPUS_BUDGET_STEP_BYTES: u64 = 64 * 1024 * 1024;
+const OFFLINE_QUOTA_STEP_BYTES: u64 = 512 * 1024 * 1024;
 const AGENT_MEMORY_STEP_BYTES: u64 = 256 * 1024 * 1024;
 const AGENT_RUNTIME_STEP_SECONDS: u64 = 60;
 const AGENT_OUTPUT_STEP_BYTES: u64 = 1024 * 1024;
@@ -310,6 +311,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::GraphNodeLimit, Performance, number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count(CountUnit::Commits))),
     SettingDescriptor::global(SettingId::RefreshIntervalMs, Performance, number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
     SettingDescriptor::global(SettingId::ReconciliationIntervalMs, Performance, number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
+    SettingDescriptor::global(SettingId::OfflineQuotaBytes, Performance, number(MIN_OFFLINE_QUOTA_BYTES, MAX_OFFLINE_QUOTA_BYTES, OFFLINE_QUOTA_STEP_BYTES, NumberUnit::Bytes)),
     SettingDescriptor::global(SettingId::KeyboardBindings, Keyboard, Bindings),
     SettingDescriptor::global(SettingId::ReviewerCli, Agents, choice(CLI_OPTIONS)),
     SettingDescriptor::global(SettingId::FeatureCli, Agents, choice(CLI_OPTIONS)),

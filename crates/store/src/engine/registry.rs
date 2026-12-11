@@ -891,6 +891,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PULL_REQUEST_REFRESH_FACTS.descriptor(),
         OUTBOX_OPERATIONS.descriptor(),
         OUTBOX_SEQUENCES_BY_IDEMPOTENCY_KEY.descriptor(),
+        TEAM_DOCUMENTS.descriptor(),
         PULL_REQUEST_REVIEWERS.descriptor(),
         PULL_REQUEST_CACHE_REVISIONS.descriptor(),
         PULL_REQUEST_SYNC_STATES.descriptor(),

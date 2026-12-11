@@ -1,7 +1,7 @@
 use shared_errors::Result;
 
 use crate::document::{
-    Schema, TeamDocument, TeamDocumentKind, join, parse_position, position_text,
+    ContainerShape, Schema, TeamDocument, TeamDocumentKind, join, parse_position, position_text,
     require_identifier, split,
 };
 
@@ -11,6 +11,8 @@ pub struct ReadMarks;
 
 impl Schema for ReadMarks {
     const KIND: TeamDocumentKind = TeamDocumentKind::ReadMarks;
+    const CONTAINERS: &'static [ContainerShape] =
+        &[ContainerShape { name: MARKS, parts: 3, position_last: true, allowed_last: &[] }];
 }
 
 pub type ReadMarksDocument = TeamDocument<ReadMarks>;

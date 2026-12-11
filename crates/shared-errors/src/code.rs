@@ -366,6 +366,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::UnsupportedSchema } => "team_document_unsupported_schema", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord } => "team_document_malformed_record", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::MissingParent } => "team_document_missing_parent", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::TooLarge } => "team_document_too_large", Refused,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

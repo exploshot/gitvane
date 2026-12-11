@@ -7,7 +7,9 @@ mod threads;
 use loro::{ExportMode, LoroDoc, LoroError};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
-pub use document::{SCHEMA_VERSION, Schema, TeamDocument, TeamDocumentKind};
+pub use document::{
+    ContainerShape, MAX_DOCUMENT_BYTES, SCHEMA_VERSION, Schema, TeamDocument, TeamDocumentKind,
+};
 pub use multiplan::{MultiplanDocument, MultiplanMember};
 pub use read_marks::ReadMarksDocument;
 pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};

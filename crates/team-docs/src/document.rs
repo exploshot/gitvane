@@ -33,8 +33,18 @@ impl TeamDocumentKind {
     }
 }
 
+pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+
+pub struct ContainerShape {
+    pub name: &'static str,
+    pub parts: usize,
+    pub position_last: bool,
+    pub allowed_last: &'static [&'static str],
+}
+
 pub trait Schema {
     const KIND: TeamDocumentKind;
+    const CONTAINERS: &'static [ContainerShape];
 }
 
 pub struct TeamDocument<S: Schema> {
@@ -77,19 +87,30 @@ impl<S: Schema> TeamDocument<S> {
     }
 
     fn import(&self, bytes: &[u8]) -> Result<()> {
-        self.doc.import(bytes).map_err(|error| match error {
-            LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
-                rejected(TeamDocumentRejection::OutdatedUpdate)
-            }
-            _ => rejected(TeamDocumentRejection::Decode),
-        })?;
-        self.verify_schema()
+        if bytes.len() > MAX_DOCUMENT_BYTES {
+            return Err(rejected(TeamDocumentRejection::TooLarge));
+        }
+        let scratch = LoroDoc::new();
+        let held = self.snapshot()?;
+        scratch.import(&held).map_err(|_| rejected(TeamDocumentRejection::Decode))?;
+        import_into(&scratch, bytes)?;
+        Self::verify(&scratch)?;
+        import_into(&self.doc, bytes)
     }
 
-    fn verify_schema(&self) -> Result<()> {
+    fn verify(doc: &LoroDoc) -> Result<()> {
+        Self::verify_schema(doc)?;
+        for shape in S::CONTAINERS {
+            for key in sorted_keys(doc, shape.name) {
+                verify_record(shape, &key)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_schema(doc: &LoroDoc) -> Result<()> {
         let prefix = format!("{}{VERSION_MARK}", S::KIND.as_str());
-        let versions = self
-            .keys(META)
+        let versions = sorted_keys(doc, META)
             .iter()
             .map(|mark| {
                 mark.strip_prefix(&prefix)
@@ -124,11 +145,42 @@ impl<S: Schema> TeamDocument<S> {
     }
 
     pub(crate) fn keys(&self, container: &str) -> Vec<String> {
-        let mut keys = Vec::new();
-        self.doc.get_map(container).for_each(|key, _| keys.push(key.to_owned()));
-        keys.sort();
-        keys
+        sorted_keys(&self.doc, container)
     }
+}
+
+fn sorted_keys(doc: &LoroDoc, container: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    doc.get_map(container).for_each(|key, _| keys.push(key.to_owned()));
+    keys.sort();
+    keys
+}
+
+fn import_into(doc: &LoroDoc, bytes: &[u8]) -> Result<()> {
+    doc.import(bytes).map_err(|error| match error {
+        LoroError::ImportUpdatesThatDependsOnOutdatedVersion => {
+            rejected(TeamDocumentRejection::OutdatedUpdate)
+        }
+        _ => rejected(TeamDocumentRejection::Decode),
+    })?;
+    Ok(())
+}
+
+fn verify_record(shape: &ContainerShape, key: &str) -> Result<()> {
+    let parts: Vec<&str> = key.splitn(shape.parts, SEPARATOR).collect();
+    let malformed = parts.len() != shape.parts || parts.iter().any(|part| part.is_empty());
+    let Some(last) = parts.last().copied() else {
+        return Err(rejected(TeamDocumentRejection::MalformedRecord));
+    };
+    let bad_position = shape.position_last
+        && (last.len() != POSITION_DIGITS
+            || !last.bytes().all(|byte| byte.is_ascii_digit())
+            || last.parse::<u64>().is_err());
+    let bad_value = !shape.allowed_last.is_empty() && !shape.allowed_last.contains(&last);
+    if malformed || bad_position || bad_value {
+        return Err(rejected(TeamDocumentRejection::MalformedRecord));
+    }
+    Ok(())
 }
 
 pub(crate) fn require_identifier(identifier: &str) -> Result<()> {

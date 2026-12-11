@@ -1,7 +1,7 @@
 use shared_errors::Result;
 
 use crate::document::{
-    Schema, TeamDocument, TeamDocumentKind, join, parse_position, position_text,
+    ContainerShape, Schema, TeamDocument, TeamDocumentKind, join, parse_position, position_text,
     require_identifier, require_text, split,
 };
 
@@ -12,6 +12,10 @@ pub struct Multiplan;
 
 impl Schema for Multiplan {
     const KIND: TeamDocumentKind = TeamDocumentKind::Multiplan;
+    const CONTAINERS: &'static [ContainerShape] = &[
+        ContainerShape { name: TITLES, parts: 2, position_last: false, allowed_last: &[] },
+        ContainerShape { name: MEMBERS, parts: 3, position_last: true, allowed_last: &[] },
+    ];
 }
 
 pub type MultiplanDocument = TeamDocument<Multiplan>;

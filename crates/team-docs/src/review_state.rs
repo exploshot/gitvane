@@ -1,15 +1,30 @@
 use shared_errors::{Result, TeamDocumentRejection};
 
-use crate::document::{Schema, TeamDocument, TeamDocumentKind, join, require_identifier, split};
+use crate::document::{
+    ContainerShape, Schema, TeamDocument, TeamDocumentKind, join, require_identifier, split,
+};
 use crate::rejected;
 
 const VERDICTS: &str = "verdicts";
 const VIEWED: &str = "viewed";
+const APPROVE: &str = "approve";
+const COMMENT: &str = "comment";
+const REQUEST_CHANGES: &str = "request_changes";
+const VERDICT_NAMES: [&str; 3] = [APPROVE, COMMENT, REQUEST_CHANGES];
 
 pub struct ReviewState;
 
 impl Schema for ReviewState {
     const KIND: TeamDocumentKind = TeamDocumentKind::ReviewState;
+    const CONTAINERS: &'static [ContainerShape] = &[
+        ContainerShape {
+            name: VERDICTS,
+            parts: 3,
+            position_last: false,
+            allowed_last: &VERDICT_NAMES,
+        },
+        ContainerShape { name: VIEWED, parts: 3, position_last: false, allowed_last: &[] },
+    ];
 }
 
 pub type ReviewStateDocument = TeamDocument<ReviewState>;
@@ -26,9 +41,9 @@ impl ReviewVerdict {
 
     const fn as_str(self) -> &'static str {
         match self {
-            Self::Approve => "approve",
-            Self::Comment => "comment",
-            Self::RequestChanges => "request_changes",
+            Self::Approve => APPROVE,
+            Self::Comment => COMMENT,
+            Self::RequestChanges => REQUEST_CHANGES,
         }
     }
 

@@ -22,4 +22,6 @@ pub enum TeamDocumentRejection {
     MalformedRecord,
     #[error("team document record refers to a parent that is not present")]
     MissingParent,
+    #[error("team document bytes exceed the size limit")]
+    TooLarge,
 }

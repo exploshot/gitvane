@@ -1,7 +1,8 @@
 use shared_errors::{Result, TeamDocumentRejection};
 
 use crate::document::{
-    Schema, TeamDocument, TeamDocumentKind, join, require_identifier, require_text, split,
+    ContainerShape, Schema, TeamDocument, TeamDocumentKind, join, require_identifier, require_text,
+    split,
 };
 use crate::rejected;
 
@@ -13,6 +14,11 @@ pub struct Threads;
 
 impl Schema for Threads {
     const KIND: TeamDocumentKind = TeamDocumentKind::Threads;
+    const CONTAINERS: &'static [ContainerShape] = &[
+        ContainerShape { name: THREADS, parts: 2, position_last: false, allowed_last: &[] },
+        ContainerShape { name: COMMENTS, parts: 3, position_last: false, allowed_last: &[] },
+        ContainerShape { name: RESOLVED, parts: 1, position_last: false, allowed_last: &[] },
+    ];
 }
 
 pub type ThreadDocument = TeamDocument<Threads>;
@@ -64,8 +70,9 @@ impl ThreadDocument {
 
     pub fn threads(&self) -> Result<Vec<ReviewThread>> {
         let resolved = self.keys(RESOLVED);
+        let comment_keys = self.keys(COMMENTS);
         let comments =
-            self.keys(COMMENTS).iter().map(|key| split::<3>(key)).collect::<Result<Vec<_>>>()?;
+            comment_keys.iter().map(|key| split::<3>(key)).collect::<Result<Vec<_>>>()?;
         let mut threads: Vec<ReviewThread> = Vec::new();
         for key in self.keys(THREADS) {
             let [id, anchor] = split::<2>(&key)?;

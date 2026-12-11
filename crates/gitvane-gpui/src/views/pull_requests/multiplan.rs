@@ -33,6 +33,9 @@ impl PullRequestPanel {
             MultiplanAction::Create => return self.create_multiplan(cx),
             MultiplanAction::StackOpen => return self.open_multiplan_stack_pick(cx),
             MultiplanAction::Refresh => return self.refresh_multiplan_builds(cx),
+            MultiplanAction::AskDelete => self.multiplan.set_deleting(true),
+            MultiplanAction::CancelDelete => self.multiplan.set_deleting(false),
+            MultiplanAction::ConfirmDelete => return self.delete_multiplan(cx),
             MultiplanAction::ApplyGoal => return self.change_multiplan_goal(cx),
             MultiplanAction::ApplyWindow => return self.change_multiplan_window(cx),
             MultiplanAction::Lens(lens) => {
@@ -737,6 +740,24 @@ impl PullRequestPanel {
             },
             cx,
         );
+    }
+
+    fn delete_multiplan(&mut self, cx: &mut Context<Self>) {
+        self.multiplan.set_deleting(false);
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let deleting = self.runtime.delete_multiplan(id);
+        self.spawn_tracked(copy::JOB_DELETING_MULTIPLAN, deleting, cx, |panel, outcome, cx| {
+            match outcome {
+                Ok(()) => {
+                    panel.multiplan.summary_load = MultiplanLoad::Idle;
+                    panel.open_multiplan(cx);
+                }
+                Err(error) => panel.report_error(copy::MULTIPLAN_DELETE_FAILED, &error, cx),
+            }
+        });
+        cx.notify();
     }
 
     pub(super) fn refresh_multiplan_builds(&mut self, cx: &mut Context<Self>) {

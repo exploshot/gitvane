@@ -340,6 +340,15 @@ pub const MULTIPLAN_APPROVE_ID: &str = "multiplan-approve";
 pub const MULTIPLAN_START_ID: &str = "multiplan-start";
 pub const MULTIPLAN_OPEN_PR_ID: &str = "multiplan-open-pr";
 pub const MULTIPLAN_REFRESH_ID: &str = "multiplan-refresh";
+pub const MULTIPLAN_DELETE_ID: &str = "multiplan-delete";
+pub const MULTIPLAN_DELETE_CONFIRM_ID: &str = "multiplan-delete-confirm";
+pub const MULTIPLAN_DELETE_CANCEL_ID: &str = "multiplan-delete-cancel";
+pub const MULTIPLAN_DELETE_CONFIRM_SELECTOR: &str = "multiplan-delete-confirmation";
+pub const MULTIPLAN_DELETE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: MULTIPLAN_DELETE_CONFIRM_ID,
+    cancel_id: MULTIPLAN_DELETE_CANCEL_ID,
+    selector: MULTIPLAN_DELETE_CONFIRM_SELECTOR,
+};
 pub const MULTIPLAN_REVISION_SLIDER_ID: &str = "multiplan-revision-slider";
 pub const MULTIPLAN_REVISION_SELECTOR: &str = "multiplan-revision";
 pub const MULTIPLAN_NEARBY_SELECTOR: &str = "multiplan-nearby";

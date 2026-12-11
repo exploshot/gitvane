@@ -150,18 +150,27 @@ pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHov
     .h(px(theme::COMMIT_ROW_HEIGHT_PX))
 }
 
-pub type Stroke = (Vertex, Vertex, bool);
+#[derive(Clone, Copy, PartialEq)]
+pub enum EdgeTone {
+    Dimmed,
+    Faint,
+    Lit,
+}
+
+pub type Stroke = (Vertex, Vertex, EdgeTone);
 
 pub fn edge_layer(segments: Rc<[Stroke]>, arrows: Rc<[Stroke]>) -> impl IntoElement + use<> {
     let palette = theme::palette();
     let faint = Hsla::from(rgb(palette.text_faint)).opacity(theme::CANVAS_EDGE_OPACITY);
+    let dimmed = faint.opacity(theme::MULTIPLAN_DIMMED_OPACITY);
     let accent = Hsla::from(rgb(palette.accent));
     canvas(
         |area, _, _| area,
         move |_, area, window, _| {
             let (ox, oy) = (f32::from(area.origin.x), f32::from(area.origin.y));
-            for pass in [false, true] {
-                let color = if pass { accent } else { faint };
+            for (pass, color) in
+                [(EdgeTone::Dimmed, dimmed), (EdgeTone::Faint, faint), (EdgeTone::Lit, accent)]
+            {
                 for (a, b, _) in segments.iter().filter(|segment| segment.2 == pass) {
                     if let Some(path) = stroke(
                         (a.0 + ox, a.1 + oy),

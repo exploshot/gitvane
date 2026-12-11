@@ -44,7 +44,16 @@ pub fn agent_map(
         framed_canvas(
             focus,
             &session.bounds,
-            canvas_layers(viewport, &map.scene, None, cards, &session.bounds, on_canvas, false),
+            canvas_layers(
+                viewport,
+                &map.scene,
+                None,
+                cards,
+                &session.bounds,
+                on_canvas,
+                false,
+                None,
+            ),
             on_canvas,
         )
         .size_full()

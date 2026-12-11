@@ -106,6 +106,12 @@ pub const JOB_APPROVING_MULTIPLAN: &str = "Approving multiplan PR";
 pub const JOB_STARTING_MULTIPLAN_BUILD: &str = "Starting multiplan build";
 pub const JOB_OPENING_MULTIPLAN_PR: &str = "Opening multiplan pull request";
 pub const JOB_OPENING_MULTIPLAN_REVIEW: &str = "Opening pull request review";
+pub const JOB_DELETING_MULTIPLAN: &str = "Deleting programme";
+pub const MULTIPLAN_DELETE_FAILED: &str = "Could not delete the programme";
+pub const MULTIPLAN_DELETE_ACTION: &str = "Delete programme";
+pub const MULTIPLAN_DELETE_TITLE: &str = "Delete programme";
+pub const MULTIPLAN_DELETE_WARNING: &str =
+    "The programme and its revisions are deleted. The pull requests are not touched.";
 pub const JOB_REFRESHING_MULTIPLAN_BUILDS: &str = "Refreshing queued builds";
 pub const MULTIPLAN_APPROVE_FAILED: &str = "Could not approve the PR";
 pub const MULTIPLAN_OPEN_PR_FAILED: &str = "Could not open the pull request";

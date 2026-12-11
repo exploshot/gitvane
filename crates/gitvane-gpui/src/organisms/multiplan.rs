@@ -15,18 +15,19 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     MULTIPLAN_ADD_PREFIX, MULTIPLAN_ADD_PRS_ID, MULTIPLAN_ADD_SELECTED_ID, MULTIPLAN_CREATE_ID,
-    MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID,
-    MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
-    MULTIPLAN_LENS_PREFIX, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
-    MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
-    MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
-    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
-    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
-    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
-    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_DELETE_CONFIRMATION, MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR,
+    MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
+    MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX,
+    MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NODE_PREFIX,
+    MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX,
+    MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID,
+    MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID,
+    MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX,
+    MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID,
+    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
+    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
+    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
@@ -37,7 +38,9 @@ use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
     offline_actions, panel_header, queue_row, section_caption, selectable_tab, step_circle,
 };
-use crate::organisms::{CanvasHandler, canvas_layers, framed_canvas, visible_cards};
+use crate::organisms::{
+    CanvasHandler, canvas_layers, discard_confirmation, framed_canvas, visible_cards,
+};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -186,7 +189,27 @@ fn programme_page(
                     tap(on, MultiplanAction::Refresh),
                 ),
             )
+        }))
+        .children(editable.then(|| {
+            icon_button(
+                MULTIPLAN_DELETE_ID,
+                IconName::Trash,
+                copy::MULTIPLAN_DELETE_ACTION,
+                IconButtonKind::Compact,
+                press_if(!tab.busy(), tap(on, MultiplanAction::AskDelete)),
+            )
         }));
+    let confirmation = tab.deleting().then(|| {
+        discard_confirmation(
+            MULTIPLAN_DELETE_CONFIRMATION,
+            copy::MULTIPLAN_DELETE_TITLE,
+            &view.title,
+            copy::MULTIPLAN_DELETE_WARNING,
+            copy::MULTIPLAN_DELETE_ACTION,
+            tap(on, MultiplanAction::ConfirmDelete),
+            tap(on, MultiplanAction::CancelDelete),
+        )
+    });
     let body = if empty {
         empty_programme(on_stack.map(|on_stack| {
             inline_row().child(add(ButtonKind::Primary)).child(stack_button(on_stack))
@@ -204,7 +227,7 @@ fn programme_page(
             );
         div().flex().flex_1().gap_3().child(page).child(work_queue(view, tab, on))
     };
-    v_flex().flex_1().gap_3().child(header).child(body)
+    v_flex().flex_1().gap_3().child(header).children(confirmation).child(body)
 }
 
 fn graph_node(
@@ -301,8 +324,9 @@ fn dependencies(
     });
     let labels =
         (detail == DetailLevel::Near).then_some(EdgeLabels { obstacles: &[], strict: false });
-    let body = canvas_layers(viewport, scene, labels, cards, bounds, on_canvas, false)
-        .child(legend(view.path_line.as_deref()));
+    let body =
+        canvas_layers(viewport, scene, labels, cards, bounds, on_canvas, false, chain.as_ref())
+            .child(legend(view.path_line.as_deref()));
     div()
         .debug_selector(|| MULTIPLAN_GRAPH_SELECTOR.to_owned())
         .flex()

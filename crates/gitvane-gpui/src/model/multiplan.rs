@@ -133,6 +133,9 @@ pub enum MultiplanAction {
     StackRepository(String),
     StackPick(String),
     Refresh,
+    AskDelete,
+    ConfirmDelete,
+    CancelDelete,
     ToggleNearby(String),
     AddSelected,
     TakeOffline,
@@ -766,6 +769,7 @@ pub struct MultiplanTab {
     graph_focus: Option<String>,
     queue_collapsed: bool,
     queue_query: String,
+    deleting: bool,
     history: Vec<i64>,
     past: Option<PastRevision>,
     wanted: Option<i64>,
@@ -808,6 +812,7 @@ impl Default for MultiplanTab {
             graph_focus: None,
             queue_collapsed: false,
             queue_query: String::new(),
+            deleting: false,
             history: Vec::new(),
             past: None,
             wanted: None,
@@ -987,6 +992,14 @@ impl MultiplanTab {
 
     pub fn queue_collapsed(&self) -> bool {
         self.queue_collapsed
+    }
+
+    pub fn deleting(&self) -> bool {
+        self.deleting
+    }
+
+    pub fn set_deleting(&mut self, deleting: bool) {
+        self.deleting = deleting;
     }
 
     pub fn toggle_queue(&mut self) {
@@ -1506,6 +1519,7 @@ impl MultiplanTab {
         self.wanted = None;
         self.motion = None;
         self.graph_focus = None;
+        self.deleting = false;
         self.snapshot = None;
         self.approval = None;
         self.approval_pr = None;

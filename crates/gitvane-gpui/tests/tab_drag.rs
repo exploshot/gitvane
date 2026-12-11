@@ -82,7 +82,7 @@ fn a_cancelled_drag_stays_active_for_the_release_but_neither_displaces_nor_drops
     drag.pointer_moved(TAB_WIDTH + 10.0, 0.0);
     assert_eq!(drag.displacement_for(&1), -(TAB_WIDTH + TAB_GAP));
     drag.cancel();
-    assert!(drag.is_active());
+    assert!(drag.owns_pointer());
     drag.pointer_moved(2.0 * TAB_WIDTH, 0.0);
     for key in 0..3 {
         assert_eq!(drag.displacement_for(&key), 0.0);

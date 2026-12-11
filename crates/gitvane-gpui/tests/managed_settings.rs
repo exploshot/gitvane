@@ -166,6 +166,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     }));
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         let jobs = jobs.clone();

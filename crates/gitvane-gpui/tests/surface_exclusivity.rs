@@ -8,7 +8,7 @@ use gitvane_gpui::element_ids::{
     REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID,
     REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR,
     SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_REFRESH,
-    STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
+    STACK_PANEL_SELECTOR, WORKTREES_MODAL_SELECTOR, commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination};
@@ -35,12 +35,13 @@ const SINGLE_COMMIT: usize = 1;
 const CORRUPT_INDEX: &str = "not an index";
 const HISTORY_COMMITS: usize = 80;
 const SCROLL_PIXELS: f32 = 100_000.0;
+const NON_SURFACE_SUBVIEWS: usize = 2;
 const OVERLAY_SURFACES: [(RepositorySurface, &str); 5] = [
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
     (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
-    (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
+    (RepositorySurface::Worktrees, WORKTREES_MODAL_SELECTOR),
 ];
 const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
@@ -50,7 +51,7 @@ const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
-    (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
+    (RepositorySurface::Worktrees, WORKTREES_MODAL_SELECTOR),
 ];
 
 struct Mounted<'a> {
@@ -460,10 +461,13 @@ fn every_subview_and_overlay_fills_the_repository_body_area() {
         let panel = mounted.bounds(selector).expect("panel");
         assert_eq!(panel.size, body.size, "{subview:?}");
     }
-    assert_eq!(OVERLAY_SURFACES.len() + panels.len() - 1, declared_variants("RepositorySurface"));
+    assert_eq!(
+        OVERLAY_SURFACES.len() + panels.len() - NON_SURFACE_SUBVIEWS,
+        declared_variants("RepositorySurface")
+    );
     for (overlay, selector) in OVERLAY_SURFACES {
         mounted.open(overlay);
-        if selector == MANAGEMENT_PANEL_SELECTOR {
+        if selector == MANAGEMENT_PANEL_SELECTOR || selector == WORKTREES_MODAL_SELECTOR {
             assert!(mounted.present(GRAPH_LIST_SELECTOR), "{overlay:?}");
             assert!(mounted.present(REPOSITORY_SIDEBAR_SELECTOR), "{overlay:?}");
             assert!(mounted.present(selector), "{overlay:?}");

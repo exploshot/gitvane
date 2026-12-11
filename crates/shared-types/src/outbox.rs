@@ -3,6 +3,18 @@ use crate::provider::{
     ProviderReplyRequest, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewSubmit,
 };
 
+const HEAD_MOVED_LABEL: &str = "headMoved";
+const OUTDATED_ANCHOR_LABEL: &str = "outdatedAnchor";
+const FORCE_PUSHED_LABEL: &str = "forcePushed";
+const CLOSED_LABEL: &str = "closed";
+const DISCARDED_LABEL: &str = "discarded";
+const REJECTED_LABEL: &str = "rejected";
+const QUEUED_LABEL: &str = "queued";
+const SENDING_LABEL: &str = "sending";
+const UNCERTAIN_LABEL: &str = "uncertain";
+const SENT_LABEL: &str = "sent";
+const CONFLICT_LABEL: &str = "conflict";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OutboxConflictReason {
@@ -27,12 +39,12 @@ pub enum OutboxState {
 impl std::fmt::Display for OutboxConflictReason {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
-            Self::HeadMoved => "head-moved",
-            Self::OutdatedAnchor => "outdated-anchor",
-            Self::ForcePushed => "force-pushed",
-            Self::Closed => "closed",
-            Self::Discarded => "discarded",
-            Self::Rejected => "rejected",
+            Self::HeadMoved => HEAD_MOVED_LABEL,
+            Self::OutdatedAnchor => OUTDATED_ANCHOR_LABEL,
+            Self::ForcePushed => FORCE_PUSHED_LABEL,
+            Self::Closed => CLOSED_LABEL,
+            Self::Discarded => DISCARDED_LABEL,
+            Self::Rejected => REJECTED_LABEL,
         })
     }
 }
@@ -40,11 +52,11 @@ impl std::fmt::Display for OutboxConflictReason {
 impl std::fmt::Display for OutboxState {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Queued => formatter.write_str("queued"),
-            Self::Sending => formatter.write_str("sending"),
-            Self::Uncertain => formatter.write_str("uncertain"),
-            Self::Conflict(reason) => write!(formatter, "conflict:{reason}"),
-            Self::Sent => formatter.write_str("sent"),
+            Self::Queued => formatter.write_str(QUEUED_LABEL),
+            Self::Sending => formatter.write_str(SENDING_LABEL),
+            Self::Uncertain => formatter.write_str(UNCERTAIN_LABEL),
+            Self::Conflict(reason) => write!(formatter, "{CONFLICT_LABEL}:{reason}"),
+            Self::Sent => formatter.write_str(SENT_LABEL),
         }
     }
 }

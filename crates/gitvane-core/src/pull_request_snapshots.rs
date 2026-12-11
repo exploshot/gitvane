@@ -110,9 +110,11 @@ pub async fn sync_snapshots(
     token: Option<ApiToken>,
     number: Option<u64>,
 ) -> Result<SnapshotSyncReport, Error> {
+    let explicit = number.is_some();
+    let repository_id = linked.cached_repository(&target.store).await?.id.as_str().to_owned();
     let numbers = match number {
         Some(number) => vec![number],
-        None => list_snapshots(&target.store, linked)
+        None => list_pull_request_snapshots(&target.store, repository_id.clone())
             .await?
             .into_iter()
             .map(|status| status.manifest.key.number)
@@ -128,11 +130,12 @@ pub async fn sync_snapshots(
                 store: Arc::clone(&target.store),
                 connection: Arc::clone(&connection),
             },
-            snapshot_key(linked, &target.store, number).await?,
+            PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
         )
         .await;
         match synced {
             Ok(status) => report.synced.push(status),
+            Err(error) if explicit => return Err(error),
             Err(error) => {
                 report.failed.push(SnapshotSyncFailure { number, reason: error.to_string() })
             }

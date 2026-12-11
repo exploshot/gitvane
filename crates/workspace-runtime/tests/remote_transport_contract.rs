@@ -436,7 +436,6 @@ fn local_check_operations_round_trip_with_repository_permissions() {
         (LocalCheckOperation::List, LocalCheckResult::List(vec![local_check_definition()])),
         (LocalCheckOperation::Remove { name: "verify".to_owned() }, LocalCheckResult::Remove(true)),
     ];
-    let mut decoded_count = 0;
     for (operation, result) in operations {
         let read = matches!(operation, LocalCheckOperation::List);
         let operation = RepositoryOperation::LocalCheck(operation);
@@ -454,7 +453,6 @@ fn local_check_operations_round_trip_with_repository_permissions() {
         )
         .unwrap();
         assert!(result.matches(&decoded));
-        decoded_count += 1;
     }
     assert!(decoded_count >= 3);
 }
@@ -533,7 +531,6 @@ fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
             false,
         ),
     ];
-    let mut decoded_count = 0;
     for (operation, result, read) in operations {
         let operation = RepositoryOperation::PullRequestSnapshot(operation);
         assert_eq!(
@@ -550,9 +547,7 @@ fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
         )
         .unwrap();
         assert!(result.matches(&decoded));
-        decoded_count += 1;
     }
-    assert!(decoded_count >= 4);
 }
 
 #[test]

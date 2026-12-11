@@ -905,33 +905,21 @@ pub async fn linked_account(
     Ok(result.linked)
 }
 
-fn is_snapshot_operation(command: &PrCommand) -> bool {
-    matches!(
-        command,
-        PrCommand::SnapshotSync { .. }
-            | PrCommand::Snapshot { number: None }
-            | PrCommand::OutboxList
-            | PrCommand::OutboxFlush
-    )
-}
-
-fn snapshot_operation(
-    command: &PrCommand,
-) -> Result<(PullRequestSnapshotOperation, TokenArgs), Error> {
+fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperation, TokenArgs)> {
     match command {
         PrCommand::SnapshotSync { number, token } => {
-            Ok((PullRequestSnapshotOperation::Sync { number: *number }, token.clone()))
+            Some((PullRequestSnapshotOperation::Sync { number: *number }, token.clone()))
         }
         PrCommand::Snapshot { number: None } => {
-            Ok((PullRequestSnapshotOperation::List, TokenArgs::default()))
+            Some((PullRequestSnapshotOperation::List, TokenArgs::default()))
         }
         PrCommand::OutboxList => {
-            Ok((PullRequestSnapshotOperation::OutboxList, TokenArgs::default()))
+            Some((PullRequestSnapshotOperation::OutboxList, TokenArgs::default()))
         }
         PrCommand::OutboxFlush => {
-            Ok((PullRequestSnapshotOperation::OutboxFlush, TokenArgs::default()))
+            Some((PullRequestSnapshotOperation::OutboxFlush, TokenArgs::default()))
         }
-        _ => Err(Error::Validation { reason: SNAPSHOT_COMMAND_MISMATCH.to_owned() }),
+        _ => None,
     }
 }
 
@@ -953,9 +941,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
                 .await?;
         return forward_link_output(&result);
     }
-    if matches!(target, Target::Remote(_)) && is_snapshot_operation(&command) {
-        let (operation, token) = snapshot_operation(&command)?;
-        return crate::commands::pr_snapshot::operate(target, operation, &token).await;
+    if matches!(target, Target::Remote(_))
+        && let Some((operation, token)) = snapshot_operation(&command)
+    {
+        return crate::commands::pr_snapshot::operate_remote(target, operation, &token).await;
     }
     let local = target.local()?;
     let sql = sql_store()?;
@@ -982,13 +971,6 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::Snapshot { number: Some(number) } => {
             let linked = linked_account(&sql, local).await?;
             crate::commands::pr_snapshot::snapshot(&sql, &linked, number).await
-        }
-        snapshot @ (PrCommand::SnapshotSync { .. }
-        | PrCommand::Snapshot { number: None }
-        | PrCommand::OutboxList
-        | PrCommand::OutboxFlush) => {
-            let (operation, token) = snapshot_operation(&snapshot)?;
-            crate::commands::pr_snapshot::operate(target, operation, &token).await
         }
         PrCommand::SnapshotUsage { number } => {
             let linked = linked_account(&sql, local).await?;
@@ -1114,6 +1096,14 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         | PrCommand::Search { .. }
         | PrCommand::View { .. } => {
             Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
+        }
+        snapshot => {
+            let Some((operation, token)) = snapshot_operation(&snapshot) else {
+                return Err(
+                    Error::Validation { reason: SNAPSHOT_COMMAND_MISMATCH.to_owned() }.into()
+                );
+            };
+            crate::commands::pr_snapshot::operate_local(local, &sql, operation, &token).await
         }
     }
 }

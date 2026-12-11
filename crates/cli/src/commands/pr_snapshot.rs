@@ -8,7 +8,7 @@ use gitvane_core::pull_request_snapshots::{
 use gitvane_core::snapshot_quota::pull_request_snapshot_usage;
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
 use workspace_runtime::pull_request_snapshot::{
@@ -34,6 +34,7 @@ const OUTBOX_LIST_COMMAND: &str = "pr.outbox-list";
 const OUTBOX_FLUSH_COMMAND: &str = "pr.outbox-flush";
 const REMOTE_TOKEN_REFUSED: &str =
     "a provider token cannot be sent to a remote host; the host uses its own credentials";
+const SYNC_FAILED: &str = "pull request snapshot sync failed for";
 const NOT_PINNED: &str = "pull request is not pinned";
 const UNPINNED_TEXT: &str = "pull request unpinned\n";
 const ALREADY_UNPINNED_TEXT: &str = "pull request was not pinned\n";
@@ -139,7 +140,22 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
 fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
     match result {
         PullRequestSnapshotResult::Synced(report) => {
-            Output::new(SNAPSHOT_SYNC_COMMAND, &report, sync_text(&report))
+            let text = sync_text(&report);
+            let output = Output::new(SNAPSHOT_SYNC_COMMAND, &report, text.clone())?;
+            match report.failed.first() {
+                None => Ok(output),
+                Some(failure) => Ok(output
+                    .with_exit_status(crate::reply::exit_code(ErrorClass::Internal))
+                    .with_partial_failure(Failure::PartialActions {
+                        source: Box::new(
+                            Error::Validation {
+                                reason: format!("{SYNC_FAILED} #{}", failure.number),
+                            }
+                            .into(),
+                        ),
+                        actions: text,
+                    })),
+            }
         }
         PullRequestSnapshotResult::List(statuses) => Output::new(
             SNAPSHOT_LIST_COMMAND,
@@ -155,33 +171,33 @@ fn result_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {
     }
 }
 
-pub async fn operate(
+pub async fn operate_remote(
     target: &Target,
     operation: PullRequestSnapshotOperation,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let result = match target {
-        Target::Remote(_) => {
-            if token.selected() {
-                return Err(Error::Validation { reason: REMOTE_TOKEN_REFUSED.to_owned() }.into());
-            }
-            target.pull_request_snapshot(operation).await?
-        }
-        Target::Local(_) => {
-            let local = target.local()?;
-            let store = crate::commands::pr::sql_store()?;
-            let linked = linked_account(&store, local).await?;
-            let token = token.provider_token(&linked.profile)?;
-            execute_snapshot_operation(
-                service_target(local, &store)?,
-                &linked,
-                token,
-                SpendCaller::Cli,
-                operation,
-            )
-            .await?
-        }
-    };
+    if token.selected() {
+        return Err(Error::Validation { reason: REMOTE_TOKEN_REFUSED.to_owned() }.into());
+    }
+    result_output(target.pull_request_snapshot(operation).await?)
+}
+
+pub async fn operate_local(
+    local: &Local,
+    store: &Arc<store::SqlStore>,
+    operation: PullRequestSnapshotOperation,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
+    let linked = linked_account(store, local).await?;
+    let token = token.provider_token(&linked.profile)?;
+    let result = execute_snapshot_operation(
+        service_target(local, store)?,
+        &linked,
+        token,
+        SpendCaller::Cli,
+        operation,
+    )
+    .await?;
     result_output(result)
 }
 

@@ -117,7 +117,7 @@ pub async fn replay_outbox(
     for entry in entries {
         let mut entry = entry;
         let is_draft = matches!(entry.operation, OutboxOperation::ReviewDraft { .. });
-        if is_draft && entry.state == OutboxState::Queued {
+        if is_draft && matches!(entry.state, OutboxState::Queued | OutboxState::Sending) {
             continue;
         }
         if entry.state == OutboxState::Sending {
@@ -136,10 +136,10 @@ pub async fn replay_outbox(
                     entry = at(&entry, OutboxState::Queued);
                 }
                 DeliveryPresence::Undetermined => {
-                    report.uncertain.push(entry.idempotency_key);
                     if is_draft {
                         continue;
                     }
+                    report.uncertain.push(entry.idempotency_key);
                     break;
                 }
             }

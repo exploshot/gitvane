@@ -1595,19 +1595,11 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         provider_account_id: String,
-        workdir: PathBuf,
     ) -> RuntimeFuture<ReplayReport> {
         let providers = self.providers();
         run_on(&self.handle, async move {
             let providers = providers?;
-            let workdir = workdir.to_string_lossy().into_owned();
-            replay_repository_outbox(
-                &providers.environment,
-                repository,
-                &provider_account_id,
-                &workdir,
-            )
-            .await
+            replay_repository_outbox(&providers.environment, repository, &provider_account_id).await
         })
     }
 

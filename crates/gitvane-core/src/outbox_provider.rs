@@ -36,7 +36,6 @@ pub struct ServiceOutboxProvider<'a> {
     pub clock: &'a dyn Clock,
     pub repository: ProviderRepository,
     pub number: u64,
-    pub workdir: &'a str,
 }
 
 fn marked(body: &str, key: &str) -> String {
@@ -224,7 +223,9 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
     fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
         Box::pin(async move {
             match self.deliver(entry).await {
-                Err(Error::Validation { .. }) => Ok(SendOutcome::Rejected),
+                Err(Error::ProviderRefused { .. } | Error::ProviderPermissionDenied { .. }) => {
+                    Ok(SendOutcome::Rejected)
+                }
                 outcome => outcome,
             }
         })
@@ -252,7 +253,6 @@ pub async fn replay_repository_outbox(
     environment: &ProviderEnvironment,
     repository: ProviderRepository,
     provider_account_id: &str,
-    workdir: &str,
 ) -> Result<ReplayReport, Error> {
     let store = environment.store();
     let record = store
@@ -277,7 +277,6 @@ pub async fn replay_repository_outbox(
             number: u64::try_from(pull_request.number).map_err(|_| Error::Validation {
                 reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
             })?,
-            workdir,
         };
         match replay_outbox(store, &provider, &SystemClock, pull_request.id.as_str()).await {
             Ok(replayed) => report.absorb(replayed),

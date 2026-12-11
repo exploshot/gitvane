@@ -586,11 +586,8 @@ impl RepositoryView {
         if crate::runtime::is_remote_path(&self.path) {
             return;
         }
-        let replaying = self.runtime.replay_repository_outbox(
-            repository,
-            provider_account_id.clone(),
-            self.path.clone(),
-        );
+        let replaying =
+            self.runtime.replay_repository_outbox(repository, provider_account_id.clone());
         self.spawn_tracked(copy::JOB_REPLAYING_OUTBOX, replaying, cx, |view, outcome, cx| {
             let held = outcome.and_then(|report| {
                 if report.conflicts.is_empty() && report.uncertain.is_empty() {

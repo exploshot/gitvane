@@ -493,6 +493,7 @@ pub(super) fn redact_json_output(value: &mut serde_json::Value, remove_usage: bo
 pub(super) fn redact_output_record(record: &[u8], remove_usage: bool) -> RedactedOutputRecord {
     match serde_json::from_slice::<serde_json::Value>(record) {
         Ok(mut value) => {
+            value.sort_all_objects();
             let original = value.to_string();
             redact_json_output(&mut value, remove_usage);
             let text = value.to_string();

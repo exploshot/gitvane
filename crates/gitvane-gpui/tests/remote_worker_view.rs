@@ -284,6 +284,18 @@ fn scripted_probe(probes: ProbeLog, fails: bool) -> HostSpecsProbe {
 fn fixture() -> Fixture {
     fixture_with(Faults::default())
 }
+fn provider_wired(
+    runtime: RepositoryRuntime,
+    database: &Arc<store::SqlStore>,
+    data: &Path,
+) -> RepositoryRuntime {
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(Arc::clone(database), SpendCaller::ManualRefresh).unwrap(),
+    );
+    let cache = Arc::new(store::open_gui_cache_store(data).unwrap());
+    runtime.with_providers(environment, cache)
+}
+
 fn fixture_with(faults: Faults) -> Fixture {
     let tokio = Runtime::new().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -324,14 +336,18 @@ fn fixture_with(faults: Faults) -> Fixture {
         tokio
             .block_on(async {
                 DashboardSession::open(
-                    database,
+                    Arc::clone(&database),
                     RecentRepositoryProfile::Development,
                     Arc::new(UnsupportedRemoteReopener),
                 )
             })
             .unwrap(),
     );
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard).with_remote(remote);
+    let runtime = provider_wired(
+        RepositoryRuntime::new(tokio.handle().clone(), dashboard).with_remote(remote),
+        &database,
+        root.path(),
+    );
     Fixture { _tokio: tokio, _root: root, session, probes, runtime }
 }
 
@@ -707,12 +723,11 @@ fn local_fixture() -> LocalFixture {
             .unwrap(),
     );
     tokio.block_on(dashboard.open_repository(repository.path().to_path_buf())).unwrap();
-    let environment = Arc::new(
-        ProviderEnvironment::from_store(Arc::clone(&database), SpendCaller::ManualRefresh).unwrap(),
+    let runtime = provider_wired(
+        RepositoryRuntime::new(tokio.handle().clone(), dashboard),
+        &database,
+        root.path(),
     );
-    let cache = Arc::new(store::open_gui_cache_store(root.path()).unwrap());
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard)
-        .with_providers(environment, cache);
     LocalFixture { _tokio: tokio, _root: root, repository, runtime }
 }
 

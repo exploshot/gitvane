@@ -84,7 +84,7 @@ impl ApiClient {
         if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
-        self.check_status_as(&url, &response, self.call(Some(operation))).map_err(post_send)?;
+        self.check_write_status(&url, &response, self.call(Some(operation))).map_err(post_send)?;
         let value = match self.decode_response(&response, &url, operation) {
             Ok(value) => value,
             Err(error) => {

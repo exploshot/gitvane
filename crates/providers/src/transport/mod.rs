@@ -1601,7 +1601,7 @@ impl ApiClient {
         if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
-        self.check_write_status(&url, &response)
+        self.check_write_status(&url, &response, self.call(None))
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
         if response.status == StatusCode::NO_CONTENT && response.body.is_empty() {
             return Ok(confirmed_outcome(Value::Null, attempted.post_commit_fault));
@@ -2186,7 +2186,12 @@ impl ApiClient {
         self.check_status_as(url, response, self.call(None))
     }
 
-    fn check_write_status(&self, url: &Url, response: &HttpResponse) -> Result<()> {
+    fn check_write_status(
+        &self,
+        url: &Url,
+        response: &HttpResponse,
+        call: SpendCall,
+    ) -> Result<()> {
         let provider = self.scope().instance().kind().label().to_owned();
         match classify_response(response.status, &response.headers, &response.body) {
             Some(ConnectionFailure::Authorization) => {
@@ -2202,7 +2207,7 @@ impl ApiClient {
                     },
                 })
             }
-            _ => self.check_status(url, response),
+            _ => self.check_status_as(url, response, call),
         }
     }
 
@@ -2263,8 +2268,17 @@ fn provider_message(body: &[u8]) -> Option<String> {
         return None;
     }
     let value = serde_json::from_slice::<Value>(body).ok()?;
-    let message = value.get("message").or_else(|| value.get("error"))?.as_str()?;
-    Some(message.chars().take(WRITE_REFUSAL_DETAIL_MAX_CHARS).collect())
+    let field = value.get("message").or_else(|| value.get("error"))?;
+    let text = match field.as_str() {
+        Some(text) => text.to_owned(),
+        None => field.to_string(),
+    };
+    Some(
+        text.chars()
+            .filter(|character| !character.is_control() && !is_bidi_control(*character))
+            .take(WRITE_REFUSAL_DETAIL_MAX_CHARS)
+            .collect(),
+    )
 }
 
 fn missing_native_stack(response: &HttpResponse) -> Result<bool> {

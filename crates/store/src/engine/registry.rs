@@ -203,6 +203,9 @@ pub const MULTIPLAN_ENTITY_OWNERS: Keyspace<String> =
 pub const MULTIPLAN_REVISIONS: Keyspace<StoredMultiplan> =
     Keyspace::new("durable.multiplan_revisions", &[0x39, 0x04], 1, DurabilityClass::Synced);
 
+pub const MULTIPLAN_PR_HEADS: Keyspace<(String, String)> =
+    Keyspace::new("durable.multiplan_pr_heads", &[0x39, 0x05], 1, DurabilityClass::Synced);
+
 pub const MCP_APPROVAL_SCOPE: Keyspace<ToolApprovalScope> =
     Keyspace::new("durable.mcp_approval_scope", &[0x3A, 0x01], 1, DurabilityClass::Synced);
 
@@ -783,6 +786,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         MULTIPLAN_REPOSITORY_PRS.descriptor(),
         MULTIPLAN_ENTITY_OWNERS.descriptor(),
         MULTIPLAN_REVISIONS.descriptor(),
+        MULTIPLAN_PR_HEADS.descriptor(),
         MCP_APPROVAL_SCOPE.descriptor(),
         APP_SETTINGS.descriptor(),
         AUTHORIZED_REPOSITORIES.descriptor(),
@@ -985,6 +989,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MULTIPLAN_REPOSITORY_PRS.prefix(),
     MULTIPLAN_ENTITY_OWNERS.prefix(),
     MULTIPLAN_REVISIONS.prefix(),
+    MULTIPLAN_PR_HEADS.prefix(),
     MCP_APPROVAL_SCOPE.prefix(),
     APP_SETTINGS.prefix(),
     AUTHORIZED_REPOSITORIES.prefix(),

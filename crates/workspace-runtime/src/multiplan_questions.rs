@@ -35,6 +35,10 @@ const RULE_REVIEW_THREAD_PROMPT: &str = "How should the unresolved review thread
 const RULE_FAILED_CHECK_PROMPT: &str = "How should the failed prerequisite check be handled?";
 const RULE_MERGE_CONFLICT_PROMPT: &str = "How should the upstream merge conflict be handled?";
 const RULE_TRACKER_PROMPT: &str = "Which tracker issue should this pull request use?";
+const CLOSED_PR_RULE_ID: &str = "closed-pull-request";
+const CLOSED_PR_PROMPT: &str = "This pull request was closed. How should its dependants proceed?";
+const CLOSED_PR_PROCEED: &str = "Proceed without it";
+const CLOSED_PR_KEEP_BLOCKED: &str = "Keep blocked";
 const SELECTOR_RULE_ID: &str = "selector-match";
 const SELECTOR_PROMPT: &str = "Which pull request matches this plan step?";
 const SELECTOR_DECLINE_OPTION: &str = "None of these";
@@ -477,6 +481,58 @@ fn rule_question(
         state: MultiplanQuestionState::Open,
     });
     Ok(id)
+}
+
+fn closed_question_id(pr_id: &str) -> Result<String> {
+    Ok(format!("rule-{}", digest(&(CLOSED_PR_RULE_ID, pr_id, pr_id))?))
+}
+
+pub(crate) fn sync_closed_question(
+    snapshot: &mut MultiplanSnapshot,
+    pr_id: &str,
+    closed: bool,
+) -> Result<()> {
+    let id = closed_question_id(pr_id)?;
+    let Some(index) = snapshot.questions.iter().position(|question| question.id == id) else {
+        if closed {
+            rule_question(
+                snapshot,
+                CLOSED_PR_RULE_ID,
+                pr_id,
+                pr_id,
+                CLOSED_PR_PROMPT,
+                &[CLOSED_PR_PROCEED, CLOSED_PR_KEEP_BLOCKED],
+            )?;
+        }
+        return Ok(());
+    };
+    let state = snapshot.questions[index].state;
+    if closed && state == MultiplanQuestionState::Withdrawn {
+        snapshot.questions[index].state = MultiplanQuestionState::Open;
+    } else if !closed
+        && matches!(state, MultiplanQuestionState::Open | MultiplanQuestionState::Answered)
+    {
+        snapshot.questions[index].state = MultiplanQuestionState::Withdrawn;
+        snapshot.decisions.retain(|decision| decision.question_id != id);
+    }
+    Ok(())
+}
+
+pub(crate) fn closed_pr_proceeds(snapshot: &MultiplanSnapshot, pr_id: &str) -> Result<bool> {
+    let id = closed_question_id(pr_id)?;
+    let Some(question) = snapshot
+        .questions
+        .iter()
+        .find(|question| question.id == id && question.state == MultiplanQuestionState::Answered)
+    else {
+        return Ok(false);
+    };
+    Ok(snapshot
+        .decisions
+        .iter()
+        .find(|decision| decision.question_id == id)
+        .and_then(|decision| question.options.iter().find(|option| option.id == decision.option_id))
+        .is_some_and(|option| option.label == CLOSED_PR_PROCEED))
 }
 
 pub(crate) fn add_scope_question(snapshot: &mut MultiplanSnapshot, pr_id: &str) -> Result<()> {

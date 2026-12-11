@@ -194,6 +194,7 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::DuplicateDependencyId { .. } } => "multiplan_duplicate_dependency_id", Conflict,
     Error::Multiplan { reason: MultiplanRejection::CrossRepositoryStack } => "multiplan_cross_repository_stack", Refused,
     Error::Multiplan { reason: MultiplanRejection::InvalidStackRelation { .. } } => "multiplan_invalid_stack_relation", Refused,
+    Error::Multiplan { reason: MultiplanRejection::MergeFirstWithinStack { .. } } => "multiplan_merge_first_within_stack", Refused,
     Error::Multiplan { reason: MultiplanRejection::UnknownWorkContext { .. } } => "multiplan_unknown_work_context", NotFound,
     Error::Multiplan { reason: MultiplanRejection::InvalidEstimatedMinutes { .. } } => "multiplan_invalid_estimated_minutes", InvalidInput,
     Error::Multiplan { reason: MultiplanRejection::CriticalPathOverflow } => "multiplan_critical_path_overflow", InvalidInput,

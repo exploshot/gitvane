@@ -25,6 +25,7 @@ use shared_types::{PrReviewDecision, PullRequestMergeability};
 use crate::flow_execution::{self, FlowNodeRunner};
 use crate::flow_service::FlowService;
 use crate::flows;
+use crate::multiplan_questions::closed_pr_proceeds;
 use crate::repository_scope::RepositoryScope;
 use crate::unix_millis;
 
@@ -198,9 +199,15 @@ fn dependency_satisfied(
 ) -> Result<bool> {
     Ok(match kind {
         MultiplanDependencyKind::Relates => true,
-        MultiplanDependencyKind::Stack => predecessor.status == MultiplanPrStatus::Merged,
+        MultiplanDependencyKind::Stack | MultiplanDependencyKind::MergeFirst => {
+            predecessor.status == MultiplanPrStatus::Merged
+                || (predecessor.status == MultiplanPrStatus::Closed
+                    && closed_pr_proceeds(snapshot, &predecessor.id)?)
+        }
         MultiplanDependencyKind::Production => {
             predecessor.status == MultiplanPrStatus::Merged
+                || (predecessor.status == MultiplanPrStatus::Closed
+                    && closed_pr_proceeds(snapshot, &predecessor.id)?)
                 || (predecessor.status == MultiplanPrStatus::ReadyMerge
                     && !predecessor.live_state.is_some_and(|live| {
                         live.review_decision == Some(PrReviewDecision::ChangesRequested)
@@ -242,6 +249,7 @@ pub fn queued_builds(snapshot: &MultiplanSnapshot) -> Result<Vec<MultiplanQueued
         if !matches!(
             pr.status,
             MultiplanPrStatus::Merged
+                | MultiplanPrStatus::Closed
                 | MultiplanPrStatus::InProgress
                 | MultiplanPrStatus::ReadyMerge
         ) && approval_state(snapshot, &pr.id)? == MultiplanApprovalState::Approved
@@ -320,6 +328,9 @@ pub fn approve_snapshot(
     }
     if pr.status == MultiplanPrStatus::Merged {
         return Err(rejected(MultiplanRejection::AlreadyMerged));
+    }
+    if pr.status == MultiplanPrStatus::Closed {
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     if pr.repository_state != MultiplanRepositoryState::Available {
         return Err(rejected(MultiplanRejection::RepositoryUnavailable));
@@ -623,6 +634,9 @@ pub fn approval_gate<'a>(
     let pr = approved_pr(snapshot, gate)?;
     if pr.status == MultiplanPrStatus::Merged {
         return Err(rejected(MultiplanRejection::AlreadyMerged));
+    }
+    if pr.status == MultiplanPrStatus::Closed {
+        return Err(rejected(MultiplanRejection::InvalidState));
     }
     if pr.repository_state != MultiplanRepositoryState::Available {
         return Err(rejected(MultiplanRejection::RepositoryUnavailable));
@@ -1038,6 +1052,16 @@ impl<'a> Graph<'a> {
                     }));
                 }
             }
+            if edge.kind == MultiplanDependencyKind::MergeFirst {
+                let parent = &snapshot.prs[from];
+                let child = &snapshot.prs[to];
+                if parent.stack_id.is_some() && parent.stack_id == child.stack_id {
+                    return Err(rejected(MultiplanRejection::MergeFirstWithinStack {
+                        from_pr_id: parent.id.clone(),
+                        to_pr_id: child.id.clone(),
+                    }));
+                }
+            }
             if edge.kind != MultiplanDependencyKind::Relates {
                 outgoing[from].push(edge_index);
                 incoming[to].push(edge_index);
@@ -1206,7 +1230,12 @@ impl<'a> Graph<'a> {
             }
         }
         seen.into_iter()
-            .filter(|index| self.prs[*index].status != MultiplanPrStatus::Merged)
+            .filter(|index| {
+                !matches!(
+                    self.prs[*index].status,
+                    MultiplanPrStatus::Merged | MultiplanPrStatus::Closed
+                )
+            })
             .collect()
     }
 }
@@ -1428,8 +1457,10 @@ pub fn analyse_multiplan(
     ] {
         let mut pr_ids = Vec::new();
         for &index in &node_order {
-            if graph.prs[index].status != MultiplanPrStatus::Merged
-                && bucket(snapshot, &graph, index)? == kind
+            if !matches!(
+                graph.prs[index].status,
+                MultiplanPrStatus::Merged | MultiplanPrStatus::Closed
+            ) && bucket(snapshot, &graph, index)? == kind
             {
                 pr_ids.push(graph.prs[index].id.clone());
             }
@@ -1439,7 +1470,10 @@ pub fn analyse_multiplan(
     let mut ranked = Vec::new();
     for index in 0..graph.prs.len() {
         let pr = &graph.prs[index];
-        if matches!(pr.status, MultiplanPrStatus::Merged | MultiplanPrStatus::InProgress) {
+        if matches!(
+            pr.status,
+            MultiplanPrStatus::Merged | MultiplanPrStatus::Closed | MultiplanPrStatus::InProgress
+        ) {
             continue;
         }
         let descendants = graph.descendants(index);

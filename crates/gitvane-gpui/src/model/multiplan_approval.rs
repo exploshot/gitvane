@@ -119,6 +119,9 @@ fn approve_reason(
         Some((pr, _)) if matches!(pr.status, MultiplanPrStatus::Merged) => {
             copy::MULTIPLAN_APPROVE_MERGED
         }
+        Some((pr, _)) if matches!(pr.status, MultiplanPrStatus::Closed) => {
+            copy::MULTIPLAN_APPROVE_CLOSED
+        }
         Some((_, MultiplanApprovalState::Approved)) => copy::MULTIPLAN_APPROVE_ALREADY,
         Some((pr, _)) if !available(pr) => copy::MULTIPLAN_APPROVE_UNAVAILABLE,
         Some(_) if !has_target => {
@@ -174,6 +177,7 @@ impl MultiplanApprovalView {
                             pr.status,
                             MultiplanPrStatus::InProgress
                                 | MultiplanPrStatus::Merged
+                                | MultiplanPrStatus::Closed
                                 | MultiplanPrStatus::ReadyMerge
                         )
                 }),

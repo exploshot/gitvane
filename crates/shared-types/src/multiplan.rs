@@ -134,6 +134,7 @@ pub enum MultiplanPrStatus {
     ReadyMerge,
     InProgress,
     Merged,
+    Closed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +253,7 @@ pub struct MultiplanPr {
 pub enum MultiplanDependencyKind {
     Stack,
     Production,
+    MergeFirst,
     Relates,
 }
 

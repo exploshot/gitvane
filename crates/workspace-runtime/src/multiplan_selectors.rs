@@ -168,10 +168,14 @@ pub async fn refresh(
         let scan = open_provider_pull_requests(store, &snapshot).await?;
         apply_selectors(&mut snapshot, &scan)?;
     }
-    refresh_provider_facts(store, &mut snapshot).await?;
+    let recorded_heads = store::load_multiplan_pr_heads(store, multiplan_id)?;
+    let observed_heads = refresh_provider_facts(store, &mut snapshot, &recorded_heads).await?;
     store::refresh_multiplan_content_hashes(&mut snapshot)?;
-    if snapshot.multiplan.content_hash == stored.multiplan.content_hash {
-        return analyse_multiplan(&snapshot, None);
-    }
-    commit(store, snapshot, stored.multiplan.revision, now_ms)
+    let analysis = if snapshot.multiplan.content_hash == stored.multiplan.content_hash {
+        analyse_multiplan(&snapshot, None)?
+    } else {
+        commit(store, snapshot, stored.multiplan.revision, now_ms)?
+    };
+    store::record_multiplan_pr_heads(store, multiplan_id, observed_heads)?;
+    Ok(analysis)
 }

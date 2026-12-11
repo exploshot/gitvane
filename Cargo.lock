@@ -3144,6 +3144,7 @@ dependencies = [
  "shared-types",
  "store",
  "syn 2.0.119",
+ "team-docs",
  "tempfile",
  "tokio",
  "tracing",

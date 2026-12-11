@@ -42,6 +42,7 @@ pub mod pull_request_inbox;
 pub mod pull_request_inbox_watch;
 pub mod pull_request_issue_links;
 pub mod pull_request_snapshots;
+pub mod team_thread_post_back;
 pub mod pull_request_sync;
 pub mod pull_request_teams;
 pub mod pull_requests;

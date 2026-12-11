@@ -24,6 +24,7 @@ sha2 = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+team-docs = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "net", "io-util", "process", "rt", "macros"] }
 url = { workspace = true }

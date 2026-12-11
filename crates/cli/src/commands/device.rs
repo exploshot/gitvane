@@ -8,6 +8,13 @@ const TRUST_COMMAND: &str = "device.trust";
 const UNTRUST_COMMAND: &str = "device.untrust";
 const CHANGES_COMMAND: &str = "device.changes";
 const REVERT_COMMAND: &str = "device.revert";
+const LINK_COMMAND: &str = "device.link";
+const UNLINK_COMMAND: &str = "device.unlink";
+const LINK_ABOUT: &str = "Sign and record an edge between two nodes of a team document";
+const UNLINK_ABOUT: &str = "Sign and record the removal of an edge of a team document";
+const FROM_HELP: &str = "Source node";
+const TO_HELP: &str = "Target node";
+const EDIT_AGENT_HELP: &str = "Agent to attribute the edit to";
 const CHANGES_ABOUT: &str = "List signed, attributed changes of a team document";
 const REVERT_ABOUT: &str = "Revert one signed change of a team document";
 const DOCUMENT_HELP: &str = "Team document name";
@@ -40,6 +47,28 @@ pub enum DeviceCommand {
         #[arg(long, value_parser = crate::parse_text, help = AGENT_HELP)]
         agent: Option<String>,
     },
+    #[command(about = LINK_ABOUT)]
+    Link {
+        #[arg(value_parser = crate::parse_text, help = DOCUMENT_HELP)]
+        document: String,
+        #[arg(value_parser = crate::parse_text, help = FROM_HELP)]
+        from: String,
+        #[arg(value_parser = crate::parse_text, help = TO_HELP)]
+        to: String,
+        #[arg(long, value_parser = crate::parse_text, help = EDIT_AGENT_HELP)]
+        agent: Option<String>,
+    },
+    #[command(about = UNLINK_ABOUT)]
+    Unlink {
+        #[arg(value_parser = crate::parse_text, help = DOCUMENT_HELP)]
+        document: String,
+        #[arg(value_parser = crate::parse_text, help = FROM_HELP)]
+        from: String,
+        #[arg(value_parser = crate::parse_text, help = TO_HELP)]
+        to: String,
+        #[arg(long, value_parser = crate::parse_text, help = EDIT_AGENT_HELP)]
+        agent: Option<String>,
+    },
     #[command(about = TRUST_ABOUT)]
     Trust {
         #[arg(value_parser = crate::parse_text, help = DEVICE_HELP)]
@@ -70,7 +99,13 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
             let text = changes
                 .iter()
                 .map(|change| {
-                    let state = if change.reverted { "reverted" } else { "active" };
+                    let state = if change.skipped {
+                        "skipped"
+                    } else if change.reverted {
+                        "reverted"
+                    } else {
+                        "active"
+                    };
                     match &change.agent {
                         Some(agent) => {
                             format!("{} {} {} {}\n", change.id, change.device, agent, state)
@@ -85,6 +120,17 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
             let reverted =
                 workspace_runtime::team_identity::revert_change(&store, &document, &change, agent)?;
             Output::new(REVERT_COMMAND, &reverted, format!("{}\n", reverted.id))
+        }
+        DeviceCommand::Link { document, from, to, agent } => {
+            let edit =
+                workspace_runtime::team_identity::link_nodes(&store, &document, &from, &to, agent)?;
+            Output::new(LINK_COMMAND, &edit, format!("{}\n", edit.id))
+        }
+        DeviceCommand::Unlink { document, from, to, agent } => {
+            let edit = workspace_runtime::team_identity::unlink_nodes(
+                &store, &document, &from, &to, agent,
+            )?;
+            Output::new(UNLINK_COMMAND, &edit, format!("{}\n", edit.id))
         }
         DeviceCommand::Trust { device } => {
             workspace_runtime::team_identity::trust(&store, &device)?;

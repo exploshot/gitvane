@@ -185,7 +185,7 @@ pub struct AttributedGraph {
     trusted: HashSet<DeviceId>,
     log: Vec<ChangeId>,
     entries: HashMap<ChangeId, LoggedChange>,
-    reverted: HashSet<ChangeId>,
+    reverted_by: HashMap<ChangeId, ChangeId>,
 }
 
 impl AttributedGraph {
@@ -196,7 +196,7 @@ impl AttributedGraph {
             trusted: trusted.into_iter().collect(),
             log: Vec::new(),
             entries: HashMap::new(),
-            reverted: HashSet::new(),
+            reverted_by: HashMap::new(),
         })
     }
 
@@ -209,7 +209,11 @@ impl AttributedGraph {
     }
 
     pub fn is_reverted(&self, id: ChangeId) -> bool {
-        self.reverted.contains(&id)
+        self.reverted_by.contains_key(&id)
+    }
+
+    pub fn is_skipped(&self, id: ChangeId) -> bool {
+        self.entries.get(&id).is_some_and(|entry| entry.skipped)
     }
 
     pub fn revert(
@@ -218,7 +222,7 @@ impl AttributedGraph {
         agent: Option<String>,
         target: ChangeId,
     ) -> Result<SignedChange> {
-        if self.reverted.contains(&target) {
+        if self.reverted_by.contains_key(&target) {
             return Err(rejected(TeamDocumentRejection::AlreadyReverted));
         }
         let entry = self
@@ -254,9 +258,11 @@ impl AttributedGraph {
             if !self.entries.contains_key(&target) {
                 return Err(rejected(TeamDocumentRejection::UnknownChange));
             }
-            let skipped = self.reverted.contains(&target)
-                || self.entries.get(&target).is_some_and(|entry| entry.skipped);
-            if skipped {
+            if let Some(&incumbent) = self.reverted_by.get(&target) {
+                self.settle_duplicate_revert(change, id, target, incumbent);
+                return Ok(());
+            }
+            if self.is_skipped(target) {
                 self.log.push(id);
                 self.entries
                     .insert(id, LoggedChange { change, inverse: Vec::new(), skipped: true });
@@ -271,14 +277,32 @@ impl AttributedGraph {
             return Err(error);
         }
         if let Some(target) = change.reverts {
-            self.reverted.insert(target);
+            self.reverted_by.insert(target, id);
             if let Some(original) = self.entries.get(&target).and_then(|e| e.change.reverts) {
-                self.reverted.remove(&original);
+                self.reverted_by.remove(&original);
             }
         }
         self.log.push(id);
         self.entries.insert(id, LoggedChange { change, inverse, skipped: false });
         Ok(())
+    }
+
+    fn settle_duplicate_revert(
+        &mut self,
+        change: SignedChange,
+        id: ChangeId,
+        target: ChangeId,
+        incumbent: ChangeId,
+    ) {
+        let displaces = id.as_bytes() < incumbent.as_bytes();
+        let mut inverse = Vec::new();
+        if displaces && let Some(entry) = self.entries.get_mut(&incumbent) {
+            inverse = std::mem::take(&mut entry.inverse);
+            entry.skipped = true;
+            self.reverted_by.insert(target, id);
+        }
+        self.log.push(id);
+        self.entries.insert(id, LoggedChange { change, inverse, skipped: !displaces });
     }
 
     fn apply_ops(&self, ops: &[GraphOp], inverse: &mut Vec<GraphOp>) -> Result<()> {

@@ -354,6 +354,8 @@ pub enum Error {
     TeamDocument { reason: TeamDocumentRejection },
     #[error("team document ref {ref_name} refused: {reason}{}", cause_suffix(cause))]
     TeamDocumentRef { ref_name: String, reason: TeamDocumentRejection, cause: Option<String> },
+    #[error("team document refused for device {device}: {reason}")]
+    TeamDocumentDevice { device: String, reason: TeamDocumentRejection },
     #[error("conflict agent refused: {reason}")]
     ConflictAgentRefused { reason: ConflictAgentRefusal },
     #[error("agent history refused: {reason}")]

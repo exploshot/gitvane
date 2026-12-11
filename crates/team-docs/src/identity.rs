@@ -116,6 +116,10 @@ pub struct DeviceKey {
 }
 
 impl DeviceKey {
+    pub fn load_existing(vault: &dyn KeyVault) -> Result<Option<Self>> {
+        vault.read()?.map(|secret| Self::from_secret(&secret)).transpose()
+    }
+
     pub fn load_or_create_marked(vault: &dyn KeyVault) -> Result<(Self, bool)> {
         if let Some(secret) = vault.read()? {
             return Ok((Self::from_secret(&secret)?, false));

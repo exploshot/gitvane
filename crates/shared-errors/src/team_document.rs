@@ -36,6 +36,10 @@ pub enum TeamDocumentRejection {
     UnknownChange,
     #[error("team document change was already reverted")]
     AlreadyReverted,
+    #[error("the local device is not trusted")]
+    LocalDeviceNotTrusted,
+    #[error("the local device cannot be untrusted")]
+    LocalDeviceUntrust,
     #[error("team document change belongs to another document")]
     DocumentMismatch,
     #[error("team document change exceeds its size limit")]

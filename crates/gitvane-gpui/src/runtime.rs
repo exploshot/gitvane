@@ -33,7 +33,6 @@ use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
 use gitvane_core::outbox_provider::replay_repository_outbox;
-use gitvane_core::outbox_replay::ReplayReport;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
@@ -87,6 +86,7 @@ use shared_types::endpoint::{REMOTE_SCHEME, is_remote_endpoint};
 use shared_types::flow::{FlowExecution, FlowPackage};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::history_reorder::HistoryReorderPreflight;
+use shared_types::outbox::ReplayReport;
 use shared_types::pr_query::PrQueryState;
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{

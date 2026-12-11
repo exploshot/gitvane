@@ -3,6 +3,18 @@ use crate::provider::{
     ProviderReplyRequest, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewSubmit,
 };
 
+const HEAD_MOVED_LABEL: &str = "headMoved";
+const OUTDATED_ANCHOR_LABEL: &str = "outdatedAnchor";
+const FORCE_PUSHED_LABEL: &str = "forcePushed";
+const CLOSED_LABEL: &str = "closed";
+const DISCARDED_LABEL: &str = "discarded";
+const REJECTED_LABEL: &str = "rejected";
+const QUEUED_LABEL: &str = "queued";
+const SENDING_LABEL: &str = "sending";
+const UNCERTAIN_LABEL: &str = "uncertain";
+const SENT_LABEL: &str = "sent";
+const CONFLICT_LABEL: &str = "conflict";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OutboxConflictReason {
@@ -22,6 +34,31 @@ pub enum OutboxState {
     Uncertain,
     Conflict(OutboxConflictReason),
     Sent,
+}
+
+impl std::fmt::Display for OutboxConflictReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::HeadMoved => HEAD_MOVED_LABEL,
+            Self::OutdatedAnchor => OUTDATED_ANCHOR_LABEL,
+            Self::ForcePushed => FORCE_PUSHED_LABEL,
+            Self::Closed => CLOSED_LABEL,
+            Self::Discarded => DISCARDED_LABEL,
+            Self::Rejected => REJECTED_LABEL,
+        })
+    }
+}
+
+impl std::fmt::Display for OutboxState {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Queued => formatter.write_str(QUEUED_LABEL),
+            Self::Sending => formatter.write_str(SENDING_LABEL),
+            Self::Uncertain => formatter.write_str(UNCERTAIN_LABEL),
+            Self::Conflict(reason) => write!(formatter, "{CONFLICT_LABEL}:{reason}"),
+            Self::Sent => formatter.write_str(SENT_LABEL),
+        }
+    }
 }
 
 impl OutboxState {
@@ -107,4 +144,20 @@ pub struct OutboxEntry {
     pub operation: OutboxOperation,
     pub state: OutboxState,
     pub enqueued_at: i64,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplayReport {
+    pub sent: Vec<String>,
+    pub conflicts: Vec<(String, OutboxConflictReason)>,
+    pub uncertain: Vec<String>,
+}
+
+impl ReplayReport {
+    pub fn absorb(&mut self, other: Self) {
+        self.sent.extend(other.sent);
+        self.conflicts.extend(other.conflicts);
+        self.uncertain.extend(other.uncertain);
+    }
 }

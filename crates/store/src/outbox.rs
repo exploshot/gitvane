@@ -272,15 +272,25 @@ impl SqlStore {
         })
     }
 
-    pub async fn list_outbox(&self, pull_request_id: String) -> Result<Vec<OutboxEntry>> {
-        require_set(&[&pull_request_id])?;
+    pub async fn list_outbox_for_pull_requests(
+        &self,
+        pull_request_ids: Vec<String>,
+    ) -> Result<Vec<OutboxEntry>> {
+        require_set(&pull_request_ids.iter().map(String::as_str).collect::<Vec<_>>())?;
         let durable = self.durable_handle();
         self.read(move || {
             let snapshot = durable.snapshot()?;
-            let mut entries = legacy_entries(&snapshot, &pull_request_id)?;
-            entries.extend(stored_entries(&snapshot, &pull_request_id)?);
+            let mut entries = Vec::new();
+            for pull_request_id in &pull_request_ids {
+                entries.extend(legacy_entries(&snapshot, pull_request_id)?);
+                entries.extend(stored_entries(&snapshot, pull_request_id)?);
+            }
             Ok(entries)
         })
         .await
+    }
+
+    pub async fn list_outbox(&self, pull_request_id: String) -> Result<Vec<OutboxEntry>> {
+        self.list_outbox_for_pull_requests(vec![pull_request_id]).await
     }
 }

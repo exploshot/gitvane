@@ -2,25 +2,36 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use providers::contract::auth::ApiToken;
 use providers::contract::dto::ChangeRequest;
 use providers::contract::identity;
 use providers::contract::time::{Clock, SystemClock};
 use providers::review_repository::ReviewRepositoryIdentity;
+use providers::transport::SpendCaller;
 use providers::transport::conditional::ConditionalFetch;
 use providers::transport::pagination::PageCursor;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
+use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::OfflineSyncer;
 use workspace_runtime::pull_request_snapshot::{
-    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, run_pull_request_snapshot_sync,
+    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
+    run_pull_request_snapshot_sync,
+};
+use workspace_runtime::pull_request_snapshot_remote::{
+    PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
+    SnapshotSyncReport,
 };
 
 use crate::cli_provider::LinkedAccount;
+use crate::outbox_provider::replay_repository_outbox;
+use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_adapter::Adapter;
 use crate::provider_commands::repository_identity_from_parts;
+use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
 use crate::snapshot_quota::pinned_review_keys;
@@ -51,6 +62,116 @@ pub struct SnapshotSyncTarget {
 
 fn not_cached(table: &'static str) -> Error {
     Error::RecordNotFound { table, detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned() }
+}
+
+pub struct SnapshotServiceTarget {
+    pub scheduler: GitScheduler,
+    pub app_data_dir: PathBuf,
+    pub store: Arc<store::SqlStore>,
+}
+
+pub async fn execute_snapshot_operation(
+    target: SnapshotServiceTarget,
+    linked: &LinkedAccount,
+    token: Option<ApiToken>,
+    caller: SpendCaller,
+    operation: PullRequestSnapshotOperation,
+) -> Result<PullRequestSnapshotResult, Error> {
+    match operation {
+        PullRequestSnapshotOperation::Sync { number } => {
+            sync_snapshots(target, linked, token, number)
+                .await
+                .map(PullRequestSnapshotResult::Synced)
+        }
+        PullRequestSnapshotOperation::List => {
+            list_snapshots(&target.store, linked).await.map(PullRequestSnapshotResult::List)
+        }
+        PullRequestSnapshotOperation::OutboxList => list_repository_outbox(&target.store, linked)
+            .await
+            .map(PullRequestSnapshotResult::OutboxList),
+        PullRequestSnapshotOperation::OutboxFlush => {
+            flush_repository_outbox(target.store, linked, caller)
+                .await
+                .map(PullRequestSnapshotResult::OutboxFlushed)
+        }
+    }
+}
+
+pub async fn list_snapshots(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+) -> Result<Vec<PullRequestSnapshotStatus>, Error> {
+    let repository = linked.cached_repository(store).await?;
+    list_pull_request_snapshots(store, repository.id.as_str().to_owned()).await
+}
+
+pub async fn sync_snapshots(
+    target: SnapshotServiceTarget,
+    linked: &LinkedAccount,
+    token: Option<ApiToken>,
+    number: Option<u64>,
+) -> Result<SnapshotSyncReport, Error> {
+    let explicit = number.is_some();
+    let repository_id = linked.cached_repository(&target.store).await?.id.as_str().to_owned();
+    let numbers = match number {
+        Some(number) => vec![number],
+        None => list_pull_request_snapshots(&target.store, repository_id.clone())
+            .await?
+            .into_iter()
+            .map(|status| status.manifest.key.number)
+            .collect(),
+    };
+    let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token)?);
+    let mut report = SnapshotSyncReport::default();
+    for number in numbers {
+        let synced = sync_pull_request_impl(
+            SnapshotSyncTarget {
+                scheduler: target.scheduler.clone(),
+                app_data_dir: target.app_data_dir.clone(),
+                store: Arc::clone(&target.store),
+                connection: Arc::clone(&connection),
+            },
+            PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
+        )
+        .await;
+        match synced {
+            Ok(status) => report.synced.push(status),
+            Err(error) if explicit => return Err(error),
+            Err(error) => {
+                report.failed.push(SnapshotSyncFailure { number, reason: error.to_string() })
+            }
+        }
+    }
+    Ok(report)
+}
+
+pub async fn list_repository_outbox(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+) -> Result<Vec<OutboxEntry>, Error> {
+    let repository = linked.cached_repository(store).await?;
+    let pull_request_ids = store
+        .list_pull_requests(repository.id)
+        .await?
+        .into_iter()
+        .map(|pull_request| pull_request.id.as_str().to_owned())
+        .collect();
+    store.list_outbox_for_pull_requests(pull_request_ids).await
+}
+
+pub async fn flush_repository_outbox(
+    store: Arc<store::SqlStore>,
+    linked: &LinkedAccount,
+    caller: SpendCaller,
+) -> Result<ReplayReport, Error> {
+    let repository = linked.cached_repository(&store).await?;
+    let provider_repository = read_only_repository(
+        &linked.profile.account,
+        repository.remote_repository_id,
+        repository.full_path,
+    );
+    let environment = ProviderEnvironment::from_store(store, caller)?;
+    replay_repository_outbox(&environment, provider_repository, linked.account.id.as_str()).await
 }
 
 pub async fn sync_pull_request_impl(

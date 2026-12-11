@@ -31,6 +31,7 @@ use shared_types::pull_request_inbox::{
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use workspace_runtime::jobs::MutationInterruption;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -66,6 +67,7 @@ const START_COMMAND: &str = "pr.start";
 const BROWSER_OPEN_FAILED: &str = "could not open the pull request in your browser";
 const BROWSE_COMPLETE: &str = "pull request opened in browser\n";
 const START_COMPLETE: &str = "pull request start page opened in browser\n";
+const SNAPSHOT_COMMAND_MISMATCH: &str = "pull request snapshot command did not match its handler";
 const BROWSER_COMMAND_MISMATCH: &str = "pull request browser command did not match its handler";
 const BROWSER_STARTUP_WINDOW: Duration = Duration::from_millis(500);
 const BROWSER_STARTUP_POLL: Duration = Duration::from_millis(10);
@@ -156,6 +158,17 @@ pub enum PrCommand {
         #[arg(help = "Pull request number; omit to list every pinned pull request")]
         number: Option<u64>,
     },
+    #[command(about = "Refresh the offline snapshot of one or every pinned pull request")]
+    SnapshotSync {
+        #[arg(help = "Pull request number; omit to refresh every pinned pull request")]
+        number: Option<u64>,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = "List queued review outbox entries of the repository")]
+    OutboxList,
+    #[command(about = "Send queued review outbox entries of the repository")]
+    OutboxFlush,
     #[command(about = "Show the store and review sandbox bytes held by a pinned pull request")]
     SnapshotUsage {
         #[arg(help = "Pull request number")]
@@ -892,6 +905,24 @@ pub async fn linked_account(
     Ok(result.linked)
 }
 
+fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperation, TokenArgs)> {
+    match command {
+        PrCommand::SnapshotSync { number, token } => {
+            Some((PullRequestSnapshotOperation::Sync { number: *number }, token.clone()))
+        }
+        PrCommand::Snapshot { number: None } => {
+            Some((PullRequestSnapshotOperation::List, TokenArgs::default()))
+        }
+        PrCommand::OutboxList => {
+            Some((PullRequestSnapshotOperation::OutboxList, TokenArgs::default()))
+        }
+        PrCommand::OutboxFlush => {
+            Some((PullRequestSnapshotOperation::OutboxFlush, TokenArgs::default()))
+        }
+        _ => None,
+    }
+}
+
 pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure> {
     if matches!(&command, PrCommand::Link { command: LinkCommand::Resolve })
         && matches!(target, Target::Remote(_))
@@ -909,6 +940,11 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             gitvane_core::repository_provider_links::resolve_remote_forward_link(&sql, &remotes)
                 .await?;
         return forward_link_output(&result);
+    }
+    if matches!(target, Target::Remote(_))
+        && let Some((operation, token)) = snapshot_operation(&command)
+    {
+        return crate::commands::pr_snapshot::operate_remote(target, operation, &token).await;
     }
     let local = target.local()?;
     let sql = sql_store()?;
@@ -932,7 +968,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let linked = linked_account(&sql, local).await?;
             crate::commands::pr_snapshot::unpin(&sql, &linked, number).await
         }
-        PrCommand::Snapshot { number } => {
+        PrCommand::Snapshot { number: Some(number) } => {
             let linked = linked_account(&sql, local).await?;
             crate::commands::pr_snapshot::snapshot(&sql, &linked, number).await
         }
@@ -1060,6 +1096,14 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         | PrCommand::Search { .. }
         | PrCommand::View { .. } => {
             Err(Error::Validation { reason: ACCOUNT_REQUIRED.to_owned() }.into())
+        }
+        snapshot => {
+            let Some((operation, token)) = snapshot_operation(&snapshot) else {
+                return Err(
+                    Error::Validation { reason: SNAPSHOT_COMMAND_MISMATCH.to_owned() }.into()
+                );
+            };
+            crate::commands::pr_snapshot::operate_local(local, &sql, operation, &token).await
         }
     }
 }

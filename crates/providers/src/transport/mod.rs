@@ -113,6 +113,7 @@ const OTHER_ROUTE_LABEL: &str = "other";
 const GUI_POLL_CALLER: &str = "gui_poll";
 const MANUAL_REFRESH_CALLER: &str = "manual_refresh";
 const CLI_CALLER: &str = "cli";
+const DAEMON_CALLER: &str = "daemon";
 const GHES_API_SEGMENT: &str = "api";
 const REPOSITORY_ROUTE_SEGMENTS: [&str; 10] = [
     "pulls", "checks", "issues", "actions", "commits", "statuses", "reviews", "comments", "runs",
@@ -725,6 +726,7 @@ pub enum SpendCaller {
     GuiPoll,
     ManualRefresh,
     Cli,
+    Daemon,
 }
 
 impl SpendCaller {
@@ -733,6 +735,7 @@ impl SpendCaller {
             Self::GuiPoll => GUI_POLL_CALLER,
             Self::ManualRefresh => MANUAL_REFRESH_CALLER,
             Self::Cli => CLI_CALLER,
+            Self::Daemon => DAEMON_CALLER,
         }
     }
 }

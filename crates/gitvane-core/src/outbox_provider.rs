@@ -1,11 +1,11 @@
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
-use shared_types::outbox::{OutboxEntry, OutboxOperation};
+use shared_types::outbox::{OutboxEntry, OutboxOperation, ReplayReport};
 use shared_types::provider::{ProviderRepository, ProviderReviewComment, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{ReviewDraftReconciliationStatus, SubmitReviewDraftRequest};
 
 use crate::outbox_replay::{
-    AnchorFate, DeliveryPresence, OutboxProvider, ReplayReport, SendOutcome, replay_outbox,
+    AnchorFate, DeliveryPresence, OutboxProvider, SendOutcome, replay_outbox,
 };
 use crate::provider_adapter::{
     ProviderCommentWrite, ReviewSubmission, review_verdict, write_review_comment,

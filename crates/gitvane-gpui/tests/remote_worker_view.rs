@@ -17,10 +17,11 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, COMPOSER_SELECTOR, DIFF_CLOSE_ID, INSIGHTS_OPEN_ID,
-    ISSUES_BUTTON_ID, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR,
-    MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID, OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID,
-    REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID,
+    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, COMPOSER_SELECTOR, DEPENDENCIES_OPEN_ID,
+    DIFF_CLOSE_ID, GRAPH_BRANCH_NAME_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID,
+    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
+    MANAGEMENT_SUBTREE_FORM_ID, OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
+    REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID,
     REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
     SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU,
     SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR, STACK_TOGGLE_ID,
@@ -896,7 +897,7 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_new_branch_opens_the_i
         assert!(support::bounds(window, item.clone()).is_some(), "{item} lists in the menu");
     }
     click_support::click(window, items[0].clone());
-    settle(window, |cx| support::bounds(cx, MANAGEMENT_INPUT_ID.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, GRAPH_BRANCH_NAME_ID.to_owned()).is_some());
     assert!(support::bounds(window, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_none());
     assert!(support::bounds(window, items[0].clone()).is_none());
     drop(mounted.view);
@@ -946,7 +947,7 @@ fn the_branch_button_opens_an_inline_form() {
     });
     assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
     click_support::click(window, toolbar_action_id(SLUG_BRANCHES).to_string());
-    settle(window, |cx| support::bounds(cx, MANAGEMENT_INPUT_ID.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, GRAPH_BRANCH_NAME_ID.to_owned()).is_some());
     assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
     drop(mounted.view);
 }
@@ -973,7 +974,7 @@ fn commit_subtree_without_remote(repository: &Path) {
 }
 fn open_management_tab(mounted: &Mounted, window: &mut VisualTestContext, slug: &str) {
     wait_local_ready(window);
-    mounted.view.update(window, |view, cx| view.open_surface(RepositorySurface::Worktrees, cx));
+    mounted.view.update(window, |view, cx| view.open_surface(RepositorySurface::Stashes, cx));
     settle(window, |cx| support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some());
     settle(window, |cx| support::bounds(cx, management_tab_id(slug).to_string()).is_some());
     settle(window, |cx| {
@@ -1039,9 +1040,9 @@ fn the_create_branch_arm_refuses_an_empty_name_to_the_message_centre() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     wait_local_ready(window);
     click_support::click(window, toolbar_action_id(SLUG_BRANCHES).to_string());
-    settle(window, |cx| support::bounds(cx, MANAGEMENT_SUBMIT_ID.to_owned()).is_some());
+    settle(window, |cx| support::bounds(cx, GRAPH_BRANCH_NAME_ID.to_owned()).is_some());
     assert!(summaries(&mounted, window).is_empty());
-    click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    window.simulate_keystrokes("enter");
     wait_for_summary(&mounted, window, copy::REFUSAL_NAME_EMPTY);
     drop(mounted.view);
 }
@@ -1079,10 +1080,10 @@ fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
     });
     click_support::click(window, commit_row_selector(&first));
     click_support::click(window, toolbar_action_id(SLUG_BRANCHES).to_string());
-    settle(window, |cx| support::bounds(cx, MANAGEMENT_INPUT_ID.to_owned()).is_some());
-    click_support::click(window, MANAGEMENT_INPUT_ID.to_owned());
+    settle(window, |cx| support::bounds(cx, GRAPH_BRANCH_NAME_ID.to_owned()).is_some());
+    click_support::click(window, GRAPH_BRANCH_NAME_ID.to_owned());
     window.simulate_input(BRANCH_TOPIC);
-    click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    window.simulate_keystrokes("enter");
     settle(window, |_| {
         Command::new("git")
             .arg("-C")
@@ -1292,9 +1293,16 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     .into_iter()
     .map(str::to_owned)
     .chain(
-        [VIEW_HISTORY_ID, REPO_PR_OPEN_ID, STACK_TOGGLE_ID, ISSUES_BUTTON_ID, INSIGHTS_OPEN_ID]
-            .into_iter()
-            .map(str::to_owned),
+        [
+            VIEW_HISTORY_ID,
+            REPO_PR_OPEN_ID,
+            STACK_TOGGLE_ID,
+            ISSUES_BUTTON_ID,
+            INSIGHTS_OPEN_ID,
+            DEPENDENCIES_OPEN_ID,
+        ]
+        .into_iter()
+        .map(str::to_owned),
     )
     .chain(
         [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS]
@@ -1306,7 +1314,7 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     }))
     .filter(|selector| support::bounds(window, selector.clone()).is_some())
     .count();
-    assert!(required_stops >= 4 + 5 + 5 + 2 * CommandKind::ALL.len());
+    assert!(required_stops >= 4 + 6 + 5 + 2 * CommandKind::ALL.len());
     let mut visited = Vec::new();
     for _ in 0..TAB_PRESSES {
         window.simulate_keystrokes("tab");

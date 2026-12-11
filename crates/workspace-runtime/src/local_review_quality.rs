@@ -439,7 +439,6 @@ pub async fn resolve_thread(
     path: &Path,
     store: &store::SqlStore,
     request: ResolveLocalReviewThreadRequest,
-    _environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome> {
     let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
     ReviewThreads::open(store, path_str(path)?, &id)?.resolve(&request)
@@ -449,7 +448,6 @@ pub async fn reply_thread(
     path: &Path,
     store: &store::SqlStore,
     request: ReplyLocalReviewThreadRequest,
-    _environment: git_engine::GitEnvironmentPolicy,
 ) -> Result<LocalReviewThreadMutationOutcome> {
     let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
     ReviewThreads::open(store, path_str(path)?, &id)?.reply(&request)
@@ -823,14 +821,6 @@ async fn merge_with_target(
         crate::multiplan::merge_guard(store, worktree, request.id.as_str(), &request.target_branch)
             .await?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
-    let unresolved = admitted(scope.as_deref(), admission, path, || {
-        ReviewThreads::open(store, worktree, &id)?.unresolved()
-    })?;
-    let Ok(unresolved) = u64::try_from(unresolved) else {
-        return Ok(MergeLocalPullRequestOutcome::Refused {
-            reason: LocalMergeRefusal::ThreadStateUnavailable,
-        });
-    };
     let Ok(checks) = store
         .latest_local_check_verdict(
             LocalRepositoryIdentity::new(common),
@@ -850,6 +840,7 @@ async fn merge_with_target(
         Some(guard) => {
             let worktree = worktree.to_owned();
             let target_oid = expected_target_oid.map(str::to_owned);
+            let recount_id = id.clone();
             store::with_multiplan_merge_guard(
                 store,
                 guard.multiplan_id.clone(),
@@ -859,6 +850,10 @@ async fn merge_with_target(
                     reason: MultiplanRejection::TimestampUnavailable,
                 })?,
                 move || {
+                    let unresolved_threads_at_ref_update = || {
+                        checkpoint()?;
+                        ReviewThreads::open(store, &worktree, &recount_id)?.unresolved()
+                    };
                     let outcome = admitted(
                         mutation_scope.as_deref(),
                         admission,
@@ -869,9 +864,8 @@ async fn merge_with_target(
                                 request,
                                 target_oid.as_deref(),
                                 checks,
-                                unresolved,
                                 LocalMergePolicy { environment, structural },
-                                checkpoint,
+                                unresolved_threads_at_ref_update,
                             )
                         },
                     )?;
@@ -886,9 +880,11 @@ async fn merge_with_target(
                 request,
                 expected_target_oid,
                 checks,
-                unresolved,
                 LocalMergePolicy { environment, structural },
-                checkpoint,
+                || {
+                    checkpoint()?;
+                    ReviewThreads::open(store, worktree, &id)?.unresolved()
+                },
             )
         })?,
     };

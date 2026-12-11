@@ -527,7 +527,7 @@ pub fn matches_local_pull_request_head_advance(
         Some(value) => value,
         None => return Ok(false),
     };
-    let threads = reconcile_threads(
+    let threads = reconcile_local_review_threads(
         repo_path,
         &previous.manifest.base_oid,
         &previous.manifest.head_oid,
@@ -702,7 +702,7 @@ where
     };
     let head = resolve_input_commit(&repository, &request.head, OBJECT_HEAD)?;
     let base_oid = current.base_oid;
-    let threads = reconcile_threads(
+    let threads = reconcile_local_review_threads(
         repo_path,
         &current.manifest.base_oid,
         &current.manifest.head_oid,
@@ -1151,7 +1151,7 @@ fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
     Ok(())
 }
 
-fn reconcile_threads(
+pub fn reconcile_local_review_threads(
     repo_path: &str,
     base_oid: &str,
     previous_head_oid: &str,

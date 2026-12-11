@@ -11,8 +11,8 @@ use git_engine::{
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, OpenLocalPullRequestOutcome,
     SetLocalReviewThreadResolutionRequest, create_local_pull_request, create_local_review_thread,
     merge_local_pull_request, merge_local_pull_request_on_target,
-    merge_local_pull_request_on_target_with_rendezvous, open_local_pull_request,
-    set_local_review_thread_resolution,
+    merge_local_pull_request_on_target_with_rendezvous, merge_local_pull_request_with_rendezvous,
+    open_local_pull_request, set_local_review_thread_resolution,
 };
 use git2::{Oid, Repository, Signature, Time, WorktreeAddOptions};
 use shared_errors::{Error, FlowRejection};
@@ -591,7 +591,7 @@ fn desktop_merge_refuses_remaining_conflicts_when_enabled() {
 }
 
 fn green_gate() -> LocalMergeGate {
-    LocalMergeGate { checks: LocalCheckVerdict::Green, unresolved_threads: 0 }
+    LocalMergeGate { checks: LocalCheckVerdict::Green }
 }
 
 fn assert_unchanged(fixture: &Fixture, target: Oid, revision: &str) {
@@ -840,10 +840,8 @@ fn independent_task_pull_requests_merge_in_order_after_partial_delivery_retry() 
         .expect("stale target refusal"),
     );
     assert!(matches!(stale, LocalMergeRefusal::TargetMoved { .. }));
-    let red_gate = LocalMergeGate {
-        checks: LocalCheckVerdict::Red { failed: vec![CHECK_NAME.to_owned()] },
-        unresolved_threads: 0,
-    };
+    let red_gate =
+        LocalMergeGate { checks: LocalCheckVerdict::Red { failed: vec![CHECK_NAME.to_owned()] } };
     let refused_second = refused(
         merge_local_pull_request_on_target(
             fixture.path(),
@@ -1033,10 +1031,8 @@ fn red_checks_refuse_without_moving_refs() {
     let fixture = Fixture::linear();
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
-    let gate = LocalMergeGate {
-        checks: LocalCheckVerdict::Red { failed: vec![CHECK_NAME.to_owned()] },
-        unresolved_threads: 0,
-    };
+    let gate =
+        LocalMergeGate { checks: LocalCheckVerdict::Red { failed: vec![CHECK_NAME.to_owned()] } };
     let reason = refused(
         merge_local_pull_request(
             fixture.path(),
@@ -1056,7 +1052,7 @@ fn checks_not_run_refuse_without_moving_refs() {
     let fixture = Fixture::linear();
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
-    let gate = LocalMergeGate { checks: LocalCheckVerdict::NotRun, unresolved_threads: 0 };
+    let gate = LocalMergeGate { checks: LocalCheckVerdict::NotRun };
     let reason = refused(
         merge_local_pull_request(
             fixture.path(),
@@ -1076,13 +1072,13 @@ fn unresolved_threads_refuse_without_moving_refs() {
     let fixture = Fixture::linear();
     let target = fixture.target_oid();
     let revision = fixture.revision_oid();
-    let gate = LocalMergeGate { checks: LocalCheckVerdict::Green, unresolved_threads: 1 };
     let reason = refused(
-        merge_local_pull_request(
+        merge_local_pull_request_with_rendezvous(
             fixture.path(),
             &fixture.request(LocalMergeStrategy::Merge),
-            &gate,
+            &green_gate(),
             git_engine::GitEnvironmentPolicy::ScrubInherited,
+            || Ok(1),
             git_engine::StructuralPolicy::Enabled,
         )
         .expect("refusal"),

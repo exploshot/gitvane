@@ -42,8 +42,6 @@ use std::sync::Arc;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
-const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
-    "unresolved local review thread count exceeds this platform";
 const PURGE_PROGRESS_OVERFLOW: &str = "history purge progress exceeds supported job counters";
 const MERGE_MODES_CONFLICT: &str = "no_ff and ff_only cannot both be set";
 const MERGE_AWAITS_RESOLUTION: &str = "merge awaits resolution";
@@ -371,7 +369,6 @@ pub enum MutationOperation {
     MergeLocalPullRequest {
         request: MergeLocalPullRequestRequest,
         checks: LocalCheckVerdict,
-        unresolved_threads: u64,
     },
 }
 
@@ -1630,9 +1627,8 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
     request: MergeLocalPullRequestRequest,
     expected_target_oid: Option<&str>,
     checks: LocalCheckVerdict,
-    unresolved_threads: u64,
     policy: LocalMergePolicy,
-    checkpoint: impl FnOnce() -> Result<(), Error>,
+    unresolved_threads_at_ref_update: impl FnOnce() -> Result<usize, Error>,
 ) -> Result<MergeLocalPullRequestOutcome, Error> {
     let LocalMergePolicy { environment, structural } = policy;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
@@ -1653,9 +1649,7 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
         LocalCheckVerdict::Red { failed } => git_engine::LocalCheckVerdict::Red { failed },
         LocalCheckVerdict::NotRun => git_engine::LocalCheckVerdict::NotRun,
     };
-    let unresolved_threads = usize::try_from(unresolved_threads)
-        .map_err(|_| Error::Validation { reason: LOCAL_REVIEW_THREAD_COUNT_OVERFLOW.to_owned() })?;
-    let gate = git_engine::LocalMergeGate { checks, unresolved_threads };
+    let gate = git_engine::LocalMergeGate { checks };
     let outcome = match expected_target_oid {
         Some(oid) => git_engine::merge_local_pull_request_on_target_with_rendezvous(
             path,
@@ -1663,14 +1657,15 @@ pub fn merge_local_pull_request_mutation_on_target_with_checkpoint(
             oid,
             &gate,
             environment,
-            checkpoint,
+            unresolved_threads_at_ref_update,
             structural,
         )?,
-        None => git_engine::merge_local_pull_request(
+        None => git_engine::merge_local_pull_request_with_rendezvous(
             path,
             &engine_request,
             &gate,
             environment,
+            unresolved_threads_at_ref_update,
             structural,
         )?,
     };

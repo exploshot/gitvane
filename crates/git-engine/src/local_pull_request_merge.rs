@@ -99,7 +99,6 @@ pub struct MergeLocalPullRequestRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalMergeGate {
     pub checks: LocalCheckVerdict,
-    pub unresolved_threads: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,7 +137,7 @@ pub fn merge_local_pull_request(
         request,
         gate,
         environment,
-        || Ok(()),
+        || Ok(0),
         policy,
     )
 }
@@ -157,7 +156,7 @@ pub fn merge_local_pull_request_on_target(
         expected_target_oid,
         gate,
         environment,
-        || Ok(()),
+        || Ok(0),
         policy,
     )
 }
@@ -172,7 +171,7 @@ pub fn merge_local_pull_request_on_target_with_rendezvous<F>(
     policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
-    F: FnOnce() -> Result<(), Error>,
+    F: FnOnce() -> Result<usize, Error>,
 {
     merge_local_pull_request_at_target(
         repo_path,
@@ -195,7 +194,7 @@ pub fn merge_local_pull_request_with_rendezvous<F>(
     policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
-    F: FnOnce() -> Result<(), Error>,
+    F: FnOnce() -> Result<usize, Error>,
 {
     merge_local_pull_request_at_target(
         repo_path,
@@ -218,7 +217,7 @@ fn merge_local_pull_request_at_target<F>(
     policy: crate::StructuralPolicy,
 ) -> Result<MergeLocalPullRequestOutcome, Error>
 where
-    F: FnOnce() -> Result<(), Error>,
+    F: FnOnce() -> Result<usize, Error>,
 {
     if let Some(refusal) = gate_refusal(gate)? {
         return Ok(MergeLocalPullRequestOutcome::Refused(refusal));
@@ -343,7 +342,12 @@ where
                 }));
             }
         };
-    rendezvous()?;
+    let unresolved_threads = rendezvous()?;
+    if unresolved_threads > 0 {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::UnresolvedThreads {
+            count: unresolved_threads,
+        }));
+    }
     let metadata_ref = format!("{LOCAL_PULL_REQUEST_REF_PREFIX}{}", request.id.as_str());
     let expected_metadata = canonical_oid(&pull_request.revision_oid, "local PR revision oid")?;
     if let RefTransactionOutcome::Rejected(detail) = update_merge_refs(
@@ -594,9 +598,6 @@ fn gate_refusal(gate: &LocalMergeGate) -> Result<Option<LocalMergeRefusal>, Erro
             validate_failed_checks(failed)?;
             return Ok(Some(LocalMergeRefusal::ChecksRed { failed: failed.clone() }));
         }
-    }
-    if gate.unresolved_threads > 0 {
-        return Ok(Some(LocalMergeRefusal::UnresolvedThreads { count: gate.unresolved_threads }));
     }
     Ok(None)
 }

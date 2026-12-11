@@ -311,6 +311,8 @@ struct PromptDiffLine<'a> {
     content: &'a str,
 }
 
+type AnchorContent<'a> = (Option<&'a str>, Option<&'a str>, DiffLineOrigin, &'a [u8]);
+
 fn prompt_diff(files: &[DiffFile]) -> Vec<PromptDiffFile<'_>> {
     files
         .iter()
@@ -350,6 +352,33 @@ fn anchored(item: &UntrustedSuggestion, files: &[DiffFile]) -> bool {
                     DiffSide::New => line.new_lineno == Some(item.line),
                 })
             })
+    })
+}
+
+fn anchor_content<'a>(
+    item: &LocalAgentSuggestion,
+    files: &'a [DiffFile],
+) -> Option<AnchorContent<'a>> {
+    files.iter().filter(|file| !file.binary).find_map(|file| {
+        let matches_path = match item.side {
+            DiffSide::Old => file.old_path.as_deref() == Some(item.file_path.as_str()),
+            DiffSide::New => file.new_path.as_deref() == Some(item.file_path.as_str()),
+        };
+        if !matches_path {
+            return None;
+        }
+        file.hunks.iter().flat_map(|hunk| &hunk.lines).find_map(|line| {
+            let matches_line = match item.side {
+                DiffSide::Old => line.old_lineno == Some(item.line),
+                DiffSide::New => line.new_lineno == Some(item.line),
+            };
+            matches_line.then_some((
+                file.old_path.as_deref(),
+                file.new_path.as_deref(),
+                line.origin,
+                line.raw_content.as_slice(),
+            ))
+        })
     })
 }
 
@@ -841,6 +870,69 @@ fn existing_suggestion_thread(
     }))
 }
 
+async fn carry_pending_suggestions(
+    store: &store::SqlStore,
+    repository_path: &str,
+    local_pull_request_id: &str,
+    record: &LocalPullRequest,
+    suggestion: &LocalAgentSuggestion,
+) -> std::result::Result<bool, LocalAgentReviewAvailability> {
+    let reports = store::list_local_agent_reviews(
+        store,
+        repository_path.to_owned(),
+        local_pull_request_id.to_owned(),
+        now_ms().map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)?,
+    )
+    .await
+    .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)?;
+    let Some(report) = reports.into_iter().find(|report| report.run_id == suggestion.run_id) else {
+        return Err(LocalAgentReviewAvailability::SuggestionUnavailable);
+    };
+    if report.source_revision_oid.as_str() == record.revision_oid {
+        return store::settle_local_agent_suggestion(store, suggestion.id.clone(), true)
+            .await
+            .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable);
+    }
+    let id = git_engine::LocalPullRequestId::parse(local_pull_request_id)
+        .map_err(|_| LocalAgentReviewAvailability::PullRequestUnavailable)?;
+    let historical = git_engine::open_local_pull_request_revision(
+        repository_path,
+        &id,
+        report.source_revision_oid.as_str(),
+    )
+    .map_err(|_| LocalAgentReviewAvailability::RepositoryUnavailable)?;
+    let OpenLocalPullRequestOutcome::Found(previous) = historical else {
+        return Err(LocalAgentReviewAvailability::RevisionChanged);
+    };
+    let previous_files =
+        git_engine::diff_tree_to_tree(repository_path, &previous.base_oid, &previous.head_oid)
+            .map_err(|_| LocalAgentReviewAvailability::DiffUnavailable)?;
+    let files = git_engine::diff_tree_to_tree(repository_path, &record.base_oid, &record.head_oid)
+        .map_err(|_| LocalAgentReviewAvailability::DiffUnavailable)?;
+    let stale_suggestion_ids = report
+        .suggestions
+        .iter()
+        .filter(|item| {
+            item.id != suggestion.id && matches!(&item.state, LocalAgentSuggestionState::Pending)
+        })
+        .filter(|item| {
+            let previous = anchor_content(item, &previous_files);
+            previous.is_none() || previous != anchor_content(item, &files)
+        })
+        .map(|item| item.id.clone())
+        .collect();
+    store::settle_and_carry_local_agent_suggestion(
+        store,
+        report.run_id,
+        suggestion.id.clone(),
+        report.source_revision_oid.as_str().to_owned(),
+        record.revision_oid.clone(),
+        stale_suggestion_ids,
+    )
+    .await
+    .map_err(|_| LocalAgentReviewAvailability::StorageUnavailable)
+}
+
 fn settlement_lock_error(detail: impl ToString) -> Error {
     Error::Store {
         operation: SETTLEMENT_LOCK_OPERATION,
@@ -962,10 +1054,16 @@ pub async fn settle_admitted_local_agent_suggestion(
                 }
             }
         }
-        match store::settle_local_agent_suggestion(store, suggestion.id.clone(), true).await {
+        let updated = match current_pull_request(repository_path, &id) {
+            Ok(record) => record,
+            Err(reason) => return Ok(unavailable(reason)),
+        };
+        match carry_pending_suggestions(store, repository_path, id.as_str(), &updated, &suggestion)
+            .await
+        {
             Ok(true) => Ok(LocalAgentSuggestionOutcome::Accepted),
             Ok(false) => Ok(unavailable(LocalAgentReviewAvailability::SuggestionUnavailable)),
-            Err(_) => Ok(unavailable(LocalAgentReviewAvailability::StorageUnavailable)),
+            Err(reason) => Ok(unavailable(reason)),
         }
     } else {
         if record.revision_oid != request.expected_revision_oid.as_str()

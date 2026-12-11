@@ -492,12 +492,7 @@ impl RepositoryRuntime {
                 body,
                 created_at: now_seconds()?,
             };
-            let outcome = block_on(local_review_quality::reply_thread(
-                canonical,
-                store,
-                request,
-                GitEnvironmentPolicy::ScrubInherited,
-            ))?;
+            let outcome = block_on(local_review_quality::reply_thread(canonical, store, request))?;
             thread_mutation(outcome)
         })
     }
@@ -517,12 +512,8 @@ impl RepositoryRuntime {
                 thread_id,
                 resolved,
             };
-            let outcome = block_on(local_review_quality::resolve_thread(
-                canonical,
-                store,
-                request,
-                GitEnvironmentPolicy::ScrubInherited,
-            ))?;
+            let outcome =
+                block_on(local_review_quality::resolve_thread(canonical, store, request))?;
             thread_mutation(outcome)
         })
     }

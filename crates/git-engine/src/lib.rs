@@ -229,8 +229,8 @@ pub use local_pull_request::{
     SetLocalReviewThreadResolutionRequest, advance_local_pull_request_head,
     create_local_pull_request, create_local_review_thread, list_local_pull_requests,
     list_local_review_threads, local_review_anchor, matches_local_pull_request_head_advance,
-    open_local_pull_request, open_local_pull_request_revision, reply_local_review_thread,
-    set_local_review_thread_resolution,
+    open_local_pull_request, open_local_pull_request_revision, reconcile_local_review_threads,
+    reply_local_review_thread, set_local_review_thread_resolution,
 };
 pub use local_pull_request_merge::{
     LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal, LocalMergeStrategy,

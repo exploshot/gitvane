@@ -15,6 +15,8 @@ use team_docs::{
 use crate::branch_review::{ReviewScope, persist_scoped};
 use crate::local_review_import::{author_name, import};
 
+const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
+
 fn malformed() -> Error {
     Error::TeamDocument { reason: TeamDocumentRejection::MalformedRecord }
 }
@@ -42,13 +44,17 @@ fn refused(reason: LocalReviewThreadRefusal) -> LocalReviewThreadMutationOutcome
 }
 
 pub(crate) fn shared_thread(thread: ReviewThread, head: &str) -> Result<LocalReviewThread> {
-    let placed = thread
-        .anchors
-        .iter()
-        .find(|candidate| candidate.anchor.head_oid == head)
-        .or_else(|| thread.anchors.first())
-        .ok_or_else(malformed)?;
-    let (anchor, anchor_outcome) = (placed.anchor.clone(), placed.outcome.clone());
+    let (anchor, anchor_outcome) =
+        match thread.anchors.iter().find(|candidate| candidate.anchor.head_oid == head) {
+            Some(placed) => (placed.anchor.clone(), placed.outcome.clone()),
+            None => {
+                let stale = thread.anchors.first().ok_or_else(malformed)?;
+                (
+                    stale.anchor.clone(),
+                    LocalReviewAnchorOutcome::Orphaned { reason: NO_CURRENT_ANCHOR.to_owned() },
+                )
+            }
+        };
     let comments = thread
         .comments
         .into_iter()
@@ -181,6 +187,11 @@ impl<'a> ReviewThreads<'a> {
         else {
             return Ok(refused(LocalReviewThreadRefusal::AnchorOutsideDiff));
         };
+        if request.body.len() > MAX_COMMENT_BODY_BYTES {
+            return Ok(refused(LocalReviewThreadRefusal::BodyTooLarge {
+                max_bytes: MAX_COMMENT_BODY_BYTES as u64,
+            }));
+        }
         self.apply(&request.thread_id, |document| {
             document.open_thread(&request.thread_id, &ThreadAnchor::kept(anchor))?;
             document.add_comment(
@@ -258,10 +269,12 @@ impl<'a> ReviewThreads<'a> {
             return refusal.map(refused).ok_or(error);
         }
         persist_scoped(self.store, &self.scope, &self.document)?;
-        let thread =
-            self.document.threads()?.into_iter().find(|thread| thread.id == thread_id).ok_or_else(
-                || Error::TeamDocument { reason: TeamDocumentRejection::MissingParent },
-            )?;
+        let thread = self
+            .document
+            .threads()?
+            .into_iter()
+            .find(|thread| thread.id == thread_id)
+            .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent })?;
         Ok(LocalReviewThreadMutationOutcome::Updated {
             result: Box::new(LocalReviewThreadMutation {
                 revision_oid: self.revision(),

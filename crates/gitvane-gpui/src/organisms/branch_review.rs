@@ -78,12 +78,11 @@ fn snapshot_sections(
         .child(muted_row(copy::branch_review_head_line(&snapshot.branch, &snapshot.head)))
         .child(section_title(copy::BRANCH_REVIEW_VERDICTS))
         .children(snapshot.verdicts.is_empty().then(|| muted_row(copy::BRANCH_REVIEW_NO_VERDICTS)))
-        .children(snapshot.verdicts.iter().filter_map(|verdict| {
-            ReviewVerdict::ALL.into_iter().find(|known| known.slug() == verdict.verdict).map(
-                |known| {
-                    muted_row(copy::branch_review_verdict_line(&verdict.reviewer, known.label()))
-                },
-            )
+        .children(snapshot.verdicts.iter().map(|verdict| {
+            muted_row(copy::branch_review_verdict_line(
+                &verdict.reviewer,
+                ReviewVerdict::from(verdict.verdict).label(),
+            ))
         }))
         .child(section_title(copy::BRANCH_REVIEW_THREADS))
         .children(count_lines(snapshot))

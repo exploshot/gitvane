@@ -104,7 +104,7 @@ pub async fn run(command: BranchReviewCommand, target: &Target) -> Result<Output
 fn snapshot_text(snapshot: &BranchReviewSnapshot) -> String {
     let mut text = format!("{} {}\n", snapshot.branch, snapshot.head);
     for verdict in &snapshot.verdicts {
-        text.push_str(&format!("{} {}\n", verdict.reviewer, verdict.verdict));
+        text.push_str(&format!("{} {}\n", verdict.reviewer, verdict.verdict.as_str()));
     }
     for thread in &snapshot.threads {
         let state = if thread.resolved { RESOLVED_STATE } else { OPEN_STATE };

@@ -3,7 +3,7 @@ use crate::target::Target;
 use clap::Subcommand;
 use git_engine::Converged;
 use providers::team_document_iroh::{
-    PeerSyncOutcome, TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
+    TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
 };
 use serde::Serialize;
 use shared_errors::{Error, TeamDocumentRejection};
@@ -113,10 +113,10 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
                 })
                 .collect::<Vec<_>>();
             let synced = peers.iter().filter(|outcome| outcome.error.is_none()).count();
-            if synced == 0 {
-                if let Some(error) = first_error {
-                    return Err(error.into());
-                }
+            if synced == 0
+                && let Some(error) = first_error
+            {
+                return Err(error.into());
             }
             let text = format!(
                 "{PEER_SYNCED_PREFIX}{synced}{PEER_COUNT_SEPARATOR}{}{PEER_COUNT_SUFFIX}{document}",
@@ -137,13 +137,6 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             })
         }
     }
-}
-
-fn all_failed(outcomes: &[PeerSyncOutcome]) -> Option<Error> {
-    if outcomes.iter().any(|outcome| outcome.result.is_ok()) {
-        return None;
-    }
-    outcomes.iter().find_map(|outcome| outcome.result.as_ref().err().cloned())
 }
 
 fn peer_routes(

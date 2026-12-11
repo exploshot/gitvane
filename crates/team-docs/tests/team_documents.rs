@@ -108,3 +108,27 @@ fn snapshot_of_another_kind_is_rejected() -> Result<()> {
     assert!(ReadMarksDocument::from_snapshot(SECOND_PEER, &threads.snapshot()?).is_err());
     Ok(())
 }
+
+#[test]
+fn pruning_removes_only_rejected_anchors_of_the_named_thread() -> Result<()> {
+    let threads = ReviewThreadDocument::new(FIRST_PEER)?;
+    let with_head = |thread: &str, head: &str| -> Result<()> {
+        let mut placed = anchor();
+        placed.anchor.head_oid = head.to_owned();
+        if threads.threads()?.iter().any(|open| open.id == thread) {
+            threads.add_thread_anchor(thread, &placed)
+        } else {
+            threads.open_thread(thread, &placed)
+        }
+    };
+    with_head("t1", "old")?;
+    with_head("t1", "new")?;
+    with_head("t2", "old")?;
+    let pruned =
+        threads.prune_thread_anchors("t1", |stored| Ok(stored.anchor.head_oid == "new"))?;
+    let open = threads.threads()?;
+    let anchors =
+        |id: &str| open.iter().find(|thread| thread.id == id).map(|thread| thread.anchors.len());
+    assert_eq!((pruned, anchors("t1"), anchors("t2")), (1, Some(1), Some(1)));
+    Ok(())
+}

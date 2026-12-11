@@ -232,6 +232,26 @@ impl ReviewThreadDocument {
         Ok(())
     }
 
+    pub fn prune_thread_anchors(
+        &self,
+        thread: &str,
+        mut retain: impl FnMut(&ThreadAnchor) -> Result<bool>,
+    ) -> Result<usize> {
+        require_identifier(thread)?;
+        let mut pruned = 0;
+        for key in self.keys(THREADS) {
+            let [id, encoded] = split::<2>(&key)?;
+            if id == thread && !retain(&ThreadAnchor::parse(encoded)?)? {
+                self.remove(THREADS, &key)?;
+                pruned += 1;
+            }
+        }
+        if pruned > 0 {
+            self.commit();
+        }
+        Ok(pruned)
+    }
+
     pub fn threads(&self) -> Result<Vec<ReviewThread>> {
         let resolved = self.keys(RESOLVED);
         let comment_keys = self.keys(COMMENTS);

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -7,8 +8,8 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, IconName, RangeAction, action_click, control_button, edge_layer, meta_text,
-    press, secondary_button, skeleton_line,
+    ActionHandler, EdgeTone, IconName, RangeAction, action_click, control_button, edge_layer,
+    meta_text, press, secondary_button, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -355,7 +356,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
         .collect();
     let labels =
         (level != DetailLevel::Far).then_some(EdgeLabels { obstacles: &[], strict: false });
-    canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true)
+    canvas_layers(viewport, scene, labels, cards, props.bounds, on_action, true, None)
 }
 
 fn resize_action(on_action: &CanvasHandler, bounds: &CanvasBounds, unit: usize) -> ResizeBegin {
@@ -383,6 +384,7 @@ pub fn canvas_layers(
     bounds: &CanvasBounds,
     on_action: &CanvasHandler,
     fit_width: bool,
+    chain: Option<&BTreeSet<usize>>,
 ) -> Div {
     let window = viewport.visible_world(CULL_MARGIN_PX);
     let titles = scene
@@ -406,6 +408,15 @@ pub fn canvas_layers(
         let Some(route) = scene.route(index) else {
             continue;
         };
+        let tone = if edge.lit {
+            EdgeTone::Lit
+        } else if chain
+            .is_some_and(|chain| !(chain.contains(&edge.from) && chain.contains(&edge.to)))
+        {
+            EdgeTone::Dimmed
+        } else {
+            EdgeTone::Faint
+        };
         if !route_bounds(route).is_some_and(|extent| extent.intersects(&window)) {
             continue;
         }
@@ -413,12 +424,11 @@ pub fn canvas_layers(
         let smooth = rounded_polyline(&screen, CORNER_RADIUS_PX * viewport.scale);
         for pair in smooth.windows(2) {
             if let [a, b] = pair {
-                segments
-                    .extend(dashed(*a, *b, edge.dash).into_iter().map(|(a, b)| (a, b, edge.lit)));
+                segments.extend(dashed(*a, *b, edge.dash).into_iter().map(|(a, b)| (a, b, tone)));
             }
         }
         if let (true, [.., tail, tip]) = (edge.directed, smooth.as_slice()) {
-            arrows.push((*tail, *tip, edge.lit));
+            arrows.push((*tail, *tip, tone));
         }
         if strict && edge.directed {
             arrow_obstacles.extend(arrow_bounds(
@@ -468,7 +478,7 @@ pub fn wire_layer(wire: (Point2, Point2)) -> Div {
     div()
         .absolute()
         .size_full()
-        .child(edge_layer(Rc::from([(wire.0, wire.1, false)]), Rc::default()))
+        .child(edge_layer(Rc::from([(wire.0, wire.1, EdgeTone::Faint)]), Rc::default()))
 }
 
 fn card_skeleton() -> Div {

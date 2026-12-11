@@ -19,6 +19,8 @@ pub const MULTIPLAN_REPOSITORY_ACTION_FAILED: &str = "Could not open the PR repo
 pub const MULTIPLAN_EMPTY: &str = "No multiplans";
 pub const MULTIPLAN_NEARBY_SEARCH_PLACEHOLDER: &str =
     "Search pull requests by key, title, or repository";
+pub const MULTIPLAN_QUEUE_EMPTY: &str = "The work queue has no pull requests.";
+pub const MULTIPLAN_MISSING_GROUP: &str = "Multiplan group unavailable";
 pub const MULTIPLAN_NO_MATCH: &str = "No work queue PRs match this search.";
 pub const MULTIPLAN_EMPTY_DETAIL: &str =
     "A multiplan groups open PRs, orders them by dependency and builds them overnight.";
@@ -106,6 +108,12 @@ pub const JOB_APPROVING_MULTIPLAN: &str = "Approving multiplan PR";
 pub const JOB_STARTING_MULTIPLAN_BUILD: &str = "Starting multiplan build";
 pub const JOB_OPENING_MULTIPLAN_PR: &str = "Opening multiplan pull request";
 pub const JOB_OPENING_MULTIPLAN_REVIEW: &str = "Opening pull request review";
+pub const JOB_DELETING_MULTIPLAN: &str = "Deleting programme";
+pub const MULTIPLAN_DELETE_FAILED: &str = "Could not delete the programme";
+pub const MULTIPLAN_DELETE_ACTION: &str = "Delete programme";
+pub const MULTIPLAN_DELETE_TITLE: &str = "Delete programme";
+pub const MULTIPLAN_DELETE_WARNING: &str =
+    "The programme and its revisions are deleted. The pull requests are not touched.";
 pub const JOB_REFRESHING_MULTIPLAN_BUILDS: &str = "Refreshing queued builds";
 pub const MULTIPLAN_APPROVE_FAILED: &str = "Could not approve the PR";
 pub const MULTIPLAN_OPEN_PR_FAILED: &str = "Could not open the pull request";
@@ -138,6 +146,10 @@ pub fn programme_nav_label(title: &str, needs_you: Option<usize>) -> String {
 
 pub fn multiplan_missing_edge(id: &str) -> String {
     format!("{MULTIPLAN_MISSING_EDGE}: {id}")
+}
+
+pub fn multiplan_missing_group(id: &str) -> String {
+    format!("{MULTIPLAN_MISSING_GROUP}: {id}")
 }
 
 pub fn multiplan_missing_pr(id: &str) -> String {
@@ -275,3 +287,25 @@ pub const MULTIPLAN_LENS_NEEDS_ME: &str = "Needs me";
 pub const MULTIPLAN_LENS_BLOCKED: &str = "Blocked";
 pub const MULTIPLAN_LENS_FAILING_CI: &str = "Failing CI";
 pub const MULTIPLAN_LENS_CRITICAL_PATH: &str = "Critical path";
+pub const MULTIPLAN_QUEUE_TITLE: &str = "Work queue";
+pub const MULTIPLAN_QUEUE_SEARCH_PLACEHOLDER: &str = "Search the work queue";
+pub const MULTIPLAN_QUEUE_HIDE: &str = "Hide work queue";
+pub const MULTIPLAN_QUEUE_SHOW: &str = "Show work queue";
+pub const MULTIPLAN_QUEUE_ANSWER: &str = "Answer a question";
+pub const MULTIPLAN_QUEUE_APPROVE: &str = "Approve to build";
+pub const MULTIPLAN_QUEUE_READY: &str = "Builds tonight";
+pub const MULTIPLAN_QUEUE_WAITING: &str = "Waits on open PRs";
+pub const MULTIPLAN_QUEUE_RUNNING: &str = "Running now";
+pub const MULTIPLAN_QUEUE_APPROVE_ACTION: &str = "Approve";
+pub const MULTIPLAN_QUEUE_VIEW_ACTION: &str = "View";
+
+pub fn multiplan_queue_ready(window_start: Option<&str>) -> String {
+    match window_start {
+        Some(start) => format!("{MULTIPLAN_QUEUE_READY} {start}"),
+        None => MULTIPLAN_QUEUE_READY.to_owned(),
+    }
+}
+
+pub fn multiplan_queue_count(matching: usize, total: usize) -> String {
+    format!("{matching} / {total}")
+}

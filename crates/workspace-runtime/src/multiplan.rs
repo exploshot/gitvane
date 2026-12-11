@@ -1574,6 +1574,14 @@ pub fn multiplan_history(store: &store::SqlStore, multiplan_id: &str) -> Result<
     Ok(revisions)
 }
 
+pub fn delete_multiplan(store: &store::SqlStore, multiplan_id: &str) -> Result<()> {
+    if store::delete_multiplan(store, multiplan_id)? {
+        Ok(())
+    } else {
+        Err(rejected(MultiplanRejection::NotFound))
+    }
+}
+
 pub fn analyse_multiplan_at_revision(
     store: &store::SqlStore,
     multiplan_id: &str,

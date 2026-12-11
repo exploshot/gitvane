@@ -340,6 +340,15 @@ pub const MULTIPLAN_APPROVE_ID: &str = "multiplan-approve";
 pub const MULTIPLAN_START_ID: &str = "multiplan-start";
 pub const MULTIPLAN_OPEN_PR_ID: &str = "multiplan-open-pr";
 pub const MULTIPLAN_REFRESH_ID: &str = "multiplan-refresh";
+pub const MULTIPLAN_DELETE_ID: &str = "multiplan-delete";
+pub const MULTIPLAN_DELETE_CONFIRM_ID: &str = "multiplan-delete-confirm";
+pub const MULTIPLAN_DELETE_CANCEL_ID: &str = "multiplan-delete-cancel";
+pub const MULTIPLAN_DELETE_CONFIRM_SELECTOR: &str = "multiplan-delete-confirmation";
+pub const MULTIPLAN_DELETE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: MULTIPLAN_DELETE_CONFIRM_ID,
+    cancel_id: MULTIPLAN_DELETE_CANCEL_ID,
+    selector: MULTIPLAN_DELETE_CONFIRM_SELECTOR,
+};
 pub const MULTIPLAN_REVISION_SLIDER_ID: &str = "multiplan-revision-slider";
 pub const MULTIPLAN_REVISION_SELECTOR: &str = "multiplan-revision";
 pub const MULTIPLAN_NEARBY_SELECTOR: &str = "multiplan-nearby";
@@ -365,6 +374,12 @@ pub const MULTIPLAN_STACK_OPEN_ID: &str = "multiplan-stack-open";
 pub const MULTIPLAN_STACK_CANCEL_ID: &str = "multiplan-stack-cancel";
 pub const MULTIPLAN_WINDOW_APPLY_ID: &str = "multiplan-window-apply";
 pub const MULTIPLAN_GRAPH_SELECTOR: &str = "multiplan-graph";
+pub const MULTIPLAN_QUEUE_SELECTOR: &str = "multiplan-queue";
+pub const MULTIPLAN_QUEUE_SEARCH_ID: &str = "multiplan-queue-search";
+pub const MULTIPLAN_QUEUE_LIST_ID: &str = "multiplan-queue-list";
+pub const MULTIPLAN_QUEUE_TOGGLE_ID: &str = "multiplan-queue-toggle";
+pub const MULTIPLAN_QUEUE_ROW_PREFIX: &str = "multiplan-queue-row-";
+pub const MULTIPLAN_QUEUE_ACTION_PREFIX: &str = "multiplan-queue-action-";
 pub const MULTIPLAN_ADD_PREFIX: &str = "multiplan-add-";
 pub const MULTIPLAN_TAKE_OFFLINE_ID: &str = "multiplan-take-offline";
 pub const MULTIPLAN_RELEASE_OFFLINE_ID: &str = "multiplan-release-offline";

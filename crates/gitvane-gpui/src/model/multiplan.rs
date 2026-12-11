@@ -53,6 +53,30 @@ pub struct MultiplanRowView {
     pub pills: Vec<PillView>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanQueueRow {
+    pub id: String,
+    pub key: String,
+    pub title: String,
+    pub repository: String,
+    pub action: &'static str,
+    pub decides: bool,
+    search_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanQueueGroup {
+    pub heading: String,
+    pub rows: Vec<MultiplanQueueRow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultiplanQueue {
+    pub groups: Vec<MultiplanQueueGroup>,
+    pub matching: usize,
+    pub total: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MultiplanPopover {
     Window,
@@ -109,6 +133,9 @@ pub enum MultiplanAction {
     StackRepository(String),
     StackPick(String),
     Refresh,
+    AskDelete,
+    ConfirmDelete,
+    CancelDelete,
     ToggleNearby(String),
     AddSelected,
     TakeOffline,
@@ -122,6 +149,11 @@ pub enum MultiplanAction {
     WindowDay(i32),
     WindowEnabled,
     ApplyWindow,
+    ToggleQueue,
+    EditQueue(String),
+    QueueFocus(String),
+    QueueDecide(String),
+    QueueView(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +244,7 @@ pub struct MultiplanAnalysisView {
     pub title: String,
     pub totals: String,
     pub graph: MultiplanGraphView,
+    queue: Vec<MultiplanQueueGroup>,
     source: Rc<MultiplanAnalysis>,
 }
 
@@ -334,6 +367,10 @@ pub(super) fn missing_pr() -> Error {
 
 fn missing_edge(id: &str) -> Error {
     Error::Validation { reason: copy::multiplan_missing_edge(id) }
+}
+
+fn missing_group_for(id: &str) -> Error {
+    Error::Validation { reason: copy::multiplan_missing_group(id) }
 }
 
 pub(super) fn missing_pr_for(id: &str) -> Error {
@@ -594,13 +631,99 @@ impl MultiplanGraphView {
     }
 }
 
+fn queue_groups(analysis: &MultiplanAnalysis) -> Result<Vec<MultiplanQueueGroup>> {
+    let snapshot = &analysis.snapshot;
+    let window_start = snapshot.build_window.as_ref().map(|window| window.local_start.as_str());
+    analysis
+        .board
+        .iter()
+        .map(|group| {
+            let (heading, action, decides) = match group.bucket {
+                MultiplanBucket::NeedsAnswer => {
+                    (copy::MULTIPLAN_QUEUE_ANSWER.to_owned(), copy::MULTIPLAN_ANSWER_ACTION, true)
+                }
+                MultiplanBucket::NeedsApproval => (
+                    copy::MULTIPLAN_QUEUE_APPROVE.to_owned(),
+                    copy::MULTIPLAN_QUEUE_APPROVE_ACTION,
+                    true,
+                ),
+                MultiplanBucket::ReadyToBuild => (
+                    copy::multiplan_queue_ready(window_start),
+                    copy::MULTIPLAN_QUEUE_VIEW_ACTION,
+                    false,
+                ),
+                MultiplanBucket::Waiting => (
+                    copy::MULTIPLAN_QUEUE_WAITING.to_owned(),
+                    copy::MULTIPLAN_QUEUE_VIEW_ACTION,
+                    false,
+                ),
+                MultiplanBucket::InProgress => (
+                    copy::MULTIPLAN_QUEUE_RUNNING.to_owned(),
+                    copy::MULTIPLAN_QUEUE_VIEW_ACTION,
+                    false,
+                ),
+            };
+            let rows = group
+                .pr_ids
+                .iter()
+                .map(|id| {
+                    let pr = find_pr(snapshot, id)?;
+                    let repository = repository_label(pr).name;
+                    let section = snapshot
+                        .groups
+                        .iter()
+                        .find(|section| section.id == pr.group_id)
+                        .ok_or_else(|| missing_group_for(&pr.group_id))?;
+                    let search_text =
+                        format!("{} {} {repository} {}", pr.key, pr.title, section.label)
+                            .to_lowercase();
+                    Ok(MultiplanQueueRow {
+                        id: pr.id.clone(),
+                        key: pr.key.clone(),
+                        title: pr.title.clone(),
+                        repository,
+                        action,
+                        decides,
+                        search_text,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(MultiplanQueueGroup { heading, rows })
+        })
+        .collect()
+}
+
 impl MultiplanAnalysisView {
+    pub fn queue(&self, query: &str) -> MultiplanQueue {
+        let needle = query.trim().to_lowercase();
+        let groups: Vec<MultiplanQueueGroup> = self
+            .queue
+            .iter()
+            .map(|group| MultiplanQueueGroup {
+                heading: group.heading.clone(),
+                rows: group
+                    .rows
+                    .iter()
+                    .filter(|row| row.search_text.contains(&needle))
+                    .cloned()
+                    .collect(),
+            })
+            .filter(|group| !group.rows.is_empty())
+            .collect();
+        MultiplanQueue {
+            matching: groups.iter().map(|group| group.rows.len()).sum(),
+            total: self.queue.iter().map(|group| group.rows.len()).sum(),
+            groups,
+        }
+    }
+
     pub fn build(analysis: &MultiplanAnalysis, lens: &MultiplanLens) -> Result<Self> {
         let snapshot = &analysis.snapshot;
         Ok(Self {
             id: snapshot.multiplan.id.clone(),
             title: snapshot.multiplan.title.clone(),
             graph: MultiplanGraphView::build(analysis, lens)?,
+            queue: queue_groups(analysis)?,
             totals: copy::multiplan_totals(
                 snapshot.prs.len(),
                 snapshot.multiplan.repository_ids.len(),
@@ -648,6 +771,9 @@ pub struct MultiplanTab {
     stack_pick: StackPick,
     pub(crate) title: String,
     graph_focus: Option<String>,
+    queue_collapsed: bool,
+    queue_query: String,
+    deleting: bool,
     history: Vec<i64>,
     past: Option<PastRevision>,
     wanted: Option<i64>,
@@ -688,6 +814,9 @@ impl Default for MultiplanTab {
             stack_pick: StackPick::default(),
             title: String::new(),
             graph_focus: None,
+            queue_collapsed: false,
+            queue_query: String::new(),
+            deleting: false,
             history: Vec::new(),
             past: None,
             wanted: None,
@@ -863,6 +992,43 @@ impl MultiplanTab {
             self.canvas.reveal(rect);
         }
         self.graph_focus = Some(next);
+    }
+
+    pub fn queue_collapsed(&self) -> bool {
+        self.queue_collapsed
+    }
+
+    pub fn deleting(&self) -> bool {
+        self.deleting
+    }
+
+    pub fn set_deleting(&mut self, deleting: bool) {
+        self.deleting = deleting;
+    }
+
+    pub fn toggle_queue(&mut self) {
+        self.queue_collapsed = !self.queue_collapsed;
+    }
+
+    pub fn queue_query(&self) -> &str {
+        &self.queue_query
+    }
+
+    pub fn set_queue_query(&mut self, query: String) {
+        self.queue_query = query;
+    }
+
+    pub fn focus_graph(&mut self, id: &str) -> Result<()> {
+        if self.shown().is_some_and(|view| view.graph.rect_of(id).is_none()) {
+            self.set_lens(MultiplanLens::All)?;
+        }
+        let rect = self
+            .shown()
+            .and_then(|view| view.graph.rect_of(id))
+            .ok_or_else(|| missing_pr_for(id))?;
+        self.canvas.reveal(rect);
+        self.graph_focus = Some(id.to_owned());
+        Ok(())
     }
 
     pub fn walk_graph(&mut self, delta: isize) {
@@ -1360,6 +1526,7 @@ impl MultiplanTab {
         self.wanted = None;
         self.motion = None;
         self.graph_focus = None;
+        self.deleting = false;
         self.snapshot = None;
         self.approval = None;
         self.approval_pr = None;

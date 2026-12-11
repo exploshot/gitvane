@@ -123,6 +123,7 @@ SERIAL_BUDGET_TESTS = {
         'ssh_transport::stalled_ssh_fetch_times_out_and_kills_its_process_group',
         'ssh_transport::ssh_pull_cancellation_stops_an_active_transfer',
         'ssh_transport::stopped_ssh_group_returns_without_hanging',
+        'merge_recovery::lane_merge_recovery_refuses_in_place_merge_head_aba',
     ),
     'gitvane-gpui/ref_reveal': (
         'revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_on_the_selected_row',

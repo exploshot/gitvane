@@ -15,6 +15,7 @@ use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
+use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::OfflineSyncer;
 use workspace_runtime::pull_request_snapshot::{
@@ -26,7 +27,7 @@ use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
     SnapshotSyncReport,
 };
-use workspace_runtime::team_thread_mirror::mirror_pull_request_threads;
+use workspace_runtime::team_thread_mirror::{mirror_pull_request_threads, provider_threads};
 
 use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
@@ -303,6 +304,7 @@ pub async fn sync_pull_request_impl(
         connection: target.connection,
         app_data_dir: target.app_data_dir.clone(),
         number: key.number,
+        provider_account_id: account.id.as_str().to_owned(),
         fetched_threads: tokio::sync::Mutex::new(None),
     };
     let source = Arc::new(source);
@@ -315,17 +317,12 @@ pub async fn sync_pull_request_impl(
         SystemClock.unix_seconds()?,
     )
     .await?;
-    let comments = source.fetched_threads.lock().await.take();
-    let mirror_failure = match comments {
-        Some(comments) => mirror_pull_request_threads(
-            &target.store,
-            &key,
-            &status.manifest.provider_account_id,
-            &comments,
-        )
-        .await
-        .err()
-        .map(|error| error.to_string()),
+    let fetched = source.fetched_threads.lock().await.take();
+    let mirror_failure = match fetched {
+        Some(threads) => mirror_pull_request_threads(&target.store, &key, &threads)
+            .await
+            .err()
+            .map(|error| error.to_string()),
         None => None,
     };
     Ok(SyncedSnapshot { status, mirror_failure })
@@ -373,7 +370,8 @@ struct AdapterSnapshotSource {
     login: String,
     app_data_dir: PathBuf,
     number: u64,
-    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderReviewComment>>>,
+    provider_account_id: String,
+    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
 }
 
 fn into_snapshot_fetch<T, U>(
@@ -566,7 +564,8 @@ impl SnapshotSource for AdapterSnapshotSource {
                 Ok((page.items, page.next_cursor))
             })
             .await?;
-            *self.fetched_threads.lock().await = Some(comments.clone());
+            *self.fetched_threads.lock().await =
+                Some(provider_threads(&self.provider_account_id, &comments)?);
             Ok(comments)
         })
     }

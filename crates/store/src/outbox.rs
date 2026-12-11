@@ -1,7 +1,6 @@
 use shared_errors::{Error, Result};
 use shared_types::outbox::{
-    OutboxAnchorResolution, OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation,
-    OutboxState,
+    OutboxAnchorResolution, OutboxEnqueue, OutboxEntry, OutboxOperation, OutboxState,
 };
 
 use crate::SqlStore;
@@ -89,6 +88,8 @@ fn finished_operation(idempotency_key: &str) -> Error {
 fn unknown_operation() -> Error {
     Error::RecordNotFound { table: OUTBOX_TABLE, detail: UNKNOWN_OPERATION.to_owned() }
 }
+
+const CONFLICT_STATE_LABEL: &str = "Conflict";
 
 fn require_transition(
     idempotency_key: &str,
@@ -300,8 +301,19 @@ impl SqlStore {
             let key = operation_key(&pull_request_id, index.value);
             let stored = snapshot.get(&OUTBOX_OPERATIONS, &key)?.ok_or_else(unknown_operation)?;
             let current = decode_entry(&stored.value)?;
-            let outdated = OutboxState::Conflict(OutboxConflictReason::OutdatedAnchor);
-            require_transition(&idempotency_key, current.state, outdated, OutboxState::Queued)?;
+            if !matches!(current.state, OutboxState::Conflict(_)) {
+                return Err(Error::OutboxStateMismatch {
+                    idempotency_key: idempotency_key.clone(),
+                    expected: CONFLICT_STATE_LABEL.to_owned(),
+                    found: format!("{:?}", current.state),
+                });
+            }
+            require_transition(
+                &idempotency_key,
+                current.state,
+                current.state,
+                OutboxState::Queued,
+            )?;
             let entry = OutboxEntry {
                 expected_head: current_head.clone(),
                 operation: current.operation.resolve_anchor(resolution, &current_head)?,

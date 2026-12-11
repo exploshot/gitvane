@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::remote_consent::DeploymentConsentService;
 use gitvane_core::remote_reopen::{
     CloneProgressReceiver, RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture,
@@ -46,6 +47,7 @@ use gpui::prelude::*;
 use gpui::{
     AppContext, Context, Entity, Render, TestAppContext, VisualTestContext, Window, div, px,
 };
+use providers::transport::SpendCaller;
 use providers_remote::Cancellation;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -697,7 +699,7 @@ fn local_fixture() -> LocalFixture {
         tokio
             .block_on(async {
                 DashboardSession::open(
-                    database,
+                    Arc::clone(&database),
                     RecentRepositoryProfile::Development,
                     Arc::new(UnsupportedRemoteReopener),
                 )
@@ -705,7 +707,12 @@ fn local_fixture() -> LocalFixture {
             .unwrap(),
     );
     tokio.block_on(dashboard.open_repository(repository.path().to_path_buf())).unwrap();
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard);
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(Arc::clone(&database), SpendCaller::ManualRefresh).unwrap(),
+    );
+    let cache = Arc::new(store::open_gui_cache_store(root.path()).unwrap());
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard)
+        .with_providers(environment, cache);
     LocalFixture { _tokio: tokio, _root: root, repository, runtime }
 }
 

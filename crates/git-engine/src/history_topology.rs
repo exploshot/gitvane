@@ -140,7 +140,10 @@ fn present(path: &Path) -> Result<bool, Error> {
     }
 }
 pub(super) fn eligible(repo: &Repository, shallow: bool) -> Result<bool, Error> {
-    if shallow || present(&repo.commondir().join("info/grafts"))? {
+    if shallow
+        || present(&repo.commondir().join("info/grafts"))?
+        || present(&repo.commondir().join("shallow"))?
+    {
         return Ok(false);
     }
     Ok(present(&repo.commondir().join("objects/info/commit-graph"))?

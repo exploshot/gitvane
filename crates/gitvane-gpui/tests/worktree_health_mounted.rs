@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::thread::yield_now;
 use std::time::{Duration, Instant};
 
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::element_ids::{
     uncommitted_counts_selector, uncommitted_current_selector, uncommitted_name_selector,
     uncommitted_open_selector, uncommitted_row_selector, uncommitted_unavailable_selector,
@@ -19,6 +20,7 @@ use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
     AppContext, BackgroundExecutor, Entity, SharedString, TestAppContext, VisualTestContext,
 };
+use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
@@ -221,7 +223,13 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
     );
     let canonical =
         fixture.tokio.block_on(session.open_repository(fixture.main.clone())).expect("canonical");
-    let runtime = RepositoryRuntime::new(fixture.tokio.handle().clone(), Arc::clone(&session));
+    let environment = Arc::new(
+        ProviderEnvironment::from_store(session.store(), SpendCaller::ManualRefresh)
+            .expect("provider environment"),
+    );
+    let cache = Arc::new(store::open_gui_cache_store(&data).expect("cache store"));
+    let runtime = RepositoryRuntime::new(fixture.tokio.handle().clone(), Arc::clone(&session))
+        .with_providers(environment, cache);
     let dashboard_runtime = DashboardRuntime::from_session(fixture.tokio.handle().clone(), session);
     let executor = cx.executor();
     let messages = cx.new(|_| MessageCentre::new());

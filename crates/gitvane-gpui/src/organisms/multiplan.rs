@@ -1,14 +1,15 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, FocusHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, App, Div, Entity, FocusHandle, SharedString, Stateful, div, px, rgb};
+use gpui_base::slider::SliderState;
 use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
     SurfaceVariant, TextEditHandler, TooltipExt, badge, button, count_badge, heading, icon_button,
     inline_row, input_field, meta_text, muted_text, press, press_if, secondary_button,
-    skeleton_line, surface, text_input, toggle,
+    skeleton_line, surface, text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -16,12 +17,12 @@ use crate::element_ids::{
     MULTIPLAN_EMPTY_SELECTOR, MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID,
     MULTIPLAN_GOAL_OPEN_ID, MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR,
     MULTIPLAN_LENS_PREFIX, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_REFRESH_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
-    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_REFRESH_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR,
+    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
+    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
+    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, MultiplanAction, MultiplanAnalysisView, MultiplanGraphNodeView,
@@ -44,6 +45,19 @@ pub struct MultiplanHandlers<'a> {
     pub canvas_bounds: &'a CanvasBounds,
     pub canvas_focus: &'a FocusHandle,
     pub on_canvas: &'a CanvasHandler,
+    pub revision: Option<AnyElement>,
+}
+
+pub fn revision_scrubber(line: String, state: &Entity<SliderState>, cx: &App) -> AnyElement {
+    inline_row()
+        .debug_selector(|| MULTIPLAN_REVISION_SELECTOR.to_owned())
+        .child(meta_text(line))
+        .child(div().w(px(theme::MULTIPLAN_REVISION_SLIDER_WIDTH_PX)).child(value_slider(
+            state,
+            copy::MULTIPLAN_REVISION,
+            cx,
+        )))
+        .into_any_element()
 }
 
 fn tap(on: &Act, action: MultiplanAction) -> ClickHandler {
@@ -105,9 +119,16 @@ fn programme_page(
     view: &MultiplanAnalysisView,
     tab: &MultiplanTab,
     handlers: &MultiplanHandlers<'_>,
+    revision: Option<AnyElement>,
     on_stack: Option<ClickHandler>,
 ) -> Div {
     let on = handlers.on_action;
+    let editable = !tab.read_only();
+    let frame = tab.motion_frame();
+    let graph = match &frame {
+        Some(frame) => frame,
+        None => &view.graph,
+    };
     let empty = view.graph.nodes().next().is_none() && tab.lens == MultiplanLens::All;
     let editor = (tab.popover == Some(MultiplanPopover::Window))
         .then(|| window_editor(tab, on).into_any_element());
@@ -131,32 +152,36 @@ fn programme_page(
                 .flex_1()
                 .min_w(px(theme::MULTIPLAN_GOAL_MIN_WIDTH_PX))
                 .overflow_hidden()
-                .child(goal_line(tab, on)),
+                .children(editable.then(|| goal_line(tab, on))),
         )
-        .child(window_chip(
-            tab,
-            tap(on, MultiplanAction::Popover(MultiplanPopover::Window)),
-            editor,
-            dismiss(on),
-        ))
-        .children((!tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
-        .child(icon_button(
-            MULTIPLAN_REFRESH_ID,
-            IconName::RefreshCw,
-            copy::MULTIPLAN_REFRESH_ACTION,
-            IconButtonKind::Compact,
-            press_if(
-                tab.approval().is_some_and(|status| status.can_refresh),
-                tap(on, MultiplanAction::Refresh),
-            ),
-        ));
+        .children(editable.then(|| {
+            window_chip(
+                tab,
+                tap(on, MultiplanAction::Popover(MultiplanPopover::Window)),
+                editor,
+                dismiss(on),
+            )
+        }))
+        .children((editable && !tab.composing() && !empty).then(|| add(ButtonKind::Secondary)))
+        .children(editable.then(|| {
+            icon_button(
+                MULTIPLAN_REFRESH_ID,
+                IconName::RefreshCw,
+                copy::MULTIPLAN_REFRESH_ACTION,
+                IconButtonKind::Compact,
+                press_if(
+                    tab.approval().is_some_and(|status| status.can_refresh),
+                    tap(on, MultiplanAction::Refresh),
+                ),
+            )
+        }));
     let body = if empty {
         empty_programme(on_stack.map(|on_stack| {
             inline_row().child(add(ButtonKind::Primary)).child(stack_button(on_stack))
         }))
     } else {
-        v_flex().flex_1().gap_3().child(lens_tabs(tab, on)).child(dependencies(
-            &view.graph,
+        v_flex().flex_1().gap_3().child(lens_tabs(tab, on)).children(revision).child(dependencies(
+            graph,
             tab,
             handlers.canvas_bounds,
             handlers.canvas_focus,
@@ -172,6 +197,7 @@ fn graph_node(
     rect: Rect,
     scale: f32,
     detail: DetailLevel,
+    opacity: f32,
 ) -> Div {
     let palette = theme::palette();
     let (label, meta) = match detail {
@@ -195,6 +221,7 @@ fn graph_node(
         scale,
         label_lines: theme::MULTIPLAN_LABEL_LINES,
     })
+    .opacity(opacity)
 }
 
 fn legend(path_line: Option<&str>) -> Div {
@@ -239,7 +266,14 @@ fn dependencies(
     let detail = DetailLevel::from_zoom(viewport.scale);
     let cards = visible_cards(scene, viewport, |slot, rect| {
         let node = view.nodes().nth(slot)?;
-        Some(graph_node(node, focus == Some(node.row.id.as_str()), rect, viewport.scale, detail))
+        Some(graph_node(
+            node,
+            focus == Some(node.row.id.as_str()),
+            rect,
+            viewport.scale,
+            detail,
+            view.node_opacity(slot),
+        ))
     });
     let body = canvas_layers(viewport, scene, None, cards, bounds, on_canvas, false)
         .child(legend(view.path_line.as_deref()));
@@ -533,13 +567,14 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
     )
 }
 
-pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
+pub fn multiplan(tab: &MultiplanTab, mut handlers: MultiplanHandlers<'_>) -> Div {
     let failed = if tab.current().is_some() {
         copy::MULTIPLAN_LOAD_FAILED
     } else {
         copy::MULTIPLAN_LIST_FAILED
     };
     let on = handlers.on_action;
+    let revision = handlers.revision.take();
     let composing = tab.composing();
     let page_stack = (!composing).then(|| tap(on, MultiplanAction::StackOpen));
     let body = match tab.load {
@@ -574,7 +609,10 @@ pub fn multiplan(tab: &MultiplanTab, handlers: MultiplanHandlers<'_>) -> Div {
                 }
             }))
             .children(tab.stack_pick_open().then(|| stack_picker(tab, on)))
-            .children(tab.analysis().map(|view| programme_page(view, tab, &handlers, page_stack))),
+            .children(
+                tab.analysis()
+                    .map(|view| programme_page(view, tab, &handlers, revision, page_stack)),
+            ),
     };
     div()
         .debug_selector(|| MULTIPLAN_VIEW_SELECTOR.to_owned())

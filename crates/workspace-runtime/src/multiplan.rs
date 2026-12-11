@@ -1542,3 +1542,22 @@ pub fn load_and_analyse_multiplan(
         .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
     analyse_multiplan(&snapshot, current_pr_id)
 }
+
+pub fn multiplan_history(store: &store::SqlStore, multiplan_id: &str) -> Result<Vec<i64>> {
+    let mut revisions: Vec<i64> = store::list_multiplan_revisions(store, multiplan_id)?
+        .into_iter()
+        .map(|multiplan| multiplan.revision)
+        .collect();
+    revisions.sort_unstable();
+    Ok(revisions)
+}
+
+pub fn analyse_multiplan_at_revision(
+    store: &store::SqlStore,
+    multiplan_id: &str,
+    revision: i64,
+) -> Result<MultiplanAnalysis> {
+    let snapshot = store::load_multiplan_at_revision(store, multiplan_id, revision)?
+        .ok_or_else(|| rejected(MultiplanRejection::NotFound))?;
+    analyse_multiplan(&snapshot, None)
+}

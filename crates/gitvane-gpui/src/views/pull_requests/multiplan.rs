@@ -1,18 +1,21 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 
-use gpui::{AsyncApp, Context, KeyDownEvent, WeakEntity};
+use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
 use super::{PullRequestPanel, RepositoryActionRequested};
+use crate::atoms::{SliderRange, slider_state, sync_slider};
 use crate::copy;
+use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
 use crate::jobs::tracked_view;
 use crate::messages::{MessageKey, MessageKind};
 use crate::model::{
     AskAction, GraphKey, MultiplanAction, MultiplanLoad, MultiplanPopover, QuestionAction,
     available_stacks, ensure_build_started, ensure_pull_request_created,
 };
-use crate::organisms::{CanvasAction, pan_zoom_action};
+use crate::organisms::{CanvasAction, pan_zoom_action, revision_scrubber};
 use crate::pull_requests::{
     PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
 };
@@ -159,6 +162,7 @@ impl PullRequestPanel {
                     return;
                 }
                 panel.load_multiplan_nearby(generation, cx);
+                panel.load_multiplan_history(cx);
             },
         );
         cx.notify();
@@ -177,11 +181,82 @@ impl PullRequestPanel {
             loading,
             cx,
             move |panel, analysis, cx| match panel.multiplan.set_analysis(&analysis) {
-                Ok(()) if mark_read => panel.mark_multiplan_read(cx),
-                Ok(()) => {}
+                Ok(()) => {
+                    if mark_read {
+                        panel.mark_multiplan_read(cx);
+                    }
+                    panel.load_multiplan_history(cx);
+                }
                 Err(error) => panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
             },
         );
+    }
+
+    fn load_multiplan_history(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let history = self.runtime.multiplan_history(id);
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN_HISTORY,
+            copy::MULTIPLAN_HISTORY_FAILED,
+            generation,
+            history,
+            cx,
+            |panel, revisions, cx| {
+                panel.multiplan.set_history(revisions);
+                cx.notify();
+            },
+        );
+    }
+
+    pub(super) fn select_revision(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(revision) = self.multiplan.request_revision(index) else {
+            cx.notify();
+            return;
+        };
+        let Some(id) = self.multiplan.current().map(str::to_owned) else {
+            return;
+        };
+        let loading = self.runtime.multiplan_analysis_at(id, revision);
+        let generation = self.multiplan_generation;
+        self.spawn_multiplan(
+            copy::JOB_LOADING_MULTIPLAN,
+            copy::MULTIPLAN_LOAD_FAILED,
+            generation,
+            loading,
+            cx,
+            |panel, analysis, cx| {
+                if let Err(error) = panel.multiplan.show_past(&analysis) {
+                    panel.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx);
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    pub(super) fn revision_row(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let total = self.multiplan.history_len();
+        let current = self.multiplan.revision_index().filter(|_| total > 1)?;
+        let line = self.multiplan.revision_line()?;
+        let entity = cx.entity();
+        let state = slider_state(
+            prefixed_id(MULTIPLAN_REVISION_SLIDER_ID, &total.to_string()),
+            SliderRange { min: 0.0, max: (total - 1) as f32, step: 1.0 },
+            current as f32,
+            Some(Rc::new(move |chosen, cx| {
+                entity.update(cx, |panel, cx| panel.select_revision(chosen as usize, cx))
+            })),
+            window,
+            cx,
+        );
+        sync_slider(&state, current as f32, window, cx);
+        Some(revision_scrubber(line, &state, cx))
     }
 
     fn load_multiplan_nearby(&mut self, generation: u64, cx: &mut Context<Self>) {
@@ -630,7 +705,10 @@ impl PullRequestPanel {
                 panel.multiplan.set_analysis(&analysis)
             });
             match applied {
-                Ok(()) => panel.mark_multiplan_read(cx),
+                Ok(()) => {
+                    panel.mark_multiplan_read(cx);
+                    panel.load_multiplan_history(cx);
+                }
                 Err(error) => {
                     panel.report_error(failure, &error, cx);
                     if let Err(error) = panel.multiplan.set_busy(false) {

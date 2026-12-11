@@ -826,6 +826,7 @@ impl Render for PullRequestPanel {
             cx,
             |view, query| view.multiplan.set_nearby_query(query),
         );
+        let revision = if self.multiplan.selected { self.revision_row(window, cx) } else { None };
         let on_action: SavedHandler = forward(cx.entity(), Self::saved_action);
         let on_panel = |action: fn(&mut Self, &mut Context<Self>)| -> ClickHandler {
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| action(this, cx)))
@@ -853,6 +854,9 @@ impl Render for PullRequestPanel {
         let on_canvas: CanvasHandler = forward(cx.entity(), Self::multiplan_canvas_action);
         let on_multiplan: ActionHandler<MultiplanAction> =
             forward(cx.entity(), Self::multiplan_action);
+        if self.multiplan.animating() {
+            window.request_animation_frame();
+        }
         let multiplan = self.multiplan.selected.then(|| {
             multiplan_view(
                 &self.multiplan,
@@ -862,6 +866,7 @@ impl Render for PullRequestPanel {
                     canvas_bounds: &self.graph_bounds,
                     canvas_focus: &self.graph_focus,
                     on_canvas: &on_canvas,
+                    revision,
                 },
             )
             .into_any_element()

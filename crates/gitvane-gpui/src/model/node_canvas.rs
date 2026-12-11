@@ -48,6 +48,16 @@ impl Rect {
         self.x + self.width
     }
 
+    pub fn lerp(&self, to: &Rect, progress: f32) -> Rect {
+        let mix = |from: f32, to: f32| from + (to - from) * progress;
+        Rect::new(
+            mix(self.x, to.x),
+            mix(self.y, to.y),
+            mix(self.width, to.width),
+            mix(self.height, to.height),
+        )
+    }
+
     pub fn bottom(&self) -> f32 {
         self.y + self.height
     }
@@ -537,6 +547,10 @@ impl PanZoom {
             self.fit();
         }
         self.clamp();
+    }
+
+    pub fn hold(&mut self, screen: Point2, world: Point2) {
+        self.viewport.keep_under(screen, world);
     }
 
     pub fn refit_unless_adjusted(&mut self) {

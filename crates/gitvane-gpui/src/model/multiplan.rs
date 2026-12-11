@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
 use shared_types::multiplan::{
@@ -25,6 +26,8 @@ use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_RIGHT, KEY_UP};
 use crate::theme;
+
+const MOTION: Duration = Duration::from_millis(theme::MULTIPLAN_MOTION_MS);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MultiplanLoad {
@@ -182,8 +185,21 @@ pub(super) fn cell_rect((column, row): GraphCell) -> Rect {
 pub struct MultiplanGraphView {
     nodes: Vec<MultiplanGraphNodeView>,
     scene: MultiplanScene,
+    opacity: Vec<f32>,
     pub path_line: Option<String>,
     pub cycle_line: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct GraphMotion {
+    from: MultiplanGraphView,
+    started: Instant,
+}
+
+#[derive(Debug, Clone)]
+struct PastRevision {
+    revision: i64,
+    view: MultiplanAnalysisView,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -403,6 +419,26 @@ impl MultiplanGraphView {
         self.nodes.iter()
     }
 
+    pub fn node_opacity(&self, slot: usize) -> f32 {
+        self.opacity.get(slot).map_or(1.0, |value| *value)
+    }
+
+    fn translated(&self, delta: Point2) -> Self {
+        Self { scene: self.scene.translated(delta), ..self.clone() }
+    }
+
+    fn blended(&self, from: &Self, progress: f32) -> Self {
+        let blend = self.scene.blend(&from.scene, progress);
+        let departed = blend.departed.iter().filter_map(|slot| from.nodes.get(*slot).cloned());
+        Self {
+            nodes: self.nodes.iter().cloned().chain(departed).collect(),
+            scene: blend.scene,
+            opacity: blend.opacity,
+            path_line: self.path_line.clone(),
+            cycle_line: self.cycle_line.clone(),
+        }
+    }
+
     fn index_of(&self, id: &str) -> Option<usize> {
         self.nodes.iter().position(|node| node.row.id == id)
     }
@@ -522,7 +558,7 @@ impl MultiplanGraphView {
                 Ok::<_, Error>(copy::multiplan_cycle(&edges.join(", ")))
             })
             .transpose()?;
-        Ok(Self { nodes, scene, path_line, cycle_line })
+        Ok(Self { nodes, scene, opacity: Vec::new(), path_line, cycle_line })
     }
 }
 
@@ -579,6 +615,10 @@ pub struct MultiplanTab {
     stack_pick: StackPick,
     pub(crate) title: String,
     graph_focus: Option<String>,
+    history: Vec<i64>,
+    past: Option<PastRevision>,
+    wanted: Option<i64>,
+    motion: Option<GraphMotion>,
     pub canvas: PanZoom,
 }
 
@@ -614,6 +654,10 @@ impl Default for MultiplanTab {
             stack_pick: StackPick::default(),
             title: String::new(),
             graph_focus: None,
+            history: Vec::new(),
+            past: None,
+            wanted: None,
+            motion: None,
             canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
         }
     }
@@ -629,7 +673,121 @@ impl MultiplanTab {
     }
 
     pub fn analysis(&self) -> Option<&MultiplanAnalysisView> {
-        self.analysis.as_ref()
+        self.shown()
+    }
+
+    fn shown(&self) -> Option<&MultiplanAnalysisView> {
+        self.past.as_ref().map(|past| &past.view).or(self.analysis.as_ref())
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.past.is_some()
+    }
+
+    pub fn history_len(&self) -> usize {
+        self.history.len()
+    }
+
+    pub fn revision_index(&self) -> Option<usize> {
+        let shown = self.past.as_ref().map(|past| past.revision);
+        let head = self.history.len().checked_sub(1)?;
+        match shown {
+            Some(revision) => self.history.iter().position(|held| *held == revision),
+            None => Some(head),
+        }
+    }
+
+    pub fn revision_at(&self, index: usize) -> Option<i64> {
+        self.history.get(index).copied()
+    }
+
+    pub fn is_head_index(&self, index: usize) -> bool {
+        index + 1 == self.history.len()
+    }
+
+    pub fn revision_line(&self) -> Option<String> {
+        let index = self.revision_index()?;
+        Some(copy::multiplan_revision_position(
+            self.revision_at(index)?,
+            index + 1,
+            self.history.len(),
+        ))
+    }
+
+    pub fn set_history(&mut self, mut revisions: Vec<i64>) {
+        revisions.sort_unstable();
+        self.history = revisions;
+        let kept = self.past.as_ref().is_none_or(|past| self.history.contains(&past.revision));
+        if !kept {
+            self.show_head();
+        }
+    }
+
+    pub fn request_revision(&mut self, index: usize) -> Option<i64> {
+        if self.is_head_index(index) {
+            self.wanted = None;
+            self.show_head();
+            return None;
+        }
+        let revision = self.revision_at(index)?;
+        self.wanted = Some(revision);
+        Some(revision)
+    }
+
+    pub fn show_past(&mut self, analysis: &MultiplanAnalysis) -> Result<()> {
+        if self.wanted != Some(analysis.snapshot.multiplan.revision) {
+            return Ok(());
+        }
+        let view = MultiplanAnalysisView::build(analysis, &self.lens)?;
+        if self.current.as_deref() != Some(view.id.as_str()) {
+            return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
+        }
+        let before = self.shown().map(|shown| shown.graph.clone());
+        self.past = Some(PastRevision { revision: analysis.snapshot.multiplan.revision, view });
+        self.approval_pr = None;
+        self.begin_motion(before);
+        self.revalidate_graph_focus();
+        Ok(())
+    }
+
+    pub fn show_head(&mut self) {
+        if self.past.is_none() {
+            return;
+        }
+        let before = self.shown().map(|shown| shown.graph.clone());
+        self.past = None;
+        self.begin_motion(before);
+        self.revalidate_graph_focus();
+    }
+
+    fn begin_motion(&mut self, before: Option<MultiplanGraphView>) {
+        self.motion = None;
+        let (Some(before), Some(after)) = (before, self.shown().map(|shown| shown.graph.clone()))
+        else {
+            return;
+        };
+        let viewport = *self.canvas.viewport();
+        let centre = (viewport.size.0 * 0.5, viewport.size.1 * 0.5);
+        let world = viewport.to_world(centre);
+        let from = match before.scene.carried_anchor(&after.scene, world) {
+            Some((old, new)) => {
+                self.canvas.hold(centre, new);
+                before.translated((new.0 - old.0, new.1 - old.1))
+            }
+            None => before,
+        };
+        self.motion = Some(GraphMotion { from, started: Instant::now() });
+    }
+
+    pub fn animating(&self) -> bool {
+        self.motion.as_ref().is_some_and(|motion| motion.started.elapsed() < MOTION)
+    }
+
+    pub fn motion_frame(&self) -> Option<MultiplanGraphView> {
+        let graph = &self.shown()?.graph;
+        let motion = self.motion.as_ref().filter(|_| self.animating())?;
+        let progress = motion.started.elapsed().as_secs_f32() / MOTION.as_secs_f32();
+        Some(graph.blended(&motion.from, progress.clamp(0.0, 1.0)))
     }
 
     pub fn approval(&self) -> Option<&MultiplanApprovalView> {
@@ -641,7 +799,7 @@ impl MultiplanTab {
     }
 
     fn revalidate_graph_focus(&mut self) {
-        let Some(view) = self.analysis.as_ref() else {
+        let Some(view) = self.shown() else {
             self.graph_focus = None;
             return;
         };
@@ -650,7 +808,7 @@ impl MultiplanTab {
     }
 
     pub fn move_graph_focus(&mut self, movement: GraphMove) {
-        let Some(view) = self.analysis.as_ref() else {
+        let Some(view) = self.shown() else {
             return;
         };
         let Some(next) =
@@ -665,7 +823,7 @@ impl MultiplanTab {
     }
 
     pub fn walk_graph(&mut self, delta: isize) {
-        let Some(view) = self.analysis.as_ref() else {
+        let Some(view) = self.shown() else {
             return;
         };
         let Some(next) = self.graph_focus.as_deref().and_then(|from| view.graph.walk(from, delta))
@@ -693,6 +851,9 @@ impl MultiplanTab {
         if let Some(view) = self.analysis.as_mut() {
             view.with_lens(&lens)?;
         }
+        if let Some(past) = self.past.as_mut() {
+            past.view.with_lens(&lens)?;
+        }
         self.lens = lens;
         self.revalidate_graph_focus();
         Ok(())
@@ -700,6 +861,9 @@ impl MultiplanTab {
 
     pub fn end_graph_drag(&mut self) -> Option<String> {
         let click = self.canvas.end_drag()?;
+        if self.read_only() {
+            return None;
+        }
         let graph = &self.analysis.as_ref()?.graph;
         let slot =
             hit_test(graph.scene().nodes.as_slice(), self.canvas.viewport().to_world(click))?;
@@ -707,7 +871,7 @@ impl MultiplanTab {
     }
 
     pub fn settle_graph(&mut self, size: Point2) {
-        if let Some(view) = self.analysis.as_ref() {
+        if let Some(view) = self.shown() {
             self.canvas.settle(&view.id, size, view.graph.scene().bounds);
         }
     }
@@ -814,7 +978,7 @@ impl MultiplanTab {
 
     pub fn repositories(&self) -> Vec<MultiplanRepositoryLabel> {
         let mut labels: Vec<MultiplanRepositoryLabel> = Vec::new();
-        for node in self.analysis.iter().flat_map(|view| view.graph.nodes()) {
+        for node in self.shown().into_iter().flat_map(|view| view.graph.nodes()) {
             if !labels.iter().any(|label| label.name == node.row.repository.name) {
                 labels.push(node.row.repository.clone());
             }
@@ -1010,8 +1174,8 @@ impl MultiplanTab {
 
     pub fn neighbours(&self) -> Option<[(String, bool); 2]> {
         let ids: Vec<&String> = self
-            .analysis
-            .iter()
+            .shown()
+            .into_iter()
             .flat_map(|view| view.graph.nodes())
             .map(|node| &node.row.id)
             .collect();
@@ -1119,6 +1283,10 @@ impl MultiplanTab {
     fn clear_loaded(&mut self) {
         self.lens = MultiplanLens::All;
         self.analysis = None;
+        self.history.clear();
+        self.past = None;
+        self.wanted = None;
+        self.motion = None;
         self.graph_focus = None;
         self.snapshot = None;
         self.approval = None;
@@ -1145,7 +1313,16 @@ impl MultiplanTab {
         }
         self.summaries.insert(view.id.clone(), ProgrammeSummary::of(analysis));
         self.lens = lens;
+        let before = self
+            .past
+            .is_none()
+            .then(|| self.analysis.as_ref().map(|held| held.graph.clone()))
+            .flatten();
+        let moved = self.snapshot.as_ref().is_some_and(|held| held.multiplan.revision != incoming);
         self.analysis = Some(view);
+        if moved {
+            self.begin_motion(before);
+        }
         self.revalidate_graph_focus();
         let current = &analysis.snapshot;
         let previous = self.snapshot.replace(current.clone());

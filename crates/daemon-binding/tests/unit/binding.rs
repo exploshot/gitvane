@@ -656,7 +656,7 @@ async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
     let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
     let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
     let services = RunServices::new_isolated_no_accounts(
-        scope,
+        Arc::clone(&scope),
         Arc::clone(&store),
         scheduler,
         leases(),
@@ -763,6 +763,7 @@ async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
     assert!(!persisted.nodes.is_empty());
     let other = tempfile::tempdir().unwrap();
     git2::Repository::init(other.path()).unwrap();
+    enroll(&scope, other.path());
     let other_grant = binding.grant_repository(&session.session_id, other.path()).await.unwrap();
     let read = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
@@ -800,7 +801,7 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
         plan: Some(vec!["Read history".to_owned()]),
         multiplan_approval: None,
     };
-    let mut execution = workspace_runtime::flow_execution::start(
+    let execution = workspace_runtime::flow_execution::start(
         execution_id.clone(),
         1,
         definition.clone(),
@@ -808,12 +809,15 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
         1,
     )
     .unwrap();
-    let worker = execution.nodes.iter_mut().find(|node| node.node_id == "implement").unwrap();
+    let created = store.create_flow_execution(execution).await.unwrap();
+    let mut with_run = created.clone();
+    with_run.revision = created.revision + 1;
+    let worker = with_run.nodes.iter_mut().find(|node| node.node_id == "implement").unwrap();
     worker.runs.push(shared_types::flow::FlowNodeRun::new(
         run_id.clone(),
         shared_types::flow::FlowNodeRunRole::Author,
     ));
-    store.create_flow_execution(execution).await.unwrap();
+    store.update_flow_execution(with_run, created.revision).await.unwrap();
     for index in 0..store::FLOW_EXECUTION_PAGE_SIZE {
         let created_at_ms = i64::try_from(index).unwrap() + 2;
         let id = shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex();

@@ -5,7 +5,9 @@ use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
-use super::{OfflineStateChanged, PullRequestPanel, RepositoryActionRequested, ReviewRequested};
+use super::{
+    MultiplanReviewRequested, OfflineStateChanged, PullRequestPanel, RepositoryActionRequested,
+};
 use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
@@ -497,19 +499,56 @@ impl PullRequestPanel {
             Err(error) => return self.report_error(copy::MULTIPLAN_LOAD_FAILED, &error, cx),
         };
         let resolving = self.runtime.multiplan_review_target(identity);
+        self.review_open_generation += 1;
+        let (generation, review_generation) =
+            (self.multiplan_generation, self.review_open_generation);
+        let opened = id.to_owned();
         self.spawn_tracked(
             copy::JOB_OPENING_MULTIPLAN_REVIEW,
             resolving,
             cx,
-            |panel, outcome, cx| match outcome {
-                Ok(target) => cx.emit(ReviewRequested(target)),
-                Err(error) => panel.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
+            move |panel, outcome, cx| {
+                if panel.multiplan_generation != generation
+                    || panel.review_open_generation != review_generation
+                {
+                    return;
+                }
+                match outcome {
+                    Ok(target) => {
+                        panel.mark_multiplan_read_of(&opened, cx);
+                        cx.emit(MultiplanReviewRequested(target));
+                    }
+                    Err(error) => panel.report_error(copy::MULTIPLAN_OPEN_PR_FAILED, &error, cx),
+                }
             },
         );
     }
 
+    pub(super) fn leave_multiplan(&mut self) {
+        self.multiplan.selected = false;
+        self.cancel_pending_review_open();
+    }
+
+    pub fn cancel_pending_review_open(&mut self) {
+        self.review_open_generation += 1;
+    }
+
     fn mark_multiplan_read(&mut self, cx: &mut Context<Self>) {
-        let Some(request) = self.multiplan.read_request().transpose() else {
+        let request = self.multiplan.read_request();
+        self.send_multiplan_read(request, cx);
+    }
+
+    fn mark_multiplan_read_of(&mut self, id: &str, cx: &mut Context<Self>) {
+        let request = self.multiplan.read_request_of(id);
+        self.send_multiplan_read(request, cx);
+    }
+
+    fn send_multiplan_read(
+        &mut self,
+        request: Result<Option<(String, String, i64, String)>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(request) = request.transpose() else {
             return;
         };
         self.request_multiplan_action(
@@ -536,11 +575,12 @@ impl PullRequestPanel {
         };
         match key {
             GraphKey::Move(movement) => self.multiplan.move_graph_focus(movement),
-            GraphKey::Open => {
+            GraphKey::Open if !self.multiplan.read_only() => {
                 if let Some(id) = self.multiplan.graph_focus().map(str::to_owned) {
-                    self.pick_multiplan_pr(&id, cx);
+                    self.open_multiplan_review(&id, cx);
                 }
             }
+            GraphKey::Open => {}
         }
         cx.notify();
         true

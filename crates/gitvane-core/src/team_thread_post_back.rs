@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
-use shared_errors::Error;
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::outbox::{OutboxEnqueue, OutboxOperation, OutboxState, ReplayReport};
 use shared_types::provider::ProviderIssueCommentRequest;
-use team_docs::{ProviderThread, ThreadOrigin};
+use team_docs::{ThreadComment, ThreadRecord};
 use workspace_runtime::pull_request_snapshot::read_pull_request_snapshot;
 use workspace_runtime::team_thread_mirror::{load_thread_document, persist_thread_document};
 
@@ -41,10 +42,8 @@ pub async fn post_back_local_thread(
     let pull_request = store
         .find_pull_request_by_provider_repository_and_number(
             cached.id.clone(),
-            i32::try_from(number).map_err(|_| Error::RecordNotFound {
-                table: store::PULL_REQUEST_TABLE,
-                detail: NUMBER_UNREPRESENTABLE.to_owned(),
-            })?,
+            i32::try_from(number)
+                .map_err(|_| Error::Validation { reason: NUMBER_UNREPRESENTABLE.to_owned() })?,
         )
         .await?
         .ok_or_else(|| Error::RecordNotFound {
@@ -81,25 +80,43 @@ pub async fn post_back_local_thread(
             .await?;
     }
     let environment = ProviderEnvironment::from_store(Arc::clone(&store), caller)?;
-    let report =
-        replay_repository_outbox(&environment, repository, linked.account.id.as_str()).await?;
+    let replayed =
+        replay_repository_outbox(&environment, repository, linked.account.id.as_str()).await;
     let sent =
         store.list_outbox(pull_request_id).await?.into_iter().any(|entry| {
             entry.idempotency_key == idempotency_key && entry.state == OutboxState::Sent
         });
     if sent {
-        let posted = ProviderThread {
-            origin: ThreadOrigin {
-                provider: manifest.provider_account_id,
-                thread_id: idempotency_key,
-            },
-            path: request.path,
-            line: request.line,
-            resolved: false,
-            comments: request.comments,
-        };
-        document.record_posted(&request.local_id, &posted)?;
+        document.record_posted(&request.local_id, &idempotency_key)?;
         persist_thread_document(&store, &key, &document)?;
     }
-    Ok(report)
+    replayed
+}
+
+pub async fn open_local_thread(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    number: u64,
+    path: String,
+    line: u64,
+    body: String,
+) -> Result<String, Error> {
+    let key = snapshot_key(linked, store, number).await?;
+    let document = load_thread_document(store, &key).await?;
+    let author = linked.account.login.clone().ok_or(Error::ReviewRepository {
+        reason: ReviewRepositoryRejection::CredentialUnavailable,
+    })?;
+    let local_id = format!("{:x}", Sha256::digest(format!("{path}\0{line}\0{body}")));
+    document.open_local(
+        &local_id,
+        ThreadRecord {
+            origin: None,
+            path: Some(path),
+            line: Some(line),
+            resolved: false,
+            comments: vec![ThreadComment { external_id: None, author, body }],
+        },
+    )?;
+    persist_thread_document(store, &key, &document)?;
+    Ok(local_id)
 }

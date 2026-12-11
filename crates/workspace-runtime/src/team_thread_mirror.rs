@@ -68,7 +68,11 @@ pub fn persist_thread_document(
     key: &PullRequestSnapshotKey,
     document: &ThreadDocument,
 ) -> Result<()> {
-    replace_team_snapshot(store, &thread_document_name(key), &document.snapshot()?)
+    let name = thread_document_name(key);
+    for stored in list_team_changes(store, &name)? {
+        document.merge(&stored)?;
+    }
+    replace_team_snapshot(store, &name, &document.snapshot()?)
 }
 
 pub async fn mirror_pull_request_threads(

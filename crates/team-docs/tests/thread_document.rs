@@ -74,11 +74,12 @@ fn local_thread_posts_back_only_on_explicit_request() -> Result<()> {
     document.open_local(LOCAL, local_record("please rename"))?;
     assert!(document.provider_threads()?.is_empty());
     let request = document.request_post_back(LOCAL)?;
-    assert_eq!(request.body, "please rename");
+    assert_eq!(request.body, "src/lib.rs:5\n\nbob: please rename");
     assert_eq!(document.local_threads()?.len(), 1);
-    document.record_posted(LOCAL, &provider_thread("please rename", false))?;
+    document.record_posted(LOCAL, "team-thread:local-1")?;
     assert!(document.local_threads()?.is_empty());
-    assert_eq!(document.provider_threads()?.len(), 1);
+    assert!(document.provider_threads()?.is_empty());
+    assert_eq!(document.posted_local_threads()?.len(), 1);
     let unknown = document.request_post_back(LOCAL).err();
     assert!(matches!(
         unknown,

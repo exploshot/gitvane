@@ -4,6 +4,10 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 
 const PROVIDER_THREADS: &str = "provider_threads";
 const LOCAL_THREADS: &str = "local_threads";
+const POSTED_LOCAL_THREADS: &str = "posted_local_threads";
+const ANCHOR_SEPARATOR: &str = ":";
+const AUTHOR_SEPARATOR: &str = ": ";
+const BLOCK_SEPARATOR: &str = "\n\n";
 const KEY_SEPARATOR: &str = ":";
 
 fn rejected(reason: TeamDocumentRejection) -> Error {
@@ -44,10 +48,7 @@ pub struct ProviderThread {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostBackRequest {
     pub local_id: String,
-    pub path: Option<String>,
-    pub line: Option<u64>,
     pub body: String,
-    pub comments: Vec<ThreadComment>,
 }
 
 pub struct ThreadDocument {
@@ -140,29 +141,43 @@ impl ThreadDocument {
 
     pub fn request_post_back(&self, local_id: &str) -> Result<PostBackRequest> {
         let record = self.require_local(local_id)?;
-        let body = record
-            .comments
-            .first()
-            .map(|comment| comment.body.clone())
-            .ok_or_else(|| rejected(TeamDocumentRejection::UnknownThread))?;
-        Ok(PostBackRequest {
-            local_id: local_id.to_owned(),
-            path: record.path,
-            line: record.line,
-            body,
-            comments: record.comments,
-        })
+        if record.comments.is_empty() {
+            return Err(rejected(TeamDocumentRejection::UnknownThread));
+        }
+        let anchor = record.path.as_ref().map(|path| match record.line {
+            Some(line) => format!("{path}{ANCHOR_SEPARATOR}{line}"),
+            None => path.clone(),
+        });
+        let body = anchor
+            .into_iter()
+            .chain(
+                record
+                    .comments
+                    .iter()
+                    .map(|comment| format!("{}{AUTHOR_SEPARATOR}{}", comment.author, comment.body)),
+            )
+            .collect::<Vec<_>>()
+            .join(BLOCK_SEPARATOR);
+        Ok(PostBackRequest { local_id: local_id.to_owned(), body })
     }
 
-    pub fn record_posted(&self, local_id: &str, posted: &ProviderThread) -> Result<()> {
-        self.require_local(local_id)?;
-        self.put_provider(std::slice::from_ref(posted))?;
+    pub fn record_posted(&self, local_id: &str, idempotency_key: &str) -> Result<()> {
+        let record = self.require_local(local_id)?;
+        Self::require_identifier(idempotency_key)?;
+        self.doc
+            .get_map(POSTED_LOCAL_THREADS)
+            .insert(idempotency_key, Self::encode(&record)?)
+            .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
         self.doc
             .get_map(LOCAL_THREADS)
             .delete(local_id)
             .map_err(|_| rejected(TeamDocumentRejection::Mutation))?;
         self.doc.commit();
         Ok(())
+    }
+
+    pub fn posted_local_threads(&self) -> Result<Vec<ThreadRecord>> {
+        Self::records(&self.doc, POSTED_LOCAL_THREADS)
     }
 
     pub fn provider_threads(&self) -> Result<Vec<ThreadRecord>> {

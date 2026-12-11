@@ -169,6 +169,17 @@ pub enum PrCommand {
     OutboxList,
     #[command(about = "Send queued review outbox entries of the repository")]
     OutboxFlush,
+    #[command(about = "Open a local review thread on a pull request")]
+    ThreadOpen {
+        #[arg(help = "Pull request number")]
+        number: u64,
+        #[arg(long, help = "File path of the thread anchor")]
+        path: String,
+        #[arg(long, help = "Line of the thread anchor")]
+        line: u64,
+        #[arg(long, help = "Comment body")]
+        body: String,
+    },
     #[command(about = "Post a local review thread to the provider as a pull request comment")]
     ThreadPostBack {
         #[arg(help = "Pull request number")]
@@ -978,6 +989,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::Snapshot { number: Some(number) } => {
             let linked = linked_account(&sql, local).await?;
             crate::commands::pr_snapshot::snapshot(&sql, &linked, number).await
+        }
+        PrCommand::ThreadOpen { number, path, line, body } => {
+            let linked = linked_account(&sql, local).await?;
+            crate::commands::pr_snapshot::thread_open(&sql, &linked, number, path, line, body).await
         }
         PrCommand::ThreadPostBack { number, local_id } => {
             let linked = linked_account(&sql, local).await?;

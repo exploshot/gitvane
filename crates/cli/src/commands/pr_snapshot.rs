@@ -6,7 +6,7 @@ use gitvane_core::pull_request_snapshots::{
     sync_pull_request_impl,
 };
 use gitvane_core::snapshot_quota::pull_request_snapshot_usage;
-use gitvane_core::team_thread_post_back::post_back_local_thread;
+use gitvane_core::team_thread_post_back::{open_local_thread, post_back_local_thread};
 use providers::contract::time::{Clock, SystemClock};
 use providers::transport::SpendCaller;
 use shared_errors::{Error, ErrorClass};
@@ -32,6 +32,7 @@ const USAGE_COMMAND: &str = "pr.snapshot-usage";
 const SNAPSHOT_LIST_COMMAND: &str = "pr.snapshot-list";
 const SNAPSHOT_SYNC_COMMAND: &str = "pr.snapshot-sync";
 const OUTBOX_LIST_COMMAND: &str = "pr.outbox-list";
+const THREAD_OPEN_COMMAND: &str = "pr.thread-open";
 const THREAD_POST_BACK_COMMAND: &str = "pr.thread-post-back";
 const OUTBOX_FLUSH_COMMAND: &str = "pr.outbox-flush";
 const REMOTE_TOKEN_REFUSED: &str =
@@ -223,6 +224,18 @@ pub async fn unpin(
         unpin_pull_request_snapshot(store, snapshot_key(linked, store, number).await?).await?;
     let text = if removed { UNPINNED_TEXT } else { ALREADY_UNPINNED_TEXT };
     Output::new(UNPIN_COMMAND, &removed, text.to_owned())
+}
+
+pub async fn thread_open(
+    store: &store::SqlStore,
+    linked: &LinkedAccount,
+    number: u64,
+    path: String,
+    line: u64,
+    body: String,
+) -> Result<Output, Failure> {
+    let local_id = open_local_thread(store, linked, number, path, line, body).await?;
+    Output::new(THREAD_OPEN_COMMAND, &local_id, format!("{local_id}\n"))
 }
 
 pub async fn thread_post_back(

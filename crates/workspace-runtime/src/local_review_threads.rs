@@ -13,7 +13,8 @@ use team_docs::{
 };
 
 use crate::branch_review::{ReviewScope, persist_scoped};
-use crate::local_review_import::{author_name, import};
+use crate::local_review_import::{author_name, import, migrated_revision_oid};
+use crate::local_review_quality::projection_failure;
 
 const NO_CURRENT_ANCHOR: &str = "no anchor for the current head";
 
@@ -116,6 +117,7 @@ pub struct ReviewThreads<'a> {
     record: git_engine::LocalPullRequest,
     scope: ReviewScope,
     document: ReviewThreadDocument,
+    legacy_pending: bool,
 }
 
 impl<'a> ReviewThreads<'a> {
@@ -131,6 +133,7 @@ impl<'a> ReviewThreads<'a> {
             record: imported.record,
             scope: imported.scope,
             document: imported.document,
+            legacy_pending: imported.legacy_pending,
         })
     }
 
@@ -269,6 +272,14 @@ impl<'a> ReviewThreads<'a> {
             return refusal.map(refused).ok_or(error);
         }
         persist_scoped(self.store, &self.scope, &self.document)?;
+        let (revision_oid, projection_failure) = if self.legacy_pending {
+            match migrated_revision_oid(self.path, &self.record.id, &self.record) {
+                Ok(revision_oid) => (revision_oid, None),
+                Err(error) => (self.record.revision_oid.clone(), Some(projection_failure(error))),
+            }
+        } else {
+            (self.record.revision_oid.clone(), None)
+        };
         let thread = self
             .document
             .threads()?
@@ -277,10 +288,10 @@ impl<'a> ReviewThreads<'a> {
             .ok_or(Error::TeamDocument { reason: TeamDocumentRejection::MissingParent })?;
         Ok(LocalReviewThreadMutationOutcome::Updated {
             result: Box::new(LocalReviewThreadMutation {
-                revision_oid: self.revision(),
+                revision_oid: LocalPullRequestRevisionOid::new(revision_oid),
                 thread: shared_thread(thread, &self.record.head_oid)?,
                 projection: LocalPullRequestProjection::Current,
-                projection_failure: None,
+                projection_failure,
             }),
         })
     }

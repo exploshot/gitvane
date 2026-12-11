@@ -23,14 +23,18 @@ pub const MAX_LOCAL_PR_MANIFEST_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_LOCAL_PR_METADATA_TREE_BYTES: usize = 4 * 1024;
 pub const MAX_LOCAL_PR_METADATA_COMMIT_BYTES: usize = 16 * 1024;
 pub const MAX_LOCAL_PR_METADATA_PARENTS: usize = 3;
-pub const MAX_LOCAL_REVIEW_THREADS: usize = 64;
-pub const MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD: usize = 32;
-pub const MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES: usize = 2 * 1024;
-pub const MAX_LOCAL_REVIEW_ID_BYTES: usize = 64;
-pub const MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES: usize = 128;
 
+const MAX_LOCAL_REVIEW_ID_BYTES: usize = 64;
+const MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES: usize = 128;
+const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
+const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
+const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
+const MAX_LOCAL_REVIEW_THREADS: usize = 64;
+const MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD: usize = 32;
+const MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES: usize = 2 * 1024;
 const PREVIOUS_SCHEMA_VERSION: u32 = 1;
-const SCHEMA_VERSION: u32 = 2;
+const LEGACY_THREADS_SCHEMA_VERSION: u32 = 2;
+const SCHEMA_VERSION: u32 = 3;
 const MANIFEST_NAME: &str = "manifest.json";
 const MANIFEST_MODE: i32 = 0o100644;
 const INITIAL_REVISION: u64 = 0;
@@ -45,9 +49,6 @@ const OBJECT_METADATA_TREE: &str = "metadata tree";
 const OBJECT_MANIFEST: &str = "manifest blob";
 const OBJECT_BASE: &str = "base commit";
 const OBJECT_HEAD: &str = "head commit";
-const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
-const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
-const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
 const NON_CANONICAL_REVISION_OID: &str = "local pull request revision oid is not canonical";
 const NON_CANONICAL_MANIFEST_OID: &str = "local pull request manifest oid is not canonical";
 const OBSERVE_REF_OPERATION: &str = "observe_local_pull_request_ref";
@@ -112,13 +113,8 @@ fn update_local_pull_request_ref(
     Err(Error::Git { operation, detail })
 }
 
-const _: () = assert!(PREVIOUS_SCHEMA_VERSION < SCHEMA_VERSION);
-const _: () = assert!(
-    MAX_LOCAL_REVIEW_THREADS
-        * MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD
-        * MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES
-        <= MAX_LOCAL_PR_MANIFEST_BYTES
-);
+const _: () = assert!(PREVIOUS_SCHEMA_VERSION < LEGACY_THREADS_SCHEMA_VERSION);
+const _: () = assert!(LEGACY_THREADS_SCHEMA_VERSION < SCHEMA_VERSION);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalPullRequestId(String);
@@ -233,7 +229,7 @@ impl From<&LocalReviewThreadRefusal> for LocalReviewRefusal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListLocalReviewThreadsOutcome {
-    Listed { revision_oid: String, threads: Vec<LocalReviewThread> },
+    Listed { revision_oid: String, legacy_threads: Option<Vec<LocalReviewThread>> },
     Refused(LocalReviewThreadRefusal),
 }
 
@@ -352,7 +348,21 @@ struct Manifest {
     base_oid: String,
     head_oid: String,
     revision: u64,
-    threads: Vec<LocalReviewThread>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merge_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestV2<'a> {
+    schema_version: u32,
+    id: String,
+    title: String,
+    state: String,
+    base_oid: String,
+    head_oid: String,
+    revision: u64,
+    threads: std::borrow::Cow<'a, [LocalReviewThread]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     merge_oid: Option<String>,
 }
@@ -369,22 +379,25 @@ pub(crate) enum MarkLocalPullRequestMergedOutcome {
     Corrupt(LocalPullRequestCorruption),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ManifestV1 {
-    schema_version: u32,
-    id: String,
-    title: String,
-    state: String,
-    base_oid: String,
-    head_oid: String,
-    revision: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    merge_oid: Option<String>,
+impl<'a> ManifestV2<'a> {
+    fn carrying(manifest: &Manifest, threads: &'a [LocalReviewThread]) -> Self {
+        Self {
+            schema_version: LEGACY_THREADS_SCHEMA_VERSION,
+            id: manifest.id.clone(),
+            title: manifest.title.clone(),
+            state: manifest.state.clone(),
+            base_oid: manifest.base_oid.clone(),
+            head_oid: manifest.head_oid.clone(),
+            revision: manifest.revision,
+            threads: std::borrow::Cow::Borrowed(threads),
+            merge_oid: manifest.merge_oid.clone(),
+        }
+    }
 }
 
 struct MetadataRevision {
     manifest: Manifest,
+    legacy_threads: Option<Vec<LocalReviewThread>>,
     oid: Oid,
     base_oid: Oid,
 }
@@ -411,11 +424,10 @@ pub fn create_local_pull_request(
         base_oid: base.id().to_string(),
         head_oid: head.id().to_string(),
         revision: INITIAL_REVISION,
-        threads: Vec::new(),
         merge_oid: None,
     };
     let parent_oids = unique_oids(&[base.id(), head.id()]);
-    let metadata_oid = write_metadata_commit(&repository, &manifest, &parent_oids)?;
+    let metadata_oid = write_metadata_commit(&repository, &manifest, None, &parent_oids)?;
     let ref_name = ref_name(&request.id);
     match update_local_pull_request_ref(
         &repository,
@@ -535,13 +547,6 @@ pub fn matches_local_pull_request_head_advance(
         Some(value) => value,
         None => return Ok(false),
     };
-    let threads = reconcile_local_review_threads(
-        repo_path,
-        &previous.manifest.base_oid,
-        &previous.manifest.head_oid,
-        &observed.manifest.head_oid,
-        previous.manifest.threads.clone(),
-    )?;
     let expected_manifest = Manifest {
         schema_version: SCHEMA_VERSION,
         id: previous.manifest.id,
@@ -550,10 +555,9 @@ pub fn matches_local_pull_request_head_advance(
         base_oid: previous.manifest.base_oid,
         head_oid: observed.manifest.head_oid.clone(),
         revision,
-        threads,
         merge_oid: previous.manifest.merge_oid,
     };
-    Ok(observed.manifest == expected_manifest)
+    Ok(observed.manifest == expected_manifest && observed.legacy_threads == previous.legacy_threads)
 }
 
 pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequestsOutcome, Error> {
@@ -710,13 +714,6 @@ where
     };
     let head = resolve_input_commit(&repository, &request.head, OBJECT_HEAD)?;
     let base_oid = current.base_oid;
-    let threads = reconcile_local_review_threads(
-        repo_path,
-        &current.manifest.base_oid,
-        &current.manifest.head_oid,
-        &head.id().to_string(),
-        current.manifest.threads,
-    )?;
     let manifest = Manifest {
         schema_version: SCHEMA_VERSION,
         id: current.manifest.id,
@@ -725,22 +722,74 @@ where
         base_oid: base_oid.to_string(),
         head_oid: head.id().to_string(),
         revision,
-        threads,
         merge_oid: current.manifest.merge_oid,
     };
     let parents = unique_oids(&[expected, base_oid, head.id()]);
-    let metadata_oid = write_metadata_commit(&repository, &manifest, &parents)?;
+    let metadata_oid =
+        write_metadata_commit(&repository, &manifest, current.legacy_threads.as_deref(), &parents)?;
     rendezvous()?;
-    match update_local_pull_request_ref(
+    publish_advanced_revision(&repository, &name, expected, metadata_oid, &manifest, environment)
+}
+
+pub fn migrate_local_pull_request_manifest(
+    repo_path: &str,
+    id: &LocalPullRequestId,
+    expected_revision_oid: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<AdvanceLocalPullRequestHeadOutcome, Error> {
+    let expected = canonical_oid(expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
+    let repository = open_repository(repo_path)?;
+    let current = match read_metadata_revision(&repository, expected, id, true) {
+        Ok(current) => current,
+        Err(ReadFailure::Corrupt(cause)) => {
+            return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
+                LocalPullRequestAdvanceRefusal::Corrupt(cause),
+            ));
+        }
+        Err(ReadFailure::Unexpected(error)) => return Err(error),
+    };
+    if current.manifest.state != STATE_OPEN {
+        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
+            LocalPullRequestAdvanceRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState),
+        ));
+    }
+    let Some(revision) = current.manifest.revision.checked_add(1) else {
+        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
+            LocalPullRequestAdvanceRefusal::RevisionExhausted,
+        ));
+    };
+    let head_oid = canonical_oid(&current.manifest.head_oid, NON_CANONICAL_MANIFEST_OID)?;
+    let parents = unique_oids(&[expected, current.base_oid, head_oid]);
+    let manifest = Manifest { revision, ..current.manifest };
+    let metadata_oid = write_metadata_commit(&repository, &manifest, None, &parents)?;
+    publish_advanced_revision(
         &repository,
-        &name,
+        &ref_name(id),
+        expected,
+        metadata_oid,
+        &manifest,
+        environment,
+    )
+}
+
+fn publish_advanced_revision(
+    repository: &Repository,
+    name: &str,
+    expected: Oid,
+    metadata_oid: Oid,
+    manifest: &Manifest,
+    environment: GitEnvironmentPolicy,
+) -> Result<AdvanceLocalPullRequestHeadOutcome, Error> {
+    match update_local_pull_request_ref(
+        repository,
+        name,
         metadata_oid,
         Some(expected),
         "advance_local_pull_request_ref",
         environment,
     )? {
         RefUpdateOutcome::Updated => {
-            Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(&manifest, metadata_oid)?))
+            Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(manifest, metadata_oid)?))
         }
         RefUpdateOutcome::Changed(None) => {
             Ok(AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Missing))
@@ -791,7 +840,7 @@ pub fn list_local_review_threads(
     };
     Ok(ListLocalReviewThreadsOutcome::Listed {
         revision_oid: expected.to_string(),
-        threads: metadata.manifest.threads,
+        legacy_threads: metadata.legacy_threads,
     })
 }
 
@@ -848,37 +897,6 @@ pub fn local_review_anchor(
     .map(Some)
 }
 
-fn validated_comment(
-    id: &str,
-    author: &LocalReviewAuthor,
-    body: &str,
-    created_at: i64,
-) -> Result<LocalReviewComment, Error> {
-    validate_review_id(id)?;
-    if body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES {
-        return Err(Error::Validation {
-            reason: "local review comment body exceeds its byte limit".to_string(),
-        });
-    }
-    if body.is_empty() || body.as_bytes().contains(&0) || created_at < 0 {
-        return Err(Error::Validation { reason: "local review comment is invalid".to_string() });
-    }
-    if let LocalReviewAuthor::Agent { name } = author
-        && (name.is_empty()
-            || name.len() > MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES
-            || name.as_bytes().contains(&0)
-            || name.chars().any(char::is_control))
-    {
-        return Err(Error::Validation { reason: "local review agent name is invalid".to_string() });
-    }
-    Ok(LocalReviewComment {
-        id: id.to_string(),
-        author: author.clone(),
-        body: body.to_string(),
-        created_at,
-    })
-}
-
 fn validate_review_id(value: &str) -> Result<(), Error> {
     if value.is_empty()
         || value.len() > MAX_LOCAL_REVIEW_ID_BYTES
@@ -887,6 +905,25 @@ fn validate_review_id(value: &str) -> Result<(), Error> {
         })
     {
         return Err(Error::Validation { reason: "local review id is invalid".to_string() });
+    }
+    Ok(())
+}
+
+fn validate_comment(comment: &LocalReviewComment) -> Result<(), Error> {
+    validate_review_id(&comment.id)?;
+    if comment.body.len() > MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES
+        || comment.body.is_empty()
+        || comment.body.as_bytes().contains(&0)
+        || comment.created_at < 0
+    {
+        return Err(Error::Validation { reason: "local review comment is invalid".to_string() });
+    }
+    if let LocalReviewAuthor::Agent { name } = &comment.author
+        && (name.is_empty()
+            || name.len() > MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES
+            || name.chars().any(char::is_control))
+    {
+        return Err(Error::Validation { reason: "local review agent name is invalid".to_string() });
     }
     Ok(())
 }
@@ -929,7 +966,7 @@ fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
         }
         let mut comment_ids = std::collections::BTreeSet::new();
         for comment in &thread.comments {
-            validated_comment(&comment.id, &comment.author, &comment.body, comment.created_at)?;
+            validate_comment(comment)?;
             if !comment_ids.insert(comment.id.as_str()) {
                 return Err(Error::Validation {
                     reason: "duplicate local review comment id".to_string(),
@@ -940,65 +977,54 @@ fn validate_threads(threads: &[LocalReviewThread]) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn reconcile_local_review_threads(
+pub fn reconcile_local_review_anchor(
     repo_path: &str,
     base_oid: &str,
     previous_head_oid: &str,
     next_head_oid: &str,
-    mut threads: Vec<LocalReviewThread>,
-) -> Result<Vec<LocalReviewThread>, Error> {
+    anchor: ReviewAnchor,
+) -> Result<(ReviewAnchor, shared_types::LocalReviewAnchorOutcome), Error> {
     let source = crate::RevisionBlobSource::open(repo_path)?;
-    let base_reader = source.revision(base_oid)?;
-    let previous_head_reader = source.revision(previous_head_oid)?;
-    let next_head_reader = source.revision(next_head_oid)?;
-    for thread in &mut threads {
-        let previous_reader = match thread.anchor.side {
-            DiffSide::Old => &base_reader,
-            DiffSide::New => &previous_head_reader,
-        };
-        let next_reader = match thread.anchor.side {
-            DiffSide::Old => &base_reader,
-            DiffSide::New => &next_head_reader,
-        };
-        let previous_source =
-            previous_reader.read_blob_text(&thread.anchor.file_path)?.ok_or_else(|| {
-                Error::Validation { reason: "local review anchor source is missing".to_string() }
-            })?;
-        let previous = crate::RevisionText::from_text(&previous_source)?;
-        let next = next_reader
-            .read_blob_text(&thread.anchor.file_path)?
-            .map(|text| crate::RevisionText::from_text(&text))
-            .transpose()?;
-        let transition = HeadTransition {
-            previous_base_oid: base_oid.to_string(),
-            previous_head_oid: previous_head_oid.to_string(),
-            next_base_oid: base_oid.to_string(),
-            next_head_oid: next_head_oid.to_string(),
-            renames: Vec::new(),
-        };
-        let resolution = crate::reconcile_anchor(&crate::AnchorReconciliationRequest {
-            anchor: &thread.anchor,
-            transition: &transition,
-            previous: &previous,
-            next: next.as_ref(),
-        })?;
-        match resolution {
-            AnchorResolution::Exact { anchor } => {
-                thread.anchor = anchor;
-                thread.anchor_outcome = LocalReviewAnchorOutcome::Kept;
-            }
-            AnchorResolution::Relocated { anchor, .. } => {
-                let previous = std::mem::replace(&mut thread.anchor, anchor);
-                thread.anchor_outcome = LocalReviewAnchorOutcome::Moved { previous };
-            }
-            AnchorResolution::Orphaned { previous, reason, .. } => {
-                thread.anchor = previous;
-                thread.anchor_outcome =
-                    LocalReviewAnchorOutcome::Orphaned { reason: format!("{reason:?}") };
-            }
+    let (previous_revision, next_revision) = match anchor.side {
+        DiffSide::Old => (base_oid, base_oid),
+        DiffSide::New => (previous_head_oid, next_head_oid),
+    };
+    let read = |revision: &str| source.revision(revision)?.read_blob_text(&anchor.file_path);
+    let previous_source = read(previous_revision)?.ok_or_else(|| Error::Validation {
+        reason: "local review anchor source is missing".to_string(),
+    })?;
+    let next_source = if previous_revision == next_revision {
+        Some(previous_source.clone())
+    } else {
+        read(next_revision)?
+    };
+    let previous = crate::RevisionText::from_text(&previous_source)?;
+    let next = next_source.map(|text| crate::RevisionText::from_text(&text)).transpose()?;
+    let transition = HeadTransition {
+        previous_base_oid: base_oid.to_string(),
+        previous_head_oid: previous_head_oid.to_string(),
+        next_base_oid: base_oid.to_string(),
+        next_head_oid: next_head_oid.to_string(),
+        renames: Vec::new(),
+    };
+    let resolution = crate::reconcile_anchor(&crate::AnchorReconciliationRequest {
+        anchor: &anchor,
+        transition: &transition,
+        previous: &previous,
+        next: next.as_ref(),
+    })?;
+    Ok(match resolution {
+        AnchorResolution::Exact { anchor: exact } => {
+            (exact, shared_types::LocalReviewAnchorOutcome::Kept)
         }
-    }
-    Ok(threads)
+        AnchorResolution::Relocated { anchor: moved, .. } => {
+            (moved, shared_types::LocalReviewAnchorOutcome::Moved { previous: anchor })
+        }
+        AnchorResolution::Orphaned { previous: held, reason, .. } => (
+            held,
+            shared_types::LocalReviewAnchorOutcome::Orphaned { reason: format!("{reason:?}") },
+        ),
+    })
 }
 
 fn valid_id(value: &str) -> bool {
@@ -1062,6 +1088,7 @@ fn fixed_signature() -> Result<Signature<'static>, Error> {
 fn write_metadata_commit(
     repository: &Repository,
     manifest: &Manifest,
+    legacy_threads: Option<&[LocalReviewThread]>,
     parent_oids: &[Oid],
 ) -> Result<Oid, Error> {
     if parent_oids.len() > MAX_LOCAL_PR_METADATA_PARENTS {
@@ -1069,7 +1096,11 @@ fn write_metadata_commit(
             reason: "local pull request metadata has too many parents".to_string(),
         });
     }
-    let bytes = serde_json::to_vec(manifest).map_err(|error| Error::Validation {
+    let serialized = match legacy_threads {
+        Some(threads) => serde_json::to_vec(&ManifestV2::carrying(manifest, threads)),
+        None => serde_json::to_vec(manifest),
+    };
+    let bytes = serialized.map_err(|error| Error::Validation {
         reason: format!("local pull request manifest cannot be serialized: {error}"),
     })?;
     if bytes.len() > MAX_LOCAL_PR_MANIFEST_BYTES {
@@ -1234,7 +1265,7 @@ fn read_metadata_revision(
     let blob = repository.find_blob(entry.id()).map_err(|_| {
         ReadFailure::Corrupt(LocalPullRequestCorruption::MissingObject { object: OBJECT_MANIFEST })
     })?;
-    let (manifest, canonical) = read_manifest(blob.content())?;
+    let ParsedManifest { manifest, canonical, legacy_threads } = read_manifest(blob.content())?;
     if canonical != blob.content() {
         return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest));
     }
@@ -1251,8 +1282,10 @@ fn read_metadata_revision(
     }
     validate_title(&manifest.title)
         .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
-    validate_threads(&manifest.threads)
-        .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
+    if let Some(threads) = &legacy_threads {
+        validate_threads(threads)
+            .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
+    }
     let base_oid = canonical_manifest_oid(&manifest.base_oid)?;
     let head_oid = canonical_manifest_oid(&manifest.head_oid)?;
     require_comparison_commit(repository, base_oid, OBJECT_BASE)?;
@@ -1312,10 +1345,16 @@ fn read_metadata_revision(
             }
         }
     }
-    Ok(MetadataRevision { manifest, oid, base_oid })
+    Ok(MetadataRevision { manifest, legacy_threads, oid, base_oid })
 }
 
-fn read_manifest(bytes: &[u8]) -> Result<(Manifest, Vec<u8>), ReadFailure> {
+struct ParsedManifest {
+    manifest: Manifest,
+    canonical: Vec<u8>,
+    legacy_threads: Option<Vec<LocalReviewThread>>,
+}
+
+fn read_manifest(bytes: &[u8]) -> Result<ParsedManifest, ReadFailure> {
     #[derive(Deserialize)]
     struct Version {
         schema_version: u32,
@@ -1328,28 +1367,34 @@ fn read_manifest(bytes: &[u8]) -> Result<(Manifest, Vec<u8>), ReadFailure> {
             let manifest: Manifest = serde_json::from_slice(bytes)
                 .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
             let canonical = serialize_manifest(&manifest)?;
-            Ok((manifest, canonical))
+            Ok(ParsedManifest { manifest, canonical, legacy_threads: None })
         }
-        PREVIOUS_SCHEMA_VERSION => {
-            let previous: ManifestV1 = serde_json::from_slice(bytes)
+        LEGACY_THREADS_SCHEMA_VERSION => {
+            let legacy: ManifestV2 = serde_json::from_slice(bytes)
                 .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
-            let canonical = serde_json::to_vec(&previous).map_err(|error| {
-                ReadFailure::Unexpected(Error::Validation {
-                    reason: format!("local pull request manifest cannot be serialized: {error}"),
-                })
-            })?;
+            let canonical = serialize_manifest(&legacy)?;
             let manifest = Manifest {
                 schema_version: SCHEMA_VERSION,
-                id: previous.id,
-                title: previous.title,
-                state: previous.state,
-                base_oid: previous.base_oid,
-                head_oid: previous.head_oid,
-                revision: previous.revision,
-                threads: Vec::new(),
-                merge_oid: previous.merge_oid,
+                id: legacy.id,
+                title: legacy.title,
+                state: legacy.state,
+                base_oid: legacy.base_oid,
+                head_oid: legacy.head_oid,
+                revision: legacy.revision,
+                merge_oid: legacy.merge_oid,
             };
-            Ok((manifest, canonical))
+            Ok(ParsedManifest {
+                manifest,
+                canonical,
+                legacy_threads: Some(legacy.threads.into_owned()),
+            })
+        }
+        PREVIOUS_SCHEMA_VERSION => {
+            let previous: Manifest = serde_json::from_slice(bytes)
+                .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
+            let canonical = serialize_manifest(&previous)?;
+            let manifest = Manifest { schema_version: SCHEMA_VERSION, ..previous };
+            Ok(ParsedManifest { manifest, canonical, legacy_threads: None })
         }
         version => {
             Err(ReadFailure::Corrupt(LocalPullRequestCorruption::UnsupportedSchema { version }))
@@ -1357,7 +1402,7 @@ fn read_manifest(bytes: &[u8]) -> Result<(Manifest, Vec<u8>), ReadFailure> {
     }
 }
 
-fn serialize_manifest(manifest: &Manifest) -> Result<Vec<u8>, ReadFailure> {
+fn serialize_manifest<T: Serialize>(manifest: &T) -> Result<Vec<u8>, ReadFailure> {
     serde_json::to_vec(manifest).map_err(|error| {
         ReadFailure::Unexpected(Error::Validation {
             reason: format!("local pull request manifest cannot be serialized: {error}"),
@@ -1549,13 +1594,17 @@ pub(crate) fn prepare_local_pull_request_merge(
         base_oid: current_metadata.manifest.base_oid,
         head_oid: current_metadata.manifest.head_oid,
         revision,
-        threads: current_metadata.manifest.threads,
         merge_oid: Some(merge_oid.to_string()),
     };
     let base_oid = canonical_oid(&current.base_oid, NON_CANONICAL_REVISION_OID)?;
     let head_oid = canonical_oid(&current.head_oid, NON_CANONICAL_REVISION_OID)?;
     let parents = unique_oids(&[expected, base_oid, head_oid]);
-    let metadata_oid = write_metadata_commit(repository, &manifest, &parents)?;
+    let metadata_oid = write_metadata_commit(
+        repository,
+        &manifest,
+        current_metadata.legacy_threads.as_deref(),
+        &parents,
+    )?;
     Ok(MarkLocalPullRequestMergedOutcome::Prepared(metadata_oid))
 }
 

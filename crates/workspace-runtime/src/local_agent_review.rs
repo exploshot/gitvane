@@ -26,7 +26,7 @@ use std::time::Duration;
 
 const MAX_SUGGESTIONS: usize = 64;
 const MAX_AUDIT_BYTES: usize = 4096;
-const MAX_BODY_BYTES: usize = git_engine::MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES;
+const MAX_BODY_BYTES: usize = team_docs::MAX_COMMENT_BODY_BYTES;
 const MAX_REPLACEMENT_BYTES: usize = 8192;
 const RETENTION_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 const MILLIS_PER_SECOND: i64 = 1000;

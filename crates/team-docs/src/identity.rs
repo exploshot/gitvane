@@ -1,4 +1,4 @@
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, TeamDocumentRejection};
@@ -10,6 +10,23 @@ pub const MAX_AGENT_BYTES: usize = 128;
 pub trait KeyVault {
     fn read(&self) -> Result<Option<Vec<u8>>>;
     fn write(&self, secret: &[u8]) -> Result<()>;
+}
+
+fn encode_hex(bytes: &[u8; KEY_BYTES]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn decode_hex(hex: &str) -> Result<[u8; KEY_BYTES]> {
+    let malformed = || rejected(TeamDocumentRejection::KeyMalformed);
+    if hex.len() != KEY_BYTES * 2 || !hex.is_ascii() {
+        return Err(malformed());
+    }
+    let mut bytes = [0_u8; KEY_BYTES];
+    for (slot, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        let pair = std::str::from_utf8(pair).map_err(|_| malformed())?;
+        *slot = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
+    }
+    Ok(bytes)
 }
 
 fn rejected(reason: TeamDocumentRejection) -> Error {
@@ -29,20 +46,15 @@ impl DeviceId {
     }
 
     pub fn from_hex(hex: &str) -> Result<Self> {
-        let malformed = || rejected(TeamDocumentRejection::KeyMalformed);
-        if hex.len() != KEY_BYTES * 2 || !hex.is_ascii() {
-            return Err(malformed());
+        let device = Self(decode_hex(hex)?);
+        if device.verifying_key()?.is_weak() {
+            return Err(rejected(TeamDocumentRejection::KeyMalformed));
         }
-        let mut bytes = [0_u8; KEY_BYTES];
-        for (slot, pair) in bytes.iter_mut().zip(hex.as_bytes().chunks(2)) {
-            let pair = std::str::from_utf8(pair).map_err(|_| malformed())?;
-            *slot = u8::from_str_radix(pair, 16).map_err(|_| malformed())?;
-        }
-        Ok(Self(bytes))
+        Ok(device)
     }
 
     pub fn to_hex(&self) -> String {
-        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+        encode_hex(&self.0)
     }
 
     fn verifying_key(&self) -> Result<VerifyingKey> {
@@ -53,7 +65,7 @@ impl DeviceId {
         let signature: [u8; SIGNATURE_BYTES] =
             signature.try_into().map_err(|_| rejected(TeamDocumentRejection::SignatureInvalid))?;
         self.verifying_key()?
-            .verify(message, &Signature::from_bytes(&signature))
+            .verify_strict(message, &Signature::from_bytes(&signature))
             .map_err(|_| rejected(TeamDocumentRejection::SignatureInvalid))
     }
 }
@@ -71,6 +83,14 @@ impl ChangeId {
 
     pub fn as_bytes(&self) -> &[u8; KEY_BYTES] {
         &self.0
+    }
+
+    pub fn from_hex(hex: &str) -> Result<Self> {
+        decode_hex(hex).map(Self)
+    }
+
+    pub fn to_hex(&self) -> String {
+        encode_hex(&self.0)
     }
 }
 
@@ -97,22 +117,25 @@ pub struct DeviceKey {
 
 impl DeviceKey {
     pub fn load_or_create(vault: &dyn KeyVault) -> Result<Self> {
-        match vault.read()? {
-            Some(secret) => {
-                let bytes: [u8; KEY_BYTES] = secret
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| rejected(TeamDocumentRejection::KeyMalformed))?;
-                Ok(Self { signing: SigningKey::from_bytes(&bytes) })
-            }
-            None => {
-                let mut bytes = [0_u8; KEY_BYTES];
-                getrandom::fill(&mut bytes)
-                    .map_err(|_| rejected(TeamDocumentRejection::KeyUnavailable))?;
-                vault.write(&bytes)?;
-                Ok(Self { signing: SigningKey::from_bytes(&bytes) })
-            }
+        Self::load_or_create_marked(vault).map(|(key, _)| key)
+    }
+
+    pub fn load_or_create_marked(vault: &dyn KeyVault) -> Result<(Self, bool)> {
+        if let Some(secret) = vault.read()? {
+            return Ok((Self::from_secret(&secret)?, false));
         }
+        let mut bytes = [0_u8; KEY_BYTES];
+        getrandom::fill(&mut bytes).map_err(|_| rejected(TeamDocumentRejection::KeyUnavailable))?;
+        vault.write(&bytes)?;
+        let stored =
+            vault.read()?.ok_or_else(|| rejected(TeamDocumentRejection::KeyUnavailable))?;
+        Ok((Self::from_secret(&stored)?, true))
+    }
+
+    fn from_secret(secret: &[u8]) -> Result<Self> {
+        let bytes: [u8; KEY_BYTES] =
+            secret.try_into().map_err(|_| rejected(TeamDocumentRejection::KeyMalformed))?;
+        Ok(Self { signing: SigningKey::from_bytes(&bytes) })
     }
 
     pub fn device_id(&self) -> DeviceId {

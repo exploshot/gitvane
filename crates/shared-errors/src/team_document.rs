@@ -30,4 +30,8 @@ pub enum TeamDocumentRejection {
     UnknownChange,
     #[error("team document change was already reverted")]
     AlreadyReverted,
+    #[error("team document change belongs to another document")]
+    DocumentMismatch,
+    #[error("team document change exceeds its size limit")]
+    TooLarge,
 }

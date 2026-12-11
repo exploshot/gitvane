@@ -1,6 +1,6 @@
 use shared_errors::{Error, Result, TeamDocumentRejection};
 
-use crate::engine::{RecordKey, TEAM_CHANGE_LOG, TEAM_TRUSTED_DEVICES};
+use crate::engine::{RecordKey, TEAM_CHANGE_LOG, TEAM_TRUSTED_DEVICES, WriteSet};
 use crate::sql::worker::SqlStore;
 
 const MAX_IDENTIFIER_BYTES: usize = 256;
@@ -36,23 +36,34 @@ pub fn list_trusted_devices(store: &SqlStore) -> Result<Vec<String>> {
         .collect()
 }
 
-pub fn append_team_change(store: &SqlStore, document: &str, change: &[u8]) -> Result<()> {
+pub fn append_team_change(
+    store: &SqlStore,
+    document: &str,
+    change_id: &str,
+    change: &[u8],
+) -> Result<()> {
     identifier(document)?;
-    let sequence = list_team_changes(store, document)?.len() as u64;
-    store.durable().put(
-        &TEAM_CHANGE_LOG,
-        &RecordKey::new().text(document).u64(sequence),
-        &change.to_vec(),
-    )
+    identifier(change_id)?;
+    let key = RecordKey::new().text(document).text(change_id);
+    let value = change.to_vec();
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if snapshot.get(&TEAM_CHANGE_LOG, &key)?.is_none() {
+            writes.put(&TEAM_CHANGE_LOG, &key, &value)?;
+        }
+        Ok((writes, ()))
+    })
 }
 
 pub fn list_team_changes(store: &SqlStore, document: &str) -> Result<Vec<Vec<u8>>> {
     identifier(document)?;
-    Ok(store
+    let mut records = store
         .durable()
         .snapshot()?
         .scan_prefix(&TEAM_CHANGE_LOG, &RecordKey::new().text(document))?
         .into_iter()
-        .map(|(_, record)| record.value)
-        .collect())
+        .map(|(_, record)| record)
+        .collect::<Vec<_>>();
+    records.sort_by_key(|record| record.version);
+    Ok(records.into_iter().map(|record| record.value).collect())
 }

@@ -370,6 +370,8 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::InvalidAttribution } => "team_document_invalid_attribution", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::UnknownChange } => "team_document_unknown_change", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::AlreadyReverted } => "team_document_already_reverted", Conflict,
+    Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch } => "team_document_document_mismatch", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::TooLarge } => "team_document_too_large", InvalidInput,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

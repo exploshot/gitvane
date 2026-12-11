@@ -6,6 +6,13 @@ use crate::reply::{Failure, Output};
 const IDENTITY_COMMAND: &str = "device.identity";
 const TRUST_COMMAND: &str = "device.trust";
 const UNTRUST_COMMAND: &str = "device.untrust";
+const CHANGES_COMMAND: &str = "device.changes";
+const REVERT_COMMAND: &str = "device.revert";
+const CHANGES_ABOUT: &str = "List signed, attributed changes of a team document";
+const REVERT_ABOUT: &str = "Revert one signed change of a team document";
+const DOCUMENT_HELP: &str = "Team document name";
+const CHANGE_HELP: &str = "Change identity as 64 hex characters";
+const AGENT_HELP: &str = "Agent to attribute the revert to";
 const LIST_COMMAND: &str = "device.list";
 const IDENTITY_ABOUT: &str = "Show this device's team-document identity";
 const TRUST_ABOUT: &str = "Trust a device so its signed team changes are accepted";
@@ -19,6 +26,20 @@ pub enum DeviceCommand {
     Identity,
     #[command(about = LIST_ABOUT)]
     List,
+    #[command(about = CHANGES_ABOUT)]
+    Changes {
+        #[arg(value_parser = crate::parse_text, help = DOCUMENT_HELP)]
+        document: String,
+    },
+    #[command(about = REVERT_ABOUT)]
+    Revert {
+        #[arg(value_parser = crate::parse_text, help = DOCUMENT_HELP)]
+        document: String,
+        #[arg(value_parser = crate::parse_text, help = CHANGE_HELP)]
+        change: String,
+        #[arg(long, value_parser = crate::parse_text, help = AGENT_HELP)]
+        agent: Option<String>,
+    },
     #[command(about = TRUST_ABOUT)]
     Trust {
         #[arg(value_parser = crate::parse_text, help = DEVICE_HELP)]
@@ -43,6 +64,27 @@ pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
             let text =
                 devices.trusted.iter().map(|device| format!("{device}\n")).collect::<String>();
             Output::new(LIST_COMMAND, &devices, text)
+        }
+        DeviceCommand::Changes { document } => {
+            let changes = workspace_runtime::team_identity::list_changes(&store, &document)?;
+            let text = changes
+                .iter()
+                .map(|change| {
+                    format!(
+                        "{} {} {} {}\n",
+                        change.id,
+                        change.device,
+                        change.agent.as_deref().unwrap_or("-"),
+                        if change.reverted { "reverted" } else { "active" }
+                    )
+                })
+                .collect::<String>();
+            Output::new(CHANGES_COMMAND, &changes, text)
+        }
+        DeviceCommand::Revert { document, change, agent } => {
+            let reverted =
+                workspace_runtime::team_identity::revert_change(&store, &document, &change, agent)?;
+            Output::new(REVERT_COMMAND, &reverted, format!("{}\n", reverted.id))
         }
         DeviceCommand::Trust { device } => {
             workspace_runtime::team_identity::trust(&store, &device)?;

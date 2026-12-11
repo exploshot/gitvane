@@ -6,7 +6,10 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use crate::GraphDocument;
 use crate::identity::{Attribution, ChangeId, DeviceId, DeviceKey};
 
-const SIGNING_DOMAIN: &[u8] = b"gitvane.team-change.v1\0";
+const SIGNING_DOMAIN: &[u8] = b"gitvane.team-change.v2\0";
+const NONCE_BYTES: usize = 16;
+pub const MAX_CHANGE_OPS: usize = 4096;
+pub const MAX_DOCUMENT_BYTES: usize = 256;
 const ABSENT: u8 = 0;
 const PRESENT: u8 = 1;
 const OP_ADD_NODE: u8 = 1;
@@ -92,36 +95,36 @@ fn push_text(out: &mut Vec<u8>, text: &str) {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedChange {
+    pub document: String,
     pub attribution: Attribution,
     pub ops: Vec<GraphOp>,
     pub reverts: Option<ChangeId>,
+    pub nonce: [u8; NONCE_BYTES],
     pub signature: Vec<u8>,
 }
 
 impl SignedChange {
-    fn signing_bytes(
-        attribution: &Attribution,
-        ops: &[GraphOp],
-        reverts: Option<ChangeId>,
-    ) -> Vec<u8> {
+    fn signing_bytes(&self) -> Vec<u8> {
         let mut out = SIGNING_DOMAIN.to_vec();
-        out.extend_from_slice(attribution.device.as_bytes());
-        match &attribution.agent {
+        push_text(&mut out, &self.document);
+        out.extend_from_slice(self.attribution.device.as_bytes());
+        match &self.attribution.agent {
             Some(agent) => {
                 out.push(PRESENT);
                 push_text(&mut out, agent);
             }
             None => out.push(ABSENT),
         }
-        match reverts {
+        match self.reverts {
             Some(id) => {
                 out.push(PRESENT);
                 out.extend_from_slice(id.as_bytes());
             }
             None => out.push(ABSENT),
         }
-        out.extend_from_slice(&(ops.len() as u32).to_be_bytes());
-        for op in ops {
+        out.extend_from_slice(&self.nonce);
+        out.extend_from_slice(&(self.ops.len() as u32).to_be_bytes());
+        for op in &self.ops {
             op.encode(&mut out);
         }
         out
@@ -129,29 +132,44 @@ impl SignedChange {
 
     fn sign(
         key: &DeviceKey,
+        document: &str,
         agent: Option<String>,
         ops: Vec<GraphOp>,
         reverts: Option<ChangeId>,
     ) -> Result<Self> {
-        let attribution = Attribution { device: key.device_id(), agent };
-        attribution.validate()?;
-        let signature = key.sign(&Self::signing_bytes(&attribution, &ops, reverts));
-        Ok(Self { attribution, ops, reverts, signature: signature.to_vec() })
+        let mut nonce = [0_u8; NONCE_BYTES];
+        getrandom::fill(&mut nonce).map_err(|_| rejected(TeamDocumentRejection::KeyUnavailable))?;
+        let mut change = Self {
+            document: document.to_owned(),
+            attribution: Attribution { device: key.device_id(), agent },
+            ops,
+            reverts,
+            nonce,
+            signature: Vec::new(),
+        };
+        change.validate_shape()?;
+        change.signature = key.sign(&change.signing_bytes()).to_vec();
+        Ok(change)
     }
 
     pub fn id(&self) -> ChangeId {
-        ChangeId::of(
-            &Self::signing_bytes(&self.attribution, &self.ops, self.reverts),
-            &self.signature,
-        )
+        ChangeId::of(&self.signing_bytes(), &self.signature)
+    }
+
+    fn validate_shape(&self) -> Result<()> {
+        self.attribution.validate()?;
+        if self.document.is_empty() || self.document.len() > MAX_DOCUMENT_BYTES {
+            return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+        }
+        if self.ops.len() > MAX_CHANGE_OPS {
+            return Err(rejected(TeamDocumentRejection::TooLarge));
+        }
+        Ok(())
     }
 
     fn verify(&self) -> Result<()> {
-        self.attribution.validate()?;
-        self.attribution.device.verify(
-            &Self::signing_bytes(&self.attribution, &self.ops, self.reverts),
-            &self.signature,
-        )
+        self.validate_shape()?;
+        self.attribution.device.verify(&self.signing_bytes(), &self.signature)
     }
 }
 
@@ -161,6 +179,7 @@ struct LoggedChange {
 }
 
 pub struct AttributedGraph {
+    name: String,
     document: GraphDocument,
     trusted: HashSet<DeviceId>,
     log: Vec<ChangeId>,
@@ -169,8 +188,9 @@ pub struct AttributedGraph {
 }
 
 impl AttributedGraph {
-    pub fn new(peer: u64, trusted: impl IntoIterator<Item = DeviceId>) -> Result<Self> {
+    pub fn new(name: &str, peer: u64, trusted: impl IntoIterator<Item = DeviceId>) -> Result<Self> {
         Ok(Self {
+            name: name.to_owned(),
             document: GraphDocument::new(peer)?,
             trusted: trusted.into_iter().collect(),
             log: Vec::new(),
@@ -197,7 +217,7 @@ impl AttributedGraph {
         agent: Option<String>,
         ops: Vec<GraphOp>,
     ) -> Result<SignedChange> {
-        let change = SignedChange::sign(key, agent, ops, None)?;
+        let change = SignedChange::sign(key, &self.name, agent, ops, None)?;
         self.apply(change.clone())?;
         Ok(change)
     }
@@ -215,7 +235,8 @@ impl AttributedGraph {
             .entries
             .get(&target)
             .ok_or_else(|| rejected(TeamDocumentRejection::UnknownChange))?;
-        let change = SignedChange::sign(key, agent, entry.inverse.clone(), Some(target))?;
+        let change =
+            SignedChange::sign(key, &self.name, agent, entry.inverse.clone(), Some(target))?;
         self.apply(change.clone())?;
         Ok(change)
     }
@@ -223,6 +244,13 @@ impl AttributedGraph {
     pub fn apply(&mut self, change: SignedChange) -> Result<()> {
         if !self.trusted.contains(&change.attribution.device) {
             return Err(rejected(TeamDocumentRejection::UntrustedDevice));
+        }
+        self.replay(change)
+    }
+
+    pub fn replay(&mut self, change: SignedChange) -> Result<()> {
+        if change.document != self.name {
+            return Err(rejected(TeamDocumentRejection::DocumentMismatch));
         }
         change.verify()?;
         let id = change.id();
@@ -238,15 +266,26 @@ impl AttributedGraph {
             }
         }
         let mut inverse = Vec::with_capacity(change.ops.len());
-        for op in &change.ops {
-            inverse.splice(0..0, op.inverse(&self.document)?);
-            op.apply(&self.document)?;
+        if let Err(error) = self.apply_ops(&change.ops, &mut inverse) {
+            for op in &inverse {
+                op.apply(&self.document)?;
+            }
+            return Err(error);
         }
         if let Some(target) = change.reverts {
             self.reverted.insert(target);
         }
         self.log.push(id);
         self.entries.insert(id, LoggedChange { change, inverse });
+        Ok(())
+    }
+
+    fn apply_ops(&self, ops: &[GraphOp], inverse: &mut Vec<GraphOp>) -> Result<()> {
+        for op in ops {
+            let step = op.inverse(&self.document)?;
+            op.apply(&self.document)?;
+            inverse.splice(0..0, step);
+        }
         Ok(())
     }
 }

@@ -5,6 +5,7 @@ use team_docs::{AttributedGraph, DeviceKey, GraphOp, KeyVault};
 
 const AGENT: &str = "reviewer-agent";
 const PEER: u64 = 1;
+const DOCUMENT: &str = "multiplan";
 
 #[derive(Default)]
 struct MemoryVault(RefCell<Option<Vec<u8>>>);
@@ -39,7 +40,7 @@ fn device_key_persists_through_the_vault() -> Result<()> {
 #[test]
 fn agent_change_is_attributed_and_revertible() -> Result<()> {
     let key = DeviceKey::load_or_create(&MemoryVault::default())?;
-    let mut graph = AttributedGraph::new(PEER, [key.device_id()])?;
+    let mut graph = AttributedGraph::new(DOCUMENT, PEER, [key.device_id()])?;
     let change =
         graph.record(&key, Some(AGENT.to_owned()), vec![GraphOp::AddNode("pr1".into())])?;
     assert_eq!(change.attribution.device, key.device_id());
@@ -57,14 +58,14 @@ fn agent_change_is_attributed_and_revertible() -> Result<()> {
 fn tampered_or_untrusted_changes_are_refused() -> Result<()> {
     let key = DeviceKey::load_or_create(&MemoryVault::default())?;
     let stranger = DeviceKey::load_or_create(&MemoryVault::default())?;
-    let mut source = AttributedGraph::new(PEER, [key.device_id()])?;
+    let mut source = AttributedGraph::new(DOCUMENT, PEER, [key.device_id()])?;
     let change = source.record(&key, None, vec![GraphOp::AddNode("pr1".into())])?;
-    let mut replica = AttributedGraph::new(PEER + 1, [key.device_id()])?;
+    let mut replica = AttributedGraph::new(DOCUMENT, PEER + 1, [key.device_id()])?;
     let mut tampered = change.clone();
     tampered.ops = vec![GraphOp::AddNode("pr2".into())];
     let forged = replica.apply(tampered).err().and_then(reason);
     assert_eq!(forged, Some(TeamDocumentRejection::SignatureInvalid));
-    let mut outsider = AttributedGraph::new(PEER + 2, [stranger.device_id()])?;
+    let mut outsider = AttributedGraph::new(DOCUMENT, PEER + 2, [stranger.device_id()])?;
     let untrusted = outsider.apply(change.clone()).err().and_then(reason);
     assert_eq!(untrusted, Some(TeamDocumentRejection::UntrustedDevice));
     replica.apply(change)?;

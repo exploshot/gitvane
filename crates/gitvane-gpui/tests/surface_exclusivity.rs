@@ -32,7 +32,7 @@ const ISLANDS: [&str; 3] =
     [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR, INSPECTOR_SELECTOR];
 const HISTORY_ISLANDS: [&str; 2] = [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR];
 const SINGLE_COMMIT: usize = 1;
-const CORRUPT_INDEX: &str = "not an index";
+const CORRUPT_PACKED_REFS: &str = "not a packed refs file\n";
 const HISTORY_COMMITS: usize = 80;
 const SCROLL_PIXELS: f32 = 100_000.0;
 const NON_SURFACE_SUBVIEWS: usize = 2;
@@ -288,8 +288,9 @@ fn history_restores_the_graph_after_any_subview() {
     let scrolled = mounted.bounds(&oldest);
     assert!(scrolled.is_some());
     click_support::click(mounted.cx, oldest.clone());
-    mounted.redraw();
-    assert!(mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR));
+    mounted.settle("the clicked row to show its accent bar", |mounted| {
+        mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR)
+    });
     for (subview, _) in subviews() {
         mounted.show(subview);
         mounted.show(RepositorySubview::History);
@@ -368,7 +369,7 @@ fn the_commit_card_is_gone_after_a_subview_switch() {
 }
 
 #[test]
-fn deselecting_empties_graph_detail_and_diff_together() {
+fn deselecting_swaps_the_detail_for_the_working_column_and_drops_the_diff() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
@@ -378,8 +379,9 @@ fn deselecting_empties_graph_detail_and_diff_together() {
     let toggle = mounted.cx.read(gpui::Modifiers::secondary_key);
     mounted.cx.simulate_click(row.center(), toggle);
     assert_eq!(mounted.selection_settles_to((false, false, false)), (false, false, false));
-    assert!(mounted.present(DETAIL_EMPTY_SELECTOR));
-    assert!(mounted.present(DIFF_EMPTY_SELECTOR));
+    assert!(mounted.present(INSPECTOR_SELECTOR));
+    assert!(!mounted.present(DETAIL_EMPTY_SELECTOR));
+    assert!(!mounted.present(DIFF_EMPTY_SELECTOR));
 }
 
 #[test]
@@ -438,10 +440,10 @@ fn a_failed_reload_shows_its_message_while_an_overlay_is_open() {
     mounted.open(RepositorySurface::Stashes);
     assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR));
     std::fs::write(
-        root.path().join(repository_mount::REPOSITORY_DIRECTORY).join(".git").join("index"),
-        CORRUPT_INDEX,
+        root.path().join(repository_mount::REPOSITORY_DIRECTORY).join(".git").join("packed-refs"),
+        CORRUPT_PACKED_REFS,
     )
-    .expect("corrupt index");
+    .expect("corrupt packed refs");
     click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
     mounted.settle("the failed repository message", |mounted| {
         mounted.present(REPOSITORY_FAILED_SELECTOR)

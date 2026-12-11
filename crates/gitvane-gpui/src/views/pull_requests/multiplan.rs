@@ -5,7 +5,7 @@ use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
 use shared_types::multiplan::MultiplanAnalysis;
 
-use super::{PullRequestPanel, RepositoryActionRequested};
+use super::{OfflineStateChanged, PullRequestPanel, RepositoryActionRequested};
 use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
@@ -297,6 +297,7 @@ impl PullRequestPanel {
                     for error in &report.failed {
                         panel.report_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
                     }
+                    cx.emit(OfflineStateChanged);
                 }
                 Err(error) => panel.report_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
             },
@@ -318,6 +319,7 @@ impl PullRequestPanel {
                     for error in &release.failed {
                         panel.report_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
                     }
+                    cx.emit(OfflineStateChanged);
                 }
                 Err(error) => panel.report_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
             },

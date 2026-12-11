@@ -253,6 +253,28 @@ impl RepositoryView {
         self.spawn_repository_pull_requests_load(generation, false, cx);
     }
 
+    pub(crate) fn refresh_offline_marks(&mut self, cx: &mut Context<Self>) {
+        let generation = self.repository_pull_requests.generation();
+        let Some(repository) = self.repository_pull_requests.repository().cloned() else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        self.spawn_tracked(
+            None,
+            async move { runtime.offline_marks(repository).await },
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(marks) if view.repository_pull_requests.admits(generation) => {
+                    view.repository_pull_requests.set_offline(marks);
+                }
+                Err(error) if view.repository_pull_requests.admits(generation) => {
+                    view.report_operation_error(copy::OFFLINE_LOAD_FAILED, &error, cx);
+                }
+                Ok(_) | Err(_) => {}
+            },
+        );
+    }
+
     fn spawn_repository_pull_requests_load(
         &mut self,
         generation: u64,
@@ -267,7 +289,10 @@ impl RepositoryView {
         });
         let accounts = self.runtime.provider_accounts();
         let teams = self.runtime.viewer_teams();
-        let work = async move { Ok((loading.await?, accounts.await, now_seconds()?, teams.await)) };
+        let work = async move {
+            let loaded = loading.await?;
+            Ok((loaded, accounts.await, now_seconds()?, teams.await))
+        };
         self.spawn_tracked(copy::JOB_LOADING_REPO_PRS, work, cx, move |view, outcome, cx| {
             let applied = outcome.and_then(|(loaded, accounts, now, teams)| {
                 if view.repository_pull_requests.admits(generation) {
@@ -290,7 +315,8 @@ impl RepositoryView {
                         view.report_operation_error(copy::REPO_PR_VIEWER_UNAVAILABLE, error, cx);
                     }
                 }
-                view.repository_pull_requests.apply_loaded(generation, &loaded, now)
+                view.repository_pull_requests.apply_loaded(generation, &loaded, now)?;
+                Ok(())
             });
             match applied {
                 Err(error) => {
@@ -300,6 +326,7 @@ impl RepositoryView {
                     }
                 }
                 Ok(()) => {
+                    view.refresh_offline_marks(cx);
                     view.announce_pull_request_notices(cx);
                     view.backfill_open_count(cx);
                     view.reload_pull_request_views(cx);
@@ -807,6 +834,7 @@ impl RepositoryView {
                 density: PrDensity::current(),
                 scroll: &self.pull_requests_scroll,
                 now_seconds,
+                offline: model.offline(),
                 branches: branches
                     .iter()
                     .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))

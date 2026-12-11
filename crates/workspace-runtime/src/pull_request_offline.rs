@@ -57,17 +57,30 @@ fn not_cached(table: &'static str, detail: &str) -> Error {
     Error::RecordNotFound { table, detail: detail.to_owned() }
 }
 
+pub async fn find_offline_repository(
+    store: &store::SqlStore,
+    provider_account_id: &str,
+    repository_remote_id: &str,
+) -> Result<store::ProviderRepositoryRecord, Error> {
+    store
+        .find_provider_repository_by_remote_id(
+            store::RecordId::parse(provider_account_id)?,
+            repository_remote_id.to_owned(),
+        )
+        .await?
+        .ok_or_else(|| not_cached(store::PROVIDER_REPOSITORY_TABLE, REPOSITORY_NOT_CACHED))
+}
+
 pub async fn resolve_offline_key(
     store: &store::SqlStore,
     selection: &OfflineSelection,
 ) -> Result<PullRequestSnapshotKey, Error> {
-    let repository = store
-        .find_provider_repository_by_remote_id(
-            store::RecordId::parse(&selection.provider_account_id)?,
-            selection.repository_remote_id.clone(),
-        )
-        .await?
-        .ok_or_else(|| not_cached(store::PROVIDER_REPOSITORY_TABLE, REPOSITORY_NOT_CACHED))?;
+    let repository = find_offline_repository(
+        store,
+        &selection.provider_account_id,
+        &selection.repository_remote_id,
+    )
+    .await?;
     let number = match &selection.pull_request {
         OfflinePullRequestRef::Number(number) => *number,
         OfflinePullRequestRef::RemoteId(remote_id) => {

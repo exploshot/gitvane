@@ -33,8 +33,8 @@ use super::pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, preview_inputs,
 };
 use super::pull_requests::{
-    PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals, author_picture,
-    author_text, change_pill, row_detail, row_head, updated_ago,
+    OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, TeamScope, ViewerSignals,
+    author_picture, author_text, change_pill, row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
@@ -401,6 +401,7 @@ pub enum OpenCount {
 
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
+    offline: OfflineMarks,
     gate: LoadGate,
     loading: bool,
     body: Option<RepositoryPullRequestsBody>,
@@ -758,6 +759,14 @@ impl RepositoryPullRequestsModel {
         skipped
     }
 
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
+    pub fn repository(&self) -> Option<&ProviderRepository> {
+        self.repository.as_ref()
+    }
+
     pub fn admits(&self, generation: u64) -> bool {
         self.gate.admits(generation)
     }
@@ -1111,6 +1120,14 @@ impl RepositoryPullRequestsModel {
             paging: false,
             counts: NO_COUNTS,
         })
+    }
+
+    pub fn set_offline(&mut self, marks: OfflineMarks) {
+        self.offline = marks;
+    }
+
+    pub fn offline(&self) -> &OfflineMarks {
+        &self.offline
     }
 
     pub fn begin_open_backfill(&mut self) -> Option<u64> {

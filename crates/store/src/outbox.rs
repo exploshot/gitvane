@@ -9,7 +9,8 @@ use crate::engine::{
 use crate::sql::{
     RecordId, ReviewDraftRecord,
     store::{
-        find_review_draft, list_review_drafts_for_pull_request, stage_review_draft_transition,
+        find_review_draft, list_pull_requests, list_review_drafts_for_pull_request,
+        stage_review_draft_transition,
     },
 };
 
@@ -66,6 +67,12 @@ fn stored_entries(snapshot: &Snapshot, pull_request_id: &str) -> Result<Vec<Outb
         .into_iter()
         .map(|(_, record)| decode_entry(&record.value))
         .collect()
+}
+
+fn pull_request_entries(snapshot: &Snapshot, pull_request_id: &str) -> Result<Vec<OutboxEntry>> {
+    let mut entries = legacy_entries(snapshot, pull_request_id)?;
+    entries.extend(stored_entries(snapshot, pull_request_id)?);
+    Ok(entries)
 }
 
 fn live_count(snapshot: &Snapshot, pull_request_id: &str) -> Result<usize> {
@@ -272,25 +279,27 @@ impl SqlStore {
         })
     }
 
-    pub async fn list_outbox_for_pull_requests(
+    pub async fn list_outbox(&self, pull_request_id: String) -> Result<Vec<OutboxEntry>> {
+        require_set(&[&pull_request_id])?;
+        let durable = self.durable_handle();
+        self.read(move || pull_request_entries(&durable.snapshot()?, &pull_request_id)).await
+    }
+
+    pub async fn list_repository_outbox(
         &self,
-        pull_request_ids: Vec<String>,
-    ) -> Result<Vec<OutboxEntry>> {
-        require_set(&pull_request_ids.iter().map(String::as_str).collect::<Vec<_>>())?;
+        provider_repository_id: RecordId,
+    ) -> Result<Vec<(i32, OutboxEntry)>> {
         let durable = self.durable_handle();
         self.read(move || {
             let snapshot = durable.snapshot()?;
             let mut entries = Vec::new();
-            for pull_request_id in &pull_request_ids {
-                entries.extend(legacy_entries(&snapshot, pull_request_id)?);
-                entries.extend(stored_entries(&snapshot, pull_request_id)?);
+            for pull_request in list_pull_requests(&snapshot, &provider_repository_id)? {
+                for entry in pull_request_entries(&snapshot, pull_request.id.as_str())? {
+                    entries.push((pull_request.number, entry));
+                }
             }
             Ok(entries)
         })
         .await
-    }
-
-    pub async fn list_outbox(&self, pull_request_id: String) -> Result<Vec<OutboxEntry>> {
-        self.list_outbox_for_pull_requests(vec![pull_request_id]).await
     }
 }

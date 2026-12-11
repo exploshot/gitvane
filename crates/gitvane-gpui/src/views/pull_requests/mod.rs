@@ -63,6 +63,8 @@ pub use local::LocalPullRequestRequested;
 
 pub struct AccountsRestored;
 
+pub struct OfflineStateChanged;
+
 fn edit_multiplan(
     entity: Entity<PullRequestPanel>,
     apply: impl Fn(&mut MultiplanTab, String) + 'static,
@@ -811,6 +813,7 @@ impl PullRequestPanel {
 }
 
 impl EventEmitter<AccountsRestored> for PullRequestPanel {}
+impl EventEmitter<OfflineStateChanged> for PullRequestPanel {}
 
 pub struct ReviewRequested(pub ReviewTarget);
 

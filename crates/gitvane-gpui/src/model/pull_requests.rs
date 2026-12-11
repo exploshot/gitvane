@@ -54,6 +54,30 @@ pub fn updated_ago(now_seconds: i64, updated_seconds: i64) -> String {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct OfflineMark {
+    pub synced_at: Option<i64>,
+    pub ready: bool,
+    pub queued: usize,
+    pub conflicts: usize,
+}
+
+pub type OfflineMarks = std::collections::HashMap<u64, OfflineMark>;
+
+impl OfflineMark {
+    pub fn texts(&self, now_seconds: i64) -> Vec<String> {
+        [
+            self.ready.then(|| copy::OFFLINE_READY.to_owned()),
+            self.synced_at.map(|synced| copy::offline_synced(&updated_ago(now_seconds, synced))),
+            (self.queued > 0).then(|| copy::offline_queued(self.queued)),
+            (self.conflicts > 0).then(|| copy::offline_conflicts(self.conflicts)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
 pub fn notice_text(notice: DashboardPullRequestNotice) -> String {
     match notice {
         DashboardPullRequestNotice::Reconnect => copy::PR_NOTICE_RECONNECT.to_owned(),

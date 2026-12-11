@@ -15,8 +15,9 @@ use crate::element_ids::{
 };
 use crate::model::{
     FreshnessView, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
-    PrDensity, PrListSort, PullRequestFilter, PullRequestRowView, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, SyncIndicator, open_only_query, updated_ago,
+    OfflineMarks, PrDensity, PrListSort, PullRequestFilter, PullRequestRowView,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, SyncIndicator, open_only_query,
+    updated_ago,
 };
 use crate::molecules::{
     PullRequestRowOptions, SelectState, empty_state, labeled_input, local_pull_request_row,
@@ -37,17 +38,18 @@ pub struct RepositoryPullRequestsView<'a> {
     pub density: PrDensity,
     pub scroll: &'a ScrollHandle,
     pub now_seconds: i64,
+    pub offline: &'a OfflineMarks,
     pub branches: Vec<&'a str>,
 }
 
 fn repository_list(
     rows: &[&PullRequestRowView],
-    selected: Option<&str>,
-    filter: &PullRequestFilter,
-    density: PrDensity,
-    scroll: &ScrollHandle,
+    panel: &RepositoryPullRequestsView<'_>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
+    let RepositoryPullRequestsView {
+        selected, filter, density, scroll, now_seconds, offline, ..
+    } = *panel;
     let row_height_px = density.row_height_px();
     let window = scrolled_rows(scroll, rows.len(), row_height_px);
     let shown = rows[window.clone()]
@@ -60,6 +62,11 @@ fn repository_list(
                     density,
                     shows_updated: filter.parsed.sort == PrListSort::Updated,
                     title_marks: filter.parsed.title_marks(&row.title),
+                    offline: offline
+                        .get(&row.number)
+                        .into_iter()
+                        .flat_map(|mark| mark.texts(now_seconds))
+                        .collect(),
                 },
                 selected == Some(row.key.as_str()),
                 action_click(on_action, RepositoryPullRequestsAction::Select(row.number)),
@@ -236,7 +243,7 @@ fn linked(
     panel: &RepositoryPullRequestsView<'_>,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Div {
-    let RepositoryPullRequestsView { selected, filter, density, scroll, .. } = *panel;
+    let filter = panel.filter;
     let visible = view.visible(filter);
     v_flex().flex_1().min_h_0().gap_1().child(
         if (view.loading || view.paging) && visible.is_empty() {
@@ -248,8 +255,7 @@ fn linked(
         } else if visible.is_empty() {
             filtered_out(filter, on_action).into_any_element()
         } else {
-            repository_list(&visible, selected, filter, density, scroll, on_action)
-                .into_any_element()
+            repository_list(&visible, panel, on_action).into_any_element()
         },
     )
 }

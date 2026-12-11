@@ -61,10 +61,10 @@ use crate::shortcuts::{
 use crate::theme;
 use crate::views::{
     AccountsRestored, AccountsSettingsRequested, AgentsView, DashboardEvent, DashboardView,
-    FeedbackView, LocalPullRequestRequested, PlanStackRequested, ProviderAccountsChanged,
-    PullRequestPanel, RepositoryActionRequested, RepositoryEvent, RepositoryHeader, RepositoryView,
-    ReviewEvent, ReviewRequested, ReviewView, SettingsApplied, SettingsClosed, SettingsView,
-    StatusFooter,
+    FeedbackView, LocalPullRequestRequested, OfflineStateChanged, PlanStackRequested,
+    ProviderAccountsChanged, PullRequestPanel, RepositoryActionRequested, RepositoryEvent,
+    RepositoryHeader, RepositoryView, ReviewEvent, ReviewRequested, ReviewView, SettingsApplied,
+    SettingsClosed, SettingsView, StatusFooter,
 };
 use gitvane_core::repository_pull_requests::LocalListing;
 use shared_errors::Error;
@@ -374,6 +374,12 @@ impl AppShell {
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             cx.subscribe(&panel, |this, _, _: &AccountsRestored, cx| {
                 this.relink_open_repositories(cx)
+            })
+            .detach();
+            cx.subscribe(&panel, |this, _, _: &OfflineStateChanged, cx| {
+                for view in this.open_repository_views() {
+                    view.update(cx, |view, cx| view.refresh_offline_marks(cx));
+                }
             })
             .detach();
             cx.subscribe(&panel, |this, _, _: &AccountsSettingsRequested, cx| {

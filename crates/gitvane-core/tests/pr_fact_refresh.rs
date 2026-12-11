@@ -1367,6 +1367,8 @@ async fn basic_github_sync_schedules_unknown_and_refreshes_due_mergeability() {
                 github_page(json!("UNKNOWN")),
                 github_page(json!("MERGEABLE")),
                 github_page(json!("MERGEABLE")),
+                github_page(json!("MERGEABLE")),
+                github_page(json!("MERGEABLE")),
             ]
             .into(),
         ),

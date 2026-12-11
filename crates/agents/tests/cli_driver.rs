@@ -56,7 +56,7 @@ const CODEX_TURN_STARTED: &str = "{\"type\":\"turn.started\"}";
 const PADDED_TURN_PREFIX: &str = "{\"type\":\"turn.started\",\"padding\":\"";
 const PADDED_TURN_SUFFIX: &str = "\"}";
 const PADDING_BYTE: &str = "x";
-const DOUBLE_TERMINAL_RECORD: &[u8] = b"double-terminal";
+const DOUBLE_TERMINAL_RECORD: &[u8] = b"{\"type\":\"turn.completed\"}";
 const FIRST_POOL_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
 const SECOND_POOL_ACCOUNT: &str = "00000000-0000-0000-0000-000000000002";
 const POOL_MODEL_FAMILY: &str = "claude";
@@ -544,7 +544,14 @@ fn two_terminal_events_in_one_record_cannot_replace_failure_with_success() -> Re
     stream.push_line(lines[0].as_bytes())?;
     assert!(matches!(
         stream.push_line(DOUBLE_TERMINAL_RECORD),
-        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+        Err(Error::AgentTooling {
+            reason: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::Transition {
+                    record: AgentStreamRecord::TurnCompleted,
+                    transition: AgentStreamTransition::AfterTerminal
+                }
+            }
+        })
     ));
     assert!(matches!(
         stream.finish(),
@@ -773,7 +780,14 @@ fn resume_refuses_another_session() -> Result<()> {
     assert!(!lines.is_empty());
     assert!(matches!(
         stream.push_line(lines[0].as_bytes()),
-        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+        Err(Error::AgentTooling {
+            reason: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::Transition {
+                    record: AgentStreamRecord::ThreadStarted,
+                    transition: AgentStreamTransition::SessionMismatch
+                }
+            }
+        })
     ));
     Ok(())
 }
@@ -1144,7 +1158,14 @@ fn claude_terminal_session_must_match_started_session() -> Result<()> {
     );
     assert!(matches!(
         stream.push_line(terminal.as_bytes()),
-        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+        Err(Error::AgentTooling {
+            reason: AgentToolingRejection::StreamRejected {
+                cause: AgentStreamRejection::Transition {
+                    record: AgentStreamRecord::Result,
+                    transition: AgentStreamTransition::SessionMismatch
+                }
+            }
+        })
     ));
     Ok(())
 }

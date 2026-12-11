@@ -73,6 +73,10 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "request-reviewers"],
         &["gv", "pr", "labels"],
         &["gv", "pr", "create"],
+        &["gv", "pr", "issue"],
+        &["gv", "pr", "pin"],
+        &["gv", "pr", "unpin"],
+        &["gv", "pr", "snapshot"],
         &["gv", "review", "local"],
     ];
     let tree = Cli::command();

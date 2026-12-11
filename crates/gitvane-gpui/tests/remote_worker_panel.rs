@@ -112,6 +112,7 @@ fn running() -> WorkerRun {
 
 fn mount(cx: &mut TestAppContext, host: PanelHost) -> (Actions, &mut VisualTestContext) {
     let actions = Rc::clone(&host.actions);
+    cx.update(gpui_component::init);
     let (_, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);
     (actions, window)

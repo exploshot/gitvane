@@ -44,7 +44,7 @@ use shared_types::{
     WorkspaceReview,
 };
 
-const EXPECTED_REVIEW_COMMANDS: usize = 29;
+const EXPECTED_REVIEW_COMMANDS: usize = 34;
 const LINK_LEASE_WAIT: Duration = Duration::from_millis(250);
 const LINK_REMOTE: &str = "git@github.com:owner/repository.git";
 const SUBMISSION_LINK_WAIT: Duration = Duration::from_millis(250);
@@ -180,6 +180,11 @@ fn review_command_tree_covers_the_twenty_nine_ipc_operations() {
                 "edit",
                 "delete",
                 "react",
+                "thread",
+                "conversation",
+                "pending-start",
+                "pending-submit",
+                "dismiss",
                 "minimize",
                 "job-log",
             ],

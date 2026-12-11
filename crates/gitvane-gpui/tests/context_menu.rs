@@ -525,7 +525,7 @@ fn stash_menu_pops_the_selected_entry() {
     let data = data();
     let target = data.context_target("stash:0", |_| RefView::default()).expect("stash target");
     let rows = items(&target, data.head_branch());
-    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.len(), 3);
     let applied = effect(&target, ContextCommand::ApplyStash, data.head_branch()).expect("apply");
     assert!(matches!(
         plan_operation(applied),

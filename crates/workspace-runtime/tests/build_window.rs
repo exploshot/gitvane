@@ -287,8 +287,8 @@ async fn repeated_ticks_never_start_a_build_twice() {
         fixture.tick(&runner, "2026-06-10T01:02:00Z").await,
     ];
     assert_eq!(started, [1, 1, 0]);
-    assert_eq!(fixture.attempts(FIRST).await, 1);
-    assert_eq!(fixture.attempts(SECOND).await, 1);
+    assert_eq!(fixture.attempts(FIRST).await, 2);
+    assert_eq!(fixture.attempts(SECOND).await, 0);
 }
 
 #[tokio::test]

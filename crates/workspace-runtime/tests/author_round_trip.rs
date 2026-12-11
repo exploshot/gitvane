@@ -1011,6 +1011,7 @@ async fn reviewed_round_trip() -> RoundTrip {
         launch,
     )
     .expect("run services")
+    .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(CommittingRunner {
         revision_inputs: Arc::clone(&revision_inputs),
         review_inputs: Arc::clone(&review_inputs),
@@ -2979,6 +2980,7 @@ async fn retry_review_feedback_and_deliver() {
             launch,
         )
         .expect("flow run services")
+        .with_history_root(scratch.path().to_path_buf())
         .with_after_author_transition_for_test(
             FLOW_RETRY_AUTHOR_COUNT,
             Arc::clone(&author_cleanup_gate),
@@ -3203,6 +3205,7 @@ async fn failed_plan_run_fails_the_plan_node_inner() {
             launch,
         )
         .expect("plan run services")
+        .with_history_root(scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(FailedPlanRunner { run_ids: Arc::clone(&run_ids) })),
     );
     services.reconcile().await.expect("plan startup reconciliation");
@@ -3460,6 +3463,7 @@ async fn failed_author_cancels_concurrent_authors_inner(
             launch,
         )
         .expect("flow run services")
+        .with_history_root(scratch.path().to_path_buf())
         .with_runner_for_test(test_runner),
     );
     services.reconcile().await.expect("flow startup reconciliation");
@@ -3670,6 +3674,7 @@ async fn deliver_three_independent_author_pull_requests() {
             launch,
         )
         .expect("flow run services")
+        .with_history_root(scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(FlowAuthorRunner {
             active,
             peak: Arc::clone(&peak),

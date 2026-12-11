@@ -1,6 +1,4 @@
-use std::path::Path;
-
-use git2::{Diff, DiffFindOptions, ErrorCode, ObjectType, Oid, Patch};
+use git2::{Diff, DiffFindOptions, DiffOptions, ErrorCode, ObjectType, Oid, Patch};
 use regex::bytes::{Regex, RegexBuilder};
 use shared_errors::Error;
 use shared_types::{
@@ -83,10 +81,15 @@ pub fn search_history(
                 git_err(OPERATION, error)
             }
         })?;
+        let mut options = DiffOptions::new();
+        if let Some(path) = path.as_ref() {
+            options.pathspec(path.as_path());
+            options.disable_pathspec_match(true);
+        }
         let mut diff = repo
-            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None)
+            .diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut options))
             .map_err(|error| git_err(OPERATION, error))?;
-        if diff.deltas().filter(|delta| within_path(delta, path.as_deref())).count() > MAX_DELTAS {
+        if diff.deltas().count() > MAX_DELTAS {
             truncated = true;
             continue;
         }
@@ -94,9 +97,7 @@ pub fn search_history(
         let mut find_options = DiffFindOptions::new();
         find_options.renames(true);
         diff.find_similar(Some(&mut find_options)).map_err(|error| git_err(OPERATION, error))?;
-        match commit_matches(&repo, &diff, request, path.as_deref(), pattern.as_ref(), &|| {
-            progress(examined)
-        })? {
+        match commit_matches(&repo, &diff, request, pattern.as_ref(), &|| progress(examined))? {
             Verdict::Match => hits.push(search_hit(&commit)?),
             Verdict::Miss => (),
             Verdict::Oversized => truncated = true,
@@ -146,20 +147,10 @@ enum Verdict {
     Oversized,
 }
 
-fn within_path(delta: &git2::DiffDelta<'_>, path: Option<&Path>) -> bool {
-    path.is_none_or(|path| {
-        [delta.old_file().path(), delta.new_file().path()]
-            .into_iter()
-            .flatten()
-            .any(|candidate| candidate.starts_with(path))
-    })
-}
-
 fn commit_matches(
     repo: &git2::Repository,
     diff: &Diff<'_>,
     request: &HistorySearchRequest,
-    path: Option<&Path>,
     pattern: Option<&Regex>,
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<Verdict, Error> {
@@ -168,9 +159,6 @@ fn commit_matches(
         if delta.old_file().mode() == git2::FileMode::Commit
             || delta.new_file().mode() == git2::FileMode::Commit
         {
-            continue;
-        }
-        if !within_path(&delta, path) {
             continue;
         }
         match request.mode {

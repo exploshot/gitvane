@@ -81,6 +81,12 @@ fn snapshot(prs: Vec<MultiplanPr>, dependencies: Vec<MultiplanDependency>) -> Mu
     }
 }
 
+fn stacked(mut pr: MultiplanPr, position: i64) -> MultiplanPr {
+    pr.stack_id = Some("stack".to_owned());
+    pr.stack_position = Some(position);
+    pr
+}
+
 fn stack_edge() -> MultiplanDependency {
     MultiplanDependency {
         id: "parent-child".to_owned(),
@@ -128,15 +134,15 @@ fn conflicting_pull_request_blocks_readiness() {
 fn merged_dependency_unblocks_dependant() {
     let open_parent = snapshot(
         vec![
-            pr("parent", MultiplanPrStatus::NotStarted, None),
-            pr("child", MultiplanPrStatus::NotStarted, None),
+            stacked(pr("parent", MultiplanPrStatus::NotStarted, None), 0),
+            stacked(pr("child", MultiplanPrStatus::NotStarted, None), 1),
         ],
         vec![stack_edge()],
     );
     let merged_parent = snapshot(
         vec![
-            pr("parent", MultiplanPrStatus::Merged, None),
-            pr("child", MultiplanPrStatus::NotStarted, None),
+            stacked(pr("parent", MultiplanPrStatus::Merged, None), 0),
+            stacked(pr("child", MultiplanPrStatus::NotStarted, None), 1),
         ],
         vec![stack_edge()],
     );

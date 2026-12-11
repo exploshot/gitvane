@@ -8,7 +8,7 @@ use gitvane_gpui::element_ids::{
     REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID,
     REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR,
     SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_REFRESH,
-    STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
+    STACK_PANEL_SELECTOR, WORKTREES_MODAL_SELECTOR, commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination};
@@ -32,15 +32,16 @@ const ISLANDS: [&str; 3] =
     [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR, INSPECTOR_SELECTOR];
 const HISTORY_ISLANDS: [&str; 2] = [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR];
 const SINGLE_COMMIT: usize = 1;
-const CORRUPT_INDEX: &str = "not an index";
+const CORRUPT_PACKED_REFS: &str = "not a packed refs file\n";
 const HISTORY_COMMITS: usize = 80;
 const SCROLL_PIXELS: f32 = 100_000.0;
+const NON_SURFACE_SUBVIEWS: usize = 2;
 const OVERLAY_SURFACES: [(RepositorySurface, &str); 5] = [
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
     (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
-    (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
+    (RepositorySurface::Worktrees, WORKTREES_MODAL_SELECTOR),
 ];
 const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
@@ -50,7 +51,7 @@ const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
-    (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
+    (RepositorySurface::Worktrees, WORKTREES_MODAL_SELECTOR),
 ];
 
 struct Mounted<'a> {
@@ -287,8 +288,9 @@ fn history_restores_the_graph_after_any_subview() {
     let scrolled = mounted.bounds(&oldest);
     assert!(scrolled.is_some());
     click_support::click(mounted.cx, oldest.clone());
-    mounted.redraw();
-    assert!(mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR));
+    mounted.settle("the clicked row to show its accent bar", |mounted| {
+        mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR)
+    });
     for (subview, _) in subviews() {
         mounted.show(subview);
         mounted.show(RepositorySubview::History);
@@ -306,8 +308,9 @@ fn management_overlays_switch_to_history_while_purge_and_settings_keep_the_subvi
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
     for (subview, panel) in subviews() {
-        for (overlay, selector) in OVERLAY_SURFACES {
-            let floats = selector == MANAGEMENT_PANEL_SELECTOR;
+        for (overlay, _) in OVERLAY_SURFACES {
+            let floats =
+                matches!(overlay, RepositorySurface::Stashes | RepositorySurface::Worktrees);
             mounted.show(subview);
             mounted.open(overlay);
             let kept = if floats { RepositorySubview::History } else { subview };
@@ -342,6 +345,10 @@ fn selecting_the_active_subview_closes_the_management_panel_and_starts_no_reload
         assert!(!mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
         assert!(mounted.present(panel), "{subview:?}");
         assert_eq!(mounted.subview(), subview);
+        let jobs = mounted.jobs();
+        mounted.settle("the subview load to finish", |mounted| {
+            jobs.read_with(&*mounted.cx, |jobs, _| jobs.active_count() == 0)
+        });
         let started = mounted.jobs_started();
         mounted.show(subview);
         assert!(mounted.present(panel), "{subview:?}");
@@ -366,7 +373,7 @@ fn the_commit_card_is_gone_after_a_subview_switch() {
 }
 
 #[test]
-fn deselecting_empties_graph_detail_and_diff_together() {
+fn deselecting_swaps_the_detail_for_the_working_column_and_drops_the_diff() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
@@ -376,8 +383,9 @@ fn deselecting_empties_graph_detail_and_diff_together() {
     let toggle = mounted.cx.read(gpui::Modifiers::secondary_key);
     mounted.cx.simulate_click(row.center(), toggle);
     assert_eq!(mounted.selection_settles_to((false, false, false)), (false, false, false));
-    assert!(mounted.present(DETAIL_EMPTY_SELECTOR));
-    assert!(mounted.present(DIFF_EMPTY_SELECTOR));
+    assert!(mounted.present(INSPECTOR_SELECTOR));
+    assert!(!mounted.present(DETAIL_EMPTY_SELECTOR));
+    assert!(!mounted.present(DIFF_EMPTY_SELECTOR));
 }
 
 #[test]
@@ -436,10 +444,10 @@ fn a_failed_reload_shows_its_message_while_an_overlay_is_open() {
     mounted.open(RepositorySurface::Stashes);
     assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR));
     std::fs::write(
-        root.path().join(repository_mount::REPOSITORY_DIRECTORY).join(".git").join("index"),
-        CORRUPT_INDEX,
+        root.path().join(repository_mount::REPOSITORY_DIRECTORY).join(".git").join("packed-refs"),
+        CORRUPT_PACKED_REFS,
     )
-    .expect("corrupt index");
+    .expect("corrupt packed refs");
     click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
     mounted.settle("the failed repository message", |mounted| {
         mounted.present(REPOSITORY_FAILED_SELECTOR)
@@ -460,10 +468,13 @@ fn every_subview_and_overlay_fills_the_repository_body_area() {
         let panel = mounted.bounds(selector).expect("panel");
         assert_eq!(panel.size, body.size, "{subview:?}");
     }
-    assert_eq!(OVERLAY_SURFACES.len() + panels.len() - 1, declared_variants("RepositorySurface"));
+    assert_eq!(
+        OVERLAY_SURFACES.len() + panels.len() - NON_SURFACE_SUBVIEWS,
+        declared_variants("RepositorySurface")
+    );
     for (overlay, selector) in OVERLAY_SURFACES {
         mounted.open(overlay);
-        if selector == MANAGEMENT_PANEL_SELECTOR {
+        if selector == MANAGEMENT_PANEL_SELECTOR || selector == WORKTREES_MODAL_SELECTOR {
             assert!(mounted.present(GRAPH_LIST_SELECTOR), "{overlay:?}");
             assert!(mounted.present(REPOSITORY_SIDEBAR_SELECTOR), "{overlay:?}");
             assert!(mounted.present(selector), "{overlay:?}");

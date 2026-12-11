@@ -32,6 +32,8 @@ fn new_store() -> Mutex<SnapshotStore> {
 #[test]
 fn next_process_recovers_abandoned_snapshot_files_and_preserves_live_snapshots() {
     let root = tempfile::tempdir().expect("temporary root");
+    std::fs::set_permissions(root.path(), std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .expect("private root");
     let live = SnapshotDirectory::new_in(root.path()).expect("live snapshot directory");
     let abandoned = SnapshotDirectory::new_in(root.path()).expect("abandoned snapshot directory");
     let stale_file = abandoned.directory.path().join(format!("{SNAPSHOT_FILE_PREFIX}stale"));

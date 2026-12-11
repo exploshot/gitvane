@@ -278,7 +278,7 @@ fn a_newer_settings_file_is_not_overwritten() {
     let root = tempfile::tempdir().expect("root");
     let store = open_app_sql_store(root.path()).expect("open");
     let path = root.path().join(SETTINGS_FILE_NAME);
-    let newer = "version = 3\n[general]\nfuture = true\n";
+    let newer = "version = 99\n[general]\nfuture = true\n";
     std::fs::write(&path, newer).expect("newer file");
     assert!(matches!(
         put_app_settings(&store, &AppSettings::default()),

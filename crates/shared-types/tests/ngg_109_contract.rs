@@ -1193,6 +1193,67 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         WorktreeUnavailableReason::InvalidRepository.serialize(WireSerializer).unwrap(),
         WireValue::String("invalidRepository".into())
     );
+    check!(
+        BranchRemoteContainment,
+        BranchRemoteContainment {
+            name: "topic".into(),
+            target_sha: "abc".into(),
+            upstream: None,
+            ahead: 1,
+            behind: 2,
+            contained_in_remotes: vec!["origin".into()]
+        },
+        ["ahead", "behind", "containedInRemotes", "name", "targetSha", "upstream"]
+    );
+    for encoding in [
+        DiffEncoding::Utf8,
+        DiffEncoding::Utf8Bom,
+        DiffEncoding::Utf16Le,
+        DiffEncoding::Utf16Be,
+        DiffEncoding::Unknown,
+    ] {
+        check!(DiffEncoding, encoding, []);
+    }
+    check!(
+        ProjectFileWrite,
+        ProjectFileWrite { path: "a.txt".into(), content: "x".into(), preimage: None },
+        ["content", "path", "preimage"]
+    );
+    check!(
+        BundleHead,
+        BundleHead { ref_name: "refs/heads/main".into(), oid: "abc".into() },
+        ["oid", "refName"]
+    );
+    check!(
+        BundleReport,
+        BundleReport {
+            file: "a.bundle".into(),
+            heads: vec![BundleHead { ref_name: "refs/heads/main".into(), oid: "abc".into() }]
+        },
+        ["file", "heads"]
+    );
+    check!(
+        BundleCreateRequest,
+        BundleCreateRequest { file: "a.bundle".into(), revisions: vec!["HEAD".into()], all: false },
+        ["all", "file", "revisions"]
+    );
+    check!(
+        BundleFetchRequest,
+        BundleFetchRequest { file: "a.bundle".into(), refspecs: vec!["+a:b".into()] },
+        ["file", "refspecs"]
+    );
+    check!(
+        SuggestionApplyRequest,
+        SuggestionApplyRequest {
+            path: "a.txt".into(),
+            line_start: 1,
+            line_end: 2,
+            expected_head: "abc".into(),
+            expected_lines: vec!["a".into()],
+            replacement: vec!["b".into()]
+        },
+        ["expectedHead", "expectedLines", "lineEnd", "lineStart", "path", "replacement"]
+    );
     let baseline: BTreeSet<_> = [
         "Signature",
         "CommitNode",
@@ -1431,6 +1492,25 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         WorktreeRemoveWithBranchRequest {
             worktree_path: "/tmp/worktree".into(),
             branch_name: "topic".into()
+        }
+    );
+    check_input!(
+        BundleCreateRequest,
+        BundleCreateRequest { file: "a.bundle".into(), revisions: vec![], all: false }
+    );
+    check_input!(
+        BundleFetchRequest,
+        BundleFetchRequest { file: "a.bundle".into(), refspecs: vec![] }
+    );
+    check_input!(
+        SuggestionApplyRequest,
+        SuggestionApplyRequest {
+            path: "a.txt".into(),
+            line_start: 1,
+            line_end: 1,
+            expected_head: "abc".into(),
+            expected_lines: vec![],
+            replacement: vec![]
         }
     );
     let declared_inputs: BTreeSet<_> =

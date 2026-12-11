@@ -541,7 +541,9 @@ pub enum ProviderThreadAnchor {
     Line {
         side: crate::DiffSide,
         line: u64,
+        #[serde(rename = "startLine")]
         start_line: Option<u64>,
+        #[serde(rename = "startSide")]
         start_side: Option<crate::DiffSide>,
     },
 }
@@ -830,14 +832,23 @@ pub enum ProviderMergeMethod {
     deny_unknown_fields
 )]
 pub enum ProviderPullRequestAction {
-    Merge { method: ProviderMergeMethod },
+    Merge {
+        method: ProviderMergeMethod,
+    },
     Close,
     Reopen,
     MarkReady,
     RerunFailedChecks,
-    RerunJob { job_id: String },
-    RequestReviewers { reviewers: Vec<String> },
-    SetLabels { labels: Vec<String> },
+    RerunJob {
+        #[serde(rename = "jobId")]
+        job_id: String,
+    },
+    RequestReviewers {
+        reviewers: Vec<String>,
+    },
+    SetLabels {
+        labels: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -246,6 +246,7 @@ pub struct RepositoryView {
     shown_stash: Option<StashPreview>,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
+    graph_viewport_px: f32,
     reveal_generation: u64,
     reveal_retries: u32,
     revealing: Option<String>,
@@ -446,6 +447,7 @@ impl RepositoryView {
             shown_stash: None,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
+            graph_viewport_px: 0.0,
             reveal_generation: 0,
             reveal_retries: 0,
             revealing: None,
@@ -1677,6 +1679,24 @@ impl RepositoryView {
         self.find.set_current(sha.clone());
         self.select_commit(&sha, parents, SelectionGesture::Replace, cx);
         self.scroll_graph_to_sha(&sha);
+    }
+
+    fn keep_selection_in_view(&mut self) {
+        let measured = f32::from(self.graph_scroll.bounds().size.height);
+        let previous = std::mem::replace(&mut self.graph_viewport_px, measured);
+        if previous <= 0.0 || measured <= 0.0 || previous == measured {
+            return;
+        }
+        let Some(row) =
+            self.graph_selected.as_deref().and_then(|sha| self.graph.display_index(sha))
+        else {
+            return;
+        };
+        let top = row_scroll_offset_px(row);
+        let offset = -f32::from(self.graph_scroll.offset().y);
+        if top >= offset && top + theme::COMMIT_ROW_HEIGHT_PX <= offset + previous {
+            reveal_row(&self.graph_scroll, row, theme::COMMIT_ROW_HEIGHT_PX);
+        }
     }
 
     fn scroll_graph_to_sha(&mut self, sha: &str) {
@@ -4761,11 +4781,10 @@ impl RepositoryView {
                     self.diff_file_list(cx).flex_none().max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
                 });
                 let detail_pane = self.dependency_detail_pane(cx);
-                let banner = self.dependency_banner(cx);
-                if files.is_none() && detail_pane.is_none() && banner.is_none() {
+                if files.is_none() && detail_pane.is_none() {
                     diff
                 } else {
-                    v_flex().flex_1().min_h_0().children(banner).children(files).child(
+                    v_flex().flex_1().min_h_0().children(files).child(
                         div()
                             .flex()
                             .flex_1()
@@ -5655,6 +5674,7 @@ impl Render for RepositoryView {
         self.sync_source_editor(window, cx);
         self.observe_issue_activation(window, cx);
         if matches!(self.state, RepositoryState::Ready(_)) {
+            self.keep_selection_in_view();
             self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());
             self.graph_columns.set_available(

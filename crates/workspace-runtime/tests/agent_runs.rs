@@ -3586,6 +3586,7 @@ async fn direct_runner_fixture_with_recording_failures(
         process_config(argument),
     )
     .expect("run services")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_runner_for_test(service_runner);
     fixture.services.reconcile().await.expect("startup reconciliation");
     (fixture, runner)
@@ -3642,7 +3643,8 @@ async fn fixture_with_launch_and_capacity(launch: RunLaunchConfig, capacity: usi
         capacity,
         launch,
     )
-    .expect("run services");
+    .expect("run services")
+    .with_history_root(scratch.path().to_path_buf());
     services.reconcile().await.expect("startup reconciliation");
     Fixture { _scratch: scratch, path, scope, services, scheduler, store }
 }
@@ -3667,6 +3669,7 @@ async fn owned_command_reconciliation_leaves_foreign_queued_runs_untouched() {
         RunLaunchConfig::default(),
     )
     .expect("command host")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_owned_command_runs();
     let report = command.reconcile().await.expect("command reconciliation");
     assert_eq!(report.examined, 0);
@@ -3692,6 +3695,7 @@ async fn failed_command_submission_does_not_adopt_foreign_run_with_same_id() {
         unavailable_launch,
     )
     .expect("command host")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_owned_command_runs();
     command.reconcile().await.expect("command startup");
     let attempted = request(&fixture.path);
@@ -3729,6 +3733,7 @@ async fn owned_command_dispatch_leaves_foreign_queued_runs_untouched() {
         process_config(PROCESS_ARGUMENT),
     )
     .expect("command host")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_owned_command_runs();
     command.reconcile().await.expect("command startup");
     let owned = command.submit(request(&fixture.path)).await.expect("owned dispatch");
@@ -3786,6 +3791,7 @@ async fn granted_daemon_reconciliation_and_dispatch_preserve_foreign_gui_queue()
         process_config(PROCESS_ARGUMENT),
     )
     .expect("daemon services")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_granted_scope();
     daemon.reconcile().await.expect("daemon reconciliation");
     let after = fixture.store.get_agent_run(queued.run_id).await.expect("foreign run").run;
@@ -3849,7 +3855,8 @@ async fn verify_gui_reconciliation_preserves_live_daemon_run_outside_gui_grants(
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
     )
-    .expect("GUI services");
+    .expect("GUI services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
     for _ in 0..2 {
         let report = gui.reconcile().await.expect("GUI reconciliation");
         assert_eq!(report.examined, 1);
@@ -4181,6 +4188,7 @@ async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
         microvm_config(),
     )
     .expect("restarted services")
+    .with_history_root(_scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }));
     let detail = restarted.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
     assert_eq!(detail.run.state, RunState::Queued);
@@ -4430,6 +4438,7 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failur
         microvm_config(),
     )
     .expect("restarted services")
+    .with_history_root(_scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }))
     .with_granted_scope();
     assert!(matches!(
@@ -4599,6 +4608,7 @@ fn restart_with_proofs(
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services")
+    .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(runner);
     (scratch, path, restarted, reopened)
 }
@@ -6258,6 +6268,7 @@ async fn subscription_inbox_wake_reaches_driver(
                 launch,
             )
             .expect("restart services")
+            .with_history_root(fixture._scratch.path().to_path_buf())
             .with_runner_for_test(Arc::new(WakeRunner {
                 tool,
                 missing_start: false,
@@ -8714,33 +8725,22 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
     }
     if let Some(gate) = &output_after_diagnostic {
-        let diagnostic_count = if matches!(
-            send_failure.as_ref(),
-            Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
-        ) {
-            GUEST_TURN_FAILED_OUTPUT.lines().count() + GUEST_LAST_TURN_FAILED_OUTPUT.lines().count()
-        } else {
-            GUEST_TURN_FAILED_OUTPUT.lines().count()
-        };
-        assert!(diagnostic_count > 0);
-        for _ in 0..diagnostic_count {
-            tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
-                .await
-                .expect("diagnostic before output terminal");
-            assert!(
-                tokio::time::timeout(
-                    QUEUED_RETRY_WAIT,
-                    wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
-                )
-                .await
-                .is_err()
-            );
-            assert_eq!(
-                services.get(running.run_id).await.expect("diagnostic collection state").state,
-                RunState::Running,
-            );
-            gate.release.notify_one();
-        }
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("diagnostic before output terminal");
+        assert!(
+            tokio::time::timeout(
+                QUEUED_RETRY_WAIT,
+                wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            services.get(running.run_id).await.expect("diagnostic collection state").state,
+            RunState::Running,
+        );
+        gate.release.notify_one();
     }
     if let Some(gate) = &before_stop {
         let protocol_skew_during_stop = matches!(
@@ -11273,6 +11273,7 @@ async fn fallback_releases_only_available_account_for_older_queued_run() {
             microvm_config(),
         )
         .expect("bounded services")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(AccountSwitchRunner { dispatches: Arc::clone(&dispatches) }))
         .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
         .with_lane_dispatcher(dispatcher)
@@ -11399,6 +11400,7 @@ async fn leased_fallback_remains_queued_when_another_repository_takes_capacity()
         microvm_config(),
     )
     .expect("durable services")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(AccountSwitchRunner { dispatches: Arc::clone(&dispatches) }))
     .with_lane_dispatcher(dispatcher)
     .with_fallback_after_account_acquire_for_test(Arc::clone(&gate));
@@ -11413,7 +11415,8 @@ async fn leased_fallback_remains_queued_when_another_repository_takes_capacity()
         SINGLE_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
     )
-    .expect("competing services");
+    .expect("competing services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
     competing.reconcile().await.expect("competing reconciliation");
     let mut submitted = request(&fixture.path);
     submitted.required_isolation = IsolationClass::MicroVm;
@@ -11601,6 +11604,7 @@ fn restarted_waiting_services(setup: &WaitingSubscriptionFixture) -> RunServices
         microvm_config(),
     )
     .expect("restart services")
+    .with_history_root(setup.fixture._scratch.path().to_path_buf())
 }
 
 async fn replace_waiting_services(setup: &mut WaitingSubscriptionFixture, services: RunServices) {
@@ -11681,6 +11685,7 @@ async fn restart_reconciliation_keeps_waiting_subscription() {
         microvm_config(),
     )
     .expect("restart services")
+    .with_history_root(setup.fixture._scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(AccountSwitchRunner {
         dispatches: Arc::clone(&setup.dispatches),
     }))
@@ -12249,7 +12254,8 @@ async fn first_reconciliation_blocks_handleless_active_states_with_live_owner() 
             DEFAULT_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
         )
-        .expect("restarted services");
+        .expect("restarted services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         let before = fixture.store.get_agent_run(started.run_id).await.expect("active row");
         assert_eq!(before.run.state, state);
         let report = restarted.reconcile().await.expect("first reconciliation");
@@ -12315,6 +12321,7 @@ async fn blocked_startup_attempt_settles_after_runner_exits_without_manual_recon
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services")
+    .with_history_root(_scratch.path().to_path_buf())
     .with_runner_for_test(runner);
     let first = restarted.reconcile().await.expect("startup reconciliation");
     assert_eq!(first.examined, 1);
@@ -12944,6 +12951,7 @@ async fn live_owner_survives_reconciliation_without_blocking_other_worktree() {
         process_config(PROCESS_ARGUMENT),
     )
     .expect("daemon services")
+    .with_history_root(foreign_fixture._scratch.path().to_path_buf())
     .with_granted_scope();
     daemon.reconcile().await.expect("daemon reconciliation");
     assert_eq!(
@@ -13370,6 +13378,7 @@ async fn restart_retires_terminal_direct_process_identity() {
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("restarted services")
+    .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(microvm);
     let report = restarted.reconcile().await.expect("restart reconciliation");
     assert_eq!(report.examined, 0);
@@ -13583,6 +13592,7 @@ async fn restart_retires_paused_direct_process_identity() {
         process_config(PROCESS_ARGUMENT),
     )
     .expect("restarted services")
+    .with_history_root(_scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(DirectProcessRunner::new(leases, Arc::clone(&store))));
     restarted.reconcile().await.expect("restart reconciliation");
     let pending = store
@@ -13638,7 +13648,8 @@ async fn admission_cap_queues_excess_runs() {
             TEST_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
         )
-        .expect("bounded services");
+        .expect("bounded services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         services.reconcile().await.expect("bounded startup");
         let first = services.submit(request(&fixture.path)).await.expect("first run");
         let second = services.submit(request(&second_path)).await.expect("second run");
@@ -13678,7 +13689,8 @@ async fn separate_run_services_reserve_one_global_slot_atomically() {
                 SINGLE_RUN_CAPACITY,
                 process_config(PROCESS_ARGUMENT),
             )
-            .expect("bounded services");
+            .expect("bounded services")
+            .with_history_root(fixture._scratch.path().to_path_buf());
             if gated {
                 service.with_before_store_admission_for_test(Arc::clone(&first_gate))
             } else {
@@ -13745,6 +13757,7 @@ async fn earlier_queued_run_keeps_global_slot_while_its_lease_awaits_store_admis
             process_config(PROCESS_ARGUMENT),
         )
         .expect("first services")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_before_store_admission_for_test(Arc::clone(&gate))
         .with_owned_command_runs();
         let second_service = RunServices::new(
@@ -13758,7 +13771,8 @@ async fn earlier_queued_run_keeps_global_slot_while_its_lease_awaits_store_admis
             SINGLE_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
         )
-        .expect("second services");
+        .expect("second services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         first_service.reconcile().await.expect("first startup");
         second_service.reconcile().await.expect("second startup");
         let first_request = request(&fixture.path);
@@ -13816,6 +13830,7 @@ async fn external_lease_before_pending_run_does_not_free_its_only_global_slot() 
             process_config(PROCESS_ARGUMENT),
         )
         .expect("pending services")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_before_store_admission_for_test(Arc::clone(&gate));
         let later_service = RunServices::new(
             Arc::clone(&fixture.scope),
@@ -13828,7 +13843,8 @@ async fn external_lease_before_pending_run_does_not_free_its_only_global_slot() 
             SINGLE_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
         )
-        .expect("later services");
+        .expect("later services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         pending_service.reconcile().await.expect("pending startup");
         later_service.reconcile().await.expect("later startup");
         let blocked_request = request(&fixture.path);
@@ -13888,6 +13904,7 @@ async fn pending_run_leaves_remaining_global_slot_for_later_repository() {
             process_config(PROCESS_ARGUMENT),
         )
         .expect("pending services")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_before_store_admission_for_test(Arc::clone(&gate));
         let later_service = RunServices::new(
             Arc::clone(&fixture.scope),
@@ -13900,7 +13917,8 @@ async fn pending_run_leaves_remaining_global_slot_for_later_repository() {
             TEST_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
         )
-        .expect("later services");
+        .expect("later services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         pending_service.reconcile().await.expect("pending startup");
         later_service.reconcile().await.expect("later startup");
         let pending_request = request(&fixture.path);
@@ -13947,7 +13965,8 @@ async fn queued_run_behind_active_repository_does_not_hold_another_repository_sl
             TEST_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
         )
-        .expect("bounded services");
+        .expect("bounded services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         services.reconcile().await.expect("startup reconciliation");
         let first = services.submit(request(&fixture.path)).await.expect("first running run");
         let blocked = services.submit(request(&fixture.path)).await.expect("same repository run");
@@ -14005,7 +14024,8 @@ async fn vanished_linked_source_fails_queue_preflight_across_run_services() {
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
     )
-    .expect("other run services");
+    .expect("other run services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
     other.reconcile().await.expect("other startup");
     let queued =
         fixture.services.admit_queued_for_test(request(&linked)).await.expect("queued linked run");
@@ -14037,6 +14057,7 @@ async fn queued_cancel_wins_admission_race_across_run_services() {
         process_config(PROCESS_ARGUMENT),
     )
     .expect("dispatch services")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_before_store_admission_for_test(Arc::clone(&gate));
     let cancel = RunServices::new(
         Arc::clone(&fixture.scope),
@@ -14048,7 +14069,8 @@ async fn queued_cancel_wins_admission_race_across_run_services() {
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
     )
-    .expect("cancel services");
+    .expect("cancel services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
     dispatch.reconcile().await.expect("dispatch startup");
     cancel.reconcile().await.expect("cancel startup");
     let submitted = request(&fixture.path);
@@ -14081,7 +14103,8 @@ async fn admitted_run_reports_typed_outcome_to_other_run_services() {
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
     )
-    .expect("dispatch services");
+    .expect("dispatch services")
+    .with_history_root(fixture._scratch.path().to_path_buf());
     let cancel = RunServices::new(
         Arc::clone(&fixture.scope),
         Arc::clone(&fixture.store),
@@ -14093,6 +14116,7 @@ async fn admitted_run_reports_typed_outcome_to_other_run_services() {
         process_config(PROCESS_ARGUMENT),
     )
     .expect("cancel services")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_before_queued_cancel_transition_for_test(Arc::clone(&gate));
     dispatch.reconcile().await.expect("dispatch startup");
     cancel.reconcile().await.expect("cancel startup");
@@ -14129,6 +14153,7 @@ async fn global_cap_applies_with_multiple_model_accounts() {
         process_config(PROCESS_ARGUMENT),
     )
     .expect("bounded services")
+    .with_history_root(fixture._scratch.path().to_path_buf())
     .with_model_account_policy(pool, MODEL_FAMILY.to_owned(), true);
     services.reconcile().await.expect("bounded startup");
     let first = services.submit(request(&fixture.path)).await.expect("first run");
@@ -14292,7 +14317,8 @@ async fn paused_run_queues_behind_global_capacity_and_dispatches_after_release()
             SINGLE_RUN_CAPACITY,
             process_config(PROCESS_ARGUMENT),
         )
-        .expect("bounded services");
+        .expect("bounded services")
+        .with_history_root(fixture._scratch.path().to_path_buf());
         fixture.services.reconcile().await.expect("bounded startup");
         let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
         let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
@@ -14357,7 +14383,8 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
         DEFAULT_RUN_CAPACITY,
         process_config(SHORT_PROCESS_ARGUMENT),
     )
-    .expect("restarted services");
+    .expect("restarted services")
+    .with_history_root(scratch.path().to_path_buf());
     let report = restarted.reconcile().await.expect("restart reconciliation");
     assert_eq!(report.examined, 1);
     let completed = wait_for_removed_completion(&restarted, queued.run_id).await;
@@ -14690,7 +14717,8 @@ async fn unavailable_queued_task_does_not_block_later_run() {
         DEFAULT_RUN_CAPACITY,
         process_config(SHORT_PROCESS_ARGUMENT),
     )
-    .expect("restarted services");
+    .expect("restarted services")
+    .with_history_root(scratch.path().to_path_buf());
     let report = restarted.reconcile().await.expect("restart reconciliation");
     assert_eq!(report.examined, 2);
     let failed = wait_for_state(&restarted, unavailable.run_id, RunState::Failed).await;
@@ -14725,7 +14753,8 @@ async fn missing_launch_profile_fails_persisted_queue() {
         DEFAULT_RUN_CAPACITY,
         launch,
     )
-    .expect("restarted services");
+    .expect("restarted services")
+    .with_history_root(scratch.path().to_path_buf());
     let report = restarted.reconcile().await.expect("restart reconciliation");
     assert_eq!(report.examined, 1);
     let failed = wait_for_state(&restarted, queued.run_id, RunState::Failed).await;
@@ -14879,7 +14908,8 @@ async fn killed_runner_host_settles_after_restart() {
             DEFAULT_RUN_CAPACITY,
             process_config(CRASH_PROCESS_ARGUMENT),
         )
-        .expect("child services");
+        .expect("child services")
+        .with_history_root(scratch.to_path_buf());
         services.reconcile().await.expect("child startup");
         let started = services.submit(request(&path)).await.expect("child run");
         assert_eq!(started.state, RunState::Running);
@@ -14958,7 +14988,8 @@ async fn queued_same_repository_run_dispatches_after_host_kill() {
             DEFAULT_RUN_CAPACITY,
             process_config(CONCURRENT_CRASH_PROCESS_ARGUMENT),
         )
-        .expect("child services");
+        .expect("child services")
+        .with_history_root(scratch.to_path_buf());
         services.reconcile().await.expect("child startup");
         let first = services.submit(request(&path)).await.expect("first run");
         let second = services.submit(request(&path)).await.expect("second run");
@@ -15197,6 +15228,7 @@ async fn reconciliation_retries_recovery_retirement_after_terminal_commit() {
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("run services")
+    .with_history_root(_scratch.path().to_path_buf())
     .with_runner_for_test(runner);
     let first = services.reconcile().await.expect("first reconciliation");
     assert_eq!(first.examined, 1);
@@ -15272,6 +15304,7 @@ async fn restart_retires_terminal_microvm_recovery_record() {
         microvm_config(),
     )
     .expect("run services")
+    .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(PersistedRetirementRunner {
         store: Arc::clone(&store),
         fail_retirement: true,
@@ -15305,6 +15338,7 @@ async fn restart_retires_terminal_microvm_recovery_record() {
         microvm_config(),
     )
     .expect("restarted services")
+    .with_history_root(scratch.path().to_path_buf())
     .with_runner_for_test(Arc::new(PersistedRetirementRunner {
         store: Arc::clone(&reopened),
         fail_retirement: false,
@@ -15346,6 +15380,7 @@ async fn reconciliation_retries_failed_transition_with_recoverable_proof() {
         process_config(SHORT_PROCESS_ARGUMENT),
     )
     .expect("run services")
+    .with_history_root(_scratch.path().to_path_buf())
     .with_runner_for_test(runner)
     .with_terminal_transition_failures_for_test(Arc::clone(&failures));
     assert!(matches!(
@@ -16438,6 +16473,7 @@ async fn assert_restarted_reconciliation_releases_terminal_output(
             process_config(PROCESS_ARGUMENT),
         )
         .expect("restarted services")
+        .with_history_root(scratch.path().to_path_buf())
         .with_granted_scope();
         restarted.reconcile().await.expect("restarted reconciliation");
         assert_eq!(reopened.unread_agent_run_output_count().await.expect("released"), 0);

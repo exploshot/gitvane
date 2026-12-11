@@ -1310,6 +1310,7 @@ async fn daemon_refuses_to_control_gui_owned_run() {
         launch(false),
     )
     .unwrap()
+    .with_history_root(fixture.repository.temp.path().join("data"))
     .with_runner_for_test(Arc::new(DirectProcessRunner::new(leases, Arc::clone(&fixture.store))));
     gui.reconcile().await.unwrap();
     let run_id = AgentRunId::from_bytes([GUI_RUN_SEED; 16]);

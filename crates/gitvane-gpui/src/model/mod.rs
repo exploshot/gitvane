@@ -232,13 +232,13 @@ pub use dependency_facets::{
     PackageId, PolicyExpiry, RelationFacet, StatusFacet,
 };
 pub use dependency_insights::{
-    BannerSurface, DependencyAction, DependencyBannerView, DependencyColumn, DependencyCompareLoad,
-    DependencyCompareOutcome, DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView,
-    DependencyFindingView, DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody,
-    DependencyInventoryLoad, DependencyInventoryRowView, DependencyInventoryView,
-    DependencyLineView, DependencyLoad, DependencyOriginView, DependencyRowView,
-    DependencySelection, DependencySettled, DependencySort, DependencyStatus, DependencyStep,
-    RiskGroup, SeverityBand, StatusNote, ecosystem_tone, read_omission, severity_style,
+    DependencyAction, DependencyColumn, DependencyCompareLoad, DependencyCompareOutcome,
+    DependencyDetailLoad, DependencyDetailRowView, DependencyDetailView, DependencyFindingView,
+    DependencyGroupView, DependencyInsightsModel, DependencyInventoryBody, DependencyInventoryLoad,
+    DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
+    DependencyOriginView, DependencyRowView, DependencySelection, DependencySettled,
+    DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand, StatusNote,
+    ecosystem_tone, read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,

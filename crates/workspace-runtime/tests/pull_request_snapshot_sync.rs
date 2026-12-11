@@ -240,6 +240,8 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
     assert_eq!(record.expect("pinned").head_oid, FIRST_HEAD);
 
     source.move_head(MOVED_HEAD);
+    let repository = RecordId::parse(&key.provider_repository_id).expect("repository id");
+    cache_head(&store, &repository, MOVED_HEAD).await;
     let moved =
         read_pull_request_snapshot(&store, key.clone()).await.expect("read").expect("pinned");
     assert!(!moved.available_offline);

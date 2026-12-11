@@ -9,6 +9,7 @@ use shared_types::{
     MergeStatus,
 };
 
+const TIMESTAMP_ADVANCE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 const CONFLICT: &str = "conflict.txt";
 const KEEP: &str = "keep.txt";
 const HEAD_ONLY: &str = "head-only.txt";
@@ -628,8 +629,18 @@ fn lane_merge_recovery_refuses_in_place_merge_head_aba() {
     let session = fixture.token();
     let merge_head = fixture.repo.path().join("MERGE_HEAD");
     let original = std::fs::read(&merge_head).unwrap();
-    std::fs::write(&merge_head, format!("{}\n", fixture.ours)).unwrap();
-    std::fs::write(&merge_head, original).unwrap();
+    let stamps = |path: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(path).unwrap();
+        (metadata.mtime(), metadata.mtime_nsec(), metadata.ctime(), metadata.ctime_nsec())
+    };
+    let before = stamps(&merge_head);
+    let started = std::time::Instant::now();
+    while stamps(&merge_head) == before {
+        assert!(started.elapsed() < TIMESTAMP_ADVANCE_DEADLINE);
+        std::fs::write(&merge_head, format!("{}\n", fixture.ours)).unwrap();
+        std::fs::write(&merge_head, &original).unwrap();
+    }
     assert_stale_both(&fixture, &session);
 }
 

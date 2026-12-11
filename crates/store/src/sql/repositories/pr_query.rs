@@ -206,7 +206,7 @@ impl<'a> QueryEvaluator<'a> {
         });
         let user_requested = outstanding.iter().any(|reviewer| {
             reviewer.kind == PullRequestReviewerKind::User
-                && target.as_deref() == Some(reviewer.login.as_str())
+                && target.as_deref() == Some(fold_login(&reviewer.login).as_str())
         });
         if user_requested || (!current && self.account_login(repository) != target) {
             return Ok(user_requested);

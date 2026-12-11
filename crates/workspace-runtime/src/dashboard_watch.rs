@@ -104,6 +104,9 @@ impl Inner {
                     state.failed.remove(&path);
                     state.held.insert(path, watch);
                 }
+                Err(_) if !Path::new(&path).exists() => {
+                    state.held.remove(&path);
+                }
                 Err(error) => {
                     let failure = watch_failure(&path, &error);
                     state.failed.insert(path, (generation, failure));

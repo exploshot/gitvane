@@ -9,8 +9,9 @@ use gpui::{
 
 use crate::atoms::{
     BadgeTone, ButtonKind, CountStyle, IconName, SurfaceVariant, TooltipExt, action_click, badge,
-    button, callout, count_pill, icon, icon_badge, meta_text, muted_text, order_circle, press,
-    press_if, pressable, section_title, side_card, surface, text_action, toned_bar, underline_tab,
+    button, count_pill, highlight_card, icon, icon_badge, meta_text, muted_text, order_circle,
+    press, press_if, pressable, section_title, side_card, surface, text_action, toned_bar,
+    underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -493,7 +494,7 @@ fn check_run_section(run: &CheckRun, props: &ReviewSide<'_>, on_action: &ReviewH
 
 fn intent_section(intent: &ReviewIntent) -> Div {
     v_flex().gap_1().child(section_caption(copy::REVIEW_ANALYSIS_INTENT, None)).child(
-        callout()
+        highlight_card()
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)

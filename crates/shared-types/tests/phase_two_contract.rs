@@ -20,7 +20,8 @@ fn round_trip<T: Serialize + DeserializeOwned>(value: T, fields: &[&str]) {
     if fields.is_empty() {
         assert!(encoded.is_string(), "expected unit enum string, got {encoded}");
     } else {
-        let keys: Vec<&str> = object(&encoded).keys().map(String::as_str).collect();
+        let mut keys: Vec<&str> = object(&encoded).keys().map(String::as_str).collect();
+        keys.sort_unstable();
         assert_eq!(keys, fields);
     }
     let decoded: T = serde_json::from_value(encoded.clone()).unwrap();

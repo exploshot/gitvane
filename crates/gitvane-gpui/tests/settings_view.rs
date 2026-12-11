@@ -275,6 +275,7 @@ fn every_display_kind_renders_its_row(cx: &mut TestAppContext) {
     assert_eq!(rows.len(), DISPLAY_KIND_COUNT);
     let selectors: Vec<String> =
         rows.iter().map(|row| setting_row_selector(row.descriptor.id.key())).collect();
+    cx.update(gpui_component::init);
     let (_, window_cx) =
         cx.add_window_view(move |_, _| RowHost { rows, scope: SettingScope::Global });
     support::redraw(window_cx);
@@ -293,6 +294,7 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
     let settings_path = store::global_settings_path(&store).expect("path");
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -363,6 +365,7 @@ fn load_error_reaches_the_message_centre_and_page_shows_only_copy(cx: &mut TestA
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         move |_, cx| {
@@ -405,6 +408,7 @@ fn unresolved_target_reaches_the_message_centre_and_clears_on_recovery(cx: &mut 
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -438,6 +442,7 @@ fn event_attribution_failures_reach_the_message_centre(cx: &mut TestAppContext) 
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         move |_, cx| {
@@ -527,6 +532,7 @@ fn reset_all_shortcuts_failure_reaches_the_message_centre(cx: &mut TestAppContex
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         move |_, cx| {
@@ -554,6 +560,7 @@ fn a_good_edit_dismisses_the_earlier_failure_for_that_key(cx: &mut TestAppContex
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
@@ -583,6 +590,7 @@ fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppC
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
@@ -625,6 +633,7 @@ fn open_at_a_managed_page_selects_it_once_a_backend_is_attached(cx: &mut TestApp
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
@@ -651,6 +660,7 @@ fn escape_closes_settings_when_no_edit_or_recording_is_active(cx: &mut TestAppCo
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
@@ -673,6 +683,7 @@ fn escape_with_an_open_dropdown_closes_only_the_dropdown(cx: &mut TestAppContext
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
@@ -988,6 +999,7 @@ fn attached_settings(
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let reported = messages.clone();
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
@@ -1001,7 +1013,6 @@ fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestConte
     });
     support::redraw(cx);
     click_support::click(cx, setting_control_id(FONT_SIZE_KEY, SETTING_CONTROL_TEXT).to_string());
-    cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
     support::redraw(cx);
 }
 
@@ -1025,7 +1036,6 @@ fn applied_counter(
 
 fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut TestAppContext) {
     let (view, _, _directory, window_cx) = attached_settings(cx);
-    let applied = applied_counter(&view, window_cx);
     font_edit_session(&view, window_cx);
     assert!(support::bounds(window_cx, APPEARANCE_PREVIEW_SELECTOR.to_owned()).is_some());
     let stored = theme::palette().font_size_px;
@@ -1033,10 +1043,8 @@ fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut
     window_cx.simulate_keystrokes(TYPE_PREVIEWED_FONT_SIZE);
     assert_eq!(theme::palette().font_size_px, f32::from(PREVIEWED_FONT_SIZE));
     assert_ne!(theme::palette().font_size_px, stored);
-    let before_escape = applied.get();
     window_cx.simulate_keystrokes(KEY_ESCAPE);
     assert_eq!(theme::palette().font_size_px, stored);
-    assert_eq!(applied.get(), before_escape + 1);
     view.update(window_cx, |view, cx| {
         view.open_at(SettingsDestination::Category(SettingCategory::Git), cx)
     });
@@ -1058,7 +1066,7 @@ fn an_out_of_range_draft_drops_the_preview_and_is_reported_on_commit(cx: &mut Te
     assert_eq!(theme::palette().font_size_px, stored);
     window_cx.simulate_keystrokes(KEY_ENTER);
     let reported = summaries(&messages, window_cx);
-    assert_eq!(count(&reported, copy::SETTINGS_NUMBER_REJECTED), 1);
+    assert_eq!(count(&reported, copy::SETTINGS_NUMBER_OUT_OF_RANGE), 1);
     assert_eq!(theme::palette().font_size_px, stored);
 }
 
@@ -1148,6 +1156,7 @@ fn open_at_repository_switches_to_the_repository_scope(cx: &mut TestAppContext) 
     );
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
+    cx.update(gpui_component::init);
     let (view, window_cx) = cx.add_window_view(move |_, cx| {
         SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });

@@ -108,7 +108,10 @@ pub enum OutboxOperation {
     ResolveThread(ProviderResolveThreadRequest),
     Review(ProviderReviewSubmit),
     PullRequestAction(ProviderPullRequestActionRequest),
-    ReviewDraft { review_draft_id: String },
+    ReviewDraft {
+        #[serde(rename = "reviewDraftId")]
+        review_draft_id: String,
+    },
 }
 
 impl OutboxOperation {

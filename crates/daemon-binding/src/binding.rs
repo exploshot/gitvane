@@ -941,7 +941,7 @@ pub struct DaemonReadBinding {
     conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
-    data_dir: std::path::PathBuf,
+    data_dir: workspace_runtime::app_data::DataDirectory,
 }
 
 struct JobOwner {
@@ -1099,8 +1099,9 @@ impl DaemonReadBinding {
         scheduler: GitScheduler,
         services: ReadServices,
         leases: Arc<LeaseService>,
-        data_dir: std::path::PathBuf,
+        data_dir: impl Into<workspace_runtime::app_data::DataDirectory>,
     ) -> Self {
+        let data_dir = data_dir.into();
         Self {
             live_jobs: Arc::new(LiveJobController::with_data_dir(
                 Arc::clone(&scope),
@@ -1191,7 +1192,7 @@ impl DaemonReadBinding {
         scheduler: GitScheduler,
         services: ReadServices,
         leases: Arc<LeaseService>,
-        data_dir: std::path::PathBuf,
+        data_dir: impl Into<workspace_runtime::app_data::DataDirectory>,
         repositories: Vec<(ProtocolText, Arc<RepositoryAdmission>)>,
     ) -> Result<Self> {
         if repositories.len() > MAX_GRANTED_REPOSITORIES {
@@ -1210,7 +1211,7 @@ impl DaemonReadBinding {
         scheduler: GitScheduler,
         services: ReadServices,
         leases: Arc<LeaseService>,
-        data_dir: std::path::PathBuf,
+        data_dir: impl Into<workspace_runtime::app_data::DataDirectory>,
         repositories: Vec<(ProtocolText, Arc<RepositoryAdmission>)>,
     ) -> Result<Self> {
         if repositories.len() > MAX_SUBSCRIPTIONS {
@@ -3462,7 +3463,7 @@ impl ReadHandler for DaemonReadBinding {
                         job: Some(job.clone()),
                         environment: git_engine::GitEnvironmentPolicy::ScrubInherited,
                         submodule_source,
-                        data_dir: self.data_dir.clone(),
+                        data_dir: self.data_dir.path()?.to_path_buf(),
                     },
                     checkpoint,
                 )
@@ -3495,7 +3496,7 @@ impl ReadHandler for DaemonReadBinding {
                             scope,
                             admission,
                             Arc::clone(credentials),
-                            self.data_dir.clone(),
+                            self.data_dir.path()?.to_path_buf(),
                         ),
                         &self.scheduler,
                         operation,

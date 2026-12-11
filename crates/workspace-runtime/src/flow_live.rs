@@ -197,9 +197,12 @@ fn run_failure_code(failure: &RunFailure) -> Result<String> {
         serde_json::Value::Object(fields) => fields
             .into_iter()
             .next()
-            .map(|(tag, payload)| match failure {
+            .map(|(tag, mut payload)| match failure {
                 RunFailure::RunnerExitCode { code } => format!("{tag}: {code}"),
-                _ => format!("{tag}: {payload}"),
+                _ => {
+                    payload.sort_all_objects();
+                    format!("{tag}: {payload}")
+                }
             })
             .ok_or_else(unavailable),
         _ => Err(unavailable()),

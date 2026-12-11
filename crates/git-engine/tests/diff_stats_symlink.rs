@@ -90,8 +90,8 @@ fn whole_range_stats_reject_symlinked_ancestor_swapped_after_diff() {
             Ok(())
         },
     );
-    assert_eq!(checkpoints.get(), 3);
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert_eq!(checkpoints.get(), 4);
+    assert_unavailable(result, FILE_PATH);
 }
 
 #[test]
@@ -116,8 +116,8 @@ fn whole_range_stats_reject_fifo_replacement_without_blocking() {
             Ok(())
         },
     );
-    assert_eq!(checkpoints.get(), 3);
-    assert!(matches!(result, Err(Error::WorkdirFileReplaced { path }) if path == FILE_PATH));
+    assert_eq!(checkpoints.get(), 4);
+    assert_unavailable(result, FILE_PATH);
 }
 
 #[test]
@@ -177,10 +177,7 @@ fn whole_range_stats_do_not_follow_final_symlink_swapped_after_diff() {
         },
     );
     assert_eq!(checkpoints.get(), 2);
-    match result {
-        Err(Error::WorkdirFileReplaced { path }) => assert_eq!(path, FILE_PATH),
-        other => panic!("expected a typed workdir-file-replaced refusal, got {other:?}"),
-    }
+    assert_unavailable(result, FILE_PATH);
     let relinked = std::fs::read_link(directory.path().join(FILE_PATH))
         .expect("symlink still in place, never resolved");
     assert_eq!(relinked, target);
@@ -237,10 +234,7 @@ fn whole_range_stats_reject_real_symlink_on_disk_when_core_symlinks_disabled() {
     assert!(diff.deltas().next().is_some());
     let repo_path = directory.path().to_str().expect("UTF-8 path");
     let result = git_engine::get_diff_file_stats(repo_path, &DiffTarget::WorkdirToIndex, &[]);
-    match result {
-        Err(Error::WorkdirFileReplaced { path }) => assert_eq!(path, SYMLINK_PATH),
-        other => panic!("expected a typed workdir-file-replaced refusal, got {other:?}"),
-    }
+    assert_unavailable(result, SYMLINK_PATH);
 }
 
 #[test]
@@ -271,11 +265,17 @@ fn whole_range_stats_detect_symlink_swap_between_size_check_and_open() {
             Ok(())
         },
     );
-    assert_eq!(checkpoints.get(), 3);
-    match result {
-        Err(Error::WorkdirFileReplaced { path }) => assert_eq!(path, FILE_PATH),
-        other => panic!("expected a typed workdir-file-replaced refusal, got {other:?}"),
-    }
+    assert_eq!(checkpoints.get(), 4);
+    assert_unavailable(result, FILE_PATH);
+}
+
+fn assert_unavailable(result: Result<Vec<DiffFileStats>, Error>, expected_path: &str) {
+    let stats = result.expect("a replaced entry is reported per file, not as a failure");
+    assert_eq!(stats.len(), 1);
+    assert!(matches!(
+        stats.as_slice(),
+        [DiffFileStats::Unavailable { path, .. }] if path == expected_path
+    ));
 }
 
 fn make_fifo(path: &std::path::Path) {

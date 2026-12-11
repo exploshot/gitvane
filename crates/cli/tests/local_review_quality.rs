@@ -40,6 +40,8 @@ const GUEST_PROGRAM: &str = "codex";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
 const EXPECTED_UNAVAILABLE_SANDBOX_REVIEW_RUNS: usize = 0;
 const EXPECTED_AVAILABLE_SANDBOX_REVIEW_RUNS: usize = 1;
+const EXPECTED_RUN_FAILED_CODE: &str = "agent_run_failed";
+const EXPECTED_RUNNER_LOST: &str = "runnerLost";
 const CHECK_TIMEOUT_SECONDS: u64 = 5;
 const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CHECK_EXIT_SEQUENCE: u64 = 1;
@@ -1229,10 +1231,33 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
         .output()
         .expect("review command");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let refused: Value = serde_json::from_slice(&output.stdout).expect("review refusal JSON");
-    assert_eq!(refused["result"]["data"]["kind"], "unavailable", "{refused}");
-    assert_eq!(refused["result"]["data"]["data"], "runtimeUnavailable", "{refused}");
+    if sandbox_available {
+        assert!(
+            !output.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let failed: Value = serde_json::from_slice(&output.stdout).expect("review failure JSON");
+        assert_eq!(failed["code"], EXPECTED_RUN_FAILED_CODE, "{failed}");
+        assert_eq!(failed["class"], "unavailable", "{failed}");
+        assert!(
+            failed["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(EXPECTED_RUNNER_LOST)),
+            "{failed}"
+        );
+    } else {
+        assert!(
+            output.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let refused: Value = serde_json::from_slice(&output.stdout).expect("review refusal JSON");
+        assert_eq!(refused["result"]["data"]["kind"], "unavailable", "{refused}");
+        assert_eq!(refused["result"]["data"]["data"], "runtimeUnavailable", "{refused}");
+    }
     let runs = store::BusFixture::open(&data).expect("shared store").runs().expect("review runs");
     assert_eq!(
         runs.len(),
@@ -1832,7 +1857,8 @@ fn dependency_list_diff_corpus_and_online_refusal_have_typed_json_and_human_repo
     let (code, denied) =
         json_command(&fixture.path, &data, &["dependency", "corpus", "sync", "--request", &sync]);
     assert_ne!(code, 0, "{denied}");
-    assert!(denied.to_string().contains("network"), "{denied}");
+    assert_eq!(denied["code"], "dependency_insights", "{denied}");
+    assert_eq!(denied["message"], refused["message"], "{denied}");
     let human = command(&fixture.path, &data, &["dependency", "list", "--rev", &head], false);
     assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
     assert!(String::from_utf8_lossy(&human.stdout).contains("unicode-width"));

@@ -875,7 +875,7 @@ fn layout(target: &ContextTarget) -> &'static [&'static [Group]] {
 fn hidden(target: &ContextTarget, command: ContextCommand) -> bool {
     match (target, command) {
         (ContextTarget::Worktree { available: false, .. }, command) => {
-            !matches!(command, C::UnlockWorktree | C::RunAgentHere)
+            !matches!(command, C::UnlockWorktree)
         }
         (ContextTarget::WorkingFile { group, .. }, C::StageFile) => *group == WorkingGroup::Staged,
         (ContextTarget::WorkingFile { group, .. }, C::UnstageFile) => {
@@ -1007,9 +1007,6 @@ fn blocked(
         },
         (ContextTarget::Header { submodules_loading, .. }, C::RefreshSubmodules) => {
             needs(!*submodules_loading, copy::MENU_REASON_SUBMODULES_LOADING)
-        }
-        (ContextTarget::Worktree { available: false, .. }, C::RunAgentHere) => {
-            Some(copy::MENU_REASON_WORKTREE_UNAVAILABLE)
         }
         (ContextTarget::Header { managing_worktrees, .. }, C::ManageWorktrees) => {
             needs(!*managing_worktrees, copy::MENU_REASON_WORKTREES_OPEN)

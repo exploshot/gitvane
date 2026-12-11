@@ -74,7 +74,9 @@ where
     let mut reopens = 0;
     loop {
         match step(snapshot.clone()).await {
-            Err(Error::Validation { .. }) if reopens < INDEX_REOPEN_LIMIT => {
+            Err(Error::Validation { .. } | Error::HistorySnapshotExpired)
+                if reopens < INDEX_REOPEN_LIMIT =>
+            {
                 reopens += 1;
                 snapshot = open_index(read, seed_filter).await?;
             }
@@ -245,7 +247,7 @@ where
                 detail: CURSOR_POSITION_INVALID.to_owned(),
             })?;
             fetch(cursor.snapshot_id.clone(), start).await.map_err(|error| match error {
-                Error::Validation { .. } => {
+                Error::Validation { .. } | Error::HistorySnapshotExpired => {
                     Error::GraphCursorExpired { snapshot_id: cursor.snapshot_id.clone() }
                 }
                 other => other,

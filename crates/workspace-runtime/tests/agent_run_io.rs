@@ -912,6 +912,7 @@ async fn unread_prior_attempt_output_refuses_resume_after_restart() {
             fixture.launch.clone(),
         )
         .expect("restarted services")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(DirectProcessRunner::new(
             Arc::clone(&fixture.leases),
             Arc::clone(&fixture.store),
@@ -1057,6 +1058,7 @@ async fn unconfirmed_start_retains_output_capacity_without_safe_recovery() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(ProvenDeadRunner {
             direct: DirectProcessRunner::new(
                 Arc::clone(&fixture.leases),
@@ -1114,6 +1116,7 @@ async fn cancelled_resume_before_transition_leaves_paused_capacity_free() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(DirectProcessRunner::new(
             Arc::clone(&fixture.leases),
             Arc::clone(&fixture.store),
@@ -1158,6 +1161,7 @@ async fn cancelled_resume_after_transition_recovers_queued_reservation() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(ProvenDeadRunner {
             direct: DirectProcessRunner::new(
                 Arc::clone(&fixture.leases),
@@ -1218,6 +1222,7 @@ async fn cancelled_resume_requeues_when_runner_has_no_recovery_record() {
             fixture.launch.clone(),
         )
         .expect("restart")
+        .with_history_root(fixture._scratch.path().to_path_buf())
         .with_runner_for_test(Arc::new(RunnerLostRecoveryRunner {
             direct: DirectProcessRunner::new(
                 Arc::clone(&fixture.leases),
@@ -2175,8 +2180,10 @@ async fn assert_embedded_json_text_redacted(terminal: RunTerminal, line: &str, p
     assert_eq!(output.terminal(), terminal);
     assert_eq!(raw.expect("unchanged raw records"), stdout.as_bytes());
     let redacted = format!("{prefix}[redacted]");
-    let expected_start = serde_json::json!({"type":"thread.started"});
-    let expected_record = serde_json::json!({"type":"turn.started", "diagnostic":redacted});
+    let mut expected_start = serde_json::json!({"type":"thread.started"});
+    let mut expected_record = serde_json::json!({"type":"turn.started", "diagnostic":redacted});
+    expected_start.sort_all_objects();
+    expected_record.sort_all_objects();
     assert_eq!(
         output.text().as_str(),
         format!("{expected_start}\n{expected_record}\n{redacted}\n")

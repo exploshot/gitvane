@@ -2520,15 +2520,27 @@ fn every_tool_schema_rejects_clap_conflicts() {
                 command.get_arguments().find(|arg| arg.get_id().as_str() == first).unwrap();
             let second_arg =
                 command.get_arguments().find(|arg| arg.get_id().as_str() == second).unwrap();
+            let position = |arg: &clap::Arg| {
+                command.get_positionals().position(|other| other.get_id() == arg.get_id())
+            };
+            let last_index = [first_arg, second_arg].iter().filter_map(|arg| position(arg)).max();
+            let mut involved = vec![first_arg, second_arg];
+            involved.extend(command.get_positionals().filter(|arg| {
+                arg.get_id().as_str() != first
+                    && arg.get_id().as_str() != second
+                    && position(arg) < last_index
+            }));
             let mut input = serde_json::Map::new();
-            input.insert(first.clone(), sample_value(first_arg));
-            input.insert(second.clone(), sample_value(second_arg));
+            for arg in &involved {
+                input.insert(arg.get_id().as_str().to_owned(), sample_value(arg));
+            }
             let input = Value::Object(input);
+            involved.sort_by_key(|arg| position(arg));
             let mut argv = vec![command.get_name().to_owned()];
-            for arg in [first_arg, second_arg].into_iter().filter(|arg| arg.get_index().is_none()) {
+            for arg in involved.iter().filter(|arg| position(arg).is_none()) {
                 argv.extend(arg_words(arg, &input[arg.get_id().as_str()]));
             }
-            for arg in [first_arg, second_arg].into_iter().filter(|arg| arg.get_index().is_some()) {
+            for arg in involved.iter().filter(|arg| position(arg).is_some()) {
                 argv.extend(arg_words(arg, &input[arg.get_id().as_str()]));
             }
             assert!(
@@ -3232,6 +3244,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "preview.compare",
         "preview.config.approve",
         "preview.config.authorize",
+        "multiplan.open-pr",
     ];
     assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
     for excluded in exclusions {

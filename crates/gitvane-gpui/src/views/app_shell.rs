@@ -758,9 +758,6 @@ impl AppShell {
             ReviewEvent::PullRequestsResynced(repository) => {
                 this.reload_pull_request_lists(repository, cx)
             }
-            ReviewEvent::OpenDependencySettings => {
-                this.open_settings(SettingsDestination::Category(SettingCategory::Dependencies), cx)
-            }
         })
         .detach();
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {

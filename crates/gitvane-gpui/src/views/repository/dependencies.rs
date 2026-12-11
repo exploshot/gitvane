@@ -15,10 +15,9 @@ use crate::jobs::{BackgroundJobs, JobOutcome, settle};
 use crate::messages::MessageCentre;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    BannerSurface, DependencyAction, DependencyConfigDialog, DependencyInsightsModel,
-    DependencySettled, epoch_day,
+    DependencyAction, DependencyConfigDialog, DependencyInsightsModel, DependencySettled, epoch_day,
 };
-use crate::molecules::{DetailsAction, dependency_banner};
+use crate::molecules::DetailsAction;
 use crate::organisms::{
     FocusTrap, dependency_config_dialog, dependency_detail_pane, modal_frame_sized,
 };
@@ -161,18 +160,6 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> ActionHandler<DependencyAction> {
         Self::bind(&cx.entity(), Self::dependency_action)
-    }
-
-    pub(super) fn dependency_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let slot = self.shown_slot();
-        let path = self.dependency_path()?;
-        let surface = match slot {
-            DiffSlot::Review => BannerSurface::LocalReview,
-            DiffSlot::History if self.showing_working_diff() => BannerSurface::WorkingTree,
-            DiffSlot::History => BannerSurface::History,
-        };
-        let view = self.dependencies_in(slot).banner_view(path, surface)?;
-        Some(dependency_banner(&view, &self.dependency_handler(cx)))
     }
 
     pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

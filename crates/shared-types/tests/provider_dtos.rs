@@ -61,7 +61,7 @@ fn provider_connection_request_rejects_unknown_secret_fields() {
 fn provider_review_pages_preserve_the_section_discriminator() {
     let pages = vec![
         serde_json::json!({"kind":"files","page":{"items":[],"nextCursor":null}}),
-        serde_json::json!({"kind":"comments","page":{"items":[],"nextCursor":null}}),
+        serde_json::json!({"kind":"comments","page":{"items":[],"pendingReview":null,"nextCursor":null}}),
         // see NGG-1935
         serde_json::json!({"kind":"checks","page":{"items":[],"nextCursor":null,"diagnostics":[]}}),
         // see NGG-1935

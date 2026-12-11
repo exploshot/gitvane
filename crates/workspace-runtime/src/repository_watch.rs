@@ -657,6 +657,9 @@ impl RepositoryWatchService {
                         .err()
                         .map_or_else(|| WORKER_ENDED_UNEXPECTEDLY.to_owned(), Error::to_string)
                 });
+                if let Err(error) = &result {
+                    eprintln!("repository watcher stopped with an error: {error}");
+                }
                 if let Some(state) = state.upgrade() {
                     match state.lock() {
                         Ok(mut state) => {

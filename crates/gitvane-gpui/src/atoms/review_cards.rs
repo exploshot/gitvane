@@ -14,7 +14,7 @@ pub fn side_card() -> Div {
         .bg(rgb(palette.surface))
 }
 
-pub fn callout() -> Div {
+pub fn highlight_card() -> Div {
     let palette = theme::palette();
     v_flex()
         .gap_1()

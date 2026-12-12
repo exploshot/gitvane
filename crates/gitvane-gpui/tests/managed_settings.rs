@@ -1290,16 +1290,6 @@ fn identified_text(form: &mut FeedbackForm) -> String {
 }
 
 #[test]
-fn a_remembered_feedback_email_prefills_after_a_sent_draft_is_cleared() {
-    let mut form = FeedbackForm::default();
-    form.remember_email(REMEMBERED_EMAIL.to_owned());
-    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
-    form.clear_draft();
-    assert!(form.anonymous());
-    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
-}
-
-#[test]
 fn the_feedback_email_survives_a_store_restart() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("state");
@@ -1317,5 +1307,8 @@ fn the_feedback_email_survives_a_store_restart() {
         workspace_runtime::operational_settings::app_settings(&reopened).expect("settings");
     let mut form = FeedbackForm::default();
     form.remember_email(settings.feedback.last_email);
+    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
+    form.clear_draft();
+    assert!(form.anonymous());
     assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
 }

@@ -353,7 +353,7 @@ fn input_backspace_is_bound(cx: &App) -> bool {
 
 #[test]
 fn rebinding_shortcuts_keeps_the_input_backspace_binding() {
-    let mut cx = TestAppContext::single();
+    let cx = TestAppContext::single();
     cx.update(|cx| {
         gpui_component::init(cx);
         capture_component_bindings(cx);

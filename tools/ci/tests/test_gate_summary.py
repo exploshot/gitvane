@@ -8,9 +8,9 @@ import unittest
 from unittest import mock
 
 
-MODULE_PATH = Path(__file__).resolve().parents[2] / 'agent-queue/agentq_gate.py'
+MODULE_PATH = Path(__file__).resolve().parents[1] / 'gate_summary.py'
 ROOT = Path(__file__).resolve().parents[3]
-SPEC = importlib.util.spec_from_file_location('agentq_gate', MODULE_PATH)
+SPEC = importlib.util.spec_from_file_location('gate_summary', MODULE_PATH)
 assert SPEC is not None
 assert SPEC.loader is not None
 module = importlib.util.module_from_spec(SPEC)
@@ -18,15 +18,15 @@ SPEC.loader.exec_module(module)
 GATE_SPEC = importlib.util.spec_from_file_location('gate', Path(__file__).resolve().parents[1] / 'gate.py')
 gate = importlib.util.module_from_spec(GATE_SPEC)
 GATE_SPEC.loader.exec_module(gate)
-FIXTURE = MODULE_PATH.parent / 'tests/fixtures/gate/engine-cache-miss.log'
+FIXTURE = Path(__file__).resolve().parent / 'fixtures/gate/engine-cache-miss.log'
 
 
-class AgentqGateTests(unittest.TestCase):
+class GateSummaryTests(unittest.TestCase):
     def test_classifier_is_in_the_rust_gate_source_filter(self):
         source = (ROOT / 'ci/src/index.ts').read_text()
         rust_source = source.split('const RUST_SOURCE = [', 1)[1].split(']', 1)[0]
 
-        self.assertIn("'tools/agent-queue/agentq_gate.py'", rust_source)
+        self.assertIn("'tools/ci/gate_summary.py'", rust_source)
 
     def lane_stderr(self, raw_text, status):
         with tempfile.TemporaryDirectory() as temporary:

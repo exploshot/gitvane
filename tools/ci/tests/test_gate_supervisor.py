@@ -507,7 +507,7 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertIn('gate-precommand: macos-sdk failed', result.stderr)
             self.assertIn('Gate silence bound expired', result.stderr)
             spec = importlib.util.spec_from_file_location(
-                'agentq_gate', SOURCE.parents[1] / 'agent-queue/agentq_gate.py')
+                'gate_summary', SOURCE.parent / 'gate_summary.py')
             classifier = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(classifier)
             self.assertEqual(classifier.classify_failure(result.stderr)['failure_class'],
@@ -542,7 +542,7 @@ class GateSupervisorTests(unittest.TestCase):
                 self.assertEqual(verdict.splitlines()[0], gate.RED)
                 self.assertIn('Gate command could not start', verdict)
                 spec = importlib.util.spec_from_file_location(
-                    'agentq_gate', SOURCE.parents[1] / 'agent-queue/agentq_gate.py')
+                    'gate_summary', SOURCE.parent / 'gate_summary.py')
                 classifier = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(classifier)
                 self.assertEqual(classifier.classify_failure(verdict)['failure_class'],
@@ -1373,7 +1373,7 @@ class GateSupervisorTests(unittest.TestCase):
     def test_cleanup_targets_use_advisory_lock(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         guarded = make.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
-        self.assertEqual(len(guarded), 53)
+        self.assertEqual(len(guarded), 50)
         targets = ('build-daemon', 'remote-live-testbin', 'gpui-macos-binary')
         self.assertTrue(set(targets) <= set(guarded))
         self.assertIn('locked-shell --lock "$(GATE_LOCK)"', make)

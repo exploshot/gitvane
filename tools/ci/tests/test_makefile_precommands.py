@@ -494,7 +494,7 @@ class MakefilePrecommandTests(unittest.TestCase):
 
     def test_export_lockfile_call_argument_exposes_unwrapped_git(self):
         source = MAKEFILE.read_text()
-        marker = '$(call export-lockfile,tools/agent-queue/web/pnpm-lock.yaml,web-lock)'
+        marker = '$(call export-lockfile,Cargo.lock,cargo-lock)'
         self.assertEqual(source.count(marker), 1)
         line = source[:source.index(marker)].count('\n') + 1
         baseline = invocations_in(source)
@@ -507,9 +507,9 @@ class MakefilePrecommandTests(unittest.TestCase):
         for argument in arguments:
             with self.subTest(argument=argument):
                 changed = invocations_in(source.replace(
-                    marker, f'$(call export-lockfile,tools/agent-queue/web/pnpm-lock.yaml,{argument})'))
+                    marker, f'$(call export-lockfile,Cargo.lock,{argument})'))
                 self.assertEqual(len(changed) - len(baseline), 1)
-                injected = [call for call in changed if call.target == 'generate-web-lockfile'
+                injected = [call for call in changed if call.target == 'generate-cargo-lockfile'
                             and call.line == line and call.command == 'git'
                             and not call.wrapped]
                 self.assertEqual(len(injected), 1)

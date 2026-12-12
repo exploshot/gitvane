@@ -117,9 +117,9 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
   const started = performance.now()
   await assert.rejects(verifyLanes([
     { name: 'hung', run: stuck },
-    { name: 'agentqWeb', run: async () => { throw new Error('invalid source') } },
+    { name: 'youtrackTests', run: async () => { throw new Error('invalid source') } },
   ], OPTIONS), error => {
-    assert.match(error.message, /\[agentqWeb\] FAILED\nError: invalid source/)
+    assert.match(error.message, /\[youtrackTests\] FAILED\nError: invalid source/)
     assert.match(error.message, /\[hung\] INCOMPLETE/)
     return true
   })
@@ -127,7 +127,7 @@ test('a failed lane rejects within a bounded margin despite a hung sibling', { t
 })
 
 test('concurrent failures retain every name and command stdout/stderr', async () => {
-  const names = ['rust', 'agentqTests']
+  const names = ['rust', 'youtrackTests']
   await assert.rejects(verifyLanes(names.map(name => ({
     name,
     run: async () => { throw Object.assign(new Error(name), { stdout: `test ${name}`, stderr: `failure ${name}` }) },

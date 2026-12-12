@@ -96,7 +96,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-web-lockfile generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
+override GATED_TARGETS := install-cli build-cli fmt lint test generate-cargo-lockfile generate-license-notices test-store-sql lint-musl test-history-index test-package soak test-review-integration test-review-scale test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-musl-daemon test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-cargo-snapshot license-audit test-ci guest-image sidecars nix-package test-e2e-auto-fast-fixtures test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus verify-fast verify test-youtrack test-hooks _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures gpui-macos-binary gpui-linux-binary gpui-bundle
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
 ifneq ($(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
@@ -110,7 +110,7 @@ $(MAKECMDGOALS): gate-wrapped
 gate-wrapped:
 	@python3 $(GATE_SCRIPT) locked-shell --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" --wait "$${TE_GATE_LOCK_WAIT}" --goal "$(MAKECMDGOALS)" --log "$(if $(filter verify-fast,$(MAKECMDGOALS)),$(GATE_FAST_LOG),$(GATE_LOG))" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- -eu -o pipefail -c '$(MAKE) --no-print-directory $(MAKECMDGOALS)'
 else
-.PHONY: fmt lint test verify-fast verify generate-web-lockfile generate-cargo-lockfile generate-license-notices lint-musl test-repository-leases
+.PHONY: fmt lint test verify-fast verify generate-cargo-lockfile generate-license-notices lint-musl test-repository-leases
 
 .PHONY: submodules
 $(GATED_TARGETS): | submodules
@@ -187,9 +187,6 @@ override define export-lockfile
 	test -s "$$temporary" || { echo "$(1): export produced no nonempty lockfile" >&2; exit 1; }; \
 	$(GATE_PRECOMMAND) mv "$$temporary" "$(1)"
 endef
-
-generate-web-lockfile:
-	$(call export-lockfile,tools/agent-queue/web/pnpm-lock.yaml,web-lock)
 
 generate-cargo-lockfile:
 	$(call export-lockfile,Cargo.lock,cargo-lock)
@@ -405,16 +402,6 @@ test-youtrack:
 .PHONY: test-hooks
 test-hooks:
 	$(DAGGER_RUN) hook-tests --source=.
-
-.PHONY: test-agentq
-test-agentq:
-	$(DAGGER_RUN) agentq-tests --source=.
-
-.PHONY: test-agentq-web
-test-agentq-web:
-	@set -eu; \
-	$(DAGGER_RUN) agentq-web --source=.
-
 
 .PHONY: test-ci-failure-session _ci-failure-session _ci-inspect-failure-session
 

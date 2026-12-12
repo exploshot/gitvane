@@ -15,7 +15,7 @@ MAKEFILE = ROOT / 'Makefile'
 GATE = ROOT / 'tools/ci/gate.py'
 DAGGER_REFERENCE = re.compile(r'\$\((?:DAGGER_RUN|WATCH_DAGGER_CALL|GATE_DAGGER_RUN|DAGGER_CALL)\)')
 TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
-MIN_DAGGER_TARGETS = 50
+MIN_DAGGER_TARGETS = 45
 OVERRIDE_VALUE = 'printf unwatched'
 STANDALONE_SILENCE_SECONDS = '1'
 
@@ -56,7 +56,7 @@ class GateSilenceLaneTests(unittest.TestCase):
         }
         self.assertGreaterEqual(len(dagger_targets), MIN_DAGGER_TARGETS)
         guarded = set(source.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split())
-        self.assertEqual(len(guarded), 53)
+        self.assertEqual(len(guarded), 50)
         self.assertTrue(set(dagger_targets) <= guarded)
         protected = {}
         for name in ('DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'):

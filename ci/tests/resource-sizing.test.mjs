@@ -103,7 +103,7 @@ test('invalid probes and explicit zero overrides fail closed', () => {
     [capacity, -1, 0, ['rust'], CARGO_LANE_NAMES],
     [capacity, 1.5, -1, ['rust'], CARGO_LANE_NAMES],
     [capacity, -1, -1, [], CARGO_LANE_NAMES],
-    [capacity, -1, -1, ['agentqWeb'], CARGO_LANE_NAMES],
+    [capacity, -1, -1, ['youtrackTests'], CARGO_LANE_NAMES],
     [capacity, -1, -1, ['rust', 'rust'], CARGO_LANE_NAMES],
   ]
   let rejected = 0

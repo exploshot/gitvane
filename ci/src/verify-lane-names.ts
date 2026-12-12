@@ -4,10 +4,8 @@ export const VERIFY_LANE_NAMES = [
   'muslDaemonTests',
   'repositoryLeaseTests',
   'gitCredentialAttributes',
-  'agentqTests',
   'youtrackTests',
   'hookTests',
-  'agentqWeb',
   'ciTests',
   'licenseAudit',
 ] as const

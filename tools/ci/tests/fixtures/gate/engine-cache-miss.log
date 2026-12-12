@@ -1,0 +1,13 @@
+3   : ┆ [0.0s] | 01:53:11 INF connected name=b56d9e4a1707 client-version=v0.21.9 server-version=v0.21.12
+8   : ci(cacheSlot: "b"): Ci!
+83  : ┆ withDirectory /bundle <- 
+83  : ┆ Container.withDirectory CACHED [0.0s]
+84  : ┆ withExec timeout 15 /bundle/gitvane-daemon --probe
+84  : ┆ Container.withExec DONE [0.0s]
+85  : ┆ Container.stdout: String!
+85  : ┆ Container.stdout ERROR [0.0s]
+85  : ┆ ! udjboic0ka5b5nkxdpz62tw6z: not found
+9   : Ci.daemonBuild ERROR [13.2s]
+9   : ! udjboic0ka5b5nkxdpz62tw6z: not found
+
+Error: udjboic0ka5b5nkxdpz62tw6z: not found

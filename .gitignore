@@ -19,7 +19,6 @@ dist
 ci/node_modules
 ci/dist
 
-.pnpm-store/
 .DS_Store
 
 .claude/worktrees/

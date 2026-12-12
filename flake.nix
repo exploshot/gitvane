@@ -1,5 +1,5 @@
 {
-  description = "NGG dev shell: Rust, node/pnpm, GPUI deps, Dagger, watchexec";
+  description = "NGG dev shell: Rust, GPUI deps, Dagger, watchexec";
 
   inputs = {
     self.submodules = true;
@@ -25,34 +25,6 @@
           };
           unstableSupportsSystem = !(pkgs.stdenv.isDarwin && pkgs.stdenv.isx86_64);
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          nodeRuntime =
-            if pkgs.lib.versionAtLeast pkgs.nodejs_22.version "22.13"
-            then pkgs.nodejs_22
-            else throw "pnpm 11 requires Node.js >=22.13; pinned nixpkgs provides ${pkgs.nodejs_22.version}";
-          pnpmVersion = "11.25.0";
-          pnpmCli = pkgs.stdenvNoCC.mkDerivation {
-            pname = "pnpm";
-            version = pnpmVersion;
-            src = pkgs.fetchurl {
-              url = "https://registry.npmjs.org/pnpm/-/pnpm-${pnpmVersion}.tgz";
-              hash = "sha512-XN6SW08HX3Jetx+64YpC/+eEUkeJ8ZthxzHLhyHsKKruFg4BqNWvT+2ypCzb8wDv4j2zVrDUoXtNY+EfirfJVg==";
-            };
-            nativeBuildInputs = [ pkgs.makeWrapper ];
-            dontConfigure = true;
-            dontBuild = true;
-            dontPatchShebangs = true;
-            installPhase = ''
-              mkdir -p $out/lib/node_modules/pnpm $out/bin
-              cp -R . $out/lib/node_modules/pnpm/
-              makeWrapper ${nodeRuntime}/bin/node $out/bin/pnpm \
-                --add-flags "$out/lib/node_modules/pnpm/bin/pnpm.mjs"
-              makeWrapper ${nodeRuntime}/bin/node $out/bin/pnpx \
-                --add-flags "$out/lib/node_modules/pnpm/bin/pnpx.mjs"
-              ln -s pnpm $out/bin/pn
-              ln -s pnpx $out/bin/pnx
-            '';
-          };
-
           daggerVersion = "0.21.9";
           daggerSources = {
             x86_64-linux = {
@@ -156,8 +128,6 @@
           devShells.default = pkgs.mkShell {
             buildInputs = [
               rustToolchain
-              nodeRuntime
-              pnpmCli
               daggerCli
               pkgs.git
               pkgs.watchexec
@@ -171,7 +141,7 @@
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
-              export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$PWD/tools/shims:${pkgs.git}/bin:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
+              export PATH="$PWD/tools/youtrack:$PWD/tools/shims:${pkgs.git}/bin:$PATH:$HOME/.local/bin"
               export NGG_GIT_REAL_BIN="${pkgs.git}/bin/git"
               NGG_GIT_EXEC_PATH="$(python3 "$PWD/tools/shims/git-exec-setup" "$NGG_GIT_REAL_BIN")" || exit 1
               export GIT_EXEC_PATH="$NGG_GIT_EXEC_PATH"

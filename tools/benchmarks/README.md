@@ -1,4 +1,4 @@
-# Phase 2 native benchmarks (NGG-37)
+# Native benchmarks (NGG-37)
 
 ## Remote Tailscale latency (NGG-264)
 
@@ -13,58 +13,6 @@ samples on an authenticated session, and requires each operation to measure
 p50 below 50 ms and p99 below 200 ms. Record the peer, client, commit, daemon
 build, and complete command output when claiming acceptance. Loopback VM
 figures do not establish the Tailscale budget.
-
-Generate disposable fixtures outside the checkout; the destination must not exist:
-
-```sh
-python3 tools/benchmarks/create_phase2_fixtures.py /absolute/path/to/new-fixtures
-```
-
-`fixture.json` records the Git version, object counts and heads. Fixtures contain
-100,001 commits each: one linear history, one with 5,000 merge commits, and three
-linked worktrees plus their main worktree. Generation uses Git fast-import.
-
-## Development observations, 2026-09-06 (removed Tauri/WebKit build)
-
-These samples are history. They were taken on the Tauri shell, which is removed (NGG-3641 to
-NGG-3659), and the scripts that produced them were deleted. They are not GPUI measurements; see
-the GPUI cold start section below.
-
-Worktree: `codex/dashboard-workspace`, based on `4209f0a`, with uncommitted Phase 2
-changes. Native debug build on macOS 26.4 (25E246), Mac13,1, 10 CPU cores, 32 GiB
-RAM, external SSD, Git 2.54.0. Webview viewport 1280 × 800, device pixel ratio 2. Remote
-verification and other desktop work were active; these are exploratory samples,
-not a release-build performance gate.
-
-| Fixture | Initial 5,000 rows | Load complete 100,001 snapshot | Frame p50 / p95 / p99 | Maximum |
-|---|---:|---:|---:|---:|
-| Linear | 259 ms | 12,132 ms, 34 page requests | 17 / 19 / 25 ms | 31 ms |
-| 5,000 merges | 337 ms | 12,400 ms, 34 page requests | 17 / 18 / 21 ms | 30 ms |
-
-Both samples mounted 28 commit rows. Of 299 intervals, 170 linear and 180 merge
-intervals exceeded 16.67 ms. The strict 60fps frame budget was **not met** in these
-samples. Millisecond clock quantization also affects threshold counts; do not
-reinterpret a measured 17 ms interval as a precise sub-millisecond CPU cost.
-
-First opens of the three linked worktrees took 292, 366 and 333 ms. Twelve warm
-switches were approximately 50 ms each, meeting the sub-second warm-switch target
-for this fixture. This does not establish a cold-start, memory or cache-growth
-budget. Those measurements and repeated release-build samples remain outstanding.
-
-The raw local observations were in the ignored `qa/output/phase2-synthetic-benchmark.json`;
-the measurement scripts no longer exist. `create_phase2_fixtures.py` still generates the fixtures.
-
-The available nixpkgs checkout contains 1,184,333 reachable commits and 409,424
-merges at `46abe38280990baa90ccd63b1df62b78c258f3ad`. It is a read-only stress
-fixture. Initial 5,000-row observations ranged from 3,024 ms to 4,494 ms across
-uncontrolled development runs. Its native watcher plan exceeds the directory
-budget and visibly falls back to periodic reconciliation. The graph snapshot
-budget remains 200,000 commits, not the full million-commit repository.
-
-A later nixpkgs snapshot load exceeded the 45-second harness timeout. No full
-snapshot-load timing or million-commit rendering result is claimed. A sampled
-native process RSS during that run was approximately 1,038 MiB; this is neither a
-peak nor an isolated graph-memory measurement and includes the rest of the app.
 
 ## MicroVM lifecycle measurement (NGG-76)
 

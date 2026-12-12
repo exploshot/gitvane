@@ -1,4 +1,4 @@
-use crate::element_ids::SCROLLBAR_SUFFIX;
+use crate::element_ids::{SCROLLBAR_OVERLAY_SELECTOR, SCROLLBAR_SUFFIX};
 use gpui::prelude::*;
 use gpui::{Div, ElementId, ScrollHandle, Stateful, div};
 use gpui_base::{Scrollbar, v_flex};
@@ -23,8 +23,12 @@ pub fn scrollbar_frame(
         .min_h_0()
         .child(scroller.flex_1().min_h_0())
         .child(
-            div().absolute().inset_0().child(
-                Scrollbar::vertical(handle).id((id, SCROLLBAR_SUFFIX)).viewport_from_layout(),
-            ),
+            div()
+                .debug_selector(|| SCROLLBAR_OVERLAY_SELECTOR.to_owned())
+                .absolute()
+                .inset_0()
+                .child(
+                    Scrollbar::vertical(handle).id((id, SCROLLBAR_SUFFIX)).viewport_from_layout(),
+                ),
         )
 }

@@ -1,16 +1,16 @@
 use agents::RepositoryLeaseFence;
 use git_engine::GitEnvironmentPolicy;
-use providers::device_key_vault::KeychainKeyVault;
-use shared_errors::{AgentToolingRejection, Error, Result};
+use shared_errors::{AgentToolingRejection, Error, Result, TeamDocumentRejection};
 use shared_types::agent_tooling::TeamDocumentEdgeEdit;
 use shared_types::agent_tooling::{
     GitVaneTool, RunToolGrant, TeamDocumentEdgeRequest, ToolCallInput, ToolCallOutput, ToolDecision,
 };
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use store::SqlStore;
+use team_docs::KeyVault;
 use tokio::sync::watch;
 use workspace_runtime::agent_tooling::{RunTooling, ToolingSource};
 use workspace_runtime::history_index::HistoryOwner;
@@ -19,10 +19,11 @@ use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read,
 };
 use workspace_runtime::repository_scope::RepositoryScope;
-use workspace_runtime::team_identity::{EdgeEdit, LOCAL_DEVICE_ACCOUNT, edit_edge};
+use workspace_runtime::team_identity::{EdgeEdit, edit_existing_document_edge};
 
 pub const MAX_TOOL_DEADLINE: Duration = Duration::from_secs(30);
 const AGENT_ATTRIBUTION_PREFIX: &str = "run:";
+const MAX_TEAM_EDGE_EDITS_PER_RUN: usize = 64;
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
@@ -71,10 +72,9 @@ pub trait ToolReadSource: Send + Sync {
 
     fn edit_team_edge(
         &self,
-        grant: &RunToolGrant,
-        request: &TeamDocumentEdgeRequest,
+        _grant: &RunToolGrant,
+        _request: &TeamDocumentEdgeRequest,
     ) -> impl Future<Output = Result<String>> + Send {
-        let _ = (grant, request);
         async { Err(rejected(AgentToolingRejection::Denied)) }
     }
 }
@@ -83,7 +83,13 @@ pub struct WorkspaceToolReadSource<S> {
     tooling: Arc<RunTooling<S>>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
-    team_store: Option<Arc<SqlStore>>,
+    team_edges: Option<TeamEdgeEditor>,
+}
+
+struct TeamEdgeEditor {
+    store: Arc<SqlStore>,
+    vault: Arc<dyn KeyVault + Send + Sync>,
+    edits: AtomicUsize,
 }
 
 impl<S: ToolingSource> WorkspaceToolReadSource<S> {
@@ -92,11 +98,15 @@ impl<S: ToolingSource> WorkspaceToolReadSource<S> {
         scope: Arc<RepositoryScope>,
         scheduler: Arc<GitScheduler>,
     ) -> Self {
-        Self { tooling, scope, scheduler, team_store: None }
+        Self { tooling, scope, scheduler, team_edges: None }
     }
 
-    pub fn with_team_store(mut self, store: Arc<SqlStore>) -> Self {
-        self.team_store = Some(store);
+    pub fn with_team_store(
+        mut self,
+        store: Arc<SqlStore>,
+        vault: Arc<dyn KeyVault + Send + Sync>,
+    ) -> Self {
+        self.team_edges = Some(TeamEdgeEditor { store, vault, edits: AtomicUsize::new(0) });
         self
     }
 }
@@ -150,22 +160,32 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
         grant: &RunToolGrant,
         request: &TeamDocumentEdgeRequest,
     ) -> Result<String> {
-        let store =
-            self.team_store.as_deref().ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
-        let vault = KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT);
+        let editor =
+            self.team_edges.as_ref().ok_or_else(|| rejected(AgentToolingRejection::Denied))?;
+        if editor.edits.fetch_add(1, Ordering::AcqRel) >= MAX_TEAM_EDGE_EDITS_PER_RUN {
+            return Err(rejected(AgentToolingRejection::LimitExceeded));
+        }
         let edit = match request.edit {
             TeamDocumentEdgeEdit::Link => EdgeEdit::Link,
             TeamDocumentEdgeEdit::Unlink => EdgeEdit::Unlink,
         };
-        let change = edit_edge(
-            store,
-            &vault,
-            request.document.as_str(),
-            request.from.as_str(),
-            request.to.as_str(),
-            Some(format!("{AGENT_ATTRIBUTION_PREFIX}{}", grant.run_id().to_hex())),
-            edit,
-        )?;
+        let store = Arc::clone(&editor.store);
+        let vault = Arc::clone(&editor.vault);
+        let request = request.clone();
+        let agent = format!("{AGENT_ATTRIBUTION_PREFIX}{}", grant.run_id().to_hex());
+        let change = tokio::task::spawn_blocking(move || {
+            edit_existing_document_edge(
+                &store,
+                vault.as_ref(),
+                request.document.as_str(),
+                request.from.as_str(),
+                request.to.as_str(),
+                Some(agent),
+                edit,
+            )
+        })
+        .await
+        .map_err(|_| Error::TeamDocument { reason: TeamDocumentRejection::BlockingTaskFailed })??;
         Ok(change.id)
     }
 }
@@ -208,6 +228,21 @@ impl<S: ToolReadSource> ToolBroker<S> {
     }
 }
 
+async fn confirm_still_authorized<S: ToolReadSource>(
+    broker: &ToolBroker<S>,
+    grant: &RunToolGrant,
+    tool: GitVaneTool,
+    checkpoint: &ReadCheckpoint,
+) -> Result<()> {
+    if now_ms()? >= grant.expires_at_ms() {
+        return Err(rejected(AgentToolingRejection::StaleGrant));
+    }
+    if broker.source.authorize(grant, tool).await? != ToolDecision::Allowed {
+        return Err(rejected(AgentToolingRejection::Denied));
+    }
+    checkpoint.check()
+}
+
 pub async fn dispatch_tool_call<S: ToolReadSource>(
     broker: &ToolBroker<S>,
     grant: &RunToolGrant,
@@ -232,12 +267,14 @@ pub async fn dispatch_tool_call<S: ToolReadSource>(
         if decision != ToolDecision::Allowed {
             return Err(rejected(AgentToolingRejection::Denied));
         }
-        let output = crate::tools::execute_tool(&broker.source, grant, input, checkpoint).await?;
-        if now_ms()? >= grant.expires_at_ms() {
-            return Err(rejected(AgentToolingRejection::StaleGrant));
+        let persists = tool == GitVaneTool::TeamDocumentEdge;
+        if persists {
+            confirm_still_authorized(broker, grant, tool, &checkpoint).await?;
         }
-        if broker.source.authorize(grant, tool).await? != ToolDecision::Allowed {
-            return Err(rejected(AgentToolingRejection::Denied));
+        let output =
+            crate::tools::execute_tool(&broker.source, grant, input, checkpoint.clone()).await?;
+        if !persists {
+            confirm_still_authorized(broker, grant, tool, &checkpoint).await?;
         }
         Ok(output)
     };

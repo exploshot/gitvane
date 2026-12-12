@@ -59,8 +59,7 @@ fn read_local_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
     Ok(key)
 }
 
-pub fn local_device_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
-    let key = read_local_key(store, vault)?;
+fn require_trusted_local(store: &SqlStore, key: DeviceKey) -> Result<DeviceKey> {
     let local = key.device_id().to_hex();
     if store::list_trusted_devices(store)?.contains(&local) {
         Ok(key)
@@ -70,6 +69,16 @@ pub fn local_device_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<Device
             reason: TeamDocumentRejection::LocalDeviceNotTrusted,
         })
     }
+}
+
+pub fn local_device_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
+    require_trusted_local(store, read_local_key(store, vault)?)
+}
+
+pub fn existing_local_device_key(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceKey> {
+    let key = DeviceKey::load_existing(vault)?
+        .ok_or_else(|| rejected(TeamDocumentRejection::KeyUnavailable))?;
+    require_trusted_local(store, key)
 }
 
 pub fn device_identity(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceIdentity> {
@@ -156,9 +165,32 @@ pub fn edit_edge(
     agent: Option<String>,
     edit: EdgeEdit,
 ) -> Result<ChangeSummary> {
-    let (mut graph, head) = load_log(store, document)?;
+    let (graph, head) = load_log(store, document)?;
     let key = local_device_key(store, vault)?;
-    let ops = match edit {
+    let ops = edge_ops(&graph, from, to, edit)?;
+    sign_and_persist(store, &key, graph, head, document, agent, ops)
+}
+
+pub fn edit_existing_document_edge(
+    store: &SqlStore,
+    vault: &dyn KeyVault,
+    document: &str,
+    from: &str,
+    to: &str,
+    agent: Option<String>,
+    edit: EdgeEdit,
+) -> Result<ChangeSummary> {
+    let (graph, head) = load_log(store, document)?;
+    if graph.changes().next().is_none() {
+        return Err(rejected(TeamDocumentRejection::UnknownDocument));
+    }
+    let key = existing_local_device_key(store, vault)?;
+    let ops = edge_ops(&graph, from, to, edit)?;
+    sign_and_persist(store, &key, graph, head, document, agent, ops)
+}
+
+fn edge_ops(graph: &AttributedGraph, from: &str, to: &str, edit: EdgeEdit) -> Result<Vec<GraphOp>> {
+    match edit {
         EdgeEdit::Link => {
             let present = graph.document().nodes();
             let mut ops: Vec<GraphOp> = [from, to]
@@ -167,7 +199,7 @@ pub fn edit_edge(
                 .map(|node| GraphOp::AddNode(node.to_owned()))
                 .collect();
             ops.push(GraphOp::AddEdge(from.to_owned(), to.to_owned()));
-            ops
+            Ok(ops)
         }
         EdgeEdit::Unlink => {
             if !graph
@@ -178,10 +210,21 @@ pub fn edit_edge(
             {
                 return Err(rejected(TeamDocumentRejection::UnknownEdge));
             }
-            vec![GraphOp::RemoveEdge(from.to_owned(), to.to_owned())]
+            Ok(vec![GraphOp::RemoveEdge(from.to_owned(), to.to_owned())])
         }
-    };
-    let change = SignedChange::sign(&key, document, agent, ops, None)?;
+    }
+}
+
+fn sign_and_persist(
+    store: &SqlStore,
+    key: &DeviceKey,
+    mut graph: AttributedGraph,
+    head: TeamLogHead,
+    document: &str,
+    agent: Option<String>,
+    ops: Vec<GraphOp>,
+) -> Result<ChangeSummary> {
+    let change = SignedChange::sign(key, document, agent, ops, None)?;
     graph.apply(change.clone())?;
     persist_change(store, &change, head)?;
     Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))

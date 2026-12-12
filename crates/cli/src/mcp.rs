@@ -94,6 +94,8 @@ const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "device.changes",
     "device.revert",
+    "device.trust",
+    "device.untrust",
     "pr.thread-open",
     "pr.thread-post-back",
     "preview.config.authorize",

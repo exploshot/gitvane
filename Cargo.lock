@@ -150,7 +150,6 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "git-engine",
- "providers",
  "rmcp",
  "serde",
  "serde_json",
@@ -158,6 +157,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "team-docs",
  "tempfile",
  "tokio",
  "workspace-runtime",

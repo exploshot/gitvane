@@ -169,7 +169,10 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
         }
         ToolCallInput::TeamDocumentEdge(request) => {
             let change_id = source.edit_team_edge(grant, request).await?;
-            ToolResult::TeamDocumentEdge { change_id: ToolIdentifier::try_from(change_id)? }
+            return ToolCallOutput::new(
+                ToolResult::TeamDocumentEdge { change_id: ToolIdentifier::try_from(change_id)? },
+                false,
+            );
         }
     };
     checkpoint.check()?;

@@ -497,6 +497,7 @@ async fn initialize_agent_runs(
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
+        Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
         Some(bus.clone()),
     ));
     let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(

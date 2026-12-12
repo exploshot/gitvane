@@ -12,12 +12,12 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 workspace-runtime = { workspace = true }
 git-engine = { workspace = true }
-providers = { workspace = true }
 store = { workspace = true }
+team-docs = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "rt", "sync", "time"] }
 
 [dev-dependencies]
 store = { workspace = true, features = ["test-support"] }

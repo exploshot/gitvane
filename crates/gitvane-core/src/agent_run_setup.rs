@@ -549,6 +549,7 @@ pub fn build_local_run_services(
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
+        Arc::new(crate::team_document_endpoint::local_key_vault()),
         bus.clone(),
     ));
     let leases = LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))

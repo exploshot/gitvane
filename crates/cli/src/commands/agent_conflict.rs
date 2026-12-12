@@ -466,6 +466,7 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&store),
+        Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
         Some(bus.clone()),
     ));
     let resource_dir = gitvane_core::agent_run_setup::discover_packaged_resource_directory();

@@ -229,6 +229,7 @@ fn gitvane_tool_wire_names_are_canonical_and_strict() {
         (GitVaneTool::ReviewSuggestionDraft, "review_suggestion_draft"),
         (GitVaneTool::CommitProposal, "commit_proposal"),
         (GitVaneTool::ConflictProposal, "conflict_proposal"),
+        (GitVaneTool::TeamDocumentEdge, "team_document_edge"),
     ];
     let variants = enum_variants("GitVaneTool");
     assert!(!variants.is_empty());
@@ -260,6 +261,10 @@ fn tool_call_inputs_identify_every_tool() {
             json!({"name": "conflict_proposal", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}),
             GitVaneTool::ConflictProposal,
         ),
+        (
+            json!({"name": "team_document_edge", "arguments": {"document": "plan", "from": "a", "to": "b", "edit": "link"}}),
+            GitVaneTool::TeamDocumentEdge,
+        ),
     ];
     let variants = enum_variants("ToolCallInput");
     assert!(!variants.is_empty());
@@ -278,6 +283,7 @@ fn mcp_policy_accepts_every_canonical_tool_name_and_rejects_unknown_names() {
         GitVaneTool::ReviewSuggestionDraft,
         GitVaneTool::CommitProposal,
         GitVaneTool::ConflictProposal,
+        GitVaneTool::TeamDocumentEdge,
     ];
     let variants = enum_variants("GitVaneTool");
     assert!(!variants.is_empty());
@@ -336,6 +342,7 @@ fn closed_catalog_counts_precede_policy_set_checks() {
         "ReviewSuggestionDraft",
         "CommitProposal",
         "ConflictProposal",
+        "TeamDocumentEdge",
     ];
     let expected_roles = ["Author", "Reviewer", "Conflict"];
     assert_eq!(tools.len(), expected_tools.len());
@@ -348,6 +355,7 @@ fn closed_catalog_counts_precede_policy_set_checks() {
         (GitVaneTool::ReviewSuggestionDraft, "review_suggestion_draft"),
         (GitVaneTool::CommitProposal, "commit_proposal"),
         (GitVaneTool::ConflictProposal, "conflict_proposal"),
+        (GitVaneTool::TeamDocumentEdge, "team_document_edge"),
     ];
     assert_eq!(wire_names.len(), tools.len());
     for (tool, name) in wire_names {
@@ -468,6 +476,7 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
         json!({"name": "review_suggestion_draft", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}}),
         json!({"name": "commit_proposal", "arguments": {"expectedBaseOid": BASE_OID, "message": "message"}}),
         json!({"name": "conflict_proposal", "arguments": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}),
+        json!({"name": "team_document_edge", "arguments": {"document": "plan", "from": "a", "to": "b", "edit": "link"}}),
     ];
     assert_eq!(inputs.len(), enum_variants("ToolCallInput").len());
     for mut input in inputs {
@@ -482,6 +491,7 @@ fn tool_payloads_reject_nested_secrets_and_oversized_content() {
         json!({"kind": "review_suggestion_draft", "data": {"draftId": "draft", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "body": "suggestion"}}}),
         json!({"kind": "commit_proposal", "data": {"proposalId": "proposal", "preview": {"expectedBaseOid": BASE_OID, "message": "message"}}}),
         json!({"kind": "conflict_proposal", "data": {"proposalId": "proposal", "preview": {"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}}}),
+        json!({"kind": "team_document_edge", "data": {"changeId": "change"}}),
         json!({"kind": "rejected", "data": {"reason": "denied"}}),
     ];
     assert_eq!(outputs.len(), enum_variants("ToolResult").len());
@@ -820,7 +830,7 @@ fn proposal_and_draft_result_ids_reject_non_reference_text() {
             json!({"path": "src/lib.rs", "expectedBaseOid": BASE_OID, "resolution": "resolved"}),
         ),
     ];
-    let non_reference_variants = ["RepositoryStatus", "CommitDiff", "Rejected"];
+    let non_reference_variants = ["RepositoryStatus", "CommitDiff", "TeamDocumentEdge", "Rejected"];
     assert_eq!(variants.len() + non_reference_variants.len(), enum_variants("ToolResult").len());
     let mut rejected = 0;
     for (kind, field, preview) in variants {
@@ -856,6 +866,7 @@ fn payload_wire_types_do_not_deserialize_unbounded_json_trees() {
         ("ReviewSuggestionDraft", "ReviewSuggestionDraftRequest"),
         ("CommitProposal", "CommitProposalRequest"),
         ("ConflictProposal", "ConflictProposalRequest"),
+        ("TeamDocumentEdge", "TeamDocumentEdgeRequest"),
     ];
     assert_eq!(input.variants.len(), expected_inputs.len());
     for (variant, (name, payload)) in input.variants.iter().zip(expected_inputs) {
@@ -967,12 +978,15 @@ fn model_limits_events_activation_and_preview_round_trip() {
 
 #[test]
 fn role_templates_require_exact_sets() {
-    for (role, third) in [
-        ("author", "commit_proposal"),
-        ("reviewer", "review_suggestion_draft"),
-        ("conflict", "conflict_proposal"),
+    for (role, extras) in [
+        ("author", &["commit_proposal", "team_document_edge"][..]),
+        ("reviewer", &["review_suggestion_draft"][..]),
+        ("conflict", &["conflict_proposal"][..]),
     ] {
-        let valid = json!({"role": role, "tools": ["repository_status", "commit_diff", third]});
+        let third = extras[0];
+        let mut tools = vec!["repository_status", "commit_diff"];
+        tools.extend_from_slice(extras);
+        let valid = json!({"role": role, "tools": tools});
         assert!(serde_json::from_value::<RoleToolTemplate>(valid.clone()).is_ok());
         let mut missing = valid.clone();
         missing["tools"] = json!(["repository_status", "commit_diff"]);

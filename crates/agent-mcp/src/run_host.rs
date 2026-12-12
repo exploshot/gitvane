@@ -10,6 +10,7 @@ use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use team_docs::KeyVault;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{RunTooling, WorkspaceToolingSource};
@@ -21,6 +22,7 @@ pub struct SharedMcpHost {
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
     store: Arc<store::SqlStore>,
+    key_vault: Arc<dyn KeyVault + Send + Sync>,
     bus: Option<BusService>,
 }
 
@@ -30,9 +32,10 @@ impl SharedMcpHost {
         scope: Arc<RepositoryScope>,
         scheduler: GitScheduler,
         store: Arc<store::SqlStore>,
+        key_vault: Arc<dyn KeyVault + Send + Sync>,
         bus: Option<BusService>,
     ) -> Self {
-        Self { tooling, scope, scheduler: Arc::new(scheduler), store, bus }
+        Self { tooling, scope, scheduler: Arc::new(scheduler), store, key_vault, bus }
     }
 }
 
@@ -62,7 +65,7 @@ impl RunMcpHost for SharedMcpHost {
                 Arc::clone(&self.scope),
                 Arc::clone(&self.scheduler),
             )
-            .with_team_store(Arc::clone(&self.store));
+            .with_team_store(Arc::clone(&self.store), Arc::clone(&self.key_vault));
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
             let executor = match &self.bus {
                 Some(bus) => {

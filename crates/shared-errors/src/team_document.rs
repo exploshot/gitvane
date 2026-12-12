@@ -48,6 +48,8 @@ pub enum TeamDocumentRejection {
     ChangeLogMoved,
     #[error("team document edge is not present")]
     UnknownEdge,
+    #[error("team document does not exist")]
+    UnknownDocument,
     #[error("team document change belongs to another document")]
     DocumentMismatch,
     #[error("team document change exceeds its size limit")]

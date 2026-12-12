@@ -14,12 +14,12 @@ CLEAR_BINDINGS_CALL = 'clear_key_bindings'
 STORE_SRC = 'crates/store/src/'
 LIST_LIMIT_CONSTANT = 'PULL_REQUEST_LIST_LIMIT'
 LIST_PREFIX = 'list_'
-GUARDED_PATH_PATTERN = re.compile(r'(sync|outbox|replay)', re.IGNORECASE)
 SCROLL_ATOM_PATH = 'crates/gitvane-gpui/src/atoms/scroll_area.rs'
 SCROLL_ATOM_FUNCTIONS = ('scroll_column', 'scrollbar_frame')
-BARE_SCROLL_CALL = 'overflow_y_scroll'
+BARE_SCROLL_CALLS = ('overflow_y_scroll', 'overflow_scroll')
+CAPPED_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'capped_list_call_allowlist_ngg3932_followup.json'
 ALLOWLIST_PATH = Path(__file__).resolve().parent / 'bare_scroll_allowlist_ngg3932_followup.json'
-IDENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+RAW_OPEN = re.compile(r'(?:br|cr|r)(#*)"')
 
 
 def mask(source):
@@ -54,10 +54,11 @@ def mask(source):
                     end += 1
             blank(index, end)
             index = end
-        elif char == 'r' and re.match(r'r#*"', source[index:index + 12]) \
+        elif char in 'bcr' and RAW_OPEN.match(source, index) \
                 and (index == 0 or not (source[index - 1].isalnum() or source[index - 1] == '_')):
-            hashes = len(re.match(r'r(#*)"', source[index:index + 12]).group(1))
-            opener = index + 1 + hashes + 1
+            raw = RAW_OPEN.match(source, index)
+            hashes = len(raw.group(1))
+            opener = raw.end()
             closer = '"' + '#' * hashes
             end = source.find(closer, opener)
             end = length if end == -1 else end + len(closer)
@@ -135,13 +136,13 @@ def enclosing(fns, position):
     return min(containing, key=lambda fn: fn[3] - fn[2])[0] if containing else None
 
 
-def rust_files(read, listing, prefixes):
+def rust_files(listing, prefixes):
     return [path for path in listing if path.endswith('.rs')
             and any(path.startswith(prefix) for prefix in prefixes)]
 
 
 def check_key_bindings(read, listing):
-    paths = rust_files(read, listing, GPUI_ROOTS)
+    paths = rust_files(listing, GPUI_ROOTS)
     problems = []
     helpers = 0
     calls = 0
@@ -165,13 +166,12 @@ def check_key_bindings(read, listing):
 
 
 def capped_list_functions(read, listing):
-    paths = rust_files(read, listing, (STORE_SRC,))
+    paths = rust_files(listing, (STORE_SRC,))
     table = []
     for path in paths:
         masked = mask(read(path))
         for name, _, open_, close in functions(masked):
-            if name.startswith(LIST_PREFIX):
-                table.append((name, masked[open_:close]))
+            table.append((name, masked[open_:close]))
     capped = {name for name, body in table if LIST_LIMIT_CONSTANT in body}
     grew = True
     while grew:
@@ -181,37 +181,53 @@ def capped_list_functions(read, listing):
                                           for other in capped):
                 capped.add(name)
                 grew = True
-    return capped, len(paths)
+    return {name for name in capped if name.startswith(LIST_PREFIX)}, len(paths)
 
 
-def check_capped_lookups(read, listing):
+def capped_call_counts(read, listing, capped):
+    counts = {}
+    for path in rust_files(listing, ('crates/',)):
+        if path.startswith(STORE_SRC) or '/src/' not in path:
+            continue
+        masked = mask(read(path))
+        found = sum(1 for name in capped for _ in call_sites(masked, name))
+        if found:
+            counts[path] = found
+    return counts
+
+
+def check_capped_lookups(read, listing, allowlist):
     capped, store_files = capped_list_functions(read, listing)
     problems = []
     if store_files < 1:
         problems.append('no store source files scanned')
     if not capped:
-        problems.append(f'no store list_* function applies {LIST_LIMIT_CONSTANT}')
-    guarded = [path for path in rust_files(read, listing, ('crates/',))
-               if '/src/' in path and GUARDED_PATH_PATTERN.search(path)]
-    if not guarded:
-        problems.append('no sync, outbox or replay modules found')
-    for path in guarded:
-        masked = mask(read(path))
-        for name in sorted(capped):
-            for position in call_sites(masked, name):
-                line = masked.count('\n', 0, position) + 1
-                problems.append(f'{path}:{line}: capped lookup {name}')
+        problems.append(f'no store list_* function reaches {LIST_LIMIT_CONSTANT}')
+    problems += ratchet(capped_call_counts(read, listing, capped), allowlist, 'capped list call')
+    return problems
+
+
+def ratchet(counts, allowlist, label):
+    problems = []
+    for path, count in sorted(counts.items()):
+        allowed = allowlist.get(path, 0)
+        if count > allowed:
+            problems.append(f'{path}: {count} {label} sites, allowlist {allowed}')
+    for path, allowed in sorted(allowlist.items()):
+        actual = counts.get(path, 0)
+        if actual < allowed:
+            problems.append(f'{path}: allowlist {allowed} exceeds {actual} actual, shrink it')
     return problems
 
 
 def bare_scroll_counts(read, listing):
     counts = {}
     scanned = 0
-    for path in rust_files(read, listing, (GPUI_SRC + '/',)):
+    for path in rust_files(listing, (GPUI_SRC + '/',)):
         if path == SCROLL_ATOM_PATH:
             continue
         scanned += 1
-        found = sum(1 for _ in call_sites(mask(read(path)), BARE_SCROLL_CALL))
+        found = sum(1 for call in BARE_SCROLL_CALLS for _ in call_sites(mask(read(path)), call))
         if found:
             counts[path] = found
     return counts, scanned
@@ -229,27 +245,18 @@ def check_scroll_atoms(read, listing, allowlist):
         for name in SCROLL_ATOM_FUNCTIONS:
             if defined.count(name) != 1:
                 problems.append(f'{SCROLL_ATOM_PATH}: {name} defined {defined.count(name)} times')
-    for path, count in sorted(counts.items()):
-        allowed = allowlist.get(path, 0)
-        if count > allowed:
-            problems.append(f'{path}: {count} bare {BARE_SCROLL_CALL} sites, allowlist {allowed}')
-    for path, allowed in sorted(allowlist.items()):
-        actual = counts.get(path, 0)
-        if actual < allowed:
-            problems.append(f'{path}: allowlist {allowed} exceeds {actual} actual, shrink it')
+    problems += ratchet(counts, allowlist, 'bare scroll')
     return problems
 
 
-def load_allowlist():
-    return json.loads(ALLOWLIST_PATH.read_text())
+def load_allowlist(path=ALLOWLIST_PATH):
+    return json.loads(path.read_text())
 
 
 def tree_reader(root):
-    def listing():
-        result = subprocess.run(['git', '-C', str(root), 'ls-files', 'crates'],
-                                capture_output=True, text=True, check=True)
-        return result.stdout.splitlines()
-    return (lambda path: (Path(root) / path).read_text()), listing()
+    root = Path(root)
+    listing = sorted(path.relative_to(root).as_posix() for path in (root / 'crates').rglob('*.rs'))
+    return (lambda path: (root / path).read_text()), listing
 
 
 def rev_reader(root, rev):
@@ -263,7 +270,7 @@ def rev_reader(root, rev):
 
 def run_all(read, listing):
     return (check_key_bindings(read, listing)
-            + check_capped_lookups(read, listing)
+            + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
             + check_scroll_atoms(read, listing, load_allowlist()))
 
 

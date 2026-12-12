@@ -74,7 +74,7 @@ class KeyBindingTests(unittest.TestCase):
     def test_live_tree_has_one_call_in_one_helper(self):
         read, listing = guards.tree_reader(guards.ROOT)
         self.assertEqual(guards.check_key_bindings(read, listing), [])
-        paths = guards.rust_files(read, listing, guards.GPUI_ROOTS)
+        paths = guards.rust_files(listing, guards.GPUI_ROOTS)
         self.assertGreater(len(paths), 10)
         calls = [p for p in paths if list(guards.call_sites(guards.mask(read(p)),
                                                            guards.CLEAR_BINDINGS_CALL))]
@@ -82,45 +82,57 @@ class KeyBindingTests(unittest.TestCase):
 
 
 class CappedLookupTests(unittest.TestCase):
-    def test_capped_set_is_derived_through_wrappers(self):
-        capped, files = guards.capped_list_functions(*fixture({STORE_WORKER: CAPPED_SOURCE}))
-        self.assertEqual(capped, {'list_pull_requests', 'list_for_provider_repository'})
+    def check(self, files, allowlist=None):
+        return guards.check_capped_lookups(*fixture(files), allowlist or {})
+
+    def test_capped_set_is_derived_through_wrappers_of_any_name(self):
+        source = ('pub fn list_pull_requests(s: &S) -> R { read_all(s) }'
+                  'fn read_all(s: &S) -> R { let n = PULL_REQUEST_LIST_LIMIT; n }')
+        capped, files = guards.capped_list_functions(*fixture({STORE_WORKER: source}))
+        self.assertEqual(capped, {'list_pull_requests'})
         self.assertEqual(files, 1)
 
-    def test_replay_calling_capped_lookup_fails(self):
-        files = {STORE_WORKER: CAPPED_SOURCE,
-                 REPLAY: 'async fn run(s: S) { for p in s.list_pull_requests(id).await? {} }'}
-        problems = guards.check_capped_lookups(*fixture(files))
-        self.assertEqual(len(problems), 1)
-        self.assertIn(REPLAY, problems[0])
+    def test_call_outside_store_fails_whatever_the_module(self):
+        for path in (REPLAY, OUTBOX, 'crates/workspace-runtime/src/multiplan.rs'):
+            files = {STORE_WORKER: CAPPED_SOURCE,
+                     path: 'async fn run(s: S) { s.list_pull_requests(id).await?; }'}
+            problems = self.check(files)
+            self.assertEqual(len(problems), 1)
+            self.assertIn(path, problems[0])
 
-    def test_outbox_calling_capped_lookup_fails(self):
+    def test_allowlisted_call_passes_and_stale_entry_fails(self):
         files = {STORE_WORKER: CAPPED_SOURCE,
-                 OUTBOX: 'fn read() { list_pull_requests(&snapshot, &id)?; }'}
-        self.assertEqual(len(guards.check_capped_lookups(*fixture(files))), 1)
+                 REPLAY: 'fn run(s: S) { s.list_pull_requests(id); }'}
+        self.assertEqual(self.check(files, {REPLAY: 1}), [])
+        self.assertEqual(len(self.check({STORE_WORKER: CAPPED_SOURCE, REPLAY: 'fn run() {}'},
+                                        {REPLAY: 1})), 1)
 
     def test_uncapped_identity_lookup_passes(self):
         files = {STORE_WORKER: CAPPED_SOURCE,
                  OUTBOX: 'fn read() { list_pull_request_identities(&snapshot, &id)?; }'}
-        self.assertEqual(guards.check_capped_lookups(*fixture(files)), [])
+        self.assertEqual(self.check(files), [])
 
     def test_no_capped_function_fails(self):
         files = {STORE_WORKER: 'pub fn list_pull_requests() {}', OUTBOX: 'fn read() {}'}
-        self.assertTrue(any('applies' in p for p in guards.check_capped_lookups(*fixture(files))))
+        self.assertTrue(any('reaches' in p for p in self.check(files)))
 
-    def test_no_guarded_modules_fails(self):
-        files = {STORE_WORKER: CAPPED_SOURCE}
-        self.assertTrue(any('no sync' in p for p in guards.check_capped_lookups(*fixture(files))))
-
-    def test_live_tree_finds_capped_functions_and_guarded_modules(self):
+    def test_live_tree_capped_calls_match_the_allowlist_exactly(self):
         read, listing = guards.tree_reader(guards.ROOT)
         capped, files = guards.capped_list_functions(read, listing)
-        self.assertIn('list_for_provider_repository', capped)
+        allowlist = guards.load_allowlist(guards.CAPPED_ALLOWLIST_PATH)
+        counts = guards.capped_call_counts(read, listing, capped)
         self.assertGreater(files, 10)
-        guarded = [p for p in listing if p.endswith('.rs') and '/src/' in p
-                   and guards.GUARDED_PATH_PATTERN.search(p)]
-        self.assertGreaterEqual(len(guarded), 3)
-        self.assertEqual(guards.check_capped_lookups(read, listing), [])
+        self.assertGreater(len(capped), 0)
+        self.assertGreater(len(allowlist), 0)
+        self.assertEqual(counts, allowlist)
+        self.assertEqual(guards.check_capped_lookups(read, listing, allowlist), [])
+
+
+class RawStringTests(unittest.TestCase):
+    def test_byte_and_c_raw_strings_are_blanked(self):
+        for literal in ('br#"x.clear_key_bindings()"#', 'cr#"x.clear_key_bindings()"#',
+                        'b"x.clear_key_bindings()"', 'c"x.clear_key_bindings()"'):
+            self.assertNotIn('clear_key_bindings', guards.mask(f'let a = {literal}; f()'))
 
 
 class ScrollAtomTests(unittest.TestCase):
@@ -143,6 +155,10 @@ class ScrollAtomTests(unittest.TestCase):
     def test_stale_allowlist_entry_fails(self):
         files = self.files('fn v() {}')
         self.assertEqual(len(guards.check_scroll_atoms(*fixture(files), {VIEW: 1})), 1)
+
+    def test_overflow_scroll_is_a_bare_site(self):
+        files = self.files('fn v() { d.overflow_scroll(); }')
+        self.assertEqual(len(guards.check_scroll_atoms(*fixture(files), {})), 1)
 
     def test_scrollbar_variant_and_comments_are_not_bare_sites(self):
         files = self.files('fn v() { d.overflow_y_scrollbar(); // d.overflow_y_scroll()\n }')

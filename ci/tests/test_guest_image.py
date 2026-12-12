@@ -541,7 +541,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(len(engine_pairs), 2)
         self.assertEqual(set(engine_pairs), {
             ('x86_64-linux', 'tcp://192.0.2.147:1234'),
-            ('aarch64-linux', 'tcp://internal-host.example:1234'),
+            ('aarch64-linux', 'tcp://internal-host.example:1235'),
         })
         self.assertEqual(workflow.count('runs-on: [arc-next-git-gui]'), 2)
 

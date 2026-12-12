@@ -39,7 +39,7 @@ jobs:
             engine: tcp://192.0.2.147:1234
             engine_group: ngg-remote-dagger-engine
           - target: macos
-            engine: tcp://internal-host.example:1234
+            engine: tcp://internal-host.example:1235
             engine_group: ngg-macbook-dagger-engine
     concurrency:
       group: ${{ matrix.engine_group }}

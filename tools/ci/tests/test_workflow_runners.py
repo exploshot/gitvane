@@ -27,7 +27,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(jobs['verify']['concurrency'], {
             'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False})
         self.assertEqual(jobs['verify']['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         'tcp://internal-host.example:1234')
+                         'tcp://internal-host.example:1235')
 
     def test_no_workflow_uses_actions_artifacts(self):
         paths = sorted(WORKFLOWS.glob('*.yml'))

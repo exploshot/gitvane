@@ -9,7 +9,7 @@ WORKFLOW = ROOT / '.github' / 'workflows' / 'guest-image.yml'
 EXPECTED_JOB_COUNT = 2
 EXPECTED_ARCHITECTURES = {
     'x86_64-linux': ('tcp://192.0.2.147:1234', 'x86_64_pins'),
-    'aarch64-linux': ('tcp://internal-host.example:1234', 'aarch64_pins'),
+    'aarch64-linux': ('tcp://internal-host.example:1235', 'aarch64_pins'),
 }
 
 

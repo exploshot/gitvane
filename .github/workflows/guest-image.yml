@@ -82,7 +82,7 @@ jobs:
             engine_group: ngg-remote-dagger-engine
             output: x86_64_pins
           - arch: aarch64-linux
-            engine: tcp://internal-host.example:1234
+            engine: tcp://internal-host.example:1235
             engine_group: ngg-macbook-dagger-engine
             output: aarch64_pins
     runs-on: [arc-next-git-gui]

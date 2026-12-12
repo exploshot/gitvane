@@ -15,7 +15,7 @@ FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"
 HTTP_PROXY = "${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}"
 ENGINE_GROUPS = {
     'tcp://192.0.2.147:1234': 'ngg-remote-dagger-engine',
-    'tcp://internal-host.example:1234': 'ngg-macbook-dagger-engine',
+    'tcp://internal-host.example:1235': 'ngg-macbook-dagger-engine',
 }
 
 
@@ -77,10 +77,10 @@ class CiTailnetRoutingTests(unittest.TestCase):
     def test_engine_addresses_use_direct_route_or_userspace_bridge(self):
         verify = self.workflows['verify.yml']['jobs']['verify']
         verify_join = verify['steps'][2]
-        self.assertIn('--engine "tcp://internal-host.example:1234"',
+        self.assertIn('--engine "tcp://internal-host.example:1235"',
                       verify_join['run'])
         self.assertEqual(verify['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         'tcp://internal-host.example:1234')
+                         'tcp://internal-host.example:1235')
         guest = self.workflows['guest-image.yml']['jobs']['guest-image']
         self.assertIn('--engine "$TAILNET_ENGINE"', guest['steps'][2]['run'])
         self.assertEqual(guest['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')

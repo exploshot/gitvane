@@ -53,19 +53,19 @@ class TailnetCiTests(unittest.TestCase):
                     mock.patch.object(tailnet_ci.subprocess, 'run') as command:
                 command.return_value.returncode = 0
                 tailnet_ci.start('gha-test-run',
-                                 'tcp://internal-host.example:1234')
+                                 'tcp://internal-host.example:1235')
             self.assertEqual(output.read_text(),
                              '_EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://127.0.0.1:12340\n')
             self.assertEqual(launch.call_count, 2)
             self.assertEqual(launch.call_args.args[0][-2:],
-                             ['internal-host.example', '1234'])
+                             ['internal-host.example', '1235'])
 
     def test_engine_target_rejects_public_or_non_tailnet_destinations(self):
         self.assertEqual(tailnet_ci.engine_target('tcp://192.0.2.147:1234'),
                          ('192.0.2.147', 1234, False))
         self.assertEqual(tailnet_ci.engine_target(
-            'tcp://internal-host.example:1234'),
-            ('internal-host.example', 1234, True))
+            'tcp://internal-host.example:1235'),
+            ('internal-host.example', 1235, True))
         for address in ('tcp://8.8.8.8:1234', 'tcp://localhost:1234',
                         'http://192.0.2.147:1234', 'tcp://192.0.2.147:1234/path'):
             with self.subTest(address=address), self.assertRaises(ValueError):

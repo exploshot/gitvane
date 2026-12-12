@@ -4,15 +4,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderRepository;
-use shared_types::pull_request_ipc::PrSyncSummary;
-use shared_types::{
-    ReviewAnalysisManifest, ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress,
-    WorkspaceReview,
-};
-use store::{
-    PullRequestState, PullRequestSyncScope, RecordId, ReviewPublicationSelector, SqlStore,
-};
+use shared_types::{ReviewOrderRules, ReviewRepositoryPhase, ReviewRepositoryProgress};
+use store::{RecordId, SqlStore};
 use tokio::sync::{Mutex as AsyncMutex, Notify, Semaphore, watch};
 
 pub const REVIEW_PRECOMPUTE_CAPACITY: usize = 128;
@@ -46,7 +39,6 @@ struct ActiveJob {
     account_id: String,
     head_oid: String,
     order_rule_digest: Option<String>,
-    origin: ReviewJobOrigin,
     sequence: u64,
     cancel: watch::Sender<bool>,
     status: watch::Sender<ReviewPrecomputeStatus>,
@@ -55,11 +47,6 @@ struct ActiveJob {
 struct CurrentReviewJobKey {
     head_oid: String,
     order_rule_digest: String,
-}
-
-struct JobScope {
-    order_rule_digest: Option<String>,
-    origin: ReviewJobOrigin,
 }
 
 struct ReviewJobIdentity {
@@ -79,27 +66,10 @@ struct EnqueuePolicy {
     retry_failed: bool,
 }
 
-enum ReviewJobOrigin {
-    Interactive,
-    Sync { account_id: String, repository_id: String },
-}
-
-impl ReviewJobOrigin {
-    fn sync_scope(&self) -> Option<(String, String)> {
-        match self {
-            Self::Interactive => None,
-            Self::Sync { account_id, repository_id } => {
-                Some((account_id.clone(), repository_id.clone()))
-            }
-        }
-    }
-}
-
 #[derive(Clone)]
 struct ReviewPrecomputeFailure {
     error: Error,
     order_rule_digest: Option<String>,
-    sync_scope: Option<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -172,11 +142,6 @@ impl ReviewPrecomputeCancellation {
 }
 
 impl ReviewPrecomputeQueue {
-    pub async fn with_sync_admission<F: Future>(&self, work: F) -> F::Output {
-        let _admission = self.admission.lock().await;
-        work.await
-    }
-
     pub async fn enqueue_current_with_progress<F, Fut>(
         &self,
         store: &SqlStore,
@@ -275,10 +240,7 @@ impl ReviewPrecomputeQueue {
         }
         self.enqueue_inner(
             identity,
-            JobScope {
-                order_rule_digest: Some(order_rule_digest),
-                origin: ReviewJobOrigin::Interactive,
-            },
+            Some(order_rule_digest),
             EnqueuePolicy { cooperative: true, retry_failed },
             work_for,
         )
@@ -314,10 +276,7 @@ impl ReviewPrecomputeQueue {
     {
         self.enqueue_inner(
             ReviewJobIdentity { account_id, key, head_oid },
-            JobScope {
-                order_rule_digest: Some(order_rule_digest),
-                origin: ReviewJobOrigin::Interactive,
-            },
+            Some(order_rule_digest),
             EnqueuePolicy { cooperative: true, retry_failed: true },
             work_for,
         )
@@ -335,37 +294,9 @@ impl ReviewPrecomputeQueue {
     {
         self.enqueue_inner(
             ReviewJobIdentity { account_id, key, head_oid },
-            JobScope { order_rule_digest: None, origin: ReviewJobOrigin::Interactive },
+            None,
             EnqueuePolicy { cooperative: false, retry_failed: true },
             |_, _| work,
-        )
-        .map(|_| ())
-    }
-
-    pub fn enqueue_with_progress_for_sync_scope<F, Fut>(
-        &self,
-        account_id: String,
-        key: String,
-        head_oid: String,
-        order_rule_digest: String,
-        sync_scope: (String, String),
-        work_for: F,
-    ) -> Result<()>
-    where
-        F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
-        Fut: Future<Output = Result<()>> + Send + 'static,
-    {
-        self.enqueue_inner(
-            ReviewJobIdentity { account_id, key, head_oid },
-            JobScope {
-                order_rule_digest: Some(order_rule_digest),
-                origin: ReviewJobOrigin::Sync {
-                    account_id: sync_scope.0,
-                    repository_id: sync_scope.1,
-                },
-            },
-            EnqueuePolicy { cooperative: true, retry_failed: true },
-            work_for,
         )
         .map(|_| ())
     }
@@ -373,7 +304,7 @@ impl ReviewPrecomputeQueue {
     fn enqueue_inner<F, Fut>(
         &self,
         identity: ReviewJobIdentity,
-        scope: JobScope,
+        order_rule_digest: Option<String>,
         policy: EnqueuePolicy,
         work_for: F,
     ) -> Result<watch::Receiver<ReviewPrecomputeStatus>>
@@ -385,7 +316,6 @@ impl ReviewPrecomputeQueue {
         tokio::runtime::Handle::try_current()
             .map_err(|_| Error::ReviewPrecomputeRuntimeUnavailable)?;
         let ReviewJobIdentity { account_id, key, head_oid } = identity;
-        let JobScope { order_rule_digest, origin } = scope;
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         if state.shutdown {
             return Err(Error::Ipc { detail: QUEUE_CLOSED.to_owned() });
@@ -400,15 +330,6 @@ impl ReviewPrecomputeQueue {
         if let Some(active) = state.jobs.get_mut(&key).filter(|active| {
             active.head_oid == head_oid && active.order_rule_digest == order_rule_digest
         }) {
-            if matches!(origin, ReviewJobOrigin::Interactive) {
-                active.origin = ReviewJobOrigin::Interactive;
-            }
-            return Ok(active.status.subscribe());
-        }
-        if matches!(origin, ReviewJobOrigin::Sync { .. })
-            && let Some(active) = state.jobs.get(&key)
-            && matches!(active.origin, ReviewJobOrigin::Interactive)
-        {
             return Ok(active.status.subscribe());
         }
         let total_jobs = state.backlog.len() + state.pending.len() + state.running_accounts.len();
@@ -456,7 +377,7 @@ impl ReviewPrecomputeQueue {
         });
         state.jobs.insert(
             key.clone(),
-            ActiveJob { account_id, head_oid, order_rule_digest, origin, sequence, cancel, status },
+            ActiveJob { account_id, head_oid, order_rule_digest, sequence, cancel, status },
         );
         state.progress.insert(key, initial);
         drop(state);
@@ -535,7 +456,6 @@ impl ReviewPrecomputeQueue {
         state.running_accounts.remove(account_id);
         if state.jobs.get(key).is_some_and(|active| active.sequence == sequence) {
             let active = state.jobs.remove(key).ok_or_else(queue_lock_error)?;
-            let sync_scope = active.origin.sync_scope();
             state.progress.remove(key);
             active.status.send_replace(match &result {
                 Some(outcome) => ReviewPrecomputeStatus::Finished(outcome.clone()),
@@ -547,14 +467,7 @@ impl ReviewPrecomputeQueue {
                     retain_failure_order(&mut state);
                 }
                 Some(Err(error)) => {
-                    record_failure(
-                        &mut state,
-                        key,
-                        head_oid,
-                        active.order_rule_digest,
-                        error,
-                        sync_scope,
-                    );
+                    record_failure(&mut state, key, head_oid, active.order_rule_digest, error);
                 }
                 None => {}
             }
@@ -590,14 +503,6 @@ impl ReviewPrecomputeQueue {
         Ok(state.progress.get(key).copied())
     }
 
-    pub fn has_job(&self, key: &str, head_oid: &str, order_rule_digest: &str) -> Result<bool> {
-        let state = self.state.lock().map_err(|_| queue_lock_error())?;
-        Ok(state.jobs.get(key).is_some_and(|active| {
-            active.head_oid == head_oid
-                && active.order_rule_digest.as_deref() == Some(order_rule_digest)
-        }))
-    }
-
     pub fn failure(&self, key: &str, head_oid: &str) -> Result<Option<Error>> {
         let state = self.state.lock().map_err(|_| queue_lock_error())?;
         Ok(state
@@ -606,104 +511,15 @@ impl ReviewPrecomputeQueue {
             .map(|failure| failure.error.clone()))
     }
 
-    pub fn failure_for_revision(
-        &self,
-        key: &str,
-        head_oid: &str,
-        order_rule_digest: &str,
-    ) -> Result<Option<Error>> {
-        let state = self.state.lock().map_err(|_| queue_lock_error())?;
-        Ok(state.failures.get(&(key.to_owned(), head_oid.to_owned())).and_then(|failure| {
-            (failure.order_rule_digest.as_deref() == Some(order_rule_digest)
-                || failure.order_rule_digest.is_none())
-            .then(|| failure.error.clone())
-        }))
-    }
-
     pub fn record_failure(&self, key: &str, head_oid: &str, error: Error) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        record_failure(&mut state, key, head_oid, None, error, None);
-        Ok(())
-    }
-
-    pub fn record_failure_for_revision(
-        &self,
-        key: &str,
-        head_oid: &str,
-        order_rule_digest: &str,
-        error: Error,
-    ) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        record_failure(&mut state, key, head_oid, Some(order_rule_digest.to_owned()), error, None);
-        Ok(())
-    }
-
-    pub fn record_failure_for_sync_scope(
-        &self,
-        key: &str,
-        head_oid: &str,
-        provider_account_id: &str,
-        provider_repository_id: &str,
-        error: Error,
-    ) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        record_failure(
-            &mut state,
-            key,
-            head_oid,
-            None,
-            error,
-            Some((provider_account_id.to_owned(), provider_repository_id.to_owned())),
-        );
-        Ok(())
-    }
-
-    pub fn prune_failures_for_sync_scope(
-        &self,
-        provider_account_id: &str,
-        provider_repository_id: &str,
-        current_rows: &HashSet<(String, String)>,
-    ) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        let sync_scope = (provider_account_id.to_owned(), provider_repository_id.to_owned());
-        state.failures.retain(|key, failure| {
-            failure.sync_scope.as_ref() != Some(&sync_scope) || current_rows.contains(key)
-        });
-        retain_failure_order(&mut state);
+        record_failure(&mut state, key, head_oid, None, error);
         Ok(())
     }
 
     pub fn cancel(&self, key: &str) -> Result<()> {
         let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
         cancel_key(&mut state, key);
-        drop(state);
-        self.changed.notify_one();
-        self.dispatch()
-    }
-
-    pub fn cancel_sync(&self, key: &str) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        if state
-            .jobs
-            .get(key)
-            .is_some_and(|active| matches!(active.origin, ReviewJobOrigin::Sync { .. }))
-        {
-            cancel_key(&mut state, key);
-        }
-        drop(state);
-        self.changed.notify_one();
-        self.dispatch()
-    }
-
-    pub fn cancel_sync_if_head_differs(&self, key: &str, head_oid: &str) -> Result<()> {
-        let mut state = self.state.lock().map_err(|_| queue_lock_error())?;
-        if state.jobs.get(key).is_some_and(|active| {
-            matches!(active.origin, ReviewJobOrigin::Sync { .. }) && active.head_oid != head_oid
-        }) {
-            cancel_key(&mut state, key);
-        }
-        state.failures.retain(|(job_key, old_head), _| job_key != key || old_head == head_oid);
-        retain_failure_order(&mut state);
         drop(state);
         self.changed.notify_one();
         self.dispatch()
@@ -801,18 +617,13 @@ fn record_failure(
     head_oid: &str,
     order_rule_digest: Option<String>,
     error: Error,
-    sync_scope: Option<(String, String)>,
 ) {
     let failure_key = (key.to_owned(), head_oid.to_owned());
-    let sync_scope = sync_scope.or_else(|| {
-        state.failures.get(&failure_key).and_then(|failure| failure.sync_scope.clone())
-    });
     state.failures.insert(
         failure_key.clone(),
         ReviewPrecomputeFailure {
             error: precompute_failure(key, head_oid, error),
             order_rule_digest,
-            sync_scope,
         },
     );
     state.failure_order.retain(|existing| existing != &failure_key);
@@ -852,146 +663,4 @@ impl ReviewPrecomputeProgressSink {
     pub fn update(&self, progress: ReviewRepositoryProgress) -> Result<()> {
         self.queue.update_progress(&self.key, self.sequence, progress)
     }
-}
-
-pub fn enqueue_missing_review_precompute<F, Fut>(
-    queue: &ReviewPrecomputeQueue,
-    account_id: String,
-    key: String,
-    head_oid: String,
-    order_rule_digest: String,
-    work_for: F,
-) -> Result<()>
-where
-    F: FnOnce(ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
-    Fut: Future<Output = Result<()>> + Send + 'static,
-{
-    queue.enqueue_with_progress(account_id, key, head_oid, order_rule_digest, work_for)
-}
-
-pub async fn complete_pr_sync_with_precompute<F>(
-    summary: PrSyncSummary,
-    scheduling: F,
-) -> Result<PrSyncSummary>
-where
-    F: Future<Output = Result<()>>,
-{
-    if matches!(summary, PrSyncSummary::Synced { .. }) {
-        scheduling.await?;
-    }
-    Ok(summary)
-}
-
-pub async fn reconcile_review_precomputes<F, Fut>(
-    store: &SqlStore,
-    queue: &ReviewPrecomputeQueue,
-    scope: &PullRequestSyncScope,
-    repository: &ProviderRepository,
-    mut work_for: F,
-) -> Result<()>
-where
-    F: FnMut(WorkspaceReview, ReviewPrecomputeProgressSink, ReviewPrecomputeCancellation) -> Fut,
-    Fut: Future<Output = Result<()>> + Send + 'static,
-{
-    let rules = store::get_app_settings(store)?
-        .map_or_else(ReviewOrderRules::default, |settings| settings.review_order);
-    let (table, _) = rules.resolve(&repository.remote_id);
-    let order_rule_digest = table.digest();
-    let rows = store.list_pull_requests(scope.provider_repository_id.clone()).await?;
-    let current_rows = rows
-        .iter()
-        .map(|row| (row.id.as_str().to_owned(), row.head_oid.as_str().to_owned()))
-        .collect::<HashSet<_>>();
-    for row in rows {
-        let key = row.id.as_str().to_owned();
-        if row.state != PullRequestState::Open {
-            queue.cancel_sync(&key)?;
-            continue;
-        }
-        queue.cancel_sync_if_head_differs(&key, row.head_oid.as_str())?;
-        let selector = ReviewPublicationSelector {
-            provider_account_id: scope.provider_account_id.as_str().to_owned(),
-            provider_repository_id: scope.provider_repository_id.as_str().to_owned(),
-            pull_request_id: key.clone(),
-        };
-        let target = async {
-            let current = store.current_review_analysis_scope(selector).await?;
-            if let Some(analysis_scope) = current
-                && store.get_review_analysis_manifest(analysis_scope).await?.as_ref().is_some_and(
-                    |manifest| {
-                        precompute_manifest_current(
-                            manifest,
-                            row.head_oid.as_str(),
-                            &order_rule_digest,
-                        )
-                    },
-                )
-            {
-                if !queue.has_job(&key, row.head_oid.as_str(), &order_rule_digest)? {
-                    queue.cancel_sync(&key)?;
-                }
-                return Ok(None);
-            }
-            let number = u64::try_from(row.number).map_err(|_| Error::Validation {
-                reason: "review precompute pull request number is invalid".to_owned(),
-            })?;
-            Ok(Some(WorkspaceReview {
-                connection_id: repository.connection_id.clone(),
-                remote_id: repository.remote_id.clone(),
-                full_path: repository.full_path.clone(),
-                number,
-            }))
-        }
-        .await;
-        let review: WorkspaceReview = match target {
-            Ok(Some(target)) => target,
-            Ok(None) => continue,
-            Err(error) => {
-                queue.record_failure_for_sync_scope(
-                    &key,
-                    row.head_oid.as_str(),
-                    scope.provider_account_id.as_str(),
-                    scope.provider_repository_id.as_str(),
-                    error,
-                )?;
-                continue;
-            }
-        };
-        let head_oid = row.head_oid.as_str().to_owned();
-        if let Err(error) = queue.enqueue_with_progress_for_sync_scope(
-            scope.provider_account_id.as_str().to_owned(),
-            key.clone(),
-            head_oid.clone(),
-            order_rule_digest.clone(),
-            (
-                scope.provider_account_id.as_str().to_owned(),
-                scope.provider_repository_id.as_str().to_owned(),
-            ),
-            |sink, cancellation| work_for(review, sink, cancellation),
-        ) {
-            queue.record_failure_for_sync_scope(
-                &key,
-                &head_oid,
-                scope.provider_account_id.as_str(),
-                scope.provider_repository_id.as_str(),
-                error,
-            )?;
-        }
-    }
-    queue.prune_failures_for_sync_scope(
-        scope.provider_account_id.as_str(),
-        scope.provider_repository_id.as_str(),
-        &current_rows,
-    )?;
-    Ok(())
-}
-
-pub fn precompute_manifest_current(
-    manifest: &ReviewAnalysisManifest,
-    head_oid: &str,
-    order_rule_digest: &str,
-) -> bool {
-    manifest.complete
-        && manifest.scope.head_oid == head_oid
-        && manifest.order_rule_digest == order_rule_digest
 }

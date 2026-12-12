@@ -2,6 +2,7 @@ mod attributed;
 mod document;
 mod identity;
 mod multiplan;
+mod presence;
 mod read_marks;
 mod review_state;
 mod review_threads;
@@ -21,6 +22,7 @@ pub use document::{
     TeamDocument, TeamDocumentKind, open_document,
 };
 pub use multiplan::{Multiplan, MultiplanDocument, MultiplanMember};
+pub use presence::PresenceStore;
 pub use read_marks::{ReadMarks, ReadMarksDocument};
 pub use review_state::{ReviewState, ReviewStateDocument, ReviewVerdict};
 pub use review_threads::{

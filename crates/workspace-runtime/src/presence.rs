@@ -1,11 +1,9 @@
-use loro::LoroValue;
-use loro::awareness::EphemeralStore;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use team_docs::{DeviceId, MAX_PRESENCE_PAYLOAD_BYTES, PresenceExchange};
+use team_docs::{DeviceId, MAX_PRESENCE_PAYLOAD_BYTES, PresenceExchange, PresenceStore};
 
 const MILLIS_PER_SECOND: u64 = 1000;
 pub const PRESENCE_MAX_UPDATES_PER_SECOND: u64 = 20;
@@ -49,7 +47,7 @@ impl PresenceState {
 }
 
 struct DocumentPresence {
-    store: EphemeralStore,
+    store: PresenceStore,
     last_published: Option<Instant>,
 }
 
@@ -62,15 +60,12 @@ fn malformed() -> Error {
     Error::TeamDocument { reason: TeamDocumentRejection::MalformedPeerRequest }
 }
 
-fn new_store() -> EphemeralStore {
-    EphemeralStore::new(PRESENCE_PEER_TIMEOUT_MS)
+fn new_store() -> PresenceStore {
+    PresenceStore::new(PRESENCE_PEER_TIMEOUT_MS)
 }
 
-fn decode_state(value: &LoroValue) -> Result<PresenceState> {
-    let LoroValue::String(text) = value else {
-        return Err(malformed());
-    };
-    let state: PresenceState = serde_json::from_str(text.as_str()).map_err(|_| malformed())?;
+fn decode_state(text: &str) -> Result<PresenceState> {
+    let state: PresenceState = serde_json::from_str(text).map_err(|_| malformed())?;
     state.validate()?;
     Ok(state)
 }
@@ -102,7 +97,7 @@ impl PresenceHub {
             .last_published
             .is_none_or(|sent| now.duration_since(sent) >= PRESENCE_MIN_SEND_INTERVAL)
         {
-            entry.store.set(&self.own.to_hex(), LoroValue::from(encoded));
+            entry.store.set(&self.own.to_hex(), &encoded);
             entry.last_published = Some(now);
         }
         Ok(())
@@ -158,12 +153,12 @@ impl PresenceHub {
             return Ok(());
         };
         entry.store.remove_outdated();
-        for (key, value) in scratch.get_all_states() {
+        for (key, value) in scratch.states()? {
             if key != sender {
                 return Err(Error::TeamDocument { reason: TeamDocumentRejection::UntrustedPeer });
             }
             decode_state(&value)?;
-            entry.store.set(&sender, value);
+            entry.store.set(&sender, &value);
         }
         Ok(())
     }
@@ -176,7 +171,7 @@ impl PresenceHub {
         entry.store.remove_outdated();
         let own = self.own.to_hex();
         let mut members = Vec::new();
-        for (key, value) in entry.store.get_all_states() {
+        for (key, value) in entry.store.states()? {
             if key == own {
                 continue;
             }

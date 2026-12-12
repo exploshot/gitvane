@@ -1,5 +1,4 @@
 use clap::Subcommand;
-use providers::device_key_vault::KeychainKeyVault;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};

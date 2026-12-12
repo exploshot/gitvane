@@ -370,10 +370,10 @@ pub use branch_integration::{
 pub use durable::{
     AgentCli, AgentNetworkPolicy, AgentSettingsStatus, AgentsSettings, AppSettings,
     AppearanceAccent, AppearanceSettings, AppearanceTheme, ApplicationIdentity,
-    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout, GeneralSettings,
-    GraphHoverLineage, IsolationBackendPreference, KeyboardSettings, PerformanceSettings,
-    SandboxingSettings, StoreIdentity, SurfaceDensity, WorkspaceReview, WorkspaceSession,
-    WorkspaceTab, WorktreeSettings,
+    BranchIntegrationDefault, BranchIntegrationSettings, ContentWidth, DiffLayout,
+    FeedbackSettings, GeneralSettings, GraphHoverLineage, IsolationBackendPreference,
+    KeyboardSettings, PerformanceSettings, SandboxingSettings, StoreIdentity, SurfaceDensity,
+    WorkspaceReview, WorkspaceSession, WorkspaceTab, WorktreeSettings,
 };
 
 pub use signing::{

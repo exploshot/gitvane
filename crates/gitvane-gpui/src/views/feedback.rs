@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gitvane_core::feedback;
 use gpui::prelude::*;
@@ -9,7 +10,9 @@ use gpui::{
 };
 use shared_errors::Error;
 use shared_types::{FeedbackAttachment, FeedbackKind, FeedbackLogPreview, FeedbackReceipt};
+use store::SqlStore;
 use tokio::runtime::Handle;
+use workspace_runtime::operational_settings::{app_settings, remember_feedback_email};
 
 use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
@@ -39,6 +42,7 @@ pub struct FeedbackView {
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     handle: Handle,
+    store: Option<Arc<SqlStore>>,
 }
 
 impl FeedbackView {
@@ -59,7 +63,41 @@ impl FeedbackView {
             messages,
             jobs,
             handle,
+            store: None,
         }
+    }
+
+    pub fn attach_store(&mut self, store: Arc<SqlStore>, cx: &mut Context<Self>) {
+        match app_settings(&store) {
+            Ok(settings) => self.form.remember_email(settings.feedback.last_email),
+            Err(error) => self.push(
+                MessageSeverity::Error,
+                copy::FEEDBACK_EMAIL_LOAD_FAILED,
+                Some(error.to_string()),
+                cx,
+            ),
+        }
+        self.store = Some(store);
+    }
+
+    fn remember_email(&mut self, email: String, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        self.form.remember_email(email.clone());
+        let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let write = cx.background_spawn(async move { remember_feedback_email(&store, &email) });
+            if let Err(error) = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await {
+                deliver_from_task(
+                    &messages,
+                    copy::FEEDBACK_EMAIL_SAVE_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+        })
+        .detach();
     }
 
     pub fn show(&mut self, cx: &mut Context<Self>) {
@@ -193,6 +231,9 @@ impl FeedbackView {
         self.form.set_pending(FeedbackPending::Idle);
         match outcome {
             Ok(receipt) => {
+                if let Some(email) = self.form.sent_email().map(str::to_owned) {
+                    self.remember_email(email, cx);
+                }
                 self.form.clear_draft();
                 self.open = false;
                 let summary = format!("{} {}", copy::FEEDBACK_RECEIVED_WITH_ID, receipt.issue_id);

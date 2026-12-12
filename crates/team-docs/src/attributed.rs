@@ -84,9 +84,30 @@ impl GraphOp {
     }
 }
 
-fn push_text(out: &mut Vec<u8>, text: &str) {
+pub(crate) fn push_text(out: &mut Vec<u8>, text: &str) {
     out.extend_from_slice(&(text.len() as u32).to_be_bytes());
     out.extend_from_slice(text.as_bytes());
+}
+
+pub(crate) fn signing_header(domain: &[u8], document: &str, attribution: &Attribution) -> Vec<u8> {
+    let mut out = domain.to_vec();
+    push_text(&mut out, document);
+    out.extend_from_slice(attribution.device.as_bytes());
+    match &attribution.agent {
+        Some(agent) => {
+            out.push(PRESENT);
+            push_text(&mut out, agent);
+        }
+        None => out.push(ABSENT),
+    }
+    out
+}
+
+pub(crate) fn validate_document_name(document: &str) -> Result<()> {
+    if document.is_empty() || document.len() > MAX_DOCUMENT_BYTES {
+        return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,16 +122,7 @@ pub struct SignedChange {
 
 impl SignedChange {
     fn signing_bytes(&self) -> Vec<u8> {
-        let mut out = SIGNING_DOMAIN.to_vec();
-        push_text(&mut out, &self.document);
-        out.extend_from_slice(self.attribution.device.as_bytes());
-        match &self.attribution.agent {
-            Some(agent) => {
-                out.push(PRESENT);
-                push_text(&mut out, agent);
-            }
-            None => out.push(ABSENT),
-        }
+        let mut out = signing_header(SIGNING_DOMAIN, &self.document, &self.attribution);
         match self.reverts {
             Some(id) => {
                 out.push(PRESENT);
@@ -154,9 +166,7 @@ impl SignedChange {
 
     fn validate_shape(&self) -> Result<()> {
         self.attribution.validate()?;
-        if self.document.is_empty() || self.document.len() > MAX_DOCUMENT_BYTES {
-            return Err(rejected(TeamDocumentRejection::InvalidIdentifier));
-        }
+        validate_document_name(&self.document)?;
         if self.ops.len() > MAX_CHANGE_OPS {
             return Err(rejected(TeamDocumentRejection::TooLarge));
         }

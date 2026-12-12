@@ -132,6 +132,8 @@ mod local_review_quality_conversions;
 mod local_review_reanchor;
 #[path = "../long_read_status.rs"]
 mod long_read_status;
+#[path = "../common/memory_key_vault.rs"]
+mod memory_key_vault;
 #[path = "../merge_recovery_protocol.rs"]
 mod merge_recovery_protocol;
 #[path = "../message_insights.rs"]

@@ -2652,7 +2652,15 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let operation = with_configured_refspecs(&session, &path, operation).await?;
-            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials), job).await)
+            Ok(session
+                .transport(
+                    path,
+                    operation,
+                    Arc::new(GitConfigCredentials),
+                    Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
+                    job,
+                )
+                .await)
         })
     }
 

@@ -1605,6 +1605,7 @@ impl Local {
             self.scope(),
             &self.scheduler,
             credentials,
+            Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
             Arc::clone(&self.gate),
             workspace_runtime::transport::TransportRequest {
                 path: self.path.clone(),

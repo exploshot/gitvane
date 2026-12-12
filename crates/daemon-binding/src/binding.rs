@@ -3496,6 +3496,7 @@ impl ReadHandler for DaemonReadBinding {
                             scope,
                             admission,
                             Arc::clone(credentials),
+                            Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                             self.data_dir.path()?.to_path_buf(),
                         ),
                         &self.scheduler,

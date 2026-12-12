@@ -6,12 +6,14 @@ mod presence;
 mod read_marks;
 mod review_state;
 mod review_threads;
+mod signed_update;
 mod threads;
 
 pub use attributed::{AttributedGraph, GraphOp, SignedChange};
 pub use identity::{Attribution, ChangeId, DeviceId, DeviceKey, KeyVault};
 use loro::LoroDoc;
 use shared_errors::{Error, Result, TeamDocumentRejection};
+pub use signed_update::SignedUpdate;
 
 use crate::document::{
     export_snapshot, export_updates, import_into, mutation_failed, new_doc, sorted_keys,

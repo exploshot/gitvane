@@ -30,6 +30,8 @@ pub enum TeamDocumentRejection {
     SignatureInvalid,
     #[error("team document change is signed by an untrusted device")]
     UntrustedDevice,
+    #[error("team document update is not signed")]
+    UnsignedUpdate,
     #[error("team document change attribution is invalid")]
     InvalidAttribution,
     #[error("team document change to revert is unknown")]

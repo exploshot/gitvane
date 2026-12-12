@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, TeamLogHead};
@@ -96,12 +98,12 @@ pub fn untrust(store: &SqlStore, vault: &dyn KeyVault, device_hex: &str) -> Resu
     store::untrust_device(store, &device)
 }
 
+pub fn trusted_device_set(store: &SqlStore) -> Result<HashSet<DeviceId>> {
+    store::list_trusted_devices(store)?.iter().map(|hex| DeviceId::from_hex(hex)).collect()
+}
+
 fn load_log(store: &SqlStore, document: &str) -> Result<(AttributedGraph, TeamLogHead)> {
-    let trusted = store::list_trusted_devices(store)?
-        .iter()
-        .map(|hex| DeviceId::from_hex(hex))
-        .collect::<Result<Vec<_>>>()?;
-    let mut graph = AttributedGraph::new(document, LOCAL_PEER, trusted)?;
+    let mut graph = AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store)?)?;
     let log = store::read_team_log(store, document)?;
     for bytes in log.changes {
         if bytes.len() > MAX_CHANGE_BYTES {

@@ -35,6 +35,7 @@ pub async fn execute_transport(
         scope,
         admission,
         credentials,
+        crate::memory_key_vault::memory_vault(),
         workspace_runtime::app_data::app_data_dir().unwrap(),
     );
     execute_admitted_guarded_transport(

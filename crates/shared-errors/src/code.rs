@@ -381,6 +381,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::KeyMalformed } => "team_document_key_malformed", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::SignatureInvalid } => "team_document_signature_invalid", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::UntrustedDevice } => "team_document_untrusted_device", Refused,
+    Error::TeamDocument { reason: TeamDocumentRejection::UnsignedUpdate } => "team_document_unsigned_update", Refused,
     Error::TeamDocument { reason: TeamDocumentRejection::InvalidAttribution } => "team_document_invalid_attribution", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::UnknownChange } => "team_document_unknown_change", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::AlreadyReverted } => "team_document_already_reverted", Conflict,

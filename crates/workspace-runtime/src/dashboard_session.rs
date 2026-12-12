@@ -419,6 +419,7 @@ impl DashboardSession {
         path: PathBuf,
         operation: TransportOperation,
         credentials: Arc<dyn RepositoryCredentials>,
+        vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
         job: Option<JobId>,
     ) -> CredentialSettlement<TransportResult> {
         if let Some(endpoint) = remote_endpoint(&path) {
@@ -440,6 +441,7 @@ impl DashboardSession {
             Arc::clone(&self.scope),
             &self.scheduler,
             Arc::clone(&source),
+            vault,
             Arc::clone(&self.gate),
             TransportRequest {
                 path,

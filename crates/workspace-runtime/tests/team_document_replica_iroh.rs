@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
@@ -7,7 +8,7 @@ use agents::{LeaseService, SystemLeaseClock};
 use git_engine::{publish_team_document, read_team_document_updates};
 use providers::team_document_iroh::{Converged, TeamDocumentEndpoint, TeamDocumentReplica};
 use shared_errors::Result;
-use team_docs::{DeviceId, DeviceKey, KeyVault, MultiplanDocument};
+use team_docs::{DeviceId, DeviceKey, KeyVault, MultiplanDocument, SignedUpdate};
 use workspace_runtime::jobs::{GitScheduler, SchedulerLimits};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::presence::PresenceHost;
@@ -71,15 +72,16 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
     let repository_text = repository.to_str().unwrap().to_owned();
     let seed = MultiplanDocument::new(seed_peer).unwrap();
     seed.set_title(plan, title).unwrap();
+    let key = DeviceKey::load_or_create_marked(vault).unwrap().0;
     publish_team_document(
         &repository_text,
         DOCUMENT,
         &format!("{seed_peer:016x}"),
-        &seed.snapshot().unwrap(),
+        &SignedUpdate::seal(&key, DOCUMENT, &seed.snapshot().unwrap()).unwrap(),
     )
     .unwrap();
     let data_dir = root.path().join("data");
-    let own = DeviceKey::load_or_create_marked(vault).unwrap().0.device_id();
+    let own = key.device_id();
     trust_each_other(&data_dir, &own, other);
     let scope = Arc::new(RepositoryScope::default());
     let identity = repository_identity_from_directory(&repository).unwrap();
@@ -94,10 +96,10 @@ fn side(vault: &MemoryVault, other: &DeviceId, seed_peer: u64, plan: &str, title
     Side { _root: root, repository: repository_text, replica }
 }
 
-fn merged_titles(repository: &str) -> Vec<Option<String>> {
+fn merged_titles(repository: &str, trusted: &HashSet<DeviceId>) -> Vec<Option<String>> {
     let merged = MultiplanDocument::new(MERGE_PEER).unwrap();
     for update in read_team_document_updates(repository, DOCUMENT).unwrap().updates {
-        merged.merge(&update.bytes).unwrap();
+        merged.merge(&SignedUpdate::open(&update.bytes, DOCUMENT, trusted).unwrap()).unwrap();
     }
     vec![merged.title(SERVER_PLAN).unwrap(), merged.title(CLIENT_PLAN).unwrap()]
 }
@@ -135,6 +137,7 @@ async fn peer_document_replicas_converge_over_iroh_through_stored_routes() {
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0].result.as_ref().unwrap().is_empty());
     let expected = vec![Some(SERVER_TITLE.to_owned()), Some(CLIENT_TITLE.to_owned())];
-    assert_eq!(merged_titles(&client.repository), expected);
-    assert_eq!(merged_titles(&server.repository), expected);
+    let trusted = HashSet::from([server_device, client_device]);
+    assert_eq!(merged_titles(&client.repository, &trusted), expected);
+    assert_eq!(merged_titles(&server.repository, &trusted), expected);
 }

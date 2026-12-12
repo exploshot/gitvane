@@ -107,6 +107,7 @@ pub async fn execute_guarded_transport(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
     credentials: Arc<dyn git_engine::CredentialSource>,
+    vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     gate: Arc<dyn MutationAdmission>,
     request: TransportRequest,
 ) -> Result<TransportResult, Error> {
@@ -114,7 +115,7 @@ pub async fn execute_guarded_transport(
     let admission =
         admit_and_validate_scheduled_repository(Arc::clone(&scope), scheduler, &path).await?;
     execute_admitted_guarded_transport(
-        TransportAuthority::new(scope, admission, credentials, data_dir),
+        TransportAuthority::new(scope, admission, credentials, vault, data_dir),
         scheduler,
         operation,
         job,
@@ -129,6 +130,7 @@ pub struct TransportAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
     credentials: Arc<dyn git_engine::CredentialSource>,
+    vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
     data_dir: PathBuf,
 }
 impl TransportAuthority {
@@ -136,9 +138,10 @@ impl TransportAuthority {
         scope: Arc<RepositoryScope>,
         admission: Arc<RepositoryAdmission>,
         credentials: Arc<dyn git_engine::CredentialSource>,
+        vault: Arc<dyn team_docs::KeyVault + Send + Sync>,
         data_dir: PathBuf,
     ) -> Self {
-        Self { scope, admission, credentials, data_dir }
+        Self { scope, admission, credentials, vault, data_dir }
     }
 }
 
@@ -163,7 +166,7 @@ where
             &operation,
         )?)?,
     });
-    let TransportAuthority { scope, admission, credentials, data_dir } = authority;
+    let TransportAuthority { scope, admission, credentials, vault, data_dir } = authority;
     let team_peer = match &operation {
         TransportOperation::TeamDocumentSync { request } => Some(
             crate::team_document_sync::team_document_peer(&admission, &request.document, &data_dir)
@@ -199,7 +202,7 @@ where
                         credentials.as_ref(),
                         &context,
                         environment,
-                        DispatchScope { data_dir: &data_dir, team_peer },
+                        DispatchScope { data_dir: &data_dir, team_peer, vault: vault.as_ref() },
                         &checkpoint,
                     )
                 },
@@ -265,6 +268,7 @@ impl<'a> LazyPublication<'a> {
 struct DispatchScope<'a> {
     data_dir: &'a Path,
     team_peer: Option<u64>,
+    vault: &'a dyn team_docs::KeyVault,
 }
 
 fn dispatch_transport(
@@ -276,7 +280,7 @@ fn dispatch_transport(
     scope: DispatchScope<'_>,
     authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
-    let DispatchScope { data_dir, team_peer } = scope;
+    let DispatchScope { data_dir, team_peer, vault } = scope;
     authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
     let abort_conflicts = matches!(&operation, TransportOperation::PullAbortingConflicts { .. });
     match operation {
@@ -322,8 +326,7 @@ fn dispatch_transport(
             crate::team_document_sync::synchronise(
                 path,
                 &request,
-                peer,
-                data_dir,
+                crate::team_document_sync::LocalPeer { peer_id: peer, data_dir, vault },
                 credentials,
                 authority,
                 environment,

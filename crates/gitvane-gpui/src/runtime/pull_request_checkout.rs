@@ -35,6 +35,7 @@ impl PullRequestCheckoutHost for SessionCheckoutHost {
                 self.path.clone(),
                 TransportOperation::Fetch { request },
                 Arc::new(GitConfigCredentials),
+                Arc::new(gitvane_core::team_document_endpoint::local_key_vault()),
                 None,
             )
             .await;

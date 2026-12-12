@@ -751,7 +751,7 @@ impl AppShell {
                 }
             }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
-            ReviewEvent::OpenReview(target) => this.open_review((**target).clone(), cx),
+            ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
             }
@@ -1889,7 +1889,7 @@ impl AppShell {
                 this.provider_accounts_changed(cx);
                 this.reload_settings_accounts(cx);
             }
-            RepositoryEvent::OpenReview(target) => this.open_review((**target).clone(), cx),
+            RepositoryEvent::OpenReview(target) => this.open_review(target.clone(), cx),
             RepositoryEvent::RunAgentOnWorktree(base) => {
                 this.prepare_worktree_run(base.clone(), cx)
             }

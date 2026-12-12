@@ -584,6 +584,22 @@ pub struct ShortcutRegistry {
 
 impl gpui::Global for ShortcutRegistry {}
 
+struct ComponentBindings(Vec<KeyBinding>);
+
+impl gpui::Global for ComponentBindings {}
+
+pub fn capture_component_bindings(cx: &mut App) {
+    let bindings = cx.key_bindings().borrow().bindings().cloned().collect();
+    cx.set_global(ComponentBindings(bindings));
+}
+
+pub fn rebind_keys(bindings: Vec<KeyBinding>, cx: &mut App) {
+    let components = cx.global::<ComponentBindings>().0.clone();
+    cx.clear_key_bindings();
+    cx.bind_keys(components);
+    cx.bind_keys(bindings);
+}
+
 impl ShortcutRegistry {
     pub fn chord_label(&self, id: &str) -> Option<SharedString> {
         let entry = self.entries.iter().find(|entry| entry.id == id)?;

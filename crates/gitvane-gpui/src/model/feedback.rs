@@ -74,6 +74,7 @@ pub enum FeedbackPending {
 pub struct FeedbackForm {
     anonymous: bool,
     email: String,
+    remembered_email: String,
     summary: String,
     description: String,
     kinds: Vec<FeedbackKind>,
@@ -89,6 +90,7 @@ impl Default for FeedbackForm {
         Self {
             anonymous: true,
             email: String::new(),
+            remembered_email: String::new(),
             summary: String::new(),
             description: String::new(),
             kinds: Vec::new(),
@@ -137,7 +139,19 @@ impl FeedbackForm {
         self.anonymous = !self.anonymous;
         if self.anonymous {
             self.email.clear();
+        } else if self.email.is_empty() {
+            self.email.clone_from(&self.remembered_email);
         }
+    }
+
+    pub fn remember_email(&mut self, email: String) {
+        if email.len() <= FeedbackField::Email.limit() {
+            self.remembered_email = email;
+        }
+    }
+
+    pub fn sent_email(&self) -> Option<&str> {
+        (!self.anonymous).then_some(self.email.as_str())
     }
 
     pub fn email_invalid(&self) -> bool {
@@ -290,8 +304,10 @@ impl FeedbackForm {
     pub fn clear_draft(&mut self) {
         let kinds = std::mem::take(&mut self.kinds);
         let kind = self.kind;
+        let remembered_email = std::mem::take(&mut self.remembered_email);
         *self = Self::default();
         self.kinds = kinds;
         self.kind = kind;
+        self.remembered_email = remembered_email;
     }
 }

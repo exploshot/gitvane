@@ -504,6 +504,12 @@ pub struct WorktreeSettings {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct FeedbackSettings {
+    pub last_email: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
@@ -521,6 +527,8 @@ pub struct AppSettings {
     pub sandboxing: SandboxingSettings,
     #[serde(default)]
     pub worktrees: WorktreeSettings,
+    #[serde(default)]
+    pub feedback: FeedbackSettings,
 }
 
 pub const MAX_SCRATCH_ROOT_PATH_BYTES: usize = 4096;

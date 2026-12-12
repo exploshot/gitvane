@@ -11,6 +11,7 @@ use std::env::VarError;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
+use workspace_runtime::presence::PresenceHost;
 use workspace_runtime::team_document_sync::{
     PeerDocumentReplica, TeamDocumentSyncRequest, peer_ref_name,
 };
@@ -75,12 +76,11 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             Ok(Output::new(SYNC_COMMAND, &outcome, text)?.with_warning(warning))
         }
         TeamDocumentCommand::Serve => {
-            let (replica, endpoint) = bind(target).await?;
-            let replica = Arc::new(replica);
+            let (replica, presence, endpoint) = bind(target).await?;
             let (announcement, text) = announce(&endpoint);
             eprintln!("{text}");
             let ended = tokio::select! {
-                served = endpoint.serve(replica) => served,
+                served = endpoint.serve(Arc::new(replica), presence) => served,
                 interrupt = tokio::signal::ctrl_c() => {
                     interrupt.map_err(|error| Error::Ipc { detail: error.to_string() })
                 }
@@ -90,7 +90,7 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
             Ok(Output::new(SERVE_COMMAND, &announcement, text)?)
         }
         TeamDocumentCommand::SyncPeer { document, peer, address } => {
-            let (replica, endpoint) = bind(target).await?;
+            let (replica, _, endpoint) = bind(target).await?;
             let synced = async {
                 let routes = peer_routes(&replica.0, peer.as_deref(), &address)?;
                 Ok::<_, Error>(endpoint.sync_peers(&replica, &document, &routes).await)
@@ -166,7 +166,7 @@ fn peer_routes(
     Ok(vec![(device, known)])
 }
 
-struct IrohReplica(PeerDocumentReplica);
+struct IrohReplica(Arc<PeerDocumentReplica>);
 
 impl TeamDocumentReplica for IrohReplica {
     async fn converge(
@@ -182,8 +182,10 @@ impl TeamDocumentReplica for IrohReplica {
     }
 }
 
-async fn bind(target: &Target) -> Result<(IrohReplica, TeamDocumentEndpoint), Failure> {
-    let replica = target.local()?.peer_document_replica()?;
+async fn bind(
+    target: &Target,
+) -> Result<(IrohReplica, Arc<PresenceHost>, TeamDocumentEndpoint), Failure> {
+    let replica = Arc::new(target.local()?.peer_document_replica()?);
     let relay = match std::env::var(TEAM_RELAY_URL_ENV) {
         Ok(url) => Some(url),
         Err(VarError::NotPresent) => None,
@@ -192,7 +194,10 @@ async fn bind(target: &Target) -> Result<(IrohReplica, TeamDocumentEndpoint), Fa
         }
     };
     let endpoint = TeamDocumentEndpoint::bind(replica.key(), relay.as_deref()).await?;
-    Ok((IrohReplica(replica), endpoint))
+    let trusted = Arc::clone(&replica);
+    let presence =
+        Arc::new(PresenceHost::new(replica.key().device_id(), move || trusted.trusted_devices()));
+    Ok((IrohReplica(replica), presence, endpoint))
 }
 
 fn skipped_warning(

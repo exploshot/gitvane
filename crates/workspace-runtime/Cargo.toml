@@ -35,6 +35,7 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
 team-docs = { workspace = true }
+loro = { workspace = true }
 getrandom = { workspace = true }
 
 [dev-dependencies]

@@ -31,6 +31,16 @@ pub use threads::{
     PostBackRequest, ProviderThread, ThreadComment, ThreadDocument, ThreadOrigin, ThreadRecord,
 };
 
+pub const MAX_PRESENCE_PAYLOAD_BYTES: usize = 4096;
+
+pub trait PresenceExchange: Send + Sync + 'static {
+    fn trusted_devices(&self) -> shared_errors::Result<Vec<String>>;
+    fn outgoing(&self, document: &str) -> shared_errors::Result<Option<Vec<u8>>>;
+    fn reply(&self, document: &str) -> shared_errors::Result<Vec<u8>>;
+    fn receive(&self, document: &str, from: &DeviceId, payload: &[u8])
+    -> shared_errors::Result<()>;
+}
+
 const NODES: &str = "nodes";
 const EDGES: &str = "edges";
 const EDGE_SEPARATOR: &str = "->";

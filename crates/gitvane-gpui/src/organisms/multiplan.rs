@@ -8,8 +8,8 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
-    SurfaceVariant, TextEditHandler, TooltipExt, badge, button, count_badge, heading, icon_button,
-    inline_row, input_field, meta_text, muted_text, press, press_if, secondary_button,
+    SurfaceVariant, TextEditHandler, TooltipExt, avatar, badge, button, count_badge, heading,
+    icon_button, inline_row, input_field, meta_text, muted_text, press, press_if, secondary_button,
     skeleton_line, surface, text_input, toggle, value_slider,
 };
 use crate::copy;
@@ -19,20 +19,20 @@ use crate::element_ids::{
     MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
     MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX,
     MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NODE_PREFIX,
-    MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX,
-    MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID,
-    MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID,
-    MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX,
-    MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID,
-    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
-    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
-    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
-    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
+    MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
+    MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
+    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
+    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
+    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
+    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
+    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
+    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
     MultiplanGraphNodeView, MultiplanGraphView, MultiplanLens, MultiplanLoad, MultiplanPopover,
-    MultiplanQueueRow, MultiplanTab, Rect, WindowField, stack_label,
+    MultiplanQueueRow, MultiplanTab, Rect, WindowField, initials, stack_label,
 };
 use crate::molecules::{
     DropdownAlign, FlowNodeCard, centred_empty_state, dropdown_host, flow_node_card,
@@ -122,6 +122,15 @@ fn goal_line(tab: &MultiplanTab, on: &Act) -> Div {
     ))
 }
 
+fn presence_avatars(names: &[String]) -> Div {
+    inline_row().gap_1().flex_none().children(names.iter().map(|name| {
+        div()
+            .id(prefixed_id(MULTIPLAN_PRESENCE_PREFIX, name))
+            .child(avatar(initials(name), theme::MULTIPLAN_PRESENCE_AVATAR_PX))
+            .hint(name.clone())
+    }))
+}
+
 fn programme_page(
     view: &MultiplanAnalysisView,
     tab: &MultiplanTab,
@@ -154,6 +163,7 @@ fn programme_page(
                 .debug_selector(|| MULTIPLAN_TOTALS_SELECTOR.to_owned())
                 .child(muted_text(view.totals.clone())),
         )
+        .child(presence_avatars(tab.present()))
         .child(
             div()
                 .flex_1()

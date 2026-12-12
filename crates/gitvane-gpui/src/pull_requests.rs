@@ -72,7 +72,7 @@ use crate::copy;
 use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
 };
-use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
+use crate::runtime::{PresenceRuntime, PresenceTick, RepositoryRuntime, RuntimeFuture, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
@@ -199,12 +199,15 @@ pub struct PullRequestRuntime {
     poll_wake: Arc<Notify>,
     interactive_wake: Arc<AtomicBool>,
     repositories: Option<RepositoryRuntime>,
+    presence: Arc<PresenceRuntime>,
 }
 
 impl PullRequestRuntime {
     pub fn new(handle: Handle, environment: Arc<ProviderEnvironment>) -> Self {
         let (sink, changes) = PrInboxWatchSink::channel();
         let (events, refreshes) = unbounded_channel();
+        let presence =
+            Arc::new(PresenceRuntime::new(handle.clone(), Arc::clone(environment.store())));
         Self {
             handle,
             environment,
@@ -215,7 +218,12 @@ impl PullRequestRuntime {
             poll_wake: Arc::new(Notify::new()),
             interactive_wake: Arc::new(AtomicBool::new(false)),
             repositories: None,
+            presence,
         }
+    }
+
+    pub fn presence_tick(&self, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
+        self.presence.tick(programme)
     }
 
     pub fn with_repositories(mut self, repositories: RepositoryRuntime) -> Self {

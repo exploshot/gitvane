@@ -172,6 +172,8 @@ mod ownership_gaps;
 mod path_probe;
 #[path = "../pr_flow_insights.rs"]
 mod pr_flow_insights;
+#[path = "../presence_trust.rs"]
+mod presence_trust;
 #[path = "../preview.rs"]
 mod preview;
 #[path = "../preview_configuration.rs"]

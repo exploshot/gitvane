@@ -11928,6 +11928,7 @@ dependencies = [
  "glob",
  "jiff",
  "libc",
+ "loro",
  "notify 7.0.0",
  "rustix",
  "serde",

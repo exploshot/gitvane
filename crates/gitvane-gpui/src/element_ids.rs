@@ -389,6 +389,7 @@ pub const MULTIPLAN_STACK_REPOSITORY_PREFIX: &str = "multiplan-stack-repository-
 pub const MULTIPLAN_STACK_CHOICE_PREFIX: &str = "multiplan-stack-choice-";
 pub const MULTIPLAN_LENS_PREFIX: &str = "multiplan-lens-";
 pub const MULTIPLAN_NODE_PREFIX: &str = "multiplan-node-";
+pub const MULTIPLAN_PRESENCE_PREFIX: &str = "multiplan-presence-";
 pub const MULTIPLAN_DEPENDS_LINK_PREFIX: &str = "multiplan-depends-";
 pub const MULTIPLAN_UNBLOCKS_LINK_PREFIX: &str = "multiplan-unblocks-";
 pub const MULTIPLAN_CLOSE_ID: &str = "multiplan-close";

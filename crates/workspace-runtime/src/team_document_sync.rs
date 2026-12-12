@@ -305,26 +305,32 @@ impl PeerDocumentReplica {
     }
 
     pub fn peer_routes(&self) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
-        let own = self.key.device_id();
-        let mut stored = store::team_peer_addresses(&self.store)?;
-        let mut routes = Vec::new();
-        for device in store::list_trusted_devices(&self.store)? {
-            let id = team_docs::DeviceId::from_hex(&device)?;
-            if id == own {
-                continue;
-            }
-            let addresses = stored
-                .remove(&device)
-                .into_iter()
-                .flatten()
-                .map(|address| {
-                    address.parse::<SocketAddr>().map_err(|_| Error::TeamDocument {
-                        reason: shared_errors::TeamDocumentRejection::Decode,
-                    })
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            routes.push((id, addresses));
-        }
-        Ok(routes)
+        peer_routes(&self.store, self.key.device_id())
     }
+}
+
+pub fn peer_routes(
+    store: &store::SqlStore,
+    own: team_docs::DeviceId,
+) -> Result<Vec<(team_docs::DeviceId, Vec<SocketAddr>)>, Error> {
+    let mut stored = store::team_peer_addresses(store)?;
+    let mut routes = Vec::new();
+    for device in store::list_trusted_devices(store)? {
+        let id = team_docs::DeviceId::from_hex(&device)?;
+        if id == own {
+            continue;
+        }
+        let addresses = stored
+            .remove(&device)
+            .into_iter()
+            .flatten()
+            .map(|address| {
+                address.parse::<SocketAddr>().map_err(|_| Error::TeamDocument {
+                    reason: shared_errors::TeamDocumentRejection::Decode,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        routes.push((id, addresses));
+    }
+    Ok(routes)
 }

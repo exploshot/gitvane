@@ -75,6 +75,7 @@ pub mod overlap_watch;
 pub mod ownership_gaps;
 pub mod path_probe;
 pub mod pr_flow_insights;
+pub mod presence;
 pub mod preview;
 pub mod preview_adapter;
 pub mod preview_configuration;

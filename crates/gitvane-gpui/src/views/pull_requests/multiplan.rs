@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{AnyElement, AsyncApp, Context, KeyDownEvent, WeakEntity, Window};
 use shared_errors::{Error, Result};
@@ -21,8 +23,12 @@ use crate::organisms::{CanvasAction, pan_zoom_action, revision_scrubber};
 use crate::pull_requests::{
     OfflineSet, PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
 };
+use crate::runtime::PresenceTick;
 
 const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
+const PROGRAMME_PRESENCE_GROUP: &str = "programme-presence";
+const PROGRAMME_SERVE_GROUP: &str = "programme-presence-serve";
+const PRESENCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
 
 tracked_view!(PullRequestPanel);
 
@@ -896,6 +902,57 @@ impl PullRequestPanel {
                 messages.push(copy::MULTIPLAN_CYCLE_FOUND, Some(cycle), cx)
             });
         }
+    }
+
+    pub(super) fn drive_presence(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(PRESENCE_TICK_INTERVAL).await;
+                let Some(panel) = this.upgrade() else {
+                    break;
+                };
+                let (runtime, programme) = panel.update(cx, |panel, _| {
+                    (Arc::clone(&panel.runtime), panel.multiplan.current().map(str::to_owned))
+                });
+                let tick = runtime.presence_tick(programme).await;
+                panel.update(cx, |panel, cx| panel.apply_presence(tick, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_presence(&mut self, tick: Result<PresenceTick>, cx: &mut Context<Self>) {
+        let (names, serve_failure, peer_failures) = match tick {
+            Ok(tick) => (tick.names, tick.serve_failure, tick.peer_failures),
+            Err(error) => (Vec::new(), Some(error.to_string()), Vec::new()),
+        };
+        if self.multiplan.present() != names {
+            self.multiplan.set_present(names);
+            cx.notify();
+        }
+        let serve_key = MessageKey::bare(PROGRAMME_SERVE_GROUP, MessageKind::PresenceFailed);
+        let peer_key = MessageKey::bare(PROGRAMME_PRESENCE_GROUP, MessageKind::PresenceFailed);
+        self.messages.update(cx, |messages, cx| {
+            match serve_failure {
+                Some(detail) => messages.push_keyed(
+                    serve_key,
+                    copy::MULTIPLAN_PRESENCE_FAILED,
+                    Some(detail),
+                    cx,
+                ),
+                None => messages.dismiss_group(PROGRAMME_SERVE_GROUP, cx),
+            }
+            if peer_failures.is_empty() {
+                messages.dismiss_group(PROGRAMME_PRESENCE_GROUP, cx);
+            } else {
+                messages.push_keyed(
+                    peer_key,
+                    copy::MULTIPLAN_PRESENCE_FAILED,
+                    Some(peer_failures.join("\n")),
+                    cx,
+                );
+            }
+        });
     }
 
     fn report_summary_failure(&self, error: &Error, cx: &mut Context<Self>) {

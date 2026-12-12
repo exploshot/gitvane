@@ -175,7 +175,7 @@ serde_json = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-tokio = { workspace = true, features = ["sync", "time", "macros"] }
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
 unicode-segmentation = { workspace = true }
 workspace-runtime = { workspace = true }

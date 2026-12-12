@@ -1,10 +1,12 @@
 use git_engine::{SkippedTeamDocumentRef, publish_team_document, read_team_document_updates};
 use git2::{Repository, Signature};
-use providers::team_document_iroh::{Converged, TeamDocumentEndpoint, TeamDocumentReplica};
+use providers::team_document_iroh::{
+    Converged, PresenceExchange, TeamDocumentEndpoint, TeamDocumentReplica,
+};
 use shared_errors::{Result, TeamDocumentRejection};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use team_docs::{DeviceKey, GraphDocument, KeyVault};
+use team_docs::{DeviceId, DeviceKey, GraphDocument, KeyVault};
 
 const DOCUMENT: &str = "doc-1";
 const SERVER_NODE: &str = "server-node";
@@ -39,6 +41,24 @@ struct GitReplica {
 
 fn peer_ref(peer: u64) -> String {
     format!("{peer:016x}")
+}
+
+impl PresenceExchange for GitReplica {
+    fn trusted_devices(&self) -> Result<Vec<String>> {
+        Ok(self.trusted.clone())
+    }
+
+    fn outgoing(&self, _document: &str) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
+
+    fn reply(&self, _document: &str) -> Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+
+    fn receive(&self, _document: &str, _from: &DeviceId, _payload: &[u8]) -> Result<()> {
+        Ok(())
+    }
 }
 
 impl TeamDocumentReplica for GitReplica {
@@ -116,7 +136,7 @@ async fn iroh_round_trip_converges_both_repositories_and_reports_skipped_refs() 
     let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
     let serving = tokio::spawn({
         let server = Arc::clone(&server);
-        async move { server.serve(server_replica).await }
+        async move { server.serve(Arc::clone(&server_replica), server_replica).await }
     });
     let client = TeamDocumentEndpoint::bind(&client_key, None).await.unwrap();
 

@@ -188,6 +188,7 @@ use workspace_runtime::pull_request_offline::OfflineReport;
 
 mod branch_review;
 mod local_review;
+mod presence;
 mod pull_request_checkout;
 mod review_drafts;
 pub(crate) mod review_hotspots;
@@ -377,6 +378,8 @@ fn forward_page(
 ) -> Result<()> {
     pages.send(page).map_err(|_| Error::ReviewAnalysisCancelled)
 }
+
+pub use presence::{PresenceRuntime, PresenceTick};
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 pub type OpenedRepository = (PathBuf, Option<String>);

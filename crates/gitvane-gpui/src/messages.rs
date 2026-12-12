@@ -97,6 +97,7 @@ pub enum MessageKind {
     AgentRunFailed,
     RepositoryUnavailable,
     ProgrammeSummariesFailed,
+    PresenceFailed,
     AvatarFetchFailed,
     OwnershipUnavailable,
 }

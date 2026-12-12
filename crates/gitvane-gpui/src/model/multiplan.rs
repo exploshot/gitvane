@@ -779,6 +779,7 @@ pub struct MultiplanTab {
     wanted: Option<i64>,
     motion: Option<GraphMotion>,
     pub canvas: PanZoom,
+    present: Vec<String>,
 }
 
 impl Default for MultiplanTab {
@@ -822,6 +823,7 @@ impl Default for MultiplanTab {
             wanted: None,
             motion: None,
             canvas: PanZoom::with_fit_max(MULTIPLAN_FIT_MAX_SCALE),
+            present: Vec::new(),
         }
     }
 }
@@ -996,6 +998,14 @@ impl MultiplanTab {
 
     pub fn queue_collapsed(&self) -> bool {
         self.queue_collapsed
+    }
+
+    pub fn present(&self) -> &[String] {
+        &self.present
+    }
+
+    pub fn set_present(&mut self, names: Vec<String>) {
+        self.present = names;
     }
 
     pub fn deleting(&self) -> bool {

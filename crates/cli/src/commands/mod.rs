@@ -803,42 +803,43 @@ where
     }
     repo::validate_settings_target(&command, global)?;
     let command = match command {
-        Command::Layer { command } => return layer::run(command, global).await,
-        Command::Flow { command } => return flow::run(command, global).await,
-        Command::Checks { command } => return checks::run(command, global).await,
-        Command::Multiplan { command } => return multiplan::run(command, global).await,
+        Command::Layer { command } => return Box::pin(layer::run(command, global)).await,
+        Command::Flow { command } => return Box::pin(flow::run(command, global)).await,
+        Command::Checks { command } => return Box::pin(checks::run(command, global)).await,
+        Command::Multiplan { command } => return Box::pin(multiplan::run(command, global)).await,
         Command::Device { command } => return device::run(command),
-        Command::Account { command } => return account::run(command).await,
-        Command::Issue { command } => return issue::run(command, global).await,
-        Command::Feedback { command } => return feedback::run(command).await,
+        Command::Account { command } => return Box::pin(account::run(command)).await,
+        Command::Issue { command } => return Box::pin(issue::run(command, global)).await,
+        Command::Feedback { command } => return Box::pin(feedback::run(command)).await,
         Command::Store { command } => return storage::run(command),
         Command::Insights { command: insights::InsightsCommand::Prs } => {
-            return insights::prs(global).await;
+            return Box::pin(insights::prs(global)).await;
         }
         Command::Insights {
             command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
         } => {
-            return insights::activity_global(from_day, through_day, group_by, global).await;
+            return Box::pin(insights::activity_global(from_day, through_day, group_by, global))
+                .await;
         }
         Command::Preview { command } if !matches!(&command, preview::PreviewCommand::Mapping) => {
-            return preview::run(command, global).await;
+            return Box::pin(preview::run(command, global)).await;
         }
         Command::Pr { command } if command.detached() => {
-            return pr::run_global(command, global, mcp).await;
+            return Box::pin(pr::run_global(command, global, mcp)).await;
         }
         Command::Review { command } if command.detached() => {
-            return review::run_global(command, global).await;
+            return Box::pin(review::run_global(command, global)).await;
         }
         Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
-            return pr::run_resolve(global).await;
+            return Box::pin(pr::run_resolve(global)).await;
         }
-        Command::RemoteHost { command } => return remote_host::run(command).await,
+        Command::RemoteHost { command } => return Box::pin(remote_host::run(command)).await,
         Command::Remote { command: remote::RemoteCommand::Worker { command } } => {
-            return remote_worker::run(command, global).await;
+            return Box::pin(remote_worker::run(command, global)).await;
         }
-        Command::Clone { command } => return clone::run(command, global).await,
+        Command::Clone { command } => return Box::pin(clone::run(command, global)).await,
         Command::Repo { command } if repo::global(&command) => {
-            return repo::run_global(command, global).await;
+            return Box::pin(repo::run_global(command, global)).await;
         }
         Command::Settings { command } if global.repo.is_none() => {
             return repo::run_app_settings(command);
@@ -848,13 +849,13 @@ where
     if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
         &command
     {
-        return dependency::run_global(command.clone()).await;
+        return Box::pin(dependency::run_global(command.clone())).await;
     }
     if let Command::Insights { command: insights::InsightsCommand::Ci { number } } = &command {
-        return insights::run_ci(*number, global).await;
+        return Box::pin(insights::run_ci(*number, global)).await;
     }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
-        return agent::model(command.clone(), global).await;
+        return Box::pin(agent::model(command.clone(), global)).await;
     }
     if let Command::Agent { command: agent::AgentCommand::LaunchProfile { command } } = &command {
         if global.remote.is_some() || global.daemon.is_some() {
@@ -886,22 +887,23 @@ where
         if command.requires_repository() {
             let root = crate::data_dir::app_data_dir()?;
             let target = Target::open(global).await?;
-            let output =
-                async { agent_bus::run_scoped(command.clone(), target.local()?, &root).await }
-                    .await;
+            let output = async {
+                Box::pin(agent_bus::run_scoped(command.clone(), target.local()?, &root)).await
+            }
+            .await;
             let closed = target.close().await;
             return Failure::settle(output, closed);
         }
         if global.repo.is_some() {
             Target::open(global).await?.close().await?;
         }
-        return agent_bus::run(command.clone(), &crate::data_dir::app_data_dir()?).await;
+        return Box::pin(agent_bus::run(command.clone(), &crate::data_dir::app_data_dir()?)).await;
     }
     if let Command::Agent {
         command: agent::AgentCommand::Tool { command: agent_tool::ToolCommand::Scope { set } },
     } = &command
     {
-        return agent_tool::scope(*set, global).await;
+        return Box::pin(agent_tool::scope(*set, global)).await;
     }
     let insights_command = match &command {
         Command::Insights { command } => Some(command.clone()),
@@ -967,48 +969,48 @@ async fn dispatch(
     mcp: bool,
 ) -> Result<Output, Failure> {
     match command {
-        Command::Layer { command } => layer::run(command, global).await,
-        Command::Flow { command } => flow::run(command, global).await,
-        Command::Checks { command } => checks::run(command, global).await,
-        Command::Multiplan { command } => multiplan::run(command, global).await,
+        Command::Layer { command } => Box::pin(layer::run(command, global)).await,
+        Command::Flow { command } => Box::pin(flow::run(command, global)).await,
+        Command::Checks { command } => Box::pin(checks::run(command, global)).await,
+        Command::Multiplan { command } => Box::pin(multiplan::run(command, global)).await,
         Command::Device { command } => device::run(command),
         Command::Insights { command: insights::InsightsCommand::Ci { number } } => {
-            insights::run_ci(number, global).await
+            Box::pin(insights::run_ci(number, global)).await
         }
         Command::Insights {
             command:
                 command @ (insights::InsightsCommand::Hotspots { .. }
                 | insights::InsightsCommand::Owners { .. }
                 | insights::InsightsCommand::Coupling { .. }),
-        } => insights::run_history(command, target).await,
-        Command::Dependency { command } => dependency::run(command, target).await,
-        Command::Account { command } => account::run(command).await,
-        Command::Issue { command } => issue::run(command, global).await,
-        Command::Feedback { command } => feedback::run(command).await,
+        } => Box::pin(insights::run_history(command, target)).await,
+        Command::Dependency { command } => Box::pin(dependency::run(command, target)).await,
+        Command::Account { command } => Box::pin(account::run(command)).await,
+        Command::Issue { command } => Box::pin(issue::run(command, global)).await,
+        Command::Feedback { command } => Box::pin(feedback::run(command)).await,
         Command::Store { command } => storage::run(command),
         Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }
         Command::Agent { command } => Box::pin(agent::run(command, target, global.json)).await,
-        Command::Job { command } => job::run(command, target).await,
-        Command::Repo { command } => repo::run(command, target).await,
+        Command::Job { command } => Box::pin(job::run(command, target)).await,
+        Command::Repo { command } => Box::pin(repo::run(command, target)).await,
         Command::Settings { command } => {
             command.require_repository_scope()?;
-            repo::run(repo::RepoCommand::Settings { command }, target).await
+            Box::pin(repo::run(repo::RepoCommand::Settings { command }, target)).await
         }
-        Command::Pr { command } => pr::run(command, target).await,
+        Command::Pr { command } => Box::pin(pr::run(command, target)).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
-            preview::run_mapping(target).await
+            Box::pin(preview::run_mapping(target)).await
         }
-        Command::Preview { command } => preview::run(command, global).await,
-        Command::Review { command } => review::run(command, target, global).await,
-        Command::Git { command } => git::run(command, target, mcp).await,
+        Command::Preview { command } => Box::pin(preview::run(command, global)).await,
+        Command::Review { command } => Box::pin(review::run(command, target, global)).await,
+        Command::Git { command } => Box::pin(git::run(command, target, mcp)).await,
         Command::Schema => schema::run(),
-        Command::Status { short } => status::run(target, short).await,
-        Command::Worktree { command } => worktree::run(command, target, placement).await,
-        Command::Submodule { command } => submodule::run(command, target, mcp).await,
-        Command::Subtree { command } => subtree::run(command, target, mcp).await,
-        Command::BranchReview { command } => branch_review::run(command, target).await,
+        Command::Status { short } => Box::pin(status::run(target, short)).await,
+        Command::Worktree { command } => Box::pin(worktree::run(command, target, placement)).await,
+        Command::Submodule { command } => Box::pin(submodule::run(command, target, mcp)).await,
+        Command::Subtree { command } => Box::pin(subtree::run(command, target, mcp)).await,
+        Command::BranchReview { command } => Box::pin(branch_review::run(command, target)).await,
         Command::TeamDocument { command } => Box::pin(team_document::run(command, target)).await,
         Command::Log {
             limit,
@@ -1070,7 +1072,7 @@ async fn dispatch(
                     }
                     .into());
                 }
-                return log::follow(target, &path).await;
+                return Box::pin(log::follow(target, &path)).await;
             }
             log::run(
                 target,
@@ -1091,27 +1093,29 @@ async fn dispatch(
             )
             .await
         }
-        Command::Changelog { range } => changelog::run(target, &range).await,
-        Command::Blame { path, rev } => log::blame(target, &path, rev.as_deref()).await,
+        Command::Changelog { range } => Box::pin(changelog::run(target, &range)).await,
+        Command::Blame { path, rev } => Box::pin(log::blame(target, &path, rev.as_deref())).await,
         Command::LsFiles { rev, nul, pathspecs } => {
-            ls_files::run(target, rev, pathspecs, nul).await
+            Box::pin(ls_files::run(target, rev, pathspecs, nul)).await
         }
         Command::CatFile { kind_only, object, .. } => {
-            cat_file::run(target, object, kind_only).await
+            Box::pin(cat_file::run(target, object, kind_only)).await
         }
         Command::LsTree { rev, path, recursive, name_only } => {
-            ls_tree::run(target, rev, path, recursive, name_only).await
+            Box::pin(ls_tree::run(target, rev, path, recursive, name_only)).await
         }
-        Command::Archive { rev, format, output } => archive::run(target, rev, format, output).await,
+        Command::Archive { rev, format, output } => {
+            Box::pin(archive::run(target, rev, format, output)).await
+        }
         Command::Grep { pattern, rev, pathspecs } => {
-            grep::run(target, pattern, rev, pathspecs).await
+            Box::pin(grep::run(target, pattern, rev, pathspecs)).await
         }
-        Command::RevParse { revision } => revision::rev_parse(target, &revision).await,
+        Command::RevParse { revision } => Box::pin(revision::rev_parse(target, &revision)).await,
         Command::MergeBase { ancestor, descendant, .. } => {
-            revision::is_ancestor(target, &ancestor, &descendant).await
+            Box::pin(revision::is_ancestor(target, &ancestor, &descendant)).await
         }
         Command::Show { revision, no_patch, stat } => {
-            show::run(target, &revision, no_patch, stat).await
+            Box::pin(show::run(target, &revision, no_patch, stat)).await
         }
         Command::Graph { command: Some(command), limit, cursor, solo_ref, hidden_ref, pinned } => {
             if limit.is_some()
@@ -1125,21 +1129,21 @@ async fn dispatch(
                 }
                 .into());
             }
-            graph::run_subcommand(target, command).await
+            Box::pin(graph::run_subcommand(target, command)).await
         }
         Command::Graph { command: None, limit, cursor, solo_ref, hidden_ref, pinned } => {
-            graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned).await
+            Box::pin(graph::run(target, limit, cursor, solo_ref, hidden_ref, pinned)).await
         }
-        Command::History { command } => history::run(command, target).await,
+        Command::History { command } => Box::pin(history::run(command, target)).await,
         Command::Insights {
             command: insights::InsightsCommand::Activity { from_day, through_day, group_by },
-        } => insights::activity(from_day, through_day, group_by, target).await,
+        } => Box::pin(insights::activity(from_day, through_day, group_by, target)).await,
         Command::Insights { command: insights::InsightsCommand::Prs } => {
-            insights::prs(global).await
+            Box::pin(insights::prs(global)).await
         }
-        Command::Insights { command } => insights::run(command, target).await,
+        Command::Insights { command } => Box::pin(insights::run(command, target)).await,
         Command::Diff { staged, commit, range, hunks: true, paths, literal_path_count, .. } => {
-            diff::hunks(target, staged, commit, range, paths, literal_path_count).await
+            Box::pin(diff::hunks(target, staged, commit, range, paths, literal_path_count)).await
         }
         Command::Diff {
             staged,
@@ -1169,32 +1173,33 @@ async fn dispatch(
             )
             .await
         }
-        Command::Remote { command } => remote::run(command, target).await,
-        Command::RemoteHost { command } => remote_host::run(command).await,
-        Command::Clone { command } => clone::run(command, global).await,
-        Command::Branch { command } => branch::run(command, target).await,
-        Command::Checkout { args } => checkout::run(target, args).await,
-        Command::Tag { command } => tag::run(command, target).await,
-        Command::Bundle { command } => bundle::run(command, target).await,
-        Command::Ref { command } => refs::run(command, target).await,
-        Command::Stash { command } => stash::run(command, target).await,
+        Command::Remote { command } => Box::pin(remote::run(command, target)).await,
+        Command::RemoteHost { command } => Box::pin(remote_host::run(command)).await,
+        Command::Clone { command } => Box::pin(clone::run(command, global)).await,
+        Command::Branch { command } => Box::pin(branch::run(command, target)).await,
+        Command::Checkout { args } => Box::pin(checkout::run(target, args)).await,
+        Command::Tag { command } => Box::pin(tag::run(command, target)).await,
+        Command::Bundle { command } => Box::pin(bundle::run(command, target)).await,
+        Command::Ref { command } => Box::pin(refs::run(command, target)).await,
+        Command::Stash { command } => Box::pin(stash::run(command, target)).await,
         Command::Stage { args, all, update, exact, force, intent_to_add } => {
-            stage::stage(args, all, update, exact, force, intent_to_add, target).await
+            Box::pin(stage::stage(args, all, update, exact, force, intent_to_add, target)).await
         }
-        Command::Unstage { args, exact } => stage::unstage(args, exact, target).await,
-        Command::Restore { paths, yes } => stage::restore(paths, yes, target).await,
-        Command::Commit { args } => commit::run(args, target).await,
-        Command::Reset { args } => reset::reset(args, target).await,
-        Command::Revert { args } => reset::revert(args, target).await,
-        Command::CherryPick { args } => cherry_pick::run(args, target).await,
-        Command::Rebase { command } => rebase::run(command, target).await,
-        Command::Conflicts { command } => conflicts::run(command, target).await,
+        Command::Unstage { args, exact } => Box::pin(stage::unstage(args, exact, target)).await,
+        Command::Restore { paths, yes } => Box::pin(stage::restore(paths, yes, target)).await,
+        Command::Commit { args } => Box::pin(commit::run(args, target)).await,
+        Command::Reset { args } => Box::pin(reset::reset(args, target)).await,
+        Command::Revert { args } => Box::pin(reset::revert(args, target)).await,
+        Command::CherryPick { args } => Box::pin(cherry_pick::run(args, target)).await,
+        Command::Rebase { command } => Box::pin(rebase::run(command, target)).await,
+        Command::Conflicts { command } => Box::pin(conflicts::run(command, target)).await,
         Command::Fetch { remote_name, prune, no_tags, token } => {
-            transport::fetch(target, remote_name, prune, no_tags, &token).await
+            Box::pin(transport::fetch(target, remote_name, prune, no_tags, &token)).await
         }
-        Command::Pull { policy, token } => transport::pull(target, policy, &token).await,
+        Command::Pull { policy, token } => Box::pin(transport::pull(target, policy, &token)).await,
         Command::Push { all_remotes: true, expected_remote_oid, no_verify, token, .. } => {
-            transport::push_all_remotes(target, expected_remote_oid, no_verify, &token).await
+            Box::pin(transport::push_all_remotes(target, expected_remote_oid, no_verify, &token))
+                .await
         }
         Command::Push {
             remote_name,
@@ -1208,10 +1213,10 @@ async fn dispatch(
         } => {
             let options =
                 transport::PushOptions { set_upstream, delete, expected_remote_oid, no_verify };
-            transport::push(target, remote_name, branch, options, &token).await
+            Box::pin(transport::push(target, remote_name, branch, options, &token)).await
         }
-        Command::Merge { command } => merge::run(target, command).await,
-        Command::Lease { command } => lease::run(command, target, global).await,
-        Command::Stack { command } => stack::run(command, target).await,
+        Command::Merge { command } => Box::pin(merge::run(target, command)).await,
+        Command::Lease { command } => Box::pin(lease::run(command, target, global)).await,
+        Command::Stack { command } => Box::pin(stack::run(command, target)).await,
     }
 }

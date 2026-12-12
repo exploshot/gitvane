@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+use std::sync::Arc;
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::provider_commands::ReferenceUrls;

@@ -20,7 +20,9 @@ use gitvane_gpui::model::{
     LocalPullRequestForm, OfflineMarks, PrDensity, PullRequestCardState, PullRequestFilter,
     RepositoryPullRequestsBody, RepositoryPullRequestsModel,
 };
-use gitvane_gpui::organisms::{RepositoryPullRequestsView, repository_pull_requests_panel};
+use gitvane_gpui::organisms::{
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
+};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::{
     OpenShortcuts, Platform, ShortcutRegistry, ZoomIn, capture_component_bindings,
@@ -41,9 +43,10 @@ use shared_types::pull_request_inbox::{
 };
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
 use store::{
-    CommitOid, CredentialReference, PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderHost,
-    ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RECORD_ID_LENGTH, RecordId,
-    SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind, WORKER_QUEUE_CAPACITY,
+    CommitOid, CredentialReference, HeadReconciliation, PULL_REQUEST_LIST_LIMIT,
+    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
+    PullRequestState, RECORD_ID_LENGTH, RecordId, SHORT_OID_LENGTH, SqlStore, StoredDeployment,
+    StoredProviderKind, WORKER_QUEUE_CAPACITY,
 };
 use tokio::runtime::Runtime;
 use tokio::task::JoinSet;
@@ -244,7 +247,8 @@ impl Render for ListHost {
             offline: &self.offline,
             branches: Vec::new(),
         };
-        let panel = repository_pull_requests_panel(&view, div(), &Rc::new(|_, _| {}));
+        let handler: RepositoryPullRequestsHandler = Rc::new(|_, _| {});
+        let panel = repository_pull_requests_panel(&view, div(), &handler);
         let list =
             div().flex().flex_col().flex_1().min_w_0().min_h_0().child(panel.flex_1().min_h_0());
         div().size_full().flex().flex_col().child(div().flex().flex_1().min_h_0().child(list))
@@ -378,7 +382,7 @@ async fn seed_repository_beyond_the_list_cap(
     let records: Vec<_> = (1..=count)
         .map(|number| cached_pull_request(head, i32::try_from(number).expect("number")))
         .collect();
-    let mut writes = JoinSet::new();
+    let mut writes: JoinSet<shared_errors::Result<HeadReconciliation>> = JoinSet::new();
     let mut written = 0;
     for record in records.iter().cloned() {
         if writes.len() >= WRITES_IN_FLIGHT {

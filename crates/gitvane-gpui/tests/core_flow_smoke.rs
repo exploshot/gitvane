@@ -57,7 +57,7 @@ const SHORT_WINDOW_HEIGHT_PX: f32 = 300.0;
 const WHEEL_STEP_PX: f32 = 400.0;
 const MAX_WHEEL_STEPS: usize = 400;
 const LIST_PULL_REQUESTS: i32 = 300;
-const LIST_PAGE_SIZE: usize = 500;
+const LIST_PAGE_SIZE: u32 = 500;
 
 const CACHED_PULL_REQUESTS: usize = 5_000;
 const COMMENT_THREAD_LENGTH: usize = 250;

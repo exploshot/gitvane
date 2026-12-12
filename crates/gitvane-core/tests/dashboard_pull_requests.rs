@@ -33,6 +33,10 @@ const GITLAB_WEB: &str = "https://gitlab.com";
 const GITHUB_REPOSITORY: &str = "owner/repository";
 const GITLAB_REPOSITORY: &str = "group/subgroup/repository";
 const GITHUB_PULL_URL: &str = "https://github.com/owner/repository/pull/7";
+const SELF_HOSTED_GITLAB_HOST: &str = "git.example.test";
+const SELF_HOSTED_GITLAB_CONNECTION: &str = "self-hosted-gitlab-connection";
+const SELF_HOSTED_MERGE_URL: &str =
+    "https://git.example.test/group/subgroup/repository/-/merge_requests/7";
 const GITLAB_MERGE_URL: &str = "https://gitlab.com/group/subgroup/repository/-/merge_requests/7";
 const PULL_REQUEST_NUMBER: i32 = 7;
 const UPDATED_AT: i64 = 1_700_000_000;
@@ -433,6 +437,34 @@ fn row_from_an_unavailable_account_has_no_login_or_web_url() {
     assert!(matches!(rows[0].account, DashboardPullRequestAccount::Unavailable { .. }));
     assert_eq!(rows[0].number, u64::try_from(PULL_REQUEST_NUMBER).expect("number"));
     assert_eq!(rows[0].inbox_row.connection_id, UNAVAILABLE_CONNECTION);
+}
+
+#[test]
+fn unavailable_self_hosted_gitlab_row_links_to_its_merge_request_through_a_sibling_account() {
+    let mut sibling = account(SELF_HOSTED_GITLAB_CONNECTION, ProviderKind::GitLab, GITLAB_LOGIN);
+    sibling.deployment = ProviderDeployment::SelfHosted;
+    sibling.api_origin = format!("https://{SELF_HOSTED_GITLAB_HOST}/api/v4");
+    sibling.web_origin = format!("https://{SELF_HOSTED_GITLAB_HOST}");
+    let mut accounts = listing(vec![sibling]);
+    accounts.unavailable.push(unavailable(UNAVAILABLE_CONNECTION));
+    let mut locked = row(UNAVAILABLE_CONNECTION, GITLAB_REPOSITORY, PULL_REQUEST_NUMBER, "locked");
+    locked.provider_kind = ProviderKind::GitLab;
+    locked.provider_host = SELF_HOSTED_GITLAB_HOST.to_owned();
+    let view = DashboardPullRequests::build(
+        page(PrInboxBucket::ReviewRequested, vec![locked], vec![complete(UNAVAILABLE_CONNECTION)]),
+        page(PrInboxBucket::Authored, Vec::new(), vec![complete(UNAVAILABLE_CONNECTION)]),
+        HiddenByFilter::NotFiltered,
+        &accounts,
+    )
+    .expect("dashboard view");
+    let rows = &view.groups[0].rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].account,
+        DashboardPullRequestAccount::Unavailable {
+            web_url: Some(SELF_HOSTED_MERGE_URL.to_owned())
+        }
+    );
 }
 
 #[test]

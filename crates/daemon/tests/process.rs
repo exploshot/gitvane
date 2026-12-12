@@ -1108,6 +1108,7 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
         diagnostic
     });
     let diagnostic = tokio::time::timeout(DEADLINE, diagnostic).await.unwrap().unwrap();
+    assert!(diagnostic.contains(CONNECTION_FAILURE), "{diagnostic}");
     let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
         UnixStream::connect(&socket).await.unwrap(),
         &AuthSecret::from_bytes(TOKEN),

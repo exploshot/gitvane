@@ -156,21 +156,6 @@ pub fn revert_change(
     Ok(ChangeSummary::of(&change, graph.is_reverted(change.id())))
 }
 
-pub fn edit_edge(
-    store: &SqlStore,
-    vault: &dyn KeyVault,
-    document: &str,
-    from: &str,
-    to: &str,
-    agent: Option<String>,
-    edit: EdgeEdit,
-) -> Result<ChangeSummary> {
-    let (graph, head) = load_log(store, document)?;
-    let key = local_device_key(store, vault)?;
-    let ops = edge_ops(&graph, from, to, edit)?;
-    sign_and_persist(store, &key, graph, head, document, agent, ops)
-}
-
 pub fn edit_existing_document_edge(
     store: &SqlStore,
     vault: &dyn KeyVault,

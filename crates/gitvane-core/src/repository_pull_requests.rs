@@ -269,7 +269,7 @@ async fn cache_unverified_candidate(
     candidate: &LinkedProviderRepository,
 ) -> Result<CandidateCheck> {
     if is_cached(environment, candidate).await? {
-        return Ok(CandidateCheck::Unchanged);
+        return Ok(CandidateCheck::Cached);
     }
     let listing = environment.provider().accounts().await?;
     let Some(account) = listing

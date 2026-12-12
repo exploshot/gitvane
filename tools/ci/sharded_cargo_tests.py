@@ -16,6 +16,7 @@ import rust_test_runner
 
 SNAPSHOT = Path(__file__).with_name('cargo_snapshot.py')
 EXCLUDED_PACKAGE = 'ngg'
+BINARY_TIMEOUT_SECONDS = 600
 WORKSPACE_ARGS = ('--locked', '--workspace', '--exclude', EXCLUDED_PACKAGE, '--no-fail-fast')
 LEASE_ARGS = ('--locked', '-p', 'workspace-runtime', '--features',
               'lease-test-support', '--test', 'workspace_runtime_integration',
@@ -462,7 +463,15 @@ def run_binary(binary, names, unprivileged, shard_env=None):
         try:
             result = subprocess.run(command, cwd=binary['cwd'], env=environment,
                                     text=True, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, check=False)
+                                    stderr=subprocess.STDOUT, check=False,
+                                    timeout=BINARY_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as error:
+            output = error.stdout or b''
+            if isinstance(output, bytes):
+                output = output.decode(errors='replace')
+            report_binary_failure(key, -9, [], output,
+                                  f'timed out after {BINARY_TIMEOUT_SECONDS}s')
+            return False, 0, 0, 0
         except OSError as error:
             print(f'{key}: failed to start: {error}; summary count 0; '
                   'last output lines:\n<none>', flush=True)

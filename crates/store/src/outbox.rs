@@ -13,7 +13,7 @@ use crate::error::store_failure;
 use crate::sql::{
     RecordId, ReviewDraftRecord,
     store::{
-        find_review_draft, list_pull_requests, list_review_drafts_for_pull_request,
+        find_review_draft, list_pull_request_identities, list_review_drafts_for_pull_request,
         stage_review_draft_transition,
     },
 };
@@ -358,9 +358,11 @@ impl SqlStore {
         self.read(move || {
             let snapshot = durable.snapshot()?;
             let mut entries = Vec::new();
-            for pull_request in list_pull_requests(&snapshot, &provider_repository_id)? {
-                for entry in pull_request_entries(&snapshot, pull_request.id.as_str())? {
-                    entries.push((pull_request.number, entry));
+            for (pull_request_id, number) in
+                list_pull_request_identities(&snapshot, &provider_repository_id)?
+            {
+                for entry in pull_request_entries(&snapshot, pull_request_id.as_str())? {
+                    entries.push((number, entry));
                 }
             }
             Ok(entries)

@@ -117,11 +117,13 @@ pub async fn read_stack_pull_request_facts(
         else {
             continue;
         };
-        let records = store.list_pull_requests(repository.id).await?;
-        let by_number: BTreeMap<i32, store::PullRequestRecord> =
-            records.into_iter().map(|record| (record.number, record)).collect();
         for (index, number) in rows {
-            let Some(record) = by_number.get(&number) else { continue };
+            let Some(record) = store
+                .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
+                .await?
+            else {
+                continue;
+            };
             let row = summaries.get_mut(index).ok_or_else(|| Error::Validation {
                 reason: "stack branch summary index is missing".to_string(),
             })?;

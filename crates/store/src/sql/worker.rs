@@ -2526,6 +2526,17 @@ impl SqlStore {
             .await
     }
 
+    pub async fn list_pull_request_identities(
+        &self,
+        provider_repository_id: RecordId,
+    ) -> Result<Vec<(RecordId, i32)>> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            store::list_pull_request_identities(&durable.snapshot()?, &provider_repository_id)
+        })
+        .await
+    }
+
     pub async fn list_open_pull_request_numbers(
         &self,
         provider_repository_id: RecordId,

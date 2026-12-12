@@ -166,13 +166,15 @@ impl RemoteSession for FakeSession {
                         updates: Vec::new(),
                     }),
                 ))),
-                Probe::TransportPending => {
+                Probe::TransportPending
+                    if matches!(operation, RepositoryOperation::Transport(_)) =>
+                {
                     cancellation.cancelled().await;
                     Ok(success(RepositoryResult::Transport(TransportResult::Pull(daemon_pull()))))
                 }
-                Probe::ChangeToken => Ok(success(RepositoryResult::Read(ReadResult::ChangeToken(
-                    CHANGE_TOKEN.to_owned(),
-                )))),
+                Probe::ChangeToken | Probe::TransportPending => Ok(success(
+                    RepositoryResult::Read(ReadResult::ChangeToken(CHANGE_TOKEN.to_owned())),
+                )),
                 Probe::Refused => Ok(refusal()),
                 Probe::PeerClosed => Err(Error::RemotePeerClosed),
             }

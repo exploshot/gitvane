@@ -1,6 +1,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingId {
     RestoreSessionOnLaunch,
+    FeedbackEmail,
     Density,
     Theme,
     Accent,
@@ -49,6 +50,7 @@ impl SettingId {
     pub const fn key(self) -> &'static str {
         match self {
             Self::RestoreSessionOnLaunch => "general.restoreSessionOnLaunch",
+            Self::FeedbackEmail => "feedback.lastEmail",
             Self::Density => "appearance.density",
             Self::Theme => "appearance.theme",
             Self::Accent => "appearance.accent",

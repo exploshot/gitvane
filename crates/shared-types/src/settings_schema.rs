@@ -292,6 +292,7 @@ const CLI_OPTIONS: &[SettingChoice] = &[Codex, ClaudeCode];
 #[rustfmt::skip]
 pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global(SettingId::RestoreSessionOnLaunch, General, Toggle),
+    SettingDescriptor::global(SettingId::FeedbackEmail, General, Text),
     SettingDescriptor::global(SettingId::Density, Appearance, choice(&[Compact, Comfortable, Spacious])),
     SettingDescriptor::global(SettingId::Theme, Appearance, choice(&[System, Light, Dark])),
     SettingDescriptor::global(SettingId::Accent, Appearance, choice(&[Violet, Blue, Teal, Rose, Amber])),

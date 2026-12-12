@@ -5676,6 +5676,10 @@ async fn follow(
             return;
         }
     };
+    let Some(entity) = view.upgrade() else {
+        return;
+    };
+    entity.update(cx, |view, cx| view.schedule_watch_refresh(cx));
     while let Some(event) = watch.events.recv().await {
         let Some(entity) = view.upgrade() else {
             break;

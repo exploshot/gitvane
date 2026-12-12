@@ -13,7 +13,7 @@ use shared_types::{PR_INBOX_LIST_LIMIT, PrQueryState, PrTeamMembershipStatus};
 
 use crate::pr_fact_refresh::FactRefreshEmitter;
 use crate::provider_commands::{
-    account_instance, change_request_browser_url, repository_browser_url,
+    account_instance, change_request_browser_url, change_request_host_url, repository_browser_url,
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
@@ -94,7 +94,7 @@ impl DashboardPullRequestNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardPullRequestAccount {
     Connected { login: String, web_url: String },
-    Unavailable,
+    Unavailable { web_url: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -486,7 +486,12 @@ fn build_row(
                 Some(repository_browser_url(instance, &locator)?),
             )
         }
-        None => (DashboardPullRequestAccount::Unavailable, None),
+        None => {
+            let locator = RepositoryLocator::parse(&row.repository_full_path)?;
+            let web_url =
+                change_request_host_url(row.provider_kind, &row.provider_host, &locator, number)?;
+            (DashboardPullRequestAccount::Unavailable { web_url }, None)
+        }
     };
     Ok(DashboardPullRequestRow {
         number,

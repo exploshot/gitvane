@@ -8,6 +8,7 @@ mod agent_task_draft;
 mod blame;
 mod branch_contains;
 mod branch_review;
+mod change_request_links;
 mod check_log;
 mod check_log_parse;
 mod ci_insights;
@@ -179,6 +180,7 @@ pub use branch_review::{
     BranchReviewAction, BranchReviewField, BranchReviewModel, BranchReviewRefusal,
     BranchReviewWrite,
 };
+pub use change_request_links::link_change_request_numbers;
 pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,

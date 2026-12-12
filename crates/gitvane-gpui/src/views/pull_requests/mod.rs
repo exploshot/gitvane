@@ -752,9 +752,13 @@ impl PullRequestPanel {
         let url = self.selected_row().and_then(|row| row.web_url).filter(|url| is_browsable(url));
         match url {
             Some(url) => cx.open_url(&url),
-            None => self
-                .messages
-                .update(cx, |messages, cx| messages.push_warning(copy::REVIEW_OPEN_FAILED, cx)),
+            None => self.messages.update(cx, |messages, cx| {
+                messages.push_error(
+                    copy::REVIEW_OPEN_FAILED,
+                    &Error::Validation { reason: copy::REVIEW_OPEN_URL_MISSING.to_owned() },
+                    cx,
+                )
+            }),
         }
     }
 

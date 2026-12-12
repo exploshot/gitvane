@@ -36,6 +36,7 @@ use workspace_runtime::review_inventory::LocalReviewFile;
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::messages::escape_control;
+use crate::model::change_request_links::link_change_request_numbers;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::person_picture::login_picture;
@@ -1306,6 +1307,7 @@ impl ProviderReviewModel {
             &request.head_oid,
             self.target.can_write == Some(true),
             &self.target.avatar_origin,
+            &request.web_url,
         );
         self.pending_review = page.pending_review;
         self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
@@ -1583,7 +1585,8 @@ impl ProviderReviewModel {
             state: state_label(request.state),
             draft: request.draft,
             from_fork: request.from_fork,
-            description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
+            description: (!request.body.trim().is_empty())
+                .then(|| link_change_request_numbers(&request.body, &request.web_url)),
             web_url: request.web_url.clone(),
             changed_files: request.changed_files,
             commit_count: request.commit_count.or(self.timeline_commit_count),
@@ -1651,6 +1654,7 @@ fn thread_comment(
     original: Option<&[String]>,
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
+    request_url: &str,
 ) -> ReviewThreadComment {
     ReviewThreadComment {
         node_id: comment.node_id.clone(),
@@ -1662,7 +1666,10 @@ fn thread_comment(
         created_at: SharedString::from(comment.created_at.clone()),
         edited: comment.last_edited_at.is_some(),
         body: SharedString::from(comment.body.clone()),
-        segments: anchor_segments(body_segments(&comment.body), original),
+        segments: anchor_segments(
+            body_segments(&link_change_request_numbers(&comment.body, request_url)),
+            original,
+        ),
         reactions: comment.reactions.clone(),
         minimized: comment.minimized.clone(),
         permissions: comment.permissions,
@@ -1699,6 +1706,7 @@ fn thread_rows(
     head_oid: &str,
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
+    request_url: &str,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut threads: Vec<ReviewThread> = Vec::new();
@@ -1761,7 +1769,13 @@ fn thread_rows(
                 .comments
                 .iter()
                 .map(|comment| {
-                    thread_comment(comment, original.as_deref(), viewer_can_dismiss, origin)
+                    thread_comment(
+                        comment,
+                        original.as_deref(),
+                        viewer_can_dismiss,
+                        origin,
+                        request_url,
+                    )
                 })
                 .collect(),
         });

@@ -23,6 +23,7 @@ use store::team_organizations;
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::model::TooltipCard;
+use crate::model::link_change_request_numbers;
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, RowFacts, has_reviewed};
 use crate::model::repository_pull_requests::{PullRequestStateFilter, StateCounts, count_text};
@@ -614,19 +615,21 @@ pub(super) fn row_view(
     shows_account_login: bool,
     now_seconds: i64,
 ) -> PullRequestRowView {
-    let (account, account_unavailable, web_url) = match &row.account {
-        DashboardPullRequestAccount::Connected { login, web_url } => {
-            (shows_account_login.then(|| login.clone()), false, Some(web_url.clone()))
-        }
-        DashboardPullRequestAccount::Unavailable => {
-            (Some(copy::PR_ACCOUNT_UNAVAILABLE.to_owned()), true, None)
-        }
+    let (account, account_unavailable, web_url, origin) = match &row.account {
+        DashboardPullRequestAccount::Connected { login, web_url } => (
+            shows_account_login.then(|| login.clone()),
+            false,
+            web_url.clone(),
+            AvatarOrigin::for_connection(row.inbox_row.provider_kind, web_url),
+        ),
+        DashboardPullRequestAccount::Unavailable { web_url } => (
+            Some(copy::PR_ACCOUNT_UNAVAILABLE.to_owned()),
+            true,
+            web_url.clone(),
+            AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+        ),
     };
     let inbox = &row.inbox_row;
-    let origin = match web_url.as_deref() {
-        Some(url) => AvatarOrigin::for_connection(inbox.provider_kind, url),
-        None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
-    };
     PullRequestRowView {
         key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
         connection_id: inbox.connection_id.clone(),
@@ -641,12 +644,12 @@ pub(super) fn row_view(
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
-        web_url,
+        web_url: Some(web_url),
         repository_web_url: row.repository_web_url.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
         facts: RowFacts::of(&inbox.pull_request),
-        detail: row_detail(&inbox.pull_request, &origin, now_seconds),
+        detail: row_detail(&inbox.pull_request, &origin, now_seconds, Some(&web_url)),
         avatar_origin: origin,
         viewer: ViewerSignals::default(),
     }
@@ -656,6 +659,7 @@ pub(super) fn row_detail(
     pull_request: &NormalizedPullRequest,
     origin: &AvatarOrigin,
     now_seconds: i64,
+    request_url: Option<&str>,
 ) -> PullRequestRowDetail {
     let display = &pull_request.display;
     let counts = display
@@ -703,7 +707,12 @@ pub(super) fn row_detail(
         reviewers,
         assignees,
         decision: pull_request.review_decision.map(decision_pill),
-        description: display.description.clone().filter(|text| !text.trim().is_empty()),
+        description: display.description.as_deref().filter(|text| !text.trim().is_empty()).map(
+            |text| match request_url {
+                Some(url) => link_change_request_numbers(text, url),
+                None => text.to_owned(),
+            },
+        ),
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
         stack_designation: gitvane_core::pull_requests::stack_designation(

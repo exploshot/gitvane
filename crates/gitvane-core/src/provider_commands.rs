@@ -230,6 +230,8 @@ const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
 const LINKED_REMOTE_ID_UNKNOWN: &str = "Linked provider repository is not cached";
 const LINKED_REMOTE_ID_NOT_LINKED: &str = "Provider repository is not linked to a local repository";
 const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository identity changed";
+const URL_SEPARATOR: char = '/';
+const WEB_ORIGIN_SCHEME: &str = "https://";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
@@ -878,11 +880,45 @@ pub fn change_request_browser_url(
     locator: &identity::RepositoryLocator,
     number: u64,
 ) -> Result<String, Error> {
+    change_request_origin_url(instance.kind(), instance.web_origin(), locator, number)
+}
+
+pub fn change_request_host_url(
+    kind: ProviderKind,
+    host: &str,
+    locator: &identity::RepositoryLocator,
+    number: u64,
+) -> Result<String, Error> {
+    let origin = InstanceOrigin::parse(&format!("{WEB_ORIGIN_SCHEME}{host}"))?;
+    change_request_origin_url(kind, &origin, locator, number)
+}
+
+pub fn change_request_repository_url(
+    kind: ProviderKind,
+    repository_web_url: &str,
+    number: u64,
+) -> String {
+    let repository = repository_web_url.trim_end_matches(URL_SEPARATOR);
+    if kind == ProviderKind::GitLab {
+        format!(
+            "{repository}{URL_SEPARATOR}{GITLAB_BROWSER_SEPARATOR}{URL_SEPARATOR}{GITLAB_MERGE_REQUEST_PATH}{URL_SEPARATOR}{number}"
+        )
+    } else {
+        format!("{repository}{URL_SEPARATOR}{GITHUB_PULL_REQUEST_PATH}{URL_SEPARATOR}{number}")
+    }
+}
+
+fn change_request_origin_url(
+    kind: ProviderKind,
+    origin: &InstanceOrigin,
+    locator: &identity::RepositoryLocator,
+    number: u64,
+) -> Result<String, Error> {
     if number < MIN_BROWSER_REVIEW_NUMBER {
         return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
     }
     let mut segments = repository_segments(locator);
-    if instance.kind() == ProviderKind::GitLab {
+    if kind == ProviderKind::GitLab {
         segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
     } else {
         locator.require_flat()?;
@@ -890,7 +926,7 @@ pub fn change_request_browser_url(
     }
     let number = number.to_string();
     segments.push(&number);
-    Ok(instance.web_origin().resolve(&segments, &[])?.to_string())
+    Ok(origin.resolve(&segments, &[])?.to_string())
 }
 
 pub async fn change_request_browser_url_impl(

@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
-use gitvane_core::provider_commands::change_request_repository_url;
+use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
@@ -137,9 +137,8 @@ fn linked_row(
     let requested = signals
         .review_requested
         .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
-    let request_url =
-        kind.map(|kind| change_request_repository_url(kind, &repository.web_url, number));
-    let detail = row_detail(pull_request, origin, now_seconds, request_url.as_deref());
+    let reference_urls = kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
+    let detail = row_detail(pull_request, origin, now_seconds, reference_urls.as_deref());
     let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = detail.decision.clone();
     let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
@@ -161,6 +160,7 @@ fn linked_row(
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
         repository_web_url: Some(repository.web_url.clone()),
+        reference_urls,
         repository_can_write: Some(repository.can_write),
         head: row_head(pull_request),
         detail,

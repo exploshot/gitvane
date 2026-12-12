@@ -180,7 +180,7 @@ pub use branch_review::{
     BranchReviewAction, BranchReviewField, BranchReviewModel, BranchReviewRefusal,
     BranchReviewWrite,
 };
-pub use change_request_links::link_change_request_numbers;
+pub use change_request_links::link_references;
 pub use check_log::{CheckLog, CheckLogPhase, GROUP_SUFFIX_SEPARATOR, GroupHeader, wrapping_step};
 pub use check_log_parse::{
     CheckLogGroup, CheckLogLine, CheckLogLineKind, CheckLogSpan, CheckLogTone, ParsedCheckLog,

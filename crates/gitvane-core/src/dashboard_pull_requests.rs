@@ -13,7 +13,7 @@ use shared_types::{PR_INBOX_LIST_LIMIT, PrQueryState, PrTeamMembershipStatus};
 
 use crate::pr_fact_refresh::FactRefreshEmitter;
 use crate::provider_commands::{
-    account_instance, change_request_browser_url, change_request_host_url, repository_browser_url,
+    account_instance, change_request_browser_url, repository_browser_url,
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_restore::ProviderRestoreOutcome;
@@ -94,7 +94,7 @@ impl DashboardPullRequestNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardPullRequestAccount {
     Connected { login: String, web_url: String },
-    Unavailable { web_url: String },
+    Unavailable { web_url: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +367,18 @@ impl AccountDirectory {
         self.account(connection_id).map(|account| account.login.clone())
     }
 
+    fn sibling_url(&self, row: &PrInboxRow, number: u64) -> Option<String> {
+        let locator = RepositoryLocator::parse(&row.repository_full_path).ok()?;
+        self.accounts
+            .values()
+            .map(|account| &account.instance)
+            .find(|instance| {
+                instance.kind() == row.provider_kind
+                    && instance.web_origin().host() == row.provider_host
+            })
+            .and_then(|instance| change_request_browser_url(instance, &locator, number).ok())
+    }
+
     fn account(&self, connection_id: &str) -> Option<&DirectoryAccount> {
         self.accounts.get(connection_id)
     }
@@ -486,12 +498,12 @@ fn build_row(
                 Some(repository_browser_url(instance, &locator)?),
             )
         }
-        None => {
-            let locator = RepositoryLocator::parse(&row.repository_full_path)?;
-            let web_url =
-                change_request_host_url(row.provider_kind, &row.provider_host, &locator, number)?;
-            (DashboardPullRequestAccount::Unavailable { web_url }, None)
-        }
+        None => (
+            DashboardPullRequestAccount::Unavailable {
+                web_url: directory.sibling_url(&row, number),
+            },
+            None,
+        ),
     };
     Ok(DashboardPullRequestRow {
         number,

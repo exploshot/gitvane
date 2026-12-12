@@ -10,6 +10,7 @@ use gitvane_core::ci_finished::{
 };
 use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
+use gitvane_core::provider_commands::ReferenceUrls;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
@@ -36,7 +37,7 @@ use workspace_runtime::review_inventory::LocalReviewFile;
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
 use crate::messages::escape_control;
-use crate::model::change_request_links::link_change_request_numbers;
+use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::person_picture::login_picture;
@@ -351,6 +352,7 @@ pub struct ReviewTarget {
     pub remote_id: String,
     pub full_path: String,
     pub web_url: Option<String>,
+    pub reference_urls: Option<Arc<ReferenceUrls>>,
     pub avatar_origin: AvatarOrigin,
     pub can_write: Option<bool>,
     pub number: u64,
@@ -389,6 +391,7 @@ impl ReviewTarget {
             remote_id: row.repository_remote_id.clone(),
             full_path: row.repository.clone(),
             web_url: row.repository_web_url.clone(),
+            reference_urls: row.reference_urls.clone(),
             avatar_origin: row.avatar_origin.clone(),
             can_write: row.repository_can_write,
             number: row.number,
@@ -1307,7 +1310,7 @@ impl ProviderReviewModel {
             &request.head_oid,
             self.target.can_write == Some(true),
             &self.target.avatar_origin,
-            &request.web_url,
+            self.target.reference_urls.as_deref(),
         );
         self.pending_review = page.pending_review;
         self.set_threads(threads, ReviewThreadsStatus::Loaded)?;
@@ -1586,7 +1589,7 @@ impl ProviderReviewModel {
             draft: request.draft,
             from_fork: request.from_fork,
             description: (!request.body.trim().is_empty())
-                .then(|| link_change_request_numbers(&request.body, &request.web_url)),
+                .then(|| link_references(&request.body, self.target.reference_urls.as_deref())),
             web_url: request.web_url.clone(),
             changed_files: request.changed_files,
             commit_count: request.commit_count.or(self.timeline_commit_count),
@@ -1654,7 +1657,7 @@ fn thread_comment(
     original: Option<&[String]>,
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
-    request_url: &str,
+    reference_urls: Option<&ReferenceUrls>,
 ) -> ReviewThreadComment {
     ReviewThreadComment {
         node_id: comment.node_id.clone(),
@@ -1667,7 +1670,7 @@ fn thread_comment(
         edited: comment.last_edited_at.is_some(),
         body: SharedString::from(comment.body.clone()),
         segments: anchor_segments(
-            body_segments(&link_change_request_numbers(&comment.body, request_url)),
+            body_segments(&link_references(&comment.body, reference_urls)),
             original,
         ),
         reactions: comment.reactions.clone(),
@@ -1706,7 +1709,7 @@ fn thread_rows(
     head_oid: &str,
     viewer_can_dismiss: bool,
     origin: &AvatarOrigin,
-    request_url: &str,
+    reference_urls: Option<&ReferenceUrls>,
 ) -> (Vec<Arc<ReviewThread>>, Vec<ThreadRefusal>) {
     let mut refusals = Vec::new();
     let mut threads: Vec<ReviewThread> = Vec::new();
@@ -1774,7 +1777,7 @@ fn thread_rows(
                         original.as_deref(),
                         viewer_can_dismiss,
                         origin,
-                        request_url,
+                        reference_urls,
                     )
                 })
                 .collect(),

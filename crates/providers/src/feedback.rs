@@ -125,7 +125,7 @@ async fn read_json(mut response: Response, uncertain: bool) -> Result<Value> {
     serde_json::from_slice(&bytes).map_err(|_| failure(detail))
 }
 
-fn valid_reporter_email(email: &str) -> bool {
+pub fn valid_reporter_email(email: &str) -> bool {
     !email.is_empty()
         && email.len() <= FEEDBACK_MAX_EMAIL_BYTES
         && !email.chars().any(char::is_whitespace)

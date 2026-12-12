@@ -73,7 +73,7 @@ const SETTINGS_OFFLINE: &str = "offline";
 const SETTINGS_ENABLED: &str = "enabled";
 const SETTINGS_DISABLED: &str = "disabled";
 const SETTINGS_APP_KEY_ALIASES: &[&str] =
-    &["diffLayout", "performance.", "agents.", "sandboxing.", "worktrees."];
+    &["diffLayout", "performance.", "agents.", "sandboxing.", "worktrees.", "feedback."];
 const SETTINGS_KEYBOARD_PREFIX: &str = "keyboard.";
 const SETTINGS_REPOSITORY_PREFIX: &str = "repository.";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
@@ -445,6 +445,7 @@ enum SettingsKey {
     WorktreeDefaultParentTemplate,
     WorktreeBranchPrefix,
     WorktreePruneStaleOnOpen,
+    FeedbackLastEmail,
     SigningFormat,
     SigningKey,
     SigningCommits,
@@ -493,6 +494,7 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.worktrees.defaultParentTemplate", SettingsKey::WorktreeDefaultParentTemplate),
     ("app.worktrees.branchPrefix", SettingsKey::WorktreeBranchPrefix),
     ("app.worktrees.pruneStaleOnOpen", SettingsKey::WorktreePruneStaleOnOpen),
+    ("app.feedback.lastEmail", SettingsKey::FeedbackLastEmail),
     ("signing.format", SettingsKey::SigningFormat),
     ("signing.key", SettingsKey::SigningKey),
     ("signing.commitSign", SettingsKey::SigningCommits),
@@ -628,6 +630,7 @@ impl SettingsKey {
             Self::WorktreePruneStaleOnOpen => {
                 setting_value(&settings.app.worktrees.prune_stale_on_open)
             }
+            Self::FeedbackLastEmail => setting_value(&settings.app.feedback.last_email),
             Self::SigningFormat => setting_value(&settings.signing.global.format),
             Self::SigningKey => setting_value(&settings.signing.global.key),
             Self::SigningCommits => setting_value(&settings.signing.global.commit_sign),
@@ -875,6 +878,12 @@ impl SettingsKey {
             Self::WorktreeBranchPrefix => settings.app.worktrees.branch_prefix = value.to_owned(),
             Self::WorktreePruneStaleOnOpen => {
                 settings.app.worktrees.prune_stale_on_open = value.parse().map_err(|_| invalid())?
+            }
+            Self::FeedbackLastEmail => {
+                if !providers::feedback::valid_reporter_email(value) {
+                    return Err(invalid());
+                }
+                settings.app.feedback.last_email = value.to_owned()
             }
             Self::SigningFormat
             | Self::SigningKey

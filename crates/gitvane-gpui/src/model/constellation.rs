@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::SharedString;
+use gpui::{SharedString, TouchPhase};
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
 use shared_types::{ReviewAnalysisPage, ReviewNodeId, ReviewRelationKind};
 
@@ -746,6 +746,7 @@ pub struct ConstellationSession {
     kept_sizes: HashMap<usize, Point2>,
     scene: Option<Scene>,
     pending_reveal: Option<usize>,
+    focus_gesture: bool,
 }
 
 impl Default for ConstellationSession {
@@ -765,6 +766,7 @@ impl Default for ConstellationSession {
             kept_sizes: HashMap::new(),
             scene: None,
             pending_reveal: None,
+            focus_gesture: false,
         }
     }
 }
@@ -990,8 +992,31 @@ impl ConstellationSession {
         self.zoom_to(self.level().step(direction).zoom(), pointer);
     }
 
-    pub fn pinch(&mut self, delta: f32, pointer: Point2) {
-        self.zoom_to(self.zoom * (1.0 + delta), pointer);
+    pub fn pinch(&mut self, delta: f32, pointer: Point2, phase: Option<TouchPhase>) {
+        let card = self.card_at(pointer);
+        let gesture = phase.is_some();
+        let mut focused = std::mem::take(&mut self.focus_gesture) && gesture;
+        match card {
+            Some(unit) if delta > 0.0 && self.level() != DetailLevel::Near => {
+                self.zoom_to(DetailLevel::Near.zoom(), pointer);
+                self.select(unit);
+                focused = gesture;
+            }
+            Some(_) if delta < 0.0 && self.level() == DetailLevel::Near => {
+                if !focused {
+                    self.zoom_step(-1, pointer);
+                }
+            }
+            _ => self.zoom_to(self.zoom * (1.0 + delta), pointer),
+        }
+        self.focus_gesture =
+            focused && !matches!(phase, Some(TouchPhase::Ended | TouchPhase::Cancelled));
+    }
+
+    fn card_at(&self, point: Point2) -> Option<usize> {
+        let scene = self.scene.as_ref()?;
+        let slot = hit_test(&scene.nodes, self.viewport.to_world(point))?;
+        scene.ids.get(slot).copied()
     }
 
     pub fn begin_drag(&mut self, point: Point2) {
@@ -1050,11 +1075,7 @@ impl ConstellationSession {
         let Some(click) = self.interaction.end() else {
             return;
         };
-        let hit = self.scene.as_ref().and_then(|scene| {
-            hit_test(&scene.nodes, self.viewport.to_world(click))
-                .and_then(|slot| scene.ids.get(slot).copied())
-        });
-        if let Some(unit) = hit {
+        if let Some(unit) = self.card_at(click) {
             self.select(unit);
         }
     }

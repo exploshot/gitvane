@@ -1,5 +1,5 @@
 use gitvane_gpui::model::{
-    Anchor, Constellation, DetailLevel, Rect, Viewport, hit_test, step_target,
+    Anchor, Constellation, ConstellationSession, DetailLevel, Rect, Viewport, hit_test, step_target,
 };
 
 use shared_types::{
@@ -74,7 +74,7 @@ fn relation(from: &str, to: &str, kind: ReviewRelationKind) -> ReviewRelation {
     }
 }
 
-fn chain_constellation() -> Constellation {
+fn chain_page() -> ReviewAnalysisPage {
     let files: Vec<ReviewFile> =
         CHAIN.iter().zip(0..).map(|(path, rank)| chain_file(path, rank)).collect();
     let mut relations: Vec<ReviewRelation> = CHAIN
@@ -83,7 +83,7 @@ fn chain_constellation() -> Constellation {
         .collect();
     relations.push(relation(CHAIN[0], CHAIN[2], ReviewRelationKind::SymbolDefUse));
     relations.push(relation(CHAIN[0], CHAIN[3], ReviewRelationKind::ModuleImport));
-    let page = ReviewAnalysisPage {
+    ReviewAnalysisPage {
         generation: "g".to_owned(),
         ordinal: 0,
         next_ordinal: None,
@@ -100,8 +100,11 @@ fn chain_constellation() -> Constellation {
             tree: ReviewTree { branches: Vec::new() },
         },
         relations,
-    };
-    Constellation::build(&[page]).expect("chain builds")
+    }
+}
+
+fn chain_constellation() -> Constellation {
+    Constellation::build(&[chain_page()]).expect("chain builds")
 }
 
 #[test]
@@ -185,4 +188,23 @@ fn hit_test_prefers_the_topmost_node() {
 #[test]
 fn empty_analysis_builds_no_constellation() {
     assert!(Constellation::build(&[]).is_none());
+}
+
+#[test]
+fn zoom_over_a_card_focuses_it_at_near_detail() {
+    let mut session = ConstellationSession::default();
+    session.begin_load();
+    session.receive(&[chain_page()]);
+    session.set_drawable(CHAIN.iter().map(|path| (*path).to_owned()).collect());
+    session.settle((LAYOUT_WIDTH, 1080.0));
+    session.zoom_step(-1, (0.0, 0.0));
+    let scene = session.scene().expect("scene");
+    let population = scene.ids.len();
+    assert_eq!(population, CHAIN.len());
+    let unit = scene.ids[1];
+    let pointer = session.viewport().to_screen(scene.nodes[1].center());
+    assert_ne!(session.level(), DetailLevel::Near);
+    session.pinch(0.1, pointer, None);
+    assert_eq!(session.level(), DetailLevel::Near);
+    assert_eq!(session.selected(), Some(unit));
 }

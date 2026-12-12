@@ -1438,7 +1438,7 @@ impl ReviewView {
     fn canvas_action(&mut self, action: CanvasAction, cx: &mut Context<Self>) {
         match action {
             CanvasAction::Wheel { delta_x, delta_y } => self.constellation.pan((delta_x, delta_y)),
-            CanvasAction::Pinch { delta, at } => self.constellation.pinch(delta, at),
+            CanvasAction::Pinch { delta, at, phase } => self.constellation.pinch(delta, at, phase),
             CanvasAction::Zoom { direction, at } => self.constellation.zoom_step(direction, at),
             CanvasAction::DragBegin(point) => self.constellation.begin_drag(point),
             CanvasAction::DragMove(point) => self.constellation.drag_to(point),

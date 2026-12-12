@@ -644,7 +644,7 @@ pub(super) fn row_view(
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
-        web_url: Some(web_url),
+        web_url: Some(web_url.clone()),
         repository_web_url: row.repository_web_url.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),

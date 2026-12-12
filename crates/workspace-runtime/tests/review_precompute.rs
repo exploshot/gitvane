@@ -719,6 +719,46 @@ async fn cancelling_an_admitted_job_promotes_the_oldest_backlog_job() {
 }
 
 #[tokio::test]
+async fn opening_after_cancellation_enqueues_exactly_one_replacement() {
+    let queue = ReviewPrecomputeQueue::default();
+    queue
+        .enqueue("account".into(), "review".into(), "head".into(), std::future::pending())
+        .expect("admit original job");
+    assert!(queue.progress("review", "head").expect("opening observes running job").is_some());
+    queue.cancel("review").expect("cancel original job");
+    let starts = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(Notify::new());
+    for _ in 0..2 {
+        let observed = Arc::clone(&starts);
+        let wait = Arc::clone(&release);
+        queue
+            .enqueue_with_progress(
+                "account".into(),
+                "review".into(),
+                "head".into(),
+                ORIGINAL_DIGEST.into(),
+                move |_, _| async move {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    wait.notified().await;
+                    Ok(())
+                },
+            )
+            .expect("enqueue missing manifest");
+    }
+    tokio::time::timeout(TEST_DEADLINE, async {
+        while starts.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("replacement starts");
+    tokio::task::yield_now().await;
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    release.notify_one();
+    queue.shutdown_and_drain().await.expect("drain");
+}
+
+#[tokio::test]
 async fn total_capacity_rejects_distinct_jobs_beyond_backlog_and_running_limit() {
     let queue = ReviewPrecomputeQueue::default();
     let gate = Arc::new(Semaphore::new(0));

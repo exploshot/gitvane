@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
@@ -9,7 +10,7 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{GRAPH_EMPTY_SELECTOR, GRAPH_LIST_SELECTOR};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
-use gitvane_gpui::jobs::JobOutcome;
+use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
@@ -37,6 +38,21 @@ fn git(directory: &Path, args: &[&str]) {
         .output()
         .expect("git");
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn history_state(jobs: &BackgroundJobs) -> (bool, usize) {
+    let running = jobs
+        .running()
+        .chain(jobs.queued())
+        .any(|job| job.label.as_ref() == copy::JOB_LOADING_HISTORY);
+    let finished = jobs
+        .finished()
+        .iter()
+        .filter(|job| {
+            job.label.as_ref() == copy::JOB_LOADING_HISTORY && job.outcome == JobOutcome::Finished
+        })
+        .count();
+    (running, finished)
 }
 
 fn open_session(tokio: &Runtime, data: &Path) -> Arc<DashboardSession> {
@@ -84,8 +100,18 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     let (_shell, window) = cx.add_window_view(move |_, cx| {
         AppShell::new(shell_dashboard, shell_messages, cx).with_repository(runtime, cx)
     });
-    dashboard.update(window, |dashboard, cx| dashboard.open_path(canonical, cx));
     let jobs = dashboard.read_with(&*window, |dashboard, _| dashboard.jobs().clone());
+    let seen = Rc::new(Cell::new((false, 0usize)));
+    let observed = Rc::clone(&seen);
+    cx.update(|app| {
+        app.observe(&jobs, move |jobs, app| {
+            let (running, finished) = history_state(jobs.read(app));
+            let (was_running, was_finished) = observed.get();
+            observed.set((was_running || running, was_finished.max(finished)));
+        })
+        .detach();
+    });
+    dashboard.update(window, |dashboard, cx| dashboard.open_path(canonical, cx));
     let mut loading_rows = 0;
     let mut frames = 0;
     let mut completed = 0;
@@ -97,21 +123,10 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
         if support::bounds(window, GRAPH_EMPTY_SELECTOR.to_owned()).is_some() {
             loading_rows += 1;
         }
-        let history = jobs.read_with(&*window, |jobs, _| {
-            let running = jobs
-                .running()
-                .chain(jobs.queued())
-                .any(|job| job.label.as_ref() == copy::JOB_LOADING_HISTORY);
-            let finished = jobs
-                .finished()
-                .iter()
-                .filter(|job| {
-                    job.label.as_ref() == copy::JOB_LOADING_HISTORY
-                        && job.outcome == JobOutcome::Finished
-                })
-                .count();
-            (running, finished)
-        });
+        let (now_running, now_finished) = jobs.read_with(&*window, |jobs, _| history_state(jobs));
+        let (seen_running, seen_finished) = seen.get();
+        let history = (now_running, now_finished.max(seen_finished));
+        registered |= seen_running;
         running = history.0;
         registered |= running;
         completed = completed.max(history.1);

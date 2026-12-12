@@ -192,6 +192,10 @@ impl Mounted<'_> {
     }
 
     fn ref_id(&mut self, prefix: &str, label: &str) -> String {
+        self.wait_until(
+            |mounted| mounted.has_ref(prefix, label),
+            &format!("{label} never appeared in the ref list"),
+        );
         self.shell.read_with(&*self.cx, |shell, cx| {
             shell
                 .repository_view()

@@ -430,7 +430,7 @@ fn row_from_an_unavailable_account_has_no_login_or_web_url() {
     .expect("dashboard view");
     let rows = &view.groups[0].rows;
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].account, DashboardPullRequestAccount::Unavailable);
+    assert!(matches!(rows[0].account, DashboardPullRequestAccount::Unavailable { .. }));
     assert_eq!(rows[0].number, u64::try_from(PULL_REQUEST_NUMBER).expect("number"));
     assert_eq!(rows[0].inbox_row.connection_id, UNAVAILABLE_CONNECTION);
 }

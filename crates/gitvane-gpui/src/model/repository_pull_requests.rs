@@ -1,7 +1,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+use std::sync::Arc;
 
 use git_engine::{LocalPullRequest, LocalPullRequestState};
+use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
@@ -125,6 +127,7 @@ fn linked_row(
     viewer: Option<&str>,
     scope: &TeamScope<'_>,
     origin: &AvatarOrigin,
+    kind: Option<ProviderKind>,
     now_seconds: i64,
 ) -> Result<PullRequestRowView> {
     let number = u64::try_from(pull_request.number)
@@ -135,7 +138,8 @@ fn linked_row(
     let requested = signals
         .review_requested
         .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
-    let detail = row_detail(pull_request, origin, now_seconds);
+    let reference_urls = kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
+    let detail = row_detail(pull_request, origin, now_seconds, reference_urls.as_deref());
     let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
     let decision = detail.decision.clone();
     let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
@@ -157,6 +161,7 @@ fn linked_row(
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
         repository_web_url: Some(repository.web_url.clone()),
+        reference_urls,
         repository_can_write: Some(repository.can_write),
         head: row_head(pull_request),
         detail,
@@ -961,10 +966,11 @@ impl RepositoryPullRequestsModel {
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
         let scope = team_scope(&self.viewer_teams, repository);
         let origin = Self::avatar_origin(&self.provider_kinds, repository);
+        let kind = self.provider_kinds.get(&repository.connection_id).copied();
         let rows = page
             .items
             .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, now_seconds))
+            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         let mut fresh = Vec::new();
@@ -1164,11 +1170,14 @@ impl RepositoryPullRequestsModel {
         let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
         let scope = team_scope(&self.viewer_teams, &linked.repository);
         let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
+        let kind = self.provider_kinds.get(&linked.repository.connection_id).copied();
         let rows = linked
             .page
             .items
             .iter()
-            .map(|item| linked_row(item, &linked.repository, viewer, &scope, &origin, now_seconds))
+            .map(|item| {
+                linked_row(item, &linked.repository, viewer, &scope, &origin, kind, now_seconds)
+            })
             .collect::<Result<Vec<_>>>()?;
         Ok(LinkedView {
             rows,
@@ -1313,9 +1322,10 @@ impl RepositoryPullRequestsModel {
         let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
         let scope = team_scope(&self.viewer_teams, repository);
         let origin = Self::avatar_origin(&self.provider_kinds, repository);
+        let kind = self.provider_kinds.get(&repository.connection_id).copied();
         let rows = fresh
             .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, now_seconds))
+            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);

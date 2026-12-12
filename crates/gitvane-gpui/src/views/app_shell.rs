@@ -347,7 +347,7 @@ impl AppShell {
             DashboardEvent::ShowProgramme(id) => {
                 this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))
             }
-            DashboardEvent::ShowReview(target) => this.open_review(target.clone(), cx),
+            DashboardEvent::ShowReview(target) => this.open_review((**target).clone(), cx),
             DashboardEvent::ShowAgents(run) => {
                 if let Some(agents) = &this.agents {
                     let run = *run;

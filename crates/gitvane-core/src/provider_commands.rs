@@ -230,6 +230,9 @@ const REVIEW_PAGE_NUMBER_INVALID: &str = "Pull request page number is invalid";
 const LINKED_REMOTE_ID_UNKNOWN: &str = "Linked provider repository is not cached";
 const LINKED_REMOTE_ID_NOT_LINKED: &str = "Provider repository is not linked to a local repository";
 const REVIEW_REPOSITORY_IDENTITY_CHANGED: &str = "Provider review repository identity changed";
+const ISSUE_PATH: &str = "issues";
+const MERGE_REQUEST_REFERENCE_UNSUPPORTED: &str =
+    "Merge request references need a GitLab repository";
 const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
@@ -878,11 +881,59 @@ pub fn change_request_browser_url(
     locator: &identity::RepositoryLocator,
     number: u64,
 ) -> Result<String, Error> {
+    change_request_origin_url(instance.kind(), instance.web_origin(), locator, number)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceUrls {
+    kind: ProviderKind,
+    repository_web_url: String,
+}
+
+impl ReferenceUrls {
+    pub fn new(kind: ProviderKind, repository_web_url: &str) -> Self {
+        Self { kind, repository_web_url: repository_web_url.to_owned() }
+    }
+
+    pub fn issue(&self, number: u64) -> Result<String, Error> {
+        let tail: &[&str] = if self.kind == ProviderKind::GitLab {
+            &[GITLAB_BROWSER_SEPARATOR, ISSUE_PATH]
+        } else {
+            &[ISSUE_PATH]
+        };
+        self.resolve(tail, number)
+    }
+
+    pub fn merge_request(&self, number: u64) -> Result<String, Error> {
+        if self.kind != ProviderKind::GitLab {
+            return Err(invalid(MERGE_REQUEST_REFERENCE_UNSUPPORTED));
+        }
+        self.resolve(&[GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH], number)
+    }
+
+    fn resolve(&self, tail: &[&str], number: u64) -> Result<String, Error> {
+        if number < MIN_BROWSER_REVIEW_NUMBER {
+            return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
+        }
+        let origin = InstanceOrigin::parse(&self.repository_web_url)?;
+        let number = number.to_string();
+        let mut segments = tail.to_vec();
+        segments.push(&number);
+        Ok(origin.resolve(&segments, &[])?.to_string())
+    }
+}
+
+fn change_request_origin_url(
+    kind: ProviderKind,
+    origin: &InstanceOrigin,
+    locator: &identity::RepositoryLocator,
+    number: u64,
+) -> Result<String, Error> {
     if number < MIN_BROWSER_REVIEW_NUMBER {
         return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID));
     }
     let mut segments = repository_segments(locator);
-    if instance.kind() == ProviderKind::GitLab {
+    if kind == ProviderKind::GitLab {
         segments.extend([GITLAB_BROWSER_SEPARATOR, GITLAB_MERGE_REQUEST_PATH]);
     } else {
         locator.require_flat()?;
@@ -890,7 +941,7 @@ pub fn change_request_browser_url(
     }
     let number = number.to_string();
     segments.push(&number);
-    Ok(instance.web_origin().resolve(&segments, &[])?.to_string())
+    Ok(origin.resolve(&segments, &[])?.to_string())
 }
 
 pub async fn change_request_browser_url_impl(

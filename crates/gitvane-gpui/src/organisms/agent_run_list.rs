@@ -126,9 +126,13 @@ pub fn agent_run_list(
                 .child(input_field(search).id(AGENT_RUNS_SEARCH_ID)),
         )
         .child(
-            scroll_column(AGENT_RUNS_LIST_ID)
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
                 .border_t_1()
                 .border_color(rgb(theme::palette().border))
-                .children(body(model, on_action)),
+                .child(scroll_column(AGENT_RUNS_LIST_ID).children(body(model, on_action))),
         )
 }

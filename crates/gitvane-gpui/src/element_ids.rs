@@ -285,6 +285,8 @@ pub fn tab_restoring_selector(index: usize) -> String {
 }
 
 pub const PR_EMPTY_SELECTOR: &str = "pull-request-empty";
+pub const PR_BROWSER_LIST_ID: &str = "pr-browser-list";
+pub const SCROLLBAR_SUFFIX: &str = "scrollbar";
 pub const PR_BROWSER_ID: &str = "pull-request-browser";
 pub const PR_SEARCH_ID: &str = "pull-request-search";
 pub const PR_SAVED_SCROLL_ID: &str = "pull-request-saved-scroll";
@@ -457,8 +459,6 @@ pub const JOBS_PANEL_SELECTOR: &str = "jobs-panel";
 pub const FOOTER_PROFILE_WRITER_SELECTOR: &str = "footer-profile-writer";
 pub const FOOTER_ENGINE_METRICS_SELECTOR: &str = "footer-engine-metrics";
 pub const SHORTCUTS_MODAL_SELECTOR: &str = "shortcuts-modal";
-pub const PR_BROWSER_LIST_ID: &str = "pr-browser-list";
-pub const SCROLLBAR_SUFFIX: &str = "scrollbar";
 pub const SHORTCUTS_BODY_ID: &str = "shortcuts-body";
 pub const SHORTCUTS_CLOSE_ID: &str = "shortcuts-close";
 pub const SHORTCUTS_CLOSE_SELECTOR: &str = "shortcuts-close";

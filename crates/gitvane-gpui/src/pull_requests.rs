@@ -285,7 +285,7 @@ impl PullRequestRuntime {
 
     pub fn delete_multiplan(&self, id: String) -> RuntimeFuture<()> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move { delete_multiplan(environment.store(), &id) })
+        run_on(&self.handle, async move { delete_multiplan(environment.store(), &id).await })
     }
 
     pub fn multiplan_history(&self, id: String) -> RuntimeFuture<Vec<i64>> {

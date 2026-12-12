@@ -365,6 +365,7 @@ fn multiplan_rejections_have_distinct_registered_codes_and_classes() {
             "multiplan_repository_unavailable",
             ErrorClass::Unavailable,
         ),
+        (MultiplanRejection::BuildsActive, "multiplan_builds_active", ErrorClass::Conflict),
         (
             MultiplanRejection::BuildUnavailable,
             "multiplan_build_unavailable",

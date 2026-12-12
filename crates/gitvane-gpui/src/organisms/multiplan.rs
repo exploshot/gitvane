@@ -196,7 +196,10 @@ fn programme_page(
                 IconName::Trash,
                 copy::MULTIPLAN_DELETE_ACTION,
                 IconButtonKind::Compact,
-                press_if(!tab.busy(), tap(on, MultiplanAction::AskDelete)),
+                press_if(
+                    !tab.busy() && !tab.has_active_builds(),
+                    tap(on, MultiplanAction::AskDelete),
+                ),
             )
         }));
     let confirmation = tab.deleting().then(|| {

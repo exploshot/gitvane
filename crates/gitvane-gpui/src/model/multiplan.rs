@@ -1365,6 +1365,12 @@ impl MultiplanTab {
         })
     }
 
+    pub fn has_active_builds(&self) -> bool {
+        self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.prs.iter().any(|pr| pr.status == MultiplanPrStatus::InProgress)
+        })
+    }
+
     pub fn window(&self) -> Option<&MultiplanBuildWindow> {
         self.snapshot.as_ref().and_then(|snapshot| snapshot.build_window.as_ref())
     }

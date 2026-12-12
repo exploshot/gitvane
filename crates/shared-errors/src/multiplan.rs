@@ -14,6 +14,8 @@ pub enum MultiplanRejection {
     RepositoryUnavailable,
     #[error("multiplan build input is unavailable")]
     BuildUnavailable,
+    #[error("multiplan has queued or running builds")]
+    BuildsActive,
     #[error("multiplan timestamp is unavailable")]
     TimestampUnavailable,
     #[error("multiplan was not found")]

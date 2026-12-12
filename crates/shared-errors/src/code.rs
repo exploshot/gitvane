@@ -364,6 +364,7 @@ define_error_codes! {
     Error::Multiplan { reason: MultiplanRejection::BuildBlocked } => "multiplan_build_blocked", Refused,
     Error::Multiplan { reason: MultiplanRejection::AlreadyMerged } => "multiplan_already_merged", Refused,
     Error::Multiplan { reason: MultiplanRejection::RepositoryUnavailable } => MULTIPLAN_REPOSITORY_UNAVAILABLE_CODE, Unavailable,
+    Error::Multiplan { reason: MultiplanRejection::BuildsActive } => "multiplan_builds_active", Conflict,
     Error::Multiplan { reason: MultiplanRejection::BuildUnavailable } => "multiplan_build_unavailable", Unavailable,
     Error::Multiplan { reason: MultiplanRejection::TimestampUnavailable } => "multiplan_timestamp_unavailable", Unavailable,
     Error::TeamDocument { reason: TeamDocumentRejection::Encode } => "team_document_encode", Internal,

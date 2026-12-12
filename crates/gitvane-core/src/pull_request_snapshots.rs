@@ -14,7 +14,9 @@ use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
-use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotResource, SnapshotResourceState,
+};
 use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
@@ -45,6 +47,7 @@ use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 const MAX_SNAPSHOT_PAGES: usize = 100;
 const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
+const SNAPSHOT_THREADS_STATE_MISSING: &str = "snapshot threads resource state is missing";
 const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
 const OUTBOX_ENTRY_NOT_IN_REPOSITORY: &str = "outbox entry does not belong to this repository";
@@ -334,10 +337,36 @@ async fn sync_pull_request_impl(
     .await?;
     let fetched = source.fetched_threads.lock().await.take();
     let mirror_failure = match fetched {
-        Some(threads) => mirror_pull_request_threads(store, &key, &threads).await.err(),
+        Some(threads) => match mirror_pull_request_threads(store, &key, &threads).await {
+            Ok(()) => None,
+            Err(failure) => {
+                forget_threads_validator(store, &status).await?;
+                Some(failure)
+            }
+        },
         None => None,
     };
     Ok(SyncedSnapshot { status, mirror_failure })
+}
+
+async fn forget_threads_validator(
+    store: &store::SqlStore,
+    status: &PullRequestSnapshotStatus,
+) -> Result<(), Error> {
+    let manifest = &status.manifest;
+    let threads = manifest
+        .resources
+        .iter()
+        .find(|state| state.resource == SnapshotResource::Threads)
+        .ok_or_else(|| Error::Validation { reason: SNAPSHOT_THREADS_STATE_MISSING.to_owned() })?;
+    store
+        .record_pull_request_snapshot_resource(
+            manifest.key.clone(),
+            SnapshotResourceState { validator: None, ..threads.clone() },
+            manifest.head_oid.clone(),
+        )
+        .await?;
+    Ok(())
 }
 
 pub struct ProviderOfflineSyncer {

@@ -1574,7 +1574,22 @@ pub fn multiplan_history(store: &store::SqlStore, multiplan_id: &str) -> Result<
     Ok(revisions)
 }
 
-pub fn delete_multiplan(store: &store::SqlStore, multiplan_id: &str) -> Result<()> {
+pub async fn delete_multiplan(store: &store::SqlStore, multiplan_id: &str) -> Result<()> {
+    let snapshot = snapshot(store, multiplan_id)?;
+    for pr in &snapshot.prs {
+        let executions =
+            store.list_multiplan_flow_executions(multiplan_id.to_owned(), pr.id.clone()).await?;
+        if executions.iter().any(|execution| {
+            matches!(
+                execution.state,
+                FlowExecutionState::Running
+                    | FlowExecutionState::WaitingReview
+                    | FlowExecutionState::WaitingGateRetry
+            )
+        }) {
+            return Err(rejected(MultiplanRejection::BuildsActive));
+        }
+    }
     if store::delete_multiplan(store, multiplan_id)? {
         Ok(())
     } else {

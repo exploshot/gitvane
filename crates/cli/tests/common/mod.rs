@@ -13,6 +13,8 @@ pub const AUTHOR: &str = "CLI fixture";
 pub const EMAIL: &str = "cli@example.invalid";
 pub const TRACKED: &str = "tracked.txt";
 pub const NESTED: &str = "dir/inner.txt";
+const ISOLATED_DATA_DIR: &str = "gitvane-data";
+const GITVANE_DATA_DIR: &str = "GITVANE_DATA_DIR";
 
 #[cfg(unix)]
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
@@ -157,17 +159,36 @@ where
     Command::new(env!("CARGO_BIN_EXE_gv")).args(arguments).output().unwrap()
 }
 
+pub fn isolated_data_dir(repository: &Path) -> PathBuf {
+    repository.parent().unwrap().join(ISOLATED_DATA_DIR)
+}
+
 pub fn gv_in<I, S>(repository: &Path, arguments: I) -> Output
 where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(repository)
-        .args(arguments)
-        .output()
-        .unwrap()
+    gv_command(repository, arguments).output().unwrap()
+}
+
+pub fn gv_in_isolated<I, S>(repository: &Path, arguments: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = gv_command(repository, arguments);
+    command.env(GITVANE_DATA_DIR, isolated_data_dir(repository));
+    command.output().unwrap()
+}
+
+fn gv_command<I, S>(repository: &Path, arguments: I) -> Command
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.arg("--repo").arg(repository).args(arguments);
+    command
 }
 
 pub fn json_in<I, S>(repository: &Path, arguments: I) -> (i32, Value)
@@ -175,15 +196,30 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    json_output(repository, arguments, None)
+}
+
+pub fn json_in_isolated<I, S>(repository: &Path, arguments: I) -> (i32, Value)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    json_output(repository, arguments, Some(isolated_data_dir(repository)))
+}
+
+fn json_output<I, S>(repository: &Path, arguments: I, data_dir: Option<PathBuf>) -> (i32, Value)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let arguments: Vec<OsString> =
         arguments.into_iter().map(|argument| argument.as_ref().to_os_string()).collect();
-    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json")
-        .args(&arguments)
-        .output()
-        .unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command.arg("--repo").arg(repository).arg("--json").args(&arguments);
+    if let Some(data_dir) = data_dir {
+        command.env(GITVANE_DATA_DIR, data_dir);
+    }
+    let output = command.output().unwrap();
     let diff = arguments
         .first()
         .is_some_and(|argument| matches!(argument.to_str(), Some("diff" | "show" | "stash")));

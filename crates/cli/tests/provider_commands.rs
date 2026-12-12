@@ -77,6 +77,16 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "pin"],
         &["gv", "pr", "unpin"],
         &["gv", "pr", "snapshot"],
+        &["gv", "pr", "snapshot-sync"],
+        &["gv", "pr", "snapshot-usage"],
+        &["gv", "pr", "search"],
+        &["gv", "pr", "thread-open"],
+        &["gv", "pr", "thread-post-back"],
+        &["gv", "pr", "outbox-list"],
+        &["gv", "pr", "outbox-flush"],
+        &["gv", "pr", "outbox-retry"],
+        &["gv", "pr", "outbox-discard"],
+        &["gv", "pr", "outbox-resolve"],
         &["gv", "review", "local"],
     ];
     let tree = Cli::command();

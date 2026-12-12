@@ -124,9 +124,6 @@ codegen-units = 256
 [profile.test.package."*"]
 opt-level = 2
 
-[profile.test.package.gitvane-daemon]
-strip = "symbols"
-
 [profile.release]
 opt-level = "z"
 lto = "thin"

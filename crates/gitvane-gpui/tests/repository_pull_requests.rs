@@ -15,11 +15,10 @@ use gitvane_gpui::organisms::pull_request_browser;
 use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
-use shared_types::PrQueryState;
-use shared_types::provider::{ProviderRepository, ProviderReviewAction};
+use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
+use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus,
-    PrSyncSummary, PullRequestDisplay,
+    PrCacheFreshness, PrPageResponse, PrSyncStatus, PrSyncSummary,
 };
 use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{
@@ -27,15 +26,11 @@ use shared_types::{
     CiSlowJob, StaleRemoteUrl,
 };
 
+mod pull_request_support;
 mod support;
 
-const NOW: i64 = 1_000_000;
-const UPDATED_SECONDS_AGO: i64 = 7_200;
-const FULL_PATH: &str = "octo/widgets";
-const CONNECTION: &str = "connection";
 const NUMBER_FIRST: i32 = 7;
 const NUMBER_SECOND: i32 = 9;
-const CI_LABEL: &str = "passing";
 const STALE_FROM: &str = "octo/old";
 const BRANCH: &str = "main";
 const CHECK_NAME: &str = "unit";
@@ -93,39 +88,6 @@ fn load(model: &mut RepositoryPullRequestsModel, loaded: &RepositoryPullRequests
     model.apply_loaded(generation, loaded, NOW).expect("load applies");
 }
 
-fn repository() -> ProviderRepository {
-    ProviderRepository {
-        connection_id: CONNECTION.to_owned(),
-        remote_id: "remote".to_owned(),
-        full_path: FULL_PATH.to_owned(),
-        web_url: "https://example.test/octo/widgets".to_owned(),
-        can_write: true,
-    }
-}
-
-fn pull_request(number: i32, draft: bool) -> NormalizedPullRequest {
-    NormalizedPullRequest {
-        id: format!("pr-{number}"),
-        provider_repository_id: "repo".to_owned(),
-        remote_pull_request_id: format!("remote-{number}"),
-        number,
-        title: format!("Change {number}"),
-        state: PrQueryState::Open,
-        head_oid: "head".to_owned(),
-        fetched_at: NOW,
-        base_oid: None,
-        author: Some("octo".to_owned()),
-        labels: None,
-        review_decision: Some(PrReviewDecision::Approved),
-        provider_updated_at: Some(NOW - UPDATED_SECONDS_AGO),
-        display: PullRequestDisplay {
-            draft: Some(draft),
-            ci_rollup: Some(CI_LABEL.to_owned()),
-            ..PullRequestDisplay::default()
-        },
-    }
-}
-
 fn linked(truncated: bool, stale: bool) -> RepositoryPullRequests {
     RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
         repository: repository(),
@@ -159,7 +121,7 @@ fn report() -> CiInsights {
             flake_rate_percent: Some(FLAKE_PERCENT),
             duration_trend: vec![CiDurationPoint {
                 head_oid: "head".to_owned(),
-                completed_at_seconds: NOW - UPDATED_SECONDS_AGO,
+                completed_at_seconds: NOW,
                 duration_seconds: JOB_SECONDS,
                 conclusion: None,
                 attempt: None,

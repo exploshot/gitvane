@@ -351,3 +351,7 @@ path = "tests/constellation_model.rs"
 [[test]]
 name = "review_drafts_model"
 path = "tests/review_drafts_model.rs"
+
+[[test]]
+name = "core_flow_smoke"
+path = "tests/core_flow_smoke.rs"

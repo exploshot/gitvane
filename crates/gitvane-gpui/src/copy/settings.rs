@@ -105,6 +105,7 @@ const fn setting(
 pub const fn setting_copy(id: SettingId) -> SettingCopy {
     match id {
         SettingId::RestoreSessionOnLaunch => setting("Restore session", "Reopen the previous tabs on launch.", "Startup", "tabs startup reopen"),
+        SettingId::FeedbackEmail => setting("Feedback email", "Address remembered for feedback reports.", "Feedback", "contact report mail"),
         SettingId::Density => setting("Row density", "Compact shows more rows, spacious is easier to hit.", "Layout", ""),
         SettingId::Theme => setting("Theme", "Light, dark or follow the system.", "Colour", "dark light mode colour scheme"),
         SettingId::Accent => setting("Accent", "Accent colour of the interface.", "Colour", "color highlight"),

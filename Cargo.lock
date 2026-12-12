@@ -11930,6 +11930,7 @@ dependencies = [
  "libc",
  "loro",
  "notify 7.0.0",
+ "providers",
  "rustix",
  "serde",
  "serde-saphyr",

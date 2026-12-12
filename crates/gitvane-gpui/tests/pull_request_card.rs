@@ -270,10 +270,18 @@ fn connected_row_hides_the_login_for_a_single_account() {
 }
 
 #[test]
-fn unavailable_account_row_has_no_web_url() {
-    let view = row_view_of(row(DashboardPullRequestAccount::Unavailable, false, None, None), true);
+fn unavailable_account_row_keeps_the_derived_web_url() {
+    let account = DashboardPullRequestAccount::Unavailable { web_url: Some(WEB_URL.to_owned()) };
+    let view = row_view_of(row(account, false, None, None), true);
     assert!(view.account_unavailable);
     assert_eq!(view.account.as_deref(), Some(copy::PR_ACCOUNT_UNAVAILABLE));
+    assert_eq!(view.web_url.as_deref(), Some(WEB_URL));
+}
+
+#[test]
+fn unavailable_account_row_without_an_origin_has_no_web_url() {
+    let account = DashboardPullRequestAccount::Unavailable { web_url: None };
+    let view = row_view_of(row(account, false, None, None), true);
     assert_eq!(view.web_url, None);
 }
 

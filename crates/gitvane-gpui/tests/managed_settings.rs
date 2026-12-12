@@ -19,11 +19,11 @@ use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    AccountAction, AccountField, AccountForm, AccountRequest, LayerField, LayerForm, Listing,
-    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy,
-    RepositoryData, RepositoryTarget, SettingsDestination, SignInAvailability, about_rows,
-    agent_status_rows, cli_gate, consent_rows, git_account_rows, guest_layer_rows, layer_rows,
-    model_provider_rows, repository_engine_rows,
+    AccountAction, AccountField, AccountForm, AccountRequest, FeedbackField, FeedbackForm,
+    LayerField, LayerForm, Listing, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
+    ManagedState, ModelBusy, RepositoryData, RepositoryTarget, SettingsDestination,
+    SignInAvailability, about_rows, agent_status_rows, cli_gate, consent_rows, git_account_rows,
+    guest_layer_rows, layer_rows, model_provider_rows, repository_engine_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -1278,4 +1278,37 @@ fn the_busy_guard_blocks_only_the_account_in_flight() {
     busy.begin(&reorder);
     assert!(MODEL_ACCOUNT_IDS.len() > 1);
     assert!(busy.blocks(&rename) && busy.blocks(&other));
+}
+
+const REMEMBERED_EMAIL: &str = "reporter@example.com";
+
+fn identified_text(form: &mut FeedbackForm) -> String {
+    if form.anonymous() {
+        form.toggle_anonymous();
+    }
+    form.text(FeedbackField::Email).to_owned()
+}
+
+#[test]
+fn the_feedback_email_survives_a_store_restart() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("state");
+    {
+        let store = store::open_app_sql_store(&data_dir).expect("store");
+        let saved = workspace_runtime::operational_settings::remember_feedback_email(
+            &store,
+            REMEMBERED_EMAIL,
+        )
+        .expect("saved");
+        assert_eq!(saved.feedback.last_email, REMEMBERED_EMAIL);
+    }
+    let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
+    let settings =
+        workspace_runtime::operational_settings::app_settings(&reopened).expect("settings");
+    let mut form = FeedbackForm::default();
+    form.remember_email(settings.feedback.last_email);
+    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
+    form.clear_draft();
+    assert!(form.anonymous());
+    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
 }

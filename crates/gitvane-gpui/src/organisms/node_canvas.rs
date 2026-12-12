@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, BorderStyle, Bounds, Div, FocusHandle, Hsla, MouseButton, Pixels, SharedString,
-    canvas, div, fill, outline, point, px, rgb, size,
+    TouchPhase, canvas, div, fill, outline, point, px, rgb, size,
 };
 
 use crate::atoms::{
@@ -35,7 +35,7 @@ use shared_types::DiffLine;
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
     Wheel { delta_x: f32, delta_y: f32 },
-    Pinch { delta: f32, at: Point2 },
+    Pinch { delta: f32, at: Point2, phase: Option<TouchPhase> },
     Zoom { direction: isize, at: Point2 },
     DragBegin(Point2),
     DragMove(Point2),
@@ -63,7 +63,7 @@ pub type CanvasHandler = ActionHandler<CanvasAction>;
 pub fn pan_zoom_action(canvas: &mut PanZoom, action: CanvasAction) -> Option<CanvasAction> {
     match action {
         CanvasAction::Wheel { delta_x, delta_y } => canvas.wheel(delta_x, delta_y),
-        CanvasAction::Pinch { delta, at } => canvas.pinch(delta, at),
+        CanvasAction::Pinch { delta, at, .. } => canvas.pinch(delta, at),
         CanvasAction::Zoom { direction, at } => canvas.zoom_step(direction, at),
         CanvasAction::DragBegin(point) => canvas.begin_drag(point),
         CanvasAction::DragMove(point) => {
@@ -658,6 +658,7 @@ fn canvas_frame(
                     CanvasAction::Pinch {
                         delta: (-delta_y * theme::CANVAS_WHEEL_ZOOM_PER_PX).exp() - 1.0,
                         at: local(&bounds, event.position),
+                        phase: None,
                     }
                 } else {
                     CanvasAction::Wheel { delta_x, delta_y }
@@ -671,7 +672,11 @@ fn canvas_frame(
         let (bounds, handler) = (bounds.clone(), on_action.clone());
         move |event: &gpui::PinchEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
             handler(
-                CanvasAction::Pinch { delta: event.delta, at: local(&bounds, event.position) },
+                CanvasAction::Pinch {
+                    delta: event.delta,
+                    at: local(&bounds, event.position),
+                    phase: Some(event.phase),
+                },
                 cx,
             );
             cx.stop_propagation();

@@ -2,7 +2,7 @@ use chrono::Local;
 use gpui::prelude::*;
 use gpui::{Div, Entity, FocusHandle, FontWeight, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{BadgeTone, ButtonKind, IconName, button, press};
+use crate::atoms::{BadgeTone, ButtonKind, IconName, button, press, scroll_column};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_ACTION_ID, MESSAGE_CLEAR_ID, MESSAGE_CLEAR_SELECTOR, MESSAGE_COPY_ID,
@@ -156,11 +156,7 @@ pub fn message_list(
                 })),
         )
         .child(
-            v_flex()
-                .id(MESSAGE_ENTRIES_ID)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
+            scroll_column(MESSAGE_ENTRIES_ID)
                 .children(rows.is_empty().then(|| {
                     icon_empty_state(
                         IconName::MessageSquare,

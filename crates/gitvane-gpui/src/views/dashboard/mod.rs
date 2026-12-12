@@ -785,7 +785,7 @@ impl DashboardView {
             QueueTarget::Reconnect(path) => self.reopen_remote(path, cx),
             QueueTarget::Relocate(path) => self.relocate_row(path, cx),
             QueueTarget::Inbox => cx.emit(DashboardEvent::ShowPullRequests),
-            QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(*target)),
+            QueueTarget::PullRequest(target) => cx.emit(DashboardEvent::ShowReview(target)),
             QueueTarget::Programme(id) => cx.emit(DashboardEvent::ShowProgramme(id)),
             QueueTarget::Agents(run) => cx.emit(DashboardEvent::ShowAgents(run)),
         }
@@ -1139,7 +1139,7 @@ pub enum DashboardEvent {
     OpenedRemote { endpoint: PathBuf, reconnect: String },
     ShowPullRequests,
     ShowProgramme(String),
-    ShowReview(ReviewTarget),
+    ShowReview(Box<ReviewTarget>),
     ShowAgents(AgentRunId),
     ReopenFailed { path: String, detail: Option<String> },
 }

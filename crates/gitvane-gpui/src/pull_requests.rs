@@ -16,6 +16,7 @@ use gitvane_core::inbox_filters::{
     upsert_saved_pr_inbox_filter_impl,
 };
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
+use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_pull_request_lookup::resolve_provider_pull_request;
 use gitvane_core::provider_service::PROVIDER_ACCOUNT_NOT_CONNECTED;
@@ -336,6 +337,10 @@ impl PullRequestRuntime {
                 remote_id,
                 full_path: resolved.full_path,
                 avatar_origin: AvatarOrigin::for_connection(resolved.kind, &resolved.web_url),
+                reference_urls: Some(Arc::new(ReferenceUrls::new(
+                    resolved.kind,
+                    &resolved.web_url,
+                ))),
                 web_url: Some(resolved.web_url),
                 can_write: None,
                 number: resolved.number,

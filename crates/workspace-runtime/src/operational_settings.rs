@@ -54,6 +54,13 @@ pub fn update_app_settings(
     })
 }
 
+pub fn remember_feedback_email(store: &store::SqlStore, email: &str) -> Result<AppSettings> {
+    update_app_settings(store, |settings| {
+        settings.feedback.last_email = email.to_owned();
+        Ok(())
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterfaceZoom {
     In,

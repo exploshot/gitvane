@@ -8,8 +8,9 @@ use gitvane_gpui::shortcuts::{
     REVIEW_SHOW_CONSTELLATION_ID, REVIEW_SHOW_FILES_ID, REVIEW_TOGGLE_NODE_ID,
     REVIEW_TOGGLE_REVIEWED_ID, SHOW_AGENTS_ID, SHOW_PULL_REQUESTS_ID, SHOW_REPOSITORY_ID,
     STAGE_SELECTED_ID, ShortcutRegistry, TOGGLE_BLAME_ID, UNSTAGE_SELECTED_ID, ZOOM_IN_ID,
-    ZOOM_OUT_ID, ZOOM_RESET_ID,
+    ZOOM_OUT_ID, ZOOM_RESET_ID, capture_component_bindings, rebind_keys,
 };
+use gpui::{App, KeyContext, Keystroke, TestAppContext};
 use shared_types::durable::KeyboardSettings;
 
 fn settings(bindings: &[(&str, &str)]) -> KeyboardSettings {
@@ -335,4 +336,32 @@ fn navigation_review_and_issue_actions_carry_the_vue_default_chords() {
         .flat_map(|(_, rows)| rows.iter().map(|row| row.id))
         .collect::<Vec<_>>();
     assert_eq!(listed.len(), registry.entries().len());
+}
+
+const BACKSPACE_KEYSTROKE: &str = "backspace";
+const BACKSPACE_ACTION_SUFFIX: &str = "Backspace";
+const INPUT_KEY_CONTEXT: &str = "Input";
+
+fn input_backspace_is_bound(cx: &App) -> bool {
+    let stack = [KeyContext::parse(INPUT_KEY_CONTEXT).expect("input context")];
+    let (bindings, _) = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_input(&[Keystroke::parse(BACKSPACE_KEYSTROKE).expect("keystroke")], &stack);
+    bindings.iter().any(|binding| binding.action().name().ends_with(BACKSPACE_ACTION_SUFFIX))
+}
+
+#[test]
+fn rebinding_shortcuts_keeps_the_input_backspace_binding() {
+    let mut cx = TestAppContext::single();
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        capture_component_bindings(cx);
+        assert!(input_backspace_is_bound(cx), "the component should bind backspace before rebind");
+        let bindings =
+            ShortcutRegistry::defaults(Platform::Other).bindings(cx).expect("registry bindings");
+        assert!(!bindings.is_empty());
+        rebind_keys(bindings, cx);
+        assert!(input_backspace_is_bound(cx), "rebinding shortcuts dropped the input backspace");
+    });
 }

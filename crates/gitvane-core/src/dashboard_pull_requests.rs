@@ -94,7 +94,7 @@ impl DashboardPullRequestNotice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DashboardPullRequestAccount {
     Connected { login: String, web_url: String },
-    Unavailable,
+    Unavailable { web_url: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +367,19 @@ impl AccountDirectory {
         self.account(connection_id).map(|account| account.login.clone())
     }
 
+    fn sibling_url(&self, row: &PrInboxRow, number: u64) -> Result<Option<String>, Error> {
+        let locator = RepositoryLocator::parse(&row.repository_full_path)?;
+        self.accounts
+            .values()
+            .map(|account| &account.instance)
+            .find(|instance| {
+                instance.kind() == row.provider_kind
+                    && instance.web_origin().host() == row.provider_host
+            })
+            .map(|instance| change_request_browser_url(instance, &locator, number))
+            .transpose()
+    }
+
     fn account(&self, connection_id: &str) -> Option<&DirectoryAccount> {
         self.accounts.get(connection_id)
     }
@@ -486,7 +499,12 @@ fn build_row(
                 Some(repository_browser_url(instance, &locator)?),
             )
         }
-        None => (DashboardPullRequestAccount::Unavailable, None),
+        None => (
+            DashboardPullRequestAccount::Unavailable {
+                web_url: directory.sibling_url(&row, number)?,
+            },
+            None,
+        ),
     };
     Ok(DashboardPullRequestRow {
         number,

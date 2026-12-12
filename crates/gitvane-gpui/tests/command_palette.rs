@@ -1,6 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    FOOTER_SHORTCUTS_SELECTOR, PALETTE_SELECTOR, SHORTCUTS_MODAL_SELECTOR, palette_row_selector,
+    FOOTER_SHORTCUTS_SELECTOR, PALETTE_SELECTOR, SHORTCUTS_BODY_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
+    palette_row_selector,
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
@@ -12,7 +13,9 @@ use gitvane_gpui::shortcuts::{
     REFRESH_REPOSITORY_ID, ShortcutRegistry, UnstageSelected,
 };
 use gitvane_gpui::views::AppShell;
-use gpui::{Entity, Keystroke, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, Keystroke, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+};
 use tokio::runtime::Runtime;
 
 mod click_support;
@@ -22,6 +25,9 @@ mod support;
 
 const DASHBOARD_ROW_KEY: &str = "action-dashboard";
 const MINUS: &str = "-";
+const SHORT_WINDOW_WIDTH_PX: f32 = 900.0;
+const SHORT_WINDOW_HEIGHT_PX: f32 = 300.0;
+const WHEEL_STEP_PX: f32 = 200.0;
 
 #[test]
 fn commands_list_every_entry_except_the_palette_itself() {
@@ -267,6 +273,27 @@ fn the_palette_and_the_shortcuts_overlay_are_mutually_exclusive() {
     assert!(mounted.palette_open());
     assert!(!shortcuts_open(&mut mounted));
     assert!(support::bounds(mounted.cx, FOOTER_SHORTCUTS_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn the_shortcuts_body_scrolls_when_the_modal_is_shorter_than_its_content() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio);
+    mounted.cx.simulate_resize(size(px(SHORT_WINDOW_WIDTH_PX), px(SHORT_WINDOW_HEIGHT_PX)));
+    mounted.cx.dispatch_action(gitvane_gpui::shortcuts::OpenShortcuts);
+    mounted.redraw();
+    let modal = support::bounds(mounted.cx, SHORTCUTS_MODAL_SELECTOR.to_owned()).expect("modal");
+    let before = support::bounds(mounted.cx, SHORTCUTS_BODY_SELECTOR.to_owned()).expect("body");
+    assert!(before.size.height > modal.size.height, "the body should outgrow the modal");
+    mounted.cx.simulate_event(ScrollEvent {
+        position: modal.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-WHEEL_STEP_PX))),
+        ..Default::default()
+    });
+    mounted.redraw();
+    let after = support::bounds(mounted.cx, SHORTCUTS_BODY_SELECTOR.to_owned()).expect("body");
+    assert!(after.origin.y < before.origin.y, "the wheel should scroll the shortcuts body");
 }
 
 fn ref_row(id: &str, label: &str) -> RefRowView {

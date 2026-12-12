@@ -2,12 +2,12 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Entity, Pixels, SharedString, Window, div, px, rgb};
 use gpui_component::input::InputState;
 
-use crate::atoms::{chord_badges, input_field, secondary_button, section_title};
+use crate::atoms::{chord_badges, input_field, scroll_column, secondary_button, section_title};
 use crate::copy;
 use crate::element_ids::{
-    SHORTCUTS_BODY_ID, SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
-    SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR, review_fixed_row_id,
-    shortcut_group_selector, shortcut_row_selector,
+    SHORTCUTS_BODY_ID, SHORTCUTS_BODY_SELECTOR, SHORTCUTS_CLOSE_ID, SHORTCUTS_CLOSE_SELECTOR,
+    SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_FILTER_SELECTOR, SHORTCUTS_MODAL_SELECTOR,
+    review_fixed_row_id, shortcut_group_selector, shortcut_row_selector,
 };
 use crate::molecules::empty_state;
 use crate::shortcuts::ShortcutRegistry;
@@ -83,12 +83,9 @@ pub fn shortcuts_modal(
                 .child(input_field(filter)),
         )
         .child(
-            div()
-                .id(SHORTCUTS_BODY_ID)
-                .flex()
-                .flex_col()
+            scroll_column(SHORTCUTS_BODY_ID)
+                .debug_selector(|| SHORTCUTS_BODY_SELECTOR.to_owned())
                 .gap_2()
-                .overflow_y_scroll()
                 .children(empty)
                 .children(sections.into_iter().map(|(group, rows)| {
                     section(

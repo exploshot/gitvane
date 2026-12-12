@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 
 use shared_errors::Error;
+use shared_types::outbox::{OutboxEnqueue, OutboxOperation};
+use shared_types::provider::{ProviderIssueCommentRequest, ProviderRepository};
 use shared_types::{
     PullRequestDisplay, PullRequestLabelDisplay, PullRequestMergeability,
     PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
@@ -162,6 +164,77 @@ async fn pull_request_listing_reports_overflow_to_review_precompute() {
         Err(Error::Store { operation: "pull_request_list", detail, .. })
             if detail.contains("list exceeds")
     ));
+}
+
+#[tokio::test]
+async fn repository_outbox_replay_resolves_a_pull_request_beyond_the_list_limit() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    seed_provider_repository(&store).await;
+    let head = seeded_oid("aa");
+    let repository_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED);
+    let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit");
+    let records: Vec<PullRequestRecord> = (1..=limit + 1)
+        .map(|number| {
+            bulk_pull_request(
+                &head,
+                i32::try_from(number).expect("fixture number"),
+                PullRequestState::Open,
+                None,
+            )
+        })
+        .collect();
+    insert_pull_requests(&store, &records).await;
+    assert!(records.len() > limit);
+    let beyond = records.last().expect("pull request beyond the cap");
+    let queued = store
+        .enqueue_outbox(
+            beyond.id.as_str().to_owned(),
+            OutboxEnqueue {
+                idempotency_key: "beyond-cap".to_owned(),
+                expected_head: head.as_str().to_owned(),
+                operation: OutboxOperation::Comment(ProviderIssueCommentRequest {
+                    repository: ProviderRepository {
+                        connection_id: "connection".to_owned(),
+                        remote_id: "1".to_owned(),
+                        full_path: "group/repository".to_owned(),
+                        web_url: "https://example.test/group/repository".to_owned(),
+                        can_write: true,
+                    },
+                    number: 1,
+                    body: "note".to_owned(),
+                }),
+            },
+            BASE_TIMESTAMP,
+        )
+        .await
+        .expect("operation queued");
+
+    let identities =
+        store.list_pull_request_identities(repository_id.clone()).await.expect("identities");
+    assert_eq!(identities.len(), records.len());
+    assert!(identities.contains(&(beyond.id.clone(), beyond.number)));
+
+    let outbox = store.list_repository_outbox(repository_id.clone()).await.expect("outbox");
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].0, beyond.number);
+    assert_eq!(outbox[0].1.idempotency_key, queued.idempotency_key);
+
+    let by_number = store
+        .find_pull_request_by_provider_repository_and_number(repository_id.clone(), beyond.number)
+        .await
+        .expect("lookup by number")
+        .expect("pull request beyond the cap");
+    assert_eq!(by_number.id, beyond.id);
+    let by_remote = store
+        .find_pull_request_by_provider_repository_and_remote_id(
+            repository_id,
+            beyond.remote_pull_request_id.clone(),
+        )
+        .await
+        .expect("lookup by remote id")
+        .expect("pull request beyond the cap");
+    assert_eq!(by_remote.id, beyond.id);
 }
 
 #[tokio::test]

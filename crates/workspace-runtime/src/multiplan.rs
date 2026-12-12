@@ -797,15 +797,15 @@ async fn build_target(
             if link.local_repository_id.as_str() != pr.repository_id {
                 return Err(rejected(MultiplanRejection::RepositoryUnavailable));
             }
-            let pull_requests = store.list_pull_requests(repository.id).await?;
-            let mut matches = pull_requests.iter().filter(|pull_request| {
-                pull_request.remote_pull_request_id == identity.remote_pull_request_id
-            });
-            let pull_request =
-                matches.next().ok_or_else(|| rejected(MultiplanRejection::BuildUnavailable))?;
-            if matches.next().is_some()
-                || (stage == ApprovedPackageStage::Build
-                    && pull_request.state != store::PullRequestState::Open)
+            let pull_request = store
+                .find_pull_request_by_provider_repository_and_remote_id(
+                    repository.id,
+                    identity.remote_pull_request_id.clone(),
+                )
+                .await?
+                .ok_or_else(|| rejected(MultiplanRejection::BuildUnavailable))?;
+            if stage == ApprovedPackageStage::Build
+                && pull_request.state != store::PullRequestState::Open
             {
                 return Err(rejected(MultiplanRejection::BuildUnavailable));
             }

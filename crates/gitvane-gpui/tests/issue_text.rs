@@ -1,6 +1,8 @@
 use gitvane_core::issue_references::ReferenceBinding;
-use gitvane_gpui::model::{CommitCard, issue_ranges};
+use gitvane_core::provider_commands::ReferenceUrls;
+use gitvane_gpui::model::{CommitCard, issue_ranges, link_references};
 use gitvane_gpui::theme;
+use shared_types::provider::ProviderKind;
 
 const PROVIDER_PATH: &str = "acme/widgets";
 const KEY: &str = "NGG-12";
@@ -85,4 +87,16 @@ fn click_pins_and_leave_does_not_close_a_pinned_card() {
     assert_eq!(card.open(), Some(KEY));
     assert!(card.dismiss());
     assert_eq!(card.open(), None);
+}
+
+#[test]
+fn ngg_3927_pull_request_number_in_a_description_becomes_a_link() {
+    let urls = ReferenceUrls::new(ProviderKind::GitHub, "https://github.com/owner/repository");
+
+    let linked = link_references("Follows up on #5209 today", Some(&urls));
+
+    assert_eq!(
+        linked,
+        "Follows up on [#5209](https://github.com/owner/repository/issues/5209) today"
+    );
 }

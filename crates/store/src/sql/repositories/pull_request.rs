@@ -704,6 +704,17 @@ pub(crate) fn list_for_provider_repository(
         .collect()
 }
 
+pub(crate) fn identities_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<(RecordId, i32)>> {
+    snapshot
+        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+        .into_iter()
+        .map(|(_, entry)| Ok((entry.value.clone(), indexed(snapshot, &entry.value)?.number)))
+        .collect()
+}
+
 pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<PullRequestRecord>> {
     find_stored(snapshot, id)?.map(StoredPullRequest::into_record).transpose()
 }

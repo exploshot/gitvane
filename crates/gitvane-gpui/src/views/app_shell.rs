@@ -56,7 +56,7 @@ use crate::shortcuts::{
     ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles, ReviewToggleCheckWrap,
     ReviewToggleNode, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
     StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut,
-    ZoomReset,
+    ZoomReset, rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -347,7 +347,7 @@ impl AppShell {
             DashboardEvent::ShowProgramme(id) => {
                 this.update_pull_requests(cx, |panel, cx| panel.open_programme(id, cx))
             }
-            DashboardEvent::ShowReview(target) => this.open_review(target.clone(), cx),
+            DashboardEvent::ShowReview(target) => this.open_review((**target).clone(), cx),
             DashboardEvent::ShowAgents(run) => {
                 if let Some(agents) = &this.agents {
                     let run = *run;
@@ -537,6 +537,7 @@ impl AppShell {
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
         let applied_store = Arc::clone(&store);
+        self.feedback.update(cx, |feedback, cx| feedback.attach_store(Arc::clone(&store), cx));
         let store_handle = Arc::clone(&store);
         let shared_backend = backend.clone();
         let flow_backend = backend.flow_backend();
@@ -622,8 +623,7 @@ impl AppShell {
         let rebound = registry.and_then(|registry| {
             let mut bindings = registry.bindings(cx)?;
             bindings.push(quit::binding(quit::quit_keystroke(), cx)?);
-            cx.clear_key_bindings();
-            cx.bind_keys(bindings);
+            rebind_keys(bindings, cx);
             Ok(registry)
         });
         match rebound {

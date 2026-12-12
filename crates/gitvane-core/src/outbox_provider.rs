@@ -298,11 +298,11 @@ pub async fn replay_repository_outbox(
     let _exclusive = REPLAY_LOCK.lock().await;
     let mut report = ReplayReport::default();
     let mut first_failure = None;
-    for pull_request in store.list_pull_requests(record.id).await? {
-        let number = u64::try_from(pull_request.number).map_err(|_| Error::Validation {
+    for (pull_request_id, stored_number) in store.list_pull_request_identities(record.id).await? {
+        let number = u64::try_from(stored_number).map_err(|_| Error::Validation {
             reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
         })?;
-        match replay_pull_request(environment, &repository, pull_request.id.as_str(), number).await
+        match replay_pull_request(environment, &repository, pull_request_id.as_str(), number).await
         {
             Ok(replayed) => report.absorb(replayed),
             Err(failure) => {

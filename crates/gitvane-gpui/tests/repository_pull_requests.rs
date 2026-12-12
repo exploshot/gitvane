@@ -3,11 +3,17 @@ use std::collections::HashSet;
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, LocalListing, NotLinkedReason, RepositoryPullRequests,
 };
+use gitvane_gpui::atoms::ClickHandler;
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
 use gitvane_gpui::model::{
-    CiInsightsBody, PullRequestStateFilter, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, ReviewVerdict, SEARCH_WALK_MAX_PAGES, body_block,
-    ci_unavailable_line, sync_outcome, verdict_block,
+    CiInsightsBody, PullRequestRowView, PullRequestStateFilter, RepositoryOfflineMarks,
+    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewVerdict, SEARCH_WALK_MAX_PAGES,
+    body_block, ci_unavailable_line, sync_outcome, verdict_block,
+};
+use gitvane_gpui::organisms::pull_request_browser;
+use gpui::{
+    App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
 use shared_types::PrQueryState;
 use shared_types::provider::{ProviderRepository, ProviderReviewAction};
@@ -20,6 +26,8 @@ use shared_types::{
     CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
     CiSlowJob, StaleRemoteUrl,
 };
+
+mod support;
 
 const NOW: i64 = 1_000_000;
 const UPDATED_SECONDS_AGO: i64 = 7_200;
@@ -464,4 +472,35 @@ fn verdicts_follow_pull_request_state_and_offered_actions() {
     assert_eq!(verdict_block(ReviewVerdict::RequestChanges, true, None), None);
     assert_eq!(body_block(ReviewVerdict::Comment, "  "), Some(copy::REVIEW_COMMENT_BODY_REQUIRED));
     assert_eq!(body_block(ReviewVerdict::Approve, ""), None);
+}
+
+struct ListHost {
+    scroll: ScrollHandle,
+}
+
+impl Render for ListHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let on_row = |_: &PullRequestRowView| -> ClickHandler {
+            Box::new(|_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {})
+        };
+        div().size_full().flex().flex_col().child(pull_request_browser(
+            &[],
+            None,
+            false,
+            &RepositoryOfflineMarks::default(),
+            NOW,
+            &self.scroll,
+            &on_row,
+        ))
+    }
+}
+
+#[test]
+fn the_pull_request_list_renders_inside_the_scrollbar_frame() {
+    let mut cx = TestAppContext::single();
+    let (_host, window) = cx.add_window_view(|_, _| ListHost { scroll: ScrollHandle::new() });
+    support::redraw(window);
+    let overlay = support::bounds(window, SCROLLBAR_OVERLAY_SELECTOR.to_owned());
+    let overlay = overlay.expect("the list should carry a scrollbar overlay");
+    assert!(overlay.size.height > gpui::px(0.0));
 }

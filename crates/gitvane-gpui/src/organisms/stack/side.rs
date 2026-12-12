@@ -1,11 +1,12 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, Stateful, div};
+use gpui::{Div, FontWeight, SharedString, div};
+use gpui_component::scroll::Scrollable;
 
 use super::StackHandler;
-use super::common::{entry_section, pill, scroll_column, stack_button};
+use super::common::{entry_section, pill, stack_button};
 use crate::atoms::{
     BadgeTone, action_click, badge, caps_title, meta_text, muted_text, press, press_if, pressable,
-    text_action,
+    scroll_column, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -230,8 +231,10 @@ fn restore_section(sections: &StackSections, on_action: &StackHandler) -> Div {
         }))
 }
 
-pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div> {
-    scroll_column(STACK_SIDE_COLUMN_ID, STACK_TIMELINE_SELECTOR)
+pub fn side_body(sections: &StackSections, on_action: &StackHandler) -> Scrollable<Div> {
+    scroll_column(STACK_SIDE_COLUMN_ID)
+        .debug_selector(|| STACK_TIMELINE_SELECTOR.to_owned())
+        .gap_2()
         .p_2()
         .children(sections.inspector.as_ref().map(|inspector| branch_details(inspector, on_action)))
         .children(entry_section(

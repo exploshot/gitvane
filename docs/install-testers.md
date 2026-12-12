@@ -74,7 +74,7 @@ No CI job launches the macOS app. Report any launch failure with the contents of
 2. Choose **Sign in with GitHub** (device code flow) or **Sign in with GitLab** (browser flow).
 3. Approve in the browser. The tokens go to the OS keychain; the UI never shows them.
 
-Builds use the compiled-in registered OAuth clients for GitHub.com and GitLab.com. The GitLab browser callback uses the `dev.gitvane.app://oauth/gitlab` redirect; the GPUI bundle declares no URL scheme handler, so that callback is not verified for the app output. Registration, client IDs and callback behaviour: [`provider-oauth-onboarding.md`](provider-oauth-onboarding.md) ([native callback and lifecycle](provider-oauth-onboarding.md#native-callback-and-lifecycle)).
+Builds use the compiled-in registered OAuth clients for GitHub.com and GitLab.com. The GitLab browser callback uses the `dev.gitvane.app://oauth/gitlab` redirect; the GPUI bundle declares no URL scheme handler, so that callback is not verified for the app output. Registration, client IDs and callback behaviour: NGG-A-75 (native callback and lifecycle).
 
 ## Related
 

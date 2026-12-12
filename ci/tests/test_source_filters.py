@@ -178,13 +178,12 @@ class SourceFilters(unittest.TestCase):
         self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
         self.assertIn("test.id().startswith('test_source_filters.MountedSourceFilters.')", source)
 
-    def test_architecture_docs_suite_is_mounted_and_discovered(self):
+    def test_docs_suite_is_mounted_and_discovered(self):
         source = CI_SOURCE.read_text()
         includes = self.ci_array('CI_TEST_SOURCE')
         required = {
             'CLAUDE.md',
             'README.md',
-            'docs/architecture-plan.md',
             'docs/install-testers.md',
             'docs/tests/**',
             'packaging/linux/apparmor/**',

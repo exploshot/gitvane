@@ -1101,11 +1101,13 @@ async fn actual_daemon_reports_failed_connections_and_keeps_serving() {
     let diagnostic = tokio::task::spawn_blocking(move || {
         let mut stderr = BufReader::new(stderr);
         let mut diagnostic = String::new();
-        stderr.read_line(&mut diagnostic).unwrap();
+        while !diagnostic.contains(CONNECTION_FAILURE) {
+            diagnostic.clear();
+            assert_ne!(stderr.read_line(&mut diagnostic).unwrap(), 0);
+        }
         diagnostic
     });
     let diagnostic = tokio::time::timeout(DEADLINE, diagnostic).await.unwrap().unwrap();
-    assert!(diagnostic.contains(CONNECTION_FAILURE), "{diagnostic}");
     let mut client = RemoteClient::<RepositoryOperation, RepositoryResult>::connect_private_stream(
         UnixStream::connect(&socket).await.unwrap(),
         &AuthSecret::from_bytes(TOKEN),

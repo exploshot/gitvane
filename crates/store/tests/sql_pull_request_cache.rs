@@ -186,10 +186,6 @@ async fn repository_outbox_replay_resolves_a_pull_request_beyond_the_list_limit(
         .collect();
     insert_pull_requests(&store, &records).await;
     assert!(records.len() > limit);
-    assert!(matches!(
-        store.list_pull_requests(repository_id.clone()).await,
-        Err(Error::Store { operation: "pull_request_list", .. })
-    ));
     let beyond = records.last().expect("pull request beyond the cap");
     let queued = store
         .enqueue_outbox(

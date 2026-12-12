@@ -3,8 +3,8 @@ use std::ops::Range;
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, ScrollHandle, Stateful, div, point, px};
 
-use crate::atoms::{ClickHandler, caps_title, viewport_rows};
-use crate::element_ids::PR_BROWSER_ID;
+use crate::atoms::{ClickHandler, caps_title, scrollbar_frame, viewport_rows};
+use crate::element_ids::{PR_BROWSER_ID, PR_BROWSER_LIST_ID};
 use crate::model::{
     PrDensity, PullRequestRowView, RepositoryOfflineMarks, reveal_span, row_offline_texts,
 };
@@ -103,12 +103,10 @@ pub fn pull_request_browser(
     let row_px = density.row_height_px();
     let viewport_px = viewport_rows(scroll, row_px) as f32 * row_px;
     let shown = visible(&entries, row_px, -f32::from(scroll.offset().y), viewport_px);
-    div()
-        .id(PR_BROWSER_ID)
+    let list = div()
+        .id(PR_BROWSER_LIST_ID)
         .track_scroll(scroll)
         .overflow_y_scroll()
-        .flex_1()
-        .min_h_0()
         .flex()
         .flex_col()
         .child(div().flex_none().h(px(shown.before_px)))
@@ -131,5 +129,6 @@ pub fn pull_request_browser(
                 }
             }
         }))
-        .child(div().flex_none().h(px(shown.after_px)))
+        .child(div().flex_none().h(px(shown.after_px)));
+    scrollbar_frame(PR_BROWSER_ID, scroll, list)
 }

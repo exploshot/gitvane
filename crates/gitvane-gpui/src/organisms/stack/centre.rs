@@ -1,7 +1,8 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div, px};
+use gpui::{Div, div, px};
+use gpui_component::scroll::Scrollable;
 
-use super::common::{entry_section, kind_button, pill, scroll_column, stack_button};
+use super::common::{entry_section, kind_button, pill, stack_button};
 use super::sections::{
     branch_section, candidate_section, lines_block, overview_section, preview_section, titled,
 };
@@ -9,7 +10,7 @@ use super::table::branch_table;
 use super::{StackHandler, StackTree};
 use crate::atoms::{
     ButtonKind, IconName, action_click, compact_tab, meta_text, muted_text, press, pressable,
-    secondary_button, text_action,
+    scroll_column, secondary_button, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -177,12 +178,13 @@ pub fn centre_column(
     sections: &StackSections,
     tree: &StackTree,
     on_action: &StackHandler,
-) -> Stateful<Div> {
+) -> Scrollable<Div> {
     let table = matches!(sections.mode, StackMode::Native);
     let lanes = matches!(sections.mode, StackMode::Tree);
     let overview = matches!(sections.mode, StackMode::Overview);
-    scroll_column(STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR)
-        .flex_1()
+    scroll_column(STACK_CENTRE_COLUMN_ID)
+        .debug_selector(|| STACK_CENTRE_SELECTOR.to_owned())
+        .gap_2()
         .min_w_0()
         .children(sections.stacks.is_empty().then(|| empty_hero(&sections.empty, on_action)))
         .children((!sections.stacks.is_empty() && sections.title.is_none()).then(|| {

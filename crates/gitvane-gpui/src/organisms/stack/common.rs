@@ -23,18 +23,6 @@ pub fn status_word(chip: &StackChip) -> Div {
         .child(div().min_w_0().truncate().child(SharedString::from(chip.label.clone())))
 }
 
-pub fn scroll_column(id: &'static str, selector: &'static str) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(|| selector.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .h_full()
-        .min_h_0()
-        .overflow_y_scroll()
-}
-
 pub fn kind_button(
     kind: ButtonKind,
     id: &'static str,

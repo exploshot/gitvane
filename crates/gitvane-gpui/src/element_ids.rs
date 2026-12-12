@@ -285,6 +285,8 @@ pub fn tab_restoring_selector(index: usize) -> String {
 }
 
 pub const PR_EMPTY_SELECTOR: &str = "pull-request-empty";
+pub const PR_BROWSER_LIST_ID: &str = "pr-browser-list";
+pub const SCROLLBAR_SUFFIX: &str = "scrollbar";
 pub const PR_BROWSER_ID: &str = "pull-request-browser";
 pub const PR_SEARCH_ID: &str = "pull-request-search";
 pub const PR_SAVED_SCROLL_ID: &str = "pull-request-saved-scroll";

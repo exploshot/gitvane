@@ -98,6 +98,7 @@ pub enum MessageKind {
     RepositoryUnavailable,
     ProgrammeSummariesFailed,
     PresenceFailed,
+    TeamDocumentSyncFailed,
     AvatarFetchFailed,
     OwnershipUnavailable,
 }

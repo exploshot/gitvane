@@ -1,0 +1,320 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use git_engine::Converged;
+use gitvane_core::team_document_endpoint::{
+    bind_team_endpoint, local_key_vault, skipped_entry_text,
+};
+use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
+use shared_errors::{Error, Result, TeamDocumentRejection, TransportCause};
+use store::SqlStore;
+use tokio::runtime::Handle;
+use tokio::sync::{Mutex, OnceCell};
+use tokio::task::{JoinHandle, JoinSet};
+use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::presence::{
+    PresenceContext, PresenceHost, PresenceState, programme_document,
+};
+use workspace_runtime::team_document_sync::{PeerDocumentReplica, peer_routes};
+use workspace_runtime::team_identity::local_device_key;
+
+use super::{RuntimeFuture, run_on};
+
+const TEAM_DOCUMENT_OPERATION: &str = "team_document";
+const PRESENCE_NAME_HEX_CHARS: usize = 8;
+const SERVE_ENDED: &str = "team document endpoint stopped serving";
+const PRESENCE_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
+const SERVE_RESTART_BACKOFF: Duration = Duration::from_secs(5);
+
+struct ServeState {
+    task: Option<JoinHandle<Result<()>>>,
+    retry_at: Option<Instant>,
+    failure: Option<String>,
+}
+
+struct ActiveReplica {
+    store: Arc<SqlStore>,
+    current: Mutex<Option<ActiveDocument>>,
+    changed: AtomicBool,
+}
+
+struct ActiveDocument {
+    repository: PathBuf,
+    document: String,
+    replica: Arc<PeerDocumentReplica>,
+    snapshot: Option<Vec<u8>>,
+}
+
+impl ActiveReplica {
+    async fn retain(&self, document: Option<&str>) {
+        let mut current = self.current.lock().await;
+        if current.as_ref().is_some_and(|active| Some(active.document.as_str()) != document) {
+            *current = None;
+            self.changed.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+impl TeamDocumentReplica for ActiveReplica {
+    async fn converge(&self, document: String, remote: Option<Vec<u8>>) -> Result<Converged> {
+        let replica = {
+            let current = self.current.lock().await;
+            let refused =
+                || Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch };
+            let active = current.as_ref().ok_or_else(refused)?;
+            if active.document != document {
+                return Err(refused());
+            }
+            Arc::clone(&active.replica)
+        };
+        let converged = replica.converge(document.clone(), remote).await?;
+        let mut current = self.current.lock().await;
+        if let Some(active) = current.as_mut()
+            && active.document == document
+        {
+            let previous = active.snapshot.replace(converged.snapshot.clone());
+            if previous.is_some_and(|previous| previous != converged.snapshot) {
+                self.changed.store(true, Ordering::SeqCst);
+            }
+        }
+        Ok(converged)
+    }
+
+    async fn trusted_devices(&self) -> Result<Vec<String>> {
+        store::list_trusted_devices(&self.store)
+    }
+}
+
+struct Session {
+    endpoint: Arc<TeamDocumentEndpoint>,
+    host: Arc<PresenceHost>,
+    replica: Arc<ActiveReplica>,
+    serving: Mutex<ServeState>,
+    document: Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+pub struct PresenceTick {
+    pub names: Vec<String>,
+    pub serve_failure: Option<String>,
+    pub peer_failures: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct SyncTick {
+    pub changed: bool,
+    pub failures: Vec<String>,
+    pub skipped: Vec<String>,
+}
+
+pub struct TeamDocumentRuntime {
+    handle: Handle,
+    store: Arc<SqlStore>,
+    session: OnceCell<Session>,
+}
+
+impl TeamDocumentRuntime {
+    pub fn new(handle: Handle, store: Arc<SqlStore>) -> Self {
+        Self { handle, store, session: OnceCell::new() }
+    }
+
+    fn spawn_serve(&self, session: &Session) -> JoinHandle<Result<()>> {
+        let endpoint = Arc::clone(&session.endpoint);
+        let replica = Arc::clone(&session.replica);
+        let host = Arc::clone(&session.host);
+        self.handle.spawn(async move { endpoint.serve(replica, host).await })
+    }
+
+    async fn open(&self) -> Result<Session> {
+        let keyed = Arc::clone(&self.store);
+        let key = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+            local_device_key(&keyed, &local_key_vault())
+        })
+        .await?;
+        let trusted = Arc::clone(&self.store);
+        let (endpoint, host) =
+            bind_team_endpoint(&key, move || store::list_trusted_devices(&trusted)).await?;
+        let session = Session {
+            endpoint: Arc::new(endpoint),
+            host,
+            replica: Arc::new(ActiveReplica {
+                store: Arc::clone(&self.store),
+                current: Mutex::new(None),
+                changed: AtomicBool::new(false),
+            }),
+            serving: Mutex::new(ServeState { task: None, retry_at: None, failure: None }),
+            document: Mutex::new(None),
+        };
+        session.serving.lock().await.task = Some(self.spawn_serve(&session));
+        Ok(session)
+    }
+
+    async fn supervise_serve(&self, session: &Session) -> Option<String> {
+        let mut serving = session.serving.lock().await;
+        if serving.task.as_ref().is_some_and(JoinHandle::is_finished)
+            && let Some(ended) = serving.task.take()
+        {
+            let failure = match ended.await {
+                Ok(Ok(())) => SERVE_ENDED.to_owned(),
+                Ok(Err(error)) => error.to_string(),
+                Err(error) => error.to_string(),
+            };
+            serving.failure = Some(failure);
+            serving.retry_at = Some(Instant::now() + SERVE_RESTART_BACKOFF);
+        }
+        if serving.task.is_none() && serving.retry_at.is_some_and(|at| Instant::now() >= at) {
+            serving.task = Some(self.spawn_serve(session));
+            serving.retry_at = None;
+            serving.failure = None;
+        }
+        serving.failure.clone()
+    }
+
+    async fn switch_document(&self, session: &Session, next: Option<&str>) -> Result<()> {
+        let mut current = session.document.lock().await;
+        if current.as_deref() != next {
+            if let Some(previous) = current.take() {
+                session.host.hub().leave(&previous)?;
+            }
+            *current = next.map(str::to_owned);
+        }
+        Ok(())
+    }
+
+    async fn exchange(&self, programme: Option<String>) -> Result<PresenceTick> {
+        let session = match (self.session.get(), &programme) {
+            (Some(session), _) => session,
+            (None, Some(_)) => self.session.get_or_try_init(|| self.open()).await?,
+            (None, None) => return Ok(PresenceTick::default()),
+        };
+        let serve_failure = self.supervise_serve(session).await;
+        let document = programme.as_deref().map(programme_document);
+        session.replica.retain(document.as_deref()).await;
+        if document.is_none() {
+            session.endpoint.drain_exchange_failures().await;
+        }
+        self.switch_document(session, document.as_deref()).await?;
+        let (Some(programme), Some(document)) = (programme, document) else {
+            return Ok(PresenceTick { serve_failure, ..PresenceTick::default() });
+        };
+        let hub = session.host.hub();
+        let own = hub.own();
+        let display_name = own.to_hex().chars().take(PRESENCE_NAME_HEX_CHARS).collect();
+        hub.set_local(
+            &document,
+            PresenceState { display_name, context: PresenceContext::Programme(programme) },
+        )?;
+        let mut exchanges = JoinSet::new();
+        for (peer, addresses) in peer_routes(&self.store, own)? {
+            let endpoint = Arc::clone(&session.endpoint);
+            let host = Arc::clone(&session.host);
+            let document = document.clone();
+            exchanges.spawn(async move {
+                tokio::time::timeout(
+                    PRESENCE_EXCHANGE_TIMEOUT,
+                    endpoint.exchange_presence(&*host, &document, &peer, &addresses),
+                )
+                .await
+                .map_err(|_| Error::Transport {
+                    host: peer.to_hex(),
+                    username: None,
+                    cause: TransportCause::TimedOut,
+                })?
+            });
+        }
+        let mut peer_failures = Vec::new();
+        while let Some(finished) = exchanges.join_next().await {
+            match finished {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => peer_failures.push(error.to_string()),
+                Err(error) => peer_failures.push(error.to_string()),
+            }
+        }
+        let names =
+            hub.members(&document)?.into_iter().map(|member| member.state.display_name).collect();
+        Ok(PresenceTick { names, serve_failure, peer_failures })
+    }
+
+    pub fn tick(self: &Arc<Self>, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
+        let runtime = Arc::clone(self);
+        run_on(&self.handle, async move { runtime.exchange(programme).await })
+    }
+
+    async fn activate_replica(
+        &self,
+        session: &Session,
+        dashboard: Arc<DashboardSession>,
+        repository: PathBuf,
+        document: String,
+    ) -> Result<()> {
+        let mut current = session.replica.current.lock().await;
+        if let Some(active) = current.as_mut()
+            && active.repository == repository
+        {
+            active.document = document;
+            active.snapshot = None;
+            return Ok(());
+        }
+        let opening = repository.clone();
+        let replica = run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+            dashboard.peer_document_replica(&opening, &local_key_vault())
+        })
+        .await?;
+        *current = Some(ActiveDocument {
+            repository,
+            document,
+            replica: Arc::new(replica),
+            snapshot: None,
+        });
+        Ok(())
+    }
+
+    async fn synchronise(
+        &self,
+        programme: String,
+        repository: PathBuf,
+        dashboard: Arc<DashboardSession>,
+    ) -> Result<SyncTick> {
+        let session = self.session.get_or_try_init(|| self.open()).await?;
+        let document = programme_document(&programme);
+        self.activate_replica(session, dashboard, repository, document.clone()).await?;
+        let routes = peer_routes(&self.store, session.host.hub().own())?;
+        let outcomes =
+            session.endpoint.sync_peers(session.replica.as_ref(), &document, &routes).await;
+        let mut tick = SyncTick::default();
+        for outcome in outcomes {
+            match outcome.result {
+                Ok(skipped) => {
+                    for entry in skipped.iter().map(skipped_entry_text) {
+                        if !tick.skipped.contains(&entry) {
+                            tick.skipped.push(entry);
+                        }
+                    }
+                }
+                Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) => {}
+                Err(error) => tick.failures.push(error.to_string()),
+            }
+        }
+        tick.changed = session.replica.changed.swap(false, Ordering::SeqCst);
+        tick.failures.extend(
+            session.endpoint.drain_exchange_failures().await.iter().map(ToString::to_string),
+        );
+        Ok(tick)
+    }
+
+    pub fn sync(
+        self: &Arc<Self>,
+        programme: String,
+        repository: PathBuf,
+        dashboard: Arc<DashboardSession>,
+    ) -> RuntimeFuture<SyncTick> {
+        let runtime = Arc::clone(self);
+        run_on(
+            &self.handle,
+            async move { runtime.synchronise(programme, repository, dashboard).await },
+        )
+    }
+}

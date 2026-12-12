@@ -188,10 +188,10 @@ use workspace_runtime::pull_request_offline::OfflineReport;
 
 mod branch_review;
 mod local_review;
-mod presence;
 mod pull_request_checkout;
 mod review_drafts;
 pub(crate) mod review_hotspots;
+mod team_document;
 
 const COMMIT_LIST_PAGE_LIMIT: u32 = 50;
 const HISTORY_RANGE_LIMIT: u32 = 200;
@@ -379,7 +379,7 @@ fn forward_page(
     pages.send(page).map_err(|_| Error::ReviewAnalysisCancelled)
 }
 
-pub use presence::{PresenceRuntime, PresenceTick};
+pub use team_document::{PresenceTick, SyncTick, TeamDocumentRuntime};
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 pub type OpenedRepository = (PathBuf, Option<String>);

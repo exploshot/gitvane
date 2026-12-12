@@ -220,6 +220,7 @@ impl PullRequestPanel {
             outbox: OutboxList::default(),
         };
         Self::drive_presence(cx);
+        Self::drive_sync(cx);
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

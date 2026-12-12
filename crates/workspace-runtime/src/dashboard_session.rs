@@ -47,6 +47,7 @@ use crate::repository_settings;
 use crate::repository_watch_hub::RepositoryWatchHub;
 use crate::stack_mutation::execute_guarded_stack_mutation;
 use crate::status_coalescer::StatusCoalescer;
+use crate::team_document_sync::PeerDocumentReplica;
 use crate::transport::{
     TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
 };
@@ -355,6 +356,20 @@ impl DashboardSession {
 
     pub fn repository_scope(&self) -> Arc<RepositoryScope> {
         Arc::clone(&self.scope)
+    }
+
+    pub fn peer_document_replica(
+        &self,
+        path: &Path,
+        vault: &dyn team_docs::KeyVault,
+    ) -> Result<PeerDocumentReplica> {
+        PeerDocumentReplica::open_in_app_data(
+            Arc::clone(&self.scope),
+            Arc::new(self.scope.admit(path)?),
+            self.scheduler.as_ref().clone(),
+            Arc::clone(&self.gate),
+            vault,
+        )
     }
 
     pub fn stack_identity(&self, path: &Path) -> Result<PathBuf> {

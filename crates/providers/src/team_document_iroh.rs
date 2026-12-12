@@ -12,9 +12,9 @@ use std::sync::Arc;
 use std::time::Duration;
 pub use team_docs::PresenceExchange;
 use team_docs::{DeviceId, DeviceKey, MAX_PRESENCE_PAYLOAD_BYTES, rejected};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
 
-const ALPN: &[u8] = b"gitvane/team-document/1";
+const ALPN: &[u8] = b"gitvane/team-document/2";
 const PRESENCE_ALPN: &[u8] = b"gitvane/team-presence/1";
 const LOCAL_HOST: &str = "local team document endpoint";
 const RELAY_URL_INVALID: &str = "team document relay url is invalid";
@@ -24,9 +24,13 @@ const CLOSE_REFUSED: u32 = 1;
 const CLOSE_REASON_DONE: &[u8] = b"done";
 const CLOSE_REASON_REFUSED: &[u8] = b"untrusted peer";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONCURRENT_EXCHANGES: usize = 8;
+const STATUS_MERGED: u8 = 0;
+const STATUS_DECLINED: u8 = 1;
+const MAX_RESPONSE_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_BYTES;
 const MAX_PENDING_HANDSHAKES: usize = 64;
+const EXCHANGE_FAILURE_QUEUE: usize = 32;
 const MAX_REQUEST_BYTES: usize = 1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_TEAM_DOCUMENT_BYTES;
 const MAX_PRESENCE_REQUEST_BYTES: usize =
     1 + MAX_TEAM_DOCUMENT_IDENTIFIER_LENGTH + MAX_PRESENCE_PAYLOAD_BYTES;
@@ -66,18 +70,12 @@ pub struct PeerSyncOutcome {
 pub struct TeamDocumentEndpoint {
     endpoint: Endpoint,
     relay: Option<RelayUrl>,
+    failures: mpsc::Sender<Error>,
+    failed: Mutex<mpsc::Receiver<Error>>,
 }
 
 impl TeamDocumentEndpoint {
     pub async fn bind(key: &DeviceKey, relay: Option<&str>) -> Result<Self> {
-        Self::bind_with(key, relay, vec![ALPN.to_vec(), PRESENCE_ALPN.to_vec()]).await
-    }
-
-    pub async fn bind_presence(key: &DeviceKey, relay: Option<&str>) -> Result<Self> {
-        Self::bind_with(key, relay, vec![PRESENCE_ALPN.to_vec()]).await
-    }
-
-    async fn bind_with(key: &DeviceKey, relay: Option<&str>, alpns: Vec<Vec<u8>>) -> Result<Self> {
         let relay = relay
             .map(|url| {
                 RelayUrl::from_str(url)
@@ -90,12 +88,13 @@ impl TeamDocumentEndpoint {
         };
         let endpoint = Endpoint::builder(Minimal)
             .secret_key(SecretKey::from_bytes(key.secret_bytes()))
-            .alpns(alpns)
+            .alpns(vec![ALPN.to_vec(), PRESENCE_ALPN.to_vec()])
             .relay_mode(relay_mode)
             .bind()
             .await
             .map_err(|_| transport(LOCAL_HOST, TransportCause::Other))?;
-        Ok(Self { endpoint, relay })
+        let (failures, failed) = mpsc::channel(EXCHANGE_FAILURE_QUEUE);
+        Ok(Self { endpoint, relay, failures, failed: Mutex::new(failed) })
     }
 
     pub fn id(&self) -> String {
@@ -160,12 +159,11 @@ impl TeamDocumentEndpoint {
         document: &str,
         peers: &[(DeviceId, Vec<SocketAddr>)],
     ) -> Vec<PeerSyncOutcome> {
-        let mut outcomes = Vec::with_capacity(peers.len());
-        for (peer, addresses) in peers {
+        futures_util::future::join_all(peers.iter().map(|(peer, addresses)| async move {
             let result = self.sync_with(replica, document, peer, addresses).await;
-            outcomes.push(PeerSyncOutcome { peer: *peer, result });
-        }
-        outcomes
+            PeerSyncOutcome { peer: *peer, result }
+        }))
+        .await
     }
 
     pub async fn sync_with<R: TeamDocumentReplica>(
@@ -193,13 +191,13 @@ impl TeamDocumentEndpoint {
             let (mut send, mut recv) = connection.open_bi().await.map_err(|_| protocol())?;
             send.write_all(&request).await.map_err(|_| protocol())?;
             send.finish().map_err(|_| protocol())?;
-            let response =
-                recv.read_to_end(MAX_TEAM_DOCUMENT_BYTES).await.map_err(|_| protocol())?;
+            let response = recv.read_to_end(MAX_RESPONSE_BYTES).await.map_err(|_| protocol())?;
             connection.close(VarInt::from_u32(CLOSE_DONE), CLOSE_REASON_DONE);
             Ok::<_, Error>(response)
         })
         .await;
         let response = response.map_err(|_| transport(&host, TransportCause::TimedOut))??;
+        let response = decode_response(response, &host)?;
         let mut skipped = local.skipped;
         for entry in replica.converge(document.to_owned(), Some(response)).await?.skipped {
             if !skipped.contains(&entry) {
@@ -224,14 +222,6 @@ impl TeamDocumentEndpoint {
         .await
     }
 
-    pub async fn serve_presence<P: PresenceExchange>(&self, presence: Arc<P>) -> Result<()> {
-        self.accept_loop(move |incoming, permits, handshake| {
-            let presence = Arc::clone(&presence);
-            async move { answer_presence(incoming, presence.as_ref(), &permits, handshake).await }
-        })
-        .await
-    }
-
     async fn accept_loop<H, F>(&self, handler: H) -> Result<()>
     where
         H: Fn(Incoming, Arc<Semaphore>, OwnedSemaphorePermit) -> F,
@@ -239,19 +229,33 @@ impl TeamDocumentEndpoint {
     {
         let permits = Arc::new(Semaphore::new(MAX_CONCURRENT_EXCHANGES));
         let handshakes = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
+        let failures = self.failures.clone();
         while let Some(incoming) = self.endpoint.accept().await {
             let Ok(handshake) = Arc::clone(&handshakes).try_acquire_owned() else {
                 incoming.refuse();
                 continue;
             };
             let exchange = handler(incoming, Arc::clone(&permits), handshake);
+            let failures = failures.clone();
             tokio::spawn(async move {
                 if let Err(error) = exchange.await {
                     tracing::warn!(%error, "team document peer exchange failed");
+                    if failures.try_send(error).is_err() {
+                        tracing::warn!("team document exchange failure queue is full");
+                    }
                 }
             });
         }
         Ok(())
+    }
+
+    pub async fn drain_exchange_failures(&self) -> Vec<Error> {
+        let mut failed = self.failed.lock().await;
+        let mut drained = Vec::new();
+        while let Ok(error) = failed.try_recv() {
+            drained.push(error);
+        }
+        drained
     }
 
     pub async fn close(self) {
@@ -299,43 +303,29 @@ async fn answer<R: TeamDocumentReplica, P: PresenceExchange>(
         }
         let request = recv.read_to_end(MAX_REQUEST_BYTES).await.map_err(|_| protocol())?;
         let (document, remote_bytes) = decode_request(&request)?;
-        let merged = replica.converge(document, Some(remote_bytes)).await?;
-        for skipped in &merged.skipped {
-            tracing::warn!(
-                ref_name = %skipped.ref_name,
-                reason = %skipped.reason,
-                "team document ref skipped"
-            );
-        }
-        send.write_all(&merged.snapshot).await.map_err(|_| protocol())?;
+        let reply = match replica.converge(document, Some(remote_bytes)).await {
+            Ok(merged) => {
+                for skipped in &merged.skipped {
+                    tracing::warn!(
+                        ref_name = %skipped.ref_name,
+                        reason = %skipped.reason,
+                        "team document ref skipped"
+                    );
+                }
+                let mut reply = Vec::with_capacity(1 + merged.snapshot.len());
+                reply.push(STATUS_MERGED);
+                reply.extend_from_slice(&merged.snapshot);
+                reply
+            }
+            Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentMismatch }) => {
+                vec![STATUS_DECLINED]
+            }
+            Err(error) => return Err(error),
+        };
+        send.write_all(&reply).await.map_err(|_| protocol())?;
         send.finish().map_err(|_| protocol())?;
         connection.closed().await;
         Ok::<_, Error>(())
-    })
-    .await
-    .map_err(|_| transport(&host, TransportCause::TimedOut))?
-}
-
-async fn answer_presence<P: PresenceExchange>(
-    incoming: Incoming,
-    presence: &P,
-    permits: &Semaphore,
-    handshake: OwnedSemaphorePermit,
-) -> Result<()> {
-    let admitted = tokio::time::timeout(
-        HANDSHAKE_TIMEOUT,
-        admit(incoming, std::future::ready(presence.trusted_devices())),
-    )
-    .await;
-    drop(handshake);
-    let connection = admitted.map_err(|_| transport(LOCAL_HOST, TransportCause::TimedOut))??;
-    let host = connection.remote_id().to_string();
-    tokio::time::timeout(EXCHANGE_TIMEOUT, async {
-        let _permit =
-            permits.acquire().await.map_err(|_| transport(&host, TransportCause::Other))?;
-        let (mut send, mut recv) =
-            connection.accept_bi().await.map_err(|_| transport(&host, TransportCause::Protocol))?;
-        presence_stream(&connection, &mut send, &mut recv, presence, &host).await
     })
     .await
     .map_err(|_| transport(&host, TransportCause::TimedOut))?
@@ -357,6 +347,17 @@ async fn presence_stream<P: PresenceExchange>(
     send.finish().map_err(|_| protocol())?;
     connection.closed().await;
     Ok(())
+}
+
+fn decode_response(mut response: Vec<u8>, host: &str) -> Result<Vec<u8>> {
+    match response.first().copied() {
+        Some(STATUS_MERGED) => {
+            response.remove(0);
+            Ok(response)
+        }
+        Some(STATUS_DECLINED) => Err(rejected(TeamDocumentRejection::DocumentMismatch)),
+        _ => Err(transport(host, TransportCause::Protocol)),
+    }
 }
 
 fn encode_request(document: &str, snapshot: &[u8]) -> Result<Vec<u8>> {

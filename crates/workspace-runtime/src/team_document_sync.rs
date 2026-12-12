@@ -279,6 +279,16 @@ impl PeerDocumentReplica {
         Ok(Self { template, repository, store, key })
     }
 
+    pub fn open_in_app_data(
+        scope: Arc<RepositoryScope>,
+        admission: Arc<RepositoryAdmission>,
+        scheduler: GitScheduler,
+        gate: Arc<dyn MutationAdmission>,
+        vault: &dyn team_docs::KeyVault,
+    ) -> Result<Self, Error> {
+        Self::open(scope, admission, scheduler, gate, crate::app_data::app_data_dir()?, vault)
+    }
+
     pub fn key(&self) -> &team_docs::DeviceKey {
         &self.key
     }

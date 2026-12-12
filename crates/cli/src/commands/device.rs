@@ -1,6 +1,6 @@
 use clap::{Args, Subcommand};
 use providers::device_key_vault::KeychainKeyVault;
-use workspace_runtime::team_identity::{EdgeEdit, LOCAL_DEVICE_ACCOUNT};
+use workspace_runtime::team_identity::EdgeEdit;
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -97,7 +97,7 @@ fn edit_edge(
 
 pub fn run(command: DeviceCommand) -> Result<Output, Failure> {
     let store = store::open_peer_sql_store(&data_dir::app_data_dir()?)?;
-    let vault = KeychainKeyVault::new(LOCAL_DEVICE_ACCOUNT);
+    let vault = gitvane_core::team_document_endpoint::local_key_vault();
     match command {
         DeviceCommand::Identity => {
             let identity = workspace_runtime::team_identity::device_identity(&store, &vault)?;

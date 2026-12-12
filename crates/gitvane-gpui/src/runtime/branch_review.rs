@@ -22,9 +22,7 @@ impl RepositoryRuntime {
             run_blocking(BRANCH_REVIEW_OPERATION, move || {
                 block_on(async {
                     let admission = Arc::new(session.repository_scope().admit(&path)?);
-                    let vault = Arc::new(providers::device_key_vault::KeychainKeyVault::new(
-                        workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT,
-                    ));
+                    let vault = Arc::new(gitvane_core::team_document_endpoint::local_key_vault());
                     let review = BranchReview::open(session.store(), vault, &admission, &branch)?;
                     match write {
                         None => {}

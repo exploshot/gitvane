@@ -2,12 +2,10 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use clap::Subcommand;
 use git_engine::Converged;
-use providers::team_document_iroh::{
-    TEAM_RELAY_URL_ENV, TeamDocumentEndpoint, TeamDocumentReplica,
-};
+use gitvane_core::team_document_endpoint::{bind_team_endpoint, skipped_entry_text};
+use providers::team_document_iroh::{TeamDocumentEndpoint, TeamDocumentReplica};
 use serde::Serialize;
 use shared_errors::{Error, TeamDocumentRejection};
-use std::env::VarError;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use team_docs::DeviceId;
@@ -26,7 +24,6 @@ const ENDPOINT_PREFIX: &str = "iroh endpoint ";
 const PEER_SYNCED_PREFIX: &str = "Synced team document over iroh with ";
 const PEER_COUNT_SEPARATOR: &str = " of ";
 const PEER_COUNT_SUFFIX: &str = " peer(s): ";
-const RELAY_URL_NOT_UNICODE: &str = "team document relay url variable is not valid UTF-8";
 const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -186,17 +183,9 @@ async fn bind(
     target: &Target,
 ) -> Result<(IrohReplica, Arc<PresenceHost>, TeamDocumentEndpoint), Failure> {
     let replica = Arc::new(target.local()?.peer_document_replica()?);
-    let relay = match std::env::var(TEAM_RELAY_URL_ENV) {
-        Ok(url) => Some(url),
-        Err(VarError::NotPresent) => None,
-        Err(VarError::NotUnicode(_)) => {
-            return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() }.into());
-        }
-    };
-    let endpoint = TeamDocumentEndpoint::bind(replica.key(), relay.as_deref()).await?;
     let trusted = Arc::clone(&replica);
-    let presence =
-        Arc::new(PresenceHost::new(replica.key().device_id(), move || trusted.trusted_devices()));
+    let (endpoint, presence) =
+        bind_team_endpoint(replica.key(), move || trusted.trusted_devices()).await?;
     Ok((IrohReplica(replica), presence, endpoint))
 }
 
@@ -213,13 +202,6 @@ fn skipped_warning(
         Some(existing) => format!("{existing}\n{skipped}"),
         None => skipped,
     })
-}
-
-fn skipped_entry_text(entry: &git_engine::SkippedTeamDocumentRef) -> String {
-    match &entry.cause {
-        Some(cause) => format!("{}: {} ({cause})", entry.ref_name, entry.reason),
-        None => format!("{}: {}", entry.ref_name, entry.reason),
-    }
 }
 
 fn announce(endpoint: &TeamDocumentEndpoint) -> (EndpointAnnouncement, String) {

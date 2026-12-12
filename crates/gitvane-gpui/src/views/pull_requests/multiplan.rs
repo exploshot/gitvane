@@ -13,8 +13,8 @@ use super::{
 use crate::atoms::{SliderRange, released_slider_state, sync_slider};
 use crate::copy;
 use crate::element_ids::{MULTIPLAN_REVISION_SLIDER_ID, prefixed_id};
-use crate::jobs::tracked_view;
-use crate::messages::{MessageKey, MessageKind};
+use crate::jobs::{track, tracked_view};
+use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     AskAction, GraphKey, MultiplanAction, MultiplanLoad, MultiplanPopover, QuestionAction,
     available_stacks, ensure_build_started, ensure_pull_request_created,
@@ -23,12 +23,15 @@ use crate::organisms::{CanvasAction, pan_zoom_action, revision_scrubber};
 use crate::pull_requests::{
     OfflineSet, PROGRAMME_SUMMARY_RETRY_INTERVAL, PROGRAMME_SUMMARY_RETRY_LIMIT, PullRequestRuntime,
 };
-use crate::runtime::PresenceTick;
+use crate::runtime::{PresenceTick, SyncTick};
 
 const PROGRAMME_SUMMARIES_GROUP: &str = "programme-summaries";
 const PROGRAMME_PRESENCE_GROUP: &str = "programme-presence";
 const PROGRAMME_SERVE_GROUP: &str = "programme-presence-serve";
+const PROGRAMME_SYNC_GROUP: &str = "programme-sync";
+const PROGRAMME_SYNC_SKIPPED_GROUP: &str = "programme-sync-skipped";
 const PRESENCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
+const SYNC_TICK_INTERVAL: Duration = Duration::from_secs(15);
 
 tracked_view!(PullRequestPanel);
 
@@ -919,6 +922,77 @@ impl PullRequestPanel {
             }
         })
         .detach();
+    }
+
+    pub(super) fn drive_sync(cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(SYNC_TICK_INTERVAL).await;
+                let Some(panel) = this.upgrade() else {
+                    break;
+                };
+                let (runtime, jobs, messages, programme, repository) =
+                    panel.update(cx, |panel, _| {
+                        (
+                            Arc::clone(&panel.runtime),
+                            panel.jobs.clone(),
+                            panel.messages.clone(),
+                            panel.multiplan.current().map(str::to_owned),
+                            panel.multiplan.repositories().into_iter().find_map(|label| label.path),
+                        )
+                    });
+                let (Some(programme), Some(repository)) = (programme, repository) else {
+                    continue;
+                };
+                let syncing = runtime.sync_tick(programme.clone(), PathBuf::from(repository));
+                let tick = track(
+                    &jobs,
+                    &messages,
+                    copy::JOB_SYNCING_PROGRAMME,
+                    async { syncing?.await },
+                    cx,
+                )
+                .await;
+                panel.update(cx, |panel, cx| panel.apply_sync(&programme, tick, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_sync(&mut self, programme: &str, tick: Result<SyncTick>, cx: &mut Context<Self>) {
+        let (changed, failures, skipped) = match tick {
+            Ok(tick) => (tick.changed, tick.failures, tick.skipped),
+            Err(error) => (false, vec![error.to_string()], Vec::new()),
+        };
+        let skipped_key =
+            MessageKey::bare(PROGRAMME_SYNC_SKIPPED_GROUP, MessageKind::TeamDocumentSyncFailed);
+        let key = MessageKey::bare(PROGRAMME_SYNC_GROUP, MessageKind::TeamDocumentSyncFailed);
+        self.messages.update(cx, |messages, cx| {
+            if failures.is_empty() {
+                messages.dismiss_group(PROGRAMME_SYNC_GROUP, cx);
+            } else {
+                messages.push_keyed(
+                    key,
+                    copy::MULTIPLAN_SYNC_FAILED,
+                    Some(failures.join("\n")),
+                    cx,
+                );
+            }
+            if skipped.is_empty() {
+                messages.dismiss_group(PROGRAMME_SYNC_SKIPPED_GROUP, cx);
+            } else {
+                messages.push_keyed_severity(
+                    skipped_key,
+                    MessageSeverity::Warning,
+                    copy::MULTIPLAN_SYNC_SKIPPED,
+                    Some(skipped.join("\n")),
+                    cx,
+                );
+            }
+        });
+        if changed && self.multiplan.current() == Some(programme) {
+            self.refresh_multiplan(false, cx);
+        }
     }
 
     fn apply_presence(&mut self, tick: Result<PresenceTick>, cx: &mut Context<Self>) {

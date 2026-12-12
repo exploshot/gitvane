@@ -1530,15 +1530,12 @@ impl Local {
     }
 
     pub fn peer_document_replica(&self) -> Result<PeerDocumentReplica, Failure> {
-        Ok(PeerDocumentReplica::open(
+        Ok(PeerDocumentReplica::open_in_app_data(
             self.scope(),
             self.admission()?,
             self.scheduler.clone(),
             Arc::clone(&self.gate),
-            data_dir::app_data_dir()?,
-            &providers::device_key_vault::KeychainKeyVault::new(
-                workspace_runtime::team_identity::LOCAL_DEVICE_ACCOUNT,
-            ),
+            &gitvane_core::team_document_endpoint::local_key_vault(),
         )?)
     }
 

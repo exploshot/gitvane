@@ -72,7 +72,9 @@ use crate::copy;
 use crate::model::{
     OfflineMarks, RepositoryOfflineMarks, ReviewTarget, SavedSnapshot, SavedViewEntry,
 };
-use crate::runtime::{PresenceRuntime, PresenceTick, RepositoryRuntime, RuntimeFuture, run_on};
+use crate::runtime::{
+    PresenceTick, RepositoryRuntime, RuntimeFuture, SyncTick, TeamDocumentRuntime, run_on,
+};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
 const POLL_RETRY_MAX_SECONDS: u64 = 60;
@@ -199,15 +201,15 @@ pub struct PullRequestRuntime {
     poll_wake: Arc<Notify>,
     interactive_wake: Arc<AtomicBool>,
     repositories: Option<RepositoryRuntime>,
-    presence: Arc<PresenceRuntime>,
+    team_documents: Arc<TeamDocumentRuntime>,
 }
 
 impl PullRequestRuntime {
     pub fn new(handle: Handle, environment: Arc<ProviderEnvironment>) -> Self {
         let (sink, changes) = PrInboxWatchSink::channel();
         let (events, refreshes) = unbounded_channel();
-        let presence =
-            Arc::new(PresenceRuntime::new(handle.clone(), Arc::clone(environment.store())));
+        let team_documents =
+            Arc::new(TeamDocumentRuntime::new(handle.clone(), Arc::clone(environment.store())));
         Self {
             handle,
             environment,
@@ -218,12 +220,21 @@ impl PullRequestRuntime {
             poll_wake: Arc::new(Notify::new()),
             interactive_wake: Arc::new(AtomicBool::new(false)),
             repositories: None,
-            presence,
+            team_documents,
         }
     }
 
     pub fn presence_tick(&self, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
-        self.presence.tick(programme)
+        self.team_documents.tick(programme)
+    }
+
+    pub fn sync_tick(
+        &self,
+        programme: String,
+        repository: PathBuf,
+    ) -> Result<RuntimeFuture<SyncTick>> {
+        let dashboard = Arc::clone(&self.repositories()?.session);
+        Ok(self.team_documents.sync(programme, repository, dashboard))
     }
 
     pub fn with_repositories(mut self, repositories: RepositoryRuntime) -> Self {

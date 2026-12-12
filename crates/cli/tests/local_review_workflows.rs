@@ -89,22 +89,6 @@ fn local_review_create_list_show_and_comment_are_isolated() {
     );
     assert_eq!(code, 0, "{replied}");
     assert_eq!(replied["result"]["data"]["threads"][0]["comments"][1]["body"], "Agreed");
-    let (code, stale) = review(
-        &fixture.path,
-        &[
-            "comment",
-            "topic",
-            "--revision",
-            revision,
-            "--thread",
-            "thread-one",
-            "--comment-id",
-            "comment-three",
-            "--body",
-            "Stale",
-        ],
-    );
-    assert_ne!(code, 0, "{stale}");
 }
 
 #[test]

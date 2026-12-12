@@ -6,7 +6,19 @@ use gitvane_gpui::theme;
 use gpui::AssetSource;
 
 const VUE_ICON_COUNT: usize = 59;
-const FIRST_SIZE_PX: f32 = 10.0;
+const ROLE_SIZES_PX: [f32; 11] = [
+    theme::ICON_SM_PX,
+    theme::ICON_SM_PX,
+    theme::ICON_SM_PX,
+    theme::ICON_MD_PX,
+    theme::ICON_MD_PX,
+    theme::ICON_MD_PX,
+    theme::ICON_LG_PX,
+    theme::ICON_LG_PX,
+    theme::ICON_LG_PX,
+    theme::ICON_LG_PX,
+    theme::ICON_XL_PX,
+];
 
 const REF_KINDS: [RefRowKind; 9] = [
     RefRowKind::LocalBranch,
@@ -96,10 +108,8 @@ fn every_vue_icon_is_embedded_and_loadable() {
 
 #[test]
 fn icon_sizes_follow_the_vue_scale() {
-    assert_eq!(IconSize::ALL.len(), 11);
-    for (step, size) in IconSize::ALL.into_iter().enumerate() {
-        assert_eq!(size.px(), FIRST_SIZE_PX + step as f32);
-    }
+    let sizes: Vec<f32> = IconSize::ALL.into_iter().map(IconSize::px).collect();
+    assert_eq!(sizes, ROLE_SIZES_PX);
     assert_eq!(IconSize::Nav.px(), theme::ICON_MD_PX);
 }
 

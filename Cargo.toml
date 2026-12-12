@@ -114,7 +114,6 @@ tree-sitter-json = "=0.24.8"
 
 [profile.dev]
 debug = "line-tables-only"
-strip = "debuginfo"
 
 [profile.test]
 opt-level = 0
@@ -124,6 +123,9 @@ codegen-units = 256
 
 [profile.test.package."*"]
 opt-level = 2
+
+[profile.test.package.gitvane-daemon]
+strip = "symbols"
 
 [profile.release]
 opt-level = "z"

@@ -367,8 +367,8 @@ impl AccountDirectory {
         self.account(connection_id).map(|account| account.login.clone())
     }
 
-    fn sibling_url(&self, row: &PrInboxRow, number: u64) -> Option<String> {
-        let locator = RepositoryLocator::parse(&row.repository_full_path).ok()?;
+    fn sibling_url(&self, row: &PrInboxRow, number: u64) -> Result<Option<String>, Error> {
+        let locator = RepositoryLocator::parse(&row.repository_full_path)?;
         self.accounts
             .values()
             .map(|account| &account.instance)
@@ -376,7 +376,8 @@ impl AccountDirectory {
                 instance.kind() == row.provider_kind
                     && instance.web_origin().host() == row.provider_host
             })
-            .and_then(|instance| change_request_browser_url(instance, &locator, number).ok())
+            .map(|instance| change_request_browser_url(instance, &locator, number))
+            .transpose()
     }
 
     fn account(&self, connection_id: &str) -> Option<&DirectoryAccount> {
@@ -500,7 +501,7 @@ fn build_row(
         }
         None => (
             DashboardPullRequestAccount::Unavailable {
-                web_url: directory.sibling_url(&row, number),
+                web_url: directory.sibling_url(&row, number)?,
             },
             None,
         ),

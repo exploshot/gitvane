@@ -103,7 +103,7 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     let jobs = dashboard.read_with(&*window, |dashboard, _| dashboard.jobs().clone());
     let seen = Rc::new(Cell::new((false, 0usize)));
     let observed = Rc::clone(&seen);
-    cx.update(|app| {
+    window.update(|_, app| {
         app.observe(&jobs, move |jobs, app| {
             let (running, finished) = history_state(jobs.read(app));
             let (was_running, was_finished) = observed.get();

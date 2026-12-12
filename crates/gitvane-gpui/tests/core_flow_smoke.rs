@@ -43,7 +43,7 @@ use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
 use store::{
     CommitOid, CredentialReference, PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderHost,
     ProviderRepositoryRecord, PullRequestRecord, PullRequestState, RECORD_ID_LENGTH, RecordId,
-    SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind,
+    SHORT_OID_LENGTH, SqlStore, StoredDeployment, StoredProviderKind, WORKER_QUEUE_CAPACITY,
 };
 use tokio::runtime::Runtime;
 use tokio::task::JoinSet;
@@ -69,7 +69,10 @@ const LIST_PAGE_SIZE: u32 = 500;
 const FIRST_LIST_NUMBER: i32 = 1;
 
 const OVERFLOW_PULL_REQUESTS: usize = 1;
+const WRITES_IN_FLIGHT: usize = WORKER_QUEUE_CAPACITY as usize;
 const ACCOUNT_ID_SEED: &str = "c3";
+const LIST_PROVIDER_ACCOUNT_ID: &str = "account";
+const REMOTE_ACCOUNT_ID: &str = "4711";
 const REPOSITORY_ID_SEED: &str = "d4";
 const COMMIT_SEED: &str = "aa";
 const MOVED_COMMIT_SEED: &str = "bb";
@@ -241,11 +244,10 @@ impl Render for ListHost {
             offline: &self.offline,
             branches: Vec::new(),
         };
-        div().size_full().flex().flex_col().child(repository_pull_requests_panel(
-            &view,
-            div(),
-            &Rc::new(|_, _| {}),
-        ))
+        let panel = repository_pull_requests_panel(&view, div(), &Rc::new(|_, _| {}));
+        let list =
+            div().flex().flex_col().flex_1().min_w_0().min_h_0().child(panel.flex_1().min_h_0());
+        div().size_full().flex().flex_col().child(div().flex().flex_1().min_h_0().child(list))
     }
 }
 
@@ -263,7 +265,7 @@ fn long_pull_request_list() -> RepositoryPullRequestsModel {
             limit: LIST_PAGE_SIZE,
             truncated: false,
             freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
-            provider_account_id: "account".to_owned(),
+            provider_account_id: LIST_PROVIDER_ACCOUNT_ID.to_owned(),
             needs_fact_refresh: false,
         },
         local: LocalListing::Listed(Vec::new()),
@@ -355,7 +357,7 @@ async fn seed_repository_beyond_the_list_cap(
             deployment: StoredDeployment::Cloud,
             host: ProviderHost::parse(PROVIDER_HOST_NAME).expect("provider host"),
             origin: format!("https://{PROVIDER_HOST_NAME}:443"),
-            remote_account_id: "4711".to_owned(),
+            remote_account_id: REMOTE_ACCOUNT_ID.to_owned(),
             credential_reference: CredentialReference::parse(CREDENTIAL).expect("credential"),
             login: None,
         })
@@ -377,11 +379,16 @@ async fn seed_repository_beyond_the_list_cap(
         .map(|number| cached_pull_request(head, i32::try_from(number).expect("number")))
         .collect();
     let mut writes = JoinSet::new();
+    let mut written = 0;
     for record in records.iter().cloned() {
+        if writes.len() >= WRITES_IN_FLIGHT {
+            let outcome = writes.join_next().await.expect("write in flight");
+            outcome.expect("write task").expect("pull request written");
+            written += 1;
+        }
         let store = Arc::clone(store);
         writes.spawn(async move { store.upsert_pull_request(record).await });
     }
-    let mut written = 0;
     while let Some(outcome) = writes.join_next().await {
         outcome.expect("write task").expect("pull request written");
         written += 1;

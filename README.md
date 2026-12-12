@@ -90,13 +90,13 @@ make verify
 - [`docs/install-testers.md`](docs/install-testers.md) — build and install the GPUI app for testing
 - [`crates/cli/README.md`](crates/cli/README.md) — CLI usage and output
 - [`crates/daemon/README.md`](crates/daemon/README.md) — daemon setup and transport
-- [`docs/provider-oauth-onboarding.md`](docs/provider-oauth-onboarding.md) — provider authentication
-- [`docs/remote-host-transport.md`](docs/remote-host-transport.md) — remote host transport
-- [`docs/rebase-recovery.md`](docs/rebase-recovery.md) — rebase recovery
-- [`docs/worktree-wip-diff.md`](docs/worktree-wip-diff.md) — worktree WIP comparison
-- [`docs/architecture-plan.md`](docs/architecture-plan.md) — proposed architecture
+- Provider OAuth onboarding — provider authentication
+- Remote host transport — remote host transport
+- Rebase recovery — rebase recovery
+- Worktree WIP diff — worktree WIP comparison
+- Proposed architecture plan — proposed architecture
 - NGG-A-1 master plan
-- [`docs/plans/phase4-implementation.md`](docs/plans/phase4-implementation.md) — Phase 4 status and plan
-- [`docs/plans/phase4/`](docs/plans/phase4/) — Phase 4 design notes and specifications
-- [`docs/plans/phase4.5-native-ui.md`](docs/plans/phase4.5-native-ui.md) — Phase 4.5 plan: native GPUI frontend (Tauri and Vue are removed)
-- [`docs/plans/storage-engine.md`](docs/plans/storage-engine.md) — storage engine plan: one GitVane store on redb 4.5 `MultiWriter`, replacing SQLite
+- Phase 4 implementation plan — Phase 4 status and plan
+- Phase 4 design notes and specifications: NGG-A-56 to NGG-A-71
+- Phase 4.5 native UI plan — native GPUI frontend (Tauri and Vue are removed)
+- Storage engine plan — one GitVane store on redb 4.5 `MultiWriter`, replacing SQLite

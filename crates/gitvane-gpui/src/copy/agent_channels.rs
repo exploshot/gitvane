@@ -118,6 +118,7 @@ pub fn tooling_tool(tool: GitVaneTool) -> &'static str {
         GitVaneTool::ReviewSuggestionDraft => "Review suggestion draft",
         GitVaneTool::CommitProposal => "Commit proposal",
         GitVaneTool::ConflictProposal => "Conflict proposal",
+        GitVaneTool::TeamDocumentEdge => "Team document edge",
     }
 }
 

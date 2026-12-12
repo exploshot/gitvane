@@ -92,6 +92,8 @@ const PREVIEW_TOOL_PREFIX: &str = "preview.";
 const REVIEW_DRAFT_SAVE_TOOL: &str = "review.draft";
 const REVIEW_DRAFT_PAYLOAD_ARG: &str = "payload";
 const OPERATOR_ONLY_TOOLS: &[&str] = &[
+    "device.changes",
+    "device.revert",
     "pr.thread-open",
     "pr.thread-post-back",
     "preview.config.authorize",

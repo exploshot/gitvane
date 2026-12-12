@@ -7,7 +7,7 @@ use shared_errors::{AgentToolingRejection, Error, Result};
 use shared_types::agent_bus::BusMcpTool;
 use shared_types::agent_tooling::{
     AgentProposalDraftRef, MAX_TOOL_PATCH_BYTES, RunToolGrant, ToolCallInput, ToolCallOutput,
-    ToolPatch, ToolResult,
+    ToolIdentifier, ToolPatch, ToolResult,
 };
 use shared_types::{DiffFile, DiffFileStatus, DiffLineOrigin, DiffTarget, RepositoryStatus};
 use std::sync::Arc;
@@ -166,6 +166,10 @@ pub(crate) async fn execute_tool<S: ToolReadSource>(
                 proposal_id: preview_ref(grant, &input)?,
                 preview: request.clone(),
             }
+        }
+        ToolCallInput::TeamDocumentEdge(request) => {
+            let change_id = source.edit_team_edge(grant, request).await?;
+            ToolResult::TeamDocumentEdge { change_id: ToolIdentifier::try_from(change_id)? }
         }
     };
     checkpoint.check()?;

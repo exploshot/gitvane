@@ -245,9 +245,10 @@ fn de_elapsed<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result
 fn role_tools(role: AgentRole) -> &'static [GitVaneTool] {
     use GitVaneTool::{
         CommitDiff, CommitProposal, ConflictProposal, RepositoryStatus, ReviewSuggestionDraft,
+        TeamDocumentEdge,
     };
     match role {
-        AgentRole::Author => &[RepositoryStatus, CommitDiff, CommitProposal],
+        AgentRole::Author => &[RepositoryStatus, CommitDiff, CommitProposal, TeamDocumentEdge],
         AgentRole::Reviewer => &[RepositoryStatus, CommitDiff, ReviewSuggestionDraft],
         AgentRole::Conflict => &[RepositoryStatus, CommitDiff, ConflictProposal],
     }
@@ -769,6 +770,7 @@ pub enum GitVaneTool {
     ReviewSuggestionDraft,
     CommitProposal,
     ConflictProposal,
+    TeamDocumentEdge,
 }
 
 impl GitVaneTool {
@@ -779,6 +781,7 @@ impl GitVaneTool {
             Self::ReviewSuggestionDraft => "review_suggestion_draft",
             Self::CommitProposal => "commit_proposal",
             Self::ConflictProposal => "conflict_proposal",
+            Self::TeamDocumentEdge => "team_document_edge",
         }
     }
 
@@ -789,6 +792,7 @@ impl GitVaneTool {
             "review_suggestion_draft" => Some(Self::ReviewSuggestionDraft),
             "commit_proposal" => Some(Self::CommitProposal),
             "conflict_proposal" => Some(Self::ConflictProposal),
+            "team_document_edge" => Some(Self::TeamDocumentEdge),
             _ => None,
         }
     }
@@ -1312,6 +1316,22 @@ pub struct ConflictProposalRequest {
     pub resolution: ToolText,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamDocumentEdgeEdit {
+    Link,
+    Unlink,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TeamDocumentEdgeRequest {
+    pub document: ToolIdentifier,
+    pub from: ToolIdentifier,
+    pub to: ToolIdentifier,
+    pub edit: TeamDocumentEdgeEdit,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "name", content = "arguments", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ToolCallInput {
@@ -1320,6 +1340,7 @@ pub enum ToolCallInput {
     ReviewSuggestionDraft(ReviewSuggestionDraftRequest),
     CommitProposal(CommitProposalRequest),
     ConflictProposal(ConflictProposalRequest),
+    TeamDocumentEdge(TeamDocumentEdgeRequest),
 }
 
 impl ToolCallInput {
@@ -1330,6 +1351,7 @@ impl ToolCallInput {
             Self::ReviewSuggestionDraft(_) => GitVaneTool::ReviewSuggestionDraft,
             Self::CommitProposal(_) => GitVaneTool::CommitProposal,
             Self::ConflictProposal(_) => GitVaneTool::ConflictProposal,
+            Self::TeamDocumentEdge(_) => GitVaneTool::TeamDocumentEdge,
         }
     }
 }
@@ -1363,6 +1385,10 @@ pub enum ToolResult {
         #[serde(rename = "proposalId")]
         proposal_id: AgentProposalDraftRef,
         preview: ConflictProposalRequest,
+    },
+    TeamDocumentEdge {
+        #[serde(rename = "changeId")]
+        change_id: ToolIdentifier,
     },
     Rejected {
         reason: ToolText,

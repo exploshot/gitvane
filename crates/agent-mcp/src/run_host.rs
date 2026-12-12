@@ -61,7 +61,8 @@ impl RunMcpHost for SharedMcpHost {
                 Arc::clone(&self.tooling),
                 Arc::clone(&self.scope),
                 Arc::clone(&self.scheduler),
-            );
+            )
+            .with_team_store(Arc::clone(&self.store));
             let broker = Arc::new(ToolBroker::new(source, MAX_TOOL_DEADLINE)?);
             let executor = match &self.bus {
                 Some(bus) => {

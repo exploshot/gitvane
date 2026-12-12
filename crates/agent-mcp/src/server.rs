@@ -309,6 +309,7 @@ fn schema(tool: GitVaneTool) -> serde_json::Map<String, Value> {
         GitVaneTool::ReviewSuggestionDraft => &["path", "expectedBaseOid", "body"],
         GitVaneTool::CommitProposal => &["expectedBaseOid", "message"],
         GitVaneTool::ConflictProposal => &["path", "expectedBaseOid", "resolution"],
+        GitVaneTool::TeamDocumentEdge => &["document", "from", "to", "edit"],
     };
     let properties = fields
         .iter()

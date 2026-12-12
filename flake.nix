@@ -25,23 +25,23 @@
           };
           unstableSupportsSystem = !(pkgs.stdenv.isDarwin && pkgs.stdenv.isx86_64);
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-          daggerVersion = "0.21.9";
+          daggerVersion = "0.21.12";
           daggerSources = {
             x86_64-linux = {
               url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_linux_amd64.tar.gz";
-              sha256 = "33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982";
+              sha256 = "1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f";
             };
             aarch64-linux = {
               url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_linux_arm64.tar.gz";
-              sha256 = "3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a";
+              sha256 = "922a6644d91f1e0db6d86bd3ffd6d4ffe9624c1b776d780198dbd5f4fcb2cf9f";
             };
             x86_64-darwin = {
               url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_darwin_amd64.tar.gz";
-              sha256 = "2ed6e998d820bfb4800ed5644e1b9586f03078b14243c7fdf3bdd9e0eb0d5bfe";
+              sha256 = "bfe036218d3ce8d19b3d46e2c8124e3dd6fc7a7b6c7c1c991c2e249f5bbdee16";
             };
             aarch64-darwin = {
               url = "https://github.com/dagger/dagger/releases/download/v${daggerVersion}/dagger_v${daggerVersion}_darwin_arm64.tar.gz";
-              sha256 = "551a4d5432860547bf4f088181cbd0902668289171959de97568ea0f0ecb35ee";
+              sha256 = "61617d1843006466f516c4858f919819082957a7d136c878ae9ffddd193e0d59";
             };
           };
           daggerSrc = daggerSources.${system} or (throw "dagger-cli: unsupported system ${system}");

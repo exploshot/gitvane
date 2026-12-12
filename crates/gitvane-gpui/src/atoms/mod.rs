@@ -18,6 +18,7 @@ mod ref_chip;
 mod reveal;
 mod review_cards;
 mod row_state;
+mod scroll_area;
 mod skeleton;
 mod slider;
 mod spark_bars;
@@ -71,6 +72,7 @@ pub use ref_chip::{ChipColors, ref_chip, ref_glyph, tone_colors};
 pub use reveal::{hover_reveal, reveal_spring};
 pub use review_cards::{highlight_card, order_circle, side_card};
 pub use row_state::{edge_bar, hover_wash, selected_row, selected_wash};
+pub use scroll_area::{scroll_column, scrollbar_frame};
 pub use skeleton::{skeleton_block, skeleton_line};
 pub use slider::{
     SliderRange, released_slider_state, slider_state, slider_value, sync_slider, value_slider,

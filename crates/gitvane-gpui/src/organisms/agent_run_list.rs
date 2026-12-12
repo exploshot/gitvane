@@ -5,7 +5,7 @@ use shared_types::{AgentRun, AgentRunId};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, SurfaceVariant, action_click, icon_button,
-    input_field, press, skeleton_line, surface,
+    input_field, press, scroll_column, skeleton_line, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -126,11 +126,7 @@ pub fn agent_run_list(
                 .child(input_field(search).id(AGENT_RUNS_SEARCH_ID)),
         )
         .child(
-            v_flex()
-                .id(AGENT_RUNS_LIST_ID)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
+            scroll_column(AGENT_RUNS_LIST_ID)
                 .border_t_1()
                 .border_color(rgb(theme::palette().border))
                 .children(body(model, on_action)),

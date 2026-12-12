@@ -26,6 +26,7 @@ COMPILER_ARTIFACT = 'compiler-artifact'
 EXPECTED_IGNORED_TESTS = {
     'workspace-runtime/workspace_runtime_integration': (
         'local_clone::clone_repository_helper',
+        'guest_layers::debug_override_embeds_and_fetches_dev_pins',
     ),
     'providers/providers_integration': (
         'egress::production_gateway_public_tls_denial_rebinding_and_redirect',
@@ -36,6 +37,9 @@ EXPECTED_IGNORED_TESTS = {
         'os_sandbox::os_sandbox_descendant_denies_host_write_and_egress',
         'os_sandbox::os_sandbox_denies_worktree_symlink_escape',
         'os_sandbox::os_sandbox_denies_host_metadata_changes',
+        'os_sandbox::linux_sandbox_refuses_profile_lock_sidecars_inside_the_worktree',
+        'os_sandbox::linux_sandbox_refuses_profile_lock_sidecars_under_every_read_root',
+        'os_sandbox::linux_sandbox_launches_with_profile_lock_sidecars_outside_worktree_and_read_roots',
         'overlay::live_guest_installed_package_is_absent_after_restart_and_layers_are_discarded',
         'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
         'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',
@@ -65,6 +69,9 @@ EXPECTED_IGNORED_TESTS = {
         'os_sandbox_descendant_denies_host_write_and_egress',
         'os_sandbox_denies_worktree_symlink_escape',
         'os_sandbox_denies_host_metadata_changes',
+        'linux_sandbox_refuses_profile_lock_sidecars_inside_the_worktree',
+        'linux_sandbox_refuses_profile_lock_sidecars_under_every_read_root',
+        'linux_sandbox_launches_with_profile_lock_sidecars_outside_worktree_and_read_roots',
     ),
     'review-analysis/reconciliation_scale': ('measures_reconciliation_scale_budgets',),
     'review-analysis/analysis_scale': ('measures_analysis_scale_phase_budgets',),
@@ -95,6 +102,7 @@ EXPECTED_IGNORED_TESTS = {
     'providers-remote/ssh_tunnel': ('ssh_process_helper',),
     'providers-remote/ssh_probe': ('ssh_probe_helper',),
     'providers-remote/ssh_connect': ('connect_process_helper',),
+    'gitvane-gpui/managed_settings': ('every_managed_page_loads_child', 'signing_edits_child'),
 }
 SERIAL_BUDGET_TESTS = {
     'daemon-binding/watch_binding': (

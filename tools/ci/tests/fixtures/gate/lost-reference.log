@@ -1,0 +1,5 @@
+20  : ┆ withExec cargo test --workspace
+20  : ┆ Container.withExec DONE [0.0s]
+21  : ┆ Container.stdout ERROR [0.0s]
+21  : ┆ ! r6i1g52jjkw9lgcsz8zy11chb: not found
+Error: r6i1g52jjkw9lgcsz8zy11chb: not found

@@ -55,10 +55,10 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
   assert.equal(checked, cases.length)
 })
 
-test('production eleven lanes count the shared Rust target once', () => {
-  assert.equal(VERIFY_LANE_NAMES.length, 11)
+test('production nine lanes count the shared Rust target once', () => {
+  assert.equal(VERIFY_LANE_NAMES.length, 9)
   assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
-    { cargoJobs: 6, laneConcurrency: 11 })
+    { cargoJobs: 6, laneConcurrency: 9 })
 })
 
 test('warm gate capacity fits eight Rust jobs in two lanes', () => {
@@ -86,7 +86,7 @@ test('positive overrides are bounded by available CPU memory and lane count', ()
   assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 7, laneConcurrency: 2 })
   assert.deepEqual(sizeGate(capacity, 1, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 1 })
   assert.throws(() => sizeGate(capacity, 8, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.throws(() => sizeGate({ cpu_count: 16, memory_bytes: 22 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
+  assert.throws(() => sizeGate({ cpu_count: 16, memory_bytes: 18 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
   assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 24 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
   assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 40 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),

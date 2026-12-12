@@ -1,0 +1,4 @@
+21  : ┆ withExec cargo test --workspace
+21  : ┆ [2m42s] | test fast_forward_preserves_unrelated_ignored_files ... FAILED
+21  : ┆ [2m42s] | test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+21  : ┆ [2m42s] | error: test failed, to rerun pass `-p git-engine --test pull`

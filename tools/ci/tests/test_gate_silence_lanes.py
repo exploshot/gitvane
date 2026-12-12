@@ -15,7 +15,7 @@ MAKEFILE = ROOT / 'Makefile'
 GATE = ROOT / 'tools/ci/gate.py'
 DAGGER_REFERENCE = re.compile(r'\$\((?:DAGGER_RUN|WATCH_DAGGER_CALL|GATE_DAGGER_RUN|DAGGER_CALL)\)')
 TARGET = re.compile(r'^([A-Za-z0-9_.-]+):(?!=)')
-MIN_DAGGER_TARGETS = 45
+MIN_DAGGER_TARGETS = 47
 OVERRIDE_VALUE = 'printf unwatched'
 STANDALONE_SILENCE_SECONDS = '1'
 

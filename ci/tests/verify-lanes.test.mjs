@@ -9,7 +9,7 @@ const stuck = () => new Promise(() => {})
 
 test('the production lane list starts Cargo work before other lanes', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
-  assert.equal(VERIFY_LANE_NAMES.length, 11)
+  assert.equal(VERIFY_LANE_NAMES.length, 9)
   assert.equal(CARGO_LANE_NAMES.size, 8)
   assert.deepEqual([...CARGO_LANE_NAMES], ['rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'licenseAudit', 'productionCheck'])
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')

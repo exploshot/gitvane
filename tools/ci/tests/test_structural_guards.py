@@ -93,7 +93,7 @@ class CappedLookupTests(unittest.TestCase):
         self.assertEqual(files, 1)
 
     def test_call_outside_store_fails_whatever_the_module(self):
-        for path in (REPLAY, OUTBOX, 'crates/workspace-runtime/src/multiplan.rs'):
+        for path in (REPLAY, 'crates/gitvane-core/src/stack_commands.rs', 'crates/workspace-runtime/src/multiplan.rs'):
             files = {STORE_WORKER: CAPPED_SOURCE,
                      path: 'async fn run(s: S) { s.list_pull_requests(id).await?; }'}
             problems = self.check(files)

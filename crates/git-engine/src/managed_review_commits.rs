@@ -14,7 +14,7 @@ const FIND_COMMIT_OPERATION: &str = "find_managed_review_commit";
 const PARSE_SYNCED_COMMIT_OPERATION: &str = "parse_managed_review_synced_commit";
 const WALK_COMMITS_OPERATION: &str = "walk_managed_review_commits";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ManagedReviewCommitDelta {
     pub nodes: Vec<CommitNode>,
     pub replace: bool,

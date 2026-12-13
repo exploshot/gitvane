@@ -305,8 +305,7 @@ fn the_recorded_fixtures_are_populated_json_lists() {
 #[tokio::test]
 async fn unchanged_pr_is_304s_then_one_comment_is_one_delta_page() {
     let scope = scope();
-    let next_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?page=2>; rel=\"next\"";
+    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?per_page=100&page=2>; rel=\"next\"";
     let transport = ScriptedTransport::new(vec![
         reply(StatusCode::OK, FULL, &[("etag", ETAG)]),
         reply(StatusCode::NOT_MODIFIED, "", &[]),

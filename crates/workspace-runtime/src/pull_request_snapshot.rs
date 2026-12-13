@@ -47,10 +47,6 @@ pub struct SnapshotPriority {
 }
 
 impl SnapshotPriority {
-    fn contains(&self, path: &str) -> bool {
-        self.selected.as_deref() == Some(path) || self.group.iter().any(|member| member == path)
-    }
-
     fn covered_by(&self, seen: &HashSet<String>) -> bool {
         self.selected.iter().chain(&self.group).all(|path| seen.contains(path))
     }
@@ -649,7 +645,6 @@ async fn refresh_threads(
     store: &store::SqlStore,
     source: &dyn DeltaSource,
     manifest: PullRequestSnapshotManifest,
-    priority: &SnapshotPriority,
     now: i64,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<PullRequestSnapshotManifest, Error> {
@@ -659,13 +654,8 @@ async fn refresh_threads(
         .is_none_or(|swept_at| now.saturating_sub(swept_at) >= THREAD_SWEEP_INTERVAL_SECONDS);
     let mut delta = source.threads_since(resume_mark(&state)).await?;
     delta.synced_head = manifest.head_oid.clone();
-    let replaced = std::mem::take(&mut delta.replace);
-    if replaced || sweep_due {
-        let listed: HashSet<String> = if sweep_due {
-            source.thread_ids().await?.into_iter().collect()
-        } else {
-            HashSet::new()
-        };
+    if sweep_due {
+        let listed: HashSet<String> = source.thread_ids().await?.into_iter().collect();
         let stored: Vec<ProviderReviewComment> =
             store.read_pull_request_snapshot_bodies(manifest.key.clone()).await?;
         let upserted: HashSet<&str> =
@@ -674,24 +664,8 @@ async fn refresh_threads(
             stored
                 .into_iter()
                 .map(|comment| comment.id)
-                .filter(|id| !upserted.contains(id.as_str()) && (replaced || !listed.contains(id))),
+                .filter(|id| !listed.contains(id) && !upserted.contains(id.as_str())),
         );
-    }
-    let (visible, rest): (Vec<_>, Vec<_>) =
-        std::mem::take(&mut delta.upserts).into_iter().partition(|upsert| {
-            upsert.body.path.as_deref().is_some_and(|path| priority.contains(path))
-        });
-    delta.upserts = rest;
-    if !visible.is_empty() {
-        let first = SnapshotDelta {
-            resource: delta.resource,
-            synced_head: delta.synced_head.clone(),
-            mark: delta.mark.clone(),
-            upserts: visible,
-            deletes: Vec::new(),
-            replace: false,
-        };
-        commit_delta(store, &manifest.key, first, None, sink).await?;
     }
     commit_delta(store, &manifest.key, delta, sweep_due.then_some(now), sink).await
 }
@@ -773,7 +747,7 @@ pub async fn sync_pull_request_snapshot_reporting(
     .await?;
     report(2)?;
 
-    let manifest = refresh_threads(store, source, manifest, &priority()?, now, sink).await?;
+    let manifest = refresh_threads(store, source, manifest, now, sink).await?;
     report(3)?;
 
     let (manifest, _) =

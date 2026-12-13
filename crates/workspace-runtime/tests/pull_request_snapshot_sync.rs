@@ -35,9 +35,6 @@ const MIN_COMMITS: usize = 3;
 const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const STREAM_CAPACITY: usize = 64;
 const PRIMARY_CALLS_BEFORE_FAILURE: usize = 3;
-const VISIBLE_PATH: &str = "src/a.rs";
-const VISIBLE_THREAD: &str = "visible";
-const MISMATCHED_ID: &str = "mismatched";
 const PAGED_FILES: [&str; 3] = ["src/a.rs", "src/b.rs", "src/c.rs"];
 
 struct FixtureSource {
@@ -48,7 +45,6 @@ struct FixtureSource {
     paged: bool,
     fail_on: Option<&'static str>,
     blobbed: Option<bool>,
-    corrupt_hidden_thread: bool,
 }
 
 impl FixtureSource {
@@ -61,12 +57,7 @@ impl FixtureSource {
             paged: false,
             fail_on: None,
             blobbed: None,
-            corrupt_hidden_thread: false,
         }
-    }
-
-    fn corrupting_hidden_thread() -> Self {
-        Self { corrupt_hidden_thread: true, ..Self::new(None) }
     }
 
     fn blobbed(descendant: bool) -> Self {
@@ -123,10 +114,6 @@ fn comment(id: &str) -> ProviderReviewComment {
         "reactions": []
     }))
     .expect("comment")
-}
-
-fn comment_on(id: &str, path: &str) -> ProviderReviewComment {
-    ProviderReviewComment { path: Some(path.to_owned()), ..comment(id) }
 }
 
 fn check(id: &str, head: &str) -> ProviderCheck {
@@ -242,19 +229,6 @@ impl DeltaSource for FixtureSource {
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
         Box::pin(async move {
             self.record(format!("threads:{}", mark_since.is_some()))?;
-            if self.corrupt_hidden_thread {
-                let mut delta = snapshot_delta(
-                    "",
-                    vec![
-                        comment_on(VISIBLE_THREAD, VISIBLE_PATH),
-                        comment_on("hidden", "src/b.rs"),
-                    ],
-                    mark(),
-                    true,
-                );
-                delta.upserts[1].id = MISMATCHED_ID.to_owned();
-                return Ok(delta);
-            }
             Ok(snapshot_delta("", vec![comment("c1")], mark(), mark_since.is_none()))
         })
     }
@@ -683,36 +657,5 @@ async fn force_push_sync_invalidates_every_file() {
             ("src/a.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
             ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
         ]
-    );
-}
-
-#[tokio::test]
-async fn threads_on_visible_paths_are_stored_before_the_rest() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let key = seed(&store).await;
-    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
-        .await
-        .expect("open");
-    let source = FixtureSource::corrupting_hidden_thread();
-    let priority = SnapshotPriority { selected: Some(VISIBLE_PATH.to_owned()), group: Vec::new() };
-
-    sync_pull_request_snapshot_reporting(
-        &store,
-        &source,
-        &key,
-        SYNCED_AT,
-        |_| Ok(()),
-        || Ok(priority.clone()),
-        None,
-    )
-    .await
-    .expect_err("the hidden thread is rejected");
-
-    let threads: Vec<ProviderReviewComment> =
-        store.read_pull_request_snapshot_bodies(key).await.expect("threads");
-    assert_eq!(
-        threads.iter().map(|thread| thread.id.as_str()).collect::<Vec<_>>(),
-        [VISIBLE_THREAD]
     );
 }

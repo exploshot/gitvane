@@ -239,7 +239,7 @@ pub use dependency_insights::{
     DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
     DependencyOriginView, DependencyRowView, DependencySelection, DependencySettled,
     DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand, StatusNote,
-    ecosystem_tone, read_omission, severity_style,
+    ecosystem_tone, read_notices, read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
@@ -412,6 +412,7 @@ pub use provider_review::{
     ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
     ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
     StatusEffect, files_failure_reportable, patch_download_name, prepare_files, read_files,
+    split_status_diagnostics,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,

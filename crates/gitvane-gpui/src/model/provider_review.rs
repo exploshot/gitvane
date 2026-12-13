@@ -23,8 +23,9 @@ use shared_types::provider::{
     ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview, ProviderReactRequest,
     ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
     ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState, ProviderReviewStatus,
-    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
+    ProviderReviewDetail, ProviderReviewDiagnostic, ProviderReviewDiagnosticKind,
+    ProviderReviewState, ProviderReviewStatus, ProviderReviewSubmit, ProviderReviewThread,
+    ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -2157,11 +2158,22 @@ enum ChecksCoverage {
 fn checks_coverage(status: &ProviderReviewStatus) -> ChecksCoverage {
     let complete = status.checks.next_cursor.is_none()
         && status.statuses.next_cursor.is_none()
-        && !status.diagnostics.iter().any(|diagnostic| {
-            matches!(
-                diagnostic.kind,
-                ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
-            )
-        });
+        && !status.diagnostics.iter().any(is_checks_diagnostic);
     if complete { ChecksCoverage::Complete } else { ChecksCoverage::Partial }
+}
+
+fn is_checks_diagnostic(diagnostic: &ProviderReviewDiagnostic) -> bool {
+    matches!(
+        diagnostic.kind,
+        ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
+    )
+}
+
+pub fn split_status_diagnostics(status: &ProviderReviewStatus) -> (Vec<String>, Vec<String>) {
+    let (checks, other): (Vec<_>, Vec<_>) =
+        status.diagnostics.iter().partition(|diagnostic| is_checks_diagnostic(diagnostic));
+    let messages = |diagnostics: Vec<&ProviderReviewDiagnostic>| {
+        diagnostics.into_iter().map(|diagnostic| diagnostic.message.clone()).collect()
+    };
+    (messages(checks), messages(other))
 }

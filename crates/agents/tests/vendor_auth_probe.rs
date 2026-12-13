@@ -43,6 +43,7 @@ const DESCRIPTOR_TEST: &str =
 const DESCRIPTOR_TEST_CHILD: &str = "NGG_2109_DESCRIPTOR_TEST_CHILD";
 const DESCRIPTOR_TEST_COMPLETE: &str = "NGG-2109 descriptor exhaustion verified";
 const DESCRIPTOR_LIMIT: u64 = 64;
+const EMAIL_CLAIMS_SEGMENT: &str = "eyJlbWFpbCI6ImFAYi5jIn0";
 const NULL_DEVICE: &str = "/dev/null";
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
@@ -105,6 +106,34 @@ fn json_array_credential_is_unavailable() {
         inspect(AccountToolKind::ClaudeCode, &root, &profile),
         Err(Error::AgentRun { reason: AgentRunError::Persistence })
     ));
+}
+
+#[test]
+fn nested_array_fields_are_unreadable_email() {
+    let (_temporary, root, profile) = profile();
+    std::fs::write(
+        profile.join(CODEX_CREDENTIAL_FILE),
+        format!(r#"{{"tokens":["x.{EMAIL_CLAIMS_SEGMENT}.y"]}}"#),
+    )
+    .expect("codex credential");
+    let codex = vendor_sign_in(AccountToolKind::Codex, &root, &profile).expect("codex status");
+    assert!(matches!(codex.email, LoginEmail::Unreadable));
+    std::fs::write(profile.join(CLAUDE_CREDENTIAL_FILE), VALID_CREDENTIAL_BYTES)
+        .expect("claude credential");
+    std::fs::write(profile.join(".claude.json"), br#"{"oauthAccount":["a@b.c"]}"#)
+        .expect("account file");
+    let claude =
+        vendor_sign_in(AccountToolKind::ClaudeCode, &root, &profile).expect("claude status");
+    assert!(matches!(claude.email, LoginEmail::Unreadable));
+}
+
+#[test]
+fn corrupt_scalars_are_unavailable() {
+    let (_temporary, root, profile) = profile();
+    for corrupt in [&br#"{"a":"\ud800"}"#[..], &br#"{"a":1e400}"#[..]] {
+        std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), corrupt).expect("credential");
+        assert!(inspect(AccountToolKind::Codex, &root, &profile).is_err());
+    }
 }
 
 #[test]

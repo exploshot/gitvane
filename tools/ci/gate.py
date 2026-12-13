@@ -83,6 +83,10 @@ ENGINE_VERSION = re.compile(r'^\s*daggerVersion = "([^"]+)";\s*$', re.MULTILINE)
 PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
 CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
+VERIFY_MINUTES_OPTION = '--verify-minutes='
+DEFAULT_VERIFY_MINUTES = 45
+VERIFY_GRACE_SECONDS = 120
+SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
 VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
 VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=', *VERIFY_LANE_OPTIONS)
@@ -1010,6 +1014,14 @@ def report_failure(args, message):
             output.write(f'Gate diagnostic delivery failed ({error})\n')
 
 
+def verify_wall_seconds(command):
+    if tuple(command[:len(PINNED_DAGGER)]) != PINNED_DAGGER or 'verify' not in command[len(PINNED_DAGGER):][:2]:
+        return None
+    minutes = next((int(option[len(VERIFY_MINUTES_OPTION):]) for option in command
+                    if option.startswith(VERIFY_MINUTES_OPTION)), DEFAULT_VERIFY_MINUTES)
+    return minutes * SECONDS_PER_MINUTE + VERIFY_GRACE_SECONDS
+
+
 def run(args):
     args.timed_out = False
     if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
@@ -1065,6 +1077,8 @@ def run(args):
             last_export_sizes = {}
             activity_path = getattr(args, 'activity_path', None)
             drain_deadline = None
+            wall_seconds = verify_wall_seconds(args.command)
+            wall_deadline = None if wall_seconds is None else time.monotonic() + wall_seconds
             while not received:
                 status = process.poll()
                 if received:
@@ -1097,17 +1111,24 @@ def run(args):
                                         'bytes transferred\n').encode()
                             write_terminal(sys.stdout.buffer, progress, deadline, received)
                     last_export_sizes = current_export_sizes
-                    remaining = deadline - time.monotonic()
+                    wall_expired = wall_deadline is not None and time.monotonic() >= wall_deadline
+                    remaining = min(deadline, wall_deadline or deadline) - time.monotonic()
                     if remaining <= 0:
                         if process.poll() is not None:
                             continue
                         args.timed_out = True
                         activity = ('command output or export growth' if activity_path is not None
                                     else 'command output')
-                        message = (f'No {activity} for {args.silence_seconds:g}s; '
-                                   f'command pid={process.pid} still running; '
-                                   f'open output streams={len(streams)}; '
-                                   'recover: check the Nix daemon and Dagger engine')
+                        if wall_expired:
+                            message = (f'Verification outlived its budget of {wall_seconds}s; '
+                                       f'command pid={process.pid} still running; '
+                                       f'open output streams={len(streams)}; '
+                                       'recover: raise GATE_VERIFY_MINUTES or inspect the lane report')
+                        else:
+                            message = (f'No {activity} for {args.silence_seconds:g}s; '
+                                       f'command pid={process.pid} still running; '
+                                       f'open output streams={len(streams)}; '
+                                       'recover: check the Nix daemon and Dagger engine')
                         verdict(args.log, RED, message)
                         report_failure(args, f'{RED}: {message}')
                         sessions = getattr(args, 'sessions', None)

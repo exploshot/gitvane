@@ -846,7 +846,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     const unprivileged = this.rustTestContainer(prepared)
       .withExec([...LANE_POPULATION, 'consolidated'])
-    const shards = await this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)
+    const shards = await this.runPreparedTestShards(unprivileged, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, VERIFY_TIMEOUT_MS)
     const docs = await unprivileged
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc', '--no-fail-fast', '--', ...ROOT_ONLY_SKIP_ARGS])
       .stdout()
@@ -1002,14 +1002,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.repositoryLeaseTestsBody(source, runId, cargoJobs)
   }
 
-  private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
     const prepared = this.rustTestContainer(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease']))
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, timeoutMs)
   }
 
-  private async runPreparedTestShards(prepared: Container, manifest: string, requestedCount: number, cargoJobs: number): Promise<string> {
+  private async runPreparedTestShards(prepared: Container, manifest: string, requestedCount: number, cargoJobs: number, timeoutMs: number): Promise<string> {
     const inventory = JSON.parse(await prepared.file(manifest).contents()) as { mode: string, selected: number, serialSelected: number, selectedBinaries: number, binaries: unknown[] }
     if (!Number.isSafeInteger(inventory.selected) || inventory.selected < 1
       || !Number.isSafeInteger(inventory.serialSelected) || inventory.serialSelected < 0
@@ -1029,7 +1029,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       name: `shard-${index}`,
       run: () => frozen.withEnvVariable('RUST_TEST_THREADS', String(sizeRustTestThreads(cargoJobs, concurrentShards)))
         .withExec(['python3', SHARDED_CARGO_TESTS, 'run', manifest, String(index), String(count)]).stdout(),
-    })), { maxConcurrent: concurrentShards, reportAll: true })
+    })), { maxConcurrent: concurrentShards, reportAll: true, timeoutMs })
     const populations = [...output.matchAll(/^LANE_POPULATION shard=(\d+) selected=(\d+) accounted=(\d+) passed=(\d+) ignored=(\d+) binaries=(\d+)$/gm)]
     if (populations.length !== count
       || new Set(populations.map(population => Number(population[1]))).size !== count
@@ -1052,9 +1052,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return `${output}\n${serial}`
   }
 
-  private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, prepared?: Container): Promise<string> {
-    if (prepared === undefined) return this.repositoryLeaseTestsBody(source, runId, cargoJobs)
-    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, cargoJobs)
+  private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, timeoutMs: number, prepared?: Container): Promise<string> {
+    if (prepared === undefined) return this.repositoryLeaseTestsBody(source, runId, cargoJobs, timeoutMs)
+    return this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, cargoJobs, timeoutMs)
   }
 
   @func()
@@ -1437,7 +1437,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       const acceptance = acceptanceBase
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
       return verifyLanes([
-        ...(preparedShards === undefined ? [] : [{ name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs) }]),
+        ...(preparedShards === undefined ? [] : [{ name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs) }]),
         { name: 'workspace', run: () => workspaceRust().stdout() },
         ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: async () => {
           const releaseJobs = await this.probedReleaseCargoJobs(source)
@@ -1451,7 +1451,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
             .stdout()
         } }]),
         ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
-      ], { maxConcurrent: 1, reportAll: true })
+      ], { maxConcurrent: 1, reportAll: true, timeoutMs })
     }
 
     const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
@@ -1464,7 +1464,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     ]
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
-      rust: () => verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true }),
+      rust: () => verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true, timeoutMs }),
       muslClippy: () => this.muslClippyBody(source, runId, sizing.cargoJobs),
       muslDaemonTests: () => this.muslDaemonTestsBody(source, runId, sizing.cargoJobs),
       gitCredentialAttributes: () => this.gitCredentialAttributesBody(source, runId, sizing.cargoJobs),
@@ -1472,7 +1472,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       hookTests: () => this.hookTests(source, runId),
       ciTests: () => this.ciTests(source, runId),
       licenseAudit: () => this.licenseAuditBody(source, runId, sizing.cargoJobs),
-      repositoryLeaseTests: () => this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust),
+      repositoryLeaseTests: () => this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, timeoutMs, repositoryLeaseRust),
     }
     const macosClippyRunner = macosSdk === undefined
       ? undefined

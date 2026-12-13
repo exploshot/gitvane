@@ -18,7 +18,9 @@ use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::{
     GithubConversation, GithubConversationChange, GithubConversationDelta,
 };
-use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
+use providers::github_mutations::{
+    MinimizeClassifier, MutatedNode, ReactionContent, ReviewThreadDraft,
+};
 use providers::github_review_comment::{
     GithubCommentDetail, GithubReviewThread, GithubThreadDetail,
 };
@@ -1198,9 +1200,7 @@ async fn submit_viewer_pending_review(
                 repository,
                 number,
                 &expected_head,
-                &comment.path,
-                &anchor,
-                &comment.body,
+                ReviewThreadDraft { path: &comment.path, anchor: &anchor, body: &comment.body },
                 Some(&pending.review_id),
             )
             .await?;
@@ -1562,9 +1562,11 @@ pub async fn write_review_comment(
                     &repository,
                     request.number,
                     &request.expected_head,
-                    &request.path,
-                    &request.anchor,
-                    &request.body,
+                    ReviewThreadDraft {
+                        path: &request.path,
+                        anchor: &request.anchor,
+                        body: &request.body,
+                    },
                     None,
                 )
                 .await?

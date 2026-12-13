@@ -16,7 +16,9 @@ use crate::engine::{
     RecordKey, WriteSet,
 };
 use crate::error::store_err;
-use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_repository};
+use crate::pull_request_snapshot::{
+    body_keyspaces, manifest_key, pinned_manifest, require_repository,
+};
 
 const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
 const DELTA_RESOURCE_MISMATCH: &str = "snapshot delta resource does not match its body type";
@@ -159,12 +161,7 @@ impl SqlStore {
                     .map_err(store_err("encode", PULL_REQUEST_SNAPSHOT_MANIFESTS.name()))?;
                 add(&prefix, encoded.len())?;
             }
-            for keyspace in [
-                &PULL_REQUEST_SNAPSHOT_COMMENTS,
-                &PULL_REQUEST_SNAPSHOT_CHECKS,
-                &PULL_REQUEST_SNAPSHOT_FILES,
-                &PULL_REQUEST_SNAPSHOT_COMMITS,
-            ] {
+            for keyspace in body_keyspaces() {
                 for (record_key, record) in snapshot.scan_prefix(keyspace, &prefix)? {
                     add(&record_key, record.value.len())?;
                 }

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,7 +43,7 @@ use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
-use crate::snapshot_quota::{offline_quota_bytes, pinned_review_keys};
+use crate::snapshot_quota::{enforce_snapshot_budget, offline_quota_bytes, pinned_review_keys};
 use crate::stack_submission::SubmissionConnection;
 use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 
@@ -346,6 +347,7 @@ async fn sync_pull_request_impl(
         None,
     )
     .await?;
+    enforce_snapshot_budget(store, app_data_dir, &HashSet::from([key.clone()])).await?;
     let fetched = direct.fetched_threads.lock().await.take();
     let mirror_failure = match fetched {
         Some(threads) => match mirror_pull_request_threads(store, &key, &threads).await {

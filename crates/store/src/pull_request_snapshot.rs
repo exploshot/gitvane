@@ -5,13 +5,24 @@ use shared_types::pull_request_snapshot::{
 
 use crate::SqlStore;
 use crate::engine::{
-    PULL_REQUEST_SNAPSHOT_MANIFESTS, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+    Keyspace, PULL_REQUEST_SNAPSHOT_CHECKS, PULL_REQUEST_SNAPSHOT_COMMENTS,
+    PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES, PULL_REQUEST_SNAPSHOT_MANIFESTS,
+    Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 
 pub const PULL_REQUEST_SNAPSHOT_TABLE: &str = "pull_request_snapshot_manifests";
 const NEGATIVE_PINNED_AT: &str = "pinned_at must not be negative";
 const NOT_CACHED: &str = "pull request snapshot is not cached";
 const EMPTY_REPOSITORY: &str = "provider repository id must not be empty";
+
+pub(crate) fn body_keyspaces() -> [&'static Keyspace<String>; 4] {
+    [
+        &PULL_REQUEST_SNAPSHOT_COMMENTS,
+        &PULL_REQUEST_SNAPSHOT_CHECKS,
+        &PULL_REQUEST_SNAPSHOT_FILES,
+        &PULL_REQUEST_SNAPSHOT_COMMITS,
+    ]
+}
 
 fn repository_prefix(provider_repository_id: &str) -> RecordKey {
     RecordKey::new().text(provider_repository_id)
@@ -80,6 +91,25 @@ impl SqlStore {
                 writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key, version, &next)?;
             }
             Ok((writes, next))
+        })
+    }
+
+    pub async fn delete_pull_request_snapshot(&self, key: PullRequestSnapshotKey) -> Result<()> {
+        require_repository(&key.provider_repository_id)?;
+        self.durable().commit_optimistic(|snapshot| {
+            let record_key = manifest_key(&key);
+            let existing = snapshot
+                .get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: PULL_REQUEST_SNAPSHOT_TABLE,
+                    detail: NOT_CACHED.to_owned(),
+                })?;
+            let mut writes = WriteSet::new();
+            for keyspace in body_keyspaces() {
+                writes.delete_prefix(keyspace, &record_key)?;
+            }
+            writes.delete_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key, existing.version)?;
+            Ok((writes, ()))
         })
     }
 

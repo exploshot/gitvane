@@ -529,6 +529,12 @@ fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
 pub fn managed_review_full_scan_count() -> usize {
     FULL_SCAN_COUNT.with(Cell::get)
 }
+pub fn remove_managed_review_repository(
+    root: &ManagedReviewRoot,
+    key: &ManagedReviewKey,
+) -> Result<bool> {
+    storage::remove(root, key)
+}
 pub fn managed_review_repository_bytes(
     root: &ManagedReviewRoot,
     key: &ManagedReviewKey,

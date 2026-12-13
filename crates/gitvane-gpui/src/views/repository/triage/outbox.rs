@@ -95,7 +95,6 @@ impl RepositoryView {
                     };
                     if state.inbox.queue != queue {
                         state.inbox.set_queue(queue);
-                        state.reveal();
                     }
                     if sent || reconcile {
                         view.refresh_triage(cx);
@@ -120,9 +119,7 @@ impl RepositoryView {
             title,
             cx.listener(|this, _, window, cx| this.triage_command("o", window, cx)),
         ));
-        if state.queue_busy {
-            return bar.child(muted_text(copy::JIRA_QUEUE_BUSY));
-        }
+
         if state.queue_open {
             let revision = queue.revision;
             let automatic = queue.automatic;

@@ -12,7 +12,7 @@ use providers::issue_tracker::{
     SystemTrackerHttpClient, TrackerAssets, TrackerClient, TrackerCredentialStore,
     TrackerHttpClient, TrackerIssueFetch, TrackerIssueQuery, ValidatedTrackerConnection,
 };
-use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
+use providers::jira::{JiraClient, JiraCredential, JiraSearchCursor, OsJiraCredentialStore};
 use shared_errors::{Error, JobCancellationCause};
 use shared_types::{
     BranchRef, JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RefKind, RepositoryTrackerBinding,
@@ -114,6 +114,7 @@ pub fn matched_projects(
 pub struct CachedIssueList {
     pub issues: Vec<TrackerIssuePreview>,
     pub next_offset: Option<u32>,
+    pub jira_cursor: Option<Box<JiraSearchCursor>>,
     pub fetched_at_millis: u64,
     pub fetched_at: Instant,
     pub request_version: u64,
@@ -138,6 +139,23 @@ pub struct IssueListCache {
 }
 
 impl IssueListCache {
+    async fn jira_cursor(&self, key: &IssueListKey, generation: u64) -> Option<JiraSearchCursor> {
+        let previous = key.5.checked_sub(issue_tracker::ISSUE_PAGE_SIZE as u32)?;
+        let mut predecessor = key.clone();
+        predecessor.5 = previous;
+        let state = self.state.lock().await;
+        if state.generations.get(&key.1).copied() != Some(generation) {
+            return None;
+        }
+        let page = state.entries.get(&predecessor)?;
+        if page.next_offset != Some(key.5)
+            || page.fetched_at.elapsed().as_secs() > ISSUE_LIST_CACHE_AGE_SECONDS
+        {
+            return None;
+        }
+        page.jira_cursor.as_deref().cloned()
+    }
+
     pub async fn generation(&self, connection_id: &str) -> Option<u64> {
         self.state.lock().await.generations.get(connection_id).copied()
     }
@@ -2128,6 +2146,7 @@ async fn fetch_issue_list(
     } = fetch;
     if connection.source == TrackerSource::Jira {
         let jira = JiraClient::from_keychain(&connection)?;
+        let mut jira_cursor = None;
         let fetched = match jira {
             None => TrackerIssueFetch::Failed(TrackerIssueListFailure::SignInRequired),
             Some(jira) => {
@@ -2139,11 +2158,20 @@ async fn fetch_issue_list(
                         "project = {project_key} AND statusCategory != Done ORDER BY updated DESC"
                     ),
                 };
+                let cursor = service.issue_lists.jira_cursor(&key, generation).await;
                 match jira
-                    .search_issues_page(&jql, issue_tracker::ISSUE_PAGE_SIZE as u32, offset)
+                    .search_issues_from_cursor(
+                        &jql,
+                        issue_tracker::ISSUE_PAGE_SIZE as u32,
+                        offset,
+                        cursor,
+                    )
                     .await
                 {
-                    Ok((issues, has_more)) => TrackerIssueFetch::Page { issues, has_more },
+                    Ok((issues, next)) => {
+                        jira_cursor = next;
+                        TrackerIssueFetch::Page { issues, has_more: jira_cursor.is_some() }
+                    }
                     Err(error) => TrackerIssueFetch::Failed(jira_list_failure(&error)?),
                 }
             }
@@ -2152,6 +2180,7 @@ async fn fetch_issue_list(
             service,
             IssueListSettlement {
                 key,
+                jira_cursor,
                 generation,
                 request_version,
                 connection,
@@ -2180,6 +2209,7 @@ async fn fetch_issue_list(
         service,
         IssueListSettlement {
             key,
+            jira_cursor: None,
             generation,
             request_version,
             connection,
@@ -2193,6 +2223,7 @@ async fn fetch_issue_list(
 
 struct IssueListSettlement {
     key: IssueListKey,
+    jira_cursor: Option<JiraSearchCursor>,
     generation: u64,
     request_version: u64,
     connection: TrackerConnection,
@@ -2207,6 +2238,7 @@ async fn settle_issue_list_fetch(
 ) -> Result<TrackerIssueListOutcome, Error> {
     let IssueListSettlement {
         key,
+        jira_cursor,
         generation,
         request_version,
         connection,
@@ -2235,6 +2267,7 @@ async fn settle_issue_list_fetch(
             let cached = CachedIssueList {
                 issues: issues.clone(),
                 next_offset,
+                jira_cursor: jira_cursor.map(Box::new),
                 fetched_at_millis,
                 fetched_at: Instant::now(),
                 request_version,

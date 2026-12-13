@@ -192,7 +192,7 @@ impl IssueIntake {
         scope: IssueScope,
         cursor: &IssueCursor,
         configured: Vec<RepositoryTrackerBinding>,
-        refresh: bool,
+        refresh: Option<&IssueCursor>,
     ) -> Result<IssueListing> {
         let connections = list_connections_impl(&self.service).await?;
         let mut listing = IssueListing {
@@ -234,14 +234,43 @@ impl IssueIntake {
                 offset,
                 version,
             };
-            if refresh {
-                let live = self
-                    .list_source(repo_path, scope, source.clone(), offset, configured.clone())
-                    .await;
+            if let Some(depth) = refresh {
+                let mut position = offset;
+                let mut pages = Vec::new();
+                let live = loop {
+                    let result = self
+                        .list_source(repo_path, scope, source.clone(), position, configured.clone())
+                        .await;
+                    let Ok(page @ TrackerIssueListOutcome::Fresh { .. }) = result else {
+                        break result;
+                    };
+                    let next = match &page {
+                        TrackerIssueListOutcome::Fresh { next_offset: Some(next), .. }
+                            if cursor.is_empty()
+                                && depth.get(&source).is_some_and(|limit| next < limit) =>
+                        {
+                            *next
+                        }
+                        _ => break Ok(page),
+                    };
+                    if next <= position || next > providers::issue_tracker::ISSUE_MAX_OFFSET {
+                        return Err(invalid(INVALID_PAGE));
+                    }
+                    pages.push((position, page));
+                    position = next;
+                };
                 match live {
                     Ok(page @ TrackerIssueListOutcome::Fresh { .. }) => {
-                        issue_cache::save(&self.store, &key, &page).await?;
-                        listing.absorb(source, page);
+                        pages.push((position, page));
+                        let mut page_key = key;
+                        for (start, page) in pages {
+                            if let CacheKey::Tracker { offset, .. } = &mut page_key {
+                                *offset = start;
+                            }
+                            issue_cache::save(&self.store, &page_key, &page).await?;
+                            listing.cursor.remove(&source);
+                            listing.absorb(source.clone(), page);
+                        }
                         continue;
                     }
                     Ok(page @ TrackerIssueListOutcome::Stale { .. }) => {

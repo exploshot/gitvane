@@ -12,7 +12,7 @@ use workspace_runtime::mutations::MutationOperation;
 
 use super::issue_pill::refusal_line;
 use super::{RepositoryEvent, RepositoryState, RepositorySubview, RepositoryView};
-use crate::atoms::{reveal_row, scrolled_rows, viewport_rows};
+use crate::atoms::{reveal_row, scrolled_rows, scrolled_top, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
@@ -33,6 +33,14 @@ use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork}
 use crate::theme;
 
 type JiraWritten = (&'static str, fn(&mut IssuesModel));
+
+pub(super) fn shift_issue_scroll(handle: &gpui::ScrollHandle, before: usize, after: usize) {
+    if before != after {
+        let offset = handle.offset();
+        let y = f32::from(offset.y) + (before as f32 - after as f32) * theme::ROW_H_PX;
+        handle.set_offset(gpui::point(offset.x, gpui::px(y.min(0.0))));
+    }
+}
 
 fn local_branch_names(branches: &[BranchRef]) -> Vec<String> {
     branches
@@ -332,9 +340,11 @@ impl RepositoryView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(page) => {
+                    let anchor = view.issue_anchor();
                     if view.issues.apply_provider(generation, Some((repository, page)), appended) {
                         view.warn(copy::ISSUES_PROVIDER_CURSOR_REPEATED, None, cx);
                     }
+                    view.restore_issue_anchor(anchor);
                 }
                 Err(error) => view.provider_read_failed(
                     generation,
@@ -402,8 +412,10 @@ impl RepositoryView {
         let scope = self.issues.scope();
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let reading =
-            retry_superseded(move || runtime.issue_listing(path.clone(), scope, cursor.clone()));
+        let depth = if appended { IssueCursor::new() } else { self.issues.refresh_depth() };
+        let reading = retry_superseded(move || {
+            runtime.issue_window(path.clone(), scope, cursor.clone(), depth.clone())
+        });
         self.spawn_tracked(copy::JOB_LOADING_ISSUES, reading, cx, move |view, outcome, cx| {
             match outcome {
                 Ok(listing) => view.apply_issues(generation, listing, appended, cx),
@@ -419,6 +431,22 @@ impl RepositoryView {
         });
     }
 
+    fn issue_anchor(&self) -> Option<(usize, IssueTarget)> {
+        let top = scrolled_top(&self.issues_scroll, theme::ROW_H_PX);
+        if top == 0 || self.triage.open {
+            return None;
+        }
+        Some((top, self.issues.target(top)?))
+    }
+
+    fn restore_issue_anchor(&self, anchor: Option<(usize, IssueTarget)>) {
+        if let Some((before, target)) = anchor
+            && let Some(after) = self.issues.position_of(&target)
+        {
+            shift_issue_scroll(&self.issues_scroll, before, after);
+        }
+    }
+
     fn apply_issues(
         &mut self,
         generation: u64,
@@ -429,9 +457,11 @@ impl RepositoryView {
         let stale = listing.stale;
         let failures = std::mem::take(&mut listing.failures);
         let connections = listing.connections.clone();
+        let anchor = self.issue_anchor();
         if !self.issues.apply(generation, listing, appended) {
             return;
         }
+        self.restore_issue_anchor(anchor);
         let (report_stale, fresh) = self.issues.unreported(stale, failures);
         if report_stale {
             self.warn(copy::ISSUES_STALE, None, cx);
@@ -575,19 +605,35 @@ impl RepositoryView {
     }
 
     fn repository_issue_results(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
-        let body = self.issues.body();
+        let (body, visible) = self.issues.presentation();
         let input = self.search_field(if matches!(body, IssuesBody::Unlinked(_)) {
             ISSUES_PREFIX_INPUT_ID
         } else {
             ISSUES_INPUT_ID
         });
         let names = local_branch_names(branches);
-        let visible = self.issues.visible();
-        let indexed_view =
-            |index: usize| Some((index, self.issues.view(index, &names)?, *visible.get(index)?));
-        let card_view =
-            self.issue_card.open().and_then(|id| self.issues.index_of(id)).and_then(indexed_view);
-        let detail_view = self.issues.selected_index().and_then(indexed_view);
+        let indexed_view = |index: usize| {
+            let issue = *visible.get(index)?;
+            Some((index, self.issues.view_for(issue, &names), issue))
+        };
+        let rows = match &body {
+            IssuesBody::Rows(rows) => rows.as_slice(),
+            _ => &[],
+        };
+        let card_view = self
+            .issue_card
+            .open()
+            .and_then(|id| rows.iter().position(|row| row.hover_key == id))
+            .and_then(indexed_view);
+        let detail_view = self
+            .issues
+            .selected()
+            .and_then(|target| {
+                visible.iter().position(|issue| {
+                    issue.connection_id == target.connection_id && issue.issue_id == target.issue_id
+                })
+            })
+            .and_then(indexed_view);
         let jira = self.issue_jira_inputs();
         let props = IssuesPanel {
             body: &body,
@@ -598,11 +644,7 @@ impl RepositoryView {
             sort: self.issues.sort(),
             cached: self.issues.cached_provider || self.issues.cached_tracker,
             hide_reviewed: self.issues.hide_reviewed,
-            review: self
-                .issues
-                .cursor_index()
-                .and_then(|i| visible.get(i))
-                .map(|issue| self.issues.reviewed(issue) == Some(true)),
+            review: rows.iter().find(|row| row.cursor).map(|row| row.reviewed == Some(true)),
             scope: self.issues.filter(),
             input,
             list: self.issues_list(cx),

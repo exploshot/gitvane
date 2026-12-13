@@ -533,6 +533,92 @@ async fn search_second_page_follows_jira_token() {
 }
 
 #[tokio::test]
+async fn sequential_jira_issue_pages_use_one_request_each() {
+    let pages = 5;
+    let top = providers::jira::JIRA_PAGE_SIZE;
+    let mut replies = Vec::new();
+    for page in 0..pages {
+        let issues: Vec<_> = (1..=top)
+            .map(|index| {
+                let mut issue = fixture_issue();
+                issue["key"] = json!(format!("PROJ-{}", page * top + index));
+                issue
+            })
+            .collect();
+        let mut body = json!({"issues":issues});
+        if page + 1 < pages {
+            body["nextPageToken"] = json!(format!("cursor-{}", page + 1));
+        }
+        replies.push(reply(200, body));
+    }
+    let server = Server::new(replies);
+    let mut cursor = None;
+    let mut ids = std::collections::HashSet::new();
+    for page in 0..pages {
+        let (issues, next) = server
+            .client()
+            .search_issues_from_cursor("project = PROJ", top, page * top, cursor)
+            .await
+            .expect("sequential page");
+        ids.extend(issues.into_iter().map(|issue| issue.issue_id));
+        cursor = next;
+    }
+    assert_eq!(ids.len(), (pages * top) as usize);
+    assert!(cursor.is_none());
+    let requests = server.captured(pages as usize);
+    assert!(!requests[0].contains("nextPageToken"));
+    for (index, request) in requests.iter().enumerate().skip(1) {
+        assert!(request.contains(&format!(r#""nextPageToken":"cursor-{index}""#)));
+    }
+}
+
+#[tokio::test]
+async fn expired_jira_cursor_restarts_search_and_other_queries_never_receive_it() {
+    let page = |token: &str| reply(200, json!({"issues":[fixture_issue()],"nextPageToken":token}));
+    let last = || reply(200, json!({"issues":[fixture_issue()],"isLast":true}));
+    let server = Server::new(vec![
+        page("expired"),
+        reply(400, json!({})),
+        page("replacement"),
+        last(),
+        page("other"),
+        last(),
+    ]);
+    let client = server.client();
+    let query = "project = PROJ";
+    let (_, cursor) = client.search_issues_from_cursor(query, 1, 0, None).await.unwrap();
+    client.search_issues_from_cursor(query, 1, 1, cursor.clone()).await.unwrap();
+    client
+        .search_issues_from_cursor("project = PROJ ORDER BY updated", 1, 1, cursor)
+        .await
+        .unwrap();
+    let requests = server.captured(6);
+    assert!(requests[1].contains(r#""nextPageToken":"expired""#));
+    assert!(!requests[2].contains("nextPageToken"));
+    assert!(requests[3].contains(r#""nextPageToken":"replacement""#));
+    assert!(!requests[4].contains("nextPageToken"));
+    assert!(requests[5].contains(r#""nextPageToken":"other""#));
+}
+
+#[tokio::test]
+async fn search_cursor_is_never_sent_to_another_jira_connection() {
+    let first = Server::new(vec![reply(
+        200,
+        json!({"issues":[fixture_issue()],"nextPageToken":"first-site-only"}),
+    )]);
+    let other = Server::new(vec![
+        reply(200, json!({"issues":[fixture_issue()],"nextPageToken":"other-site-only"})),
+        reply(200, json!({"issues":[fixture_issue()],"isLast":true})),
+    ]);
+    let query = "project = PROJ";
+    let (_, cursor) = first.client().search_issues_from_cursor(query, 1, 0, None).await.unwrap();
+    other.client().search_issues_from_cursor(query, 1, 1, cursor).await.unwrap();
+    let requests = other.captured(2);
+    assert!(!requests[0].contains("nextPageToken"));
+    assert!(requests[1].contains(r#""nextPageToken":"other-site-only""#));
+}
+
+#[tokio::test]
 async fn retryable_read_retries_once_and_write_does_not_retry() {
     let read = Server::new(vec![reply(503, json!({})), reply(200, json!({}))]);
     read.client().verify_account().await.expect("retried read");

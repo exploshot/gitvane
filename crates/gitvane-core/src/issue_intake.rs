@@ -205,7 +205,18 @@ impl IssueIntake {
         cursor: &IssueCursor,
         configured: Vec<RepositoryTrackerBinding>,
     ) -> Result<IssueListing> {
-        self.read_listing(repo_path, scope, cursor, configured, true).await
+        self.list_window(repo_path, scope, cursor, configured, &IssueCursor::new()).await
+    }
+
+    pub async fn list_window(
+        &self,
+        repo_path: &str,
+        scope: IssueScope,
+        cursor: &IssueCursor,
+        configured: Vec<RepositoryTrackerBinding>,
+        depth: &IssueCursor,
+    ) -> Result<IssueListing> {
+        self.read_listing(repo_path, scope, cursor, configured, Some(depth)).await
     }
 
     pub async fn cached_list(
@@ -215,7 +226,7 @@ impl IssueIntake {
         cursor: &IssueCursor,
         configured: Vec<RepositoryTrackerBinding>,
     ) -> Result<Option<IssueListing>> {
-        let listing = self.read_listing(repo_path, scope, cursor, configured, false).await?;
+        let listing = self.read_listing(repo_path, scope, cursor, configured, None).await?;
         Ok(listing.stale.then_some(listing))
     }
 

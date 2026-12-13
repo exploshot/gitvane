@@ -283,6 +283,16 @@ pub struct JiraClient {
     client: Client,
 }
 
+#[derive(Clone)]
+pub struct JiraSearchCursor {
+    token: String,
+    connection: TrackerConnection,
+    credential: [u8; 32],
+    jql: String,
+    top: u32,
+    offset: u32,
+}
+
 impl crate::issue_tracker::PreviewFetcher for JiraClient {
     fn connection(&self) -> &ValidatedTrackerConnection {
         &self.connection
@@ -564,6 +574,18 @@ impl JiraClient {
         top: u32,
         offset: u32,
     ) -> Result<(Vec<TrackerIssuePreview>, bool)> {
+        self.search_issues_from_cursor(jql, top, offset, None)
+            .await
+            .map(|(issues, next)| (issues, next.is_some()))
+    }
+
+    pub async fn search_issues_from_cursor(
+        &self,
+        jql: &str,
+        top: u32,
+        offset: u32,
+        cursor: Option<JiraSearchCursor>,
+    ) -> Result<(Vec<TrackerIssuePreview>, Option<JiraSearchCursor>)> {
         if jql.is_empty()
             || jql.len() > MAX_JQL_BYTES
             || jql.chars().any(char::is_control)
@@ -574,15 +596,46 @@ impl JiraClient {
         {
             return Err(wire::invalid("invalid Jira JQL search"));
         }
-        let mut next_token: Option<String> = None;
-        let mut position = 0;
+        let connection = self.connection.connection();
+        let credential = self.credential.fingerprint();
+        let mut next_token = cursor
+            .filter(|cursor| {
+                cursor.connection == *connection
+                    && cursor.credential == credential
+                    && cursor.jql == jql
+                    && cursor.top == top
+                    && cursor.offset == offset
+            })
+            .map(|cursor| cursor.token);
+        let mut resumed = next_token.is_some();
+        let mut position = if resumed { offset } else { 0 };
         loop {
-            let (value, token) = self
+            let result = self
                 .search_page(jql, top, ISSUE_FIELDS, next_token.as_deref(), MAX_RESPONSE_BYTES)
-                .await?;
-            let issues = parse_search_results(self.connection.connection(), &value, top)?;
+                .await;
+            if resumed
+                && matches!(result, Err(Error::ProviderResponse { status_code: 400 | 410, .. }))
+            {
+                resumed = false;
+                next_token = None;
+                position = 0;
+                continue;
+            }
+            let (value, token) = result?;
+            if token.is_some() && token == next_token {
+                return Err(wire::rejected("nextPageToken"));
+            }
+            let issues = parse_search_results(connection, &value, top)?;
             if position == offset {
-                return Ok((issues, token.is_some()));
+                let next = token.map(|token| JiraSearchCursor {
+                    token,
+                    connection: connection.clone(),
+                    credential,
+                    jql: jql.to_owned(),
+                    top,
+                    offset: offset + top,
+                });
+                return Ok((issues, next));
             }
             if issues.len() != top as usize {
                 return Err(wire::rejected("issues"));

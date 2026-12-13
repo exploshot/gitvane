@@ -818,8 +818,30 @@ impl IssuesModel {
         self.tracker_paging.gate.admits(generation)
     }
 
+    pub fn refresh_depth(&self) -> IssueCursor {
+        let mut depth = IssueCursor::new();
+        if let Some(listing) = &self.listing {
+            for issue in &listing.issues {
+                let key = (issue.connection_id.clone(), issue.project.key.clone());
+                *depth.entry(key).or_default() += 1;
+            }
+            for (key, offset) in &listing.cursor {
+                let target = depth.entry(key.clone()).or_default();
+                *target = (*target).max(*offset);
+            }
+        }
+        depth
+    }
+
     pub fn seed_tracker(&mut self, generation: u64, listing: IssueListing) -> bool {
         if !self.tracker_paging.busy || !self.tracker_paging.gate.admits(generation) {
+            return false;
+        }
+        if self.listing.as_ref().is_some_and(|old| {
+            old.connections == listing.connections
+                && old.linked == listing.linked
+                && !old.issues.is_empty()
+        }) {
             return false;
         }
         self.listing = Some(listing);
@@ -949,7 +971,7 @@ impl IssuesModel {
         let mut shown: Vec<_> = self.admitted().collect();
         match self.sort {
             IssueSort::Updated => shown.sort_by_key(|(issue, _)| Reverse(issue.updated_at_millis)),
-            IssueSort::Title => shown.sort_by_key(|(issue, _)| issue.summary.to_lowercase()),
+            IssueSort::Title => shown.sort_by_cached_key(|(issue, _)| issue.summary.to_lowercase()),
             IssueSort::Id => shown.sort_by(|left, right| left.0.issue_id.cmp(&right.0.issue_id)),
         }
         shown
@@ -1002,13 +1024,22 @@ impl IssuesModel {
         }
     }
 
+    pub fn presentation(&self) -> (IssuesBody, Vec<&TrackerIssuePreview>) {
+        let visible = self.tagged();
+        (self.body_for(&visible), visible.into_iter().map(|(issue, _)| issue).collect())
+    }
+
     pub fn body(&self) -> IssuesBody {
+        self.body_for(&self.tagged())
+    }
+
+    fn body_for(&self, visible: &[(&TrackerIssuePreview, Option<IssueOrigin>)]) -> IssuesBody {
         if self.unavailable && self.loaded_total() == 0 {
             return IssuesBody::Unavailable;
         }
         let first_load = self.listing.is_none() && self.tracker_paging.busy
             || self.provider_pending() && matches!(self.provider, ProviderListing::Unloaded);
-        if first_load && self.tagged().is_empty() {
+        if first_load && visible.is_empty() {
             return IssuesBody::Loading;
         }
         let provider_rows = !self.provider_entries().is_empty();
@@ -1033,13 +1064,13 @@ impl IssuesModel {
             }
             _ => {}
         }
-        let visible = self.tagged();
         if visible.is_empty() {
             return if self.unsettled() { self.withheld() } else { self.empty() };
         }
         IssuesBody::Rows(
             visible
-                .into_iter()
+                .iter()
+                .copied()
                 .map(|(issue, source)| IssueEntry {
                     source,
                     id: issue.issue_id.clone(),
@@ -1193,12 +1224,16 @@ impl IssuesModel {
 
     pub fn view(&self, index: usize, branches: &[String]) -> Option<IssueView> {
         let issue = *self.visible().get(index)?;
-        Some(IssueView {
+        Some(self.view_for(issue, branches))
+    }
+
+    pub fn view_for(&self, issue: &TrackerIssuePreview, branches: &[String]) -> IssueView {
+        IssueView {
             description: self.description_of(issue),
             branches: mentioning_branches(branches, &issue.issue_id),
             jira: self.origin_of(issue) == Some(IssueOrigin::Jira),
             ..IssueView::previewed(issue)
-        })
+        }
     }
 
     pub fn transitions(&self) -> &[JiraTransition] {

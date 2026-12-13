@@ -2,8 +2,8 @@ mod outbox;
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{IconName, icon, markdown_text, press};
 use crate::atoms::{
-    muted_text, reveal_row, scroll_column, scrolled_rows, secondary_button, section_title,
-    virtual_list,
+    muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top, secondary_button,
+    section_title, virtual_list,
 };
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP, TRIAGE_INPUT_ID,
@@ -11,7 +11,7 @@ use crate::element_ids::{
 use crate::model::{
     ReviewTarget,
     times::absolute_label,
-    triage::{Facet, Filters, resume_after_refresh, story_points},
+    triage::{Facet, Filters, story_points},
 };
 use crate::model::{
     assignee_label,
@@ -227,20 +227,18 @@ impl RepositoryView {
                 TriageAction::Sync(jql) | TriageAction::SetLimit { jql, .. } => {
                     state.stale = false;
                     if let Some(mut snapshot) = snapshots.pop() {
-                        let selected = resume_after_refresh(inbox, &snapshot);
-                        if inbox.views.first().is_none_or(|old| old.jql != jql) {
-                            inbox.query.clear();
-                        }
                         if revision != state.revision
                             && let Some(previous) = inbox.views.iter().find(|v| v.jql == jql)
                         {
                             snapshot.reviewed.clone_from(&previous.reviewed);
                             snapshot.selected.clone_from(&previous.selected);
                         }
-                        inbox.views.retain(|v| v.jql != jql);
-                        inbox.views.insert(0, snapshot);
-                        inbox.activate(selected);
-                        state.reveal();
+                        let top = scrolled_top(&state.scroll, theme::ROW_H_PX);
+                        if let Some(after) = inbox.refresh(snapshot, top) {
+                            super::issues::shift_issue_scroll(&state.scroll, top, after);
+                        } else {
+                            state.reveal();
+                        }
                         view.queue_action(JiraQueueAction::Check, cx);
                     }
                 }
@@ -522,7 +520,9 @@ impl RepositoryView {
             }
             _ => return,
         }
-        self.triage.reveal();
+        if matches!(key, KEY_J | KEY_K | KEY_UP | KEY_DOWN | "v" | "h") {
+            self.triage.reveal();
+        }
         cx.stop_propagation();
         cx.notify();
     }
@@ -656,10 +656,10 @@ impl RepositoryView {
                 }));
             }
         }
-        if state.syncing {
+        if state.syncing && inbox.views.is_empty() {
             panel = panel.child(muted_text(copy::TRIAGE_LOADING));
         }
-        if state.stale {
+        if state.stale && inbox.views.is_empty() {
             panel = panel.child(muted_text(copy::TRIAGE_STALE));
         }
         let mut body = h_flex()
@@ -682,7 +682,7 @@ impl RepositoryView {
         if view.window.has_more {
             limits = limits.child(muted_text(copy::triage_limited(view.issues.len())));
         }
-        if !state.syncing && !state.busy && state.editor.is_none() {
+        if state.editor.is_none() {
             if let Some(next) = view.window.next_limit() {
                 limits = limits.child(command(cx, "triage-more", copy::triage_more(next), "m"));
             } else if view.window.has_more {
@@ -808,12 +808,29 @@ impl RepositoryView {
                 ),
             );
         }
-        let count = view.issues.iter().filter(|issue| reviewed(view, issue)).count();
+        let status = if state.syncing {
+            copy::TRIAGE_LOADING
+        } else if state.stale {
+            copy::TRIAGE_STALE
+        } else if state.queue_busy {
+            copy::JIRA_QUEUE_BUSY
+        } else {
+            ""
+        };
         let age = relative_short(view.synced_at / MILLIS, epoch_seconds(SystemTime::now()));
         panel
             .child(limits.child(muted_text(format!("{}    {}", view.jql, inbox.query))))
             .child(body)
-            .child(muted_text(copy::triage_progress(count, view.issues.len(), age)))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(muted_text(copy::triage_progress(
+                        inbox.reviewed_count,
+                        view.issues.len(),
+                        age,
+                    )))
+                    .child(muted_text(status).truncate()),
+            )
             .child(muted_text(copy::TRIAGE_KEYS))
     }
 }
@@ -923,7 +940,9 @@ impl RepositoryView {
         if !self.triage.open && self.triage.links_connection.as_ref() == Some(&connection_id) {
             return;
         }
-        self.triage.links = None;
+        if self.triage.links_connection.as_ref() != Some(&connection_id) {
+            self.triage.links = None;
+        }
         self.triage.links_connection = Some(connection_id.clone());
         let work = self.runtime.triage_links(self.path.clone(), connection_id, only_tracker);
         self.triage.links_revision = self.triage.links_revision.wrapping_add(1);
@@ -936,7 +955,9 @@ impl RepositoryView {
             match result {
                 Ok(links) => view.triage.links = links,
                 Err(error) => {
-                    view.triage.links_connection = None;
+                    if view.triage.links.is_none() {
+                        view.triage.links_connection = None;
+                    }
                     view.report_read_error(copy::TRIAGE_PR_ERROR, &error, cx)
                 }
             }

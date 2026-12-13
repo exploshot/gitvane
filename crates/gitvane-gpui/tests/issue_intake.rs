@@ -580,3 +580,55 @@ fn following_the_cursor_preserves_unsent_drafts() {
     model.clear_pull_request();
     assert!(model.can_follow_cursor());
 }
+
+#[test]
+fn jira_refresh_retains_loaded_window_and_selection_until_a_live_result_arrives() {
+    let mut full = listing(true);
+    full.connections[0].source = TrackerSource::Jira;
+    full.issues = (1..=60)
+        .map(|id| issue(&format!("NGG-{id}"), "Task", TrackerStateCategory::Open, Some(100 - id)))
+        .collect();
+    let mut model = IssuesModel::default();
+    let first = model.begin_refresh();
+    assert!(model.seed_tracker(first, full.clone()));
+    let _ = model.select(48);
+    let target = model.target(48).unwrap();
+    let next = model.begin_refresh();
+    let mut partial = full.clone();
+    partial.issues.truncate(20);
+    partial.cursor = more();
+    assert!(!model.seed_tracker(next, partial.clone()));
+    assert!(!model.apply(first, partial, false));
+    assert!(model.begin_more().is_none());
+    assert_eq!(model.refresh_depth()[&(CONNECTION.to_owned(), "NGG".to_owned())], 60);
+    assert_eq!(model.presentation().1.len(), 60);
+    assert_eq!(model.selected(), Some(&target));
+    full.issues.remove(0);
+    assert!(model.apply(next, full, false));
+    assert_eq!(model.presentation().1.len(), 59);
+    assert_eq!(model.selected_index(), Some(47));
+    assert!(model.begin_more().is_none());
+}
+
+#[test]
+fn saved_filter_refresh_preserves_the_viewport_independently_of_selection() {
+    use gitvane_gpui::model::triage::Inbox;
+    use store::jira_triage::Snapshot;
+    let mut inbox = Inbox::default();
+    let mut view = Snapshot {
+        jql: "project = NGG".into(),
+        issues: listing(true).issues,
+        ..Snapshot::default()
+    };
+    inbox.views.push(view.clone());
+    inbox.activate(None);
+    inbox.select(0);
+    view.synced_at = 12;
+    assert_eq!(inbox.refresh(view.clone(), 2), Some(2));
+    assert_eq!(inbox.views[0].synced_at, 12);
+    view.issues.insert(0, issue("NGG-4", "New", TrackerStateCategory::Open, Some(50)));
+    assert_eq!(inbox.refresh(view.clone(), 2), Some(3));
+    assert_eq!(inbox.current().unwrap().issue_id, "NGG-2");
+    view.jql = "project = OTHER".into();
+    assert_eq!(inbox.refresh(view, 3), None);
+}

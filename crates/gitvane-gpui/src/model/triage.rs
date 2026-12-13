@@ -10,6 +10,7 @@ pub struct Inbox {
     pub views: Vec<Snapshot>,
     pub query: String,
     pub hide_reviewed: bool,
+    pub reviewed_count: usize,
     pub cursor: usize,
     pub rows: Vec<usize>,
     index: Vec<String>,
@@ -74,6 +75,43 @@ impl Inbox {
         self.activate(selected);
     }
 
+    pub fn refresh(&mut self, snapshot: Snapshot, top: usize) -> Option<usize> {
+        let same = self.views.first().is_some_and(|view| view.jql == snapshot.jql);
+        if same
+            && let Some(view) = self.views.first_mut()
+            && view.reviewed == snapshot.reviewed
+            && view.issues == snapshot.issues
+        {
+            view.synced_at = snapshot.synced_at;
+            view.window = snapshot.window;
+            view.selected = snapshot.selected;
+            return Some(top);
+        }
+        let anchor = self
+            .rows
+            .get(top)
+            .and_then(|&i| self.views.first()?.issues.get(i))
+            .map(|issue| issue.issue_id.clone());
+        let selected = resume_after_refresh(self, &snapshot);
+        if !same {
+            self.query.clear();
+        }
+        self.views.retain(|v| v.jql != snapshot.jql);
+        self.views.insert(0, snapshot);
+        self.activate(selected);
+        if !same {
+            return None;
+        }
+        if top > 0
+            && let Some(key) = anchor
+            && let Some(position) =
+                self.rows.iter().position(|&i| self.views[0].issues[i].issue_id == key)
+        {
+            return Some(position);
+        }
+        Some(top)
+    }
+
     pub fn activate(&mut self, selected: Option<String>) {
         self.projected.clear();
         self.index.clear();
@@ -110,14 +148,15 @@ impl Inbox {
 
     pub fn filter(&mut self) {
         self.rows.clear();
+        self.reviewed_count = 0;
         self.cursor = 0;
         let Some(view) = self.views.first() else { return };
         let query = self.query.to_lowercase();
         let words: Vec<_> = query.split_whitespace().collect();
         for (i, (issue, text)) in view.issues.iter().zip(&self.index).enumerate() {
-            if (!self.hide_reviewed || !reviewed(view, issue))
-                && words.iter().all(|word| text.contains(*word))
-            {
+            let done = reviewed(view, issue);
+            self.reviewed_count += usize::from(done);
+            if (!self.hide_reviewed || !done) && words.iter().all(|word| text.contains(*word)) {
                 self.rows.push(i);
             }
         }

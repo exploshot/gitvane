@@ -22,6 +22,7 @@ fn cached(request_version: u64, fetched_at_millis: u64) -> CachedIssueList {
     CachedIssueList {
         issues: Vec::new(),
         next_offset: None,
+        jira_cursor: None,
         fetched_at_millis,
         fetched_at: Instant::now(),
         request_version,

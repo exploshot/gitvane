@@ -1910,13 +1910,23 @@ impl RepositoryRuntime {
         scope: IssueScope,
         cursor: IssueCursor,
     ) -> RuntimeFuture<IssueListing> {
+        self.issue_window(path, scope, cursor, IssueCursor::new())
+    }
+
+    pub fn issue_window(
+        &self,
+        path: PathBuf,
+        scope: IssueScope,
+        cursor: IssueCursor,
+        depth: IssueCursor,
+    ) -> RuntimeFuture<IssueListing> {
         let issues = self.issue_intake();
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let issues = issues?;
             let repository = path_text(&path)?;
             let configured = tracker_bindings(&session, &issues, &path).await?;
-            issues.list(repository, scope, &cursor, configured).await
+            issues.list_window(repository, scope, &cursor, configured, &depth).await
         })
     }
 

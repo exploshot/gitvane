@@ -36,6 +36,8 @@ const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const STREAM_CAPACITY: usize = 64;
 const PRIMARY_CALLS_BEFORE_FAILURE: usize = 3;
 const PAGED_FILES: [&str; 3] = ["src/a.rs", "src/b.rs", "src/c.rs"];
+const UNCHANGED_PATCH: &str = "unchanged";
+const PAGED_MOVED_FILES: [&str; 3] = ["src/a.rs", "src/b.rs", "src/d.rs"];
 
 struct FixtureSource {
     head: Mutex<String>,
@@ -44,7 +46,7 @@ struct FixtureSource {
     versioned: bool,
     paged: bool,
     fail_on: Option<&'static str>,
-    blobbed: Option<bool>,
+    blobbed: bool,
 }
 
 impl FixtureSource {
@@ -56,12 +58,12 @@ impl FixtureSource {
             versioned: false,
             paged: false,
             fail_on: None,
-            blobbed: None,
+            blobbed: false,
         }
     }
 
-    fn blobbed(descendant: bool) -> Self {
-        Self { blobbed: Some(descendant), ..Self::new(None) }
+    fn blobbed() -> Self {
+        Self { blobbed: true, ..Self::new(None) }
     }
 
     fn paged() -> Self {
@@ -132,14 +134,9 @@ fn file(path: &str) -> ProviderChangedFile {
     serde_json::from_value(json!({ "path": path, "kind": "modified" })).expect("file")
 }
 
-fn blobbed_file(path: &str, blob: &str, head: &str) -> ProviderChangedFile {
-    serde_json::from_value(json!({
-        "path": path,
-        "kind": "modified",
-        "blobOid": blob,
-        "patch": head
-    }))
-    .expect("blobbed file")
+fn patched_file(path: &str, patch: &str) -> ProviderChangedFile {
+    serde_json::from_value(json!({ "path": path, "kind": "modified", "patch": patch }))
+        .expect("patched file")
 }
 
 fn commit(sha: &str) -> CommitNode {
@@ -192,23 +189,31 @@ impl DeltaSource for FixtureSource {
         Box::pin(async move {
             if self.paged {
                 let index = page.as_deref().map_or(0, |cursor| cursor.len());
+                let paths = if head_oid == FIRST_HEAD { PAGED_FILES } else { PAGED_MOVED_FILES };
                 self.record(format!("files:{index}"))?;
                 let next = (index < PAGED_FILES.len() - 1).then(|| "n".repeat(index + 1));
                 let paged_mark = SnapshotMark { cursor: next, ..mark() };
                 return Ok(snapshot_delta(
                     &head_oid,
-                    vec![file(PAGED_FILES[index])],
+                    vec![file(paths[index])],
                     paged_mark,
                     index == 0,
                 ));
             }
             self.record(format!("files:{head_oid}"))?;
-            if self.blobbed.is_some() {
-                let revised = if head_oid == FIRST_HEAD { "blob-b1" } else { "blob-b2" };
-                let files = vec![
-                    blobbed_file("src/a.rs", "blob-a", &head_oid),
-                    blobbed_file("src/b.rs", revised, &head_oid),
-                ];
+            if self.blobbed {
+                let files = if head_oid == FIRST_HEAD {
+                    vec![
+                        patched_file("src/a.rs", UNCHANGED_PATCH),
+                        patched_file("src/b.rs", FIRST_HEAD),
+                        patched_file("src/c.rs", FIRST_HEAD),
+                    ]
+                } else {
+                    vec![
+                        patched_file("src/a.rs", UNCHANGED_PATCH),
+                        patched_file("src/b.rs", MOVED_HEAD),
+                    ]
+                };
                 return Ok(snapshot_delta(&head_oid, files, mark(), page.is_none()));
             }
             let files = vec![file("src/a.rs"), file("src/b.rs")];
@@ -264,7 +269,7 @@ impl DeltaSource for FixtureSource {
                 Some(_) => vec![commit(&head_oid)],
                 None => vec![commit(&head_oid), commit(FIRST_COMMIT), commit(SECOND_COMMIT)],
             };
-            let replace = from.is_none() || self.blobbed == Some(false);
+            let replace = from.is_none();
             Ok(snapshot_delta(&head_oid, commits, mark(), replace))
         })
     }
@@ -602,60 +607,88 @@ async fn resumed_sync_with_selected_file_stored_fetches_threads_before_remaining
     assert!(position("threads:false") < position("files:2"));
 }
 
-async fn patches_after_head_move(source: &FixtureSource) -> Vec<(String, Option<String>)> {
+async fn sync_at_head(
+    store: &SqlStore,
+    key: &PullRequestSnapshotKey,
+    source: &FixtureSource,
+    head: &str,
+    now: i64,
+) -> Result<(), Error> {
+    source.move_head(head);
+    let repository = RecordId::parse(&key.provider_repository_id).expect("repository id");
+    cache_head(store, &repository, head).await;
+    open_pull_request_snapshot(store, key.clone(), "account".to_owned(), now)
+        .await
+        .expect("open at head");
+    sync_pull_request_snapshot_reporting(
+        store,
+        source,
+        key,
+        now,
+        |_| Ok(()),
+        || Ok(SnapshotPriority::default()),
+        None,
+    )
+    .await
+    .map(|_| ())
+}
+
+async fn stored_files(
+    store: &SqlStore,
+    key: &PullRequestSnapshotKey,
+) -> Vec<(String, Option<String>)> {
+    let mut files: Vec<ProviderChangedFile> =
+        store.read_pull_request_snapshot_bodies(key.clone()).await.expect("files");
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+    files.into_iter().map(|file| (file.path, file.patch)).collect()
+}
+
+#[tokio::test]
+async fn fast_forward_sync_keeps_unchanged_files_and_drops_removed_ones() {
     let directory = tempfile::tempdir().expect("scratch");
     let store = open_app_sql_store(directory.path()).expect("store");
     let key = seed(&store).await;
     open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
         .await
         .expect("open");
-    for (now, head) in [(SYNCED_AT, FIRST_HEAD), (SYNCED_AT + 1, MOVED_HEAD)] {
-        source.move_head(head);
-        let repository = RecordId::parse(&key.provider_repository_id).expect("repository id");
-        cache_head(&store, &repository, head).await;
-        open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), now)
-            .await
-            .expect("open at head");
-        sync_pull_request_snapshot_reporting(
-            &store,
-            source,
-            &key,
-            now,
-            |_| Ok(()),
-            || Ok(SnapshotPriority::default()),
-            None,
-        )
+    let source = FixtureSource::blobbed();
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
+    sync_at_head(&store, &key, &source, MOVED_HEAD, SYNCED_AT + 1).await.expect("moved sync");
+
+    assert_eq!(
+        stored_files(&store, &key).await,
+        [
+            ("src/a.rs".to_owned(), Some(UNCHANGED_PATCH.to_owned())),
+            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn interrupted_then_resumed_walk_at_a_moved_head_drops_files_absent_there() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
         .await
-        .expect("sync");
-    }
-    let mut files: Vec<ProviderChangedFile> =
-        store.read_pull_request_snapshot_bodies(key).await.expect("files");
-    files.sort_by(|left, right| left.path.cmp(&right.path));
-    files.into_iter().map(|file| (file.path, file.patch)).collect()
-}
+        .expect("open");
+    sync_at_head(&store, &key, &FixtureSource::paged(), FIRST_HEAD, SYNCED_AT)
+        .await
+        .expect("first sync");
+    sync_at_head(
+        &store,
+        &key,
+        &FixtureSource::paged_failing_on("files:1"),
+        MOVED_HEAD,
+        SYNCED_AT + 1,
+    )
+    .await
+    .expect_err("interrupted");
+    sync_at_head(&store, &key, &FixtureSource::paged(), MOVED_HEAD, SYNCED_AT + 2)
+        .await
+        .expect("resumed sync");
 
-#[tokio::test]
-async fn fast_forward_sync_skips_files_whose_blob_is_unchanged() {
-    let patches = patches_after_head_move(&FixtureSource::blobbed(true)).await;
-
-    assert_eq!(
-        patches,
-        [
-            ("src/a.rs".to_owned(), Some(FIRST_HEAD.to_owned())),
-            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn force_push_sync_invalidates_every_file() {
-    let patches = patches_after_head_move(&FixtureSource::blobbed(false)).await;
-
-    assert_eq!(
-        patches,
-        [
-            ("src/a.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
-            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
-        ]
-    );
+    let paths: Vec<String> =
+        stored_files(&store, &key).await.into_iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, PAGED_MOVED_FILES);
 }

@@ -1024,16 +1024,17 @@ pub async fn get_provider_review_overview_impl(
         review_status(connection.as_ref(), &repository, &request, number),
     );
     let mut diagnostics = Vec::new();
-    let files = review_files_or_diagnostic(files, &mut diagnostics);
+    let files = page_or_diagnostic(
+        files,
+        ProviderReviewDiagnosticKind::Files,
+        ProviderFilePage { items: Vec::new(), next_cursor: None },
+        &mut diagnostics,
+    );
     diagnostics.extend(status.diagnostics);
     Ok(ProviderReviewDetail {
         request: request_dto(request),
         files,
-        comments: ProviderCommentPage {
-            items: Vec::new(),
-            pending_review: None,
-            next_cursor: None,
-        },
+        comments: empty_comment_page(),
         checks: status.checks,
         statuses: status.statuses,
         actions: status.actions,
@@ -1054,15 +1055,16 @@ pub async fn get_provider_review_files_impl(
     let request = request?;
     ensure_review_request_number(&request, number)?;
     let mut diagnostics = Vec::new();
-    let files = review_files_or_diagnostic(files, &mut diagnostics);
+    let files = page_or_diagnostic(
+        files,
+        ProviderReviewDiagnosticKind::Files,
+        ProviderFilePage { items: Vec::new(), next_cursor: None },
+        &mut diagnostics,
+    );
     Ok(ProviderReviewDetail {
         request: request_dto(request),
         files,
-        comments: ProviderCommentPage {
-            items: Vec::new(),
-            pending_review: None,
-            next_cursor: None,
-        },
+        comments: empty_comment_page(),
         checks: empty_check_page(),
         statuses: empty_check_page(),
         actions: Vec::new(),
@@ -1089,18 +1091,21 @@ fn empty_check_page() -> ProviderCheckPage {
     ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
 }
 
-fn review_files_or_diagnostic(
-    files: Result<ProviderFilePage, Error>,
+fn empty_comment_page() -> ProviderCommentPage {
+    ProviderCommentPage { items: Vec::new(), pending_review: None, next_cursor: None }
+}
+
+fn page_or_diagnostic<T>(
+    page: Result<T, Error>,
+    kind: ProviderReviewDiagnosticKind,
+    empty: T,
     diagnostics: &mut Vec<ProviderReviewDiagnostic>,
-) -> ProviderFilePage {
-    match files {
+) -> T {
+    match page {
         Ok(page) => page,
         Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic {
-                kind: ProviderReviewDiagnosticKind::Files,
-                message: error.to_string(),
-            });
-            ProviderFilePage { items: Vec::new(), next_cursor: None }
+            diagnostics.push(ProviderReviewDiagnostic { kind, message: error.to_string() });
+            empty
         }
     }
 }
@@ -1116,11 +1121,16 @@ async fn review_status(
         connection.checks(repository, request, PageCursor::First, true),
     );
     let mut diagnostics = Vec::new();
-    let checks =
-        review_checks_or_diagnostic(checks, ProviderReviewDiagnosticKind::Checks, &mut diagnostics);
-    let statuses = review_checks_or_diagnostic(
+    let checks = page_or_diagnostic(
+        checks,
+        ProviderReviewDiagnosticKind::Checks,
+        empty_check_page(),
+        &mut diagnostics,
+    );
+    let statuses = page_or_diagnostic(
         statuses,
         ProviderReviewDiagnosticKind::Statuses,
+        empty_check_page(),
         &mut diagnostics,
     );
     let actions = if !connection.can_review() {
@@ -1184,20 +1194,6 @@ async fn review_status(
         statuses,
         actions,
         diagnostics,
-    }
-}
-
-fn review_checks_or_diagnostic(
-    checks: Result<ProviderCheckPage, Error>,
-    kind: ProviderReviewDiagnosticKind,
-    diagnostics: &mut Vec<ProviderReviewDiagnostic>,
-) -> ProviderCheckPage {
-    match checks {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic { kind, message: error.to_string() });
-            empty_check_page()
-        }
     }
 }
 

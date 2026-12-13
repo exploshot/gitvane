@@ -479,7 +479,7 @@ pub struct ProviderReviewModel {
     stored_issue_keys: Vec<SharedString>,
     issue_options: Vec<IssueOption>,
     issue_options_loaded: bool,
-    offered: Vec<ProviderReviewAction>,
+    offered: Option<Vec<ProviderReviewAction>>,
     form: ReviewForm,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
@@ -527,6 +527,13 @@ struct CopiedBranch {
     generation: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusEffect {
+    Applied,
+    Superseded,
+    HeadMoved,
+}
+
 impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
         let mut diff = DiffModel::default();
@@ -541,7 +548,7 @@ impl ProviderReviewModel {
             stored_issue_keys: Vec::new(),
             issue_options: Vec::new(),
             issue_options_loaded: false,
-            offered: Vec::new(),
+            offered: None,
             form: ReviewForm::default(),
             files: Vec::new(),
             files_cursor: None,
@@ -1068,7 +1075,7 @@ impl ProviderReviewModel {
             Some(request) => verdict_block(
                 verdict,
                 request.state == ProviderRequestState::Open,
-                Some(&self.offered),
+                self.offered.as_deref(),
             ),
         }
     }
@@ -1415,15 +1422,18 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn apply_status(&mut self, generation: u64, status: ProviderReviewStatus) -> bool {
+    pub fn apply_status(&mut self, generation: u64, status: ProviderReviewStatus) -> StatusEffect {
+        if !self.gate.admits(generation) {
+            return StatusEffect::Superseded;
+        }
         let current =
             self.request.as_ref().is_some_and(|request| request.head_oid == status.head_oid);
-        if !self.gate.admits(generation) || !current {
-            return false;
+        if !current {
+            return StatusEffect::HeadMoved;
         }
         self.refresh_checks(&status);
-        self.offered = status.actions;
-        true
+        self.offered = Some(status.actions);
+        StatusEffect::Applied
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -1456,7 +1466,7 @@ impl ProviderReviewModel {
         self.files_capped = false;
         self.local_from = None;
         self.files = detail.files.items;
-        self.offered = detail.actions;
+        self.offered = None;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
         self.timeline.clear();

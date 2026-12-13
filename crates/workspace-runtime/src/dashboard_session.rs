@@ -21,7 +21,7 @@ use crate::blocking::run_blocking;
 use crate::credential_settlement::{CredentialSettlement, settle_credentials_off_runtime};
 use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
-use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
+use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource, StatusMemo};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
@@ -214,6 +214,7 @@ impl DashboardSession {
             grantee: store::DurableGrantee::Gui,
             sessions,
             restoration: watcher,
+            statuses: StatusMemo::default(),
         };
         let service = DashboardService::new(Arc::new(source), DashboardPolicy::STANDARD);
         let reopen = Arc::new(RemoteReopen::new(reopener, DashboardPolicy::STANDARD.retry));

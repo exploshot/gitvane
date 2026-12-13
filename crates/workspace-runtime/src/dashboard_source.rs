@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use git_engine::GitEnvironmentPolicy;
 use shared_errors::{Error, Result};
@@ -23,6 +25,45 @@ use crate::repository_scope::RepositoryScope;
 
 const DASHBOARD_OPERATION: &str = "dashboard";
 const UNEXPECTED_READ_RESULT: &str = "dashboard read returned an unexpected result";
+const STATUS_MEMO_POISONED: &str = "dashboard status memo lock poisoned";
+const STATUS_MEMO_TTL: Duration = Duration::from_secs(30);
+
+#[cfg(feature = "test-support")]
+static STATUS_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "test-support")]
+pub fn dashboard_status_reads_for_test() -> usize {
+    STATUS_READS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+#[derive(Default)]
+pub struct StatusMemo {
+    entries: Mutex<HashMap<String, (Instant, RepositoryStatus)>>,
+}
+
+impl StatusMemo {
+    fn fresh(&self, path: &str) -> Result<Option<RepositoryStatus>> {
+        let entries =
+            self.entries.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))?;
+        Ok(entries
+            .get(path)
+            .filter(|(read_at, _)| read_at.elapsed() < STATUS_MEMO_TTL)
+            .map(|(_, status)| status.clone()))
+    }
+
+    fn remember(&self, path: &str, status: &RepositoryStatus) -> Result<()> {
+        let mut entries =
+            self.entries.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))?;
+        entries.insert(path.to_owned(), (Instant::now(), status.clone()));
+        Ok(())
+    }
+
+    fn clear(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
+}
 
 pub type RemoteSessionsProvider =
     Arc<dyn Fn() -> Result<(RemoteSessions, LiveLocations)> + Send + Sync>;
@@ -37,6 +78,7 @@ pub struct RuntimeDashboardSource {
     pub grantee: store::DurableGrantee,
     pub sessions: RemoteSessionsProvider,
     pub restoration: watch::Receiver<GrantRestoration>,
+    pub statuses: StatusMemo,
 }
 
 fn dashboard_error(path: Option<PathBuf>, detail: &str) -> Error {
@@ -110,6 +152,7 @@ impl DashboardSource for RuntimeDashboardSource {
     }
 
     fn invalidate_reads(&self) {
+        self.statuses.clear();
         self.scheduler.invalidate_reads();
     }
 
@@ -119,8 +162,16 @@ impl DashboardSource for RuntimeDashboardSource {
 
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus> {
         Box::pin(async move {
+            if let Some(status) = self.statuses.fresh(&path)? {
+                return Ok(status);
+            }
             match self.read_background(&path, ReadOperation::Status {}).await? {
-                ReadResult::Status(status) => Ok(status),
+                ReadResult::Status(status) => {
+                    #[cfg(feature = "test-support")]
+                    STATUS_READS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    self.statuses.remember(&path, &status)?;
+                    Ok(status)
+                }
                 _ => Err(dashboard_error(Some(PathBuf::from(path)), UNEXPECTED_READ_RESULT)),
             }
         })

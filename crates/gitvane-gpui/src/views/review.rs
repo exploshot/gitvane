@@ -289,7 +289,7 @@ impl ReviewView {
                 if let Some((drawable, errors)) =
                     view.model.settle_readability(generation, readability)
                 {
-                    view.show_readability(from, drawable, errors, cx);
+                    view.show_readability(drawable, errors, cx);
                     cx.notify();
                 }
             });
@@ -299,7 +299,6 @@ impl ReviewView {
 
     fn show_readability(
         &mut self,
-        from: usize,
         drawable: HashSet<String>,
         errors: Vec<Error>,
         cx: &mut Context<Self>,
@@ -307,11 +306,7 @@ impl ReviewView {
         for error in errors {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
-        if from == 0 {
-            self.constellation.set_drawable(drawable);
-        } else {
-            self.constellation.extend_drawable(drawable);
-        }
+        self.constellation.extend_drawable(drawable);
     }
 
     fn report_ci_failure(&mut self, cx: &mut Context<Self>) {
@@ -383,6 +378,7 @@ impl ReviewView {
                         Ok(true) => {
                             view.report_ci_failure(cx);
                             view.select(0, cx);
+                            view.constellation.set_drawable(HashSet::new());
                             view.absorb_files(0, cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
@@ -711,19 +707,21 @@ impl ReviewView {
                 let prepared =
                     cx.background_spawn(async move { prepare_files(known, batch) }).await;
                 let (current, failed) = view.update(cx, |view, cx| {
-                    let from = view.model.file_count();
                     let outcome =
                         prepared.and_then(|prepared| view.model.append_files(generation, prepared));
                     let (current, failed) = match outcome {
                         Ok(Some((drawable, errors))) => {
-                            view.show_readability(from, drawable, errors, cx);
+                            view.show_readability(drawable, errors, cx);
                             view.report_files_progress(job, view.model.files_progress(), cx);
                             (true, false)
                         }
                         Ok(None) => (false, false),
                         Err(error) => {
-                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
-                            (false, true)
+                            let live = view.model.admits(generation);
+                            if live {
+                                view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                            }
+                            (false, live)
                         }
                     };
                     cx.notify();

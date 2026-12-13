@@ -40,7 +40,7 @@ use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::diff::ParsedFiles;
-use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
+use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
@@ -490,7 +490,7 @@ pub struct ProviderReviewModel {
     selected: Option<usize>,
     collapsed: HashSet<String>,
     entries: Vec<FileEntry>,
-    paths: Vec<TreePath>,
+    tree: FileTree,
     parsed: ParsedFiles,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
@@ -552,7 +552,7 @@ impl ProviderReviewModel {
             selected: None,
             collapsed: HashSet::new(),
             entries: Vec::new(),
-            paths: Vec::new(),
+            tree: FileTree::default(),
             parsed: ParsedFiles::default(),
             rows: Vec::new(),
             diff,
@@ -1146,7 +1146,7 @@ impl ProviderReviewModel {
             return Ok(None);
         }
         self.entries.extend(prepared.entries);
-        self.paths.extend(prepared.paths);
+        self.tree.extend(&prepared.paths, self.files.len());
         self.files.extend(prepared.files);
         self.files_cursor = None;
         let readable = self.cache_readability(prepared.readability);
@@ -1164,7 +1164,7 @@ impl ProviderReviewModel {
 
     fn cache_readability(&mut self, readability: Readability) -> (HashSet<String>, Vec<Error>) {
         for (path, file) in readability.parsed {
-            self.parsed.insert(path, file);
+            self.parsed.fill(path, file);
         }
         (readability.drawable, readability.errors)
     }
@@ -1213,7 +1213,7 @@ impl ProviderReviewModel {
             .collect::<Result<Vec<_>>>()?;
         self.local_from = Some(self.files.len());
         self.entries.extend(build_entries(&files)?);
-        self.paths.extend(tree_paths(&files)?);
+        self.tree.extend(&tree_paths(&files)?, self.files.len());
         self.files.extend(files);
         self.rebuild_rows()?;
         Ok(true)
@@ -1423,10 +1423,11 @@ impl ProviderReviewModel {
         }
         let collapsed = HashSet::new();
         let entries = build_entries(&detail.files.items)?;
-        let paths = tree_paths(&detail.files.items)?;
+        let mut tree = FileTree::default();
+        tree.extend(&tree_paths(&detail.files.items)?, 0);
         let rows = review_rows(
             &detail.files.items,
-            &paths,
+            &tree,
             &entries,
             &collapsed,
             &ReviewMarks::default(),
@@ -1459,7 +1460,7 @@ impl ProviderReviewModel {
         self.marks.clear();
         self.hotspots.clear();
         self.entries = entries;
-        self.paths = paths;
+        self.tree = tree;
         self.parsed.clear();
         self.rows = rows;
         self.selected = None;
@@ -1472,7 +1473,7 @@ impl ProviderReviewModel {
             return Ok(None);
         };
         self.selected = Some(index);
-        let cached = match self.parsed.take(&file.path) {
+        let cached = match self.parsed.get(&file.path) {
             Some(parsed) => Ok(parsed),
             None => diff_file(file),
         };
@@ -1560,7 +1561,7 @@ impl ProviderReviewModel {
     fn rebuild_rows(&mut self) -> Result<()> {
         self.rows = review_rows(
             &self.files,
-            &self.paths,
+            &self.tree,
             &self.entries,
             &self.collapsed,
             &self.marks,
@@ -1677,7 +1678,9 @@ pub fn read_files(files: &[ProviderChangedFile]) -> Readability {
         match diff_file(file) {
             Ok(converted) if !converted.hunks.is_empty() => {
                 readability.drawable.insert(file.path.clone());
-                readability.parsed.push((file.path.clone(), converted));
+                if readability.parsed.len() < theme::REVIEW_PARSED_FILES_CAPACITY {
+                    readability.parsed.push((file.path.clone(), converted));
+                }
             }
             Ok(_) => {}
             Err(error) => readability.errors.push(error),
@@ -1994,14 +1997,14 @@ fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<C
 
 fn review_rows(
     files: &[ProviderChangedFile],
-    paths: &[TreePath],
+    tree: &FileTree,
     entries: &[FileEntry],
     collapsed: &HashSet<String>,
     marks: &ReviewMarks,
     hotspots: &HashMap<String, u32>,
     unresolved: &HashMap<String, usize>,
 ) -> Result<Vec<ReviewRow>> {
-    tree_rows(paths, collapsed)
+    tree.rows(collapsed)
         .into_iter()
         .map(|row| match row {
             DetailRow::File { index, depth, label } => {

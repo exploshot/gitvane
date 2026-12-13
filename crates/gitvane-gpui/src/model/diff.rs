@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -656,28 +656,22 @@ fn mark_runs(rows: &mut [DiffRow]) {
 
 #[derive(Default)]
 pub struct ParsedFiles {
-    recent: VecDeque<(String, DiffFile)>,
+    held: HashMap<String, DiffFile>,
 }
 
 impl ParsedFiles {
-    pub fn insert(&mut self, path: String, file: DiffFile) {
-        self.recent.retain(|(held, _)| *held != path);
-        if self.recent.len() == theme::REVIEW_PARSED_FILES_CAPACITY {
-            self.recent.pop_front();
+    pub fn fill(&mut self, path: String, file: DiffFile) {
+        if self.held.len() < theme::REVIEW_PARSED_FILES_CAPACITY {
+            self.held.entry(path).or_insert(file);
         }
-        self.recent.push_back((path, file));
     }
 
-    pub fn take(&mut self, path: &str) -> Option<DiffFile> {
-        let at = self.recent.iter().position(|(held, _)| held == path)?;
-        let entry = self.recent.remove(at)?;
-        let file = entry.1.clone();
-        self.recent.push_back(entry);
-        Some(file)
+    pub fn get(&self, path: &str) -> Option<DiffFile> {
+        self.held.get(path).cloned()
     }
 
     pub fn clear(&mut self) {
-        self.recent.clear();
+        self.held.clear();
     }
 }
 

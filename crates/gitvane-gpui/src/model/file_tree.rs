@@ -104,13 +104,28 @@ fn emit(
     }));
 }
 
-pub fn tree_rows(paths: &[TreePath], collapsed: &HashSet<String>) -> Vec<DetailRow> {
-    let mut root = Node::default();
-    for (index, path) in paths.iter().enumerate() {
-        let segments: Vec<&str> = path.directories.iter().map(String::as_str).collect();
-        insert(&mut root, &segments, path.name.clone(), index);
+#[derive(Default)]
+pub struct FileTree {
+    root: Node,
+}
+
+impl FileTree {
+    pub fn extend(&mut self, paths: &[TreePath], first_index: usize) {
+        for (offset, path) in paths.iter().enumerate() {
+            let segments: Vec<&str> = path.directories.iter().map(String::as_str).collect();
+            insert(&mut self.root, &segments, path.name.clone(), first_index + offset);
+        }
     }
-    let mut rows = Vec::new();
-    emit(&root, "", 0, collapsed, &mut rows);
-    rows
+
+    pub fn rows(&self, collapsed: &HashSet<String>) -> Vec<DetailRow> {
+        let mut rows = Vec::new();
+        emit(&self.root, "", 0, collapsed, &mut rows);
+        rows
+    }
+}
+
+pub fn tree_rows(paths: &[TreePath], collapsed: &HashSet<String>) -> Vec<DetailRow> {
+    let mut tree = FileTree::default();
+    tree.extend(paths, 0);
+    tree.rows(collapsed)
 }

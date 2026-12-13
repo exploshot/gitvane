@@ -1,5 +1,6 @@
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
+use shared_types::WorkspaceReview;
 use shared_types::outbox::{OutboxEnqueue, OutboxEntry, OutboxOperation, ReplayReport};
 use shared_types::provider::{
     ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderReviewSubmit,
@@ -17,6 +18,7 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::{
     ProviderService, pull_request_action_on_provider, submit_review_to_provider,
 };
+use crate::review_analysis::resolve_review_record;
 use crate::review_drafts::{ReviewProviderFuture, reconcile_review_draft_submission_impl};
 
 const MARKER_OPEN: &str = "<!-- gitvane-outbox:";
@@ -254,8 +256,6 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
 }
 
 const PROVIDER_REPOSITORY_ABSENT: &str = "outbox replay found no synced provider repository";
-const PULL_REQUEST_ABSENT: &str = "review submission found no cached pull request";
-const ACCOUNT_ABSENT: &str = "review submission found no connected account";
 
 async fn replay_pull_request(
     environment: &ProviderEnvironment,
@@ -328,31 +328,21 @@ pub async fn queue_review_submission(
     request: ProviderReviewSubmit,
 ) -> Result<String, Error> {
     let store = environment.store();
-    let account = environment
-        .provider()
-        .connected_account_id(&request.repository.connection_id)
-        .await
-        .ok_or_else(|| Error::Validation { reason: ACCOUNT_ABSENT.to_owned() })?;
-    let repository = store
-        .find_provider_repository_by_remote_id(
-            store::RecordId::parse(&account)?,
-            request.repository.remote_id.clone(),
+    let review = WorkspaceReview {
+        connection_id: request.repository.connection_id.clone(),
+        remote_id: request.repository.remote_id.clone(),
+        full_path: request.repository.full_path.clone(),
+        number: request.number,
+    };
+    let (_, _, pull_request) =
+        resolve_review_record(&review, store, environment.provider()).await?;
+    store
+        .advance_pull_request_head(
+            pull_request.id.clone(),
+            store::CommitOid::parse(&request.expected_head)?,
+            SystemClock.unix_seconds()?,
         )
-        .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::PROVIDER_REPOSITORY_TABLE,
-            detail: PROVIDER_REPOSITORY_ABSENT.to_owned(),
-        })?;
-    let number = i32::try_from(request.number).map_err(|_| Error::Validation {
-        reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
-    })?;
-    let pull_request = store
-        .find_pull_request_by_provider_repository_and_number(repository.id, number)
-        .await?
-        .ok_or_else(|| Error::RecordNotFound {
-            table: store::PULL_REQUEST_TABLE,
-            detail: PULL_REQUEST_ABSENT.to_owned(),
-        })?;
+        .await?;
     let pull_request_id = pull_request.id.as_str().to_owned();
     store
         .enqueue_outbox(

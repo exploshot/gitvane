@@ -157,7 +157,6 @@ pub const REVIEW_VERDICT_NOT_OFFERED: &str =
 pub const REVIEW_VERDICT_REQUIRED: &str = "Choose a verdict before submitting the review";
 pub const REVIEW_VERDICT_LOADING: &str = "Wait for the pull request to finish loading";
 pub const REVIEW_SUBMIT_CONFIRM: &str = "Submit";
-pub const REVIEW_SUBMITTING: &str = "Submitting\u{2026}";
 pub const REVIEW_BODY_PLACEHOLDER: &str = "Write the review summary";
 pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submitting";
 pub const REVIEW_BODY_TOO_LONG: &str = "The review summary is too long";

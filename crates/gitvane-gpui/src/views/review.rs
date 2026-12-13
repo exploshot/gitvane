@@ -111,6 +111,11 @@ pub enum ReviewEvent {
     OfflineStateChanged,
 }
 
+struct UnsentReview {
+    verdict: ReviewVerdict,
+    body: String,
+}
+
 fn requires_linked_repository(error: &Error) -> bool {
     matches!(
         error,
@@ -1504,16 +1509,15 @@ impl ReviewView {
             Ok(request) => request,
             Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
         };
+        let unsent = UnsentReview { verdict, body: request.body.clone() };
         match self.drafts.begin_submit(&request, verdict) {
             SubmitRoute::Draft(plan) => {
                 let submitting = self.runtime.submit_review_draft(*plan);
-                self.track_submission(submitting, synced_repository, cx);
+                self.track_submission(submitting, synced_repository, unsent, cx);
             }
-            SubmitRoute::Plain => self.queue_review(request, synced_repository, cx),
+            SubmitRoute::Plain => self.queue_review(request, synced_repository, unsent, cx),
             SubmitRoute::Refused(reason) => {
-                let form = self.model.form_mut();
-                form.open(verdict);
-                form.set_body(request.body);
+                self.restore_review(unsent);
                 let error = Error::Validation { reason: reason.to_owned() };
                 self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
             }
@@ -1525,6 +1529,7 @@ impl ReviewView {
         &mut self,
         request: ProviderReviewSubmit,
         repository: ProviderRepository,
+        unsent: UnsentReview,
         cx: &mut Context<Self>,
     ) {
         let number = request.number;
@@ -1537,10 +1542,11 @@ impl ReviewView {
                     runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
                 let confirmed =
                     Box::pin(async move { replaying.await.and_then(replay_held).map(|()| true) });
-                view.track_submission(confirmed, repository, cx);
+                view.track_submission(confirmed, repository, unsent, cx);
             }
             Err(error) => {
                 view.drafts.finish_operation();
+                view.restore_review(unsent);
                 view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                 cx.emit(ReviewEvent::OfflineStateChanged);
             }
@@ -1551,6 +1557,7 @@ impl ReviewView {
         &mut self,
         submitting: RuntimeFuture<bool>,
         repository: ProviderRepository,
+        unsent: UnsentReview,
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(
@@ -1574,13 +1581,20 @@ impl ReviewView {
                         view.load(cx);
                     }
                     Err(error) => {
+                        view.restore_review(unsent);
                         view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                         view.reload_drafts_if_pending(cx);
+                        cx.emit(ReviewEvent::OfflineStateChanged);
                     }
                 }
-                cx.emit(ReviewEvent::OfflineStateChanged);
             },
         );
+    }
+
+    fn restore_review(&mut self, unsent: UnsentReview) {
+        let form = self.model.form_mut();
+        form.open(unsent.verdict);
+        form.set_body(unsent.body);
     }
 
     fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
@@ -1603,6 +1617,7 @@ impl ReviewView {
                 }
                 Err(error) => view.report(copy::REPO_PR_SYNC_FAILED, &error, cx),
             }
+            cx.emit(ReviewEvent::OfflineStateChanged);
         });
     }
 
@@ -3062,7 +3077,7 @@ impl Render for ReviewView {
                 title: verdict.dialog_title(),
                 placeholder: copy::REVIEW_BODY_PLACEHOLDER,
                 confirm_label: copy::REVIEW_SUBMIT_CONFIRM,
-                busy_label: copy::REVIEW_SUBMITTING,
+                busy_label: copy::REVIEW_SUBMIT_CONFIRM,
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
                 body: form.body(),

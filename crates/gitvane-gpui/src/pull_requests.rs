@@ -793,15 +793,17 @@ pub async fn load_offline_marks(
                 status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
         }
         for (number, entry) in repository_outbox(store, &record).await? {
-            if review_in_flight(&entry) {
+            let reviewing = review_in_flight(&entry);
+            if reviewing {
                 marks.entry(number).or_default().reviewing = true;
             }
             match entry.state {
-                OutboxState::Queued => marks.entry(number).or_default().queued += 1,
+                OutboxState::Queued if !reviewing => marks.entry(number).or_default().queued += 1,
                 OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
                     marks.entry(number).or_default().conflicts += 1;
                 }
-                OutboxState::Sending
+                OutboxState::Queued
+                | OutboxState::Sending
                 | OutboxState::Uncertain
                 | OutboxState::Conflict(_)
                 | OutboxState::Sent => {}

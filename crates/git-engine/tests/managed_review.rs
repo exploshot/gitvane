@@ -1150,6 +1150,20 @@ fn over_budget_yields_typed_refusal_never_success() {
 }
 
 #[test]
+fn fetch_progress_crossing_the_stage_share_is_refused_while_fetching() {
+    let fixture = Fixture::new();
+    let quota = MAX_FETCH_BYTES as u64;
+    let result = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new().with_sandbox_quota(quota),
+        &|_, _, control| control.check_progress(MAX_FETCH_BYTES / 2 + 1, 1),
+    );
+    assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::DiskBytes });
+    assert!(!fixture.path().with_extension("staging").exists());
+}
+
+#[test]
 fn failed_analysis_does_not_refresh_eviction_recency() {
     use git_engine::managed_review::{MAX_SANDBOX_REPOSITORIES, with_managed_review_repository};
     let fixture = Fixture::new();

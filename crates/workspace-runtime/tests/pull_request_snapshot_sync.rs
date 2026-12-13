@@ -663,6 +663,37 @@ async fn interrupted_walk_at_a_moved_head_keeps_stored_files_until_the_restarted
 }
 
 #[tokio::test]
+async fn skip_walk_completes_within_one_sync_while_threads_keep_failing() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("open");
+    sync_at_head(&store, &key, &FixtureSource::paged(), FIRST_HEAD, SYNCED_AT)
+        .await
+        .expect("first sync");
+    sync_at_head(
+        &store,
+        &key,
+        &FixtureSource::paged_failing_on("threads:true"),
+        MOVED_HEAD,
+        SYNCED_AT + 1,
+    )
+    .await
+    .expect_err("threads down");
+
+    assert_eq!(
+        stored_files(&store, &key).await,
+        [
+            ("src/a.rs".to_owned(), Some(UNCHANGED_PATCH.to_owned())),
+            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
+            ("src/d.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn thread_sweep_tick_bypasses_the_incremental_mark_so_resolve_state_is_refreshed() {
     let directory = tempfile::tempdir().expect("scratch");
     let store = open_app_sql_store(directory.path()).expect("store");

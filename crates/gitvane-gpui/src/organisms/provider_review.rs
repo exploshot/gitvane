@@ -550,14 +550,14 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             .children(props.marks_available.then(|| reviewed_check(*reviewed)))
             .into_any_element()
         }
-        ReviewRow::Directory(directory) => directory_row(
-            review_directory_id(&directory.path),
-            directory.label.clone(),
-            directory.depth,
-            directory.files,
-            props.marks_available.then_some(directory.reviewed),
-            directory.collapsed,
-            action_click(on_action, ReviewAction::ToggleDirectory(directory.path.clone())),
+        ReviewRow::Directory { path, label, depth, files, reviewed, collapsed } => directory_row(
+            review_directory_id(path),
+            label.clone(),
+            *depth,
+            *files,
+            props.marks_available.then_some(*reviewed),
+            *collapsed,
+            action_click(on_action, ReviewAction::ToggleDirectory(path.clone())),
         )
         .into_any_element(),
     }

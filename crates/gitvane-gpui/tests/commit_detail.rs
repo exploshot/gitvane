@@ -410,9 +410,8 @@ fn labels(detail: &DetailModel) -> Vec<String> {
         .into_iter()
         .map(|row| match row {
             DetailRow::File { label, depth, .. } => format!("{depth}:{label}"),
-            DetailRow::Directory(directory) => {
-                let state = if directory.collapsed { "closed" } else { "open" };
-                format!("{}:{}/{state}", directory.depth, directory.label)
+            DetailRow::Directory { label, depth, collapsed, .. } => {
+                format!("{depth}:{label}/{}", if collapsed { "closed" } else { "open" })
             }
         })
         .collect()

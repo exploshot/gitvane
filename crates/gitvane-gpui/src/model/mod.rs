@@ -268,7 +268,7 @@ pub use diff_threads::{ThreadBlock, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
 pub use engine::{consent_rows, fetch_outcome_rows, push_outcome_rows, repository_engine_rows};
 pub use feedback::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
-pub use file_tree::{DetailRow, DirectoryRow};
+pub use file_tree::DetailRow;
 pub use find::{FindState, next_hit};
 pub use flow_canvas::{
     DragOutcome, FlowCanvasSession, FlowPort, flow_card_height, flow_ports, flow_scene,

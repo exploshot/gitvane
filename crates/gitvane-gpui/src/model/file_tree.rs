@@ -8,19 +8,20 @@ use crate::copy;
 pub(super) const PATH_SEPARATOR: &str = "/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DirectoryRow {
-    pub path: String,
-    pub label: SharedString,
-    pub depth: usize,
-    pub files: usize,
-    pub reviewed: usize,
-    pub collapsed: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailRow {
-    File { index: usize, depth: usize, label: SharedString },
-    Directory(DirectoryRow),
+    File {
+        index: usize,
+        depth: usize,
+        label: SharedString,
+    },
+    Directory {
+        path: String,
+        label: SharedString,
+        depth: usize,
+        files: usize,
+        reviewed: usize,
+        collapsed: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +87,7 @@ fn emit(
     node: &Node,
     prefix: &str,
     depth: usize,
-    collapsed: &HashSet<String>,
+    folded: &HashSet<String>,
     seen: &impl Fn(usize) -> bool,
     rows: &mut Vec<DetailRow>,
 ) {
@@ -99,17 +100,17 @@ fn emit(
             path = join(&path, next_name);
             current = next;
         }
-        let is_collapsed = collapsed.contains(&path);
-        rows.push(DetailRow::Directory(DirectoryRow {
+        let is_collapsed = folded.contains(&path);
+        rows.push(DetailRow::Directory {
             path: path.clone(),
             label: SharedString::from(label),
             depth,
             files: current.count,
             reviewed: reviewed_count(current, seen),
             collapsed: is_collapsed,
-        }));
+        });
         if !is_collapsed {
-            emit(current, &path, depth + 1, collapsed, seen, rows);
+            emit(current, &path, depth + 1, folded, seen, rows);
         }
     }
     let mut files: Vec<&(String, usize)> = node.files.iter().collect();
@@ -141,8 +142,8 @@ impl FileTree {
     }
 }
 
-pub fn tree_rows(paths: &[TreePath], collapsed: &HashSet<String>) -> Vec<DetailRow> {
+pub fn tree_rows(paths: &[TreePath], folded: &HashSet<String>) -> Vec<DetailRow> {
     let mut tree = FileTree::default();
     tree.extend(paths, 0);
-    tree.rows(collapsed, |_| false)
+    tree.rows(folded, |_| false)
 }

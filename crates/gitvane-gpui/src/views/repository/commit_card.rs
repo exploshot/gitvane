@@ -219,7 +219,7 @@ impl RepositoryView {
         };
         match self.detail.row(target) {
             Some(DetailRow::File { index, .. }) => self.select_file(index, cx),
-            Some(DetailRow::Directory(_)) => {
+            Some(DetailRow::Directory { .. }) => {
                 self.detail.set_cursor(target);
                 cx.notify();
             }

@@ -566,15 +566,15 @@ impl DetailModel {
     }
 
     pub fn fold_cursor(&mut self, collapsed: bool) -> bool {
-        let Some(DetailRow::Directory(directory)) =
+        let Some(DetailRow::Directory { path, collapsed: current, .. }) =
             self.cursor().and_then(|position| self.row(position))
         else {
             return false;
         };
-        if directory.collapsed == collapsed {
+        if current == collapsed {
             return false;
         }
-        self.toggle_directory(&directory.path);
+        self.toggle_directory(&path);
         true
     }
 

@@ -41,7 +41,7 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
-use crate::model::file_tree::{DetailRow, DirectoryRow, FileTree, TreePath};
+use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::RowFacts;
 use crate::model::pull_requests::checks_ci;
@@ -461,7 +461,14 @@ pub enum ReviewRow {
         hotspot: Option<u32>,
         unresolved: Option<usize>,
     },
-    Directory(DirectoryRow),
+    Directory {
+        path: String,
+        label: SharedString,
+        depth: usize,
+        files: usize,
+        reviewed: usize,
+        collapsed: bool,
+    },
 }
 
 pub struct ProviderReviewModel {
@@ -489,7 +496,6 @@ pub struct ProviderReviewModel {
     entries: Vec<FileEntry>,
     tree: FileTree,
     parsed: RecencyCache<String, Arc<DiffFile>>,
-    scroll_read: HashSet<String>,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
     side_tab: ReviewSideTab,
@@ -540,7 +546,6 @@ impl ProviderReviewModel {
             entries: Vec::new(),
             tree: FileTree::default(),
             parsed: RecencyCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
-            scroll_read: HashSet::new(),
             rows: Vec::new(),
             diff,
             side_tab: ReviewSideTab::default(),
@@ -1362,7 +1367,6 @@ impl ProviderReviewModel {
         self.entries = entries;
         self.tree = tree;
         self.parsed.clear();
-        self.scroll_read.clear();
         self.rows = rows;
         self.selected = None;
         self.diff.reset();
@@ -1374,20 +1378,19 @@ impl ProviderReviewModel {
             return Ok(None);
         };
         self.selected = Some(index);
-        let cached = match self.parsed.get(&file.path) {
-            Some(parsed) => Ok(parsed),
-            None => diff_file(file).map(|parsed| {
-                let parsed = Arc::new(parsed);
-                self.parsed.admit(file.path.clone(), Arc::clone(&parsed));
-                parsed
-            }),
-        };
-        let converted = match cached {
-            Ok(converted) => converted,
-            Err(error) => {
-                self.diff.reset();
-                return Err(error);
-            }
+        let converted = match self.parsed.get(&file.path) {
+            Some(parsed) => parsed,
+            None => match diff_file(file) {
+                Ok(parsed) => {
+                    let parsed = Arc::new(parsed);
+                    self.parsed.admit(file.path.clone(), Arc::clone(&parsed));
+                    parsed
+                }
+                Err(error) => {
+                    self.diff.reset();
+                    return Err(error);
+                }
+            },
         };
         let generation = self.diff.begin(&file.path);
         Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
@@ -1450,22 +1453,13 @@ impl ProviderReviewModel {
                 ReviewRow::File { index, .. } => {
                     self.files.get(*index).map(|file| file.path.clone())
                 }
-                ReviewRow::Directory(_) => None,
+                ReviewRow::Directory { .. } => None,
             })
             .collect()
     }
 
-    pub fn protect_files(&mut self, visible: Vec<String>) -> Vec<ProviderChangedFile> {
-        self.parsed.protect(visible.clone());
-        self.files
-            .iter()
-            .filter(|file| {
-                visible.contains(&file.path)
-                    && self.parsed.get(&file.path).is_none()
-                    && self.scroll_read.insert(file.path.clone())
-            })
-            .cloned()
-            .collect()
+    pub fn protect_files(&mut self, paths: Vec<String>) {
+        self.parsed.protect(paths);
     }
 
     pub fn deselect(&mut self) {
@@ -2004,7 +1998,9 @@ fn review_rows(
                 let unresolved = file.and_then(|file| unresolved.get(&file.path)).copied();
                 Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
             }
-            DetailRow::Directory(directory) => Ok(ReviewRow::Directory(directory)),
+            DetailRow::Directory { path, label, depth, files, reviewed, collapsed } => {
+                Ok(ReviewRow::Directory { path, label, depth, files, reviewed, collapsed })
+            }
         })
         .collect()
 }

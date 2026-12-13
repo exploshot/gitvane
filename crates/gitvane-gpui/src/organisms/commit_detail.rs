@@ -125,19 +125,18 @@ fn detail_row(
                 }))
                 .into_any_element()
         }
-        DetailRow::Directory(directory) => {
-            let handler =
-                intent_handler(&actions.on_intent, DetailIntent::ToggleDirectory(directory.path));
+        DetailRow::Directory { path, label, depth, files, collapsed, .. } => {
+            let handler = intent_handler(&actions.on_intent, DetailIntent::ToggleDirectory(path));
             div()
                 .debug_selector(move || detail_directory_selector(position))
                 .size_full()
                 .child(directory_row(
                     detail_directory_id(position),
-                    directory.label,
-                    directory.depth,
-                    directory.files,
+                    label,
+                    depth,
+                    files,
                     None,
-                    directory.collapsed,
+                    collapsed,
                     handler,
                 ))
                 .into_any_element()

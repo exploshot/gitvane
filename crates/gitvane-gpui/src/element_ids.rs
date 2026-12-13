@@ -1197,6 +1197,7 @@ pub const FEEDBACK_SUMMARY_ID: &str = "feedback-summary";
 pub const FEEDBACK_DESCRIPTION_ID: &str = "feedback-description";
 pub const FEEDBACK_KIND_ID_PREFIX: &str = "feedback-kind";
 pub const FEEDBACK_RELOAD_ID: &str = "feedback-reload";
+pub const FEEDBACK_FORGET_EMAIL_ID: &str = "feedback-forget-email";
 pub const FEEDBACK_IMAGES_ID: &str = "feedback-images";
 pub const FEEDBACK_LOGS_ID: &str = "feedback-logs";
 pub const FEEDBACK_LOG_LIST_ID: &str = "feedback-log-list";

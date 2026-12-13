@@ -633,6 +633,24 @@ fn settings_set_preserves_review_dependency_and_store_validation() {
 }
 
 #[test]
+fn settings_set_clears_the_remembered_feedback_email() {
+    let fixture = common::repository();
+    let data = tempfile::tempdir().expect("data");
+    let path = fixture.path.to_str().expect("repository path");
+    let set = |value: &str| {
+        json(
+            data.path(),
+            &["--repo", path, "--json", "repo", "settings", "set", "app.feedback.lastEmail", value],
+        )
+    };
+    let remembered = set("dev@example.test");
+    assert_eq!(remembered["result"]["app"]["feedback"]["lastEmail"], "dev@example.test");
+    let cleared = set("");
+    assert_eq!(cleared["status"], "success", "{cleared}");
+    assert_eq!(cleared["result"]["app"]["feedback"]["lastEmail"], "", "{cleared}");
+}
+
+#[test]
 fn settings_set_rejects_unknown_keys_and_invalid_values() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");

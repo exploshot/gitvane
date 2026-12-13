@@ -27,7 +27,7 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
-use gitvane_gpui::views::SettingsView;
+use gitvane_gpui::views::{FeedbackView, SettingsView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{CredentialStoreUnavailableReason, RemoteConnectError};
 use shared_types::account_registry::AccountToolKind;
@@ -1306,9 +1306,36 @@ fn the_feedback_email_survives_a_store_restart() {
     let settings =
         workspace_runtime::operational_settings::app_settings(&reopened).expect("settings");
     let mut form = FeedbackForm::default();
-    form.remember_email(settings.feedback.last_email);
+    form.remember_email(settings.feedback.last_email).expect("remembered");
     assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
     form.clear_draft();
     assert!(form.anonymous());
     assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
+}
+
+#[test]
+fn forgetting_the_feedback_email_through_the_view_clears_the_store() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
+    workspace_runtime::operational_settings::remember_feedback_email(&store, REMEMBERED_EMAIL)
+        .expect("saved");
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (messages, jobs) = (cx.new(|_| MessageCentre::new()), cx.new(|_| BackgroundJobs::new()));
+    let handle = tokio.handle().clone();
+    let view = cx.new(|cx| FeedbackView::new(messages, jobs, handle, cx));
+    view.update(&mut cx, |view, cx| view.attach_store(Arc::clone(&store), cx));
+    view.update(&mut cx, |view, cx| view.forget_email(cx));
+    cx.run_until_parked();
+    let settings = workspace_runtime::operational_settings::app_settings(&store).expect("settings");
+    assert!(settings.feedback.last_email.is_empty());
+}
+
+#[test]
+fn an_oversized_remembered_feedback_email_is_refused_not_dropped() {
+    let mut form = FeedbackForm::default();
+    let refused =
+        form.remember_email("a".repeat(providers::feedback::FEEDBACK_MAX_EMAIL_BYTES + 1));
+    assert!(refused.is_err());
+    assert!(!form.has_remembered_email());
 }

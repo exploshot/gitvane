@@ -50,6 +50,8 @@ pub const SHORTCUT_FOCUS_SEARCH_LABEL: &str = "Focus the search of the current v
 pub const SHORTCUTS_FILTER_PLACEHOLDER: &str = "Filter shortcuts";
 pub const SHORTCUTS_NO_MATCHES: &str = "No shortcuts match your filter.";
 pub const SETTINGS_APPLY_FAILED: &str = "Changed settings could not be applied";
+pub const SHORTCUTS_COMPONENT_BINDINGS_MISSING: &str =
+    "The component key bindings were never captured";
 pub const SHORTCUTS_BINDINGS_REJECTED: &str = "Keyboard shortcut bindings were not applied";
 pub const SHORTCUT_STAGE_LABEL: &str = "Stage the selected file";
 pub const SHORTCUT_UNSTAGE_LABEL: &str = "Unstage the selected file";

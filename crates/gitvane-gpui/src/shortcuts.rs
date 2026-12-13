@@ -593,11 +593,17 @@ pub fn capture_component_bindings(cx: &mut App) {
     cx.set_global(ComponentBindings(bindings));
 }
 
-pub fn rebind_keys(bindings: Vec<KeyBinding>, cx: &mut App) {
+pub fn rebind_keys(bindings: Vec<KeyBinding>, cx: &mut App) -> Result<()> {
+    if !cx.has_global::<ComponentBindings>() {
+        return Err(Error::Validation {
+            reason: copy::SHORTCUTS_COMPONENT_BINDINGS_MISSING.to_owned(),
+        });
+    }
     let components = cx.global::<ComponentBindings>().0.clone();
     cx.clear_key_bindings();
     cx.bind_keys(components);
     cx.bind_keys(bindings);
+    Ok(())
 }
 
 impl ShortcutRegistry {

@@ -69,7 +69,16 @@ impl FeedbackView {
 
     pub fn attach_store(&mut self, store: Arc<SqlStore>, cx: &mut Context<Self>) {
         match app_settings(&store) {
-            Ok(settings) => self.form.remember_email(settings.feedback.last_email),
+            Ok(settings) => {
+                if let Err(error) = self.form.remember_email(settings.feedback.last_email) {
+                    self.push(
+                        MessageSeverity::Error,
+                        copy::FEEDBACK_EMAIL_LOAD_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    );
+                }
+            }
             Err(error) => self.push(
                 MessageSeverity::Error,
                 copy::FEEDBACK_EMAIL_LOAD_FAILED,
@@ -81,10 +90,31 @@ impl FeedbackView {
     }
 
     fn remember_email(&mut self, email: String, cx: &mut Context<Self>) {
+        if let Err(error) = self.form.remember_email(email.clone()) {
+            return self.push(
+                MessageSeverity::Error,
+                copy::FEEDBACK_EMAIL_SAVE_FAILED,
+                Some(error.to_string()),
+                cx,
+            );
+        }
+        self.save_email(email, cx);
+    }
+
+    pub fn forget_email(&mut self, cx: &mut Context<Self>) {
+        self.form.forget_email();
+        self.save_email(String::new(), cx);
+    }
+
+    fn save_email(&mut self, email: String, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
-            return;
+            return self.push(
+                MessageSeverity::Error,
+                copy::FEEDBACK_EMAIL_SAVE_FAILED,
+                Some(copy::FEEDBACK_STORE_UNAVAILABLE.to_owned()),
+                cx,
+            );
         };
-        self.form.remember_email(email.clone());
         let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
             let write = cx.background_spawn(async move { remember_feedback_email(&store, &email) });
@@ -379,6 +409,7 @@ impl FeedbackView {
             FeedbackAction::AddImages => self.add_images(cx),
             FeedbackAction::ToggleLogs => self.toggle_logs(cx),
             FeedbackAction::ToggleAnonymous if !self.form.locked() => self.form.toggle_anonymous(),
+            FeedbackAction::ForgetEmail if !self.form.locked() => self.forget_email(cx),
             FeedbackAction::Edit(field, text) if !self.form.locked() => {
                 self.form.set_text(field, text)
             }
@@ -389,6 +420,7 @@ impl FeedbackView {
                 self.form.remove_attachment(index)
             }
             FeedbackAction::ToggleAnonymous
+            | FeedbackAction::ForgetEmail
             | FeedbackAction::Edit(..)
             | FeedbackAction::SelectKind(_)
             | FeedbackAction::Remove(_) => {}

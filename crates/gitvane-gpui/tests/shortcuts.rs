@@ -361,7 +361,18 @@ fn rebinding_shortcuts_keeps_the_input_backspace_binding() {
         let bindings =
             ShortcutRegistry::defaults(Platform::Other).bindings(cx).expect("registry bindings");
         assert!(!bindings.is_empty());
-        rebind_keys(bindings, cx);
+        rebind_keys(bindings, cx).expect("rebound");
         assert!(input_backspace_is_bound(cx), "rebinding shortcuts dropped the input backspace");
+    });
+}
+
+#[test]
+fn rebinding_before_the_component_bindings_are_captured_is_a_typed_error() {
+    let cx = TestAppContext::single();
+    cx.update(|cx| {
+        let bindings =
+            ShortcutRegistry::defaults(Platform::Other).bindings(cx).expect("registry bindings");
+        let refused = rebind_keys(bindings, cx);
+        assert!(matches!(refused, Err(shared_errors::Error::Validation { .. })), "{refused:?}");
     });
 }

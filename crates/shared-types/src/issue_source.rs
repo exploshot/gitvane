@@ -40,9 +40,15 @@ pub struct JiraAttachment {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JiraDetails {
     #[serde(default)]
+    pub rendering_version: u8,
+    #[serde(default)]
     pub more_fields: Vec<(String, String)>,
     pub story_points: Option<String>,
     pub attachments: Vec<JiraAttachment>,
+}
+
+impl JiraDetails {
+    pub const CURRENT_RENDERING: u8 = 1;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

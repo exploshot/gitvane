@@ -345,7 +345,16 @@ impl IssueIntake {
                             .is_some_and(|row| row.updated_at_millis == issue.updated_at_millis)
                         && let Some(row) = rows.remove(&issue.issue_id)
                     {
-                        row.details = issue.details;
+                        if let (Some(live), Some(cached)) = (&mut row.details, &issue.details)
+                            && cached.jira.as_ref().is_some_and(|jira| {
+                                jira.rendering_version
+                                    != shared_types::JiraDetails::CURRENT_RENDERING
+                            })
+                        {
+                            live.jira.clone_from(&cached.jira);
+                        } else {
+                            row.details = issue.details;
+                        }
                     }
                 }
             }

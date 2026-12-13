@@ -769,7 +769,13 @@ impl JiraClient {
             match cached.get(key.as_str()).copied() {
                 Some(issue)
                     if issue.updated_at_millis == Some(updated)
-                        && issue.details.as_ref().is_some_and(|details| details.jira.is_some()) =>
+                        && issue
+                            .details
+                            .as_ref()
+                            .and_then(|details| details.jira.as_ref())
+                            .is_some_and(|jira| {
+                                jira.rendering_version == JiraDetails::CURRENT_RENDERING
+                            }) =>
                 {
                     issues.insert(key.clone(), issue.clone());
                 }
@@ -1146,11 +1152,82 @@ fn triage_metadata(row: &Value, page: &Value) -> Result<JiraDetails> {
         },
     );
     add(PDM_FEEDBACK, custom(PDM_FEEDBACK).or_else(|| custom("PDM Feedback required")));
-    Ok(JiraDetails { story_points, more_fields, attachments: Vec::new() })
+    Ok(JiraDetails {
+        rendering_version: JiraDetails::CURRENT_RENDERING,
+        story_points,
+        more_fields,
+        attachments: Vec::new(),
+    })
 }
 
 pub fn adf_text(text: &str) -> Value {
     json!({"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]})
+}
+
+fn code_language(node: &Value) -> &str {
+    let Some(language) = node.pointer("/attrs/language").and_then(Value::as_str) else {
+        return "";
+    };
+    match language.trim().to_ascii_lowercase().as_str() {
+        "javascript" | "js" => "javascript",
+        "typescript" | "ts" => "typescript",
+        "python" | "py" => "python",
+        "json" | "jsonc" => "json",
+        "yaml" | "yml" => "yaml",
+        "bash" | "shell" | "shellscript" | "sh" | "zsh" => "bash",
+        "c++" | "cpp" => "cpp",
+        "rust" | "rs" => "rust",
+        "markdown" | "md" => "markdown",
+        "c" | "go" | "toml" | "css" | "html" | "tsx" => language.trim(),
+        _ => "",
+    }
+}
+
+fn render_code(node: &Value, marker: Option<&str>, output: &mut String) -> Result<()> {
+    const MIN_FENCE: usize = 3;
+    let mut code = String::new();
+    if node.get("content").is_some() {
+        for child in wire::list(node, "content")? {
+            match child.get("type").and_then(Value::as_str) {
+                Some("text") => code.push_str(
+                    child
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| wire::rejected("ADF.text"))?,
+                ),
+                Some("hardBreak") => code.push('\n'),
+                _ => return Err(wire::rejected("ADF.codeBlock")),
+            }
+            if code.len() > wire::MAX_PROSE_BYTES {
+                return Err(wire::rejected("ADF.codeBlock"));
+            }
+        }
+    }
+    let longest =
+        code.split(|c| c != '`').map(str::len).max().map_or(MIN_FENCE, |n| MIN_FENCE.max(n + 1));
+    let fence = "`".repeat(longest);
+    let indent = " ".repeat(marker.map_or(0, str::len));
+    if !marker.is_some_and(|prefix| output.ends_with(prefix)) {
+        if !output.is_empty() && !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(&indent);
+    }
+    output.push_str(&fence);
+    output.push_str(code_language(node));
+    output.push('\n');
+    for line in code.lines() {
+        output.push_str(&indent);
+        output.push_str(line);
+        output.push('\n');
+        if output.len() > wire::MAX_PROSE_BYTES {
+            return Err(wire::rejected("ADF.codeBlock"));
+        }
+    }
+    output.push_str(&indent);
+    output.push_str(&fence);
+    output.push('\n');
+    Ok(())
 }
 
 pub fn adf_to_markdown(value: &Value) -> Result<String> {
@@ -1168,6 +1245,9 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
     fn render(node: &Value, depth: usize, marker: Option<&str>, output: &mut String) -> Result<()> {
         if depth > wire::MAX_PATH_SEGMENTS || output.len() > wire::MAX_PROSE_BYTES {
             return Err(wire::rejected("ADF"));
+        }
+        if node.get("type").and_then(Value::as_str) == Some("codeBlock") {
+            return render_code(node, marker, output);
         }
         if let Some(text) = node.get("text") {
             let text = text.as_str().ok_or_else(|| wire::rejected("ADF.text"))?;

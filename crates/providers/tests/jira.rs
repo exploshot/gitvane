@@ -1210,6 +1210,7 @@ async fn triage_window_expands_past_a_thousand_and_reuses_cached_details() {
     let mut issue = fixture_issue();
     let mut cached = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("preview");
     cached.details.as_mut().expect("details").jira = Some(shared_types::JiraDetails {
+        rendering_version: shared_types::JiraDetails::CURRENT_RENDERING,
         story_points: None,
         attachments: Vec::new(),
         more_fields: Vec::new(),
@@ -1274,4 +1275,50 @@ async fn triage_window_rejects_an_unexpected_continuation_for_a_complete_detail_
     ]);
     assert!(server.client().triage_window("project = PROJ", &[], 50).await.is_err());
     server.captured(2);
+}
+
+#[test]
+fn adf_code_keeps_literal_markdown_indentation_and_safe_fences() {
+    let code = json!({"type":"codeBlock","attrs":{"language":"YML"},"content":[
+        {"type":"text","text":"config:\n  name: *demo*\n``"},
+        {"type":"text","text":"`\n[link](https://example.org)"}]});
+    let doc = json!({"type":"doc","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"Before"}]},
+        code,
+        {"type":"paragraph","content":[{"type":"text","text":"After"}]}]});
+    assert_eq!(
+        adf_to_markdown(&doc).unwrap(),
+        "Before\n````yaml\nconfig:\n  name: *demo*\n```\n[link](https://example.org)\n````\nAfter"
+    );
+    let nested = json!({"type":"doc","content":[{"type":"bulletList","content":[{"type":"listItem","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"Example"}]},
+        {"type":"codeBlock","attrs":{"language":"sh\n```"},"content":[{"type":"text","text":"a\n  b"}]}]}]}]});
+    assert_eq!(adf_to_markdown(&nested).unwrap(), "- Example\n  ```\n  a\n    b\n  ```");
+}
+
+#[tokio::test]
+async fn jira_sync_upgrades_old_code_in_descriptions_and_comments_once() {
+    let mut row = fixture_issue();
+    let mut cached = parse_issue_preview(&connection(), "PROJ-123", &row).unwrap();
+    cached.details.as_mut().unwrap().jira =
+        Some(serde_json::from_value(json!({"attachments":[],"storyPoints":null})).unwrap());
+    let doc = json!({"type":"doc","content":[{"type":"codeBlock","attrs":{"language":"python"},"content":[{"type":"text","text":"def test():\n    return 42"}]}]});
+    row["fields"]["description"] = doc.clone();
+    row["fields"]["comment"]["comments"][0]["body"] = doc;
+    let index =
+        json!({"issues":[{"key":"PROJ-123","fields":{"updated":row["fields"]["updated"]}}]});
+    let server = Server::new(vec![
+        reply(200, index.clone()),
+        reply(200, json!({"issues":[row]})),
+        reply(200, index),
+    ]);
+    let client = server.client();
+    let jql = "project = PROJ";
+    let rows = client.triage_sync(jql, &[cached]).await.unwrap();
+    let details = rows[0].details.as_ref().unwrap();
+    let expected = "```python\ndef test():\n    return 42\n```";
+    assert_eq!(details.description.as_deref(), Some(expected));
+    assert_eq!(details.comments.as_ref().unwrap()[0].body, expected);
+    assert_eq!(client.triage_sync(jql, &rows).await.unwrap(), rows);
+    assert_eq!(server.captured(3).len(), 3);
 }

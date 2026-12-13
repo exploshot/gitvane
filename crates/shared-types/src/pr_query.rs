@@ -11,7 +11,7 @@ pub const PR_QUERY_MAX_LABEL_BYTES: usize = 256;
 pub const PR_QUERY_EMPTY_GROUP: &str = "pull request query group needs at least one clause";
 
 pub fn repository_matches_pattern(display_name: &str, pattern: &str) -> bool {
-    display_name.contains(pattern)
+    display_name.to_lowercase().contains(&pattern.to_lowercase())
 }
 
 const ROOT_DEPTH: usize = 1;

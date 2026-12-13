@@ -121,6 +121,32 @@ fn team_scope<'a>(
     TeamScope::of(stored.get(&repository.connection_id), &repository.full_path)
 }
 
+fn stacked_on_parents(
+    mut row: PullRequestRowView,
+    pull_request: &NormalizedPullRequest,
+    siblings: &[NormalizedPullRequest],
+    viewer: Option<&str>,
+) -> PullRequestRowView {
+    let parents: Vec<String> = pull_request
+        .display
+        .base_branch
+        .as_deref()
+        .into_iter()
+        .flat_map(|base| {
+            siblings.iter().filter(move |parent| {
+                parent.id != pull_request.id
+                    && parent.state == PrQueryState::Open
+                    && parent.display.head_branch.as_deref() == Some(base)
+            })
+        })
+        .filter_map(|parent| parent.author.as_deref())
+        .map(str::to_lowercase)
+        .collect();
+    row.viewer.stacked_on = viewer.is_some_and(|viewer| parents.contains(&viewer.to_lowercase()));
+    row.facts.stacked_on = parents;
+    row
+}
+
 fn linked_row(
     pull_request: &NormalizedPullRequest,
     repository: &ProviderRepository,
@@ -970,7 +996,10 @@ impl RepositoryPullRequestsModel {
         let rows = page
             .items
             .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
+            .map(|item| {
+                linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
+                    .map(|row| stacked_on_parents(row, item, &page.items, viewer))
+            })
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         let mut fresh = Vec::new();
@@ -1177,6 +1206,7 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| {
                 linked_row(item, &linked.repository, viewer, &scope, &origin, kind, now_seconds)
+                    .map(|row| stacked_on_parents(row, item, &linked.page.items, viewer))
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(LinkedView {
@@ -1325,7 +1355,10 @@ impl RepositoryPullRequestsModel {
         let kind = self.provider_kinds.get(&repository.connection_id).copied();
         let rows = fresh
             .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
+            .map(|item| {
+                linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
+                    .map(|row| stacked_on_parents(row, item, &page.items, viewer))
+            })
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);

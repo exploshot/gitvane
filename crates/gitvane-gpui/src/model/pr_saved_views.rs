@@ -112,6 +112,7 @@ pub struct PrSavedViews {
     custom: Vec<CustomView>,
     last_sort_order: Option<i32>,
     counts: Vec<Option<String>>,
+    reported: Vec<String>,
     naming: Option<String>,
 }
 
@@ -174,16 +175,21 @@ impl PrSavedViews {
                 Some(Rendered::Shown(query)) => {
                     custom.push(CustomView { id: view.id, name: view.name, query })
                 }
-                Some(Rendered::Unparseable) => {
-                    unparseable.push(invalid(&copy::saved_view_rejected(&bounded_name(&view.name))))
-                }
+                Some(Rendered::Unparseable) => unparseable.push(bounded_name(&view.name)),
                 Some(Rendered::Hidden) | None => {}
             }
         }
         self.account_id = account_id;
         self.custom = custom;
         self.counts.clear();
-        unparseable
+        let announce = unparseable != self.reported;
+        self.reported = unparseable.clone();
+        match announce {
+            true => {
+                unparseable.iter().map(|name| invalid(&copy::saved_view_rejected(name))).collect()
+            }
+            false => Vec::new(),
+        }
     }
 
     pub fn chips(
@@ -257,44 +263,46 @@ fn refused(term: &QueryTerm) -> Error {
     invalid(&copy::pr_view_refused(&escape_control(&token)))
 }
 
+const FIELD_KEYS: [(ClauseField, TermKey, &str); 11] = [
+    (ClauseField::State, TermKey::Is, KEY_IS),
+    (ClauseField::Author, TermKey::Author, KEY_AUTHOR),
+    (ClauseField::Label, TermKey::Label, KEY_LABEL),
+    (ClauseField::TitleContains, TermKey::Text, TEXT_KEY),
+    (ClauseField::RepoPattern, TermKey::Repo, KEY_REPO),
+    (ClauseField::RepoId, TermKey::RepoId, KEY_REPO_ID),
+    (ClauseField::HeadOid, TermKey::HeadOid, KEY_HEAD_OID),
+    (ClauseField::Assignee, TermKey::Assignee, KEY_ASSIGNEE),
+    (ClauseField::ReviewRequested, TermKey::ReviewRequested, KEY_REVIEW_REQUESTED),
+    (ClauseField::CiStatus, TermKey::Ci, KEY_CI),
+    (ClauseField::StackedOnMyBranches, TermKey::StackedOn, KEY_STACKED_ON),
+];
+
 impl ClauseField {
     fn text_parts(self, value: &str) -> Option<(&'static str, String, bool)> {
-        let plain = |key: &'static str| Some((key, value.to_owned(), false));
         let flag = |name: &str| Some((KEY_IS, name.to_owned(), !boolean(value).ok()?));
         match self {
-            Self::State => plain(KEY_IS),
             Self::HasConflict => flag(IS_CONFLICT),
             Self::IsStacked => flag(IS_STACKED),
-            Self::Author => plain(KEY_AUTHOR),
-            Self::Label => plain(KEY_LABEL),
-            Self::TitleContains => plain(TEXT_KEY),
-            Self::RepoPattern => plain(KEY_REPO),
-            Self::RepoId => plain(KEY_REPO_ID),
-            Self::HeadOid => plain(KEY_HEAD_OID),
-            Self::Assignee => plain(KEY_ASSIGNEE),
-            Self::ReviewRequested => plain(KEY_REVIEW_REQUESTED),
-            Self::CiStatus => plain(KEY_CI),
-            Self::StackedOnMyBranches => plain(KEY_STACKED_ON),
+            _ => FIELD_KEYS
+                .iter()
+                .find(|(field, ..)| *field == self)
+                .map(|(_, _, key)| (*key, value.to_owned(), false)),
         }
     }
 
     fn from_text(key: TermKey, value: &str) -> Option<(Self, &str)> {
-        Some(match (key, value) {
-            (TermKey::Is, IS_OPEN | IS_CLOSED | IS_MERGED | IS_LOCKED) => (Self::State, value),
-            (TermKey::Is, IS_CONFLICT) => (Self::HasConflict, TRUE),
-            (TermKey::Is, IS_STACKED) => (Self::IsStacked, TRUE),
-            (TermKey::Author, _) => (Self::Author, value),
-            (TermKey::Label, _) => (Self::Label, value),
-            (TermKey::Text, _) => (Self::TitleContains, value),
-            (TermKey::Repo, _) => (Self::RepoPattern, value),
-            (TermKey::RepoId, _) => (Self::RepoId, value),
-            (TermKey::HeadOid, _) => (Self::HeadOid, value),
-            (TermKey::Assignee, _) => (Self::Assignee, value),
-            (TermKey::ReviewRequested, _) => (Self::ReviewRequested, value),
-            (TermKey::Ci, _) => (Self::CiStatus, value),
-            (TermKey::StackedOn, _) => (Self::StackedOnMyBranches, value),
-            _ => return None,
-        })
+        match (key, value) {
+            (TermKey::Is, IS_OPEN | IS_CLOSED | IS_MERGED | IS_LOCKED) => {
+                Some((Self::State, value))
+            }
+            (TermKey::Is, IS_CONFLICT) => Some((Self::HasConflict, TRUE)),
+            (TermKey::Is, IS_STACKED) => Some((Self::IsStacked, TRUE)),
+            (TermKey::Is, _) => None,
+            _ => FIELD_KEYS
+                .iter()
+                .find(|(_, candidate, _)| *candidate == key)
+                .map(|(field, ..)| (*field, value)),
+        }
     }
 }
 
@@ -362,58 +370,55 @@ fn value_text(value: &str) -> Option<String> {
     if needs_quotes { quoted(value) } else { Some(value.to_owned()) }
 }
 
-fn quoted(value: &str) -> Option<String> {
-    if value.contains(QUOTE) {
-        return None;
-    }
-    Some(format!("{QUOTE}{value}{QUOTE}"))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    NotApplicable,
+    Malformed,
 }
 
-fn value_text(value: &str) -> Option<String> {
-    if value.contains(QUOTE) {
-        return None;
-    }
-    let needs_quotes = value.chars().any(|c| c.is_whitespace() || c == VALUE_SEPARATOR);
-    if needs_quotes { quoted(value) } else { Some(value.to_owned()) }
+fn atom_parts(atom: &PrQuery) -> std::result::Result<(&'static str, String, bool), Gap> {
+    let Some((field, value)) = ClauseField::of(atom) else {
+        return Err(match atom {
+            PrQuery::Not(inner) if ClauseField::of(inner).is_some() => Gap::NotApplicable,
+            _ => Gap::Malformed,
+        });
+    };
+    field.text_parts(&value).ok_or(Gap::Malformed)
 }
 
-fn atom_parts(atom: &PrQuery) -> Option<(&'static str, String, bool)> {
-    let (field, value) = ClauseField::of(atom)?;
-    field.text_parts(&value)
-}
-
-fn group_token(atoms: &[&PrQuery], negated: bool) -> Option<String> {
+fn group_token(atoms: &[&PrQuery], negated: bool) -> std::result::Result<String, Gap> {
     let mut shape: Option<(&'static str, bool)> = None;
     let mut values = Vec::new();
     for atom in atoms {
         let (key, value, flipped) = atom_parts(atom)?;
         if shape.is_some_and(|current| current != (key, flipped)) {
-            return None;
+            return Err(Gap::NotApplicable);
         }
         shape = Some((key, flipped));
         values.push(value);
     }
-    let (key, flipped) = shape?;
+    let (key, flipped) = shape.ok_or(Gap::Malformed)?;
     if flipped && atoms.len() > 1 {
-        return None;
+        return Err(Gap::NotApplicable);
     }
     let negated = negated != flipped;
     if key == TEXT_KEY {
         return match (values.as_slice(), negated) {
-            ([text], false) => quoted(text),
-            _ => None,
+            ([text], false) => quoted(text).ok_or(Gap::Malformed),
+            _ => Err(Gap::NotApplicable),
         };
     }
     let rendered = values
         .iter()
         .map(|value| value_text(value))
-        .collect::<Option<Vec<_>>>()?
+        .collect::<Option<Vec<_>>>()
+        .ok_or(Gap::Malformed)?
         .join(&VALUE_SEPARATOR.to_string());
     let sign = if negated { NEGATION_PREFIX.to_string() } else { String::new() };
-    Some(format!("{sign}{key}{KEY_SEPARATOR}{rendered}"))
+    Ok(format!("{sign}{key}{KEY_SEPARATOR}{rendered}"))
 }
 
-fn item_token(item: &PrQuery) -> Option<String> {
+fn item_token(item: &PrQuery) -> std::result::Result<String, Gap> {
     let (inner, negated) = match item {
         PrQuery::Not(inner) => (inner.as_ref(), true),
         other => (other, false),
@@ -424,13 +429,13 @@ fn item_token(item: &PrQuery) -> Option<String> {
     }
 }
 
-fn render(query: &PrQuery) -> Option<String> {
+fn render(query: &PrQuery) -> std::result::Result<String, Gap> {
     let items: &[PrQuery] = match query {
         PrQuery::And(items) => items,
         single => std::slice::from_ref(single),
     };
-    let tokens = items.iter().map(item_token).collect::<Option<Vec<_>>>()?;
-    Some(tokens.join(TEXT_SEPARATOR))
+    let tokens = items.iter().map(item_token).collect::<std::result::Result<Vec<_>, Gap>>()?;
+    Ok(tokens.join(TEXT_SEPARATOR))
 }
 
 enum Presence {
@@ -448,7 +453,6 @@ fn resolve(query: &PrQuery, repository: &ProviderRepository) -> Presence {
         PrQuery::RepoPattern(pattern) => {
             presence(repository_matches_pattern(&repository.full_path, pattern))
         }
-        PrQuery::RepoIdEquals(id) => presence(repository.remote_id == *id),
         PrQuery::Not(inner) => match resolve(inner, repository) {
             Presence::Always => Presence::Never,
             Presence::Never => Presence::Always,
@@ -491,8 +495,9 @@ fn render_in(query: &PrQuery, repository: &ProviderRepository) -> Rendered {
         Presence::Never => Rendered::Hidden,
         Presence::Always => Rendered::Shown(String::new()),
         Presence::Query(resolved) => match render(&resolved) {
-            Some(text) => Rendered::Shown(text),
-            None => Rendered::Unparseable,
+            Ok(text) => Rendered::Shown(text),
+            Err(Gap::NotApplicable) => Rendered::Hidden,
+            Err(Gap::Malformed) => Rendered::Unparseable,
         },
     }
 }

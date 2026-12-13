@@ -40,7 +40,7 @@ pub(super) const TEXT_SEPARATOR: &str = " ";
 
 pub(super) const KEY_IS: &str = "is";
 pub(super) const KEY_AUTHOR: &str = "author";
-const KEY_ASSIGNEE: &str = "assignee";
+pub(super) const KEY_ASSIGNEE: &str = "assignee";
 pub(super) const KEY_REVIEW_REQUESTED: &str = "review-requested";
 const KEY_TEAM_REVIEW_REQUESTED: &str = "team-review-requested";
 const KEY_REVIEWED_BY: &str = "reviewed-by";
@@ -301,6 +301,8 @@ pub struct RowFacts {
     pub reviewers: Vec<ReviewerFact>,
     pub stack: Option<String>,
     pub conflicting: bool,
+    pub repository_id: String,
+    pub stacked_on: Vec<String>,
     pub review: ReviewBucket,
     pub comment_count: Option<i64>,
     pub updated_at: Option<i64>,
@@ -370,6 +372,8 @@ impl RowFacts {
             reviewers,
             stack: display.stack_name.as_deref().map(str::to_lowercase),
             conflicting: display.mergeability == Some(PullRequestMergeability::Conflicting),
+            repository_id: pull_request.provider_repository_id.to_lowercase(),
+            stacked_on: Vec::new(),
             review: ReviewBucket::of(pull_request.review_decision, &reviewer_states),
             comment_count: display.comment_count,
             updated_at: pull_request.provider_updated_at,
@@ -477,11 +481,13 @@ impl TermKey {
             Self::Base => same(&facts.base),
             Self::Head => same(&facts.head),
             Self::Stack => same(&facts.stack),
-            Self::Repo => repository_matches_pattern(&row.repository.to_lowercase(), value),
-            Self::RepoId => row.repository_remote_id.to_lowercase() == value,
+            Self::Repo => repository_matches_pattern(&row.repository, value),
+            Self::RepoId => facts.repository_id == value,
             Self::HeadOid => row.head.as_ref().is_some_and(|head| head.oid.to_lowercase() == value),
             Self::Text => facts.search_text.contains(value),
-            Self::StackedOn | Self::Sort | Self::Unknown => false,
+            Self::StackedOn if is_viewer => row.viewer.stacked_on,
+            Self::StackedOn => facts.stacked_on.iter().any(|author| author == value),
+            Self::Sort | Self::Unknown => false,
         }
     }
 }

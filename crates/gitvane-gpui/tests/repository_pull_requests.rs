@@ -39,6 +39,7 @@ const VIEW_AUTHOR: &str = "octocat";
 const OWN_VIEW: &str = "mine here";
 const OTHER_VIEW: &str = "mine elsewhere";
 const OTHER_REPOSITORY: &str = "someone/else";
+const MIXED_VIEW: &str = "mixed fields";
 const CHECK_NAME: &str = "unit";
 const JOB_NAME: &str = "build";
 const JOB_SECONDS: u64 = 95;
@@ -488,6 +489,16 @@ fn repository_view(name: &str, repository: &str) -> SavedPrViewDto {
     }
 }
 
+fn mixed_fields_view() -> SavedPrViewDto {
+    SavedPrViewDto {
+        filter: PrQuery::Or(vec![
+            PrQuery::Author(VIEW_AUTHOR.to_owned()),
+            PrQuery::Label(CHECK_NAME.to_owned()),
+        ]),
+        ..repository_view(MIXED_VIEW, FULL_PATH)
+    }
+}
+
 #[test]
 fn saved_views_resolve_the_repo_term_against_the_open_repository_without_messages() {
     let mut model = RepositoryPullRequestsModel::default();
@@ -495,8 +506,9 @@ fn saved_views_resolve_the_repo_term_against_the_open_repository_without_message
     let errors = model.apply_account_views(Some(AccountViews {
         account_id: "account".to_owned(),
         views: vec![
-            repository_view(OWN_VIEW, FULL_PATH),
+            repository_view(OWN_VIEW, &FULL_PATH.to_uppercase()),
             repository_view(OTHER_VIEW, OTHER_REPOSITORY),
+            mixed_fields_view(),
         ],
         last_sort_order: Some(0),
     }));
@@ -504,5 +516,5 @@ fn saved_views_resolve_the_repo_term_against_the_open_repository_without_message
     let chips = model.view_chips();
     let own = chips.iter().find(|chip| chip.name == OWN_VIEW).expect("own view chip");
     assert_eq!(own.query, format!("author:{VIEW_AUTHOR}"));
-    assert!(chips.iter().all(|chip| chip.name != OTHER_VIEW));
+    assert!(chips.iter().all(|chip| chip.name != OTHER_VIEW && chip.name != MIXED_VIEW));
 }

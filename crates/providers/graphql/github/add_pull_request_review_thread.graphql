@@ -1,5 +1,6 @@
 mutation AddPullRequestReviewThread(
-  $pullRequestId: ID!
+  $pullRequestId: ID
+  $pullRequestReviewId: ID
   $path: String!
   $body: String!
   $subjectType: PullRequestReviewThreadSubjectType!
@@ -11,6 +12,7 @@ mutation AddPullRequestReviewThread(
   addPullRequestReviewThread(
     input: {
       pullRequestId: $pullRequestId
+      pullRequestReviewId: $pullRequestReviewId
       path: $path
       body: $body
       subjectType: $subjectType

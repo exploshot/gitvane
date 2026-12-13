@@ -236,7 +236,9 @@ impl DashboardSource for Fake {
         })
     }
 
-    fn invalidate_reads(&self) {}
+    fn invalidate_reads(&self) -> shared_errors::Result<()> {
+        Ok(())
+    }
 
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {
         self.probes.lock().unwrap().push(path.clone());

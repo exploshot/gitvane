@@ -145,7 +145,9 @@ use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
-use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
+use workspace_runtime::dashboard::{
+    DashboardFailure, DashboardService, DashboardSnapshot, RowFailureSource,
+};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::dashboard_watch::DashboardWatches;
@@ -650,6 +652,26 @@ fn spawn_refresh(handle: &Handle, service: DashboardService) {
     });
 }
 
+fn spawn_fresh_refresh(handle: &Handle, service: DashboardService) {
+    handle.spawn(async move {
+        if let Err(error) = service.invalidate_reads() {
+            service.set_watch_failure(Some(DashboardFailure::from(&error)));
+            return;
+        }
+        service.refresh().await;
+    });
+}
+
+fn spawn_path_refresh(handle: &Handle, service: DashboardService, path: String) {
+    handle.spawn(async move {
+        if let Err(error) = service.invalidate_path(&path) {
+            service.set_watch_failure(Some(DashboardFailure::from(&error)));
+            return;
+        }
+        service.refresh().await;
+    });
+}
+
 #[derive(Clone)]
 pub struct DashboardRuntime {
     handle: Handle,
@@ -752,6 +774,18 @@ impl DashboardRuntime {
     pub fn refresh(&self) {
         if !self.suspended.load(Ordering::Acquire) {
             spawn_refresh(&self.handle, self.service.clone());
+        }
+    }
+
+    pub fn refresh_path(&self, path: String) {
+        if !self.suspended.load(Ordering::Acquire) {
+            spawn_path_refresh(&self.handle, self.service.clone(), path);
+        }
+    }
+
+    pub fn refresh_fresh(&self) {
+        if !self.suspended.load(Ordering::Acquire) {
+            spawn_fresh_refresh(&self.handle, self.service.clone());
         }
     }
 
@@ -2072,8 +2106,8 @@ impl RepositoryRuntime {
 
     pub fn load(&self, path: PathBuf, clock: StartupClock) -> RuntimeFuture<RepositoryData> {
         let session = Arc::clone(&self.session);
-        session.invalidate_reads();
         run_read_on(&self.handle, async move {
+            session.invalidate_reads()?;
             clock.emit(REPOSITORY_LOAD_STARTED_EVENT);
             let branches = read_retried(
                 &session,
@@ -3237,7 +3271,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<shared_types::repository_insights::OwnershipGaps> {
         let session = Arc::clone(&self.session);
         let source = self.dependencies.clone();
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let remotes = session
                 .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
                 .await?

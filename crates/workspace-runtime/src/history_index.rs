@@ -233,6 +233,11 @@ fn history_store_key(
     Ok(store::commit_index_identity(&identity))
 }
 
+const HOTSPOT_MEMO_LIMIT: usize = 8;
+
+type HotspotKey = (std::path::PathBuf, String, i64);
+type HotspotSlot = Arc<Mutex<Option<crate::file_hotspots::FileHotspots>>>;
+
 pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
@@ -241,6 +246,9 @@ pub struct HistoryIndexService {
     validated_layouts: Arc<Mutex<HashSet<String>>>,
     #[cfg(feature = "test-support")]
     layout_validation_reads: Arc<AtomicUsize>,
+    hotspot_memo: Mutex<HashMap<HotspotKey, HotspotSlot>>,
+    #[cfg(feature = "test-support")]
+    hotspot_analyses: AtomicUsize,
     retirement_failures: Mutex<Vec<(HistoryOwner, Error)>>,
     retiring: Mutex<HashMap<String, usize>>,
     retiring_pin_workers: AtomicUsize,
@@ -1478,7 +1486,39 @@ impl HistoryIndexService {
         }
     }
 
+    fn hotspot_slot(&self, key: HotspotKey) -> Result<HotspotSlot> {
+        let mut memo =
+            self.hotspot_memo.lock().map_err(|_| invalid("hotspot memo registry poisoned"))?;
+        if !memo.contains_key(&key) && memo.len() >= HOTSPOT_MEMO_LIMIT {
+            memo.clear();
+        }
+        Ok(Arc::clone(memo.entry(key).or_default()))
+    }
+
     pub fn file_hotspots(
+        &self,
+        admission: &HistoryAdmission,
+        snapshot: &str,
+        since: i64,
+        checkpoint: &dyn Fn() -> Result<()>,
+    ) -> Result<crate::file_hotspots::FileHotspots> {
+        let slot = self.hotspot_slot((
+            admission.repository_key().to_path_buf(),
+            snapshot.to_owned(),
+            since,
+        ))?;
+        let mut analysed = slot.lock().map_err(|_| invalid("hotspot memo poisoned"))?;
+        if let Some(cached) = analysed.as_ref() {
+            return Ok(cached.clone());
+        }
+        let result = self.analyze_hotspots(admission, snapshot, since, checkpoint)?;
+        if matches!(result, crate::file_hotspots::FileHotspots::Available { .. }) {
+            *analysed = Some(result.clone());
+        }
+        Ok(result)
+    }
+
+    fn analyze_hotspots(
         &self,
         admission: &HistoryAdmission,
         snapshot: &str,
@@ -1487,6 +1527,8 @@ impl HistoryIndexService {
     ) -> Result<crate::file_hotspots::FileHotspots> {
         use crate::file_hotspots::{FileHotspots, MAX_HOTSPOT_COMMITS, MAX_HOTSPOT_SOURCE_BYTES};
 
+        #[cfg(feature = "test-support")]
+        self.hotspot_analyses.fetch_add(1, Ordering::AcqRel);
         let Some(status) =
             self.hotspot_snapshot_result(admission, snapshot, self.progress(admission, snapshot))?
         else {
@@ -1670,6 +1712,9 @@ impl HistoryIndexService {
             validated_layouts: Arc::new(Mutex::new(HashSet::new())),
             #[cfg(feature = "test-support")]
             layout_validation_reads: Arc::new(AtomicUsize::new(0)),
+            hotspot_memo: Mutex::new(HashMap::new()),
+            #[cfg(feature = "test-support")]
+            hotspot_analyses: AtomicUsize::new(0),
             retirement_failures: Mutex::new(Vec::new()),
             retiring: Mutex::new(HashMap::new()),
             retiring_pin_workers: AtomicUsize::new(0),
@@ -1689,6 +1734,11 @@ impl HistoryIndexService {
     #[cfg(feature = "test-support")]
     pub fn layout_validation_reads_for_test(&self) -> usize {
         self.layout_validation_reads.load(Ordering::Acquire)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn hotspot_analyses_for_test(&self) -> usize {
+        self.hotspot_analyses.load(Ordering::Acquire)
     }
 
     fn ensure_running(&self) -> Result<()> {

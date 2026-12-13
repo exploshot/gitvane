@@ -1,5 +1,7 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use git_engine::GitEnvironmentPolicy;
 use shared_errors::{Error, Result};
@@ -23,6 +25,77 @@ use crate::repository_scope::RepositoryScope;
 
 const DASHBOARD_OPERATION: &str = "dashboard";
 const UNEXPECTED_READ_RESULT: &str = "dashboard read returned an unexpected result";
+const STATUS_MEMO_POISONED: &str = "dashboard status memo lock poisoned";
+const STATUS_MEMO_TTL: Duration = Duration::from_secs(30);
+
+#[cfg(feature = "test-support")]
+static STATUS_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "test-support")]
+pub fn dashboard_status_reads_for_test() -> usize {
+    STATUS_READS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+type MemoToken = (u64, Option<u64>);
+
+#[derive(Default)]
+struct MemoState {
+    epoch: u64,
+    generations: HashMap<String, u64>,
+    entries: HashMap<String, (MemoToken, Instant, RepositoryStatus)>,
+}
+
+impl MemoState {
+    fn token(&self, path: &str) -> MemoToken {
+        (self.epoch, self.generations.get(path).copied())
+    }
+}
+
+#[derive(Default)]
+pub struct StatusMemo {
+    state: Mutex<MemoState>,
+}
+
+impl StatusMemo {
+    fn locked(&self) -> Result<std::sync::MutexGuard<'_, MemoState>> {
+        self.state.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))
+    }
+
+    fn fresh(&self, path: &str) -> Result<Option<RepositoryStatus>> {
+        let mut state = self.locked()?;
+        state.entries.retain(|_, (_, read_at, _)| read_at.elapsed() < STATUS_MEMO_TTL);
+        let token = state.token(path);
+        Ok(state
+            .entries
+            .get(path)
+            .filter(|(entry_token, _, _)| *entry_token == token)
+            .map(|(_, _, status)| status.clone()))
+    }
+
+    fn token(&self, path: &str) -> Result<MemoToken> {
+        Ok(self.locked()?.token(path))
+    }
+
+    fn remember(&self, token: MemoToken, path: &str, status: &RepositoryStatus) -> Result<()> {
+        self.locked()?.entries.insert(path.to_owned(), (token, Instant::now(), status.clone()));
+        Ok(())
+    }
+
+    fn invalidate(&self, path: &str) -> Result<()> {
+        let mut state = self.locked()?;
+        let next = state.generations.get(path).map_or(1, |generation| generation + 1);
+        state.generations.insert(path.to_owned(), next);
+        state.entries.remove(path);
+        Ok(())
+    }
+
+    fn invalidate_all(&self) -> Result<()> {
+        let mut state = self.locked()?;
+        state.epoch += 1;
+        state.entries.clear();
+        Ok(())
+    }
+}
 
 pub type RemoteSessionsProvider =
     Arc<dyn Fn() -> Result<(RemoteSessions, LiveLocations)> + Send + Sync>;
@@ -37,6 +110,7 @@ pub struct RuntimeDashboardSource {
     pub grantee: store::DurableGrantee,
     pub sessions: RemoteSessionsProvider,
     pub restoration: watch::Receiver<GrantRestoration>,
+    pub statuses: StatusMemo,
 }
 
 fn dashboard_error(path: Option<PathBuf>, detail: &str) -> Error {
@@ -109,8 +183,14 @@ impl DashboardSource for RuntimeDashboardSource {
         self.restoration.borrow().clone()
     }
 
-    fn invalidate_reads(&self) {
+    fn invalidate_reads(&self) -> Result<()> {
         self.scheduler.invalidate_reads();
+        self.statuses.invalidate_all()
+    }
+
+    fn invalidate_path(&self, path: &str) -> Result<()> {
+        self.scheduler.invalidate_reads();
+        self.statuses.invalidate(path)
     }
 
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {
@@ -119,8 +199,17 @@ impl DashboardSource for RuntimeDashboardSource {
 
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus> {
         Box::pin(async move {
+            if let Some(status) = self.statuses.fresh(&path)? {
+                return Ok(status);
+            }
+            let token = self.statuses.token(&path)?;
             match self.read_background(&path, ReadOperation::Status {}).await? {
-                ReadResult::Status(status) => Ok(status),
+                ReadResult::Status(status) => {
+                    #[cfg(feature = "test-support")]
+                    STATUS_READS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    self.statuses.remember(token, &path, &status)?;
+                    Ok(status)
+                }
                 _ => Err(dashboard_error(Some(PathBuf::from(path)), UNEXPECTED_READ_RESULT)),
             }
         })

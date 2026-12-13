@@ -33,7 +33,10 @@ pub trait DashboardSource: Send + Sync + 'static {
     fn restoration(&self) -> GrantRestoration {
         GrantRestoration::default()
     }
-    fn invalidate_reads(&self);
+    fn invalidate_reads(&self) -> Result<()>;
+    fn invalidate_path(&self, _path: &str) -> Result<()> {
+        self.invalidate_reads()
+    }
     fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
     fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
@@ -899,7 +902,11 @@ impl DashboardService {
             };
             (snapshot.generation, row.entry.clone(), row.state.report().cloned())
         };
-        source.invalidate_reads();
+        if let Err(error) = source.invalidate_path(path) {
+            self.report_row_failure(path, RowFailureSource::Open, &error);
+            self.set_watch_failure(Some(DashboardFailure::from(&error)));
+            return false;
+        }
         let stamp = self.inner.stamp();
         let Some(grants) = self.inner.grants.borrow().clone() else {
             return false;
@@ -907,6 +914,14 @@ impl DashboardService {
         let restoration = source.restoration();
         let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
         self.inner.apply_row(generation, stamp, path, state)
+    }
+
+    pub fn invalidate_reads(&self) -> Result<()> {
+        self.inner.source.invalidate_reads()
+    }
+
+    pub fn invalidate_path(&self, path: &str) -> Result<()> {
+        self.inner.source.invalidate_path(path)
     }
 
     pub fn with_snapshot<R>(&self, read: impl FnOnce(&DashboardSnapshot) -> R) -> R {

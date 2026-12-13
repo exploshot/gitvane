@@ -36,7 +36,8 @@ impl OwnershipInputs {
 }
 
 pub fn ownership_window_start() -> i64 {
-    epoch_seconds(SystemTime::now()) - OWNERSHIP_WINDOW_DAYS * SECONDS_PER_DAY
+    let start = epoch_seconds(SystemTime::now()) - OWNERSHIP_WINDOW_DAYS * SECONDS_PER_DAY;
+    start - start.rem_euclid(SECONDS_PER_DAY)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

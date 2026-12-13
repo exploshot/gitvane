@@ -238,6 +238,7 @@ pub struct RepositoryView {
     reorder_loads: LoadGate,
     reorder_due: bool,
     open_deferred: bool,
+    history_worktrees: Listing<Vec<Worktree>>,
     open_probe: RepositoryOpenProbe,
     divergence_loads: LoadGate,
     divergence_requested: Vec<DivergenceKey<String>>,
@@ -439,6 +440,7 @@ impl RepositoryView {
             reorder_loads: LoadGate::default(),
             reorder_due: false,
             open_deferred: true,
+            history_worktrees: Listing::Pending,
             open_probe: RepositoryOpenProbe::start(),
             divergence_loads: LoadGate::default(),
             divergence_requested: Vec::new(),
@@ -894,7 +896,12 @@ impl RepositoryView {
         if !submodules.superseded() {
             data.submodules = submodules;
         }
-        let moved = !worktrees.superseded() && data.replace_worktrees(worktrees);
+        let replaced = !worktrees.superseded() && data.replace_worktrees(worktrees);
+        let outdated = data.worktrees.heads_differ_from(&self.history_worktrees);
+        let moved = replaced || outdated;
+        if moved {
+            self.history_worktrees = data.worktrees.clone();
+        }
         let (tags, worktrees, submodules) =
             (data.tags.clone(), data.worktrees.clone(), data.submodules.clone());
         self.management.set_worktrees(worktrees.clone());
@@ -1009,7 +1016,8 @@ impl RepositoryView {
         self.open_probe.page_dispatched();
         let first_page_clock = self.open_probe.first_page_clock();
         let generation = request.generation;
-        let loading = self.runtime.graph_page(self.path.clone(), request, first_page_clock);
+        let loading =
+            self.runtime.graph_page_with_baseline(self.path.clone(), request, first_page_clock);
         self.history_job_id(cx);
         let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();
@@ -1021,7 +1029,15 @@ impl RepositoryView {
             }
             match this.upgrade() {
                 Some(view) => {
-                    view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
+                    view.update(cx, |view, cx| {
+                        let page = outcome.map(|(page, baseline)| {
+                            if let Some(baseline) = baseline {
+                                view.history_worktrees = baseline;
+                            }
+                            page
+                        });
+                        view.apply_page(generation, page, cx)
+                    });
                 }
                 None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
             }

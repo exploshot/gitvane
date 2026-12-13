@@ -45,7 +45,7 @@ use shared_types::provider::{
     ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
     ProviderRepository, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
     ProviderReviewReceipt, ProviderStartPendingRequest, ProviderSubmitPendingRequest,
-    ProviderTokenKind,
+    ProviderThreadAnchor, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -1123,6 +1123,55 @@ pub struct ReviewSubmission {
     pub comments: Vec<domain::DraftComment>,
 }
 
+async fn submit_viewer_pending_review(
+    adapter: &GithubAdapter,
+    repository: &identity::RepositoryIdentity,
+    submission: ReviewSubmission,
+    pending: ProviderPendingReview,
+) -> Result<ProviderReviewReceipt, Error> {
+    let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
+    if pending.commit_oid != expected_head {
+        return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
+    }
+    for comment in &comments {
+        let side = diff_side_dto(comment.side);
+        let anchor = ProviderThreadAnchor::Line {
+            side,
+            line: comment.line,
+            start_line: comment.start_line,
+            start_side: comment.start_line.map(|_| side),
+        };
+        let outcome = adapter
+            .create_review_thread(
+                repository,
+                number,
+                &expected_head,
+                &comment.path,
+                &anchor,
+                &comment.body,
+            )
+            .await?;
+        if matches!(outcome, domain::WriteOutcome::Uncertain { .. }) {
+            return Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id));
+        }
+    }
+    let body = Some(body.as_str()).filter(|body| !body.trim().is_empty());
+    Ok(receipt(
+        adapter
+            .submit_pending_review(
+                repository,
+                number,
+                &expected_head,
+                &pending.review_id,
+                verdict,
+                body,
+            )
+            .await?,
+        CONFIRMED_REVIEW_DETAIL,
+        |node| node.id,
+    ))
+}
+
 pub async fn submit_review(
     adapter: &Adapter,
     can_review: bool,
@@ -1136,23 +1185,44 @@ pub async fn submit_review(
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
-        Adapter::GitHub(adapter) => Ok(receipt(
-            adapter
-                .submit_review(
-                    &repository,
-                    number,
-                    &expected_head,
-                    domain::ReviewDraft {
-                        body,
-                        verdict,
-                        commit_oid: Some(expected_head.clone()),
-                        comments,
-                    },
-                )
-                .await?,
-            CONFIRMED_REVIEW_DETAIL,
-            |review| review.id,
-        )),
+        Adapter::GitHub(adapter) => {
+            let pending = adapter.conversation(&repository, number).await?.pending_review;
+            match pending {
+                Some(pending) => {
+                    submit_viewer_pending_review(
+                        adapter,
+                        &repository,
+                        ReviewSubmission {
+                            number,
+                            expected_head,
+                            expected_base,
+                            verdict,
+                            body,
+                            comments,
+                        },
+                        pending_review_dto(pending)?,
+                    )
+                    .await
+                }
+                None => Ok(receipt(
+                    adapter
+                        .submit_review(
+                            &repository,
+                            number,
+                            &expected_head,
+                            domain::ReviewDraft {
+                                body,
+                                verdict,
+                                commit_oid: Some(expected_head.clone()),
+                                comments,
+                            },
+                        )
+                        .await?,
+                    CONFIRMED_REVIEW_DETAIL,
+                    |review| review.id,
+                )),
+            }
+        }
         Adapter::GitLab(adapter) => {
             match verdict {
                 domain::ReviewVerdict::Commented => {}

@@ -695,8 +695,8 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
-        if let PullRequestBarAction::TakeOffline(target) = &action {
-            let set = Ok(OfflineSet::ReviewTargets(vec![target.clone()]));
+        if action == PullRequestBarAction::TakeOffline {
+            let set = Ok(OfflineSet::ReviewTargets(vec![ReviewTarget::from_row(&row)]));
             self.bar.apply(PullRequestBarAction::SetOverflow(false), &row, false);
             self.take_offline(set, cx);
             cx.notify();
@@ -1080,7 +1080,7 @@ impl Render for PullRequestPanel {
         });
         let on_bar: RepositoryPullRequestsHandler = forward(cx.entity(), |this, action, cx| {
             if let RepositoryPullRequestsAction::Bar(bar) = action {
-                this.bar_action(bar, cx)
+                this.bar_action(*bar, cx)
             }
         });
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
@@ -1096,7 +1096,10 @@ impl Render for PullRequestPanel {
                     comparison: None,
                     bar: self.bar.view(false),
                     confirmation: self.bar.confirmation(row),
-                    outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
+                    outbox: Some(OutboxConflicts {
+                        views: self.outbox.views(),
+                        on_action: &on_outbox,
+                    }),
                 },
                 &on_bar,
             ),

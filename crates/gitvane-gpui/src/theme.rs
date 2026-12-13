@@ -860,12 +860,6 @@ pub const REPO_PR_REVIEWER_AVATARS_MAX: usize = 3;
 pub const REPO_PR_ROW_LABELS_MAX: usize = 2;
 pub const REVIEW_THREAD_PREVIEW_GRAPHEMES: usize = 70;
 pub const REPO_PR_COMPACT_META_MAX_FRACTION: f32 = 0.45;
-pub const REVIEW_SUMMARY_LABELS_MAX: usize = 4;
-pub const REVIEW_DESCRIPTION_CLAMP_PX: f32 = 128.0;
-pub const REVIEW_DESCRIPTION_FADE_PX: f32 = 44.0;
-pub const REVIEW_FADE_ANGLE_DEG: f32 = 180.0;
-pub const REVIEW_BRANCH_COPIED_DURATION: std::time::Duration =
-    std::time::Duration::from_millis(1400);
 pub const REBASE_ACTION_WIDTH_PX: f32 = 80.0;
 pub const REBASE_WHEN_WIDTH_PX: f32 = 120.0;
 pub const REBASE_MESSAGE_MIN_HEIGHT_PX: f32 = 56.0;

@@ -857,6 +857,7 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
         deletions: value.deletions,
         binary: value.binary,
         patch: value.patch,
+        blob_oid: value.blob_oid,
     }
 }
 

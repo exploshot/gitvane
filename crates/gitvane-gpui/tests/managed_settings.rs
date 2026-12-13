@@ -1155,7 +1155,7 @@ fn model_account(id: &str, lane: ModelProviderLane, cap: usize) -> ModelProvider
         cooling: None,
         availability: ModelProviderAvailability::SignedOut,
         login_command: None,
-        login_email: gitvane_core::model_providers::LoginEmail::Absent,
+        login_email: shared_types::account_registry::LoginEmail::Absent,
     }
 }
 

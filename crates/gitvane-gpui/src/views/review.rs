@@ -16,6 +16,7 @@ use gpui::{
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
@@ -32,17 +33,17 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
-use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
-};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
-    BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
-    DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange,
-    OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard, ComposerSurface,
+    ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout,
+    DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
+    RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
+    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
     canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     sync_outcome, thread_slot,
@@ -55,10 +56,11 @@ use crate::molecules::{
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
     DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
-    PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
-    ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
-    discard_confirmation, node_canvas, revert_hunk_action, review_submit_dialog, review_workspace,
-    scrim_modal, stack_modal, step_hunk,
+    PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler, RerunUi, ReviewAction,
+    ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog,
+    ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer, discard_confirmation,
+    node_canvas, pull_request_detail, pull_request_detail_loading, revert_hunk_action,
+    review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
@@ -70,7 +72,6 @@ use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
     pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
 };
-use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
@@ -192,6 +193,7 @@ pub struct ReviewView {
     preview_runtime: PreviewRuntimeState,
     preview_card: CommitCard,
     install_confirm: bool,
+    bar: PullRequestBarState,
     repository: Option<WeakEntity<RepositoryView>>,
     repository_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
@@ -268,6 +270,7 @@ impl ReviewView {
             preview_runtime: PreviewRuntimeState::default(),
             preview_card: CommitCard::default(),
             install_confirm: false,
+            bar: PullRequestBarState::default(),
             repository: None,
             repository_watch: None,
             dependencies: DependencyInsightsModel::default(),
@@ -344,12 +347,6 @@ impl ReviewView {
         self.constellation.extend_drawable(drawable);
     }
 
-    fn report_ci_failure(&mut self, cx: &mut Context<Self>) {
-        if let Some(error) = self.model.take_ci_failure() {
-            self.report(copy::REVIEW_CI_FINISHED_FAILED, &error, cx);
-        }
-    }
-
     fn report_diagnostics(&self, title: &str, lines: &[String], cx: &mut Context<Self>) {
         if !lines.is_empty() {
             self.messages.update(cx, |messages, cx| {
@@ -416,7 +413,6 @@ impl ReviewView {
                             view.absorb_files(0, cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
-                            view.load_events(generation, cx);
                             view.load_review_marks(false, cx);
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
@@ -456,7 +452,6 @@ impl ReviewView {
                                 &diagnostics,
                                 cx,
                             );
-                            view.report_ci_failure(cx);
                         }
                         StatusEffect::Superseded => {}
                         StatusEffect::HeadMoved if attempt < STATUS_RELOAD_LIMIT => {
@@ -757,7 +752,11 @@ impl ReviewView {
             self.load_dependencies(cx);
             return;
         };
-        let opening = self.runtime.open_review_stream(repository, self.model.target().number);
+        let opening = self.runtime.open_review_stream(
+            repository,
+            self.model.target().number,
+            self.snapshot_priority(),
+        );
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -1142,31 +1141,6 @@ impl ReviewView {
         }
     }
 
-    fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
-        let name = match self.model.branch_name(side) {
-            Ok(name) => name.to_owned(),
-            Err(error) => {
-                self.report(copy::REVIEW_BRANCH_COPY_FAILED, &error, cx);
-                return;
-            }
-        };
-        let announcement = copy::review_branch_copied(&escape_control(&name));
-        self.copy_to_clipboard(name, announcement, cx);
-        let generation = self.model.mark_branch_copied(side);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(theme::REVIEW_BRANCH_COPIED_DURATION).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.model.clear_branch_copied(generation) {
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-        cx.notify();
-    }
-
     fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(theme::OWNERSHIP_RETRY_INTERVAL).await;
@@ -1216,34 +1190,6 @@ impl ReviewView {
                     .into_iter()
                     .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
                 Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
-            },
-        );
-    }
-
-    fn load_events(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_EVENTS_FAILED, cx) else {
-            return;
-        };
-        let loading = self.runtime.provider_review_events(repository, self.model.target().number);
-        self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_TIMELINE,
-            loading,
-            cx,
-            move |view, outcome, cx| {
-                if !view.model.admits(generation) {
-                    return;
-                }
-                match outcome {
-                    Ok(CapabilityOutcome::Available(timeline)) => {
-                        if let Err(error) = view.model.apply_events(generation, &timeline) {
-                            view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
-                        }
-                    }
-                    Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                        view.report_diagnostics(copy::REVIEW_EVENTS_UNAVAILABLE, &[detail], cx);
-                    }
-                    Err(error) => view.report(copy::REVIEW_EVENTS_FAILED, &error, cx),
-                }
             },
         );
     }
@@ -1849,6 +1795,18 @@ impl ReviewView {
         }
     }
 
+    fn snapshot_priority(&self) -> SnapshotPriority {
+        SnapshotPriority {
+            selected: self.model.selected_file().map(|file| file.path.clone()),
+            group: self
+                .analysis
+                .iter()
+                .flat_map(|analysis| analysis.selected_paths())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.model.selected() == Some(index) {
             return;
@@ -1858,6 +1816,11 @@ impl ReviewView {
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+        }
+        if let Some(key) = &self.snapshot_key
+            && let Err(error) = self.runtime.update_review_priority(key, self.snapshot_priority())
+        {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
         self.dependency_card.dismiss();
         self.focus_dependency_tokens();
@@ -2327,6 +2290,53 @@ impl ReviewView {
         );
     }
 
+    fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
+        let Some(row) = self.model.pull_request_row() else {
+            let error =
+                Error::Validation { reason: copy::REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned() };
+            self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx);
+            return;
+        };
+        match self.bar.apply(action, row, self.linked.is_some()) {
+            PullRequestBarEffect::None | PullRequestBarEffect::OpenReview(_) => {}
+            PullRequestBarEffect::OpenInBrowser(_) => self.open_provider(cx),
+            PullRequestBarEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text))
+            }
+            PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
+            PullRequestBarEffect::Refused(reason) => {
+                self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
+            }
+            PullRequestBarEffect::Failed(error) => {
+                self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx)
+            }
+        }
+        cx.notify();
+    }
+
+    fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
+        let linked = self.linked.as_ref().map(|linked| linked.path.as_path());
+        match pull_request_command_work(&self.runtime, linked, command.clone()) {
+            Ok(work) => spawn_pull_request_command(
+                &command,
+                work,
+                self.jobs.clone(),
+                self.messages.clone(),
+                |view: &mut Self, delivered, cx| {
+                    view.bar.finish();
+                    if delivered {
+                        view.refresh(cx);
+                    }
+                },
+                cx,
+            ),
+            Err(error) => {
+                self.bar.finish();
+                self.report(command.failure_summary(), &error, cx);
+            }
+        }
+    }
+
     fn reload_checks(&mut self, cx: &mut Context<Self>) {
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
@@ -2336,7 +2346,6 @@ impl ReviewView {
             match outcome {
                 Ok(status) => {
                     view.model.refresh_checks(&status);
-                    view.report_ci_failure(cx);
                 }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
             }
@@ -2433,7 +2442,6 @@ impl ReviewView {
                 match detail {
                     Some(Ok(status)) => {
                         view.model.refresh_checks(&status);
-                        view.report_ci_failure(cx);
                         let running = view
                             .check_log
                             .as_ref()
@@ -2820,7 +2828,6 @@ impl ReviewView {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
                 }
             }
-            ReviewAction::CopyBranch(side) => self.copy_branch(side, cx),
             ReviewAction::CopyLink => {
                 if let Some(request) = self.model.request() {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
@@ -2870,10 +2877,6 @@ impl ReviewView {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
                     self.submit(cx);
                 }
-            }
-            ReviewAction::ToggleDescription => self.model.toggle_description(),
-            ReviewAction::DescriptionOverflow(overflows) => {
-                self.model.set_description_overflow(overflows)
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
@@ -3289,11 +3292,78 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
-        let comparison =
-            self.repository.as_ref().and_then(WeakEntity::upgrade).and_then(|repository| {
-                let view = repository.read(cx).review_comparison(self.model.target().number)?;
-                Some((view, RepositoryView::comparison_handler(&repository)))
-            });
+        let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
+        let comparison = repository.as_ref().and_then(|repository| {
+            repository.read(cx).review_comparison(self.model.target().number)
+        });
+        let on_bar: RepositoryPullRequestsHandler = {
+            let entity = entity.clone();
+            let messages = self.messages.clone();
+            let comparison_handler = repository.as_ref().map(RepositoryView::comparison_handler);
+            Rc::new(move |action, cx: &mut App| match (action, &comparison_handler) {
+                (RepositoryPullRequestsAction::Bar(bar), _) => {
+                    entity.update(cx, |view, cx| view.pull_request_bar_action(*bar, cx))
+                }
+                (comparison @ RepositoryPullRequestsAction::Comparison(_), Some(handler)) => {
+                    handler(comparison, cx)
+                }
+                (RepositoryPullRequestsAction::Comparison(_), None)
+                | (
+                    RepositoryPullRequestsAction::Sync
+                    | RepositoryPullRequestsAction::Select(_)
+                    | RepositoryPullRequestsAction::PlanStack
+                    | RepositoryPullRequestsAction::ToggleMark(_)
+                    | RepositoryPullRequestsAction::TakeMarkedOffline
+                    | RepositoryPullRequestsAction::TakeRepositoryOffline
+                    | RepositoryPullRequestsAction::RefreshCi
+                    | RepositoryPullRequestsAction::EditLocal(..)
+                    | RepositoryPullRequestsAction::SetStateFilter(_)
+                    | RepositoryPullRequestsAction::StartViewNaming
+                    | RepositoryPullRequestsAction::EditViewName(_)
+                    | RepositoryPullRequestsAction::SubmitViewName
+                    | RepositoryPullRequestsAction::CancelViewName
+                    | RepositoryPullRequestsAction::RemoveView(_)
+                    | RepositoryPullRequestsAction::CreateLocal
+                    | RepositoryPullRequestsAction::CancelLocal
+                    | RepositoryPullRequestsAction::SetLocalMenu(_)
+                    | RepositoryPullRequestsAction::PickLocal(..)
+                    | RepositoryPullRequestsAction::OpenLocal(_)
+                    | RepositoryPullRequestsAction::PickSuggestion(_)
+                    | RepositoryPullRequestsAction::CloseSuggestions
+                    | RepositoryPullRequestsAction::ReplaceToken { .. }
+                    | RepositoryPullRequestsAction::SetQuery(_)
+                    | RepositoryPullRequestsAction::SelectView(..)
+                    | RepositoryPullRequestsAction::SetFacetMenu(_)
+                    | RepositoryPullRequestsAction::ToggleFacet(..)
+                    | RepositoryPullRequestsAction::Preview(..),
+                    _,
+                ) => {
+                    let error =
+                        Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
+                    messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::REVIEW_ACTION_UNHANDLED, &error, cx)
+                    })
+                }
+            })
+        };
+        let overview = match self.model.pull_request_row() {
+            Some(row) => pull_request_detail(
+                &PullRequestDetail {
+                    confirmation: self.bar.confirmation(row),
+                    row,
+                    ci: None,
+                    preview: None,
+                    comparison: comparison.as_ref(),
+                    bar: PullRequestBarView {
+                        review_open: true,
+                        ..self.bar.view(self.linked.is_some())
+                    },
+                    outbox: None,
+                },
+                &on_bar,
+            ),
+            None => pull_request_detail_loading(),
+        };
         let pending_rows = self.drafts.rows();
         let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
@@ -3392,7 +3462,6 @@ impl Render for ReviewView {
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),
-                totals: self.model.line_totals(),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
                 changed_total: self.model.changed_file_total(),
@@ -3448,12 +3517,12 @@ impl Render for ReviewView {
                     selected_file: self.model.selected(),
                     analysis_state: self.constellation.state(),
                     ownership: self.ownership.rows(),
-                    comparison: comparison.as_ref().map(|(view, handler)| (view, handler)),
                 },
             },
             diff,
             ReviewGutters { tree: tree_handle, side: side_handle },
             canvas,
+            overview,
             &on_action,
         )
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))

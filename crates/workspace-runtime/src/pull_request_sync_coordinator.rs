@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 
 use crate::blocking::run_blocking;
 use crate::pull_request_snapshot::{
-    DeltaSource, SnapshotFuture, sync_pull_request_snapshot_reporting,
+    DeltaSource, SnapshotFuture, SnapshotPriority, sync_pull_request_snapshot_reporting,
 };
 
 const EVENT_CAPACITY: usize = 256;
@@ -113,6 +113,7 @@ struct CoordinatorState {
     next_generation: u64,
     budget_sleeping: bool,
     visible: Option<PullRequestSnapshotKey>,
+    hint: SnapshotPriority,
     external_watches: HashMap<PullRequestSnapshotKey, AbortHandle>,
     sequence: u64,
     provider: ProviderState,
@@ -154,6 +155,7 @@ impl PullRequestSyncCoordinator {
                 next_generation: 0,
                 budget_sleeping: false,
                 visible: None,
+                hint: SnapshotPriority::default(),
                 external_watches: HashMap::new(),
                 sequence: 0,
                 provider: ProviderState::Ok,
@@ -209,10 +211,15 @@ impl PullRequestSyncCoordinator {
         Ok([SyncEvent::ProviderState(state.provider), SyncEvent::SaasState(state.saas)])
     }
 
-    pub fn prioritize(self: &Arc<Self>, key: PullRequestSnapshotKey) -> Result<(), Error> {
+    pub fn prioritize(
+        self: &Arc<Self>,
+        key: PullRequestSnapshotKey,
+        hint: SnapshotPriority,
+    ) -> Result<(), Error> {
         let watching = {
             let mut state = self.locked()?;
             state.visible = Some(key.clone());
+            state.hint = hint;
             let watching = state.external_watches.get(&key).is_none_or(AbortHandle::is_finished);
             if watching {
                 let coordinator = Arc::clone(self);
@@ -250,11 +257,24 @@ impl PullRequestSyncCoordinator {
         }
     }
 
+    pub fn update_hint(
+        &self,
+        key: &PullRequestSnapshotKey,
+        hint: SnapshotPriority,
+    ) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        if state.visible.as_ref() == Some(key) {
+            state.hint = hint;
+        }
+        Ok(())
+    }
+
     pub fn cancel(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
         let mut state = self.locked()?;
         state.queued.remove(key);
         if state.visible.as_ref() == Some(key) {
             state.visible = None;
+            state.hint = SnapshotPriority::default();
         }
         if let Some(watch) = state.external_watches.remove(key) {
             watch.abort();
@@ -395,6 +415,7 @@ impl PullRequestSyncCoordinator {
             key,
             jiff::Timestamp::now().as_second(),
             |_| Ok(()),
+            || self.hint_for(key),
             None,
         )
         .await?;
@@ -403,6 +424,15 @@ impl PullRequestSyncCoordinator {
             self.emit_fault(error);
         }
         Ok(())
+    }
+
+    fn hint_for(&self, key: &PullRequestSnapshotKey) -> Result<SnapshotPriority, Error> {
+        let state = self.locked()?;
+        Ok(if state.visible.as_ref() == Some(key) {
+            state.hint.clone()
+        } else {
+            SnapshotPriority::default()
+        })
     }
 
     fn open_reviews(

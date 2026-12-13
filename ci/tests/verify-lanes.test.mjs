@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, verifyLanes } from '../src/verify-lanes.ts'
+import { DEFAULT_VERIFY_MINUTES, STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from '../src/verify-lanes.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
@@ -338,4 +338,12 @@ test('unbounded lanes start at once and leave the bounded slots free', async () 
   }
   assert.deepEqual(started, ['light', 'heavy', 'second', 'third'])
   await run
+})
+
+test('the verification budget defaults to 45 minutes and rejects non-positive minutes', () => {
+  assert.equal(verifyTimeoutMs(DEFAULT_VERIFY_MINUTES), VERIFY_TIMEOUT_MS)
+  assert.equal(verifyTimeoutMs(60), 60 * 60 * 1000)
+  for (const minutes of [0, -2, 1.5, Number.NaN]) {
+    assert.throws(() => verifyTimeoutMs(minutes), /positive safe integer/)
+  }
 })

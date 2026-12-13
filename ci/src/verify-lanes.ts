@@ -1,5 +1,13 @@
 export const FAILURE_DRAIN_MS = 250
-export const VERIFY_TIMEOUT_MS = 45 * 60 * 1000
+const MS_PER_MINUTE = 60 * 1000
+export const VERIFY_TIMEOUT_MS = 45 * MS_PER_MINUTE
+export const DEFAULT_VERIFY_MINUTES = -1
+
+export function verifyTimeoutMs(minutes: number): number {
+  if (minutes === DEFAULT_VERIFY_MINUTES) return VERIFY_TIMEOUT_MS
+  if (!Number.isSafeInteger(minutes) || minutes <= 0) throw new Error('Gate verify minutes must be a positive safe integer')
+  return minutes * MS_PER_MINUTE
+}
 
 const OUTPUT_SEPARATOR = '\n\n'
 export const STALE_ENGINE_REFERENCE = 'engine stale reference'

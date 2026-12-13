@@ -373,7 +373,6 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
     let step = |id: &'static str, label: &'static str, hint: &'static str, kind, delta| {
         button(kind, id, label, press(action_click(on_action, ReviewAction::ListNeighbour(delta))))
             .hint(hint)
-            .debug_selector(|| id.to_owned())
             .into_any_element()
     };
     let next_kind = if props.next_emphasised { ButtonKind::Primary } else { ButtonKind::Secondary };
@@ -381,7 +380,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
         .then(|| {
             step(
                 REVIEW_LIST_PREVIOUS_ID,
-                copy::REVIEW_LIST_PREVIOUS,
+                copy::STACK_WALK_PREVIOUS,
                 copy::REVIEW_LIST_PREVIOUS_HINT,
                 ButtonKind::Secondary,
                 -1,
@@ -394,7 +393,7 @@ fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<
         .chain((position < total).then(|| {
             step(
                 REVIEW_LIST_NEXT_ID,
-                copy::REVIEW_LIST_NEXT,
+                copy::STACK_WALK_NEXT,
                 copy::REVIEW_LIST_NEXT_HINT,
                 next_kind,
                 1,

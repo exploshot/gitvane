@@ -82,8 +82,7 @@ pub const REVIEW_STACK_TITLE: &str = "Stack";
 pub const REVIEW_STACK_CURRENT: &str = "This review";
 pub const REVIEW_STACK_UNBOUND: &str = "No pull request";
 pub const REVIEW_STACK_CLOSE: &str = "Close";
-pub const REVIEW_LIST_PREVIOUS: &str = "Previous";
-pub const REVIEW_LIST_NEXT: &str = "Next";
+pub const REVIEW_LIST_NO_NEIGHBOUR: &str = "No further pull request in the list";
 pub const REVIEW_LIST_PREVIOUS_HINT: &str = "Previous pull request in the list";
 pub const REVIEW_LIST_NEXT_HINT: &str = "Next pull request in the list";
 pub fn review_list_position(position: usize, total: usize) -> String {

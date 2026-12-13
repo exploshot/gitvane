@@ -618,13 +618,16 @@ impl PullRequestPanel {
         }
     }
 
+    fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
+        let card = match &self.state {
+            PullRequestCardState::Ready(card) => Some(card),
+            _ => None,
+        };
+        card.into_iter().flat_map(|card| card.groups.iter()).flat_map(|group| group.rows.iter())
+    }
+
     pub fn rows(&self) -> Vec<PullRequestRowView> {
-        match &self.state {
-            PullRequestCardState::Ready(card) => {
-                card.groups.iter().flat_map(|group| group.rows.iter().cloned()).collect()
-            }
-            _ => Vec::new(),
-        }
+        self.row_refs().cloned().collect()
     }
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
@@ -632,7 +635,7 @@ impl PullRequestPanel {
     }
 
     fn request_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
-        cx.emit(ReviewRequested(target.in_list(&self.rows())));
+        cx.emit(ReviewRequested(target.in_list(self.row_refs())));
     }
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {

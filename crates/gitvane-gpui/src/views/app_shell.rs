@@ -833,10 +833,13 @@ impl AppShell {
     }
 
     fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
-        let origin = self.review_origins.remove(from);
         let next = TabKey::Review(target.key());
         self.open_review(target, cx);
-        if let Some(origin) = origin {
+        if self.tabs.index_of(&next).is_none() {
+            self.review_origins.remove(&next);
+            return;
+        }
+        if let Some(origin) = self.review_origins.remove(from) {
             self.review_origins.insert(next, origin);
         }
         self.close_tab_for(from, cx);

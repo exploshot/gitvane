@@ -412,7 +412,12 @@ impl ReviewTarget {
     }
 
     pub fn in_list<'a>(mut self, rows: impl IntoIterator<Item = &'a PullRequestRowView>) -> Self {
-        let targets: Vec<Self> = rows.into_iter().map(Self::from_row).collect();
+        let mut seen = HashSet::new();
+        let targets: Vec<Self> = rows
+            .into_iter()
+            .map(Self::from_row)
+            .filter(|target| seen.insert(target.key()))
+            .collect();
         self.list = (targets.len() > 1).then(|| Arc::new(ReviewList(targets)));
         self
     }

@@ -3017,11 +3017,14 @@ impl ReviewView {
                     }
                 }
             }
-            ReviewAction::ListNeighbour(delta) => {
-                if let Some(target) = self.model.target().list_neighbour(delta) {
-                    cx.emit(ReviewEvent::StepReview(target));
+            ReviewAction::ListNeighbour(delta) => match self.model.target().list_neighbour(delta) {
+                Some(target) => cx.emit(ReviewEvent::StepReview(target)),
+                None => {
+                    let error =
+                        Error::Validation { reason: copy::REVIEW_LIST_NO_NEIGHBOUR.to_owned() };
+                    self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
                 }
-            }
+            },
             ReviewAction::ToggleGroups => {
                 if let Some(analysis) = self.analysis.as_mut() {
                     analysis.toggle_groups();

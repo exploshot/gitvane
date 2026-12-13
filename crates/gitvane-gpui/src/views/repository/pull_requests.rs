@@ -815,9 +815,7 @@ impl RepositoryView {
                 }
             }
             PullRequestKey::Open => {
-                if let Some(target) = self.repository_pull_requests.selected_review_target() {
-                    self.open_listed_review(target, cx);
-                }
+                self.open_selected_review(cx);
             }
             PullRequestKey::Move(movement) => {
                 let forward = movement == CardMove::Next;
@@ -969,9 +967,10 @@ impl RepositoryView {
         }))
     }
 
-    fn open_listed_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
-        let target = self.repository_pull_requests.review_target_in_list(target);
-        cx.emit(RepositoryEvent::OpenReview(target));
+    fn open_selected_review(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.repository_pull_requests.selected_review_target() {
+            cx.emit(RepositoryEvent::OpenReview(target));
+        }
     }
 
     fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
@@ -981,7 +980,7 @@ impl RepositoryView {
         let local_open = true;
         match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
             PullRequestBarEffect::None => {}
-            PullRequestBarEffect::OpenReview(target) => self.open_listed_review(target, cx),
+            PullRequestBarEffect::OpenReview(_) => self.open_selected_review(cx),
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))

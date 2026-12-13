@@ -863,6 +863,7 @@ impl ProviderReviewModel {
             .iter_mut()
             .filter(|check| check.job_id.as_deref() == Some(job_id))
             .for_each(|check| check.state = ReviewCheckState::Running);
+        self.row = self.build_pull_request_row();
     }
 
     pub fn end_rerun(&mut self, job_id: &str, delivered: bool) {
@@ -876,6 +877,7 @@ impl ProviderReviewModel {
                 .filter(|check| check.state == ReviewCheckState::Running)
                 .for_each(|check| check.state = ReviewCheckState::Failed);
         }
+        self.row = self.build_pull_request_row();
     }
 
     pub fn check_running(&self, job_id: &str) -> bool {
@@ -1533,15 +1535,17 @@ impl ProviderReviewModel {
         row.detail.state = Some(query_state(request.state));
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
-        let known = match self.checks_coverage {
-            ChecksCoverage::Complete => true,
-            ChecksCoverage::Partial => failed > 0,
-            ChecksCoverage::Unloaded => false,
-        };
-        row.detail.failed_checks = known.then_some(failed);
-        row.detail.ci = known.then(|| checks_ci(passed, failed, pending)).flatten();
-        row.detail.checks = known.then(|| copy::repo_pr_checks(passed, failed, pending));
-        row.detail.refresh_mergeability();
+        row.detail.checks_unknown = self.checks_coverage != ChecksCoverage::Complete;
+        if !row.detail.checks_unknown {
+            row.detail.failed_checks = Some(failed);
+            row.detail.ci = checks_ci(passed, failed, pending);
+            row.detail.checks = Some(copy::repo_pr_checks(passed, failed, pending));
+        } else {
+            row.detail.failed_checks = row.detail.failed_checks.max((failed > 0).then_some(failed));
+        }
+        if row.detail.conflicts.is_some() || row.detail.mergeability.is_some() {
+            row.detail.refresh_mergeability();
+        }
         Some(row)
     }
 

@@ -164,7 +164,15 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         check_page(Vec::new(), Some(NEXT_CURSOR.to_owned())),
     );
     let sidebar = partial.pull_request_row().expect("sidebar row");
-    assert_eq!(sidebar.detail.failed_checks, None);
-    assert_eq!(sidebar.detail.checks, None);
-    assert_eq!(sidebar.detail.ci, None);
+    assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
+    assert_eq!(
+        control_block(PullRequestControl::Merge, sidebar, &bar),
+        Some(copy::PR_ACTION_CHECKS_FAILING)
+    );
+    let unlisted = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
+    let unknown = opened(unlisted, &listed, check_page(Vec::new(), Some(NEXT_CURSOR.to_owned())));
+    assert_eq!(
+        control_block(PullRequestControl::Merge, unknown.pull_request_row().expect("row"), &bar),
+        Some(copy::PR_ACTION_CHECKS_UNKNOWN)
+    );
 }

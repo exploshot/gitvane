@@ -207,6 +207,8 @@ pub fn control_block(
                 Some(copy::PR_ACTION_DRAFT)
             } else if row.detail.failed_checks.is_some_and(|failed| failed > 0) {
                 Some(copy::PR_ACTION_CHECKS_FAILING)
+            } else if row.detail.checks_unknown {
+                Some(copy::PR_ACTION_CHECKS_UNKNOWN)
             } else {
                 None
             }

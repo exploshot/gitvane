@@ -530,6 +530,7 @@ pub struct PullRequestRowDetail {
     pub description: Option<String>,
     pub draft: bool,
     pub failed_checks: Option<i64>,
+    pub checks_unknown: bool,
     pub stack_designation: Option<String>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
@@ -540,6 +541,7 @@ pub struct PullRequestRowDetail {
 impl PullRequestRowDetail {
     pub fn refresh_mergeability(&mut self) {
         let blocked = self.draft
+            || self.checks_unknown
             || self.ci.as_ref().is_some_and(|ci| ci.tone == BadgeTone::Danger)
             || self.decision.as_ref().is_some_and(|decision| decision.tone == BadgeTone::Danger);
         self.mergeability = Some(mergeability_pill(self.conflicts, blocked));
@@ -557,7 +559,6 @@ impl PullRequestRowDetail {
 pub struct ReviewSummary {
     pub created: Option<String>,
     pub created_absolute: Option<String>,
-    pub mergeability: Option<MergeabilityView>,
     pub conflicts: Option<PullRequestMergeability>,
     pub labels: Option<Vec<LabelView>>,
     pub reviewers: Option<Vec<ReviewerView>>,
@@ -565,45 +566,17 @@ pub struct ReviewSummary {
     pub change: Option<RowChange>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MergeabilityView {
-    pub pill: PillView,
-    pub card: TooltipCard,
-}
-
 impl ReviewSummary {
     pub fn from_detail(detail: &PullRequestRowDetail) -> Self {
         Self {
             created: detail.created.clone(),
             created_absolute: detail.created_absolute.clone(),
-            mergeability: detail.mergeability.as_ref().map(|pill| MergeabilityView {
-                pill: pill.clone(),
-                card: mergeability_card(detail, pill),
-            }),
             conflicts: detail.conflicts,
             labels: detail.labels.clone(),
             reviewers: detail.reviewers.clone(),
             ci: detail.ci.clone(),
             change: detail.change,
         }
-    }
-}
-
-fn mergeability_card(detail: &PullRequestRowDetail, pill: &PillView) -> TooltipCard {
-    let mut card = TooltipCard::titled(pill.label.clone());
-    if detail.draft {
-        card = card.row(copy::REVIEW_MERGE_BLOCKER, copy::REVIEW_MERGE_BLOCKER_DRAFT);
-    }
-    if let Some(ci) = detail.ci.as_ref().filter(|ci| ci.tone == BadgeTone::Danger) {
-        let reason = match detail.failed_checks.filter(|failed| *failed > 0) {
-            Some(failed) => copy::review_merge_blocker_checks(failed),
-            None => ci.pill.label.clone(),
-        };
-        card = card.row(copy::REVIEW_MERGE_BLOCKER, reason);
-    }
-    match detail.decision.as_ref().filter(|pill| pill.tone == BadgeTone::Danger) {
-        Some(decision) => card.row(copy::REVIEW_MERGE_BLOCKER, decision.label.clone()),
-        None => card,
     }
 }
 
@@ -771,6 +744,7 @@ pub(super) fn row_detail(
             .map(|text| link_references(text, reference_urls)),
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
+        checks_unknown: false,
         stack_designation: gitvane_core::pull_requests::stack_designation(
             display.stack_name.as_deref(),
             display.stack_position,

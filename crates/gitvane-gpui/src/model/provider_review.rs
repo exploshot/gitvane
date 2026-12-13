@@ -1390,7 +1390,7 @@ impl ProviderReviewModel {
             }
         };
         let generation = self.diff.begin(&file.path);
-        Ok(Some(self.diff.apply(generation, Ok(vec![DiffFile::clone(&converted)]))))
+        Ok(Some(self.diff.apply_shared(generation, Ok(vec![converted]))))
     }
 
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {

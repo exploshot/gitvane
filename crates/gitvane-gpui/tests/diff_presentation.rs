@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gitvane_gpui::atoms::{gutter_background, line_background, line_bar, line_foreground};
 use gitvane_gpui::element_ids::{
@@ -211,7 +212,7 @@ fn replacements_pair_by_position_inside_a_hunk() {
 
 #[test]
 fn runs_tile_the_text_and_carry_syntax_and_change() {
-    let emphasis = Emphasis::highlighted("let a = 1;", Some(SyntaxLanguage::Rust), Some(4..5));
+    let emphasis = Emphasis::highlighted(Some(SyntaxLanguage::Rust), Some(4..5));
     let runs = text_runs("let a = 1;", &emphasis);
     assert!(runs.len() >= 4, "{runs:?}");
     assert_eq!(runs.first().map(|run| run.range.start), Some(0));
@@ -229,7 +230,7 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
         text_line(DiffLineOrigin::Deletion, 1, "let a = 1;"),
         text_line(DiffLineOrigin::Addition, 1, "let b = 1;"),
     ];
-    let files = vec![file("a.rs", vec![hunk(false, lines)])];
+    let files = vec![Arc::new(file("a.rs", vec![hunk(false, lines)]))];
     for layout in [DiffLayout::Unified, DiffLayout::Split] {
         let views: Vec<_> = flatten(&files, &[], layout, Anchoring::Staging)
             .into_iter()
@@ -241,7 +242,7 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
             .collect();
         assert_eq!(views.len(), 2);
         for view in views {
-            assert!(!view.emphasis.syntax.is_empty());
+            assert!(!view.emphasis.syntax("let b = 1;").is_empty());
             assert_eq!(view.emphasis.changed, Some(4..5));
         }
     }

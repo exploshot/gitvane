@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
     Anchoring, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, HunkAction,
@@ -95,7 +97,7 @@ fn failure() -> Error {
 
 #[test]
 fn unified_and_split_rows_map_the_same_hunk_differently() {
-    let files = vec![file(vec![mixed_hunk()])];
+    let files = vec![Arc::new(file(vec![mixed_hunk()]))];
     let unified = flatten(&files, &[], DiffLayout::Unified, Anchoring::Staging);
     let split = flatten(&files, &[], DiffLayout::Split, Anchoring::Staging);
     assert_eq!(unified.len(), 7, "file + hunk + 5 lines");

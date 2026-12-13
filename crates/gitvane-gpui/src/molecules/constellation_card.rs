@@ -143,7 +143,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
         let text = SharedString::from(diff_text(&line.content).into_owned());
-        let emphasis = Emphasis::highlighted(&text, language, None);
+        let emphasis = Emphasis::highlighted(language, None);
         let at = LineAnchor { file: props.index, hunk: CARD_RANGE_HUNK, index: position as u32 };
         let marked =
             props.review.range.marks(at, line.origin, line.old_lineno, line.new_lineno, None);

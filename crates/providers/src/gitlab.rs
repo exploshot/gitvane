@@ -73,12 +73,11 @@ const GITLAB_SORT_KEY: &str = "sort";
 const GITLAB_LABEL_DETAILS_KEY: &str = "with_labels_details";
 const GITLAB_LABEL_DETAILS_ENABLED: &str = "true";
 const GITLAB_SORT_ASCENDING: &str = "asc";
-const GITLAB_ORDER_BY_UPDATED_AT: &str = "updated_at";
+const GITLAB_UPDATED_AT_FIELD: &str = "updated_at";
 const GITLAB_SORT_DESCENDING: &str = "desc";
 const GITLAB_PER_PAGE_KEY: &str = "per_page";
 const GITLAB_NEWEST_NOTE_ONLY: &str = "1";
 const GITLAB_NOTES_PROBE_FIELD: &str = "notes";
-const GITLAB_NOTE_UPDATED_FIELD: &str = "updated_at";
 const GITLAB_SERVER_DATE_FIELD: &str = "Date";
 
 const GITLAB_WRITE_SCOPE: &str = "api";
@@ -1123,7 +1122,7 @@ impl GitlabAdapter {
         path.extend(["merge_requests".into(), positive_number(number)?, "notes".into()]);
         let query = [
             (GITLAB_PER_PAGE_KEY, GITLAB_NEWEST_NOTE_ONLY.to_owned()),
-            (GITLAB_ORDER_BY_KEY, GITLAB_ORDER_BY_UPDATED_AT.to_owned()),
+            (GITLAB_ORDER_BY_KEY, GITLAB_UPDATED_AT_FIELD.to_owned()),
             (GITLAB_SORT_KEY, GITLAB_SORT_DESCENDING.to_owned()),
         ];
         let (value, server_at) =
@@ -1131,11 +1130,8 @@ impl GitlabAdapter {
         let server_at = server_at.ok_or_else(|| wire::rejected(GITLAB_SERVER_DATE_FIELD))?;
         let newest_updated_at = wire::root_list(&value, GITLAB_NOTES_PROBE_FIELD)?
             .first()
-            .map(|note| Timestamp::from_field(note, GITLAB_NOTE_UPDATED_FIELD))
+            .map(|note| Timestamp::from_field(note, GITLAB_UPDATED_AT_FIELD))
             .transpose()?;
-        if newest_updated_at.as_ref().is_some_and(|newest| newest.epoch_seconds() > server_at) {
-            return Err(wire::rejected(GITLAB_NOTE_UPDATED_FIELD));
-        }
         Ok(NewestNoteProbe { newest_updated_at, server_at })
     }
 
@@ -1813,7 +1809,7 @@ pub fn parse_change_request(
             &path,
         )?,
         created_at: Timestamp::from_field(value, "created_at")?,
-        updated_at: Timestamp::from_field(value, "updated_at")?,
+        updated_at: Timestamp::from_field(value, GITLAB_UPDATED_AT_FIELD)?,
         native_stack: None,
     })
 }
@@ -1934,10 +1930,12 @@ pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
         anchor: comment_anchor(value)?,
     })
 }
+
 struct NewestNoteProbe {
     newest_updated_at: Option<Timestamp>,
     server_at: i64,
 }
+
 pub fn parse_discussion(value: &Value) -> Result<ReviewThread> {
     let notes = wire::list(value, "notes")?;
     if notes.is_empty() {
@@ -2019,7 +2017,7 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
     }
     let (status, conclusion) = check_state(value)?;
     let completed_at = match status {
-        CheckStatus::Completed => Timestamp::optional_from_field(value, "updated_at")?,
+        CheckStatus::Completed => Timestamp::optional_from_field(value, GITLAB_UPDATED_AT_FIELD)?,
         CheckStatus::Queued | CheckStatus::Running | CheckStatus::Manual => None,
     };
     let id = wire::count(value, "id")?.to_string();

@@ -28,7 +28,7 @@ const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "snapshot page cursor repeated";
 const SNAPSHOT_PAGE_LIMIT: &str = "snapshot page limit exceeded";
 const MAX_SNAPSHOT_PAGES: usize = 10_000;
 const SYNC_STEPS: u32 = 6;
-const CURSOR_OVERLAP_SECONDS: i64 = 120;
+pub const CURSOR_OVERLAP_SECONDS: i64 = 120;
 pub const THREAD_SWEEP_INTERVAL_SECONDS: i64 = 600;
 pub const SNAPSHOT_METADATA_ID: &str = "metadata";
 
@@ -117,8 +117,6 @@ pub trait DeltaSource: Send + Sync {
         &self,
         mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>>;
-
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>>;
 
     fn checks(
         &self,
@@ -234,10 +232,6 @@ impl DeltaSource for FallbackSource {
         mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
         self.delta(move |source| source.threads_since(mark.clone()))
-    }
-
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
-        Box::pin(self.route(|source| source.thread_ids()))
     }
 
     fn checks(
@@ -598,21 +592,9 @@ async fn refresh_threads(
     let sweep_due = state
         .swept_at
         .is_none_or(|swept_at| now.saturating_sub(swept_at) >= THREAD_SWEEP_INTERVAL_SECONDS);
-    let mut delta = source.threads_since(resume_mark(&state)).await?;
+    let mark = if sweep_due { None } else { resume_mark(&state) };
+    let mut delta = source.threads_since(mark).await?;
     delta.synced_head = manifest.head_oid.clone();
-    if sweep_due {
-        let listed: HashSet<String> = source.thread_ids().await?.into_iter().collect();
-        let stored: Vec<ProviderReviewComment> =
-            store.read_pull_request_snapshot_bodies(manifest.key.clone()).await?;
-        let upserted: HashSet<&str> =
-            delta.upserts.iter().map(|upsert| upsert.id.as_str()).collect();
-        delta.deletes.extend(
-            stored
-                .into_iter()
-                .map(|comment| comment.id)
-                .filter(|id| !listed.contains(id) && !upserted.contains(id.as_str())),
-        );
-    }
     commit_delta(store, &manifest.key, delta, sweep_due.then_some(now), sink).await
 }
 

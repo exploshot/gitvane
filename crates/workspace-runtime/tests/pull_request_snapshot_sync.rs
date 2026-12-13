@@ -18,10 +18,10 @@ use store::{
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
-    DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
-    SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
-    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
-    sync_pull_request_snapshot_reporting,
+    CURSOR_OVERLAP_SECONDS, DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture,
+    SnapshotMetadata, SnapshotPriority, THREAD_SWEEP_INTERVAL_SECONDS, open_pull_request_snapshot,
+    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    snapshot_delta, sync_pull_request_snapshot_reporting,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -47,6 +47,7 @@ struct FixtureSource {
     paged: bool,
     fail_on: Option<&'static str>,
     blobbed: bool,
+    thread_marks: Mutex<Vec<Option<i64>>>,
 }
 
 impl FixtureSource {
@@ -59,6 +60,7 @@ impl FixtureSource {
             paged: false,
             fail_on: None,
             blobbed: false,
+            thread_marks: Mutex::new(Vec::new()),
         }
     }
 
@@ -234,14 +236,11 @@ impl DeltaSource for FixtureSource {
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
         Box::pin(async move {
             self.record(format!("threads:{}", mark_since.is_some()))?;
+            self.thread_marks
+                .lock()
+                .expect("thread marks lock")
+                .push(mark_since.as_ref().map(|mark| mark.server_at));
             Ok(snapshot_delta("", vec![comment("c1")], mark(), mark_since.is_none()))
-        })
-    }
-
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
-        Box::pin(async move {
-            self.record("thread_ids".to_owned())?;
-            Ok(vec!["c1".to_owned()])
         })
     }
 
@@ -378,7 +377,6 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
             "metadata".to_owned(),
             format!("files:{FIRST_HEAD}"),
             "threads:false".to_owned(),
-            "thread_ids".to_owned(),
             format!("checks:{FIRST_HEAD}"),
             format!("commits:none:{FIRST_HEAD}"),
         ]
@@ -691,4 +689,42 @@ async fn interrupted_then_resumed_walk_at_a_moved_head_drops_files_absent_there(
     let paths: Vec<String> =
         stored_files(&store, &key).await.into_iter().map(|(path, _)| path).collect();
     assert_eq!(paths, PAGED_MOVED_FILES);
+}
+
+#[tokio::test]
+async fn thread_sweep_tick_bypasses_the_incremental_mark_so_resolve_state_is_refreshed() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    let source = FixtureSource::new(None);
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + 1).await.expect("early sync");
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + THREAD_SWEEP_INTERVAL_SECONDS)
+        .await
+        .expect("sweep sync");
+
+    let thread_calls: Vec<String> =
+        source.calls().into_iter().filter(|call| call.starts_with("threads:")).collect();
+    assert_eq!(thread_calls, ["threads:false", "threads:true", "threads:false"]);
+}
+
+#[tokio::test]
+async fn resumed_thread_mark_keeps_the_overlap_behind_the_stored_server_date() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    let source = FixtureSource::new(None);
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + 1).await.expect("second sync");
+
+    let marks = source.thread_marks.lock().expect("thread marks lock").clone();
+    assert_eq!(marks, [None, Some(SYNCED_AT - CURSOR_OVERLAP_SECONDS)]);
 }

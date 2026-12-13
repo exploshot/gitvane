@@ -126,10 +126,6 @@ impl DeltaSource for CompleteSource {
         Box::pin(async { Ok(snapshot_delta("", Vec::new(), server_mark(), true)) })
     }
 
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
     fn checks(
         &self,
         head_oid: String,
@@ -226,10 +222,6 @@ impl DeltaSource for UnusedSource {
         &self,
         _mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
-        unused()
-    }
-
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
         unused()
     }
 

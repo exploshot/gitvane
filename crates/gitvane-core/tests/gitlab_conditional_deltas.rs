@@ -24,18 +24,26 @@ const SERVER_DATE: &str = "Fri, 11 Dec 2026 12:00:00 GMT";
 const SERVER_DATE_SECONDS: i64 = 1_796_990_400;
 const NOTES_PATH: &str = "/api/v4/projects/42/merge_requests/7/notes";
 const DISCUSSIONS_PATH: &str = "/api/v4/projects/42/merge_requests/7/discussions";
-const ORDERED_BY_UPDATE_NEWEST_FIRST: &str = "order_by=updated_at";
+const ORDERED_BY_UPDATED_AT: &str = "order_by=updated_at";
 const NEWEST_FIRST: &str = "sort=desc";
 const ONE_NOTE: &str = "per_page=1";
+const SAME_SECOND_NOTE_AT: &str = "2026-12-11T12:00:00Z";
+const SKEWED_NOTE_AT: &str = "2026-12-11T12:00:05Z";
+const RESUME_OVERLAP_SECONDS: i64 = 120;
 const DATE_HEADER: &str = "date";
 
 struct GitlabTransport {
     requests: Mutex<Vec<String>>,
+    newest_note_at: &'static str,
 }
 
 impl GitlabTransport {
     fn new() -> Arc<Self> {
-        Arc::new(Self { requests: Mutex::new(Vec::new()) })
+        Self::with_newest_note_at(NEWEST_NOTE_AT)
+    }
+
+    fn with_newest_note_at(newest_note_at: &'static str) -> Arc<Self> {
+        Arc::new(Self { requests: Mutex::new(Vec::new()), newest_note_at })
     }
 
     fn requested(&self) -> Vec<String> {
@@ -52,7 +60,8 @@ impl HttpTransport for GitlabTransport {
                 request.url().query().map(str::to_owned).unwrap_or_default()
             ));
             let payload: Value = if path == NOTES_PATH {
-                json!([{"id": 3, "updated_at": NEWEST_NOTE_AT, "created_at": NEWEST_NOTE_AT}])
+                json!([{
+                    "id": 3, "updated_at": self.newest_note_at, "created_at": self.newest_note_at}])
             } else if path == DISCUSSIONS_PATH {
                 json!([{"id": "d1", "notes": [{
                     "id": 3, "body": "text", "created_at": NEWEST_NOTE_AT,
@@ -125,7 +134,7 @@ async fn a_gitlab_thread_delta_after_the_newest_note_is_not_modified_without_lis
     let requested = transport.requested();
     assert_eq!(requested.len(), 1);
     assert!(requested[0].starts_with(NOTES_PATH));
-    for parameter in [ORDERED_BY_UPDATE_NEWEST_FIRST, NEWEST_FIRST, ONE_NOTE] {
+    for parameter in [ORDERED_BY_UPDATED_AT, NEWEST_FIRST, ONE_NOTE] {
         assert!(requested[0].contains(parameter));
     }
 }
@@ -153,4 +162,37 @@ async fn a_gitlab_thread_delta_before_the_newest_note_lists_the_discussions() {
     let requested = transport.requested();
     assert_eq!(requested.len(), 2);
     assert!(requested[1].starts_with(DISCUSSIONS_PATH));
+}
+
+async fn fetch_since(transport: Arc<GitlabTransport>, since: i64) -> ConditionalFetch<usize> {
+    let (adapter, repository) = adapter(transport);
+    match adapter
+        .comments_if_changed(&repository, NUMBER, PageCursor::First, Some(since), None)
+        .await
+        .unwrap()
+    {
+        ConditionalFetch::NotModified { server_at } => ConditionalFetch::NotModified { server_at },
+        ConditionalFetch::Fresh { value, validator, server_at } => {
+            ConditionalFetch::Fresh { value: value.items.len(), validator, server_at }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_gitlab_note_in_the_same_second_as_the_probe_date_is_listed_on_the_next_sync() {
+    let transport = GitlabTransport::with_newest_note_at(SAME_SECOND_NOTE_AT);
+
+    let resumed = fetch_since(transport, SERVER_DATE_SECONDS - RESUME_OVERLAP_SECONDS).await;
+
+    assert!(matches!(resumed, ConditionalFetch::Fresh { value: 1, .. }));
+}
+
+#[tokio::test]
+async fn a_gitlab_note_newer_than_the_server_date_is_listed_instead_of_rejected() {
+    let transport = GitlabTransport::with_newest_note_at(SKEWED_NOTE_AT);
+
+    let fetched = fetch_since(transport.clone(), SERVER_DATE_SECONDS).await;
+
+    assert!(matches!(fetched, ConditionalFetch::Fresh { value: 1, .. }));
+    assert_eq!(transport.requested().len(), 2);
 }

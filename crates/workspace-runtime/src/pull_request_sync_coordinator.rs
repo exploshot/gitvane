@@ -364,6 +364,7 @@ impl PullRequestSyncCoordinator {
     ) -> Result<HashSet<PullRequestSnapshotKey>, Error> {
         let state = self.locked()?;
         let mut open: HashSet<PullRequestSnapshotKey> = state.running.keys().cloned().collect();
+        open.extend(state.queued.iter().cloned());
         open.extend(state.visible.clone());
         open.insert(syncing.clone());
         Ok(open)

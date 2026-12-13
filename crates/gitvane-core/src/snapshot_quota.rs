@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use shared_errors::Error;
@@ -10,6 +10,7 @@ const REPOSITORY_NOT_CACHED: &str =
 const ACCOUNT_TABLE: &str = "provider_account";
 const REPOSITORY_TABLE: &str = "provider_repository";
 const SHARING_MISSING: &str = "snapshot repository is missing from the sharing count";
+const PLANNED_SNAPSHOT_MISSING: &str = "planned eviction is missing from the footprints";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct PullRequestSnapshotUsage {
@@ -214,6 +215,8 @@ pub async fn enforce_with_budget(
             opened_at: manifest.opened_at,
         });
     }
+    let opened_at: HashMap<PullRequestSnapshotKey, i64> =
+        footprints.iter().map(|footprint| (footprint.key.clone(), footprint.opened_at)).collect();
     let eviction = plan_eviction(&footprints, &sandboxes, open, budget_bytes)?;
     for repository in &eviction.repositories {
         let repository = repository.clone();
@@ -223,7 +226,11 @@ pub async fn enforce_with_budget(
         .await?;
     }
     for key in &eviction.snapshots {
-        store.delete_pull_request_snapshot(key.clone()).await?;
+        let planned_opened_at = opened_at
+            .get(key)
+            .copied()
+            .ok_or_else(|| Error::Validation { reason: PLANNED_SNAPSHOT_MISSING.to_owned() })?;
+        store.evict_pull_request_snapshot(key.clone(), planned_opened_at).await?;
     }
     if eviction.remaining_bytes > budget_bytes {
         return Err(over_budget(eviction.remaining_bytes, budget_bytes));

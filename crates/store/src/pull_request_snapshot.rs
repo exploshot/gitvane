@@ -10,6 +10,13 @@ use crate::engine::{
     Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotEvictionOutcome {
+    Evicted,
+    AlreadyEvicted,
+    Protected,
+}
+
 pub const PULL_REQUEST_SNAPSHOT_TABLE: &str = "pull_request_snapshot_manifests";
 const NEGATIVE_PINNED_AT: &str = "pinned_at must not be negative";
 const NOT_CACHED: &str = "pull request snapshot is not cached";
@@ -94,22 +101,27 @@ impl SqlStore {
         })
     }
 
-    pub async fn delete_pull_request_snapshot(&self, key: PullRequestSnapshotKey) -> Result<()> {
+    pub async fn evict_pull_request_snapshot(
+        &self,
+        key: PullRequestSnapshotKey,
+        planned_opened_at: i64,
+    ) -> Result<SnapshotEvictionOutcome> {
         require_repository(&key.provider_repository_id)?;
         self.durable().commit_optimistic(|snapshot| {
             let record_key = manifest_key(&key);
-            let existing = snapshot
-                .get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
-                .ok_or_else(|| Error::RecordNotFound {
-                    table: PULL_REQUEST_SNAPSHOT_TABLE,
-                    detail: NOT_CACHED.to_owned(),
-                })?;
+            let Some(existing) = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
+            else {
+                return Ok((WriteSet::new(), SnapshotEvictionOutcome::AlreadyEvicted));
+            };
+            if existing.value.pinned || existing.value.opened_at != planned_opened_at {
+                return Ok((WriteSet::new(), SnapshotEvictionOutcome::Protected));
+            }
             let mut writes = WriteSet::new();
             for keyspace in body_keyspaces() {
                 writes.delete_prefix(keyspace, &record_key)?;
             }
             writes.delete_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key, existing.version)?;
-            Ok((writes, ()))
+            Ok((writes, SnapshotEvictionOutcome::Evicted))
         })
     }
 

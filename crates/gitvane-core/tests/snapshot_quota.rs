@@ -165,3 +165,46 @@ async fn enforcement_deletes_the_oldest_unprotected_snapshot_from_the_store() {
     ));
     assert!(cached(&sql, &repository, OPEN_NUMBER).await);
 }
+
+fn snapshot_key(repository: &str, number: u64) -> PullRequestSnapshotKey {
+    PullRequestSnapshotKey { provider_repository_id: repository.to_owned(), number }
+}
+
+#[tokio::test]
+async fn eviction_skips_a_snapshot_pinned_after_planning_and_tolerates_a_removed_one() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let repository = seed_snapshots(
+        &sql,
+        [
+            (PINNED_NUMBER, false, 1),
+            (OPEN_NUMBER, false, 1),
+            (OLDEST_NUMBER, false, 2),
+            (NEWER_NUMBER, false, 3),
+        ],
+    )
+    .await;
+    let planned_opened_at = 1;
+    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, PINNED_NUMBER), true)
+        .await
+        .expect("pin after planning");
+
+    let protected = sql
+        .evict_pull_request_snapshot(snapshot_key(&repository, PINNED_NUMBER), planned_opened_at)
+        .await
+        .expect("evict pinned");
+    let evicted = sql
+        .evict_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), planned_opened_at)
+        .await
+        .expect("evict");
+    let repeated = sql
+        .evict_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), planned_opened_at)
+        .await
+        .expect("evict twice");
+
+    assert_eq!(protected, store::SnapshotEvictionOutcome::Protected);
+    assert_eq!(evicted, store::SnapshotEvictionOutcome::Evicted);
+    assert_eq!(repeated, store::SnapshotEvictionOutcome::AlreadyEvicted);
+    assert!(cached(&sql, &repository, PINNED_NUMBER).await);
+    assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
+}

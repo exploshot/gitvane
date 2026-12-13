@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    action_click, avatar, badge, caps_title, icon_button, label_badge, markdown_text, meta_text,
-    muted_text, press, surface,
+    action_click, avatar, badge, caps_title, icon_button, label_badge, meta_text, muted_text,
+    press, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -235,9 +235,7 @@ fn sections(
             );
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,
-                div()
-                    .type_primary()
-                    .child(images.wrap(markdown_text(REPO_PR_DESCRIPTION_ID, text))),
+                div().type_primary().child(images.wrap(REPO_PR_DESCRIPTION_ID, text)),
             )
         }),
     ]

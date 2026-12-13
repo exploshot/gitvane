@@ -9,9 +9,8 @@ use gpui::{
 use super::commit_graph::CardHover;
 use crate::atoms::{
     ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, TooltipExt, action_click,
-    back_action, badge, control_button, heading, icon, markdown_text, meta_text, mono_text,
-    muted_text, press, press_if, scrolled_rows, side_card, skeleton_line, surface, text_action,
-    virtual_list,
+    back_action, badge, control_button, heading, icon, meta_text, mono_text, muted_text, press,
+    press_if, scrolled_rows, side_card, skeleton_line, surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -653,20 +652,27 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
     v_flex()
         .gap_1()
         .child(div().flex().items_center().justify_between().child(caption).children(toggle))
-        .child(side_card().px(px(theme::SPACE_12_PX)).py(px(theme::SPACE_10_PX)).child(
-            clamped_content(
-                div().type_primary().child(
-                    header.images.clone().wrap(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
+        .child(
+            side_card().px(px(theme::SPACE_12_PX)).py(px(theme::SPACE_10_PX)).child(
+                clamped_content(
+                    div()
+                        .type_primary()
+                        .child(header.images.clone().wrap(REVIEW_DESCRIPTION_ID, text.clone())),
+                    ElementId::from(format!(
+                        "{REVIEW_DESCRIPTION_OVERFLOW_ID}-{}",
+                        header.head_oid
+                    )),
+                    header.description_overflows,
+                    header.description_expanded,
+                    {
+                        let on_action = Rc::clone(on_action);
+                        move |overflows, cx| {
+                            on_action(ReviewAction::DescriptionOverflow(overflows), cx)
+                        }
+                    },
                 ),
-                ElementId::from(format!("{REVIEW_DESCRIPTION_OVERFLOW_ID}-{}", header.head_oid)),
-                header.description_overflows,
-                header.description_expanded,
-                {
-                    let on_action = Rc::clone(on_action);
-                    move |overflows, cx| on_action(ReviewAction::DescriptionOverflow(overflows), cx)
-                },
             ),
-        ))
+        )
 }
 
 fn files_row(count: u64, totals: Option<LineCounts>) -> Div {

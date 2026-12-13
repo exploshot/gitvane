@@ -73,6 +73,13 @@ const GITLAB_SORT_KEY: &str = "sort";
 const GITLAB_LABEL_DETAILS_KEY: &str = "with_labels_details";
 const GITLAB_LABEL_DETAILS_ENABLED: &str = "true";
 const GITLAB_SORT_ASCENDING: &str = "asc";
+const GITLAB_ORDER_BY_UPDATED_AT: &str = "updated_at";
+const GITLAB_SORT_DESCENDING: &str = "desc";
+const GITLAB_PER_PAGE_KEY: &str = "per_page";
+const GITLAB_NEWEST_NOTE_ONLY: &str = "1";
+const GITLAB_NOTES_PROBE_FIELD: &str = "notes";
+const GITLAB_NOTE_UPDATED_FIELD: &str = "updated_at";
+const GITLAB_SERVER_DATE_FIELD: &str = "Date";
 
 const GITLAB_WRITE_SCOPE: &str = "api";
 const TOKEN_SELF_PATH: [&str; 2] = ["personal_access_tokens", "self"];
@@ -804,7 +811,7 @@ impl GitlabAdapter {
     }
 
     pub async fn authenticated_user(&self) -> Result<AuthenticatedUser> {
-        let (value, server_unix_seconds) = self.client.get_with_server_date(&["user"]).await?;
+        let (value, server_unix_seconds) = self.client.get_with_server_date(&["user"], &[]).await?;
         verify_account_value(&value, self.scope())?;
         Ok(AuthenticatedUser { username: wire::text(&value, "username")?, server_unix_seconds })
     }
@@ -1082,6 +1089,54 @@ impl GitlabAdapter {
             .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
             .await?
             .try_map(|page| map_page(page, parse_discussion))
+    }
+
+    pub async fn discussions_since(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+        since: Option<&Timestamp>,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<ReviewThread>>> {
+        if let Some(since) = since
+            && cursor == PageCursor::First
+        {
+            let probe = self.newest_note_probe(repository, number).await?;
+            if probe
+                .newest_updated_at
+                .as_ref()
+                .is_none_or(|newest| newest.is_unchanged_since(since))
+            {
+                return Ok(ConditionalFetch::NotModified { server_at: Some(probe.server_at) });
+            }
+        }
+        self.discussions_if_changed(repository, number, cursor, validator).await
+    }
+
+    async fn newest_note_probe(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<NewestNoteProbe> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?, "notes".into()]);
+        let query = [
+            (GITLAB_PER_PAGE_KEY, GITLAB_NEWEST_NOTE_ONLY.to_owned()),
+            (GITLAB_ORDER_BY_KEY, GITLAB_ORDER_BY_UPDATED_AT.to_owned()),
+            (GITLAB_SORT_KEY, GITLAB_SORT_DESCENDING.to_owned()),
+        ];
+        let (value, server_at) =
+            self.client.get_with_server_date(&borrow_path(&path), &query).await?;
+        let server_at = server_at.ok_or_else(|| wire::rejected(GITLAB_SERVER_DATE_FIELD))?;
+        let newest_updated_at = wire::root_list(&value, GITLAB_NOTES_PROBE_FIELD)?
+            .first()
+            .map(|note| Timestamp::from_field(note, GITLAB_NOTE_UPDATED_FIELD))
+            .transpose()?;
+        if newest_updated_at.as_ref().is_some_and(|newest| newest.epoch_seconds() > server_at) {
+            return Err(wire::rejected(GITLAB_NOTE_UPDATED_FIELD));
+        }
+        Ok(NewestNoteProbe { newest_updated_at, server_at })
     }
 
     fn discussions_path(
@@ -1878,6 +1933,10 @@ pub fn parse_comment(value: &Value) -> Result<ReviewComment> {
         created_at: Timestamp::from_field(value, "created_at")?,
         anchor: comment_anchor(value)?,
     })
+}
+struct NewestNoteProbe {
+    newest_updated_at: Option<Timestamp>,
+    server_at: i64,
 }
 pub fn parse_discussion(value: &Value) -> Result<ReviewThread> {
     let notes = wire::list(value, "notes")?;

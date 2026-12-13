@@ -635,13 +635,13 @@ impl Adapter {
         since: Option<i64>,
         validator: Option<&str>,
     ) -> Result<ConditionalFetch<ProviderCommentPage>, Error> {
+        let since = since.map(Timestamp::from_epoch_seconds).transpose()?;
         match self {
             Self::GitHub(adapter) => {
-                let since = since.map(Timestamp::from_epoch_seconds).transpose()?;
                 github_comment_delta(adapter, repository, number, cursor, since.as_ref()).await
             }
             Self::GitLab(adapter) => adapter
-                .discussions_if_changed(repository, number, cursor, validator)
+                .discussions_since(repository, number, cursor, since.as_ref(), validator)
                 .await?
                 .try_map(gitlab_comment_page),
         }

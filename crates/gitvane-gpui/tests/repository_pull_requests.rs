@@ -56,6 +56,7 @@ const PARENT_NUMBER: i32 = 500;
 const PARENT_BRANCH: &str = "parent-branch";
 const PARENT_AUTHOR: &str = "parent-author";
 const REREQUESTED_REVIEWER: &str = "reviewer";
+const BLOCKING_REVIEWER: &str = "blocker";
 const REVIEW_REQUIRED_QUERY: &str = "review:required";
 const REJECTED_NUMBERS: [i32; 2] = [0, -3];
 
@@ -574,4 +575,32 @@ fn a_re_requested_review_after_changes_requested_is_review_required() {
     };
     assert_eq!(view.row(FIRST_KEY).expect("re-requested row").facts.review, ReviewBucket::Required);
     assert_eq!(view.visible(model.filter()).len(), 1);
+
+    let RepositoryPullRequests::Linked(mut blocked) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    blocked.page.items[0].review_decision = Some(PrReviewDecision::ChangesRequested);
+    blocked.page.items[0].display.reviewers = Some(vec![
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: BLOCKING_REVIEWER.to_owned(),
+            avatar_url: None,
+            state: Some(PullRequestReviewerDisplayState::ChangesRequested),
+        },
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: REREQUESTED_REVIEWER.to_owned(),
+            avatar_url: None,
+            state: Some(PullRequestReviewerDisplayState::Requested),
+        },
+    ]);
+    let mut blocked_model = RepositoryPullRequestsModel::default();
+    load(&mut blocked_model, &RepositoryPullRequests::Linked(blocked));
+    let Some(RepositoryPullRequestsBody::Linked(blocked_view)) = blocked_model.body() else {
+        panic!("linked body");
+    };
+    assert_eq!(
+        blocked_view.row(FIRST_KEY).expect("blocked row").facts.review,
+        ReviewBucket::Changes
+    );
 }

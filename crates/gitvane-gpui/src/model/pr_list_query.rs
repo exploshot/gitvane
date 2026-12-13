@@ -206,7 +206,9 @@ impl ReviewBucket {
         match decision {
             Some(PrReviewDecision::Approved) => Self::Approved,
             Some(PrReviewDecision::ChangesRequested)
-                if reviewer_states.iter().copied().any(is_requested) =>
+                if !reviewer_states
+                    .contains(&Some(PullRequestReviewerDisplayState::ChangesRequested))
+                    && reviewer_states.iter().copied().any(is_requested) =>
             {
                 Self::Required
             }

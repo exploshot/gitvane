@@ -50,6 +50,12 @@ class LaneOptionTests(unittest.TestCase):
                      '--run-id=fixture', *LANE_ARGUMENTS]
         gate.canonical_verify_command(canonical, fast=True)
 
+    def test_verify_accepts_the_verify_minutes_budget_after_the_sizing_options(self):
+        sizing = ['--cargo-jobs=4', '--lane-concurrency=2', '--verify-minutes=60']
+        validate(['--run-id=fixture', *sizing])
+        canonical = [*BASE, 'verify', '--source=.', '--run-id=fixture', *sizing]
+        gate.canonical_verify_command(canonical)
+
     def test_verify_refuses_repeated_unknown_and_misplaced_lane_options(self):
         refused = (
             ['--run-id=fixture', *LANE_ARGUMENTS, '--lane-package=agents'],

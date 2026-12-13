@@ -117,7 +117,7 @@ pub const PULL_REQUEST_ISSUE_LINKS: Keyspace<Vec<String>> =
 pub const PULL_REQUEST_SNAPSHOT_MANIFESTS: Keyspace<PullRequestSnapshotManifest> = Keyspace::new(
     "durable.pull_request_snapshot_manifests",
     &[0x34, 0x02],
-    1,
+    2,
     DurabilityClass::Synced,
 );
 

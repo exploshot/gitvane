@@ -15,7 +15,7 @@ override parse-silence = $(if $(filter file,$(origin GATE_SILENCE_SECONDS)),$(va
 override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-recipe --silence-seconds $(call shell-quote,$(parse-silence)) --
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES VERIFY_REPORT_ALL
+override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL
 override DAGGER_SETTINGS := $(if $(wildcard .git $(DAGGER_ENV_FILES)),$(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 tools/ci/read_dagger_var.py --settings $(DAGGER_SETTING_NAMES) -- $(DAGGER_ENV_FILES))))
 override read-dagger-var = $(patsubst $(1)=%,%,$(filter $(1)=%,$(DAGGER_SETTINGS)))
 override GATE_PATH_RESULT :=
@@ -80,13 +80,16 @@ TE_GATE_LOCK_WAIT ?= 0
 export TE_GATE_LOCK_WAIT
 override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)
 override GATE_LANES := $(call read-dagger-var,GATE_LANES)
+override digits-only = $(if $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1))))))))))),,x)
+override positive-integer = $(and $(filter 1,$(words $(1))),$(filter-out 0%,$(1)),$(call digits-only,$(1)))
+override GATE_VERIFY_MINUTES := $(if $(filter command line,$(origin GATE_VERIFY_MINUTES)),$(if $(call positive-integer,$(GATE_VERIFY_MINUTES)),$(GATE_VERIFY_MINUTES),__INVALID_DAGGER_VAR__),$(call read-dagger-var,GATE_VERIFY_MINUTES))
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
 override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 override LANE_PACKAGE := $(LANE_PACKAGE)
 override LANE_TESTS := $(LANE_TESTS)
 override GATE_LANE_ARGS = $(if $(or $(LANE_PACKAGE),$(LANE_TESTS)),$(if $(and $(LANE_PACKAGE),$(LANE_TESTS)),--lane-package=$(call shell-quote,$(LANE_PACKAGE)) --lane-tests=$(call shell-quote,$(LANE_TESTS)),$(error LANE_PACKAGE and LANE_TESTS must be set together)),)
-override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
-ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
+override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",) $(if $(GATE_VERIFY_MINUTES),--verify-minutes=$(call shell-quote,$(GATE_VERIFY_MINUTES)),)
+ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(GATE_VERIFY_MINUTES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
 $(error Invalid .env.dagger assignment)
 endif
 ifneq ($(filter __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)

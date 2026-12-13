@@ -12,14 +12,16 @@ use crate::github::{
     GithubAdapter, borrow_path, login_or_ghost, page_query, parse_review, positive_number,
 };
 use crate::github_graphql::{
-    PullRequestReviewThreads, ReviewThreadComments, pull_request_review_threads,
-    review_thread_comments,
+    PullRequestConversationProbe, PullRequestReviewThreads, ReviewThreadComments,
+    pull_request_conversation_probe, pull_request_review_threads, review_thread_comments,
 };
 use crate::github_review_comment::{
     GithubCommentDetail, GithubReviewComment, GithubReviewThread, RawThread, raw_comment,
 };
+use crate::transport::headers::server_date_seconds;
 use crate::transport::{
-    GitHubReviewThreadsRequest, GitHubThreadCommentsRequest, pagination::PageCursor,
+    GitHubConversationProbeRequest, GitHubReviewThreadsRequest, GitHubThreadCommentsRequest,
+    pagination::PageCursor,
 };
 use crate::wire;
 
@@ -29,6 +31,8 @@ const THREAD_COMMENTS_SUBJECT: &str = "review thread comments";
 const CONVERSATION_PAGES_SUBJECT: &str = "conversation pages";
 const THREAD_NODE_FIELD: &str = "thread";
 const PENDING_REVIEW_FIELD: &str = "pending review";
+const PULL_REQUEST_UPDATED_FIELD: &str = "pullRequest.updatedAt";
+const SERVER_DATE_FIELD: &str = "Date";
 
 fn truncated(subject: &'static str, retrieved: usize) -> Error {
     Error::ProviderConversationTruncated { subject, retrieved }
@@ -42,7 +46,72 @@ pub struct GithubConversation {
     pub issue_comments: Vec<GithubReviewComment>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubConversationDelta {
+    pub conversation: GithubConversation,
+    pub server_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GithubConversationChange {
+    Unchanged { server_at: i64 },
+    Changed(Box<GithubConversationDelta>),
+}
+
+struct ConversationProbe {
+    updated_at: Timestamp,
+    server_at: i64,
+}
+
 impl GithubAdapter {
+    pub async fn conversation_since(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+        since: Option<&Timestamp>,
+    ) -> Result<GithubConversationChange> {
+        let probe = self.conversation_probe(repository, number).await?;
+        if since.is_some_and(|since| probe.updated_at.epoch_seconds() <= since.epoch_seconds()) {
+            return Ok(GithubConversationChange::Unchanged { server_at: probe.server_at });
+        }
+        let conversation = self.conversation(repository, number).await?;
+        Ok(GithubConversationChange::Changed(Box::new(GithubConversationDelta {
+            conversation,
+            server_at: probe.server_at,
+        })))
+    }
+
+    async fn conversation_probe(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ConversationProbe> {
+        let (owner, name) = repository.locator().require_flat()?;
+        let request = GitHubConversationProbeRequest::new(owner, name, number)?;
+        let response = self
+            .client()
+            .execute_github_response::<PullRequestConversationProbe>(request.variables())
+            .await?;
+        let server_at = server_date_seconds(&response.headers)?
+            .ok_or_else(|| wire::rejected(SERVER_DATE_FIELD))?;
+        let (data, _) = response.into_data::<pull_request_conversation_probe::ResponseData>()?;
+        let found = data.repository.ok_or_else(|| wire::rejected("repository"))?;
+        let database_id = found.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
+        let database_id = u64::try_from(database_id).map_err(|_| wire::rejected("databaseId"))?;
+        if RemoteRepositoryId::from_number(database_id) != *repository.remote_id() {
+            return Err(wire::rejected("repository.databaseId"));
+        }
+        let pull_request = found.pull_request.ok_or_else(|| wire::rejected("pullRequest"))?;
+        if u64::try_from(pull_request.number).ok() != Some(number) {
+            return Err(wire::rejected("pullRequest.number"));
+        }
+        let updated_at = Timestamp::parse(&pull_request.updated_at, PULL_REQUEST_UPDATED_FIELD)?;
+        if updated_at.epoch_seconds() > server_at {
+            return Err(wire::rejected(PULL_REQUEST_UPDATED_FIELD));
+        }
+        Ok(ConversationProbe { updated_at, server_at })
+    }
+
     pub async fn conversation(
         &self,
         repository: &RepositoryIdentity,

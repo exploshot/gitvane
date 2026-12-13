@@ -81,7 +81,9 @@ use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
+use tokio::sync::broadcast;
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
+use workspace_runtime::pull_request_sync_coordinator::{ProviderState, SaasState, SyncEvent};
 use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
 const DASHBOARD_TABS: usize = 1;
@@ -424,8 +426,41 @@ impl AppShell {
         if let Some(remote) = runtime.remote() {
             self.watch_remote_health(remote.subscribe_repository_events(), cx);
         }
+        if let Some(events) = runtime.subscribe_sync_events() {
+            self.watch_sync_faults(events, runtime.clone(), cx);
+        }
         self.repository_runtime = Some(runtime);
         self
+    }
+
+    fn watch_sync_faults(
+        &self,
+        mut events: broadcast::Receiver<SyncEvent>,
+        runtime: RepositoryRuntime,
+        cx: &mut Context<Self>,
+    ) {
+        let messages = self.messages.clone();
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                match events.recv().await {
+                    Ok(event) => announce_sync_event(&messages, event, cx),
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        match runtime.sync_state_events() {
+                            Ok(states) => {
+                                for state in states {
+                                    announce_sync_event(&messages, state, cx);
+                                }
+                            }
+                            Err(error) => messages.update(cx, |messages, cx| {
+                                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+                            }),
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        })
+        .detach();
     }
 
     fn watch_remote_health(&self, repository_events: RepositoryEvents, cx: &mut Context<Self>) {
@@ -2811,5 +2846,52 @@ impl AppShell {
 
     pub fn qa_open_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
         self.select_page(page, cx);
+    }
+}
+
+fn provider_state_notice(state: ProviderState) -> Option<&'static str> {
+    match state {
+        ProviderState::Ok => None,
+        ProviderState::RateLimited => Some(copy::REVIEW_SYNC_RATE_LIMITED),
+        ProviderState::Offline => Some(copy::REVIEW_SYNC_OFFLINE),
+    }
+}
+
+fn saas_state_notice(state: SaasState) -> Option<&'static str> {
+    match state {
+        SaasState::Ok => None,
+        SaasState::Down => Some(copy::REVIEW_SYNC_SAAS_DOWN),
+        SaasState::Disabled => Some(copy::REVIEW_SYNC_SAAS_DISABLED),
+    }
+}
+
+fn announce_sync_event(messages: &Entity<MessageCentre>, event: SyncEvent, cx: &mut AsyncApp) {
+    match event {
+        SyncEvent::Fault { reason } => {
+            let error = Error::Validation { reason };
+            messages.update(cx, |messages, cx| {
+                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+            });
+        }
+        SyncEvent::ListItemFailed { key, error } => {
+            messages.update(cx, |messages, cx| {
+                messages.push_error(copy::review_list_item_sync_failed(key.number), &error, cx)
+            });
+        }
+        SyncEvent::ProviderState(state) => {
+            notify_sync_state(messages, provider_state_notice(state), cx)
+        }
+        SyncEvent::SaasState(state) => notify_sync_state(messages, saas_state_notice(state), cx),
+        _ => {}
+    }
+}
+
+fn notify_sync_state(
+    messages: &Entity<MessageCentre>,
+    notice: Option<&'static str>,
+    cx: &mut AsyncApp,
+) {
+    if let Some(notice) = notice {
+        messages.update(cx, |messages, cx| messages.push_warning(notice, cx));
     }
 }

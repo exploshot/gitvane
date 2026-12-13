@@ -88,7 +88,7 @@ const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_REFUSAL: &str = "staged tree reaches the maximum depth";
-const REMOVE_OPERATION: &str = "remove";
+pub(crate) const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 pub(crate) const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
@@ -1559,7 +1559,7 @@ pub(crate) fn nested_repository_at(path: &Path) -> Result<bool, Error> {
     Ok(head && objects && refs)
 }
 
-fn unignored_nested_repository(
+pub(crate) fn unignored_nested_repository(
     repo: &Repository,
     checkout: &Path,
     absorbed: &HashSet<PathBuf>,
@@ -1772,7 +1772,10 @@ fn remove_worktree_internal(
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
         let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
         if nested {
-            return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
+            return Err(worktree_err(
+                REMOVE_OPERATION,
+                &format!("{NESTED_REPOSITORY_BLOCKER}: {}", checkout.display()),
+            ));
         }
         if modified + untracked > 0 {
             return Err(Error::WorktreeRemoveDirtyCounts {
@@ -5521,7 +5524,7 @@ fn prune_error(error: impl std::fmt::Display) -> Error {
     worktree_err(PRUNE_OPERATION, &error.to_string())
 }
 
-fn remove_error(error: impl std::fmt::Display) -> Error {
+pub(crate) fn remove_error(error: impl std::fmt::Display) -> Error {
     worktree_err(REMOVE_OPERATION, &error.to_string())
 }
 

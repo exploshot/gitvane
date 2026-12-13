@@ -361,7 +361,6 @@ impl SettingsView {
             return;
         };
         if self.snapshot_usage_loading
-            || self.snapshot_usage.is_some()
             || self.model.page().selected != Some(SettingCategory::Performance)
         {
             return;

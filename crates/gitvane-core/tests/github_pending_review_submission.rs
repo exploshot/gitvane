@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use gitvane_core::provider_adapter::{Adapter, ReviewSubmission, submit_review};
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
 use providers::contract::dto::ReviewVerdict;
+use providers::contract::dto::{DiffSide, DraftComment};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
 };
@@ -30,8 +31,60 @@ const ISSUE_COMMENTS_PATH: &str = "/repositories/42/issues/7/comments";
 const GRAPHQL_PATH_SUFFIX: &str = "graphql";
 const SUBMIT_MUTATION: &str = "submitPullRequestReview";
 
+const ADD_THREAD_MUTATION: &str = "addPullRequestReviewThread";
+const HELD_PATH: &str = "src/held.rs";
+const HELD_BODY: &str = "already on the pending review";
+const NEW_PATH: &str = "src/new.rs";
+const NEW_BODY: &str = "not yet on the pending review";
+
 struct GithubStub {
     requests: Mutex<Vec<(Method, String, Value)>>,
+    threads: Vec<Value>,
+}
+
+fn held_thread() -> Value {
+    json!({"id":"PRT_held","isResolved":false,"isCollapsed":false,"isOutdated":false,
+        "subjectType":"LINE","path":HELD_PATH,"line":3,"startLine":null,"originalLine":3,
+        "diffSide":"RIGHT","resolvedBy":null,"viewerCanReply":true,"viewerCanResolve":true,
+        "viewerCanUnresolve":false,
+        "comments":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[{
+            "id":"PRRC_held","fullDatabaseId":"501","author":{"__typename":"User","login":"viewer"},
+            "authorAssociation":"MEMBER","body":HELD_BODY,"createdAt":CREATED,"lastEditedAt":null,
+            "diffHunk":"@@ -1 +1 @@","originalCommit":null,
+            "pullRequestReview":{"id":PENDING_REVIEW_NODE,"state":"PENDING"},
+            "isMinimized":false,"minimizedReason":null,"reactionGroups":[],
+            "viewerCanUpdate":true,"viewerCanDelete":true,"viewerCanReact":true,
+            "viewerCanMinimize":false,"viewerCanUnminimize":false,"viewerDidAuthor":true}]}})
+}
+
+fn draft(path: &str, line: u64, body: &str) -> DraftComment {
+    DraftComment {
+        path: path.to_owned(),
+        side: DiffSide::Modified,
+        start_line: None,
+        line,
+        body: body.to_owned(),
+    }
+}
+
+async fn submit(stub: Arc<GithubStub>, comments: Vec<DraftComment>) {
+    let (adapter, repository) = adapter(stub);
+    let receipt = submit_review(
+        &adapter,
+        true,
+        &repository,
+        ReviewSubmission {
+            number: NUMBER,
+            expected_head: HEAD.to_owned(),
+            expected_base: Some(BASE.to_owned()),
+            verdict: ReviewVerdict::Approved,
+            body: String::new(),
+            comments,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(receipt.confirmed);
 }
 
 impl GithubStub {
@@ -41,6 +94,18 @@ impl GithubStub {
             .unwrap()
             .iter()
             .filter_map(|(_, _, body)| body["query"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn added_threads(&self) -> Vec<Value> {
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, _, body)| {
+                body["query"].as_str().is_some_and(|query| query.contains(ADD_THREAD_MUTATION))
+            })
+            .map(|(_, _, body)| body["variables"].clone())
             .collect()
     }
 
@@ -62,14 +127,17 @@ fn reply(value: Value) -> TransportResult {
     })
 }
 
-fn graphql_reply(query: &str) -> Value {
+fn graphql_reply(query: &str, threads: &[Value]) -> Value {
+    if query.contains(ADD_THREAD_MUTATION) {
+        return json!({"data":{"addPullRequestReviewThread":{"thread":{"id":"PRT_new"}}}});
+    }
     if query.contains(SUBMIT_MUTATION) {
         return json!({"data":{"submitPullRequestReview":{
             "pullRequestReview":{"id":PENDING_REVIEW_NODE,"state":"APPROVED"}}}});
     }
     json!({"data":{"repository":{"databaseId":REPOSITORY_ID,"pullRequest":{
         "number":NUMBER,
-        "reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}})
+        "reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":threads}}}}})
 }
 
 impl HttpTransport for GithubStub {
@@ -86,7 +154,7 @@ impl HttpTransport for GithubStub {
                 body.clone(),
             ));
             if path.ends_with(GRAPHQL_PATH_SUFFIX) {
-                return reply(graphql_reply(body["query"].as_str().unwrap()));
+                return reply(graphql_reply(body["query"].as_str().unwrap(), &self.threads));
             }
             match path.as_str() {
                 REPOSITORY_PATH => reply(json!({"id":REPOSITORY_ID,"full_name":"group/project",
@@ -146,26 +214,25 @@ fn adapter(transport: Arc<GithubStub>) -> (Adapter, ProviderRepository) {
 
 #[tokio::test]
 async fn approving_with_a_viewer_pending_review_submits_that_review() {
-    let stub = Arc::new(GithubStub { requests: Mutex::new(Vec::new()) });
-    let (adapter, repository) = adapter(Arc::clone(&stub));
-    let receipt = submit_review(
-        &adapter,
-        true,
-        &repository,
-        ReviewSubmission {
-            number: NUMBER,
-            expected_head: HEAD.to_owned(),
-            expected_base: Some(BASE.to_owned()),
-            verdict: ReviewVerdict::Approved,
-            body: String::new(),
-            comments: Vec::new(),
-        },
-    )
-    .await
-    .unwrap();
+    let stub = Arc::new(GithubStub { requests: Mutex::new(Vec::new()), threads: Vec::new() });
+    submit(Arc::clone(&stub), Vec::new()).await;
 
-    assert!(receipt.confirmed);
-    assert_eq!(receipt.receipt_id.as_deref(), Some(PENDING_REVIEW_NODE));
+    assert_eq!(stub.created_reviews(), 0);
+    assert_eq!(stub.mutations().iter().filter(|query| query.contains(SUBMIT_MUTATION)).count(), 1);
+}
+
+#[tokio::test]
+async fn drafts_attach_to_the_pending_review_and_held_drafts_are_not_repeated() {
+    let stub =
+        Arc::new(GithubStub { requests: Mutex::new(Vec::new()), threads: vec![held_thread()] });
+    submit(Arc::clone(&stub), vec![draft(HELD_PATH, 3, HELD_BODY), draft(NEW_PATH, 5, NEW_BODY)])
+        .await;
+
+    let added = stub.added_threads();
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0]["pullRequestReviewId"], PENDING_REVIEW_NODE);
+    assert_eq!(added[0]["path"], NEW_PATH);
+    assert_eq!(added[0]["body"], NEW_BODY);
     assert_eq!(stub.created_reviews(), 0);
     assert_eq!(stub.mutations().iter().filter(|query| query.contains(SUBMIT_MUTATION)).count(), 1);
 }

@@ -17,7 +17,9 @@ use providers::github::GithubAdapter;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::GithubConversation;
 use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
-use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
+use providers::github_review_comment::{
+    GithubCommentDetail, GithubReviewThread, GithubThreadDetail,
+};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
@@ -1123,17 +1125,38 @@ pub struct ReviewSubmission {
     pub comments: Vec<domain::DraftComment>,
 }
 
+fn pending_review_holds(
+    threads: &[GithubReviewThread],
+    review_id: &str,
+    draft: &domain::DraftComment,
+) -> bool {
+    threads.iter().flat_map(|thread| &thread.comments).any(|held| {
+        held.detail.review_id.as_deref() == Some(review_id)
+            && held.comment.body == draft.body
+            && held.detail.start_line == draft.start_line
+            && held.comment.anchor.as_ref().is_some_and(|anchor| {
+                anchor.path == draft.path
+                    && anchor.side == draft.side
+                    && anchor.line == Some(draft.line)
+            })
+    })
+}
+
 async fn submit_viewer_pending_review(
     adapter: &GithubAdapter,
     repository: &identity::RepositoryIdentity,
     submission: ReviewSubmission,
     pending: ProviderPendingReview,
+    threads: &[GithubReviewThread],
 ) -> Result<ProviderReviewReceipt, Error> {
     let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
     if pending.commit_oid != expected_head {
         return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
     }
     for comment in &comments {
+        if pending_review_holds(threads, &pending.review_id, comment) {
+            continue;
+        }
         let side = diff_side_dto(comment.side);
         let anchor = ProviderThreadAnchor::Line {
             side,
@@ -1149,6 +1172,7 @@ async fn submit_viewer_pending_review(
                 &comment.path,
                 &anchor,
                 &comment.body,
+                Some(&pending.review_id),
             )
             .await?;
         if matches!(outcome, domain::WriteOutcome::Uncertain { .. }) {
@@ -1186,8 +1210,9 @@ pub async fn submit_review(
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
         Adapter::GitHub(adapter) => {
-            let pending = adapter.conversation(&repository, number).await?.pending_review;
-            match pending {
+            let GithubConversation { threads, pending_review, .. } =
+                adapter.conversation(&repository, number).await?;
+            match pending_review {
                 Some(pending) => {
                     submit_viewer_pending_review(
                         adapter,
@@ -1201,6 +1226,7 @@ pub async fn submit_review(
                             comments,
                         },
                         pending_review_dto(pending)?,
+                        &threads,
                     )
                     .await
                 }
@@ -1510,6 +1536,7 @@ pub async fn write_review_comment(
                     &request.path,
                     &request.anchor,
                     &request.body,
+                    None,
                 )
                 .await?
         }

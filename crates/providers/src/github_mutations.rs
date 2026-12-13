@@ -261,6 +261,7 @@ impl GithubAdapter {
         path: &str,
         anchor: &ProviderThreadAnchor,
         body: &str,
+        pending_review_id: Option<&str>,
     ) -> Result<WriteOutcome<MutatedNode>> {
         let expected_head = wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)
             .map_err(|_| invalid_input(EXPECTED_HEAD_FIELD))?;
@@ -294,8 +295,11 @@ impl GithubAdapter {
         };
         let pull_request_id =
             self.pinned_pull_request_node(repository, number, &expected_head).await?;
+        let pull_request_review_id =
+            pending_review_id.map(|id| node_id(id, REVIEW_ID_FIELD)).transpose()?;
         let variables = add_pull_request_review_thread::Variables {
-            pull_request_id,
+            pull_request_id: pull_request_review_id.is_none().then_some(pull_request_id),
+            pull_request_review_id,
             path,
             body,
             subject_type,

@@ -664,7 +664,7 @@ impl Adapter {
                 ) = (&runs, &statuses)
                 {
                     return Ok(ConditionalFetch::NotModified {
-                        server_at: runs_at.into_iter().chain(statuses_at).copied().max(),
+                        server_at: runs_at.iter().chain(statuses_at).copied().max(),
                     });
                 }
                 let (runs, runs_tag, runs_at) = match runs {

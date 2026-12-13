@@ -1,4 +1,5 @@
 pub const JOB_LOADING_REVIEW: &str = "Loading pull request review";
+pub const JOB_LOADING_REVIEW_STATUS: &str = "Loading pull request checks";
 pub const REVIEW_MARK_LABEL: &str = "Reviewed";
 pub const REVIEW_MARK_UNAVAILABLE: &str =
     "Marking needs the review analysis. Open the Constellation to run it.";
@@ -31,6 +32,8 @@ pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
+pub const REVIEW_STATUS_HEAD_MOVED: &str =
+    "The pull request changed while its checks were loading. Reload the review to see them.";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
 pub const REVIEW_EVENTS_FAILED: &str = "Could not load the pull request timeline";
 pub const REVIEW_EVENTS_UNAVAILABLE: &str =

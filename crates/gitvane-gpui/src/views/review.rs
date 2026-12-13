@@ -40,9 +40,10 @@ use crate::model::{
     OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
-    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, sync_outcome, thread_slot,
+    SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    canvas_centre, failure_detail, is_browsable, node_file, ownership_window_start,
+    patch_download_name, prepare_files, read_files, refused, replay_held, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -81,6 +82,8 @@ use shared_types::{
 use tokio::sync::{mpsc, watch};
 
 const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
+const REVIEW_STATUS_DIAGNOSTICS_GROUP: &str = "review-status-diagnostics:";
+const STATUS_RELOAD_LIMIT: u32 = 2;
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
     "local review files unavailable, paging provider files instead";
 
@@ -330,12 +333,12 @@ impl ReviewView {
         }
     }
 
-    fn report_review_diagnostics(&self, lines: &[String], cx: &mut Context<Self>) {
+    fn report_review_diagnostics(&self, prefix: &str, lines: &[String], cx: &mut Context<Self>) {
         if lines.is_empty() {
             return;
         }
         let target = self.model.target();
-        let group = format!("{REVIEW_DIAGNOSTICS_GROUP}{}#{}", target.full_path, target.number);
+        let group = format!("{prefix}{}#{}", target.full_path, target.number);
         let key = MessageKey::bare(group, MessageKind::PullRequestNotice);
         self.messages.update(cx, |messages, cx| {
             messages.push_keyed_lines_in(
@@ -379,11 +382,10 @@ impl ReviewView {
                         .collect();
                     let applied = view.model.apply(generation, detail);
                     if !matches!(applied, Ok(false)) {
-                        view.report_review_diagnostics(&diagnostics, cx);
+                        view.report_review_diagnostics(REVIEW_DIAGNOSTICS_GROUP, &diagnostics, cx);
                     }
                     match applied {
                         Ok(true) => {
-                            view.report_ci_failure(cx);
                             view.select(0, cx);
                             view.constellation.set_drawable(HashSet::new());
                             view.absorb_files(0, cx);
@@ -393,6 +395,7 @@ impl ReviewView {
                             view.load_review_marks(false, cx);
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
+                            view.load_status(generation, 0, cx);
                         }
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -406,6 +409,49 @@ impl ReviewView {
             }
         });
         cx.notify();
+    }
+
+    fn load_status(&mut self, generation: u64, attempt: u32, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review_status(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_STATUS,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(status) => {
+                    let diagnostics: Vec<String> =
+                        status.diagnostics.iter().map(|d| d.message.clone()).collect();
+                    match view.model.apply_status(generation, status) {
+                        StatusEffect::Applied => {
+                            view.report_review_diagnostics(
+                                REVIEW_STATUS_DIAGNOSTICS_GROUP,
+                                &diagnostics,
+                                cx,
+                            );
+                            view.report_ci_failure(cx);
+                        }
+                        StatusEffect::Superseded => {}
+                        StatusEffect::HeadMoved if attempt < STATUS_RELOAD_LIMIT => {
+                            view.load_status(generation, attempt + 1, cx);
+                        }
+                        StatusEffect::HeadMoved => {
+                            let moved = Error::Validation {
+                                reason: copy::REVIEW_STATUS_HEAD_MOVED.to_owned(),
+                            };
+                            view.report(copy::REVIEW_LOAD_FAILED, &moved, cx);
+                        }
+                    }
+                }
+                Err(error) => {
+                    if view.model.admits(generation) {
+                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn reload_drafts_if_pending(&mut self, cx: &mut Context<Self>) {
@@ -2166,19 +2212,16 @@ impl ReviewView {
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
         };
-        let loading = self.runtime.provider_review(repository, self.model.target().number);
-        self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW,
-            loading,
-            cx,
-            |view, outcome, cx| match outcome {
-                Ok(detail) => {
-                    view.model.refresh_checks(&detail);
+        let loading = self.runtime.provider_review_status(repository, self.model.target().number);
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_STATUS, loading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(status) => {
+                    view.model.refresh_checks(&status);
                     view.report_ci_failure(cx);
                 }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
-            },
-        );
+            }
+        });
     }
 
     fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
@@ -2250,7 +2293,7 @@ impl ReviewView {
                     let repository =
                         shown.then(|| view.repository(copy::REVIEW_LOAD_FAILED, cx)).flatten();
                     repository.map(|repository| {
-                        view.runtime.provider_review(repository, view.model.target().number)
+                        view.runtime.provider_review_status(repository, view.model.target().number)
                     })
                 })
             });
@@ -2259,9 +2302,9 @@ impl ReviewView {
                 Some(loading) => loading,
             };
             let detail = match loading {
-                Some(loading) => {
-                    Some(track(&jobs, &messages, copy::JOB_LOADING_REVIEW, loading, cx).await)
-                }
+                Some(loading) => Some(
+                    track(&jobs, &messages, copy::JOB_LOADING_REVIEW_STATUS, loading, cx).await,
+                ),
                 None => None,
             };
             view.update(cx, |view, cx| {
@@ -2269,8 +2312,8 @@ impl ReviewView {
                     return;
                 }
                 match detail {
-                    Some(Ok(detail)) => {
-                        view.model.refresh_checks(&detail);
+                    Some(Ok(status)) => {
+                        view.model.refresh_checks(&status);
                         view.report_ci_failure(cx);
                         let running = view
                             .check_log

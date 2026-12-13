@@ -147,10 +147,10 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
         assert!(sidebar.detail.checks.is_some());
         assert_eq!(
-            control_block(PullRequestControl::Merge, &sidebar, &bar),
+            control_block(PullRequestControl::Merge, sidebar, &bar),
             Some(copy::PR_ACTION_CHECKS_FAILING)
         );
-        assert!(PullRequestControl::RerunChecks.applies_to(&sidebar));
+        assert!(PullRequestControl::RerunChecks.applies_to(sidebar));
         if listed_facts {
             assert_eq!(sidebar.detail.assignees, listed.detail.assignees);
             assert_eq!(sidebar.detail.decision, listed.detail.decision);

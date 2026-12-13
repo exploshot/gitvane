@@ -922,12 +922,17 @@ impl DiffModel {
         self.gate.begin()
     }
 
-    pub fn apply(&mut self, generation: u64, outcome: Result<Vec<Arc<DiffFile>>>) -> DiffEffect {
+    pub fn apply(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<impl Into<Arc<DiffFile>>>>,
+    ) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
         }
         match outcome {
             Ok(files) => {
+                let files: Vec<Arc<DiffFile>> = files.into_iter().map(Into::into).collect();
                 self.images = files
                     .iter()
                     .flat_map(|file| blob_oids(file))
@@ -967,7 +972,7 @@ impl DiffModel {
             return DiffEffect::Unchanged;
         }
         let generation = self.gate.begin();
-        self.apply(generation, outcome.map(|files| files.into_iter().map(Arc::new).collect()))
+        self.apply(generation, outcome)
     }
 
     pub fn reloads_in_place(&self) -> bool {

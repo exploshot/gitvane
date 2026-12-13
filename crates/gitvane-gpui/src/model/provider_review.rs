@@ -1421,7 +1421,7 @@ impl ProviderReviewModel {
         let file = outcome?.ok_or_else(|| Error::Validation {
             reason: copy::REVIEW_LOCAL_DIFF_MISSING.to_owned(),
         })?;
-        Ok(self.diff.apply(generation, Ok(vec![Arc::new(file)])))
+        Ok(self.diff.apply(generation, Ok(vec![file])))
     }
 
     pub fn next_unreviewed_file(&self) -> Option<usize> {
@@ -1455,7 +1455,8 @@ impl ProviderReviewModel {
             .collect()
     }
 
-    pub fn unparsed_visible(&mut self, visible: &[String]) -> Vec<ProviderChangedFile> {
+    pub fn protect_files(&mut self, visible: Vec<String>) -> Vec<ProviderChangedFile> {
+        self.parsed.protect(visible.clone());
         self.files
             .iter()
             .filter(|file| {
@@ -1465,10 +1466,6 @@ impl ProviderReviewModel {
             })
             .cloned()
             .collect()
-    }
-
-    pub fn protect_files(&mut self, paths: Vec<String>) {
-        self.parsed.protect(paths);
     }
 
     pub fn deselect(&mut self) {

@@ -19,9 +19,7 @@ use crate::element_ids::{
     SCROLL_FRAME_SUFFIX, detail_directory_id, detail_directory_selector, detail_file_id,
     detail_file_selector,
 };
-use crate::model::{
-    DetailModel, DetailRow, DetailStatus, DirectoryRow, RowHeights, SplitLayout, Unavailable,
-};
+use crate::model::{DetailModel, DetailRow, DetailStatus, RowHeights, SplitLayout, Unavailable};
 use crate::molecules::{
     CommitHeaderProps, HashAction, IssueHover, IssueOpen, RowContext, changed_file_row,
     commit_header, directory_row, empty_state, panel_header, stat_summary, untitled_panel_header,
@@ -127,18 +125,19 @@ fn detail_row(
                 }))
                 .into_any_element()
         }
-        DetailRow::Directory(DirectoryRow { path, label, depth, files, collapsed, .. }) => {
-            let handler = intent_handler(&actions.on_intent, DetailIntent::ToggleDirectory(path));
+        DetailRow::Directory(directory) => {
+            let handler =
+                intent_handler(&actions.on_intent, DetailIntent::ToggleDirectory(directory.path));
             div()
                 .debug_selector(move || detail_directory_selector(position))
                 .size_full()
                 .child(directory_row(
                     detail_directory_id(position),
-                    label,
-                    depth,
-                    files,
+                    directory.label,
+                    directory.depth,
+                    directory.files,
                     None,
-                    collapsed,
+                    directory.collapsed,
                     handler,
                 ))
                 .into_any_element()

@@ -77,9 +77,9 @@ fn sole_directory(node: &Node) -> Option<(&String, &Node)> {
     }
 }
 
-fn reviewed_count(node: &Node, is_reviewed: &impl Fn(usize) -> bool) -> usize {
-    node.files.iter().filter(|(_, index)| is_reviewed(*index)).count()
-        + node.directories.values().map(|child| reviewed_count(child, is_reviewed)).sum::<usize>()
+fn reviewed_count(node: &Node, seen: &impl Fn(usize) -> bool) -> usize {
+    node.files.iter().filter(|(_, index)| seen(*index)).count()
+        + node.directories.values().map(|child| reviewed_count(child, seen)).sum::<usize>()
 }
 
 fn emit(
@@ -87,7 +87,7 @@ fn emit(
     prefix: &str,
     depth: usize,
     collapsed: &HashSet<String>,
-    is_reviewed: &impl Fn(usize) -> bool,
+    seen: &impl Fn(usize) -> bool,
     rows: &mut Vec<DetailRow>,
 ) {
     for (name, child) in &node.directories {
@@ -105,11 +105,11 @@ fn emit(
             label: SharedString::from(label),
             depth,
             files: current.count,
-            reviewed: reviewed_count(current, is_reviewed),
+            reviewed: reviewed_count(current, seen),
             collapsed: is_collapsed,
         }));
         if !is_collapsed {
-            emit(current, &path, depth + 1, collapsed, is_reviewed, rows);
+            emit(current, &path, depth + 1, collapsed, seen, rows);
         }
     }
     let mut files: Vec<&(String, usize)> = node.files.iter().collect();
@@ -134,13 +134,9 @@ impl FileTree {
         }
     }
 
-    pub fn rows(
-        &self,
-        collapsed: &HashSet<String>,
-        is_reviewed: impl Fn(usize) -> bool,
-    ) -> Vec<DetailRow> {
+    pub fn rows(&self, folded: &HashSet<String>, seen: impl Fn(usize) -> bool) -> Vec<DetailRow> {
         let mut rows = Vec::new();
-        emit(&self.root, "", 0, collapsed, &is_reviewed, &mut rows);
+        emit(&self.root, "", 0, folded, &seen, &mut rows);
         rows
     }
 }

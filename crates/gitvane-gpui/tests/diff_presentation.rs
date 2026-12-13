@@ -102,7 +102,7 @@ fn two_hunks() -> Vec<DiffFile> {
 fn ready(files: Vec<DiffFile>) -> DiffModel {
     let mut model = DiffModel::default();
     let generation = model.begin("abc1234");
-    model.apply(generation, Ok(files.into_iter().map(Arc::new).collect()));
+    model.apply(generation, Ok(files));
     model
 }
 

@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use shared_types::repository_insights::GraphHeatMetric;
@@ -2159,7 +2158,7 @@ impl RepositoryView {
         match self.compare_files.apply(generation, outcome) {
             Some(Ok(())) if self.compare_files.entries().is_empty() => {
                 let generation = self.diff.generation();
-                self.diff.apply(generation, Ok(Vec::new()));
+                self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));
             }
             Some(Ok(())) => {
                 if let Some(error) = self.compare_files.take_ancestry_error() {
@@ -2403,7 +2402,7 @@ impl RepositoryView {
     fn show_first_commit_file(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.detail.select(0) else {
             let generation = self.diff.generation();
-            self.diff.apply(generation, Ok(Vec::new()));
+            self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));
             return;
         };
         let path = file.path.to_string();
@@ -2554,7 +2553,6 @@ impl RepositoryView {
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
-        let outcome = outcome.map(|files| files.into_iter().map(Arc::new).collect());
         match self.slot_diff_mut(slot).apply(generation, outcome) {
             DiffEffect::Applied => self.after_diff_applied(slot, cx),
             DiffEffect::Failed(detail) => {

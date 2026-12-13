@@ -25,8 +25,8 @@ use crate::element_ids::{
     REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
-    DirectoryRow, DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability,
-    ReviewHeader, ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
+    DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewHeader,
+    ReviewMode, ReviewRow, ReviewSideTab, ReviewStackLayer, ReviewVerdict,
 };
 use crate::molecules::{
     DropdownAlign, ReviewHeaderControls, ThreadIntent, changed_file_row, directory_row,
@@ -550,18 +550,16 @@ fn tree_row(row: &ReviewRow, props: &ReviewWorkspace<'_>, on_action: &ReviewHand
             .children(props.marks_available.then(|| reviewed_check(*reviewed)))
             .into_any_element()
         }
-        ReviewRow::Directory(DirectoryRow { path, label, depth, files, reviewed, collapsed }) => {
-            directory_row(
-                review_directory_id(path),
-                label.clone(),
-                *depth,
-                *files,
-                props.marks_available.then_some(*reviewed),
-                *collapsed,
-                action_click(on_action, ReviewAction::ToggleDirectory(path.clone())),
-            )
-            .into_any_element()
-        }
+        ReviewRow::Directory(directory) => directory_row(
+            review_directory_id(&directory.path),
+            directory.label.clone(),
+            directory.depth,
+            directory.files,
+            props.marks_available.then_some(directory.reviewed),
+            directory.collapsed,
+            action_click(on_action, ReviewAction::ToggleDirectory(directory.path.clone())),
+        )
+        .into_any_element(),
     }
 }
 

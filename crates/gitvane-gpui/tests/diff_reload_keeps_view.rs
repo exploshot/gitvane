@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use gitvane_gpui::copy::WORKING_DIFF_SUBJECT;
 use gitvane_gpui::model::{DiffEffect, DiffModel, DiffStatus};
 use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin};
@@ -43,7 +41,7 @@ fn file(lines: u32) -> DiffFile {
 fn reloading_the_working_diff_in_place_keeps_the_loaded_view() {
     let mut model = DiffModel::default();
     let generation = model.begin(WORKING_DIFF_SUBJECT);
-    model.apply(generation, Ok(vec![Arc::new(file(LINE_COUNT))]));
+    model.apply(generation, Ok(vec![file(LINE_COUNT)]));
     let total = model.row_heights(VIEWPORT_PX).total_px();
     assert!(model.reloads_in_place());
 

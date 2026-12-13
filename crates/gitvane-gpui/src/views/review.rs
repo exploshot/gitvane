@@ -416,8 +416,7 @@ impl ReviewView {
                         Ok(true) => {
                             view.select(0, cx);
                             view.constellation.set_drawable(HashSet::new());
-                            let files = view.model.files_from(0);
-                            view.read_visible_first(files, cx);
+                            view.read_visible_first(view.model.files_from(0), cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
                             view.load_review_marks(false, cx);
@@ -1011,10 +1010,7 @@ impl ReviewView {
             move |view, outcome, cx| {
                 let from = view.model.file_count();
                 match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
-                    Ok(true) => {
-                        let files = view.model.files_from(from);
-                        view.read_visible_first(files, cx);
-                    }
+                    Ok(true) => view.read_visible_first(view.model.files_from(from), cx),
                     Ok(false) => {}
                     Err(error)
                         if view.model.admits(generation)
@@ -3017,8 +3013,7 @@ impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_escape_watch(cx);
         let visible = self.visible_files();
-        let unparsed = self.model.unparsed_visible(&visible);
-        self.model.protect_files(visible);
+        let unparsed = self.model.protect_files(visible);
         if !unparsed.is_empty() {
             self.read_visible_first(unparsed, cx);
         }

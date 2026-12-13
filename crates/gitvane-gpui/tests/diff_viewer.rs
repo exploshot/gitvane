@@ -123,7 +123,7 @@ fn unified_and_split_rows_map_the_same_hunk_differently() {
 fn toggling_the_layout_rebuilds_rows_without_a_reload() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(file(vec![mixed_hunk()]))]));
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
     assert_eq!(model.len(), 7);
     model.set_layout(DiffLayout::Split);
     assert_eq!(model.len(), 6);
@@ -154,10 +154,10 @@ fn a_stale_diff_never_overwrites_a_newer_one() {
     let mut model = DiffModel::default();
     let first = model.begin("first");
     let second = model.begin("second");
-    assert_eq!(model.apply(first, Ok(vec![Arc::new(file(Vec::new()))])), DiffEffect::Stale);
+    assert_eq!(model.apply(first, Ok(vec![file(Vec::new())])), DiffEffect::Stale);
     assert_eq!(model.status(), DiffStatus::Loading);
-    assert_eq!(model.apply(first, Err(failure())), DiffEffect::Stale);
-    assert_eq!(model.apply(second, Ok(vec![Arc::new(file(Vec::new()))])), DiffEffect::Applied);
+    assert_eq!(model.apply(first, Err::<Vec<DiffFile>, _>(failure())), DiffEffect::Stale);
+    assert_eq!(model.apply(second, Ok(vec![file(Vec::new())])), DiffEffect::Applied);
     assert_eq!(model.subject(), Some("second"));
 }
 
@@ -165,20 +165,20 @@ fn a_stale_diff_never_overwrites_a_newer_one() {
 fn resetting_clears_the_diff_and_discards_the_pending_load() {
     let mut model = DiffModel::default();
     let loaded = model.begin("loaded");
-    model.apply(loaded, Ok(vec![Arc::new(file(vec![mixed_hunk()]))]));
+    model.apply(loaded, Ok(vec![file(vec![mixed_hunk()])]));
     let pending = model.begin("pending");
     model.reset();
     assert_eq!(model.status(), DiffStatus::Idle);
     assert_eq!(model.subject(), None);
     assert!(model.is_empty());
-    assert_eq!(model.apply(pending, Ok(vec![Arc::new(file(Vec::new()))])), DiffEffect::Stale);
+    assert_eq!(model.apply(pending, Ok(vec![file(Vec::new())])), DiffEffect::Stale);
 }
 
 #[test]
 fn a_stale_image_never_lands_on_a_newer_diff() {
     let mut model = DiffModel::default();
     let first = model.begin("first");
-    model.apply(first, Ok(vec![Arc::new(image_file())]));
+    model.apply(first, Ok(vec![image_file()]));
     let second = model.begin("second");
     let outcome =
         model.apply_image(first, "old", Ok(ImageBlobRead::Unavailable), |_| Err(failure()));
@@ -191,12 +191,12 @@ fn a_stale_image_never_lands_on_a_newer_diff() {
 fn load_errors_map_to_failed_effects_with_the_detail() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    let effect = model.apply(generation, Err(failure()));
+    let effect = model.apply(generation, Err::<Vec<DiffFile>, _>(failure()));
     assert_eq!(effect, DiffEffect::Failed(failure().to_string()));
     assert_eq!(model.status(), DiffStatus::Failed);
     assert!(model.is_empty());
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(image_file())]));
+    model.apply(generation, Ok(vec![image_file()]));
     let effect = model.apply_image(generation, "old", Err(failure()), |_| Err(failure()));
     assert_eq!(effect, DiffEffect::Failed(failure().to_string()));
 }
@@ -205,7 +205,7 @@ fn load_errors_map_to_failed_effects_with_the_detail() {
 fn image_files_reserve_a_block_of_slice_rows_and_request_both_blobs() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(image_file())]));
+    model.apply(generation, Ok(vec![image_file()]));
     assert_eq!(model.len(), 1 + theme::DIFF_IMAGE_BLOCK_ROWS);
     let mut pending = model.pending_images();
     pending.sort();
@@ -247,7 +247,7 @@ fn a_root_commit_diffs_against_the_empty_tree() {
 fn the_visible_window_is_clamped() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(file(vec![mixed_hunk()]))]));
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
     let total = model.len();
     assert_eq!(model.visible(0..total + 50).len(), total);
     assert!(matches!(model.visible(0..total)[0], DiffRow::File(_)));
@@ -262,7 +262,7 @@ fn the_visible_window_is_clamped() {
 fn split_rows_pair_deletions_with_additions_and_leave_empty_sides() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(file(vec![mixed_hunk()]))]));
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
     model.set_layout(DiffLayout::Split);
     let sides: Vec<_> = model
         .visible(0..model.len())
@@ -279,7 +279,7 @@ fn split_rows_pair_deletions_with_additions_and_leave_empty_sides() {
 fn text_files_with_blobs_request_no_images() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(with_blobs("a.rs", false, vec![mixed_hunk()]))]));
+    model.apply(generation, Ok(vec![with_blobs("a.rs", false, vec![mixed_hunk()])]));
     assert!(model.pending_images().is_empty());
     assert_eq!(model.len(), 7);
 }
@@ -288,7 +288,7 @@ fn text_files_with_blobs_request_no_images() {
 fn non_image_binaries_render_the_binary_row_and_request_no_images() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(with_blobs("bundle.zip", true, Vec::new()))]));
+    model.apply(generation, Ok(vec![with_blobs("bundle.zip", true, Vec::new())]));
     assert!(model.pending_images().is_empty());
     assert_eq!(model.len(), 2);
     assert!(matches!(model.visible(0..2)[1], DiffRow::Binary));
@@ -298,7 +298,7 @@ fn non_image_binaries_render_the_binary_row_and_request_no_images() {
 fn image_slices_carry_their_blob_ids_until_the_previews_land() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(image_file())]));
+    model.apply(generation, Ok(vec![image_file()]));
     let slices = model
         .visible(0..model.len())
         .iter()
@@ -353,7 +353,7 @@ fn only_changed_lines_of_selectable_hunks_carry_an_anchor() {
 fn toggled_lines_become_a_line_selection_and_clear_on_reload() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(file(vec![selectable_hunk(), mixed_hunk()]))]));
+    model.apply(generation, Ok(vec![file(vec![selectable_hunk(), mixed_hunk()])]));
     assert!(matches!(
         model.hunk_selection(0, 0).map(|selection| selection.lines),
         Some(HunkLineSelection::WholeHunk)
@@ -376,7 +376,7 @@ fn toggled_lines_become_a_line_selection_and_clear_on_reload() {
     model.toggle_line(anchor(0, 2));
     let next = model.begin(SHORT);
     assert_eq!(model.chosen_count(0, 0), 0);
-    model.apply(next, Ok(vec![Arc::new(file(vec![selectable_hunk()]))]));
+    model.apply(next, Ok(vec![file(vec![selectable_hunk()])]));
     assert!(!model.is_chosen(anchor(0, 2)));
 }
 
@@ -519,7 +519,7 @@ fn a_too_large_file_refusal_quotes_the_engine_limit() {
 fn chosen_lines_reach_every_hunk_mutation_as_a_line_selection() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    model.apply(generation, Ok(vec![Arc::new(file(vec![selectable_hunk()]))]));
+    model.apply(generation, Ok(vec![file(vec![selectable_hunk()])]));
     model.toggle_line(anchor(0, 1));
     let selection = model.hunk_selection(0, 0).expect("selectable hunk");
     assert_eq!(selection.lines, HunkLineSelection::Lines { line_indices: vec![1] });

@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gitvane_core::issue_references::ReferenceBinding;
 use gitvane_gpui::atoms::visible_rows;
@@ -13,8 +12,8 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::model::times::relative_long;
 use gitvane_gpui::model::{
-    CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, DirectoryRow,
-    FileLocation, GraphModel, SplitDrag, SplitLayout, SplitSide, Unavailable,
+    CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, FileLocation,
+    GraphModel, SplitDrag, SplitLayout, SplitSide, Unavailable,
 };
 use gitvane_gpui::molecules::{
     CommitHeaderProps, HashAction, IssueHover, IssueOpen, commit_header,
@@ -359,7 +358,7 @@ fn diff_locates_the_header_row_of_a_selected_file() {
     };
     let mut diff = DiffModel::default();
     let generation = diff.begin("abc1234");
-    diff.apply(generation, Ok(vec![Arc::new(file("a.rs")), Arc::new(file("b.rs"))]));
+    diff.apply(generation, Ok(vec![file("a.rs"), file("b.rs")]));
     assert_eq!(diff.len(), 4);
     assert_eq!(diff.locate_file("a.rs"), FileLocation::Row(0));
     assert_eq!(diff.locate_file("b.rs"), FileLocation::Row(2));
@@ -411,8 +410,9 @@ fn labels(detail: &DetailModel) -> Vec<String> {
         .into_iter()
         .map(|row| match row {
             DetailRow::File { label, depth, .. } => format!("{depth}:{label}"),
-            DetailRow::Directory(DirectoryRow { label, depth, collapsed, .. }) => {
-                format!("{depth}:{label}/{}", if collapsed { "closed" } else { "open" })
+            DetailRow::Directory(directory) => {
+                let state = if directory.collapsed { "closed" } else { "open" };
+                format!("{}:{}/{state}", directory.depth, directory.label)
             }
         })
         .collect()

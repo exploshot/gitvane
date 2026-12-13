@@ -904,7 +904,7 @@ impl DashboardService {
         };
         if let Err(error) = source.invalidate_path(path) {
             self.report_row_failure(path, RowFailureSource::Open, &error);
-            self.set_watch_failure(Some(DashboardFailure::from(&error)));
+            self.set_watch_failure(DashboardFailure::from(&error));
             return false;
         }
         let stamp = self.inner.stamp();
@@ -928,12 +928,16 @@ impl DashboardService {
         read(&self.inner.snapshot.borrow())
     }
 
-    pub fn set_watch_failure(&self, failure: Option<DashboardFailure>) {
+    pub fn set_watch_failure(&self, failure: DashboardFailure) {
         self.inner.snapshot.send_if_modified(|snapshot| {
-            let changed = snapshot.watch_failure != failure;
-            snapshot.watch_failure = failure;
-            changed
+            let vacant = snapshot.watch_failure.is_none();
+            snapshot.watch_failure.get_or_insert(failure);
+            vacant
         });
+    }
+
+    pub fn take_watch_failure(&self) -> bool {
+        self.inner.snapshot.send_if_modified(|snapshot| snapshot.watch_failure.take().is_some())
     }
 
     pub fn report_row_failure(&self, path: &str, source: RowFailureSource, error: &Error) {

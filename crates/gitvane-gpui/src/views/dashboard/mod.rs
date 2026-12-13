@@ -86,7 +86,6 @@ pub struct DashboardView {
     queue_focus: FocusHandle,
     queue_focus_taken: bool,
     reported_failure: Option<String>,
-    reported_watch_failure: Option<String>,
     reported_failures: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     row_focus: FocusRing,
@@ -139,7 +138,6 @@ impl DashboardView {
             queue_focus: cx.focus_handle(),
             queue_focus_taken: false,
             reported_failure: None,
-            reported_watch_failure: None,
             reported_failures: HashSet::new(),
             pull_requests: None,
             row_focus: FocusRing::default(),
@@ -257,11 +255,9 @@ impl DashboardView {
             }
             self.reported_failure = model.recent_failure.clone();
         }
-        if model.watch_failure != self.reported_watch_failure {
-            if let Some(failure) = &model.watch_failure {
-                self.report(copy::WATCH_FAILED, Some(failure.clone()), cx);
-            }
-            self.reported_watch_failure = model.watch_failure.clone();
+        if let Some(failure) = &model.watch_failure {
+            self.report(copy::WATCH_FAILED, Some(failure.clone()), cx);
+            self.runtime.take_watch_failure();
         }
         self.report_row_failures(cx);
         self.model = model;

@@ -94,6 +94,7 @@ impl Inner {
             state.held.remove(&path);
         }
         state.failed.retain(|path, _| desired.contains(path));
+        let mut new_failure = None;
         for path in desired {
             let retried = state.failed.get(&path).is_some_and(|(failed, _)| *failed == generation);
             if state.held.contains_key(&path) || retried {
@@ -109,12 +110,12 @@ impl Inner {
                 }
                 Err(error) => {
                     let failure = watch_failure(&path, &error);
+                    new_failure.get_or_insert_with(|| failure.clone());
                     state.failed.insert(path, (generation, failure));
                 }
             }
         }
-        if *self.shown.borrow() {
-            let failure = state.failed.values().next().map(|(_, failure)| failure.clone());
+        if let Some(failure) = new_failure.filter(|_| *self.shown.borrow()) {
             self.service.set_watch_failure(failure);
         }
     }

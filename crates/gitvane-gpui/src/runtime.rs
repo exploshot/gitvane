@@ -658,7 +658,7 @@ fn spawn_refresh(handle: &Handle, service: DashboardService) {
 fn spawn_fresh_refresh(handle: &Handle, service: DashboardService) {
     handle.spawn(async move {
         if let Err(error) = service.invalidate_reads() {
-            service.set_watch_failure(Some(DashboardFailure::from(&error)));
+            service.set_watch_failure(DashboardFailure::from(&error));
             return;
         }
         service.refresh().await;
@@ -668,7 +668,7 @@ fn spawn_fresh_refresh(handle: &Handle, service: DashboardService) {
 fn spawn_path_refresh(handle: &Handle, service: DashboardService, path: String) {
     handle.spawn(async move {
         if let Err(error) = service.invalidate_path(&path) {
-            service.set_watch_failure(Some(DashboardFailure::from(&error)));
+            service.set_watch_failure(DashboardFailure::from(&error));
             return;
         }
         service.refresh().await;
@@ -790,6 +790,10 @@ impl DashboardRuntime {
         if !self.suspended.load(Ordering::Acquire) {
             spawn_fresh_refresh(&self.handle, self.service.clone());
         }
+    }
+
+    pub fn take_watch_failure(&self) {
+        self.service.take_watch_failure();
     }
 
     pub fn follow_snapshot(&self) {

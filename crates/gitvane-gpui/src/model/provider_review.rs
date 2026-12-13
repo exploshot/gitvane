@@ -477,6 +477,7 @@ pub struct ProviderReviewModel {
     gate: LoadGate,
     failed: bool,
     files_unavailable: bool,
+    checks_complete: bool,
     request: Option<ProviderChangeRequest>,
     parsed_issue_keys: Vec<SharedString>,
     stored_issue_keys: Vec<SharedString>,
@@ -518,6 +519,7 @@ impl ProviderReviewModel {
             gate: LoadGate::default(),
             failed: false,
             files_unavailable: false,
+            checks_complete: false,
             request: None,
             parsed_issue_keys: Vec::new(),
             stored_issue_keys: Vec::new(),
@@ -1294,6 +1296,7 @@ impl ProviderReviewModel {
         );
         self.checks = rows;
         self.check_runs = runs;
+        self.checks_complete = checks_complete(detail);
         let surviving = self
             .confirming_rerun
             .as_deref()
@@ -1326,6 +1329,7 @@ impl ProviderReviewModel {
         );
         self.checks = checks;
         self.check_runs = check_runs;
+        self.checks_complete = checks_complete(&detail);
         self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
@@ -1504,8 +1508,15 @@ impl ProviderReviewModel {
         row.detail.state = Some(query_state(request.state));
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
-        row.detail.failed_checks = Some(failed);
-        row.detail.ci = checks_ci(passed, failed, pending);
+        if self.checks_complete {
+            row.detail.failed_checks = Some(failed);
+            row.detail.ci = checks_ci(passed, failed, pending);
+            row.detail.checks = Some(copy::repo_pr_checks(passed, failed, pending));
+        } else if failed > 0 {
+            row.detail.failed_checks =
+                Some(row.detail.failed_checks.map_or(failed, |listed| listed.max(failed)));
+            row.detail.ci = checks_ci(passed, failed, pending);
+        }
         Some(row)
     }
 
@@ -2104,4 +2115,15 @@ pub fn patch_download_name(path: &str) -> String {
         "" | "." | ".." => copy::REVIEW_PATCH_FALLBACK_NAME.to_owned(),
         base => format!("{base}{}", copy::REVIEW_PATCH_SUFFIX),
     }
+}
+
+fn checks_complete(detail: &ProviderReviewDetail) -> bool {
+    detail.checks.next_cursor.is_none()
+        && detail.statuses.next_cursor.is_none()
+        && !detail.diagnostics.iter().any(|diagnostic| {
+            matches!(
+                diagnostic.kind,
+                ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
+            )
+        })
 }

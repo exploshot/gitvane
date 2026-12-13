@@ -3095,17 +3095,22 @@ impl Render for ReviewView {
         });
         let on_bar: RepositoryPullRequestsHandler = {
             let entity = entity.clone();
+            let messages = self.messages.clone();
             let comparison_handler = repository.as_ref().map(RepositoryView::comparison_handler);
-            Rc::new(move |action, cx: &mut App| match action {
-                RepositoryPullRequestsAction::Bar(bar) => {
+            Rc::new(move |action, cx: &mut App| match (action, &comparison_handler) {
+                (RepositoryPullRequestsAction::Bar(bar), _) => {
                     entity.update(cx, |view, cx| view.pull_request_bar_action(bar, cx))
                 }
-                comparison @ RepositoryPullRequestsAction::Comparison(_) => {
-                    if let Some(handler) = &comparison_handler {
-                        handler(comparison, cx);
-                    }
+                (comparison @ RepositoryPullRequestsAction::Comparison(_), Some(handler)) => {
+                    handler(comparison, cx)
                 }
-                _ => {}
+                (RepositoryPullRequestsAction::Comparison(_), None) | (_, _) => {
+                    let error =
+                        Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
+                    messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::REVIEW_ACTION_UNHANDLED, &error, cx)
+                    })
+                }
             })
         };
         let overview = match self.model.pull_request_row() {

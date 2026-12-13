@@ -117,29 +117,40 @@ fn review_detail(row: &PullRequestRowView) -> ProviderReviewDetail {
 #[test]
 fn open_review_sidebar_row_matches_the_listed_row() {
     let listed = listed_row();
-    let mut review = ProviderReviewModel::new(ReviewTarget::from_row(&listed));
-    let generation = review.begin();
-    review.apply(generation, review_detail(&listed)).expect("review applies");
-    let sidebar = review.pull_request_row().expect("sidebar row");
-    assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
-    assert_eq!(sidebar.detail.assignees, listed.detail.assignees);
-    assert_eq!(sidebar.detail.decision, listed.detail.decision);
-    assert_eq!(sidebar.pills, listed.pills);
-    assert_eq!(sidebar.facts, listed.facts);
-}
-
-#[test]
-fn review_opened_without_a_row_refuses_merge_on_failed_checks() {
-    let listed = listed_row();
-    let target = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
-    let mut review = ProviderReviewModel::new(target);
-    let generation = review.begin();
-    review.apply(generation, review_detail(&listed)).expect("review applies");
-    let sidebar = review.pull_request_row().expect("sidebar row");
+    let unlisted = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
     let bar = PullRequestBarView::default();
+    for (target, listed_facts) in [(ReviewTarget::from_row(&listed), true), (unlisted, false)] {
+        let mut review = ProviderReviewModel::new(target);
+        let generation = review.begin();
+        review.apply(generation, review_detail(&listed)).expect("review applies");
+        let sidebar = review.pull_request_row().expect("sidebar row");
+        assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
+        assert!(sidebar.detail.checks.is_some());
+        assert_eq!(
+            control_block(PullRequestControl::Merge, &sidebar, &bar),
+            Some(copy::PR_ACTION_CHECKS_FAILING)
+        );
+        assert!(PullRequestControl::RerunChecks.applies_to(&sidebar));
+        if listed_facts {
+            assert_eq!(sidebar.detail.assignees, listed.detail.assignees);
+            assert_eq!(sidebar.detail.decision, listed.detail.decision);
+            assert_eq!(sidebar.pills, listed.pills);
+            assert_eq!(sidebar.facts, listed.facts);
+        }
+    }
+    let mut partial = ProviderReviewModel::new(ReviewTarget::from_row(&listed));
+    let generation = partial.begin();
+    let mut detail = review_detail(&listed);
+    detail.checks = ProviderCheckPage {
+        items: Vec::new(),
+        next_cursor: Some(PageCursor::default()),
+        diagnostics: Vec::new(),
+    };
+    partial.apply(generation, detail).expect("review applies");
+    let sidebar = partial.pull_request_row().expect("sidebar row");
+    assert_eq!(sidebar.detail.failed_checks, listed.detail.failed_checks);
     assert_eq!(
         control_block(PullRequestControl::Merge, &sidebar, &bar),
         Some(copy::PR_ACTION_CHECKS_FAILING)
     );
-    assert!(PullRequestControl::RerunChecks.applies_to(&sidebar));
 }

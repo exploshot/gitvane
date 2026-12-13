@@ -29,6 +29,7 @@ pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
 
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
+pub const REVIEW_ACTION_UNHANDLED: &str = "This action is not available in the review sidebar";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub fn review_list_item_sync_failed(number: u64) -> String {
     format!("Could not check pull request #{number} for updates")

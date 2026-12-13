@@ -3,6 +3,7 @@ use rustix::fs::{
     AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, fstat, mkdirat, open,
     openat, renameat_with, statat, unlinkat,
 };
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, CredentialSettlementCause, Error, Result};
@@ -18,6 +19,7 @@ const ROOT_DIRECTORY: &str = "/";
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
 const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const CLAUDE_ACCOUNT_FILE: &str = ".claude.json";
+const JSON_OBJECT_START: u8 = b'{';
 const MAX_LOGIN_EMAIL_BYTES: usize = 254;
 const CREDENTIAL_BYTE_CAP: u64 = 1_048_576;
 const DIRECTORY_FLAGS: OFlags =
@@ -121,14 +123,19 @@ fn read_file_snapshot(directory: &File, name: &OsStr) -> Result<Option<(FileIden
     Ok(Some((FileIdentity::of(&metadata), bytes)))
 }
 
-fn validate_credential(bytes: &[u8]) -> Result<()> {
-    if bytes.len() > CREDENTIAL_BYTE_CAP as usize
-        || !serde_json::from_slice::<serde_json::Value>(bytes)
-            .map_err(|_| unavailable())?
-            .is_object()
-    {
+fn require_json_object(bytes: &[u8]) -> Result<()> {
+    if bytes.trim_ascii_start().first() != Some(&JSON_OBJECT_START) {
         return Err(unavailable());
     }
+    Ok(())
+}
+
+fn validate_credential(bytes: &[u8]) -> Result<()> {
+    if bytes.len() > CREDENTIAL_BYTE_CAP as usize {
+        return Err(unavailable());
+    }
+    require_json_object(bytes)?;
+    serde_json::from_slice::<IgnoredAny>(bytes).map_err(|_| unavailable())?;
     Ok(())
 }
 
@@ -911,6 +918,7 @@ fn classify(found: Result<Option<String>>) -> LoginEmail {
 }
 
 fn codex_email(credential: &[u8]) -> Result<Option<String>> {
+    require_json_object(credential)?;
     let auth: CodexAuth = serde_json::from_slice(credential).map_err(|_| unavailable())?;
     let Some(token) = non_empty(auth.tokens.and_then(|tokens| tokens.id_token)) else {
         return Ok(None);
@@ -925,6 +933,7 @@ fn claude_email(directory: &File) -> Result<Option<String>> {
     let Some((_, bytes)) = read_file_snapshot(directory, OsStr::new(CLAUDE_ACCOUNT_FILE))? else {
         return Ok(None);
     };
+    require_json_object(&bytes)?;
     let account: ClaudeAccountFile = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
     Ok(non_empty(account.oauth_account.and_then(|account| account.email_address)))
 }

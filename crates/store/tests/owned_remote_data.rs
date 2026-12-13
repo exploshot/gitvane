@@ -7,6 +7,7 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use rustix::fs::{FileType, fstat};
 use rustix::io::FdFlags;
@@ -27,11 +28,30 @@ const OUTSIDE_FILE: &str = "outside-target";
 const RUNTIME_CHILD_PROGRAM: &str = "sleep";
 const RUNTIME_CHILD_SECONDS: &str = "30";
 
-fn private_base() -> (tempfile::TempDir, PathBuf) {
-    let temporary = tempfile::tempdir().unwrap();
-    let base = temporary.path().canonicalize().unwrap();
+static SPAWN_GATE: RwLock<()> = RwLock::new(());
+
+struct Sandbox {
+    _directory: tempfile::TempDir,
+    _shared: Option<RwLockReadGuard<'static, ()>>,
+    _exclusive: Option<RwLockWriteGuard<'static, ()>>,
+}
+
+fn sandbox(
+    shared: Option<RwLockReadGuard<'static, ()>>,
+    exclusive: Option<RwLockWriteGuard<'static, ()>>,
+) -> (Sandbox, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let base = directory.path().canonicalize().unwrap();
     fs::set_permissions(&base, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE)).unwrap();
-    (temporary, base)
+    (Sandbox { _directory: directory, _shared: shared, _exclusive: exclusive }, base)
+}
+
+fn private_base() -> (Sandbox, PathBuf) {
+    sandbox(Some(SPAWN_GATE.read().unwrap_or_else(PoisonError::into_inner)), None)
+}
+
+fn private_base_spawning_children() -> (Sandbox, PathBuf) {
+    sandbox(None, Some(SPAWN_GATE.write().unwrap_or_else(PoisonError::into_inner)))
 }
 
 fn names(directory: &Path) -> BTreeSet<String> {
@@ -149,7 +169,7 @@ fn shared_or_foreign_mode_directory_is_refused() {
 
 #[test]
 fn live_runtime_child_holding_the_inherited_lock_refuses_reclaim_and_deletes_nothing() {
-    let (_temporary, base) = private_base();
+    let (_temporary, base) = private_base_spawning_children();
     let crashed = OwnedRemoteData::claim(&base).unwrap();
     let data = plant_failed_launch(&base);
     let planted = names(&data);

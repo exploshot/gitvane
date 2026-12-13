@@ -203,7 +203,7 @@ impl ReadHandler for RecoveryHost {
     ) -> Result<Self::Output> {
         let admitted_command = matches!(
             &request.params,
-            RepositoryOperation::Read(ReadOperation::Status {})
+            RepositoryOperation::Read(ReadOperation::RefreshedStatus {})
                 | RepositoryOperation::Flow(FlowOperation::Start { .. })
         );
         let grant = request.grant_id.clone();
@@ -483,7 +483,7 @@ async fn command_with_invalidations(
             TestedCommand::Status => {
                 assert!(matches!(
                     &operations[0],
-                    RepositoryOperation::Read(ReadOperation::Status {})
+                    RepositoryOperation::Read(ReadOperation::RefreshedStatus {})
                 ));
             }
             TestedCommand::FlowRunStart | TestedCommand::FlowStart => {

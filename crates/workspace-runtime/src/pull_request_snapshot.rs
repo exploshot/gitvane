@@ -27,6 +27,7 @@ const SNAPSHOT_STREAM_CLOSED: &str = "snapshot stream receiver is closed";
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "snapshot page cursor repeated";
 const SNAPSHOT_PAGE_LIMIT: &str = "snapshot page limit exceeded";
 const MAX_SNAPSHOT_PAGES: usize = 10_000;
+const SKIPPING_WALK_VALIDATOR: &str = "skipping-walk";
 const SYNC_STEPS: u32 = 6;
 pub const CURSOR_OVERLAP_SECONDS: i64 = 120;
 pub const THREAD_SWEEP_INTERVAL_SECONDS: i64 = 600;
@@ -60,10 +61,16 @@ struct FilesWalk {
 }
 
 impl FilesWalk {
-    fn skip_unchanged(&mut self, delta: &mut SnapshotDelta<ProviderChangedFile>) {
+    fn skip_unchanged(&self, delta: &mut SnapshotDelta<ProviderChangedFile>, last_page: bool) {
         delta.replace = false;
         delta.upserts.retain(|upsert| self.stored.get(&upsert.id) != Some(&upsert.body));
-        delta.deletes.extend(self.stored.keys().filter(|path| !self.seen.contains(*path)).cloned());
+        if last_page {
+            delta
+                .deletes
+                .extend(self.stored.keys().filter(|path| !self.seen.contains(*path)).cloned());
+        } else {
+            delta.mark.validator = Some(SKIPPING_WALK_VALIDATOR.to_owned());
+        }
     }
 }
 
@@ -528,7 +535,8 @@ fn first_files_page(state: &SnapshotResourceState, head_oid: &str) -> Option<Opt
     if is_current(state, head_oid) {
         return None;
     }
-    let resumable = state.synced_head.as_deref() == Some(head_oid);
+    let resumable = state.synced_head.as_deref() == Some(head_oid)
+        && state.validator.as_deref() != Some(SKIPPING_WALK_VALIDATOR);
     Some(if resumable { state.cursor.clone() } else { None })
 }
 
@@ -541,7 +549,6 @@ async fn fetch_files_page(
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<(PullRequestSnapshotManifest, Option<String>), Error> {
     let state = resource_state(manifest, SnapshotResource::FilesAndDiff)?;
-    let first = page.is_none();
     let mut delta = source
         .files_page(
             manifest.head_oid.clone(),
@@ -552,8 +559,8 @@ async fn fetch_files_page(
         .await?;
     let next = delta.mark.cursor.clone();
     walk.seen.extend(delta.upserts.iter().map(|upsert| upsert.id.clone()));
-    if first && next.is_none() && !walk.stored.is_empty() {
-        walk.skip_unchanged(&mut delta);
+    if !walk.stored.is_empty() {
+        walk.skip_unchanged(&mut delta, next.is_none());
     }
     Ok((commit_delta(store, &manifest.key, delta, None, sink).await?, next))
 }

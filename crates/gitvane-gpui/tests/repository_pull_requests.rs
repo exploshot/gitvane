@@ -546,6 +546,6 @@ fn stacked_on_resolves_a_parent_that_is_not_on_the_loaded_page() {
     let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
         panic!("linked body");
     };
-    let row = view.row(NUMBER_FIRST as u64).expect("stacked row");
+    let row = view.row(FIRST_KEY).expect("stacked row");
     assert_eq!(row.facts.stacked_on, vec![PARENT_AUTHOR.to_owned()]);
 }

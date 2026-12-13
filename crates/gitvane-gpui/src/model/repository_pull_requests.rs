@@ -1110,6 +1110,7 @@ impl RepositoryPullRequestsModel {
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.repository = None;
+            self.open_pull_requests.clear();
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();

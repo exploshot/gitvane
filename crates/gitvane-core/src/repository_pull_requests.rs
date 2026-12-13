@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use providers::contract::time::SystemClock;
+use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, InsightUnavailability, LocalReviewRefusal, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
@@ -18,7 +18,9 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_request_sync::SyncProgressSender;
-use crate::pull_requests::{list_cached_pull_requests_for_scope, normalize_pull_request};
+use crate::pull_requests::{
+    list_cached_pull_requests_for_scope, normalize_pull_request, process_cache_snapshot,
+};
 use crate::repository_provider_links::{self, resolve_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
@@ -173,11 +175,10 @@ async fn linked_scope(
 
 async fn list_linked(
     environment: &ProviderEnvironment,
-    repository: &ProviderRepository,
+    scope: store::PullRequestSyncScope,
     state: Option<PrQueryState>,
     page: u32,
 ) -> Result<PrPageResponse> {
-    let scope = linked_scope(environment, repository).await?;
     list_cached_pull_requests_for_scope(
         environment.store(),
         scope,
@@ -189,16 +190,32 @@ async fn list_linked(
     .await
 }
 
-async fn list_open(
+async fn list_first_page_with_open(
     environment: &ProviderEnvironment,
-    repository: &ProviderRepository,
-) -> Result<Vec<NormalizedPullRequest>> {
-    let scope = linked_scope(environment, repository).await?;
-    let snapshot = environment
+    scope: store::PullRequestSyncScope,
+    state: Option<PrQueryState>,
+) -> Result<(PrPageResponse, Vec<NormalizedPullRequest>)> {
+    let open = environment
         .store()
-        .read_pull_request_cache_filtered(scope, Some(store::PullRequestState::Open), None)
+        .read_pull_request_cache_filtered(scope.clone(), Some(store::PullRequestState::Open), None)
         .await?;
-    Ok(snapshot.items.into_iter().map(normalize_pull_request).collect())
+    let open_truncated = open.next_cursor.is_some();
+    let open_pull_requests: Vec<NormalizedPullRequest> =
+        open.items.iter().cloned().map(normalize_pull_request).collect();
+    let mut page = if state == Some(PrQueryState::Open) {
+        process_cache_snapshot(
+            open,
+            state,
+            FIRST_PAGE,
+            REPOSITORY_PULL_REQUEST_PAGE_SIZE,
+            SystemClock.unix_seconds()?,
+            scope.provider_account_id.as_str().to_owned(),
+        )?
+    } else {
+        list_linked(environment, scope, state, FIRST_PAGE).await?
+    };
+    page.truncated |= open_truncated;
+    Ok((page, open_pull_requests))
 }
 
 enum Resolved {
@@ -393,8 +410,9 @@ pub async fn load_repository_pull_requests(
         Resolved::Settled(settled) => Ok(settled),
         Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local_records(path).await?)),
         Resolved::Connected(mapped, path) => {
-            let page = list_linked(environment, &mapped.repository, state, FIRST_PAGE).await?;
-            let open_pull_requests = list_open(environment, &mapped.repository).await?;
+            let scope = linked_scope(environment, &mapped.repository).await?;
+            let (page, open_pull_requests) =
+                list_first_page_with_open(environment, scope, state).await?;
             let local = list_local_beside_linked(path).await?;
             Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
                 repository: mapped.repository,
@@ -413,7 +431,8 @@ pub async fn load_repository_pull_requests_page(
     state: Option<PrQueryState>,
     page: u32,
 ) -> Result<PrPageResponse> {
-    list_linked(environment, repository, state, page).await
+    let scope = linked_scope(environment, repository).await?;
+    list_linked(environment, scope, state, page).await
 }
 
 pub async fn sync_repository_pull_requests(

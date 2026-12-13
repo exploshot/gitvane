@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, ReviewTarget, control_block, merge_button_label, merge_method_label,
+    PullRequestRowView, control_block, merge_button_label, merge_method_label,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -26,7 +26,6 @@ fn overflow_entries(
     row: &PullRequestRowView,
     view: &PullRequestBarView,
 ) -> Vec<(&'static str, PullRequestBarAction, Option<&'static str>)> {
-    let target = ReviewTarget::from_row(row);
     let copies = [
         row.web_url.clone().map(|url| (copy::REPO_PR_COPY_LINK, url)),
         Some((copy::REPO_PR_COPY_REFERENCE, row.reference.clone())),
@@ -38,11 +37,13 @@ fn overflow_entries(
     let go_to_branch = row.head.as_ref().map(|_| {
         (copy::REPO_PR_GO_TO_BRANCH, branch.bar_action(), control_block(branch, row, view))
     });
-    let take_offline = (!view.local_repository_open).then(|| {
-        (copy::OFFLINE_TAKE_ACTION, PullRequestBarAction::TakeOffline(target.clone()), None)
-    });
+    let take_offline = (!view.local_repository_open).then_some((
+        copy::OFFLINE_TAKE_ACTION,
+        PullRequestBarAction::TakeOffline,
+        None,
+    ));
     copies
-        .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser(target), None)])
+        .chain([(copy::REPO_PR_OPEN_BROWSER, PullRequestBarAction::OpenInBrowser, None)])
         .chain(take_offline)
         .chain(go_to_branch)
         .collect()
@@ -212,10 +213,7 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         review_kind,
         REPO_PR_OPEN_REVIEW_ID,
         copy::REPO_PR_OPEN_REVIEW,
-        press(action_click(
-            on_action,
-            wrap(PullRequestBarAction::OpenReview(ReviewTarget::from_row(row))),
-        )),
+        press(action_click(on_action, wrap(PullRequestBarAction::OpenReview))),
     )
     .debug_selector(|| REPO_PR_OPEN_REVIEW_ID.to_owned());
     div()

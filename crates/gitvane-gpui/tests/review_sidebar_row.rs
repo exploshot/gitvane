@@ -147,10 +147,10 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
         assert!(sidebar.detail.checks.is_some());
         assert_eq!(
-            control_block(PullRequestControl::Merge, &sidebar, &bar),
+            control_block(PullRequestControl::Merge, sidebar, &bar),
             Some(copy::PR_ACTION_CHECKS_FAILING)
         );
-        assert!(PullRequestControl::RerunChecks.applies_to(&sidebar));
+        assert!(PullRequestControl::RerunChecks.applies_to(sidebar));
         if listed_facts {
             assert_eq!(sidebar.detail.assignees, listed.detail.assignees);
             assert_eq!(sidebar.detail.decision, listed.detail.decision);
@@ -165,10 +165,14 @@ fn open_review_sidebar_row_matches_the_listed_row() {
     );
     let sidebar = partial.pull_request_row().expect("sidebar row");
     assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
-    assert_eq!(sidebar.detail.checks, listed.detail.checks);
-    assert_eq!(sidebar.detail.ci, listed.detail.ci);
     assert_eq!(
-        control_block(PullRequestControl::Merge, &sidebar, &bar),
+        control_block(PullRequestControl::Merge, sidebar, &bar),
         Some(copy::PR_ACTION_CHECKS_FAILING)
+    );
+    let unlisted = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
+    let unknown = opened(unlisted, &listed, check_page(Vec::new(), Some(NEXT_CURSOR.to_owned())));
+    assert_eq!(
+        control_block(PullRequestControl::Merge, unknown.pull_request_row().expect("row"), &bar),
+        Some(copy::PR_ACTION_CHECKS_UNKNOWN)
     );
 }

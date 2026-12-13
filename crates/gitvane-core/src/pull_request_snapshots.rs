@@ -641,7 +641,7 @@ impl AdapterSnapshotSource {
             let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
             let control = git_engine::ManagedReviewControl::new()
                 .with_protected(protected)
-                .with_sandbox_quota(quota_bytes.max(git_engine::managed_review::MAX_SANDBOX_BYTES));
+                .with_sandbox_quota(quota_bytes);
             let lease = git_engine::ensure_managed_review_repository(
                 &root,
                 &request,

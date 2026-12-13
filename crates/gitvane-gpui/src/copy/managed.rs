@@ -1,4 +1,3 @@
-use super::source_edit::BYTES_PER_MIB;
 use crate::model::ManagedPage;
 use shared_errors::MicroVmRefusal;
 use shared_types::agent_runtime::IsolationClass;
@@ -249,8 +248,26 @@ pub fn agent_backend_detail(
     }
 }
 
-fn mebibytes(bytes: u128) -> String {
-    format!("{:.1} MiB", bytes as f64 / BYTES_PER_MIB as f64)
+const BYTE_LABEL: &str = "B";
+const BYTE_UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
+const LARGEST_BYTE_UNIT: &str = "TiB";
+const BYTE_UNIT_STEP: u128 = 1024;
+const BYTE_DECIMAL_SCALE: f64 = 10.0;
+
+fn scaled_bytes(bytes: u128) -> String {
+    if bytes < BYTE_UNIT_STEP {
+        return format!("{bytes} {BYTE_LABEL}");
+    }
+    let step = BYTE_UNIT_STEP as f64;
+    let mut value = bytes as f64;
+    for unit in BYTE_UNITS {
+        value /= step;
+        let rounded = (value * BYTE_DECIMAL_SCALE).round() / BYTE_DECIMAL_SCALE;
+        if rounded < step {
+            return format!("{rounded:.1} {unit}");
+        }
+    }
+    format!("{:.1} {LARGEST_BYTE_UNIT}", value / step)
 }
 
 pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {
@@ -258,10 +275,10 @@ pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {
     match usage.sandbox_bytes.map(u128::from) {
         Some(sandbox) => format!(
             "{}: snapshots {}, review repositories {}",
-            mebibytes(snapshots + sandbox),
-            mebibytes(snapshots),
-            mebibytes(sandbox),
+            scaled_bytes(snapshots + sandbox),
+            scaled_bytes(snapshots),
+            scaled_bytes(sandbox),
         ),
-        None => format!("{}: snapshots only", mebibytes(snapshots)),
+        None => format!("{}: snapshots only", scaled_bytes(snapshots)),
     }
 }

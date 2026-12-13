@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use shared_types::{DiffHunk, DiffLineOrigin};
 
@@ -125,8 +126,22 @@ pub struct TextRun {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Emphasis {
-    pub language: Option<SyntaxLanguage>,
+    language: Option<SyntaxLanguage>,
+    syntax: Arc<OnceLock<Vec<SyntaxRange>>>,
     pub changed: Option<Range<usize>>,
+}
+
+impl Emphasis {
+    pub fn highlighted(language: Option<SyntaxLanguage>, changed: Option<Range<usize>>) -> Self {
+        Self { language, syntax: Arc::default(), changed }
+    }
+
+    pub fn syntax(&self, text: &str) -> &[SyntaxRange] {
+        self.syntax.get_or_init(|| match self.language {
+            Some(language) => syntax_ranges(text, language),
+            None => Vec::new(),
+        })
+    }
 }
 
 impl SyntaxLanguage {
@@ -395,7 +410,7 @@ pub fn word_emphasis(hunk: &DiffHunk) -> Vec<Option<Range<usize>>> {
 }
 
 pub fn text_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
-    let syntax = emphasis.language.map_or_else(Vec::new, |language| syntax_ranges(text, language));
+    let syntax = emphasis.syntax(text);
     let mut bounds = vec![0, text.len()];
     let ranges = syntax.iter().map(|entry| &entry.range).chain(emphasis.changed.as_ref());
     for range in ranges {

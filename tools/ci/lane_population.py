@@ -312,8 +312,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'splitter_paint', 1),
     ('gitvane-gpui', 'selection_check', 11),
 )
-TOOLS_CI_TEST_COUNT = 903
-TOOLS_CI_TEST_DIGEST = '4a0f8d171d87adec0d9736c8c394f02b8b67db3b3a06586679abc9d7fa08797e'
+TOOLS_CI_TEST_COUNT = 905
+TOOLS_CI_TEST_DIGEST = '8d9f12c5c2bbc24d1f20373bdf392c7f5f1955b8106a52c090bc0bb5f26d8e65'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -897,31 +897,27 @@ def skipped_listing(listing, skip):
 
 
 def listing_groups(requests):
-    groups = []
-    for request in dict.fromkeys((package, target) for package, target, _, _ in requests):
-        group = next((group for group in groups if all(target != request[1] for _, target in group)), None)
-        if group is None:
-            group = []
-            groups.append(group)
-        group.append(request)
+    groups = {}
+    for package, target, _, _ in requests:
+        targets = groups.setdefault(package, [])
+        if target not in targets:
+            targets.append(target)
     return groups
 
 
-def group_listings(group, launcher=None):
-    arguments = ['--locked']
-    for package in dict.fromkeys(package for package, _ in group):
-        arguments.extend(['-p', package])
-    for _, target in group:
+def group_listings(package, targets, launcher=None):
+    arguments = ['--locked', '-p', package]
+    for target in targets:
         arguments.extend(['--test', target])
     arguments.extend(['--', '--list'])
     sections = listing_sections(cargo(arguments, launcher))
-    wanted = {target for _, target in group}
-    if set(sections) != wanted:
+    if set(sections) != set(targets):
         raise ValueError(
-            f'listed test binaries differ from the selection: missing {sorted(wanted - set(sections))}, '
-            f'unexpected {sorted(set(sections) - wanted)}'
+            f'{package}: listed test binaries differ from the selection: '
+            f'missing {sorted(set(targets) - set(sections))}, '
+            f'unexpected {sorted(set(sections) - set(targets))}'
         )
-    return {(package, target): sections[target] for package, target in group}
+    return {(package, target): sections[target] for target in targets}
 
 
 def consolidated_requests():
@@ -939,8 +935,8 @@ def consolidated(launcher=None):
     assert_inventory_targets_exist()
     requests = consolidated_requests()
     listings = {}
-    for group in listing_groups(requests):
-        listings.update(group_listings(group, launcher))
+    for package, targets in listing_groups(requests).items():
+        listings.update(group_listings(package, targets, launcher))
     for package, target, expected, skip in requests:
         listing = listings[(package, target)]
         if skip is not None:

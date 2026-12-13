@@ -19,7 +19,6 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-MAX_LISTING_CALLS = 3
 AARCH64_LINUX_AGENT_TEST_COUNT = 582
 AARCH64_LINUX_AGENT_NAME_DIGEST = '86e143f43203de09f8a140025b6ad0a277889fb0657682c83edc79855f9acb84'
 
@@ -511,17 +510,13 @@ pub(crate) fn conditional() {}
         requests = module.consolidated_requests()
         self.assertEqual(len(requests), len(module.CONSOLIDATED_TESTS) + len(module.FILTERED_TESTS) + len(module.ADDITIONAL_TESTS))
         groups = module.listing_groups(requests)
-        self.assertGreaterEqual(len(groups), 1)
-        self.assertLessEqual(len(groups), MAX_LISTING_CALLS)
-        listed = [pair for group in groups for pair in group]
+        self.assertEqual(set(groups), {package for package, _, _, _ in requests})
+        listed = [(package, target) for package, targets in groups.items() for target in targets]
         self.assertEqual(len(listed), len(set(listed)))
         self.assertEqual(set(listed), {(package, target) for package, target, _, _ in requests})
-        for group in groups:
-            targets = [target for _, target in group]
-            self.assertEqual(len(targets), len(set(targets)))
         with mock.patch.object(module, 'cargo', return_value=''):
             with self.assertRaisesRegex(ValueError, 'listed test binaries differ'):
-                module.group_listings(groups[0])
+                module.group_listings('agents', groups['agents'])
         self.assertEqual(
             module.expected_discovered.__code__.co_varnames[:module.expected_discovered.__code__.co_argcount],
             ('package', 'target', 'expected', 'features', 'skip'),
@@ -532,7 +527,7 @@ pub(crate) fn conditional() {}
             ('package', 'target', 'expected', 'features', 'skip', 'launcher'),
         )
 
-    def test_consolidated_lists_every_target_in_a_single_cargo_call_per_group(self):
+    def test_consolidated_lists_each_package_in_one_isolated_cargo_call(self):
         requests = module.consolidated_requests()
         groups = module.listing_groups(requests)
         calls = []
@@ -555,16 +550,17 @@ pub(crate) fn conditional() {}
         feature.assert_called_once()
         for arguments in calls:
             self.assertEqual(arguments.count('--list'), 1)
+            self.assertEqual(arguments.count('-p'), 1)
             self.assertNotIn('--skip', arguments)
         skipped = [call for call in checked.call_args_list if call.args[5] is not None]
         self.assertEqual(len(skipped), len(module.FILTERED_TESTS))
 
     def test_a_missing_or_unexpected_listed_binary_fails_loudly(self):
-        group = [('sample', 'alpha'), ('sample', 'beta')]
+        targets = ['alpha', 'beta']
         only_alpha = '     Running tests/alpha.rs (target/debug/deps/alpha-0123456789abcdef)\na::t: test\n\n1 test, 0 benchmarks\n'
         with mock.patch.object(module, 'cargo', return_value=only_alpha):
             with self.assertRaisesRegex(ValueError, "missing \\['beta'\\]"):
-                module.group_listings(group)
+                module.group_listings('sample', targets)
         twice = only_alpha + only_alpha
         with self.assertRaisesRegex(ValueError, 'more than one test binary'):
             module.listing_sections(twice)

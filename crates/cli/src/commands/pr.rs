@@ -990,14 +990,12 @@ fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, T
         PrCacheCommand::Ls { number: None } => {
             (PullRequestSnapshotOperation::List, TokenArgs::default())
         }
-        PrCacheCommand::Sync { number, token } => (
-            PullRequestSnapshotOperation::Sync { number: *number, open_reviews: Vec::new() },
-            token.clone(),
-        ),
-        PrCacheCommand::Evict { number } => (
-            PullRequestSnapshotOperation::Evict { number: *number, open_reviews: Vec::new() },
-            TokenArgs::default(),
-        ),
+        PrCacheCommand::Sync { number, token } => {
+            (PullRequestSnapshotOperation::Sync { number: *number }, token.clone())
+        }
+        PrCacheCommand::Evict { number } => {
+            (PullRequestSnapshotOperation::Evict { number: *number }, TokenArgs::default())
+        }
         PrCacheCommand::Usage { number } => {
             (PullRequestSnapshotOperation::Usage { number: *number }, TokenArgs::default())
         }

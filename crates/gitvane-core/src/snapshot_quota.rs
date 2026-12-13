@@ -259,20 +259,26 @@ pub async fn evict_snapshot(
         }
     })?;
     if target.pinned {
-        return Err(Error::SnapshotPinned { number: key.number });
+        return Err(Error::SnapshotPinned { number });
     }
     let shared = footprints
         .iter()
         .any(|footprint| footprint.key != key && footprint.repository == target.repository);
     let planned = SnapshotEviction {
-        snapshots: vec![key],
+        snapshots: vec![key.clone()],
         repositories: if shared { Vec::new() } else { vec![target.repository.clone()] },
         remaining_bytes: 0,
     };
     let applied =
         apply_eviction(store, app_data_dir, &footprints, &sandboxes, planned, u64::MAX).await?;
     if applied.snapshots.is_empty() {
-        return Err(Error::SnapshotPinned { number });
+        let pinned =
+            store.read_pull_request_snapshot(key).await?.is_some_and(|manifest| manifest.pinned);
+        return Err(if pinned {
+            Error::SnapshotPinned { number }
+        } else {
+            Error::SnapshotOpen { number }
+        });
     }
     Ok(eviction_report(&applied))
 }

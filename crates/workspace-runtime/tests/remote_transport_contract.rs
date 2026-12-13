@@ -523,7 +523,7 @@ fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
 
     let operations = [
         (
-            PullRequestSnapshotOperation::Sync { number: Some(7), open_reviews: Vec::new() },
+            PullRequestSnapshotOperation::Sync { number: Some(7) },
             PullRequestSnapshotResult::Synced(SnapshotSyncReport {
                 synced: Vec::new(),
                 failed: vec![SnapshotSyncFailure { number: 7, reason: "closed".to_owned() }],

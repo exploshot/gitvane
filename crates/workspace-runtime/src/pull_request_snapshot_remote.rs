@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use shared_types::outbox::{OutboxAnchorResolution, OutboxEntry, ReplayReport};
-use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotStatus};
+use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -8,7 +8,6 @@ use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 pub enum PullRequestSnapshotOperation {
     Sync {
         number: Option<u64>,
-        open_reviews: Vec<PullRequestSnapshotKey>,
     },
     Pin {
         number: u64,
@@ -22,7 +21,6 @@ pub enum PullRequestSnapshotOperation {
     List,
     Evict {
         number: Option<u64>,
-        open_reviews: Vec<PullRequestSnapshotKey>,
     },
     Usage {
         number: Option<u64>,
@@ -52,15 +50,6 @@ pub enum PullRequestSnapshotOperation {
         number: u64,
         local_id: String,
     },
-}
-
-impl PullRequestSnapshotOperation {
-    pub fn caller_open_reviews(&self) -> &[PullRequestSnapshotKey] {
-        match self {
-            Self::Sync { open_reviews, .. } | Self::Evict { open_reviews, .. } => open_reviews,
-            _ => &[],
-        }
-    }
 }
 
 impl RpcOperation for PullRequestSnapshotOperation {

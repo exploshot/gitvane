@@ -5,7 +5,6 @@ use providers::transport::SpendCaller;
 use shared_errors::Error;
 use shared_types::outbox::{OutboxEntry, ReplayReport};
 use shared_types::pull_request_snapshot::PullRequestSnapshotStatus;
-use workspace_runtime::open_reviews::OpenReviews;
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, PullRequestSnapshotUsage,
     SnapshotEvictionReport, SnapshotSyncReport,
@@ -75,12 +74,8 @@ fn service_target(
         scheduler: local.scheduler().clone(),
         app_data_dir: data_dir::app_data_dir()?,
         store: Arc::clone(store),
-        open_reviews: one_shot_open_reviews(),
+        open_reviews: Arc::default(),
     })
-}
-
-fn one_shot_open_reviews() -> Arc<OpenReviews> {
-    Arc::default()
 }
 
 fn outbox_text(entries: &[OutboxEntry]) -> String {

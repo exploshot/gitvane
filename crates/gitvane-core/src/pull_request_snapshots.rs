@@ -98,8 +98,8 @@ pub async fn execute_snapshot_operation(
     operation: PullRequestSnapshotOperation,
 ) -> Result<PullRequestSnapshotResult, Error> {
     match operation {
-        PullRequestSnapshotOperation::Sync { number, open_reviews } => {
-            sync_snapshots(target, linked, token, caller, number, &open_reviews)
+        PullRequestSnapshotOperation::Sync { number } => {
+            sync_snapshots(target, linked, token, caller, number)
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
@@ -112,7 +112,7 @@ pub async fn execute_snapshot_operation(
                 SystemClock.unix_seconds()?,
             )
             .await?;
-            sync_snapshots(target, linked, token, caller, Some(number), &[])
+            sync_snapshots(target, linked, token, caller, Some(number))
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
@@ -128,18 +128,23 @@ pub async fn execute_snapshot_operation(
                 .await
                 .map(PullRequestSnapshotResult::Snapshot)
         }
-        PullRequestSnapshotOperation::Evict { number: Some(number), open_reviews } => {
+        PullRequestSnapshotOperation::Evict { number: Some(number) } => {
             let key = snapshot_key(linked, &target.store, number).await?;
-            let _caller = target.open_reviews.hold(open_reviews)?;
             let open = target.open_reviews.keys()?;
             evict_snapshot(&target.store, &target.app_data_dir, key, &open)
                 .await
                 .map(PullRequestSnapshotResult::Evicted)
         }
-        PullRequestSnapshotOperation::Evict { number: None, open_reviews } => {
-            enforce_for_request(&target, &open_reviews, offline_quota_bytes(&target.store)?)
-                .await
-                .map(|eviction| PullRequestSnapshotResult::Evicted(eviction_report(&eviction)))
+        PullRequestSnapshotOperation::Evict { number: None } => {
+            let open = target.open_reviews.keys()?;
+            enforce_with_budget(
+                &target.store,
+                &target.app_data_dir,
+                &open,
+                offline_quota_bytes(&target.store)?,
+            )
+            .await
+            .map(|eviction| PullRequestSnapshotResult::Evicted(eviction_report(&eviction)))
         }
         PullRequestSnapshotOperation::Usage { number: Some(number) } => {
             let key = snapshot_key(linked, &target.store, number).await?;
@@ -260,25 +265,13 @@ async fn transition_repository_outbox(
         .await
 }
 
-pub async fn enforce_for_request(
-    target: &SnapshotServiceTarget,
-    caller_open_reviews: &[PullRequestSnapshotKey],
-    budget_bytes: u64,
-) -> Result<SnapshotEviction, Error> {
-    let _caller = target.open_reviews.hold(caller_open_reviews.iter().cloned())?;
-    let open = target.open_reviews.keys()?;
-    enforce_with_budget(&target.store, &target.app_data_dir, &open, budget_bytes).await
-}
-
 pub async fn sync_snapshots(
     target: SnapshotServiceTarget,
     linked: &LinkedAccount,
     token: Option<ApiToken>,
     caller: SpendCaller,
     number: Option<u64>,
-    caller_open_reviews: &[PullRequestSnapshotKey],
 ) -> Result<SnapshotSyncReport, Error> {
-    let _caller = target.open_reviews.hold(caller_open_reviews.iter().cloned())?;
     let explicit = number.is_some();
     let repository_id = linked.cached_repository(&target.store).await?.id.as_str().to_owned();
     let numbers = match number {
@@ -291,9 +284,6 @@ pub async fn sync_snapshots(
             .collect(),
     };
     let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token, caller)?);
-    let _syncing = target.open_reviews.hold(numbers.iter().map(|&number| {
-        PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number }
-    }))?;
     let mut report = SnapshotSyncReport::default();
     for number in numbers {
         let synced = sync_pull_request_impl(

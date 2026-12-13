@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
 
-use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, enforce_for_request};
 use gitvane_core::snapshot_quota::{
     SnapshotFootprint, apply_eviction, enforce_with_budget, evict_snapshot, plan_eviction,
 };
@@ -11,10 +10,8 @@ use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
     StoredDeployment, StoredProviderKind,
 };
-use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::pull_request_snapshot::SnapshotFuture;
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::SnapshotBudgetEnforcer;
 
 const ORIGIN: &str = "https://github.com";
@@ -327,7 +324,7 @@ async fn seeded_budget(sql: &store::SqlStore, entries: [(u64, bool, i64); 4]) ->
 }
 
 #[tokio::test]
-async fn a_request_carrying_an_open_key_keeps_that_snapshot_and_evicts_an_older_unopened_one() {
+async fn an_in_process_open_key_keeps_that_snapshot_and_evicts_an_older_unopened_one() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let (repository, bytes) = seeded_budget(
@@ -340,27 +337,19 @@ async fn a_request_carrying_an_open_key_keeps_that_snapshot_and_evicts_an_older_
         ],
     )
     .await;
-    let target = SnapshotServiceTarget {
-        scheduler: GitScheduler::new(Default::default()).expect("scheduler"),
-        app_data_dir: directory.path().to_path_buf(),
-        store: Arc::clone(&sql),
-        open_reviews: Arc::default(),
-    };
-    let operation = PullRequestSnapshotOperation::Evict {
-        number: None,
-        open_reviews: vec![snapshot_key(&repository, OPEN_NUMBER)],
-    };
-    assert_eq!(operation.caller_open_reviews().len(), 1);
+    let open_reviews = Arc::new(OpenReviews::default());
+    let open = open_reviews.hold([snapshot_key(&repository, OPEN_NUMBER)]).expect("hold");
+    let keys = open_reviews.keys().expect("keys");
+    assert_eq!(keys.len(), 1);
 
-    enforce_for_request(&target, operation.caller_open_reviews(), bytes - 1)
-        .await
-        .expect("enforce");
+    enforce_with_budget(&sql, directory.path(), &keys, bytes - 1).await.expect("enforce");
 
     assert!(cached(&sql, &repository, OPEN_NUMBER).await);
     assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
     assert!(cached(&sql, &repository, FIRST_NUMBER).await);
     assert!(cached(&sql, &repository, NEWER_NUMBER).await);
-    assert!(target.open_reviews.keys().expect("keys").is_empty());
+    drop(open);
+    assert!(open_reviews.keys().expect("keys").is_empty());
 }
 
 #[tokio::test]

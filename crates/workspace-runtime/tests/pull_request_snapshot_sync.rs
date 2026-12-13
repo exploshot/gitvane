@@ -44,7 +44,12 @@ struct FixtureSource {
 
 impl FixtureSource {
     fn new(fail_after: Option<usize>) -> Self {
-        Self { head: Mutex::new(FIRST_HEAD.to_owned()), calls: Mutex::new(Vec::new()), fail_after }
+        Self {
+            head: Mutex::new(FIRST_HEAD.to_owned()),
+            calls: Mutex::new(Vec::new()),
+            fail_after,
+            versioned: false,
+        }
     }
 
     fn versioned() -> Self {

@@ -139,7 +139,7 @@ class RustLaneWiringTests(unittest.TestCase):
         names = re.findall(r"name: '(\w+)'", lanes.group(1))
         self.assertEqual(names, ['ciToolTests', 'cargo'])
         self.assertIn('rust: () => verifyLanes(rustSubLanes, '
-                      '{ maxConcurrent: rustSubLanes.length, reportAll: true })', self.source)
+                      '{ maxConcurrent: rustSubLanes.length, reportAll: true, timeoutMs })', self.source)
 
     def test_rust_chain_no_longer_runs_tool_tests_serially(self):
         self.assertNotIn("'unittest', 'discover', '-s', 'tools/ci/tests'", self.source)

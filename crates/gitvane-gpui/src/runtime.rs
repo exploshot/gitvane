@@ -656,6 +656,16 @@ fn spawn_fresh_refresh(handle: &Handle, service: DashboardService) {
     });
 }
 
+fn spawn_path_refresh(handle: &Handle, service: DashboardService, path: String) {
+    handle.spawn(async move {
+        if let Err(error) = service.invalidate_path(&path) {
+            service.set_watch_failure(Some(DashboardFailure::from(&error)));
+            return;
+        }
+        service.refresh().await;
+    });
+}
+
 #[derive(Clone)]
 pub struct DashboardRuntime {
     handle: Handle,
@@ -758,6 +768,12 @@ impl DashboardRuntime {
     pub fn refresh(&self) {
         if !self.suspended.load(Ordering::Acquire) {
             spawn_refresh(&self.handle, self.service.clone());
+        }
+    }
+
+    pub fn refresh_path(&self, path: String) {
+        if !self.suspended.load(Ordering::Acquire) {
+            spawn_path_refresh(&self.handle, self.service.clone(), path);
         }
     }
 

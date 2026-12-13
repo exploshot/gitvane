@@ -184,15 +184,13 @@ impl DashboardSource for RuntimeDashboardSource {
     }
 
     fn invalidate_reads(&self) -> Result<()> {
-        self.statuses.invalidate_all()?;
         self.scheduler.invalidate_reads();
-        Ok(())
+        self.statuses.invalidate_all()
     }
 
     fn invalidate_path(&self, path: &str) -> Result<()> {
-        self.statuses.invalidate(path)?;
         self.scheduler.invalidate_reads();
-        Ok(())
+        self.statuses.invalidate(path)
     }
 
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {

@@ -391,8 +391,8 @@ impl DashboardView {
         }
     }
 
-    pub fn refresh(&self) {
-        self.runtime.refresh_fresh();
+    pub fn refresh_path(&self, path: String) {
+        self.runtime.refresh_path(path);
     }
 
     pub fn user_refresh(&mut self) {

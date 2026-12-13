@@ -904,6 +904,7 @@ impl DashboardService {
         };
         if let Err(error) = source.invalidate_path(path) {
             self.report_row_failure(path, RowFailureSource::Open, &error);
+            self.set_watch_failure(Some(DashboardFailure::from(&error)));
             return false;
         }
         let stamp = self.inner.stamp();
@@ -917,6 +918,10 @@ impl DashboardService {
 
     pub fn invalidate_reads(&self) -> Result<()> {
         self.inner.source.invalidate_reads()
+    }
+
+    pub fn invalidate_path(&self, path: &str) -> Result<()> {
+        self.inner.source.invalidate_path(path)
     }
 
     pub fn with_snapshot<R>(&self, read: impl FnOnce(&DashboardSnapshot) -> R) -> R {

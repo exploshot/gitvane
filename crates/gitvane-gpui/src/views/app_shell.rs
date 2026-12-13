@@ -1865,6 +1865,7 @@ impl AppShell {
             location: display.location,
             recents: self.dashboard.read(cx).every_recent(),
         };
+        let watched = path.clone();
         let view =
             cx.new(|cx| RepositoryView::new(runtime, path, header, messages, jobs, drafts, cx));
         if let Some(backend) = self.backend.clone() {
@@ -1909,7 +1910,9 @@ impl AppShell {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }
             RepositoryEvent::RemoveRecent(path) => this.remove_unavailable(PathBuf::from(path), cx),
-            RepositoryEvent::WorkingTreeChanged => this.dashboard.read(cx).refresh(),
+            RepositoryEvent::WorkingTreeChanged => {
+                this.dashboard.read(cx).refresh_path(watched.display().to_string())
+            }
         })
         .detach();
         view

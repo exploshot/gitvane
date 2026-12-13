@@ -4,7 +4,6 @@ use std::time::SystemTime;
 const ACTIVITY_LEASE_FILE: &str = "gitvane-analysis-lease";
 const LAST_ANALYSIS_FILE: &str = "gitvane-last-analysis";
 const MAX_ROOT_ENTRIES: usize = MAX_SANDBOX_REPOSITORIES * MAX_LOCATOR_DEPTH;
-const _: () = assert!(STAGING_RESERVATION_BYTES <= MAX_SANDBOX_BYTES);
 
 struct Candidate {
     host: OwnedFd,
@@ -150,7 +149,7 @@ pub(super) fn reserve(
     protected: &BTreeSet<ManagedReviewKey>,
     quota_bytes: u64,
 ) -> Result<()> {
-    let mut charged = STAGING_RESERVATION_BYTES;
+    let mut charged = 0u64;
     let mut repositories = 1;
     let mut preparations = 1;
     let mut candidates = Vec::new();
@@ -193,12 +192,15 @@ pub(super) fn reserve(
                 return Err(budget(Budget::RepositoryCount));
             }
             let Some(lock) = Lock::try_acquire(&directory)? else {
-                let active = exists(&host, &format!("{name}{STAGING_SUFFIX}"))?;
-                if active {
+                let stage_name = format!("{name}{STAGING_SUFFIX}");
+                let mut reservation = usage(&directory)?.bytes;
+                if exists(&host, &stage_name)? {
                     preparations += 1;
+                    let stage = child_directory(&host, &stage_name, false)?;
+                    reservation = reservation
+                        .checked_add(usage(&stage)?.bytes)
+                        .ok_or_else(|| budget(Budget::DiskBytes))?;
                 }
-                let reservation =
-                    if active { STAGING_RESERVATION_BYTES } else { MAX_REPOSITORY_BYTES };
                 charged =
                     charged.checked_add(reservation).ok_or_else(|| budget(Budget::DiskBytes))?;
                 if !protected.contains(&key) {
@@ -242,7 +244,7 @@ pub(super) fn reserve(
     for candidate in candidates {
         if charged <= quota_bytes
             && repositories <= MAX_SANDBOX_REPOSITORIES
-            && candidate.bytes <= MAX_REPOSITORY_BYTES
+            && candidate.bytes <= quota_bytes
         {
             continue;
         }

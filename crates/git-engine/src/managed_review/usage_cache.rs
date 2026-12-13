@@ -90,10 +90,11 @@ pub(super) fn measure(
     root: &ManagedReviewRoot,
     path: &Path,
     directory: &OwnedFd,
+    limit_bytes: u64,
 ) -> Result<Arc<RecordedUsage>> {
     let before = snapshot(path)?;
     let bytes = usage(directory)?.bytes;
-    if bytes > MAX_REPOSITORY_BYTES {
+    if bytes > limit_bytes {
         records().lock().map_err(storage)?.remove(path);
         return Err(budget(Budget::DiskBytes));
     }
@@ -131,13 +132,18 @@ pub(super) fn measure(
     Ok(record)
 }
 
-pub(super) fn check(root: &ManagedReviewRoot, path: &Path, directory: &OwnedFd) -> Result<()> {
+pub(super) fn check(
+    root: &ManagedReviewRoot,
+    path: &Path,
+    directory: &OwnedFd,
+    limit_bytes: u64,
+) -> Result<()> {
     let cached = records().lock().map_err(storage)?.get(path).cloned();
     let record = match cached {
         Some(record) if snapshot(path)? == record.stamps => record,
-        _ => measure(root, path, directory)?,
+        _ => measure(root, path, directory, limit_bytes)?,
     };
-    if record.bytes > MAX_REPOSITORY_BYTES {
+    if record.bytes > limit_bytes {
         return Err(budget(Budget::DiskBytes));
     }
     Ok(())

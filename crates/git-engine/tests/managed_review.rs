@@ -17,7 +17,7 @@ use git_engine::{
     ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote, ManagedReviewRequest,
     ManagedReviewRoot, checked_review_file_diff,
     managed_review::{
-        FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
+        FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_SANDBOX_BYTES,
         ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
         managed_review_copy_commit_with_budget, managed_review_full_scan_count,
         managed_review_matching_fallback_refs, managed_review_pair_verification_count,
@@ -220,7 +220,14 @@ fn copied_object_count_does_not_increase_usage_scans() {
     let file_count = base.tree().unwrap().len();
     assert_eq!(file_count, BASE_FILES);
     let before = managed_review_full_scan_count();
-    managed_review_copy_commit_with_budget(&source, &destination, fixture.request.base, 0).unwrap();
+    managed_review_copy_commit_with_budget(
+        &source,
+        &destination,
+        fixture.request.base,
+        0,
+        TEST_BUDGET_BYTES,
+    )
+    .unwrap();
     let scans = managed_review_full_scan_count() - before;
     let mut copied = 0;
     destination
@@ -239,11 +246,11 @@ fn copied_object_count_does_not_increase_usage_scans() {
 #[test]
 fn copied_object_accounting_refuses_first_byte_over_quota() {
     assert_eq!(
-        managed_review_account_copy_bytes(MAX_REPOSITORY_BYTES - 1, 1).unwrap(),
-        MAX_REPOSITORY_BYTES
+        managed_review_account_copy_bytes(TEST_BUDGET_BYTES - 1, 1, TEST_BUDGET_BYTES).unwrap(),
+        TEST_BUDGET_BYTES
     );
     assert_eq!(
-        reason(managed_review_account_copy_bytes(MAX_REPOSITORY_BYTES - 1, 2)),
+        reason(managed_review_account_copy_bytes(TEST_BUDGET_BYTES - 1, 2, TEST_BUDGET_BYTES)),
         Rejection::OverBudget { resource: Budget::DiskBytes }
     );
 }
@@ -257,7 +264,8 @@ fn copy_path_refuses_object_over_quota() {
         &source,
         &destination,
         fixture.request.base,
-        MAX_REPOSITORY_BYTES,
+        TEST_BUDGET_BYTES,
+        TEST_BUDGET_BYTES,
     );
     assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::DiskBytes });
     let mut copied = 0;
@@ -946,6 +954,7 @@ fn vendor_advertisement_limits_bound_connect_receive() {
     assert!(result.is_err());
 }
 
+const TEST_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 const STORAGE_FIXTURE_REMOTE_ID: usize = 1000;
 const STORAGE_POPULATION_FLOOR: usize = 3;
 const STORAGE_CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1113,12 +1122,12 @@ fn over_budget_yields_typed_refusal_never_success() {
     let result = ensure(
         &fixture.root,
         &fixture.request,
-        &ManagedReviewControl::new(),
+        &ManagedReviewControl::new().with_sandbox_quota(TEST_BUDGET_BYTES),
         &|repo, wanted, control| {
             fixture.fetch(repo, wanted, control)?;
             fs::File::create(repo.path().join("oversized-fixture"))
                 .unwrap()
-                .set_len(MAX_REPOSITORY_BYTES + 1)
+                .set_len(TEST_BUDGET_BYTES + 1)
                 .unwrap();
             Ok(())
         },
@@ -1192,7 +1201,6 @@ fn eviction_skips_a_fetch_in_flight() {
 
 #[test]
 fn byte_budget_evicts_oldest_repository_before_fetching() {
-    use git_engine::managed_review::MAX_SANDBOX_BYTES;
     const BYTE_BUDGET_FIXTURE_REPOSITORIES: usize = 12;
     let fixture = Fixture::new();
     for index in 0..BYTE_BUDGET_FIXTURE_REPOSITORIES {
@@ -1210,16 +1218,16 @@ fn byte_budget_evicts_oldest_repository_before_fetching() {
         let entry = entry.unwrap();
         fs::File::create(entry.path().join("budget-fixture"))
             .unwrap()
-            .set_len(MAX_REPOSITORY_BYTES / 2)
+            .set_len(TEST_BUDGET_BYTES / 2)
             .unwrap();
         population += 1;
     }
     assert!(population >= STORAGE_POPULATION_FLOOR);
-    assert!(population as u64 * (MAX_REPOSITORY_BYTES / 2) < MAX_SANDBOX_BYTES);
+    assert!(population as u64 * (TEST_BUDGET_BYTES / 2) < MAX_SANDBOX_BYTES);
     ensure(
         &fixture.root,
         &storage_request(&fixture, BYTE_BUDGET_FIXTURE_REPOSITORIES),
-        &ManagedReviewControl::new(),
+        &ManagedReviewControl::new().with_sandbox_quota(TEST_BUDGET_BYTES),
         &|repo, wanted, control| {
             assert!(!host.join(STORAGE_FIXTURE_REMOTE_ID.to_string()).exists());
             fixture.fetch(repo, wanted, control)
@@ -1429,7 +1437,7 @@ fn card_read_refuses_repository_that_grew_past_disk_budget() {
     )
     .unwrap();
     let oversized = fs::File::create(lease.path().join("objects/pack/oversized.pack")).unwrap();
-    oversized.set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
+    oversized.set_len(MAX_SANDBOX_BYTES + 1).unwrap();
     assert_eq!(
         reason(open_managed_review_repository(&fixture.root, &fixture.request)),
         Rejection::OverBudget { resource: Budget::DiskBytes }
@@ -1465,7 +1473,7 @@ fn card_read_refuses_existing_pack_file_growth_without_directory_change() {
     assert_eq!(managed_review_full_scan_count(), scans + 1);
     assert_eq!(oversized.metadata().unwrap().len(), length);
     let before = fs::metadata(&pack).unwrap().modified().unwrap();
-    oversized.set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
+    oversized.set_len(MAX_SANDBOX_BYTES + 1).unwrap();
     assert_eq!(fs::metadata(&pack).unwrap().modified().unwrap(), before);
     let scans = managed_review_full_scan_count();
     assert_eq!(

@@ -1,5 +1,7 @@
 use super::*;
 
+const TEST_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
+
 struct Fixture {
     _temp: tempfile::TempDir,
     root: ManagedReviewRoot,
@@ -38,7 +40,7 @@ impl Fixture {
         request.base = oid;
         request.head = oid;
         pin(&repo, &request, &ManagedReviewControl::new()).unwrap();
-        usage_cache::measure(&root, &path, &directory).unwrap();
+        usage_cache::measure(&root, &path, &directory, TEST_BUDGET_BYTES).unwrap();
         assert!(usage_cache::is_recorded(&path).unwrap());
         Self { _temp: temp, root, host, directory, path, repo, request }
     }
@@ -58,7 +60,7 @@ fn usage_record_survives_reopened_root_without_full_scan() {
     let reopened = ManagedReviewRoot::open(_temp.path()).unwrap();
     assert!(usage_cache::is_recorded(&path).unwrap());
     let scans = managed_review_full_scan_count();
-    usage_cache::check(&reopened, &path, &directory).unwrap();
+    usage_cache::check(&reopened, &path, &directory, TEST_BUDGET_BYTES).unwrap();
     assert_eq!(managed_review_full_scan_count() - scans, 0);
 }
 
@@ -78,7 +80,7 @@ fn usage_record_survives_activity_across_64_roots() {
         let path = root.path.join("github.com/123");
         let directory = child_directory(&host, "123", true).unwrap();
         Repository::init_bare(&path).unwrap();
-        usage_cache::measure(&root, &path, &directory).unwrap();
+        usage_cache::measure(&root, &path, &directory, TEST_BUDGET_BYTES).unwrap();
         if index == 0 {
             first = Some((app, path, directory));
             drop(root);
@@ -96,7 +98,7 @@ fn usage_record_survives_activity_across_64_roots() {
     assert_eq!(retained, root_count);
     assert!(usage_cache::is_recorded(&path).unwrap());
     let scans = managed_review_full_scan_count();
-    usage_cache::check(&roots[0], &path, &directory).unwrap();
+    usage_cache::check(&roots[0], &path, &directory, TEST_BUDGET_BYTES).unwrap();
     assert_eq!(managed_review_full_scan_count(), scans);
 }
 
@@ -112,7 +114,7 @@ fn usage_records_evict_within_one_root() {
         let path = root.path.join("github.com").join(&name);
         let directory = child_directory(&host, &name, true).unwrap();
         Repository::init_bare(&path).unwrap();
-        usage_cache::measure(&root, &path, &directory).unwrap();
+        usage_cache::measure(&root, &path, &directory, TEST_BUDGET_BYTES).unwrap();
         paths.push(path);
     }
     assert_eq!(paths.len(), record_count);
@@ -126,11 +128,11 @@ fn usage_records_evict_within_one_root() {
 fn analysis_publication_invalidates_non_object_usage() {
     let fixture = Fixture::new();
     let extra = fixture.path.join("analysis-data");
-    File::create(extra).unwrap().set_len(MAX_REPOSITORY_BYTES + 1).unwrap();
+    File::create(extra).unwrap().set_len(TEST_BUDGET_BYTES + 1).unwrap();
     storage::mark_analysis(&fixture.path, &fixture.directory).unwrap();
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
     assert!(matches!(
-        usage_cache::check(&fixture.root, &fixture.path, &fixture.directory),
+        usage_cache::check(&fixture.root, &fixture.path, &fixture.directory, TEST_BUDGET_BYTES),
         Err(Error::ReviewRepository {
             reason: Rejection::OverBudget { resource: Budget::DiskBytes }
         })
@@ -200,7 +202,7 @@ fn staging_removal_invalidates_usage() {
     let path = fixture.path.with_file_name(&stage_name);
     let directory = child_directory(&fixture.host, &stage_name, true).unwrap();
     open_or_init(&directory, &path, &fixture.request).unwrap();
-    usage_cache::measure(&fixture.root, &path, &directory).unwrap();
+    usage_cache::measure(&fixture.root, &path, &directory, TEST_BUDGET_BYTES).unwrap();
     assert!(usage_cache::is_recorded(&path).unwrap());
     cleanup_stage(&fixture.root, &fixture.host, fixture.request.key.host(), &stage_name).unwrap();
     assert!(!path.exists());
@@ -210,12 +212,9 @@ fn staging_removal_invalidates_usage() {
 #[test]
 fn repository_eviction_invalidates_usage() {
     let fixture = Fixture::new();
-    File::create(fixture.path.join("oversized"))
-        .unwrap()
-        .set_len(MAX_REPOSITORY_BYTES + 1)
-        .unwrap();
+    File::create(fixture.path.join("oversized")).unwrap().set_len(TEST_BUDGET_BYTES + 1).unwrap();
     let target = ManagedReviewKey::parse("github.com", "456").unwrap();
-    storage::reserve(&fixture.root, &target, &BTreeSet::new(), MAX_SANDBOX_BYTES).unwrap();
+    storage::reserve(&fixture.root, &target, &BTreeSet::new(), TEST_BUDGET_BYTES).unwrap();
     assert!(!fixture.path.exists());
     assert!(!usage_cache::is_recorded(&fixture.path).unwrap());
 }

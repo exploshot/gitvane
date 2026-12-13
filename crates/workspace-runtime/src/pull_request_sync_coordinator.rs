@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use shared_errors::Error;
+use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResourceState};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
@@ -19,6 +20,7 @@ const EVENT_CAPACITY: usize = 256;
 const EXTERNAL_SNAPSHOT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const LEASE_OPERATION: &str = "pull_request_sync_lease";
 const LEASE_PREFIX: &str = "pr-sync";
+const LIST_NUMBER_INVALID: &str = "provider returned a negative pull request number";
 const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
 
 pub trait DeltaSourceFactory: Send + Sync {
@@ -62,8 +64,19 @@ pub enum SyncEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestListObservation {
     pub number: u64,
-    pub updated_at: i64,
+    pub updated_at: Option<i64>,
     pub head_oid: String,
+}
+
+impl PullRequestListObservation {
+    fn from_listed(item: &NormalizedPullRequest) -> Result<Self, Error> {
+        Ok(Self {
+            number: u64::try_from(item.number)
+                .map_err(|_| Error::Validation { reason: LIST_NUMBER_INVALID.to_owned() })?,
+            updated_at: item.provider_updated_at,
+            head_oid: item.head_oid.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -166,6 +179,20 @@ impl PullRequestSyncCoordinator {
 
     pub fn subscribe(&self) -> broadcast::Receiver<SyncEvent> {
         self.events.subscribe()
+    }
+
+    pub async fn on_listed_page(
+        self: &Arc<Self>,
+        items: &[NormalizedPullRequest],
+    ) -> Result<usize, Error> {
+        let Some(first) = items.first() else {
+            return Ok(0);
+        };
+        let observations = items
+            .iter()
+            .map(PullRequestListObservation::from_listed)
+            .collect::<Result<Vec<_>, Error>>()?;
+        Ok(self.on_list_page(&first.provider_repository_id, &observations).await)
     }
 
     pub async fn on_list_page(
@@ -467,5 +494,7 @@ fn is_stale(
 ) -> bool {
     let server_cursor = resources.iter().filter_map(|state| state.server_cursor_at).max();
     cached_head != observation.head_oid
-        || server_cursor.is_none_or(|cursor| observation.updated_at > cursor)
+        || observation
+            .updated_at
+            .is_none_or(|updated_at| server_cursor.is_none_or(|cursor| updated_at > cursor))
 }

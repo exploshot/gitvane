@@ -148,7 +148,6 @@ pub fn issue_row(
         None => updated_cell.into_any_element(),
     };
     let menu = Rc::clone(on_menu);
-    let palette = theme::palette();
     let select = pressable(
         leading_columns()
             .child(
@@ -171,7 +170,6 @@ pub fn issue_row(
     columns()
         .group(ROW_GROUP)
         .debug_selector(move || issue_row_id(index))
-        .hover(|hover| hover.bg(rgb(palette.wash_hover)))
         .type_primary()
         .child(select)
         .child(

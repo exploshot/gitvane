@@ -101,6 +101,35 @@ fn rows(model: &IssuesModel) -> Vec<String> {
 }
 
 #[test]
+fn clicking_a_jira_issue_moves_the_highlight_and_keyboard_cursor() {
+    use gitvane_gpui::model::CardMove;
+
+    let mut model = IssuesModel::default();
+    let mut page = listing(true);
+    page.connections[0].source = TrackerSource::Jira;
+    let generation = model.begin_refresh();
+    assert!(model.apply(generation, page, false));
+    model.move_cursor(CardMove::First);
+    assert_eq!(model.cursor_index(), Some(0));
+
+    let _ = model.select(1);
+    assert_eq!(model.selected_index(), Some(1));
+    assert_eq!(model.cursor_index(), Some(1));
+    let IssuesBody::Rows(rows) = model.body() else { panic!("expected issues") };
+    assert_eq!(
+        rows.iter().filter(|row| row.cursor).map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["NGG-1"]
+    );
+
+    model.move_cursor(CardMove::Previous);
+    assert_eq!(model.cursor_index(), Some(0));
+    let _ = model.select(1);
+    model.set_sort(IssueSort::Title);
+    assert_eq!(model.selected_index(), Some(0));
+    assert_eq!(model.cursor_index(), Some(0));
+}
+
+#[test]
 fn rows_sort_by_updated_then_title_then_id() {
     let mut model = loaded(true);
     assert!(population(Some(TrackerStateCategory::Open)) > 1);

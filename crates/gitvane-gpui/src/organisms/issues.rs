@@ -130,6 +130,9 @@ fn issue_table(
             let row = issue_row(index, issue, entry.source, &row_style, on_action, on_context)
                 .id(SharedString::from(issue_row_id(index)))
                 .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
+                .when(!entry.cursor, |row| {
+                    row.hover(|hover| hover.bg(rgb(theme::palette().wash_hover)))
+                })
                 .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
                     context(index, event.position, cx)
                 })

@@ -1023,6 +1023,7 @@ impl IssuesModel {
     pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
         let target = self.target(index);
         let reopened = target == self.selected && !matches!(self.description, Description::Idle);
+        self.cursor.clone_from(&target);
         self.selected = target;
         self.transitions.clear();
         self.transition_choice = 0;

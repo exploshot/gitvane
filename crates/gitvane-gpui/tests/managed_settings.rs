@@ -1310,8 +1310,8 @@ fn the_feedback_email_survives_a_store_restart() {
     form.remember_email(settings.feedback.last_email).expect("remembered");
     assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
     form.clear_draft();
-    assert!(form.anonymous());
-    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
+    assert!(!form.anonymous());
+    assert_eq!(form.text(FeedbackField::Email), REMEMBERED_EMAIL);
 }
 
 #[test]
@@ -1339,4 +1339,23 @@ fn an_oversized_remembered_feedback_email_is_refused_not_dropped() {
         form.remember_email("a".repeat(providers::feedback::FEEDBACK_MAX_EMAIL_BYTES + 1));
     assert!(refused.is_err());
     assert!(!form.has_remembered_email());
+}
+
+#[test]
+fn the_anonymous_choice_survives_a_restart_and_a_sent_draft() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("state");
+    {
+        let store = store::open_app_sql_store(&data_dir).expect("store");
+        workspace_runtime::operational_settings::remember_feedback_identified(&store, true)
+            .expect("saved");
+    }
+    let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
+    let settings =
+        workspace_runtime::operational_settings::app_settings(&reopened).expect("settings");
+    let mut form = FeedbackForm::default();
+    form.set_anonymous(!settings.feedback.identified);
+    assert!(!form.anonymous());
+    form.clear_draft();
+    assert!(!form.anonymous());
 }

@@ -62,6 +62,7 @@ pub struct OfflineMark {
     pub ready: bool,
     pub queued: usize,
     pub conflicts: usize,
+    pub reviewing: bool,
 }
 
 pub type OfflineMarks = std::collections::HashMap<u64, OfflineMark>;
@@ -83,6 +84,10 @@ pub fn row_has_conflicts(marks: &RepositoryOfflineMarks, row: &PullRequestRowVie
     row_mark(marks, row).is_some_and(|mark| mark.has_conflicts())
 }
 
+pub fn row_review_pending(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
+    row_mark(marks, row).is_some_and(|mark| mark.reviewing)
+}
+
 pub fn row_offline_texts(
     marks: &RepositoryOfflineMarks,
     row: &PullRequestRowView,
@@ -99,6 +104,7 @@ impl OfflineMark {
     pub fn texts(&self, now_seconds: i64) -> Vec<String> {
         [
             self.ready.then(|| copy::OFFLINE_READY.to_owned()),
+            self.reviewing.then(|| copy::OFFLINE_REVIEW_SUBMITTING.to_owned()),
             self.synced_at.map(|synced| copy::offline_synced(&updated_ago(now_seconds, synced))),
             (self.queued > 0).then(|| copy::offline_queued(self.queued)),
             self.has_conflicts().then(|| copy::offline_conflicts(self.conflicts)),
@@ -658,7 +664,10 @@ pub(super) fn row_view(
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
         facts: RowFacts::of(&inbox.pull_request),
-        detail: row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref()),
+        detail: PullRequestRowDetail {
+            draft: inbox.is_draft,
+            ..row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref())
+        },
         avatar_origin: origin,
         viewer: ViewerSignals::default(),
     }

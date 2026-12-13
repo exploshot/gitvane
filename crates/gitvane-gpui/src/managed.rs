@@ -11,6 +11,7 @@ use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProvider
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
+use gitvane_core::snapshot_quota;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use providers::transport::HttpTransport;
 use shared_errors::{Error, Result};
@@ -26,6 +27,7 @@ use shared_types::{
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::transport::TransportResult;
 use workspace_runtime::{guest_layers, user_layers};
@@ -46,6 +48,9 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 pub type AgentStatusLoader =
     Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<AgentSettingsStatus> + Send + Sync>;
 
+pub type SnapshotUsageLoader =
+    Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<PullRequestSnapshotUsage> + Send + Sync>;
+
 pub type ConnectTransportLoader =
     Arc<dyn Fn(&ProviderConnectRequest) -> Result<Arc<dyn HttpTransport>> + Send + Sync>;
 
@@ -54,6 +59,13 @@ fn core_agent_status(
     data_dir: PathBuf,
 ) -> RuntimeFuture<AgentSettingsStatus> {
     Box::pin(async move { model_providers::agent_settings_status(&store, &data_dir).await })
+}
+
+fn core_snapshot_usage(
+    store: Arc<SqlStore>,
+    data_dir: PathBuf,
+) -> RuntimeFuture<PullRequestSnapshotUsage> {
+    Box::pin(async move { snapshot_quota::total_snapshot_usage(&store, &data_dir).await })
 }
 
 struct AccountSink {
@@ -159,6 +171,7 @@ pub struct ManagedBackend {
     engine: Option<RepositoryRuntime>,
     cache: Option<Arc<StoreHandle>>,
     agent_status_loader: AgentStatusLoader,
+    snapshot_usage_loader: SnapshotUsageLoader,
     connect_transport: ConnectTransportLoader,
     sign_in: Option<Arc<SignInRegistry>>,
     logins: Arc<LoginBook>,
@@ -228,6 +241,7 @@ impl ManagedBackend {
             sign_in: None,
             logins: Arc::default(),
             agent_status_loader: Arc::new(core_agent_status),
+            snapshot_usage_loader: Arc::new(core_snapshot_usage),
             connect_transport: Arc::new(provider_accounts::connect_transport),
         }
     }
@@ -255,6 +269,11 @@ impl ManagedBackend {
         self
     }
 
+    pub fn with_snapshot_usage_loader(mut self, loader: SnapshotUsageLoader) -> Self {
+        self.snapshot_usage_loader = loader;
+        self
+    }
+
     pub fn with_connect_transport(mut self, loader: ConnectTransportLoader) -> Self {
         self.connect_transport = loader;
         self
@@ -264,6 +283,13 @@ impl ManagedBackend {
         run_on(
             &self.handle,
             (self.agent_status_loader)(Arc::clone(&self.store), self.data_dir.clone()),
+        )
+    }
+
+    pub fn snapshot_usage(&self) -> RuntimeFuture<PullRequestSnapshotUsage> {
+        run_on(
+            &self.handle,
+            (self.snapshot_usage_loader)(Arc::clone(&self.store), self.data_dir.clone()),
         )
     }
 

@@ -1121,10 +1121,7 @@ async fn review_status(
             |cursor| connection.checks(repository, request, cursor, false),
             ReferenceCheckSelection::All,
         ),
-        collect_reference_check_pages(
-            |cursor| connection.checks(repository, request, cursor, true),
-            ReferenceCheckSelection::All,
-        ),
+        reference_checks(connection, repository, request, true),
     );
     let mut diagnostics = Vec::new();
     let checks = page_or_diagnostic(

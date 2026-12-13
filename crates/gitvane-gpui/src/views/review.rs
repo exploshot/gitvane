@@ -379,8 +379,9 @@ impl ReviewView {
         let target = self.model.target();
         let group = format!("{REVIEW_CHECKS_FAILURE_GROUP}{}#{}", target.full_path, target.number);
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(&group, cx);
-            if !lines.is_empty() {
+            if lines.is_empty() {
+                messages.dismiss_group(&group, cx);
+            } else {
                 messages.push_keyed_lines_in(
                     MessageKey::bare(group, MessageKind::PullRequestLoadFailed),
                     MessageSeverity::Error,

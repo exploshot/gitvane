@@ -427,7 +427,7 @@ impl AppShell {
             self.watch_remote_health(remote.subscribe_repository_events(), cx);
         }
         if let Some(events) = runtime.subscribe_sync_events() {
-            self.watch_sync_faults(events, cx);
+            self.watch_sync_faults(events, runtime.clone(), cx);
         }
         self.repository_runtime = Some(runtime);
         self
@@ -436,30 +436,26 @@ impl AppShell {
     fn watch_sync_faults(
         &self,
         mut events: broadcast::Receiver<SyncEvent>,
+        runtime: RepositoryRuntime,
         cx: &mut Context<Self>,
     ) {
         let messages = self.messages.clone();
         cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
                 match events.recv().await {
-                    Ok(SyncEvent::Fault { reason }) => {
-                        let error = Error::Validation { reason };
-                        messages.update(cx, |messages, cx| {
-                            messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
-                        });
+                    Ok(event) => announce_sync_event(&messages, event, cx),
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        match runtime.sync_state_events() {
+                            Ok(states) => {
+                                for state in states {
+                                    announce_sync_event(&messages, state, cx);
+                                }
+                            }
+                            Err(error) => messages.update(cx, |messages, cx| {
+                                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+                            }),
+                        }
                     }
-                    Ok(SyncEvent::ListItemFailed { error, .. }) => {
-                        messages.update(cx, |messages, cx| {
-                            messages.push_error(copy::REVIEW_LIST_ITEM_SYNC_FAILED, &error, cx)
-                        });
-                    }
-                    Ok(SyncEvent::ProviderState(state)) => {
-                        notify_sync_state(&messages, provider_state_notice(state), cx);
-                    }
-                    Ok(SyncEvent::SaasState(state)) => {
-                        notify_sync_state(&messages, saas_state_notice(state), cx);
-                    }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => return,
                 }
             }
@@ -2866,6 +2862,27 @@ fn saas_state_notice(state: SaasState) -> Option<&'static str> {
         SaasState::Ok => None,
         SaasState::Down => Some(copy::REVIEW_SYNC_SAAS_DOWN),
         SaasState::Disabled => Some(copy::REVIEW_SYNC_SAAS_DISABLED),
+    }
+}
+
+fn announce_sync_event(messages: &Entity<MessageCentre>, event: SyncEvent, cx: &mut AsyncApp) {
+    match event {
+        SyncEvent::Fault { reason } => {
+            let error = Error::Validation { reason };
+            messages.update(cx, |messages, cx| {
+                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+            });
+        }
+        SyncEvent::ListItemFailed { key, error } => {
+            messages.update(cx, |messages, cx| {
+                messages.push_error(copy::review_list_item_sync_failed(key.number), &error, cx)
+            });
+        }
+        SyncEvent::ProviderState(state) => {
+            notify_sync_state(messages, provider_state_notice(state), cx)
+        }
+        SyncEvent::SaasState(state) => notify_sync_state(messages, saas_state_notice(state), cx),
+        _ => {}
     }
 }
 

@@ -30,7 +30,9 @@ pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
-pub const REVIEW_LIST_ITEM_SYNC_FAILED: &str = "Could not check a pull request for updates";
+pub fn review_list_item_sync_failed(number: u64) -> String {
+    format!("Could not check pull request #{number} for updates")
+}
 pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";

@@ -1222,7 +1222,7 @@ impl RepositoryRuntime {
             .await?;
             if let Some(first) = listed.items.first() {
                 let observations = list_observations(&listed.items)?;
-                providers.sync.on_list_page(&first.provider_repository_id, &observations).await?;
+                providers.sync.on_list_page(&first.provider_repository_id, &observations).await;
             }
             Ok(listed)
         })
@@ -1535,6 +1535,10 @@ impl RepositoryRuntime {
 
     pub fn subscribe_sync_events(&self) -> Option<broadcast::Receiver<SyncEvent>> {
         self.providers.as_ref().map(|providers| providers.sync.subscribe())
+    }
+
+    pub fn sync_state_events(&self) -> Result<[SyncEvent; 2]> {
+        self.providers()?.sync.current_states()
     }
 
     pub fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {

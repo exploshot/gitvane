@@ -868,9 +868,9 @@ fn git(directory: &Path, arguments: &[&str]) {
     );
 }
 
-fn fixture_with_submodule() -> (Fixture, ScratchDirectory) {
-    let fixture = build_fixture("absorbed-submodule");
-    let origin = build_scratch_directory(SUBMODULE_ORIGIN);
+fn fixture_with_submodule(name: &str) -> (Fixture, ScratchDirectory) {
+    let fixture = build_fixture(name);
+    let origin = build_scratch_directory(&format!("{name}-{SUBMODULE_ORIGIN}"));
     git(&origin.path, &["init", "-b", "main"]);
     std::fs::write(origin.path.join(README_FILE), "module\n").expect("origin file must write");
     git(&origin.path, &["add", README_FILE]);
@@ -897,7 +897,7 @@ fn add_worktree_with_absorbed_submodule(fixture: &Fixture, name: &str, branch: &
 
 #[test]
 fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_one() {
-    let (fixture, _origin) = fixture_with_submodule();
+    let (fixture, _origin) = fixture_with_submodule("absorbed-submodule-removal");
 
     let first =
         add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
@@ -924,7 +924,7 @@ fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_o
 
 #[test]
 fn preview_reports_blocker_for_unpushed_detached_submodule_head() {
-    let (fixture, _origin) = fixture_with_submodule();
+    let (fixture, _origin) = fixture_with_submodule("absorbed-submodule-preview");
     let path = add_worktree_with_absorbed_submodule(&fixture, DETACHED_WORKTREE, DETACHED_BRANCH);
     let module = Path::new(&path).join(SUBMODULE_PATH);
     git(&module, &["checkout", "--detach"]);

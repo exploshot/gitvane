@@ -129,9 +129,7 @@ class RustLaneWiringTests(unittest.TestCase):
 
     def test_ci_tool_tests_run_in_parallel_beside_cargo(self):
         self.assertIn("const PARALLEL_UNITTEST = 'tools/ci/parallel_unittest.py'", self.source)
-        self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withExec\(\['apt-get', "
-                                      r"'install', '-y', '--no-install-recommends', 'python3-yaml'\]\)"
-                                      r"\n\s*\.withExec\(\['python3', "
+        self.assertRegex(self.source, r"const ciToolTests = [^\n]*\n\s*\.withExec\(\['python3', "
                                       r"PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, "
                                       r"'--jobs', String\(sizing\.cargoJobs\)\]\)")
         lanes = re.search(r'const rustSubLanes = \[(.*?)\n\s*\]', self.source, re.S)

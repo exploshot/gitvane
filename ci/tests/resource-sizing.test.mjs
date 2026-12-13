@@ -52,7 +52,7 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
   ]
   let checked = 0
   for (const { capacity, lanes, expected } of cases) {
-    assert.deepEqual(sizeGate(capacity, -1, -1, VERIFY_LANE_NAMES.slice(0, lanes), CARGO_LANE_NAMES), expected)
+    assert.deepEqual(sizeGate(capacity, 0, 0, VERIFY_LANE_NAMES.slice(0, lanes), CARGO_LANE_NAMES), expected)
     checked += 1
   }
   assert.ok(checked > 0)
@@ -61,54 +61,54 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
 
 test('production nine lanes count the shared Rust target once', () => {
   assert.equal(VERIFY_LANE_NAMES.length, 9)
-  assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, 0, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 6, laneConcurrency: 9 })
 })
 
 test('warm gate capacity fits eight Rust jobs in two lanes', () => {
   const capacity = { cpu_count: 10, memory_bytes: 12528381952 }
-  assert.deepEqual(sizeGate(capacity, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.deepEqual(sizeGate(capacity, 0, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 4, laneConcurrency: 2 })
   assert.deepEqual(sizeGate(capacity, 8, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 8, laneConcurrency: 1 })
   assert.throws(() => sizeGate(capacity, 5, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.deepEqual(sizeGate(capacity, -1, -1, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.deepEqual(sizeGate(capacity, 0, 0, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 4, laneConcurrency: 2 })
 })
 
 test('two-lane override fits the measured eight-GiB machine and clamps for verify-fast', () => {
   const capacity = { cpu_count: 8, memory_bytes: 8 * GIB }
-  assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 2, laneConcurrency: 2 })
-  assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES.slice(0, 1), CARGO_LANE_NAMES), { cargoJobs: 6, laneConcurrency: 1 })
-  assert.deepEqual(sizeGate(capacity, -1, 2, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 2, laneConcurrency: 2 })
-  assert.deepEqual(sizeGate(capacity, -1, 1, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 6, laneConcurrency: 1 })
+  assert.deepEqual(sizeGate(capacity, 0, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 2, laneConcurrency: 2 })
+  assert.deepEqual(sizeGate(capacity, 0, 2, VERIFY_LANE_NAMES.slice(0, 1), CARGO_LANE_NAMES), { cargoJobs: 6, laneConcurrency: 1 })
+  assert.deepEqual(sizeGate(capacity, 0, 2, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 2, laneConcurrency: 2 })
+  assert.deepEqual(sizeGate(capacity, 0, 1, FAST_VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 6, laneConcurrency: 1 })
 })
 
 test('positive overrides are bounded by available CPU memory and lane count', () => {
   const capacity = { cpu_count: 16, memory_bytes: 32 * GIB }
-  assert.deepEqual(sizeGate(capacity, 1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
-  assert.deepEqual(sizeGate(capacity, -1, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 7, laneConcurrency: 2 })
+  assert.deepEqual(sizeGate(capacity, 1, 0, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
+  assert.deepEqual(sizeGate(capacity, 0, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 7, laneConcurrency: 2 })
   assert.deepEqual(sizeGate(capacity, 1, 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), { cargoJobs: 1, laneConcurrency: 1 })
   assert.throws(() => sizeGate(capacity, 8, 2, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.throws(() => sizeGate({ cpu_count: 16, memory_bytes: 18 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
-  assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 24 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.throws(() => sizeGate({ cpu_count: 16, memory_bytes: 18 * GIB }, 0, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES), /budget/)
+  assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 24 * GIB }, 0, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 1, laneConcurrency: VERIFY_LANE_NAMES.length })
-  assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 40 * GIB }, -1, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
+  assert.deepEqual(sizeGate({ cpu_count: 16, memory_bytes: 40 * GIB }, 0, VERIFY_LANE_NAMES.length + 1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 2, laneConcurrency: VERIFY_LANE_NAMES.length })
 })
 
-test('invalid probes and explicit zero overrides fail closed', () => {
+test('invalid probes and negative overrides fail closed', () => {
   const capacity = { cpu_count: 8, memory_bytes: 16 * GIB }
   const invalid = [
-    [{ ...capacity, cpu_count: 0 }, -1, -1, ['rust'], CARGO_LANE_NAMES],
-    [{ ...capacity, memory_bytes: 0 }, -1, -1, ['rust'], CARGO_LANE_NAMES],
-    [{ ...capacity, memory_bytes: 2 * GIB }, -1, -1, ['rust'], CARGO_LANE_NAMES],
-    [capacity, 0, -1, ['rust'], CARGO_LANE_NAMES],
+    [{ ...capacity, cpu_count: 0 }, 0, 0, ['rust'], CARGO_LANE_NAMES],
+    [{ ...capacity, memory_bytes: 0 }, 0, 0, ['rust'], CARGO_LANE_NAMES],
+    [{ ...capacity, memory_bytes: 2 * GIB }, 0, 0, ['rust'], CARGO_LANE_NAMES],
     [capacity, -1, 0, ['rust'], CARGO_LANE_NAMES],
-    [capacity, 1.5, -1, ['rust'], CARGO_LANE_NAMES],
-    [capacity, -1, -1, [], CARGO_LANE_NAMES],
-    [capacity, -1, -1, ['youtrackTests'], CARGO_LANE_NAMES],
-    [capacity, -1, -1, ['rust', 'rust'], CARGO_LANE_NAMES],
+    [capacity, 0, -1, ['rust'], CARGO_LANE_NAMES],
+    [capacity, 1.5, 0, ['rust'], CARGO_LANE_NAMES],
+    [capacity, 0, 0, [], CARGO_LANE_NAMES],
+    [capacity, 0, 0, ['youtrackTests'], CARGO_LANE_NAMES],
+    [capacity, 0, 0, ['rust', 'rust'], CARGO_LANE_NAMES],
   ]
   let rejected = 0
   for (const args of invalid) {

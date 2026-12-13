@@ -539,12 +539,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     await this.fetchCargoRegistry(source)
     return this.muslClippyBody(source, runId, cargoJobs)
   }
 
-  private async muslClippyBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  private async muslClippyBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
     return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_TEST_CACHE}`, jobs), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
@@ -566,12 +566,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async muslDaemonTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  async muslDaemonTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     await this.fetchCargoRegistry(source)
     return this.muslDaemonTestsBody(source, runId, cargoJobs)
   }
 
-  private async muslDaemonTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  private async muslDaemonTestsBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     const target = await this.nativeMuslTarget()
     const capacity = await this.engineCapacity(source)
     const jobs = sizeOptimizedTestJobs(sizeGate(capacity, cargoJobs).cargoJobs, capacity)
@@ -761,12 +761,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async gitCredentialAttributes(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  async gitCredentialAttributes(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     await this.fetchCargoRegistry(source)
     return this.gitCredentialAttributesBody(source, runId, cargoJobs)
   }
 
-  private async gitCredentialAttributesBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  private async gitCredentialAttributesBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     const command = [
       `PATH=${GIT_CREDENTIAL_PREFIX}/bin:$PATH`,
       'export PATH',
@@ -997,12 +997,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     await this.fetchCargoRegistry(source)
     return this.repositoryLeaseTestsBody(source, runId, cargoJobs)
   }
 
-  private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  private async repositoryLeaseTestsBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     const jobs = await this.probedCargoJobs(source, cargoJobs)
     const prepared = this.rustTestContainer(this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, jobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease']))
@@ -1343,7 +1343,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES): Promise<string> {
     const timeoutMs = verifyTimeoutMs(verifyMinutes)
     const lane = this.laneGate(tests, lanePackage, laneTests)
     const gate = async (): Promise<string> => {
@@ -1386,7 +1386,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return steps
   }
 
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
@@ -1455,7 +1455,6 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
 
     const ciToolTests = (): Promise<string> => this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs)), runId)
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-yaml'])
       .withExec(['python3', PARALLEL_UNITTEST, 'run', '--start', CI_TOOL_TESTS, '--jobs', String(sizing.cargoJobs)])
       .stdout()
     const rustSubLanes = [
@@ -1507,18 +1506,18 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async licenseAudit(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  async licenseAudit(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     await this.fetchCargoRegistry(source)
     return this.licenseAuditBody(source, runId, cargoJobs)
   }
 
   @func()
-  async licenseNotices(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<File> {
+  async licenseNotices(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = 0): Promise<File> {
     await this.fetchCargoRegistry(source)
     return (await this.licenseNoticesContainer(source, runId, cargoJobs, ['--write'])).file('/src/THIRD_PARTY_NOTICES.txt')
   }
 
-  private async licenseAuditBody(source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+  private async licenseAuditBody(source: Directory, runId: string = '', cargoJobs: number = 0): Promise<string> {
     return (await this.licenseNoticesContainer(source, runId, cargoJobs, [])).stdout()
   }
 

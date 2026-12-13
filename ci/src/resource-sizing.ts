@@ -7,7 +7,7 @@ const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
 const MIN_CARGO_JOBS_PER_LANE = 3
 const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
-export const AUTO_SIZING = -1
+export const AUTO_SIZING = 0
 const DEFAULT_LANE_NAME = 'rust'
 const SHARED_TARGET_CARGO_LANE = 'gitCredentialAttributes'
 
@@ -39,7 +39,7 @@ export function sizeGate(
   if (new Set(laneNames).size !== lanes) throw new Error('Lane names must be unique')
   if (!laneNames.some(name => cargoLaneNames.has(name))) throw new Error('Verification requires a Cargo lane')
   for (const [name, value] of [['Cargo jobs override', cargoJobsOverride], ['Gate lanes override', lanesOverride]] as const) {
-    if (!Number.isSafeInteger(value) || (value !== AUTO_SIZING && value <= 0)) {
+    if (!Number.isSafeInteger(value) || value < AUTO_SIZING) {
       throw new Error(`${name} must be a positive safe integer`)
     }
   }

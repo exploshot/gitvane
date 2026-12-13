@@ -225,7 +225,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('? VERIFY_LANE_NAMES', verify)
         self.assertIn('CARGO_LANE_NAMES', verify)
         for name in ['muslClippy', 'muslDaemonTests', 'repositoryLeaseTests']:
-            self.assertIn('cargoJobs: number = -1', self.method(source, name))
+            self.assertIn('cargoJobs: number = 0', self.method(source, name))
 
     def test_make_and_docs_expose_positive_shared_engine_overrides(self):
         make = MAKEFILE.read_text()

@@ -58,6 +58,7 @@ GREEN = 'GATE GREEN'
 ROOT = Path(__file__).resolve().parents[2]
 GATE_SUMMARY = ROOT / 'tools/ci/gate_summary.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
+SCHEMA_RECOVERY = 'git submodule update --init'
 OCTOKIT_SCHEMA = Path('crates/providers/graphql/octokit/schema.graphql')
 EXECUTABLE_GIT_MODE = '100755'
 GITLINK_MODE = b'160000'
@@ -291,7 +292,7 @@ def managed_environment(args):
         environment['DOCKER_HOST'] = docker_host
     environment['_EXPERIMENTAL_DAGGER_RUNNER_HOST'] = engine
     if getattr(args, 'action', None) in ('verify', 'run'):
-        failure = hook_index_check() or nix_check() or engine_check(engine, docker_host, environment)
+        failure = schema_check() or hook_index_check() or nix_check() or engine_check(engine, docker_host, environment)
     elif engine.startswith('docker-image://'):
         failure = engine_check(engine, docker_host, environment)
     else:
@@ -437,15 +438,15 @@ def schema_check(root=ROOT):
     try:
         size = schema.stat().st_size
     except OSError as error:
-        return f'GitHub GraphQL schema unreadable at {schema} ({error}); recover: git submodule update --init'
+        return f'GitHub GraphQL schema unreadable at {schema} ({error}); recover: {SCHEMA_RECOVERY}'
     if not size:
-        return f'GitHub GraphQL schema at {schema} is empty; recover: git submodule update --init'
+        return f'GitHub GraphQL schema at {schema} is empty; recover: {SCHEMA_RECOVERY}'
     return None
 
 
 def preflight(args):
     try:
-        failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host) or schema_check()
+        failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host)
     except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
         failure = f'Gate preflight failed ({error}); recover: check the Nix daemon and Dagger engine'
     if failure:

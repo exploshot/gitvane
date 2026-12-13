@@ -46,7 +46,7 @@ use crate::model::{
     StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
     canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
-    sync_outcome, thread_slot,
+    split_status_diagnostics, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -76,7 +76,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewSubmit,
+    ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
     DiffLine, DiffSide, DiffTarget, PrSyncSummary, ReviewAnalysisScope, ReviewNodeId,
@@ -85,6 +85,7 @@ use shared_types::{
 use tokio::sync::{broadcast, mpsc, watch};
 
 const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
+const REVIEW_CHECKS_FAILURE_GROUP: &str = "review-checks-failure:";
 const REVIEW_STATUS_DIAGNOSTICS_GROUP: &str = "review-status-diagnostics:";
 const STATUS_RELOAD_LIMIT: u32 = 2;
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
@@ -374,6 +375,29 @@ impl ReviewView {
         });
     }
 
+    fn report_checks_failure(&self, lines: &[String], cx: &mut Context<Self>) {
+        let target = self.model.target();
+        let group = format!("{REVIEW_CHECKS_FAILURE_GROUP}{}#{}", target.full_path, target.number);
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(&group, cx);
+            if !lines.is_empty() {
+                messages.push_keyed_lines_in(
+                    MessageKey::bare(group, MessageKind::PullRequestLoadFailed),
+                    MessageSeverity::Error,
+                    None,
+                    copy::REVIEW_CHECKS_LOAD_FAILED,
+                    lines,
+                    cx,
+                );
+            }
+        });
+    }
+
+    fn apply_checks(&mut self, status: &ProviderReviewStatus, cx: &mut Context<Self>) {
+        self.model.refresh_checks(status);
+        self.report_checks_failure(&split_status_diagnostics(status).0, cx);
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         let generation = self.model.begin();
         self.files_settled = false;
@@ -443,10 +467,10 @@ impl ReviewView {
             cx,
             move |view, outcome, cx| match outcome {
                 Ok(status) => {
-                    let diagnostics: Vec<String> =
-                        status.diagnostics.iter().map(|d| d.message.clone()).collect();
+                    let (checks_failures, diagnostics) = split_status_diagnostics(&status);
                     match view.model.apply_status(generation, status) {
                         StatusEffect::Applied => {
+                            view.report_checks_failure(&checks_failures, cx);
                             view.report_review_diagnostics(
                                 REVIEW_STATUS_DIAGNOSTICS_GROUP,
                                 &diagnostics,
@@ -2345,7 +2369,7 @@ impl ReviewView {
         self.spawn_tracked(copy::JOB_LOADING_REVIEW_STATUS, loading, cx, |view, outcome, cx| {
             match outcome {
                 Ok(status) => {
-                    view.model.refresh_checks(&status);
+                    view.apply_checks(&status, cx);
                 }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
             }
@@ -2441,7 +2465,7 @@ impl ReviewView {
                 }
                 match detail {
                     Some(Ok(status)) => {
-                        view.model.refresh_checks(&status);
+                        view.apply_checks(&status, cx);
                         let running = view
                             .check_log
                             .as_ref()

@@ -113,7 +113,7 @@ struct CoordinatorState {
     next_generation: u64,
     budget_sleeping: bool,
     visible: Option<PullRequestSnapshotKey>,
-    external_watch: Option<(PullRequestSnapshotKey, AbortHandle)>,
+    external_watches: HashMap<PullRequestSnapshotKey, AbortHandle>,
     sequence: u64,
     provider: ProviderState,
     saas: SaasState,
@@ -154,7 +154,7 @@ impl PullRequestSyncCoordinator {
                 next_generation: 0,
                 budget_sleeping: false,
                 visible: None,
-                external_watch: None,
+                external_watches: HashMap::new(),
                 sequence: 0,
                 provider: ProviderState::Ok,
                 saas: SaasState::Ok,
@@ -220,45 +220,42 @@ impl PullRequestSyncCoordinator {
     }
 
     pub fn prioritize(self: &Arc<Self>, key: PullRequestSnapshotKey) -> Result<(), Error> {
-        {
+        let watching = {
             let mut state = self.locked()?;
             state.visible = Some(key.clone());
-            let watched = state.external_watch.as_ref().is_some_and(|(watched, _)| watched == &key);
-            if !watched {
+            let watching = !state.external_watches.contains_key(&key);
+            if watching {
                 let coordinator = Arc::clone(self);
                 let watch_key = key.clone();
                 let handle = self
                     .runtime
                     .spawn(async move { coordinator.watch_external_writes(watch_key).await });
-                if let Some((_, previous)) =
-                    state.external_watch.replace((key.clone(), handle.abort_handle()))
-                {
-                    previous.abort();
-                }
+                state.external_watches.insert(key.clone(), handle.abort_handle());
             }
+            watching
+        };
+        let queued = self.enqueue(key.clone()).and_then(|_| self.pump());
+        if watching && queued.is_err() {
+            self.cancel(&key)?;
         }
-        self.enqueue(key)?;
-        self.pump()
+        queued
     }
 
     async fn watch_external_writes(self: Arc<Self>, key: PullRequestSnapshotKey) {
+        if let Err(error) = self.poll_external_writes(&key).await {
+            self.emit_fault(error);
+        }
+    }
+
+    async fn poll_external_writes(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
         let mut seen = None;
         loop {
-            match self.store.read_pull_request_snapshot(key.clone()).await {
-                Ok(manifest) => {
-                    let syncing = self.locked().map(|state| state.running.contains_key(&key));
-                    match syncing {
-                        Ok(false) if seen.is_some() && seen != Some(manifest.clone()) => {
-                            self.emit(SyncEvent::StoreChanged);
-                            seen = Some(manifest);
-                        }
-                        Ok(false) => seen = Some(manifest),
-                        Ok(true) => {}
-                        Err(error) => self.emit_fault(error),
-                    }
-                }
-                Err(error) => self.emit_fault(error),
+            let manifest = self.store.read_pull_request_snapshot(key.clone()).await?;
+            let syncing = self.locked()?.running.contains_key(key);
+            if !syncing && seen.as_ref().is_some_and(|seen| seen != &manifest) {
+                self.emit(SyncEvent::StoreChanged);
             }
+            seen = Some(manifest);
             tokio::time::sleep(EXTERNAL_SNAPSHOT_POLL_INTERVAL).await;
         }
     }
@@ -269,9 +266,7 @@ impl PullRequestSyncCoordinator {
         if state.visible.as_ref() == Some(key) {
             state.visible = None;
         }
-        if state.external_watch.as_ref().is_some_and(|(watched, _)| watched == key)
-            && let Some((_, watch)) = state.external_watch.take()
-        {
+        if let Some(watch) = state.external_watches.remove(key) {
             watch.abort();
         }
         if let Some(running) = state.running.remove(key) {

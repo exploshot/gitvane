@@ -51,6 +51,10 @@ actions!(
         ReviewToggleNode,
         ReviewFit,
         ReviewMarkRead,
+        ReviewApprove,
+        ReviewRequestChanges,
+        ReviewComment,
+        ReviewSubmit,
         DiffPreviousHunk,
         DiffNextHunk,
         ToggleBlame,
@@ -92,6 +96,10 @@ pub const REVIEW_PREVIOUS_STACK_ID: &str = "review-previous-stack";
 pub const REVIEW_TOGGLE_NODE_ID: &str = "review-toggle-node";
 pub const REVIEW_FIT_ID: &str = "review-fit";
 pub const REVIEW_TOGGLE_REVIEWED_ID: &str = "review-toggle-reviewed";
+pub const REVIEW_APPROVE_ID: &str = "review-approve";
+pub const REVIEW_REQUEST_CHANGES_ID: &str = "review-request-changes";
+pub const REVIEW_COMMENT_ID: &str = "review-comment";
+pub const REVIEW_SUBMIT_ID: &str = "review-submit";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
@@ -511,6 +519,18 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             plain("m"),
         )
         .outside_text(),
+        review::<ReviewApprove>(REVIEW_APPROVE_ID, copy::SHORTCUT_REVIEW_APPROVE_LABEL, plain("a"))
+            .outside_text(),
+        review::<ReviewRequestChanges>(
+            REVIEW_REQUEST_CHANGES_ID,
+            copy::SHORTCUT_REVIEW_REQUEST_CHANGES_LABEL,
+            plain("r"),
+        )
+        .outside_text(),
+        review::<ReviewComment>(REVIEW_COMMENT_ID, copy::SHORTCUT_REVIEW_COMMENT_LABEL, plain("c"))
+            .outside_text(),
+        review::<ReviewSubmit>(REVIEW_SUBMIT_ID, copy::SHORTCUT_REVIEW_SUBMIT_LABEL, plain("v"))
+            .outside_text(),
         diff::<DiffPreviousHunk>(
             DIFF_PREVIOUS_HUNK_ID,
             copy::SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL,

@@ -34,7 +34,7 @@ use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
     MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
     PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestNotice,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
@@ -128,6 +128,7 @@ fn load_failure_key() -> MessageKey {
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
+    list_keys: PullRequestKeys,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     inbox_filter: PrInboxFilter,
@@ -205,6 +206,7 @@ impl PullRequestPanel {
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             review_open_generation: 0,
+            list_keys: PullRequestKeys::default(),
             query: String::new(),
             search: None,
             nearby_search: None,
@@ -851,7 +853,7 @@ impl PullRequestPanel {
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+        let Some(key) = self.list_keys.resolve(&event.keystroke) else {
             return;
         };
         match key {

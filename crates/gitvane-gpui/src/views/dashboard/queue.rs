@@ -8,13 +8,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_J, KEY_K, QUEUE_EMPTY_SELECTOR, QUEUE_FOOTER_ID, QUEUE_FOOTER_SELECTOR,
-    QUEUE_RELEASE_OFFLINE_ID, QUEUE_SELECTOR, QUEUE_TAKE_OFFLINE_ID, queue_action_selector,
-    queue_filter_selector, queue_row_selector,
+    QUEUE_EMPTY_SELECTOR, QUEUE_FOOTER_ID, QUEUE_FOOTER_SELECTOR, QUEUE_RELEASE_OFFLINE_ID,
+    QUEUE_SELECTOR, QUEUE_TAKE_OFFLINE_ID, queue_action_selector, queue_filter_selector,
+    queue_row_selector,
 };
 use crate::model::{
-    MultiplanChoice, PullRequestSummaryState, QueueGroup, QueueItem, SourceState, agent_items,
-    plan_items, review_item,
+    MultiplanChoice, PullRequestKey, PullRequestSummaryState, QueueGroup, QueueItem, SourceState,
+    agent_items, cursor_target, plan_items, review_item,
 };
 use crate::molecules::{empty_state, offline_actions, panel_header};
 use crate::theme::{self, ThemeStyle};
@@ -84,18 +84,24 @@ impl DashboardView {
         if self.search_focused(window, cx) {
             return;
         }
+        let Some(key) = self.list_keys.resolve(&event.keystroke) else {
+            return;
+        };
         let items = self.visible_queue(cx);
-        let last = items.len().saturating_sub(1);
-        let selected = self.queue_selected.min(last);
-        match event.keystroke.key.as_str() {
-            KEY_J => self.queue_selected = (selected + 1).min(last),
-            KEY_K => self.queue_selected = selected.saturating_sub(1),
-            KEY_ENTER if self.queue_focus.is_focused(window) => {
+        let selected = self.queue_selected.min(items.len().saturating_sub(1));
+        match key {
+            PullRequestKey::Move(movement) => {
+                if let Some(target) = cursor_target(movement, Some(selected), items.len()) {
+                    self.queue_selected = target;
+                }
+            }
+            PullRequestKey::Open if self.queue_focus.is_focused(window) => {
                 if let Some(item) = items.get(selected) {
                     self.run_queue_target(item.target.clone(), cx);
                 }
             }
-            _ => return,
+            PullRequestKey::FocusSearch => self.focus_search(window, cx),
+            PullRequestKey::Open | PullRequestKey::Escape => return,
         }
         cx.stop_propagation();
         cx.notify();

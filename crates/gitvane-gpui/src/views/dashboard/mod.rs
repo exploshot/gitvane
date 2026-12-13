@@ -45,6 +45,7 @@ use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
 };
 
+use crate::model::PullRequestKeys;
 use crate::model::{
     DashboardModel, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow, SourceState,
     cloned_remote_uri,
@@ -84,6 +85,7 @@ pub struct DashboardView {
     pinned: HashSet<String>,
     agent_runs: SourceState<Vec<RunRow>>,
     queue_focus: FocusHandle,
+    list_keys: PullRequestKeys,
     queue_focus_taken: bool,
     reported_failure: Option<String>,
     reported_failures: HashSet<String>,
@@ -137,6 +139,7 @@ impl DashboardView {
             pinned: HashSet::new(),
             agent_runs: SourceState::Idle,
             queue_focus: cx.focus_handle(),
+            list_keys: PullRequestKeys::default(),
             queue_focus_taken: false,
             reported_failure: None,
             reported_failures: HashSet::new(),

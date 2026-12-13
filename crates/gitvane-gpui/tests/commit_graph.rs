@@ -25,8 +25,8 @@ use gitvane_gpui::model::{
     CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns, GraphHover, GraphModel,
     GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryReorder, PageEffect, PageRequest,
     RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target, next_hit,
-    rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label, tracker_index,
-    worktree_rows, worktree_status_targets,
+    rail_width, reveal_span, row_scroll_offset_px, short_ref_label, tracker_index, worktree_rows,
+    worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -1923,10 +1923,10 @@ fn the_cursor_moves_one_row_and_clamps_at_both_ends() {
 fn scrolling_a_row_into_view_moves_the_minimum_distance() {
     let row = theme::COMMIT_ROW_HEIGHT_PX;
     let viewport = row * 10.0;
-    assert_eq!(scroll_into_view(3, row, viewport, 0.0), 0.0);
-    assert_eq!(scroll_into_view(10, row, viewport, 0.0), row);
-    assert_eq!(scroll_into_view(2, row, viewport, row * 5.0), row * 2.0);
-    assert_eq!(scroll_into_view(5, row, 0.0, row * 2.0), row * 2.0);
+    assert_eq!(reveal_span(3.0 * row, row, viewport, 0.0), 0.0);
+    assert_eq!(reveal_span(10.0 * row, row, viewport, 0.0), row);
+    assert_eq!(reveal_span(2.0 * row, row, viewport, row * 5.0), row * 2.0);
+    assert_eq!(reveal_span(5.0 * row, row, 0.0, row * 2.0), row * 2.0);
 }
 #[test]
 fn hovering_opens_after_the_delay_and_leaving_cancels_a_pending_open() {

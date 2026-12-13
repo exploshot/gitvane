@@ -72,10 +72,6 @@ pub fn near_end(total: usize, window_end: usize, viewport_rows: usize) -> bool {
     window_end + theme::COMMIT_PREFETCH_VIEWPORTS * viewport_rows >= total
 }
 
-pub fn scroll_into_view(index: usize, row_px: f32, viewport_px: f32, offset_px: f32) -> f32 {
-    reveal_span(index as f32 * row_px, row_px, viewport_px, offset_px)
-}
-
 pub fn reveal_span(top: f32, height_px: f32, viewport_px: f32, offset_px: f32) -> f32 {
     if viewport_px <= 0.0 {
         return offset_px;

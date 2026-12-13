@@ -54,9 +54,10 @@ pub fn flow_window(handle: &ScrollHandle, heights: &RowHeights) -> Range<usize> 
 }
 
 pub fn flow_leading_px(handle: &ScrollHandle, child: usize) -> f32 {
-    handle
-        .bounds_for_item(child)
-        .map_or(0.0, |list| f32::from(list.origin.y - handle.bounds().origin.y - handle.offset().y))
+    match (handle.bounds_for_item(0), handle.bounds_for_item(child)) {
+        (Some(first), Some(list)) => f32::from(list.origin.y - first.origin.y),
+        _ => 0.0,
+    }
 }
 
 pub fn jump_to_row(handle: &ScrollHandle, heights: &RowHeights, index: usize) {

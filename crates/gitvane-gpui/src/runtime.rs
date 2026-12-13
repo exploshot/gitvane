@@ -19,9 +19,10 @@ use gitvane_core::dependency_config::{self, ConfigPreview};
 use gitvane_core::dependency_corpus::{AdvisoryCorpusSync, run_corpus_refresh};
 use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
-    MatchedInventory, ReleaseFetch, compare_inventories, configured_settings, detail_from,
-    diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    online_selectors, require_online, routed_pair, scan_prepared, working_tree_summary,
+    MatchedInventory, ReleaseFetch, RoutedRead, compare_inventories, configured_settings,
+    detail_from, diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
+    online_selectors, require_online, require_readable, routed_read, scan_prepared,
+    working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, read as read_policies};
 use gitvane_core::flow_start;
@@ -33,14 +34,15 @@ use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
-use gitvane_core::outbox_provider::replay_repository_outbox;
+use gitvane_core::outbox_provider::{
+    queue_review_submission, replay_pull_request_outbox, replay_repository_outbox,
+};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
-    get_provider_reference_impl, get_provider_review_overview_impl, list_provider_issues_impl,
-    load_provider_review_comments_impl, provider_issue_browser_url_impl, repository_identity,
-    run_provider_pull_request_action_impl, submit_provider_review_impl,
-    write_provider_review_comment_impl,
+    get_provider_reference_impl, get_provider_review_files_impl, get_provider_review_status_impl,
+    list_provider_issues_impl, load_provider_review_comments_impl, provider_issue_browser_url_impl,
+    repository_identity, run_provider_pull_request_action_impl, write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{Connection, ProviderService};
@@ -93,7 +95,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
     ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
-    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSubmit,
+    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -1386,7 +1388,23 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<ProviderReviewDetail> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            get_provider_review_overview_impl(
+            get_provider_review_files_impl(
+                providers?.environment.provider().as_ref(),
+                repository,
+                number,
+            )
+            .await
+        })
+    }
+
+    pub fn provider_review_status(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<ProviderReviewStatus> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            get_provider_review_status_impl(
                 providers?.environment.provider().as_ref(),
                 repository,
                 number,
@@ -1611,13 +1629,28 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn submit_provider_review(
-        &self,
-        request: ProviderReviewSubmit,
-    ) -> RuntimeFuture<ProviderReviewReceipt> {
+    pub fn queue_provider_review(&self, request: ProviderReviewSubmit) -> RuntimeFuture<String> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            submit_provider_review_impl(providers?.environment.provider().as_ref(), request).await
+            queue_review_submission(&providers?.environment, request).await
+        })
+    }
+
+    pub fn replay_pull_request_outbox(
+        &self,
+        repository: ProviderRepository,
+        pull_request_id: String,
+        number: u64,
+    ) -> RuntimeFuture<ReplayReport> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            replay_pull_request_outbox(
+                &providers?.environment,
+                repository,
+                &pull_request_id,
+                number,
+            )
+            .await
         })
     }
 
@@ -3425,7 +3458,6 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         head: String,
-        base: Option<String>,
         paths: Vec<String>,
     ) -> RuntimeFuture<DependencyDiffSummary> {
         let source = self.dependencies.clone();
@@ -3433,8 +3465,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let (source, settings) = summary_context(source).await?;
             let read = |operation| session.load(path.clone(), operation);
-            diff_summary(&read, &path, &head, base.as_deref(), &paths, &source.directory, &settings)
-                .await
+            diff_summary(&read, &path, &head, &paths, &source.directory, &settings).await
         })
     }
 
@@ -3465,8 +3496,9 @@ impl RepositoryRuntime {
                     .await?;
             let scope = diff_scope(&request.head, request.base.as_deref(), &settings);
             let read = |operation| session.load(request.path.clone(), operation);
-            let (base, head) =
-                routed_pair(&read, &request.path, &scope, &source.directory, &settings).await?;
+            let RoutedRead { base, head, incomplete, notices, .. } =
+                routed_read(&read, &request.path, &scope, &source.directory, &settings).await?;
+            require_readable(&notices)?;
             let head = if request.scan {
                 require_online(&settings)?;
                 let visible = online_selectors(&request.manifest, &base, &head);
@@ -3475,7 +3507,13 @@ impl RepositoryRuntime {
                 head
             };
             run_blocking(DEPENDENCY_DETAIL_OPERATION, move || {
-                detail_from(&request.manifest, &settings, &source.directory, (&base, &head), None)
+                detail_from(
+                    &request.manifest,
+                    &settings,
+                    &source.directory,
+                    (&base, &head),
+                    incomplete,
+                )
             })
             .await
         })

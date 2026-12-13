@@ -369,5 +369,13 @@ name = "commit_message_reflow"
 path = "tests/commit_message_reflow.rs"
 
 [[test]]
+name = "review_submit_outbox"
+path = "tests/review_submit_outbox.rs"
+
+[[test]]
+name = "review_verdict_before_status"
+path = "tests/review_verdict_before_status.rs"
+
+[[test]]
 name = "review_sync_failure"
 path = "tests/review_sync_failure.rs"

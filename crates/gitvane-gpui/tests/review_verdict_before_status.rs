@@ -1,0 +1,102 @@
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{ProviderReviewModel, ReviewTarget, ReviewVerdict, StatusEffect};
+use providers::avatar::{AvatarOrigin, AvatarUnavailable};
+use shared_types::provider::{
+    ProviderChangeRequest, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
+    ProviderRequestState, ProviderReviewAction, ProviderReviewDetail, ProviderReviewStatus,
+};
+
+const HEAD: &str = "head-0";
+const MOVED_HEAD: &str = "head-1";
+const NUMBER: u64 = 7;
+
+fn target() -> ReviewTarget {
+    ReviewTarget {
+        connection_id: "connection".to_owned(),
+        remote_id: "remote".to_owned(),
+        full_path: "owner/repo".to_owned(),
+        web_url: None,
+        reference_urls: None,
+        avatar_origin: AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+        can_write: None,
+        number: NUMBER,
+        title: "Feature".to_owned(),
+        state: None,
+        summary: None,
+        stack_designation: None,
+    }
+}
+
+fn check_page() -> ProviderCheckPage {
+    ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
+}
+
+fn files_stage() -> ProviderReviewDetail {
+    ProviderReviewDetail {
+        request: ProviderChangeRequest {
+            id: "id".to_owned(),
+            number: NUMBER,
+            title: "Feature".to_owned(),
+            body: String::new(),
+            state: ProviderRequestState::Open,
+            draft: false,
+            author: "author".to_owned(),
+            source_branch: "feature".to_owned(),
+            target_branch: "main".to_owned(),
+            head_oid: HEAD.to_owned(),
+            base_oid: None,
+            changed_files: None,
+            commit_count: None,
+            from_fork: false,
+            web_url: String::new(),
+            updated_at: String::new(),
+        },
+        files: ProviderFilePage { items: Vec::new(), next_cursor: None },
+        comments: ProviderCommentPage {
+            items: Vec::new(),
+            pending_review: None,
+            next_cursor: None,
+        },
+        checks: check_page(),
+        statuses: check_page(),
+        actions: Vec::new(),
+        diagnostics: Vec::new(),
+    }
+}
+
+fn status(head: &str, actions: Vec<ProviderReviewAction>) -> ProviderReviewStatus {
+    ProviderReviewStatus {
+        head_oid: head.to_owned(),
+        checks: check_page(),
+        statuses: check_page(),
+        actions,
+        diagnostics: Vec::new(),
+    }
+}
+
+#[test]
+fn verdicts_are_submittable_before_the_status_stage_lands() {
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    assert!(model.apply(generation, files_stage()).unwrap());
+    assert!(ReviewVerdict::ALL.len() >= 3);
+    for verdict in ReviewVerdict::ALL {
+        assert_eq!(model.verdict_block(verdict), None);
+    }
+    let landed = model.apply_status(generation, status(HEAD, vec![ProviderReviewAction::Comment]));
+    assert_eq!(landed, StatusEffect::Applied);
+    assert_eq!(model.verdict_block(ReviewVerdict::Approve), Some(copy::REVIEW_VERDICT_NOT_OFFERED));
+}
+
+#[test]
+fn a_status_for_a_moved_head_is_reported_not_dropped() {
+    let mut model = ProviderReviewModel::new(target());
+    let generation = model.begin();
+    model.apply(generation, files_stage()).unwrap();
+    assert_eq!(
+        model.apply_status(generation, status(MOVED_HEAD, Vec::new())),
+        StatusEffect::HeadMoved
+    );
+    let stale = generation + 1;
+    assert_eq!(model.apply_status(stale, status(HEAD, Vec::new())), StatusEffect::Superseded);
+}

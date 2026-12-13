@@ -23,8 +23,8 @@ use shared_types::provider::{
     ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview, ProviderReactRequest,
     ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
     ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
-    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState, ProviderReviewSubmit,
-    ProviderReviewThread, ProviderSubmitPendingRequest,
+    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState, ProviderReviewStatus,
+    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -483,7 +483,7 @@ pub struct ProviderReviewModel {
     stored_issue_keys: Vec<SharedString>,
     issue_options: Vec<IssueOption>,
     issue_options_loaded: bool,
-    offered: Vec<ProviderReviewAction>,
+    offered: Option<Vec<ProviderReviewAction>>,
     form: ReviewForm,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
@@ -510,6 +510,13 @@ pub struct ProviderReviewModel {
     confirming_rerun: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusEffect {
+    Applied,
+    Superseded,
+    HeadMoved,
+}
+
 impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
         let mut diff = DiffModel::default();
@@ -525,7 +532,7 @@ impl ProviderReviewModel {
             stored_issue_keys: Vec::new(),
             issue_options: Vec::new(),
             issue_options_loaded: false,
-            offered: Vec::new(),
+            offered: None,
             form: ReviewForm::default(),
             files: Vec::new(),
             files_cursor: None,
@@ -1011,7 +1018,7 @@ impl ProviderReviewModel {
             Some(request) => verdict_block(
                 verdict,
                 request.state == ProviderRequestState::Open,
-                Some(&self.offered),
+                self.offered.as_deref(),
             ),
         }
     }
@@ -1289,14 +1296,12 @@ impl ProviderReviewModel {
         self.files.is_empty() && !self.files_unavailable
     }
 
-    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
-        let CheckRows { rows, runs } = check_rows(
-            detail.checks.items.iter().chain(&detail.statuses.items),
-            &detail.request.head_oid,
-        );
+    pub fn refresh_checks(&mut self, status: &ProviderReviewStatus) {
+        let CheckRows { rows, runs } =
+            check_rows(status.checks.items.iter().chain(&status.statuses.items), &status.head_oid);
         self.checks = rows;
         self.check_runs = runs;
-        self.checks_complete = checks_complete(detail);
+        self.checks_complete = checks_complete(status);
         let surviving = self
             .confirming_rerun
             .as_deref()
@@ -1304,6 +1309,20 @@ impl ProviderReviewModel {
         if !surviving {
             self.confirming_rerun = None;
         }
+    }
+
+    pub fn apply_status(&mut self, generation: u64, status: ProviderReviewStatus) -> StatusEffect {
+        if !self.gate.admits(generation) {
+            return StatusEffect::Superseded;
+        }
+        let current =
+            self.request.as_ref().is_some_and(|request| request.head_oid == status.head_oid);
+        if !current {
+            return StatusEffect::HeadMoved;
+        }
+        self.refresh_checks(&status);
+        self.offered = Some(status.actions);
+        StatusEffect::Applied
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -1323,13 +1342,9 @@ impl ProviderReviewModel {
             &HashMap::new(),
             &self.unresolved,
         )?;
-        let CheckRows { rows: checks, runs: check_runs } = check_rows(
-            detail.checks.items.iter().chain(&detail.statuses.items),
-            &detail.request.head_oid,
-        );
-        self.checks = checks;
-        self.check_runs = check_runs;
-        self.checks_complete = checks_complete(&detail);
+        self.checks = Vec::new();
+        self.check_runs = Vec::new();
+        self.checks_complete = false;
         self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
@@ -1339,7 +1354,7 @@ impl ProviderReviewModel {
         self.files_capped = false;
         self.local_from = None;
         self.files = detail.files.items;
-        self.offered = detail.actions;
+        self.offered = None;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
         self.collapsed = collapsed;
@@ -2117,10 +2132,10 @@ pub fn patch_download_name(path: &str) -> String {
     }
 }
 
-fn checks_complete(detail: &ProviderReviewDetail) -> bool {
-    detail.checks.next_cursor.is_none()
-        && detail.statuses.next_cursor.is_none()
-        && !detail.diagnostics.iter().any(|diagnostic| {
+fn checks_complete(status: &ProviderReviewStatus) -> bool {
+    status.checks.next_cursor.is_none()
+        && status.statuses.next_cursor.is_none()
+        && !status.diagnostics.iter().any(|diagnostic| {
             matches!(
                 diagnostic.kind,
                 ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses

@@ -9,10 +9,14 @@ use gpui::{
     ScrollHandle, WeakEntity, Window, deferred, div,
 };
 use shared_errors::Error;
-use shared_types::{FeedbackAttachment, FeedbackKind, FeedbackLogPreview, FeedbackReceipt};
+use shared_types::{
+    AppSettings, FeedbackAttachment, FeedbackKind, FeedbackLogPreview, FeedbackReceipt,
+};
 use store::SqlStore;
 use tokio::runtime::Handle;
-use workspace_runtime::operational_settings::{app_settings, remember_feedback_email};
+use workspace_runtime::operational_settings::{
+    app_settings, remember_feedback_email, remember_feedback_identified,
+};
 
 use crate::atoms::{ActionHandler, FocusRing};
 use crate::copy;
@@ -70,10 +74,12 @@ impl FeedbackView {
     pub fn attach_store(&mut self, store: Arc<SqlStore>, cx: &mut Context<Self>) {
         match app_settings(&store) {
             Ok(settings) => {
-                if let Err(error) = self.form.remember_email(settings.feedback.last_email) {
+                let remembered = self.form.remember_email(settings.feedback.last_email);
+                self.form.set_anonymous(!settings.feedback.identified);
+                if let Err(error) = remembered {
                     self.push(
                         MessageSeverity::Error,
-                        copy::FEEDBACK_EMAIL_LOAD_FAILED,
+                        copy::FEEDBACK_SETTINGS_LOAD_FAILED,
                         Some(error.to_string()),
                         cx,
                     );
@@ -81,7 +87,7 @@ impl FeedbackView {
             }
             Err(error) => self.push(
                 MessageSeverity::Error,
-                copy::FEEDBACK_EMAIL_LOAD_FAILED,
+                copy::FEEDBACK_SETTINGS_LOAD_FAILED,
                 Some(error.to_string()),
                 cx,
             ),
@@ -107,24 +113,42 @@ impl FeedbackView {
     }
 
     fn save_email(&mut self, email: String, cx: &mut Context<Self>) {
+        self.persist(
+            move |store| remember_feedback_email(store, &email),
+            copy::FEEDBACK_EMAIL_SAVE_FAILED,
+            cx,
+        );
+    }
+
+    fn toggle_anonymous(&mut self, cx: &mut Context<Self>) {
+        self.form.toggle_anonymous();
+        let identified = !self.form.anonymous();
+        self.persist(
+            move |store| remember_feedback_identified(store, identified),
+            copy::FEEDBACK_ANONYMOUS_SAVE_FAILED,
+            cx,
+        );
+    }
+
+    fn persist(
+        &mut self,
+        write: impl FnOnce(&SqlStore) -> shared_errors::Result<AppSettings> + Send + 'static,
+        failure: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let Some(store) = self.store.clone() else {
             return self.push(
                 MessageSeverity::Error,
-                copy::FEEDBACK_EMAIL_SAVE_FAILED,
+                failure,
                 Some(copy::FEEDBACK_STORE_UNAVAILABLE.to_owned()),
                 cx,
             );
         };
         let (messages, jobs) = (self.messages.clone(), self.jobs.clone());
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let write = cx.background_spawn(async move { remember_feedback_email(&store, &email) });
-            if let Err(error) = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await {
-                deliver_from_task(
-                    &messages,
-                    copy::FEEDBACK_EMAIL_SAVE_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                );
+            let saved = cx.background_spawn(async move { write(&store) });
+            if let Err(error) = track(&jobs, &messages, copy::JOB_SAVING_SETTING, saved, cx).await {
+                deliver_from_task(&messages, failure, Some(error.to_string()), cx);
             }
         })
         .detach();
@@ -408,7 +432,7 @@ impl FeedbackView {
             FeedbackAction::Reload => self.load_kinds(cx),
             FeedbackAction::AddImages => self.add_images(cx),
             FeedbackAction::ToggleLogs => self.toggle_logs(cx),
-            FeedbackAction::ToggleAnonymous if !self.form.locked() => self.form.toggle_anonymous(),
+            FeedbackAction::ToggleAnonymous if !self.form.locked() => self.toggle_anonymous(cx),
             FeedbackAction::ForgetEmail if !self.form.locked() => self.forget_email(cx),
             FeedbackAction::Edit(field, text) if !self.form.locked() => {
                 self.form.set_text(field, text)

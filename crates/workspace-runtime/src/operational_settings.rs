@@ -61,6 +61,16 @@ pub fn remember_feedback_email(store: &store::SqlStore, email: &str) -> Result<A
     })
 }
 
+pub fn remember_feedback_identified(
+    store: &store::SqlStore,
+    identified: bool,
+) -> Result<AppSettings> {
+    update_app_settings(store, |settings| {
+        settings.feedback.identified = identified;
+        Ok(())
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterfaceZoom {
     In,

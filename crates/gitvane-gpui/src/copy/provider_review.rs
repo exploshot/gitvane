@@ -1,4 +1,5 @@
 pub const JOB_LOADING_REVIEW: &str = "Loading pull request review";
+pub const JOB_LOADING_REVIEW_STATUS: &str = "Loading pull request checks";
 pub const REVIEW_MARK_LABEL: &str = "Reviewed";
 pub const REVIEW_MARK_UNAVAILABLE: &str =
     "Marking needs the review analysis. Open the Constellation to run it.";
@@ -36,6 +37,8 @@ pub fn review_list_item_sync_failed(number: u64) -> String {
 }
 pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
+pub const REVIEW_STATUS_HEAD_MOVED: &str =
+    "The pull request changed while its checks were loading. Reload the review to see them.";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
 pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
@@ -119,10 +122,8 @@ pub const REVIEW_VERDICT_NOT_OPEN: &str = "Only open pull requests can be review
 pub const REVIEW_VERDICT_NOT_OFFERED: &str =
     "The provider does not offer this review action for this pull request";
 pub const REVIEW_VERDICT_REQUIRED: &str = "Choose a verdict before submitting the review";
-pub const REVIEW_SUBMIT_IN_PROGRESS: &str = "A review submission is already in progress";
 pub const REVIEW_VERDICT_LOADING: &str = "Wait for the pull request to finish loading";
 pub const REVIEW_SUBMIT_CONFIRM: &str = "Submit";
-pub const REVIEW_SUBMITTING: &str = "Submitting\u{2026}";
 pub const REVIEW_BODY_PLACEHOLDER: &str = "Write the review summary";
 pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submitting";
 pub const REVIEW_BODY_TOO_LONG: &str = "The review summary is too long";

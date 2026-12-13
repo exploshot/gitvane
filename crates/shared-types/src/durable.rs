@@ -506,6 +506,7 @@ pub struct WorktreeSettings {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct FeedbackSettings {
     pub last_email: String,
+    pub identified: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

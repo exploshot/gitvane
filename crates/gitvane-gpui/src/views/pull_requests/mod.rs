@@ -364,7 +364,7 @@ impl PullRequestPanel {
         let key = MessageKey { group: refresh_group(&account, repository.as_deref()), kind, code };
         self.messages.update(cx, |messages, cx| {
             if let Some(code) = key.code.as_deref() {
-                messages.dismiss_group_except(&key.group, code, cx);
+                messages.dismiss_group_except(&key.group, &[code], cx);
             }
             messages.push_keyed(key, summary, Some(detail), cx)
         });

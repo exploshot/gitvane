@@ -1151,16 +1151,15 @@ impl Render for PullRequestPanel {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.search_key(event, window, cx) {
-                    return;
-                }
-                if typing_in_field(window, cx) {
-                    return;
-                }
-                if this.multiplan_graph_key(event, cx) {
+                if this.search_key(event, window, cx)
+                    || typing_in_field(window, cx)
+                    || this.multiplan_graph_key(event, cx)
+                {
+                    this.list_keys.reset();
                     return;
                 }
                 if this.saved.focused().is_some() {
+                    this.list_keys.reset();
                     this.saved_key(event, cx)
                 } else {
                     this.list_key(event, window, cx)

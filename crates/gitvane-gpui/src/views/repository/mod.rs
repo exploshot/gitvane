@@ -63,7 +63,6 @@ use crate::jobs::{
     BackgroundJobs, JobOutcome, is_cancelled, is_scheduler_shutdown, is_superseded, track,
 };
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
-use crate::model::PullRequestKeys;
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BRANCH_CONTAINS_DEBOUNCE, BranchReviewModel, ChangeCounts, CheckEffect, CodeSearchEffect,
@@ -79,7 +78,7 @@ use crate::model::{
     ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
     OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
     PageRequest, PaletteStep, PurgeAction, RangeSummary, RebaseDraft, RefRowView, RefSection,
-    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    PullRequestKeys, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
     SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,

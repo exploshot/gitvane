@@ -376,6 +376,27 @@ const fn fixed_key<A: Action + Default>(
     ReviewFixedKey { id, keys, label, action: action_of::<A> }
 }
 
+pub struct ListKeyHint {
+    pub id: &'static str,
+    keys: &'static [&'static str],
+    pub label: &'static str,
+}
+
+impl ListKeyHint {
+    pub fn tokens(&self) -> Vec<SharedString> {
+        self.keys.iter().map(|key| display_key(key)).collect()
+    }
+}
+
+static LIST_KEY_HINTS: [ListKeyHint; 6] = [
+    ListKeyHint { id: "next", keys: &["j", "down"], label: copy::SHORTCUT_LIST_NEXT_LABEL },
+    ListKeyHint { id: "previous", keys: &["k", "up"], label: copy::SHORTCUT_LIST_PREVIOUS_LABEL },
+    ListKeyHint { id: "first", keys: &["g", "g"], label: copy::SHORTCUT_LIST_FIRST_LABEL },
+    ListKeyHint { id: "last", keys: &["shift-g", "end"], label: copy::SHORTCUT_LIST_LAST_LABEL },
+    ListKeyHint { id: "search", keys: &["/"], label: copy::SHORTCUT_LIST_SEARCH_LABEL },
+    ListKeyHint { id: "open", keys: &["enter"], label: copy::SHORTCUT_LIST_OPEN_LABEL },
+];
+
 pub const REVIEW_NEXT_THREAD_KEY: ReviewFixedKey =
     fixed_key::<ReviewNextThread>("next-thread", &["u"], copy::SHORTCUT_REVIEW_NEXT_THREAD_LABEL);
 pub const REVIEW_PREVIOUS_THREAD_KEY: ReviewFixedKey = fixed_key::<ReviewPreviousThread>(
@@ -722,6 +743,14 @@ impl ShortcutRegistry {
                 (*group, rows)
             })
             .filter(|(_, rows)| !rows.is_empty())
+            .collect()
+    }
+
+    pub fn list_key_hints(&self, query: &str) -> Vec<&'static ListKeyHint> {
+        let term = query.trim().to_lowercase();
+        LIST_KEY_HINTS
+            .iter()
+            .filter(|hint| term.is_empty() || hint.label.to_lowercase().contains(&term))
             .collect()
     }
 

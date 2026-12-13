@@ -19,6 +19,10 @@ pub struct PullRequestKeys {
 }
 
 impl PullRequestKeys {
+    pub fn reset(&mut self) {
+        self.jump_pending = false;
+    }
+
     pub fn resolve(&mut self, keystroke: &Keystroke) -> Option<PullRequestKey> {
         let first_g = std::mem::take(&mut self.jump_pending);
         let modifiers = &keystroke.modifiers;

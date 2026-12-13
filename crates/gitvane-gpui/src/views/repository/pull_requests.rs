@@ -756,6 +756,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if self.pull_request_search_focused(window, cx) {
+            self.list_keys.reset();
             if self.suggestion_key(event.keystroke.key.as_str(), cx) {
                 cx.stop_propagation();
                 cx.notify();
@@ -773,7 +774,9 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        if !typing_in_field(window, cx) {
+        if typing_in_field(window, cx) {
+            self.list_keys.reset();
+        } else {
             self.list_key(event, cx);
         }
     }

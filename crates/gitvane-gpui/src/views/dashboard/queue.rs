@@ -82,6 +82,7 @@ impl DashboardView {
         cx: &mut Context<Self>,
     ) {
         if self.search_focused(window, cx) {
+            self.list_keys.reset();
             return;
         }
         let Some(key) = self.list_keys.resolve(&event.keystroke) else {

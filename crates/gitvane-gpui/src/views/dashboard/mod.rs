@@ -45,9 +45,8 @@ use workspace_runtime::recent_repositories::{
     ReconnectableRemoteRecent, RemoteRecentTarget, remote_recent_target,
 };
 
-use crate::model::PullRequestKeys;
 use crate::model::{
-    DashboardModel, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow, SourceState,
+    DashboardModel, PullRequestKeys, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow, SourceState,
     cloned_remote_uri,
 };
 use crate::picker::{directory_options, picked_paths};

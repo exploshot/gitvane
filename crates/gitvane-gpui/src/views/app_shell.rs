@@ -55,7 +55,7 @@ use crate::shortcuts::{
     ReviewPreviousCheckError, ReviewPreviousFile, ReviewPreviousStack, ReviewPreviousThread,
     ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
     ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ShortcutRegistry, ShowAgents,
-    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
+    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
     UnstageSelected, ZoomIn, ZoomOut, ZoomReset, rebind_keys,
 };
 use crate::theme;
@@ -2561,6 +2561,7 @@ impl Render for AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .key_context(TEXT_FIELD_CONTEXT)
                     .track_focus(footer.shortcuts_focus())
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.footer.update(cx, |footer, cx| footer.shortcuts_key(event, window, cx))
@@ -2644,6 +2645,7 @@ impl Render for AppShell {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     this.cancel_tab_drag(cx);
+                    this.review_or(ReviewAction::SetVerdictMenu(false), cx, |_, _| {});
                     if this.close_chrome_menus() {
                         cx.notify();
                     }

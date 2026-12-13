@@ -1413,7 +1413,10 @@ impl RepositoryPullRequestsModel {
         let numbers: Vec<u64> = view.visible(&self.filter).iter().map(|row| row.number).collect();
         let current =
             self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
-        let target = cursor_target(movement, current, numbers.len())?;
+        let target = match (movement, current) {
+            (CardMove::Previous, None) => numbers.len().checked_sub(1)?,
+            _ => cursor_target(movement, current, numbers.len())?,
+        };
         self.select(numbers.get(target).copied()?)
     }
 

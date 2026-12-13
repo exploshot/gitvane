@@ -14,6 +14,7 @@ const ACCOUNT_TABLE: &str = "provider_account";
 const REPOSITORY_TABLE: &str = "provider_repository";
 const SHARING_MISSING: &str = "snapshot repository is missing from the sharing count";
 const SNAPSHOT_NOT_CACHED: &str = "pull request snapshot is not cached";
+const SNAPSHOT_ALREADY_EVICTED: &str = "pull request snapshot was already evicted";
 const PLANNED_SNAPSHOT_MISSING: &str = "planned eviction is missing from the footprints";
 
 async fn managed_key(
@@ -272,15 +273,21 @@ pub async fn evict_snapshot(
     let applied =
         apply_eviction(store, app_data_dir, &footprints, &sandboxes, planned, u64::MAX).await?;
     if applied.snapshots.is_empty() {
-        let pinned =
-            store.read_pull_request_snapshot(key).await?.is_some_and(|manifest| manifest.pinned);
-        return Err(if pinned {
-            Error::SnapshotPinned { number }
-        } else {
-            Error::SnapshotOpen { number }
-        });
+        let current = store.read_pull_request_snapshot(key).await?;
+        return Err(eviction_refusal(number, current.as_ref()));
     }
     Ok(eviction_report(&applied))
+}
+
+pub fn eviction_refusal(number: u64, current: Option<&PullRequestSnapshotManifest>) -> Error {
+    match current {
+        None => Error::RecordNotFound {
+            table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+            detail: SNAPSHOT_ALREADY_EVICTED.to_owned(),
+        },
+        Some(manifest) if manifest.pinned => Error::SnapshotPinned { number },
+        Some(_) => Error::SnapshotOpen { number },
+    }
 }
 
 pub fn eviction_report(eviction: &SnapshotEviction) -> SnapshotEvictionReport {

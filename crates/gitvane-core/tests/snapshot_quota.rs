@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use gitvane_core::snapshot_quota::{
-    SnapshotFootprint, apply_eviction, enforce_with_budget, evict_snapshot, plan_eviction,
+    SnapshotFootprint, apply_eviction, enforce_with_budget, evict_snapshot, eviction_refusal,
+    plan_eviction,
 };
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
@@ -426,4 +427,14 @@ async fn explicit_eviction_refuses_an_open_or_syncing_snapshot_and_allows_it_aft
     assert!(open.is_empty());
     evict_snapshot(&sql, directory.path(), key, &open).await.expect("evict");
     assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
+}
+
+#[test]
+fn a_manifest_missing_on_reread_is_reported_as_already_evicted() {
+    let refusal = eviction_refusal(OPEN_NUMBER, None);
+    assert!(matches!(
+        refusal,
+        Error::RecordNotFound { table: store::PULL_REQUEST_SNAPSHOT_TABLE, ref detail }
+            if detail.contains("already evicted")
+    ));
 }

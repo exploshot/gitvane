@@ -72,7 +72,7 @@ use workspace_runtime::pull_request_snapshot::open_pull_request_snapshot;
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
-use workspace_runtime::pull_request_sync_coordinator::PullRequestListObservation;
+use workspace_runtime::pull_request_sync_coordinator::PullRequestSyncCoordinator;
 
 use crate::copy;
 use crate::model::{
@@ -712,21 +712,11 @@ pub async fn load_outbox_entries(
         .collect())
 }
 
-pub fn list_observations(
+pub async fn sync_listed_pull_requests(
+    sync: &Arc<PullRequestSyncCoordinator>,
     items: &[NormalizedPullRequest],
-) -> Result<Vec<PullRequestListObservation>> {
-    items
-        .iter()
-        .filter_map(|item| {
-            item.provider_updated_at.map(|updated_at| {
-                Ok(PullRequestListObservation {
-                    number: pull_request_number(item.number)?,
-                    updated_at,
-                    head_oid: item.head_oid.clone(),
-                })
-            })
-        })
-        .collect()
+) -> Result<()> {
+    sync.on_listed_page(items).await.map(drop)
 }
 
 pub async fn open_review_snapshot(

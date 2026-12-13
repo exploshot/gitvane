@@ -61,6 +61,8 @@ const TEST_CREDENTIAL_REFERENCE: &str =
 const NOT_FOUND_STATUS_CODE: u16 = 404;
 const REFERENCE_CHECK_ID: &str = "reference-check";
 const REFERENCE_STATUS_ID: &str = "reference-status";
+const FIRST_PAGE_CHECK_ID: &str = "first-page-check";
+const SECOND_PAGE_CHECK_ID: &str = "second-page-check";
 
 fn check(id: &str) -> ProviderCheck {
     ProviderCheck {
@@ -93,6 +95,7 @@ async fn provider_reference_assembles_pull_request_facts_and_rejects_a_changed_n
             token_access: TokenWriteAccess::Granted,
             request_number: REQUESTED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: None,
     };
@@ -301,6 +304,7 @@ async fn gitlab_review_actions_follow_token_write_scope() {
                 token_access: access,
                 request_number: REQUESTED_NUMBER,
                 stall_status: false,
+                paged_checks: false,
             }),
             registered_account: None,
         };
@@ -365,6 +369,7 @@ async fn provider_review_detail_rejects_a_different_request_number() {
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: None,
     };
@@ -395,6 +400,7 @@ async fn provider_review_read_rejects_a_repository_changed_by_the_account() {
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: None,
     };
@@ -424,6 +430,7 @@ async fn provider_repository_lookup_rejects_a_different_repository_path() {
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: None,
     };
@@ -451,6 +458,7 @@ async fn review_pagination_rejects_a_different_request_number_with_the_same_head
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: None,
     };
@@ -753,6 +761,7 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -822,6 +831,7 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -854,6 +864,7 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -902,6 +913,7 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
             stall_status: false,
+            paged_checks: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -933,6 +945,7 @@ struct FakeConnection {
     token_access: TokenWriteAccess,
     request_number: u64,
     stall_status: bool,
+    paged_checks: bool,
 }
 
 impl FakeConnection {
@@ -1098,12 +1111,23 @@ impl ProviderCommandConnection for FakeConnection {
         &'a self,
         _repository: &'a RepositoryIdentity,
         _request: &'a ChangeRequest,
-        _cursor: PageCursor,
+        cursor: PageCursor,
         statuses: bool,
     ) -> ProviderFuture<'a, ProviderCheckPage> {
         Box::pin(async move {
             if self.stall_status {
                 std::future::pending::<()>().await;
+            }
+            if self.paged_checks {
+                let (id, next_cursor) = match cursor {
+                    PageCursor::First => (FIRST_PAGE_CHECK_ID, Some(NEXT_CURSOR.to_owned())),
+                    _ => (SECOND_PAGE_CHECK_ID, None),
+                };
+                return Ok(ProviderCheckPage {
+                    items: vec![check(id)],
+                    next_cursor,
+                    diagnostics: Vec::new(),
+                });
             }
             let id = if statuses { REFERENCE_STATUS_ID } else { REFERENCE_CHECK_ID };
             Ok(ProviderCheckPage {
@@ -1223,6 +1247,7 @@ async fn review_files_stage_returns_before_checks_and_statuses_complete() {
             token_access: TokenWriteAccess::Granted,
             request_number: REQUESTED_NUMBER,
             stall_status: true,
+            paged_checks: false,
         }),
         registered_account: None,
     };
@@ -1250,4 +1275,37 @@ async fn review_files_stage_returns_before_checks_and_statuses_complete() {
         .await
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn review_overview_pages_through_every_check_page() {
+    let scope = test_scope();
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection {
+            scope: scope.clone(),
+            repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: REQUESTED_NUMBER,
+            stall_status: false,
+            paged_checks: true,
+        }),
+        registered_account: None,
+    };
+    let repository = ProviderRepository {
+        connection_id: scope.id(),
+        remote_id: CACHED_REMOTE_ID.to_owned(),
+        full_path: REQUESTED_REPOSITORY.to_owned(),
+        web_url: format!("https://{GITHUB_HOST}/{REQUESTED_REPOSITORY}"),
+        can_write: false,
+    };
+    let detail =
+        get_provider_review_overview_impl(&source, repository, REQUESTED_NUMBER).await.unwrap();
+    for page in [&detail.checks, &detail.statuses] {
+        let ids: Vec<&str> = page.items.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, [FIRST_PAGE_CHECK_ID, SECOND_PAGE_CHECK_ID]);
+        assert!(page.next_cursor.is_none());
+        assert!(page.diagnostics.is_empty());
+    }
 }

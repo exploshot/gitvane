@@ -5,7 +5,10 @@ use shared_errors::{Error, Result};
 use shared_types::{
     CommitNode,
     provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment},
-    pull_request_snapshot::PullRequestSnapshotKey,
+    pull_request_snapshot::{
+        PullRequestSnapshotKey, PullRequestSnapshotManifest, SnapshotDelta, SnapshotResource,
+        SnapshotResourceState,
+    },
 };
 
 use crate::SqlStore;
@@ -18,16 +21,20 @@ use crate::error::store_err;
 use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_repository};
 
 const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
+const DELTA_RESOURCE_MISMATCH: &str = "snapshot delta resource does not match its body type";
+const DELTA_ID_MISMATCH: &str = "snapshot delta upsert id does not match its body stable id";
 const INVALID_BODY_KEY: &str = "snapshot body key is shorter than its manifest prefix";
 
 pub trait SnapshotBody: Serialize + DeserializeOwned {
     const KEYSPACE: Keyspace<String>;
+    const RESOURCE: SnapshotResource;
 
     fn stable_id(&self) -> &str;
 }
 
 impl SnapshotBody for ProviderReviewComment {
     const KEYSPACE: Keyspace<String> = PULL_REQUEST_SNAPSHOT_COMMENTS;
+    const RESOURCE: SnapshotResource = SnapshotResource::Threads;
 
     fn stable_id(&self) -> &str {
         &self.id
@@ -36,6 +43,7 @@ impl SnapshotBody for ProviderReviewComment {
 
 impl SnapshotBody for ProviderCheck {
     const KEYSPACE: Keyspace<String> = PULL_REQUEST_SNAPSHOT_CHECKS;
+    const RESOURCE: SnapshotResource = SnapshotResource::CiChecks;
 
     fn stable_id(&self) -> &str {
         &self.id
@@ -44,6 +52,7 @@ impl SnapshotBody for ProviderCheck {
 
 impl SnapshotBody for ProviderChangedFile {
     const KEYSPACE: Keyspace<String> = PULL_REQUEST_SNAPSHOT_FILES;
+    const RESOURCE: SnapshotResource = SnapshotResource::FilesAndDiff;
 
     fn stable_id(&self) -> &str {
         &self.path
@@ -52,6 +61,7 @@ impl SnapshotBody for ProviderChangedFile {
 
 impl SnapshotBody for CommitNode {
     const KEYSPACE: Keyspace<String> = PULL_REQUEST_SNAPSHOT_COMMITS;
+    const RESOURCE: SnapshotResource = SnapshotResource::Commits;
 
     fn stable_id(&self) -> &str {
         &self.sha
@@ -93,17 +103,6 @@ fn decode_body<T: SnapshotBody>(encoded: &str) -> Result<T> {
     serde_json::from_str(encoded).map_err(store_err("decode", T::KEYSPACE.name()))
 }
 
-pub(crate) fn stage_snapshot_body_deletion(
-    writes: &mut WriteSet,
-    key: &PullRequestSnapshotKey,
-) -> Result<()> {
-    let prefix = manifest_key(key);
-    writes.delete_prefix(&PULL_REQUEST_SNAPSHOT_COMMENTS, &prefix)?;
-    writes.delete_prefix(&PULL_REQUEST_SNAPSHOT_CHECKS, &prefix)?;
-    writes.delete_prefix(&PULL_REQUEST_SNAPSHOT_FILES, &prefix)?;
-    writes.delete_prefix(&PULL_REQUEST_SNAPSHOT_COMMITS, &prefix)
-}
-
 impl SqlStore {
     pub async fn upsert_pull_request_snapshot_bodies<T: SnapshotBody>(
         &self,
@@ -123,6 +122,60 @@ impl SqlStore {
                 writes.put(&T::KEYSPACE, record_key, value)?;
             }
             Ok((writes, ()))
+        })
+    }
+
+    pub async fn commit_snapshot_delta<T: SnapshotBody>(
+        &self,
+        key: PullRequestSnapshotKey,
+        delta: SnapshotDelta<T>,
+    ) -> Result<PullRequestSnapshotManifest> {
+        require_repository(&key.provider_repository_id)?;
+        if delta.resource != T::RESOURCE {
+            return Err(Error::Validation { reason: DELTA_RESOURCE_MISMATCH.to_owned() });
+        }
+        let upserted = delta
+            .upserts
+            .iter()
+            .map(|upsert| {
+                if upsert.id != upsert.body.stable_id() {
+                    return Err(Error::Validation { reason: DELTA_ID_MISMATCH.to_owned() });
+                }
+                Ok((body_key(&key, upsert.body.stable_id()), encode_body(&upsert.body)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.durable().commit_optimistic(|snapshot| {
+            let record_key = manifest_key(&key);
+            let existing = pinned_manifest(snapshot, &key, &delta.synced_head)?;
+            let mut writes = WriteSet::new();
+            if delta.replace {
+                writes.delete_prefix(&T::KEYSPACE, &record_key)?;
+            }
+            for id in &delta.deletes {
+                writes.delete(&T::KEYSPACE, &body_key(&key, id))?;
+            }
+            for (body_record_key, value) in &upserted {
+                writes.put(&T::KEYSPACE, body_record_key, value)?;
+            }
+            let mut manifest = existing.value;
+            manifest.resources.retain(|state| state.resource != delta.resource);
+            manifest.resources.push(SnapshotResourceState {
+                resource: delta.resource,
+                complete: delta.mark.cursor.is_none(),
+                cursor: delta.mark.cursor.clone(),
+                validator: delta.mark.validator.clone(),
+                fetched_at: Some(delta.mark.server_at),
+                synced_head: Some(delta.synced_head.clone()),
+                server_cursor_at: Some(delta.mark.server_at),
+                swept_at: None,
+            });
+            writes.put_if(
+                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
+                &record_key,
+                existing.version,
+                &manifest,
+            )?;
+            Ok((writes, manifest))
         })
     }
 

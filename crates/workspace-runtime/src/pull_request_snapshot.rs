@@ -75,8 +75,8 @@ async fn status_of(
     manifest: PullRequestSnapshotManifest,
 ) -> Result<PullRequestSnapshotStatus, Error> {
     let cached = cached_pull_request(store, &manifest.key).await?;
-    let available_offline =
-        cached.is_some_and(|record| manifest.available_offline(record.head_oid.as_str()));
+    let available_offline = manifest.pinned
+        && cached.is_some_and(|record| manifest.available_offline(record.head_oid.as_str()));
     Ok(PullRequestSnapshotStatus { manifest, available_offline })
 }
 
@@ -112,6 +112,8 @@ pub async fn pin_pull_request_snapshot(
             base_oid: record.base_oid.map(|oid| oid.as_str().to_owned()),
             pinned_at,
             resources: initial_resources(record.fetched_at),
+            pinned: true,
+            opened_at: pinned_at,
         })
         .await?;
     status_of(store, manifest).await
@@ -161,11 +163,10 @@ fn completed(
     now: i64,
 ) -> SnapshotResourceState {
     SnapshotResourceState {
-        resource,
-        cursor: None,
         validator,
         fetched_at: Some(now),
         complete: true,
+        ..SnapshotResourceState::pending(resource)
     }
 }
 
@@ -231,13 +232,15 @@ async fn refresh_metadata(
             resources.retain(|state| state.resource != SnapshotResource::Metadata);
             resources.push(completed(SnapshotResource::Metadata, validator, now));
             store
-                .pin_pull_request_snapshot(PullRequestSnapshotManifest {
+                .cache_pull_request_snapshot(PullRequestSnapshotManifest {
                     key: manifest.key,
                     provider_account_id: manifest.provider_account_id,
                     head_oid: value.head_oid,
                     base_oid: value.base_oid,
                     pinned_at: manifest.pinned_at,
                     resources,
+                    pinned: manifest.pinned,
+                    opened_at: manifest.opened_at,
                 })
                 .await
         }

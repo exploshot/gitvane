@@ -7,11 +7,10 @@ use crate::SqlStore;
 use crate::engine::{
     PULL_REQUEST_SNAPSHOT_MANIFESTS, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
-use crate::pull_request_snapshot_bodies::stage_snapshot_body_deletion;
 
 pub const PULL_REQUEST_SNAPSHOT_TABLE: &str = "pull_request_snapshot_manifests";
 const NEGATIVE_PINNED_AT: &str = "pinned_at must not be negative";
-const NOT_PINNED: &str = "pull request snapshot is not pinned";
+const NOT_CACHED: &str = "pull request snapshot is not cached";
 const EMPTY_REPOSITORY: &str = "provider repository id must not be empty";
 
 fn repository_prefix(provider_repository_id: &str) -> RecordKey {
@@ -27,7 +26,7 @@ pub(crate) fn pinned_manifest(
         snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &manifest_key(key))?.ok_or_else(|| {
             Error::RecordNotFound {
                 table: PULL_REQUEST_SNAPSHOT_TABLE,
-                detail: NOT_PINNED.to_owned(),
+                detail: NOT_CACHED.to_owned(),
             }
         })?;
     if existing.value.head_oid != expected_head {
@@ -55,6 +54,21 @@ impl SqlStore {
         &self,
         manifest: PullRequestSnapshotManifest,
     ) -> Result<PullRequestSnapshotManifest> {
+        self.store_manifest(manifest, true).await
+    }
+
+    pub async fn cache_pull_request_snapshot(
+        &self,
+        manifest: PullRequestSnapshotManifest,
+    ) -> Result<PullRequestSnapshotManifest> {
+        self.store_manifest(manifest, false).await
+    }
+
+    async fn store_manifest(
+        &self,
+        manifest: PullRequestSnapshotManifest,
+        pinned: bool,
+    ) -> Result<PullRequestSnapshotManifest> {
         require_repository(&manifest.key.provider_repository_id)?;
         if manifest.pinned_at < 0 {
             return Err(Error::Validation {
@@ -63,21 +77,68 @@ impl SqlStore {
         }
         self.durable().commit_optimistic(|snapshot| {
             let key = manifest_key(&manifest.key);
-            let mut writes = WriteSet::new();
-            let version = match snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key)? {
-                Some(existing)
-                    if existing.value.head_oid == manifest.head_oid
-                        && existing.value.base_oid == manifest.base_oid =>
+            let existing = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key)?;
+            let version = existing.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
+            let was_pinned = existing.as_ref().is_some_and(|record| record.value.pinned);
+            let mut next = match &existing {
+                Some(record)
+                    if record.value.head_oid == manifest.head_oid
+                        && record.value.base_oid == manifest.base_oid =>
                 {
-                    return Ok((writes, existing.value));
+                    record.value.clone()
                 }
-                Some(existing) => existing.version,
-                None => RecordVersion::ABSENT,
+                _ => manifest.clone(),
             };
-            writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key, version, &manifest)?;
-            let pinned = manifest.clone();
-            Ok((writes, pinned))
+            next.pinned = pinned || was_pinned;
+            let mut writes = WriteSet::new();
+            if existing.as_ref().is_none_or(|record| record.value != next) {
+                writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key, version, &next)?;
+            }
+            Ok((writes, next))
         })
+    }
+
+    async fn update_manifest(
+        &self,
+        key: &PullRequestSnapshotKey,
+        change: impl Fn(&mut PullRequestSnapshotManifest),
+    ) -> Result<PullRequestSnapshotManifest> {
+        require_repository(&key.provider_repository_id)?;
+        self.durable().commit_optimistic(|snapshot| {
+            let record_key = manifest_key(key);
+            let existing = snapshot
+                .get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: PULL_REQUEST_SNAPSHOT_TABLE,
+                    detail: NOT_CACHED.to_owned(),
+                })?;
+            let mut manifest = existing.value;
+            change(&mut manifest);
+            let mut writes = WriteSet::new();
+            writes.put_if(
+                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
+                &record_key,
+                existing.version,
+                &manifest,
+            )?;
+            Ok((writes, manifest))
+        })
+    }
+
+    pub async fn set_pull_request_snapshot_pinned(
+        &self,
+        key: PullRequestSnapshotKey,
+        pinned: bool,
+    ) -> Result<PullRequestSnapshotManifest> {
+        self.update_manifest(&key, |manifest| manifest.pinned = pinned).await
+    }
+
+    pub async fn touch_pull_request_snapshot(
+        &self,
+        key: PullRequestSnapshotKey,
+        opened_at: i64,
+    ) -> Result<PullRequestSnapshotManifest> {
+        self.update_manifest(&key, |manifest| manifest.opened_at = opened_at).await
     }
 
     pub async fn record_pull_request_snapshot_resource(
@@ -109,12 +170,22 @@ impl SqlStore {
         self.durable().commit_optimistic(|snapshot| {
             let record_key = manifest_key(&key);
             let mut writes = WriteSet::new();
-            let present = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?.is_some();
-            if present {
-                writes.delete(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?;
-                stage_snapshot_body_deletion(&mut writes, &key)?;
+            let Some(existing) = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
+            else {
+                return Ok((writes, false));
+            };
+            if !existing.value.pinned {
+                return Ok((writes, false));
             }
-            Ok((writes, present))
+            let mut manifest = existing.value;
+            manifest.pinned = false;
+            writes.put_if(
+                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
+                &record_key,
+                existing.version,
+                &manifest,
+            )?;
+            Ok((writes, true))
         })
     }
 

@@ -33,7 +33,7 @@ use gpui::{
 };
 use providers::transport::SpendCaller;
 use pull_request_support::{FULL_PATH, NOW, pull_request, repository};
-use shared_types::outbox::{OutboxConflictReason, OutboxEnqueue, OutboxOperation};
+use shared_types::outbox::{OutboxConflictReason, OutboxEnqueue, OutboxOperation, OutboxState};
 use shared_types::provider::{
     ProviderAccountListing, ProviderAccountUnavailable, ProviderAccountView, ProviderDeployment,
     ProviderKind, ProviderReviewAction, ProviderReviewSubmit,
@@ -43,9 +43,10 @@ use shared_types::pull_request_inbox::{
 };
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
 use store::{
-    CommitOid, CredentialReference, HeadReconciliation, PULL_REQUEST_LIST_LIMIT,
-    ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestState, RECORD_ID_LENGTH, RecordId, SHORT_OID_LENGTH, SqlStore, StoredDeployment,
+    CommitOid, CredentialReference, DiffSide, DraftCommentRecord, HeadReconciliation,
+    PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
+    PullRequestRecord, PullRequestState, RECORD_ID_LENGTH, RecordId, RepoRelativePath,
+    ReviewDraftRecord, ReviewDraftVerdict, SHORT_OID_LENGTH, SqlStore, StoredDeployment,
     StoredProviderKind, WORKER_QUEUE_CAPACITY,
 };
 use tokio::runtime::Runtime;
@@ -71,7 +72,12 @@ const LIST_PULL_REQUESTS: i32 = 300;
 const LIST_PAGE_SIZE: u32 = 500;
 const FIRST_LIST_NUMBER: i32 = 1;
 
-const OVERFLOW_PULL_REQUESTS: usize = 1;
+const LARGE_CACHED_PULL_REQUESTS: usize = 5_000;
+const LONG_THREAD_COMMENTS: usize = 500;
+const THREAD_COMMENT_PATH: &str = "crates/store/src/lib.rs";
+const THREAD_CONTEXT_HASH: &str = "thread-context";
+const THREAD_REVIEW_BODY: &str = "long review thread";
+const THREAD_COMMENT_BODY: &str = "thread comment";
 const WRITES_IN_FLIGHT: usize = WORKER_QUEUE_CAPACITY as usize;
 const ACCOUNT_ID_SEED: &str = "c3";
 const LIST_PROVIDER_ACCOUNT_ID: &str = "account";
@@ -99,6 +105,7 @@ const INBOX_NUMBER: i32 = 7;
 const LOCKED_DETAIL: &str = "locked";
 const LOCKED_ERROR_CODE: &str = "credential_store_unavailable";
 const ONLY_ROW: usize = 1;
+const LOCAL_REPOSITORY_ID_SEED: &str = "e5";
 
 fn input_backspace_is_bound(window: &mut VisualTestContext) -> bool {
     window.update(|_, cx| {
@@ -351,9 +358,10 @@ fn outbox_repository() -> shared_types::provider::ProviderRepository {
     }
 }
 
-async fn seed_repository_beyond_the_list_cap(
+async fn seed_repository_with_cached_pull_requests(
     store: &Arc<SqlStore>,
     head: &CommitOid,
+    count: usize,
 ) -> Vec<PullRequestRecord> {
     store
         .upsert_provider_account(ProviderAccountRecord {
@@ -378,8 +386,6 @@ async fn seed_repository_beyond_the_list_cap(
         })
         .await
         .expect("provider repository written");
-    let count =
-        usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("list limit") + OVERFLOW_PULL_REQUESTS;
     let records: Vec<_> = (1..=count)
         .map(|number| cached_pull_request(head, i32::try_from(number).expect("number")))
         .collect();
@@ -402,8 +408,46 @@ async fn seed_repository_beyond_the_list_cap(
     records
 }
 
+async fn save_long_review_thread(store: &SqlStore, pull_request: &PullRequestRecord) -> RecordId {
+    let draft_id = RecordId::generate().expect("draft id");
+    let comments: Vec<_> = (1..=LONG_THREAD_COMMENTS)
+        .map(|line| DraftCommentRecord {
+            id: RecordId::generate().expect("comment id"),
+            review_draft_id: draft_id.clone(),
+            path: RepoRelativePath::parse(THREAD_COMMENT_PATH).expect("path"),
+            side: DiffSide::Modified,
+            line_start: i32::try_from(line).expect("line"),
+            line_end: i32::try_from(line).expect("line"),
+            context_hash: THREAD_CONTEXT_HASH.to_owned(),
+            body: format!("{THREAD_COMMENT_BODY} {line}"),
+            anchor_head_oid: pull_request.head_oid.clone(),
+            updated_at: FIXTURE_TIMESTAMP,
+        })
+        .collect();
+    store
+        .save_review_draft(
+            ReviewDraftRecord {
+                id: draft_id.clone(),
+                pull_request_id: pull_request.id.clone(),
+                local_repository_id: seeded_id(LOCAL_REPOSITORY_ID_SEED),
+                worktree_id: None,
+                base_oid: pull_request.head_oid.clone(),
+                head_oid: pull_request.head_oid.clone(),
+                state: OutboxState::Queued,
+                verdict: ReviewDraftVerdict::Commented,
+                body: THREAD_REVIEW_BODY.to_owned(),
+                updated_at: FIXTURE_TIMESTAMP,
+            },
+            comments,
+        )
+        .await
+        .expect("long review thread saved");
+    draft_id
+}
+
 #[test]
-fn repository_outbox_replay_reaches_a_pull_request_beyond_the_cached_list_cap() {
+fn repository_outbox_replay_with_five_thousand_cached_pull_requests_and_long_threads_keeps_the_queued_approval()
+ {
     let runtime = Runtime::new().expect("tokio runtime");
     let data = tempfile::tempdir().expect("data directory");
     let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
@@ -412,40 +456,67 @@ fn repository_outbox_replay_reaches_a_pull_request_beyond_the_cached_list_cap() 
             .expect("environment");
     let head = seeded_head(COMMIT_SEED);
     let moved_head = seeded_head(MOVED_COMMIT_SEED);
-    let report = runtime.block_on(async {
-        let records = seed_repository_beyond_the_list_cap(&store, &head).await;
-        assert!(records.len() > usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("list limit"));
-        let target = records.last().expect("pull request beyond the cap");
-        let approval = OutboxOperation::Review(ProviderReviewSubmit {
-            repository: outbox_repository(),
-            number: u64::try_from(target.number).expect("number"),
-            expected_head: moved_head.as_str().to_owned(),
-            action: ProviderReviewAction::Approve,
-            body: String::new(),
-        });
+    let (report, cached, thread_comments, draft_key, outbox_after) = runtime.block_on(async {
+        let records =
+            seed_repository_with_cached_pull_requests(&store, &head, LARGE_CACHED_PULL_REQUESTS)
+                .await;
+        let target = records.last().expect("last pull request");
+        let draft_id = save_long_review_thread(&store, target).await;
+        let draft_key = draft_id.as_str().to_owned();
+        let cached = store
+            .list_pull_request_identities(seeded_id(REPOSITORY_ID_SEED))
+            .await
+            .expect("cached identities")
+            .len();
         store
             .enqueue_outbox(
                 target.id.as_str().to_owned(),
                 OutboxEnqueue {
                     idempotency_key: APPROVAL_KEY.to_owned(),
                     expected_head: moved_head.as_str().to_owned(),
-                    operation: approval,
+                    operation: OutboxOperation::Review(ProviderReviewSubmit {
+                        repository: outbox_repository(),
+                        number: u64::try_from(target.number).expect("number"),
+                        expected_head: moved_head.as_str().to_owned(),
+                        action: ProviderReviewAction::Approve,
+                        body: String::new(),
+                    }),
                 },
                 FIXTURE_TIMESTAMP,
             )
             .await
             .expect("approval queued");
-        replay_repository_outbox(
+        let report = replay_repository_outbox(
             &environment,
             outbox_repository(),
             seeded_id(ACCOUNT_ID_SEED).as_str(),
         )
         .await
-        .expect("replay reaches every cached pull request")
+        .expect("replay covers the whole cached repository");
+        let outbox_after =
+            store.list_outbox(target.id.as_str().to_owned()).await.expect("outbox after replay");
+        let thread_comments =
+            store.count_draft_comments(draft_id).await.expect("thread comments after replay");
+        (report, cached, thread_comments, draft_key, outbox_after)
     });
+    assert_eq!(cached, LARGE_CACHED_PULL_REQUESTS);
+    assert!(cached > usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("list limit"));
+    assert_eq!(usize::try_from(thread_comments).expect("comment count"), LONG_THREAD_COMMENTS);
+    assert!(report.sent.is_empty());
+    assert!(report.uncertain.is_empty());
     assert_eq!(
         report.conflicts,
         vec![(APPROVAL_KEY.to_owned(), OutboxConflictReason::ForcePushed)]
+    );
+    assert_eq!(
+        outbox_after
+            .into_iter()
+            .map(|entry| (entry.idempotency_key, entry.state))
+            .collect::<Vec<_>>(),
+        vec![
+            (draft_key, OutboxState::Queued),
+            (APPROVAL_KEY.to_owned(), OutboxState::Conflict(OutboxConflictReason::ForcePushed)),
+        ]
     );
 }
 

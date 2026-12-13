@@ -269,6 +269,11 @@ impl ManagedBackend {
         self
     }
 
+    pub fn with_snapshot_usage_loader(mut self, loader: SnapshotUsageLoader) -> Self {
+        self.snapshot_usage_loader = loader;
+        self
+    }
+
     pub fn with_connect_transport(mut self, loader: ConnectTransportLoader) -> Self {
         self.connect_transport = loader;
         self

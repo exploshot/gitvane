@@ -163,6 +163,9 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     .with_cache(Arc::clone(&cache))
     .with_agent_status_loader(Arc::new(|_, _| {
         Box::pin(async { Ok(agent_status(Some(true), Some(false), true)) })
+    }))
+    .with_snapshot_usage_loader(Arc::new(|_, _| {
+        Box::pin(async { Ok(PullRequestSnapshotUsage { store_bytes: 0, sandbox_bytes: None }) })
     }));
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());

@@ -336,7 +336,10 @@ impl SettingsView {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        if self.snapshot_usage_loading {
+        if self.snapshot_usage_loading
+            || self.snapshot_usage.is_some()
+            || self.model.page().selected != Some(SettingCategory::Performance)
+        {
             return;
         }
         self.snapshot_usage_loading = true;
@@ -1180,8 +1183,11 @@ impl SettingsView {
     fn change_model(&mut self, change: impl FnOnce(&mut SettingsModel), cx: &mut Context<Self>) {
         let before = self.model.page().selected;
         change(&mut self.model);
-        if self.model.page().selected != before || self.agent_status.is_none() {
+        let category_changed = self.model.page().selected != before;
+        if category_changed || self.agent_status.is_none() {
             self.load_agent_status(cx);
+        }
+        if category_changed {
             self.load_snapshot_usage(cx);
         }
     }

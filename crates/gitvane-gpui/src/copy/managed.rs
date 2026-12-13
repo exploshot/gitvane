@@ -1,3 +1,4 @@
+use super::source_edit::BYTES_PER_MIB;
 use crate::model::ManagedPage;
 use shared_errors::MicroVmRefusal;
 use shared_types::agent_runtime::IsolationClass;
@@ -108,19 +109,6 @@ pub const SNAPSHOT_USAGE_LOAD_GROUP: &str = "settings-snapshot-usage-load";
 pub const SNAPSHOT_USAGE_LOAD_FAILED: &str = "The offline storage usage could not be measured";
 pub const SNAPSHOT_USAGE_ID: &str = "snapshot-usage";
 pub const SNAPSHOT_USAGE_TITLE: &str = "Offline storage used";
-const BYTES_PER_MIB: u64 = 1024 * 1024;
-
-pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {
-    let snapshots = usage.store_bytes / BYTES_PER_MIB;
-    match usage.sandbox_bytes {
-        Some(sandbox) => format!(
-            "{} MiB: snapshots {snapshots} MiB, review repositories {} MiB",
-            usage.store_bytes.saturating_add(sandbox) / BYTES_PER_MIB,
-            sandbox / BYTES_PER_MIB,
-        ),
-        None => format!("{snapshots} MiB: snapshots only"),
-    }
-}
 pub const AGENT_CLI_INSTALLED: &str = "installed";
 pub const AGENT_CLI_MISSING: &str = "missing";
 pub const AGENT_CLI_GUEST_INSTALLED: &str = "installed in guest";
@@ -258,5 +246,22 @@ pub fn agent_backend_detail(
     match fallback {
         Some(reason) => format!("{label}{GUEST_LAYER_DETAIL_SEPARATOR}{reason}"),
         None => label.to_owned(),
+    }
+}
+
+fn mebibytes(bytes: u128) -> String {
+    format!("{:.1} MiB", bytes as f64 / BYTES_PER_MIB as f64)
+}
+
+pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {
+    let snapshots = u128::from(usage.store_bytes);
+    match usage.sandbox_bytes.map(u128::from) {
+        Some(sandbox) => format!(
+            "{}: snapshots {}, review repositories {}",
+            mebibytes(snapshots + sandbox),
+            mebibytes(snapshots),
+            mebibytes(sandbox),
+        ),
+        None => format!("{}: snapshots only", mebibytes(snapshots)),
     }
 }

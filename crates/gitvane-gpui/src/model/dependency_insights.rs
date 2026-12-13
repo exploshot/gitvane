@@ -261,7 +261,6 @@ pub struct DependencyDetailLoad {
 pub struct DependencyLoad {
     pub generation: u64,
     pub head: String,
-    pub base: Option<String>,
     pub paths: Vec<String>,
 }
 
@@ -396,7 +395,12 @@ fn unavailable_status(reason: DependencyUnavailable) -> DependencyStatus {
             copy::DEPENDENCY_LABEL_ABSENT
         }
     };
-    short_status(unavailable_line(reason), label, BadgeTone::Neutral, IconName::GitBranch)
+    let text = match reason {
+        DependencyUnavailable::Path => copy::DEPENDENCY_STATUS_PATH_UNAVAILABLE,
+        DependencyUnavailable::Repository => copy::DEPENDENCY_STATUS_REPOSITORY_UNAVAILABLE,
+        DependencyUnavailable::Revision => copy::DEPENDENCY_STATUS_REVISION_UNAVAILABLE,
+    };
+    short_status(text, label, BadgeTone::Neutral, IconName::GitBranch)
 }
 
 fn unreadable_manifest<'a>(
@@ -771,9 +775,9 @@ impl DependencyInsightsModel {
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
-        let (head, base) = self.scope.clone()?;
+        let (head, _) = self.scope.clone()?;
         let (generation, paths) = self.begin_paths(changed)?;
-        Some(DependencyLoad { generation, head, base, paths })
+        Some(DependencyLoad { generation, head, paths })
     }
 
     pub fn begin_working(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
@@ -846,14 +850,19 @@ impl DependencyInsightsModel {
         if self.summary_failure_reported {
             return None;
         }
-        let notices = summary.notices.iter().map(copy::dependency_notice_line);
+        let omitted: Vec<String> = summary
+            .notices
+            .iter()
+            .map(copy::dependency_notice_line)
+            .chain(summary.incomplete.map(|limit| limit_omission(limit).to_owned()))
+            .collect();
         let lines = match failure_lines(&summary.insights) {
             Some(mut lines) => {
-                lines.extend(notices);
+                lines.extend(omitted);
                 lines
             }
-            None if summary.notices.is_empty() => return None,
-            None => notices.collect(),
+            None if omitted.is_empty() => return None,
+            None => omitted,
         };
         self.summary_failure_reported = true;
         Some(lines)
@@ -1493,9 +1502,15 @@ fn inventory_row_view(
 
 pub fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
     match read.incomplete {
-        Some(DependencyReadLimit::TreeListing) => Some(copy::DEPENDENCY_OMITTED_TREE_LISTING),
-        Some(DependencyReadLimit::Documents) => Some(copy::DEPENDENCY_OMITTED_DOCUMENTS),
+        Some(limit) => Some(limit_omission(limit)),
         None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
+    }
+}
+
+fn limit_omission(limit: DependencyReadLimit) -> &'static str {
+    match limit {
+        DependencyReadLimit::TreeListing => copy::DEPENDENCY_OMITTED_TREE_LISTING,
+        DependencyReadLimit::Documents => copy::DEPENDENCY_OMITTED_DOCUMENTS,
     }
 }
 

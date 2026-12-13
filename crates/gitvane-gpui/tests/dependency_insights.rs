@@ -27,6 +27,7 @@ fn summary(status: Option<DependencyInsightStatus>) -> DependencyDiffSummary {
         }],
         insights: Vec::new(),
         notices: Vec::new(),
+        incomplete: None,
         unavailable: None,
     }
 }
@@ -38,7 +39,6 @@ fn only_manifests_and_lockfiles_start_a_load() {
     let load = model.begin(&changed).expect("a manifest was changed");
     assert_eq!(load.paths, vec!["web/package.json".to_owned()]);
     assert_eq!(load.head, HEAD);
-    assert_eq!(load.base.as_deref(), Some(PARENT));
     assert!(model.begin(&["src/main.rs".to_owned()]).is_none());
 }
 

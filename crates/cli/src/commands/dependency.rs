@@ -3,7 +3,7 @@ use std::path::Path;
 
 use clap::{Subcommand, ValueEnum};
 use gitvane_core::dependency_local::{
-    RoutedRead, distinct_rows, filter_rows, registry_selectors, require_complete,
+    RoutedRead, distinct_rows, filter_rows, registry_selectors, require_complete, require_readable,
     resolve_origin_identity, routed_read, unavailable,
 };
 use serde::Serialize;
@@ -249,10 +249,11 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             } else {
                 None
             };
-            let RoutedRead { head: mut dependencies, inventory, incomplete, .. } =
+            let RoutedRead { head: mut dependencies, inventory, incomplete, notices, .. } =
                 routed_read(&read, root, &scope, &directory, &configured)
                     .await
                     .map_err(|error| settled(&failed, &rev, error))?;
+            require_readable(&notices)?;
             distinct_rows(&mut dependencies);
             let mut nodes: Vec<DependencyNode> = if transitive {
                 inventory
@@ -329,6 +330,7 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
                 .await
                 .map_err(|error| settled(&failed, &rev, error))?;
             require_complete(routed.incomplete)?;
+            require_readable(&routed.notices)?;
             let manifest =
                 manifest.map(|path| target.repository_tree_path_argument(&path)).transpose()?;
             let identity = resolve_origin_identity(routed.head, &name, manifest.as_deref())?;
@@ -347,11 +349,12 @@ pub async fn run(command: DependencyCommand, target: &Target) -> Result<Output, 
             let sql = store::open_peer_sql_store(&directory)?;
             let scope =
                 gitvane_core::dependency_local::diff_scope(DEFAULT_REVISION, None, &configured);
-            let RoutedRead { head: mut dependencies, incomplete, .. } =
+            let RoutedRead { head: mut dependencies, incomplete, notices, .. } =
                 routed_read(&read, root, &scope, &directory, &configured)
                     .await
                     .map_err(|error| settled(&failed, DEFAULT_REVISION, error))?;
             require_complete(incomplete)?;
+            require_readable(&notices)?;
             distinct_rows(&mut dependencies);
             let preview = gitvane_core::dependency_config::preview(
                 &sql,

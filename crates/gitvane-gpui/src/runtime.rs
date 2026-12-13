@@ -21,7 +21,8 @@ use gitvane_core::dependency_local::{
     DependencyCompareOutcome, DependencyDetail, DependencyDiffSummary, InventoryDetailRequest,
     MatchedInventory, ReleaseFetch, RoutedRead, compare_inventories, configured_settings,
     detail_from, diff_scope, diff_summary, fetch_release_rows, inventory_detail, matched_inventory,
-    online_selectors, require_online, routed_read, scan_prepared, working_tree_summary,
+    online_selectors, require_online, require_readable, routed_read, scan_prepared,
+    working_tree_summary,
 };
 use gitvane_core::dependency_policy::{self, read as read_policies};
 use gitvane_core::flow_start;
@@ -3434,8 +3435,9 @@ impl RepositoryRuntime {
                     .await?;
             let scope = diff_scope(&request.head, request.base.as_deref(), &settings);
             let read = |operation| session.load(request.path.clone(), operation);
-            let RoutedRead { base, head, incomplete, .. } =
+            let RoutedRead { base, head, incomplete, notices, .. } =
                 routed_read(&read, &request.path, &scope, &source.directory, &settings).await?;
+            require_readable(&notices)?;
             let head = if request.scan {
                 require_online(&settings)?;
                 let visible = online_selectors(&request.manifest, &base, &head);

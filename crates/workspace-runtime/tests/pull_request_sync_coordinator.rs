@@ -342,12 +342,9 @@ async fn list_update_queues_delta_only_for_cached_pr() {
             repository.as_str(),
             &[observation(CACHED_NUMBER), observation(UNCACHED_NUMBER)],
         )
-        .await
-        .expect("list page");
-    let repeated = coordinator
-        .on_list_page(repository.as_str(), &[observation(CACHED_NUMBER)])
-        .await
-        .expect("repeated list page");
+        .await;
+    let repeated =
+        coordinator.on_list_page(repository.as_str(), &[observation(CACHED_NUMBER)]).await;
 
     assert_eq!(queued, 1);
     assert_eq!(repeated, 0);
@@ -394,8 +391,7 @@ async fn factory_error_emits_failed_and_the_next_queued_key_still_runs() {
             repository.as_str(),
             &[observation(FAILING_NUMBER), observation(FOLLOWING_NUMBER)],
         )
-        .await
-        .expect("list page");
+        .await;
 
     assert_eq!(queued, 2);
     match next_terminal(&mut events).await {
@@ -449,8 +445,7 @@ async fn enforcement_after_a_sync_protects_queued_keys() {
             repository.as_str(),
             &[observation(CACHED_NUMBER), observation(FOLLOWING_NUMBER)],
         )
-        .await
-        .expect("list page");
+        .await;
     next_terminal(&mut events).await;
     next_terminal(&mut events).await;
 
@@ -491,10 +486,7 @@ async fn cancelling_the_visible_key_clears_its_eviction_protection() {
     coordinator.prioritize(closed.clone()).expect("prioritize");
     next_terminal(&mut events).await;
     coordinator.cancel(&closed).expect("cancel");
-    coordinator
-        .on_list_page(repository.as_str(), &[observation(FOLLOWING_NUMBER)])
-        .await
-        .expect("list page");
+    coordinator.on_list_page(repository.as_str(), &[observation(FOLLOWING_NUMBER)]).await;
     next_terminal(&mut events).await;
 
     let open_sets = enforcer.open_sets.lock().expect("open sets");

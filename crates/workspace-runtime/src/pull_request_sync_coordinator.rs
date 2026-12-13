@@ -177,7 +177,7 @@ impl PullRequestSyncCoordinator {
         self: &Arc<Self>,
         provider_repository_id: &str,
         observations: &[PullRequestListObservation],
-    ) -> Result<usize, Error> {
+    ) -> usize {
         let keys: Vec<PullRequestSnapshotKey> = observations
             .iter()
             .map(|observation| PullRequestSnapshotKey {
@@ -190,20 +190,30 @@ impl PullRequestSyncCoordinator {
                 .await;
         let mut queued = 0;
         for ((observation, key), manifest) in observations.iter().zip(keys).zip(manifests) {
-            match manifest {
-                Ok(Some(manifest)) => {
-                    if is_stale(&manifest.head_oid, &manifest.resources, observation)
-                        && self.enqueue(key)?
-                    {
-                        queued += 1;
-                    }
+            let enqueued = match manifest {
+                Ok(Some(manifest))
+                    if is_stale(&manifest.head_oid, &manifest.resources, observation) =>
+                {
+                    self.enqueue(key.clone())
                 }
-                Ok(None) => {}
+                Ok(_) => Ok(false),
+                Err(error) => Err(error),
+            };
+            match enqueued {
+                Ok(true) => queued += 1,
+                Ok(false) => {}
                 Err(error) => self.emit(SyncEvent::ListItemFailed { key, error: Arc::new(error) }),
             }
         }
-        self.pump()?;
-        Ok(queued)
+        if let Err(error) = self.pump() {
+            self.emit_fault(error);
+        }
+        queued
+    }
+
+    pub fn current_states(&self) -> Result<[SyncEvent; 2], Error> {
+        let state = self.locked()?;
+        Ok([SyncEvent::ProviderState(state.provider), SyncEvent::SaasState(state.saas)])
     }
 
     pub fn prioritize(self: &Arc<Self>, key: PullRequestSnapshotKey) -> Result<(), Error> {

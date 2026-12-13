@@ -5,10 +5,14 @@ use gitvane_core::snapshot_quota::{
 };
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
+use std::sync::Arc;
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
     StoredDeployment, StoredProviderKind,
 };
+use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
+use workspace_runtime::pull_request_snapshot::SnapshotFuture;
+use workspace_runtime::pull_request_sync_coordinator::SnapshotBudgetEnforcer;
 
 const ORIGIN: &str = "https://github.com";
 const CREDENTIAL: &str = "keychain:github.com/reviewer";
@@ -288,4 +292,61 @@ async fn sandbox_survives_a_snapshot_pinned_after_planning_and_goes_with_an_evic
     assert!(!sandbox.exists());
     assert_eq!(applied.repositories.len(), 1);
     assert!(!cached(&sql, &repository, NEWER_NUMBER).await);
+}
+
+struct BudgetedEnforcer {
+    store: Arc<store::SqlStore>,
+    app_data_dir: std::path::PathBuf,
+    budget_bytes: u64,
+}
+
+impl SnapshotBudgetEnforcer for BudgetedEnforcer {
+    fn enforce(&self, open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
+        Box::pin(async move {
+            enforce_with_budget(&self.store, &self.app_data_dir, &open, self.budget_bytes)
+                .await
+                .map(|_| ())
+        })
+    }
+}
+
+#[tokio::test]
+async fn daemon_enforcement_keeps_a_registered_open_snapshot_and_evicts_an_older_unopened_one() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
+    let repository = seed_snapshots(
+        &sql,
+        [
+            (PINNED_NUMBER, false, 3),
+            (OPEN_NUMBER, false, 1),
+            (OLDEST_NUMBER, false, 2),
+            (NEWER_NUMBER, false, 4),
+        ],
+    )
+    .await;
+    let mut bytes = 0;
+    for number in [PINNED_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
+        bytes += sql
+            .pull_request_snapshot_body_bytes(snapshot_key(&repository, number))
+            .await
+            .expect("bytes");
+    }
+    assert!(bytes > 0);
+    let open_reviews = Arc::new(OpenReviews::default());
+    open_reviews.register(snapshot_key(&repository, OPEN_NUMBER)).expect("register");
+    let enforcer = OpenReviewEnforcer {
+        inner: BudgetedEnforcer {
+            store: Arc::clone(&sql),
+            app_data_dir: directory.path().to_path_buf(),
+            budget_bytes: bytes - 1,
+        },
+        open_reviews,
+    };
+
+    enforcer.enforce(HashSet::new()).await.expect("enforce");
+
+    assert!(cached(&sql, &repository, OPEN_NUMBER).await);
+    assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
+    assert!(cached(&sql, &repository, PINNED_NUMBER).await);
+    assert!(cached(&sql, &repository, NEWER_NUMBER).await);
 }

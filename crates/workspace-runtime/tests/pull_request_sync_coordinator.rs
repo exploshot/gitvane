@@ -459,3 +459,46 @@ async fn enforcement_after_a_sync_protects_queued_keys() {
     assert!(open_sets[0].contains(&key(&repository, CACHED_NUMBER)));
     assert!(open_sets[0].contains(&key(&repository, FOLLOWING_NUMBER)));
 }
+
+#[tokio::test]
+async fn cancelling_the_visible_key_clears_its_eviction_protection() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let repository = seed_repository(&store).await;
+    for number in [CACHED_NUMBER, FOLLOWING_NUMBER] {
+        cache_pull_request(&store, &repository, number).await;
+        open_pull_request_snapshot(
+            &store,
+            key(&repository, number),
+            "account".to_owned(),
+            OPENED_AT,
+        )
+        .await
+        .expect("open");
+    }
+    let enforcer = Arc::new(RecordingEnforcer { open_sets: Mutex::new(Vec::new()) });
+    let coordinator = PullRequestSyncCoordinator::new(
+        Arc::clone(&store),
+        Arc::new(CompleteSources),
+        Arc::new(OpenBudget),
+        Arc::clone(&enforcer) as Arc<dyn SnapshotBudgetEnforcer>,
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(1).expect("concurrency"),
+    );
+    let mut events = coordinator.subscribe();
+    let closed = key(&repository, CACHED_NUMBER);
+
+    coordinator.prioritize(closed.clone()).expect("prioritize");
+    next_terminal(&mut events).await;
+    coordinator.cancel(&closed).expect("cancel");
+    coordinator
+        .on_list_page(repository.as_str(), &[observation(FOLLOWING_NUMBER)])
+        .await
+        .expect("list page");
+    next_terminal(&mut events).await;
+
+    let open_sets = enforcer.open_sets.lock().expect("open sets");
+    assert_eq!(open_sets.len(), 2);
+    assert!(open_sets[0].contains(&closed));
+    assert!(!open_sets[1].contains(&closed));
+}

@@ -81,7 +81,9 @@ use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
+use tokio::sync::broadcast;
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
+use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
 const DASHBOARD_TABS: usize = 1;
@@ -424,8 +426,37 @@ impl AppShell {
         if let Some(remote) = runtime.remote() {
             self.watch_remote_health(remote.subscribe_repository_events(), cx);
         }
+        match runtime.subscribe_sync_events() {
+            Ok(events) => self.watch_sync_faults(events, cx),
+            Err(error) => self.messages.update(cx, |messages, cx| {
+                messages.push_error(copy::SYNC_FAULT_WATCH_FAILED, &error, cx)
+            }),
+        }
         self.repository_runtime = Some(runtime);
         self
+    }
+
+    fn watch_sync_faults(
+        &self,
+        mut events: broadcast::Receiver<SyncEvent>,
+        cx: &mut Context<Self>,
+    ) {
+        let messages = self.messages.clone();
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                match events.recv().await {
+                    Ok(SyncEvent::Fault { reason }) => {
+                        let error = Error::Validation { reason };
+                        messages.update(cx, |messages, cx| {
+                            messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+                        });
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        })
+        .detach();
     }
 
     fn watch_remote_health(&self, repository_events: RepositoryEvents, cx: &mut Context<Self>) {

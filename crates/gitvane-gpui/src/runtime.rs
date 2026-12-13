@@ -221,6 +221,8 @@ const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured"
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const OPEN_REVIEWS_POISONED: &str = "open review registry is poisoned";
+const OPEN_REVIEWS_TABLE: &str = "open_reviews";
+const REVIEW_NOT_OPEN: &str = "review stream was never opened";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
 
@@ -961,7 +963,12 @@ impl OpenReviews {
 
     fn release(&self, key: &PullRequestSnapshotKey) -> Result<bool> {
         let mut open = self.locked()?;
-        let Some(count) = open.get_mut(key) else { return Ok(false) };
+        let Some(count) = open.get_mut(key) else {
+            return Err(Error::RecordNotFound {
+                table: OPEN_REVIEWS_TABLE,
+                detail: REVIEW_NOT_OPEN.to_owned(),
+            });
+        };
         *count -= 1;
         let last = *count == 0;
         if last {
@@ -1524,6 +1531,10 @@ impl RepositoryRuntime {
             providers.sync.cancel(key)?;
         }
         Ok(())
+    }
+
+    pub fn subscribe_sync_events(&self) -> Result<broadcast::Receiver<SyncEvent>> {
+        Ok(self.providers()?.sync.subscribe())
     }
 
     pub fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {

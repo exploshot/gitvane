@@ -798,12 +798,6 @@ impl ReviewView {
                 Ok(SyncEvent::Failed { key: failed, reason }) if &failed == key => {
                     return Err(Error::Validation { reason });
                 }
-                Ok(SyncEvent::Fault { reason }) => {
-                    let error = Error::Validation { reason };
-                    messages.update(cx, |messages, cx| {
-                        messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
-                    });
-                }
                 Ok(SyncEvent::ProviderState(state)) => {
                     notify_sync_state(messages, provider_state_notice(state), cx);
                 }

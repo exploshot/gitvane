@@ -204,6 +204,9 @@ impl PullRequestSyncCoordinator {
     pub fn cancel(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
         let mut state = self.locked()?;
         state.queued.remove(key);
+        if state.visible.as_ref() == Some(key) {
+            state.visible = None;
+        }
         if let Some(running) = state.running.remove(key) {
             running.handle.abort();
         }

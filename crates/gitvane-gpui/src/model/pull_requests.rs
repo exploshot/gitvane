@@ -265,6 +265,20 @@ fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     RowCi { tone: ci_tone(&rollup), pill: ci_pill(rollup), card, counts }
 }
 
+pub(super) fn checks_ci(passed: i64, failed: i64, pending: i64) -> Option<RowCi> {
+    let (rollup, tone) = if failed > 0 {
+        (copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+    } else if pending > 0 {
+        (copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+    } else if passed > 0 {
+        (copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+    } else {
+        return None;
+    };
+    let counts = Some(CiCounts::new(passed, failed, pending));
+    Some(RowCi { tone, ..row_ci(rollup.to_owned(), counts) })
+}
+
 fn label_color(color: &str) -> Option<u32> {
     let digits = match color.as_bytes() {
         [b'#', ..] => &color[1..],

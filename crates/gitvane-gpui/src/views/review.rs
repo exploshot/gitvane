@@ -3100,11 +3100,12 @@ impl Render for ReviewView {
                 RepositoryPullRequestsAction::Bar(bar) => {
                     entity.update(cx, |view, cx| view.pull_request_bar_action(bar, cx))
                 }
-                other => {
+                comparison @ RepositoryPullRequestsAction::Comparison(_) => {
                     if let Some(handler) = &comparison_handler {
-                        handler(other, cx);
+                        handler(comparison, cx);
                     }
                 }
+                _ => {}
             })
         };
         let overview = match self.model.pull_request_row() {

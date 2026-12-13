@@ -45,6 +45,7 @@ use crate::model::diff::ParsedFiles;
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::RowFacts;
+use crate::model::pull_requests::checks_ci;
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
@@ -361,7 +362,7 @@ pub struct ReviewTarget {
     pub state: Option<PillView>,
     pub summary: Option<Arc<ReviewSummary>>,
     pub stack_designation: Option<String>,
-    pub source: Option<Box<PullRequestRowView>>,
+    pub source: Option<Arc<PullRequestRowView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -401,7 +402,7 @@ impl ReviewTarget {
             state: row.detail.state.as_ref().map(state_pill),
             summary: row.detail.summary.clone(),
             stack_designation: row.detail.stack_designation.clone(),
-            source: Some(Box::new(row.clone())),
+            source: Some(Arc::new(row.clone())),
         }
     }
 
@@ -1478,36 +1479,37 @@ impl ProviderReviewModel {
 
     pub fn pull_request_row(&self) -> Option<PullRequestRowView> {
         let request = self.request.as_ref()?;
-        let target = &self.target;
-        let detail = PullRequestRowDetail {
-            state: Some(query_state(request.state)),
-            draft: request.draft,
-            description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
+        let head = Some(PullRequestHead {
+            branch: request.source_branch.clone(),
+            oid: request.head_oid.clone(),
+        });
+        let mut row = match self.target.source.as_deref() {
+            Some(source) => {
+                let mut row = source.clone();
+                row.title = request.title.clone();
+                row.head = head;
+                row
+            }
+            None => self.unlisted_row(request),
         };
-        Some(match target.source.as_deref() {
-            Some(source) => PullRequestRowView {
-                title: request.title.clone(),
-                head: Some(PullRequestHead {
-                    branch: request.source_branch.clone(),
-                    oid: request.head_oid.clone(),
-                }),
-                detail: PullRequestRowDetail {
-                    state: detail.state,
-                    draft: detail.draft,
-                    description: detail.description,
-                    ..source.detail.clone()
-                },
-                ..source.clone()
-            },
-            None => self.unlisted_row(request, detail),
-        })
+        let (mut passed, mut failed, mut pending) = (0, 0, 0);
+        for check in self.checks.iter().filter(|check| !check.outdated) {
+            match check.state {
+                ReviewCheckState::Passed => passed += 1,
+                ReviewCheckState::Failed => failed += 1,
+                ReviewCheckState::Running => pending += 1,
+                ReviewCheckState::Skipped => {}
+            }
+        }
+        row.detail.state = Some(query_state(request.state));
+        row.detail.draft = request.draft;
+        row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
+        row.detail.failed_checks = Some(failed);
+        row.detail.ci = checks_ci(passed, failed, pending);
+        Some(row)
     }
 
-    fn unlisted_row(
-        &self,
-        request: &ProviderChangeRequest,
-        detail: PullRequestRowDetail,
-    ) -> PullRequestRowView {
+    fn unlisted_row(&self, request: &ProviderChangeRequest) -> PullRequestRowView {
         let target = &self.target;
         let summary = target.summary.as_deref();
         PullRequestRowView {
@@ -1544,7 +1546,7 @@ impl ProviderReviewModel {
                 change: summary.and_then(|summary| summary.change),
                 stack_designation: target.stack_designation.clone(),
                 summary: target.summary.clone(),
-                ..detail
+                ..PullRequestRowDetail::default()
             },
             viewer: ViewerSignals::default(),
             facts: RowFacts::default(),

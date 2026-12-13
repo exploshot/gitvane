@@ -552,20 +552,6 @@ impl Adapter {
         }
     }
 
-    pub async fn force_pushed_over(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        previous_head: &str,
-    ) -> Result<bool, Error> {
-        match self {
-            Self::GitHub(adapter) => {
-                adapter.force_pushed_over(repository, number, previous_head).await
-            }
-            Self::GitLab(_) => Ok(false),
-        }
-    }
-
     pub async fn pull_request_events(
         &self,
         repository: &identity::RepositoryIdentity,

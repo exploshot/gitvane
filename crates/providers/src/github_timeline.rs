@@ -7,17 +7,13 @@ use crate::contract::capability::{Capability, CapabilityOutcome};
 use crate::contract::identity::{RemoteRepositoryId, RepositoryIdentity};
 use crate::contract::sync::checked_pr_number;
 use crate::github::{GHOST_LOGIN, GithubAdapter};
-use crate::github_graphql::{
-    PullRequestForcePushes, PullRequestTimeline, pull_request_force_pushes as force_pushes,
-    pull_request_timeline as timeline,
-};
+use crate::github_graphql::{PullRequestTimeline, pull_request_timeline as timeline};
 use crate::pull_request_events::{DatedEvent, MAX_PULL_REQUEST_EVENTS, finish};
 use crate::transport::GitHubPullRequestTimelineRequest;
 use crate::wire;
 
 const UNSUPPORTED_CLOUD_ORIGIN: &str = "custom GitHub origin is not supported for the timeline";
 const REPOSITORY_IDENTITY_CHANGED: &str = "pull request timeline repository identity changed";
-const FORCE_PUSH_EVENT_WINDOW: usize = 50;
 const TIMELINE_ITEM_LIMIT: usize = MAX_PULL_REQUEST_EVENTS - 1;
 
 type Actor = (String, Option<ProviderActorKind>);
@@ -144,50 +140,5 @@ impl GithubAdapter {
             events.extend(item_event(item)?);
         }
         Ok(CapabilityOutcome::Available(finish(events)))
-    }
-}
-
-impl GithubAdapter {
-    pub async fn force_pushed_over(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        previous_head: &str,
-    ) -> Result<bool> {
-        if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
-            return Ok(false);
-        }
-        if repository.scope() != self.scope() {
-            return Err(wire::rejected("repository account scope"));
-        }
-        let (owner, name) = repository.locator().require_flat()?;
-        let request = GitHubPullRequestTimelineRequest::new(owner, name, number)?;
-        let data = self
-            .client()
-            .execute_github_query::<PullRequestForcePushes>(
-                request.force_push_variables(FORCE_PUSH_EVENT_WINDOW)?,
-            )
-            .await?;
-        let remote = data.repository.ok_or_else(|| wire::rejected("repository"))?;
-        let database_id = remote.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
-        let database_id = u64::try_from(database_id).map_err(|_| wire::rejected("databaseId"))?;
-        if RemoteRepositoryId::from_number(database_id) != *repository.remote_id() {
-            return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
-        }
-        let pull_request = remote.pull_request.ok_or_else(|| wire::rejected("pullRequest"))?;
-        let nodes = pull_request
-            .timeline_items
-            .nodes
-            .ok_or_else(|| wire::rejected("timelineItems.nodes"))?;
-        let mut forced = false;
-        for node in nodes {
-            let item = node.ok_or_else(|| wire::rejected("timelineItems.nodes"))?;
-            if let force_pushes::PullRequestForcePushesRepositoryPullRequestTimelineItemsNodes::HeadRefForcePushedEvent(event) = item
-                && event.before_commit.is_none_or(|commit| commit.oid == previous_head)
-            {
-                forced = true;
-            }
-        }
-        Ok(forced)
     }
 }

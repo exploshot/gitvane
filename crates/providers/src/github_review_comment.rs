@@ -314,6 +314,12 @@ impl RawComment {
     }
 }
 
+fn rest_last_edited_at(value: &Value) -> Result<Option<String>> {
+    let created_at = Timestamp::from_field(value, "created_at")?;
+    let updated_at = Timestamp::optional_from_field(value, "updated_at")?;
+    Ok(updated_at.filter(|updated| *updated != created_at).map(|updated| updated.as_str().into()))
+}
+
 impl GithubCommentDetail {
     pub(crate) fn from_rest(value: &Value) -> Result<Self> {
         let author_kind = match wire::optional_object(value, "user")? {
@@ -339,7 +345,7 @@ impl GithubCommentDetail {
             review_id: wire::optional_count(value, "pull_request_review_id")?
                 .map(|id| id.to_string()),
             review_state: None,
-            last_edited_at: wire::optional_text(value, "updated_at")?,
+            last_edited_at: rest_last_edited_at(value)?,
             diff_hunk: wire::optional_patch(value, "diff_hunk")?.filter(|hunk| !hunk.is_empty()),
             start_line: wire::optional_count(value, "start_line")?,
             original_line: wire::optional_count(value, "original_line")?,

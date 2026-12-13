@@ -1664,14 +1664,13 @@ pub fn read_files(files: &[ProviderChangedFile], visible: &[String]) -> Readabil
 pub fn prepare_files(
     mut known: HashSet<String>,
     files: Vec<ProviderChangedFile>,
-    visible: &[String],
 ) -> Result<PreparedFiles> {
     let files: Vec<ProviderChangedFile> =
         files.into_iter().filter(|file| known.insert(file.path.clone())).collect();
     Ok(PreparedFiles {
         entries: build_entries(&files)?,
         paths: tree_paths(&files)?,
-        readability: read_files(&files, visible),
+        readability: read_files(&files, &[]),
         files,
     })
 }

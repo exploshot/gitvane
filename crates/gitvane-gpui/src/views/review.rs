@@ -888,11 +888,9 @@ impl ReviewView {
     ) -> shared_errors::Result<bool> {
         let files = runtime.review_snapshot_files(key.clone()).await?;
         let Some(view) = this.upgrade() else { return Ok(false) };
-        let (known, visible): (HashSet<String>, Vec<String>) = view.read_with(cx, |view, _| {
-            (view.model.file_paths().into_iter().collect(), view.visible_files())
-        });
-        let prepared =
-            cx.background_spawn(async move { prepare_files(known, files, &visible) }).await;
+        let known: HashSet<String> =
+            view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
+        let prepared = cx.background_spawn(async move { prepare_files(known, files) }).await;
         view.update(cx, |view, cx| {
             let outcome =
                 prepared.and_then(|prepared| view.model.append_files(generation, prepared))?;

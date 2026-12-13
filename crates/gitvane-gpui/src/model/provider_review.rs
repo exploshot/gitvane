@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset};
 use gitvane_core::ci_finished::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
 };
@@ -14,16 +14,17 @@ use gitvane_core::provider_commands::ReferenceUrls;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
+use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
     ProviderCheck, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
     ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
     ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeRequest,
-    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview,
-    ProviderPullRequestTimeline, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
-    ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
-    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState,
-    ProviderReviewStatus, ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
+    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview, ProviderReactRequest,
+    ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
+    ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
+    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState, ProviderReviewStatus,
+    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -36,26 +37,26 @@ use workspace_runtime::review_inventory::LocalReviewFile;
 
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
+use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::diff::ParsedFiles;
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
+use crate::model::pr_list_query::RowFacts;
+use crate::model::pull_requests::checks_ci;
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
-use crate::model::review_timeline::{
-    TimelineEntry, ci_finished_entry, timeline_entries, timeline_rows,
-};
-use crate::model::times::{epoch_seconds, local_label, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
-    LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
-    ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
-    ThreadWrite, TimelineRow, WriteKey, anchored_original, card_thread_block, is_image_path,
-    issue_key_texts, parse_hunk, place, state_pill, wrapping_step,
+    LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
+    PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor,
+    ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
+    card_thread_block, is_image_path, issue_key_texts, parse_hunk, place, state_pill,
+    wrapping_step,
 };
 use crate::theme;
 
@@ -361,6 +362,7 @@ pub struct ReviewTarget {
     pub state: Option<PillView>,
     pub summary: Option<Arc<ReviewSummary>>,
     pub stack_designation: Option<String>,
+    pub source: Option<Arc<PullRequestRowView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -400,6 +402,7 @@ impl ReviewTarget {
             state: row.detail.state.as_ref().map(state_pill),
             summary: row.detail.summary.clone(),
             stack_designation: row.detail.stack_designation.clone(),
+            source: Some(Arc::new(row.clone())),
         }
     }
 
@@ -474,6 +477,7 @@ pub struct ProviderReviewModel {
     gate: LoadGate,
     failed: bool,
     files_unavailable: bool,
+    checks_complete: bool,
     request: Option<ProviderChangeRequest>,
     parsed_issue_keys: Vec<SharedString>,
     stored_issue_keys: Vec<SharedString>,
@@ -500,31 +504,10 @@ pub struct ProviderReviewModel {
     unresolved: HashMap<String, usize>,
     thread_cursor: Option<(String, Option<u64>, Option<String>)>,
     threads_status: ReviewThreadsStatus,
-    timeline: Vec<TimelineEntry>,
-    ci_finished: Option<TimelineEntry>,
-    ci_failure: Option<Error>,
-    timeline_commit_count: Option<u32>,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
     rerunning_jobs: HashSet<String>,
     confirming_rerun: Option<String>,
-    copied_branch: Option<CopiedBranch>,
-    branch_copies: u64,
-    description_expanded: bool,
-    description_overflows: bool,
-    fetched_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BranchSide {
-    Source,
-    Target,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CopiedBranch {
-    side: BranchSide,
-    generation: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -543,6 +526,7 @@ impl ProviderReviewModel {
             gate: LoadGate::default(),
             failed: false,
             files_unavailable: false,
+            checks_complete: false,
             request: None,
             parsed_issue_keys: Vec::new(),
             stored_issue_keys: Vec::new(),
@@ -569,44 +553,11 @@ impl ProviderReviewModel {
             unresolved: HashMap::new(),
             thread_cursor: None,
             threads_status: ReviewThreadsStatus::default(),
-            timeline: Vec::new(),
-            ci_finished: None,
-            ci_failure: None,
-            timeline_commit_count: None,
             checks: Vec::new(),
             check_runs: Vec::new(),
             rerunning_jobs: HashSet::new(),
             confirming_rerun: None,
-            copied_branch: None,
-            branch_copies: 0,
-            description_expanded: false,
-            description_overflows: false,
-            fetched_at: Utc::now(),
         }
-    }
-
-    pub fn branch_name(&self, side: BranchSide) -> Result<&str> {
-        let request = self.request.as_ref().ok_or_else(|| Error::Validation {
-            reason: copy::REVIEW_BRANCH_UNAVAILABLE.to_owned(),
-        })?;
-        Ok(match side {
-            BranchSide::Source => &request.source_branch,
-            BranchSide::Target => &request.target_branch,
-        })
-    }
-
-    pub fn mark_branch_copied(&mut self, side: BranchSide) -> u64 {
-        self.branch_copies += 1;
-        self.copied_branch = Some(CopiedBranch { side, generation: self.branch_copies });
-        self.branch_copies
-    }
-
-    pub fn clear_branch_copied(&mut self, generation: u64) -> bool {
-        let expired = self.copied_branch.is_some_and(|copied| copied.generation == generation);
-        if expired {
-            self.copied_branch = None;
-        }
-        expired
     }
 
     pub fn side_tab(&self) -> ReviewSideTab {
@@ -615,14 +566,6 @@ impl ProviderReviewModel {
 
     pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
         self.side_tab = tab;
-    }
-
-    pub fn set_description_overflow(&mut self, overflows: bool) {
-        self.description_overflows = overflows;
-    }
-
-    pub fn toggle_description(&mut self) {
-        self.description_expanded = !self.description_expanded;
     }
 
     fn thread_at(&self, index: usize) -> Result<&Arc<ReviewThread>> {
@@ -1226,18 +1169,6 @@ impl ProviderReviewModel {
         Ok(true)
     }
 
-    pub fn line_totals(&self) -> LineCounts {
-        self.entries.iter().fold(LineCounts { additions: 0, deletions: 0 }, |total, entry| {
-            match entry.stats {
-                FileStats::Ready(counts) => LineCounts {
-                    additions: total.additions.saturating_add(counts.additions),
-                    deletions: total.deletions.saturating_add(counts.deletions),
-                },
-                _ => total,
-            }
-        })
-    }
-
     pub fn diff(&self) -> &DiffModel {
         &self.diff
     }
@@ -1269,19 +1200,6 @@ impl ProviderReviewModel {
 
     pub fn changed_file_total(&self) -> Option<u64> {
         self.request.as_ref()?.changed_files
-    }
-
-    fn files_complete(&self) -> bool {
-        self.unloaded_file_total().is_none()
-            && self
-                .entries
-                .iter()
-                .all(|entry| matches!(entry.stats, FileStats::Ready(_) | FileStats::Binary))
-    }
-
-    fn unloaded_file_total(&self) -> Option<u64> {
-        let loaded = self.files.len() as u64;
-        self.changed_file_total().filter(|total| *total > loaded)
     }
 
     pub fn files_progress(&self) -> Result<(u32, Option<u32>)> {
@@ -1349,18 +1267,6 @@ impl ProviderReviewModel {
         self.threads_status = status;
     }
 
-    pub fn apply_events(
-        &mut self,
-        generation: u64,
-        timeline: &ProviderPullRequestTimeline,
-    ) -> Result<()> {
-        if self.gate.admits(generation) {
-            self.timeline = timeline_entries(&timeline.events)?;
-            self.timeline_commit_count = timeline.commit_count;
-        }
-        Ok(())
-    }
-
     pub fn fail_comments(&mut self, generation: u64) -> Result<bool> {
         let admitted = self.gate.admits(generation);
         if admitted {
@@ -1390,29 +1296,12 @@ impl ProviderReviewModel {
         self.files.is_empty() && !self.files_unavailable
     }
 
-    pub fn take_ci_failure(&mut self) -> Option<Error> {
-        self.ci_failure.take()
-    }
-
-    fn set_ci_finished(&mut self, status: &ProviderReviewStatus) {
-        match ci_finished_entry(status.checks.items.iter(), &status.head_oid) {
-            Ok(entry) => {
-                self.ci_finished = entry;
-                self.ci_failure = None;
-            }
-            Err(error) => {
-                self.ci_finished = None;
-                self.ci_failure = Some(error);
-            }
-        }
-    }
-
     pub fn refresh_checks(&mut self, status: &ProviderReviewStatus) {
         let CheckRows { rows, runs } =
             check_rows(status.checks.items.iter().chain(&status.statuses.items), &status.head_oid);
-        self.set_ci_finished(status);
         self.checks = rows;
         self.check_runs = runs;
+        self.checks_complete = checks_complete(status);
         let surviving = self
             .confirming_rerun
             .as_deref()
@@ -1455,8 +1344,7 @@ impl ProviderReviewModel {
         )?;
         self.checks = Vec::new();
         self.check_runs = Vec::new();
-        self.ci_finished = None;
-        self.ci_failure = None;
+        self.checks_complete = false;
         self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
@@ -1469,9 +1357,6 @@ impl ProviderReviewModel {
         self.offered = None;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
-        self.timeline.clear();
-        self.timeline_commit_count = None;
-        self.fetched_at = Utc::now();
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -1613,63 +1498,108 @@ impl ProviderReviewModel {
         }
     }
 
+    pub fn pull_request_row(&self) -> Option<PullRequestRowView> {
+        let request = self.request.as_ref()?;
+        let head = Some(PullRequestHead {
+            branch: request.source_branch.clone(),
+            oid: request.head_oid.clone(),
+        });
+        let mut row = match self.target.source.as_deref() {
+            Some(source) => {
+                let mut row = source.clone();
+                row.title = request.title.clone();
+                row.head = head;
+                row
+            }
+            None => self.unlisted_row(request),
+        };
+        let (mut passed, mut failed, mut pending) = (0, 0, 0);
+        for check in self.checks.iter().filter(|check| !check.outdated) {
+            match check.state {
+                ReviewCheckState::Passed => passed += 1,
+                ReviewCheckState::Failed => failed += 1,
+                ReviewCheckState::Running => pending += 1,
+                ReviewCheckState::Skipped => {}
+            }
+        }
+        row.detail.state = Some(query_state(request.state));
+        row.detail.draft = request.draft;
+        row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
+        if self.checks_complete {
+            row.detail.failed_checks = Some(failed);
+            row.detail.ci = checks_ci(passed, failed, pending);
+            row.detail.checks = Some(copy::repo_pr_checks(passed, failed, pending));
+        } else if failed > 0 {
+            row.detail.failed_checks =
+                Some(row.detail.failed_checks.map_or(failed, |listed| listed.max(failed)));
+            row.detail.ci = checks_ci(passed, failed, pending);
+        }
+        Some(row)
+    }
+
+    fn unlisted_row(&self, request: &ProviderChangeRequest) -> PullRequestRowView {
+        let target = &self.target;
+        let summary = target.summary.as_deref();
+        PullRequestRowView {
+            key: format!("{REPO_PR_ROW_PREFIX}{}", request.number),
+            connection_id: target.connection_id.clone(),
+            repository_remote_id: target.remote_id.clone(),
+            title: request.title.clone(),
+            repository: target.full_path.clone(),
+            number: request.number,
+            reference: format!("{} #{}", target.full_path, request.number),
+            pills: Vec::new(),
+            author: Some(request.author.clone()),
+            author_picture: None,
+            avatar_origin: target.avatar_origin.clone(),
+            account: None,
+            account_unavailable: false,
+            updated: None,
+            web_url: Some(request.web_url.clone()),
+            repository_web_url: target.web_url.clone(),
+            reference_urls: target.reference_urls.clone(),
+            repository_can_write: target.can_write,
+            head: Some(PullRequestHead {
+                branch: request.source_branch.clone(),
+                oid: request.head_oid.clone(),
+            }),
+            detail: PullRequestRowDetail {
+                created: summary.and_then(|summary| summary.created.clone()),
+                created_absolute: summary.and_then(|summary| summary.created_absolute.clone()),
+                mergeability: summary
+                    .and_then(|summary| summary.mergeability.as_ref())
+                    .map(|mergeability| mergeability.pill.clone()),
+                labels: summary.and_then(|summary| summary.labels.clone()),
+                reviewers: summary.and_then(|summary| summary.reviewers.clone()),
+                change: summary.and_then(|summary| summary.change),
+                stack_designation: target.stack_designation.clone(),
+                summary: target.summary.clone(),
+                ..PullRequestRowDetail::default()
+            },
+            viewer: ViewerSignals::default(),
+            facts: RowFacts::default(),
+        }
+    }
+
     pub fn header(&self) -> Option<ReviewHeader> {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
-            number: request.number,
-            author: request.author.clone(),
-            source_branch: escape_control(&request.source_branch),
-            target_branch: escape_control(&request.target_branch),
-            head_oid: request.head_oid.clone(),
             head_short: short_oid(&request.head_oid),
             state: state_label(request.state),
             draft: request.draft,
             from_fork: request.from_fork,
-            description: (!request.body.trim().is_empty())
-                .then(|| link_references(&request.body, self.target.reference_urls.as_deref())),
             web_url: request.web_url.clone(),
-            changed_files: request.changed_files,
-            commit_count: request.commit_count.or(self.timeline_commit_count),
-            timeline: timeline_rows(
-                self.timeline.iter().chain(&self.ci_finished),
-                epoch_seconds(SystemTime::now()),
-            ),
-            base_short: request.base_oid.as_deref().map(short_oid),
-            fetched: relative_short(self.fetched_at.timestamp(), epoch_seconds(SystemTime::now())),
-            description_overflows: self.description_overflows,
-            fetched_absolute: local_label(self.fetched_at),
-            files_complete: self.files_complete(),
-            description_expanded: self.description_expanded,
-            copied_branch: self.copied_branch.map(|copied| copied.side),
-            summary: self.target.summary.clone(),
         })
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct ReviewHeader {
-    pub number: u64,
-    pub author: String,
-    pub source_branch: String,
-    pub target_branch: String,
-    pub head_oid: String,
     pub head_short: String,
     pub state: &'static str,
     pub draft: bool,
     pub from_fork: bool,
-    pub description: Option<String>,
     pub web_url: String,
-    pub changed_files: Option<u64>,
-    pub commit_count: Option<u32>,
-    pub timeline: Vec<TimelineRow>,
-    pub base_short: Option<String>,
-    pub fetched: String,
-    pub description_overflows: bool,
-    pub fetched_absolute: String,
-    pub files_complete: bool,
-    pub description_expanded: bool,
-    pub copied_branch: Option<BranchSide>,
-    pub summary: Option<Arc<ReviewSummary>>,
 }
 
 fn tree_paths(files: &[ProviderChangedFile]) -> Result<Vec<TreePath>> {
@@ -2061,6 +1991,15 @@ fn reviewed_by_directory<'a>(
     counts
 }
 
+fn query_state(state: ProviderRequestState) -> PrQueryState {
+    match state {
+        ProviderRequestState::Open => PrQueryState::Open,
+        ProviderRequestState::Closed => PrQueryState::Closed,
+        ProviderRequestState::Merged => PrQueryState::Merged,
+        ProviderRequestState::Locked => PrQueryState::Locked,
+    }
+}
+
 pub(super) fn state_label(state: ProviderRequestState) -> &'static str {
     match state {
         ProviderRequestState::Open => copy::REVIEW_STATE_OPEN,
@@ -2192,4 +2131,15 @@ pub fn patch_download_name(path: &str) -> String {
         "" | "." | ".." => copy::REVIEW_PATCH_FALLBACK_NAME.to_owned(),
         base => format!("{base}{}", copy::REVIEW_PATCH_SUFFIX),
     }
+}
+
+fn checks_complete(status: &ProviderReviewStatus) -> bool {
+    status.checks.next_cursor.is_none()
+        && status.statuses.next_cursor.is_none()
+        && !status.diagnostics.iter().any(|diagnostic| {
+            matches!(
+                diagnostic.kind,
+                ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
+            )
+        })
 }

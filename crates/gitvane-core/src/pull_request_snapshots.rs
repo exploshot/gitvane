@@ -37,7 +37,7 @@ use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
 use crate::outbox_replay::resolve_outbox_anchor;
 use crate::pr_fact_refresh::read_only_repository;
-use crate::provider_adapter::Adapter;
+use crate::provider_adapter::{Adapter, ProviderCommentDelta};
 use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
@@ -51,6 +51,7 @@ const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page li
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
 const SNAPSHOT_THREADS_STATE_MISSING: &str = "snapshot threads resource state is missing";
 const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
+const SNAPSHOT_SERVER_TIME_MISSING: &str = "conditional response carried no server time";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
 const OUTBOX_ENTRY_NOT_IN_REPOSITORY: &str = "outbox entry does not belong to this repository";
 const COMMIT_COUNT_INVALID: &str = "pull request commit count exceeds the supported range";
@@ -334,6 +335,7 @@ async fn sync_pull_request_impl(
         number: key.number,
         provider_account_id: account.id.as_str().to_owned(),
         fetched_threads: tokio::sync::Mutex::new(None),
+        fetched_request: tokio::sync::Mutex::new(None),
     });
     let source = Arc::new(FallbackSource::new(None, Arc::clone(&direct) as Arc<dyn DeltaSource>));
     let status = run_pull_request_snapshot_sync(
@@ -427,10 +429,21 @@ struct AdapterSnapshotSource {
     number: u64,
     provider_account_id: String,
     fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
+    fetched_request: tokio::sync::Mutex<Option<ChangeRequest>>,
 }
 
 fn observed_mark(validator: Option<String>, cursor: Option<String>) -> Result<SnapshotMark, Error> {
     Ok(SnapshotMark { validator, cursor, server_at: SystemClock.unix_seconds()? })
+}
+
+fn server_mark(
+    validator: Option<String>,
+    cursor: Option<String>,
+    server_at: Option<i64>,
+) -> Result<SnapshotMark, Error> {
+    let server_at = server_at
+        .ok_or_else(|| Error::Validation { reason: SNAPSHOT_SERVER_TIME_MISSING.to_owned() })?;
+    Ok(SnapshotMark { validator, cursor, server_at })
 }
 
 async fn collect_listing<T, F, Fut>(mut read: F) -> Result<Vec<T>, Error>
@@ -472,29 +485,24 @@ impl AdapterSnapshotSource {
     }
 
     async fn current_request(&self, head_oid: &str) -> Result<ChangeRequest, Error> {
+        if let Some(request) = &*self.fetched_request.lock().await
+            && request.head_oid == head_oid
+        {
+            return Ok(request.clone());
+        }
         match self
             .adapter()
             .request_if_changed(&self.repository_identity, self.number, None)
             .await?
         {
-            ConditionalFetch::Fresh { value, .. } if value.head_oid == head_oid => Ok(value),
-            ConditionalFetch::Fresh { .. } | ConditionalFetch::NotModified => {
+            ConditionalFetch::Fresh { value, .. } if value.head_oid == head_oid => {
+                *self.fetched_request.lock().await = Some(value.clone());
+                Ok(value)
+            }
+            ConditionalFetch::Fresh { .. } | ConditionalFetch::NotModified { .. } => {
                 Err(Error::Validation { reason: SNAPSHOT_HEAD_MOVED.to_owned() })
             }
         }
-    }
-
-    async fn check_listing(
-        &self,
-        request: &ChangeRequest,
-        statuses: bool,
-    ) -> Result<Vec<ProviderCheck>, Error> {
-        collect_listing(|cursor| async move {
-            let page =
-                self.adapter().checks(&self.repository_identity, request, cursor, statuses).await?;
-            Ok((page.items, page.next_cursor))
-        })
-        .await
     }
 
     async fn commit_oids(&self) -> Result<Vec<String>, Error> {
@@ -572,24 +580,28 @@ impl DeltaSource for AdapterSnapshotSource {
                 .adapter()
                 .request_if_changed(&self.repository_identity, self.number, validator.as_deref())
                 .await?;
-            let (upserts, validator) = match fetched {
-                ConditionalFetch::NotModified => (Vec::new(), validator),
-                ConditionalFetch::Fresh { value, validator } => (
-                    vec![SnapshotUpsert {
-                        id: SNAPSHOT_METADATA_ID.to_owned(),
-                        provider_version: validator.clone(),
-                        body: SnapshotMetadata {
-                            head_oid: value.head_oid,
-                            base_oid: value.base_oid,
-                        },
-                    }],
-                    validator,
-                ),
+            let (upserts, validator, server_at) = match fetched {
+                ConditionalFetch::NotModified { server_at } => (Vec::new(), validator, server_at),
+                ConditionalFetch::Fresh { value, validator, server_at } => {
+                    *self.fetched_request.lock().await = Some(value.clone());
+                    (
+                        vec![SnapshotUpsert {
+                            id: SNAPSHOT_METADATA_ID.to_owned(),
+                            provider_version: validator.clone(),
+                            body: SnapshotMetadata {
+                                head_oid: value.head_oid,
+                                base_oid: value.base_oid,
+                            },
+                        }],
+                        validator,
+                        server_at,
+                    )
+                }
             };
             Ok(SnapshotDelta {
                 resource: SnapshotResource::Metadata,
                 synced_head: head_oid,
-                mark: observed_mark(validator, None)?,
+                mark: server_mark(validator, None, server_at)?,
                 upserts,
                 deletes: Vec::new(),
                 replace: false,
@@ -625,29 +637,33 @@ impl DeltaSource for AdapterSnapshotSource {
         mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
         Box::pin(async move {
-            let validator = mark.and_then(|mark| mark.validator);
+            let (validator, cursor) = match mark {
+                Some(mark) => (mark.validator, mark.cursor),
+                None => (None, None),
+            };
             let fetched = self
                 .adapter()
                 .comments_if_changed(
                     &self.repository_identity,
                     self.number,
                     PageCursor::First,
-                    None,
+                    cursor.as_deref(),
                     validator.as_deref(),
                 )
                 .await?;
             match fetched {
-                ConditionalFetch::NotModified => Ok(SnapshotDelta {
+                ConditionalFetch::NotModified { server_at } => Ok(SnapshotDelta {
                     resource: SnapshotResource::Threads,
                     synced_head: String::new(),
-                    mark: observed_mark(validator, None)?,
+                    mark: server_mark(validator, cursor, server_at)?,
                     upserts: Vec::new(),
                     deletes: Vec::new(),
                     replace: false,
                 }),
-                ConditionalFetch::Fresh { value, validator } => {
+                ConditionalFetch::Fresh { value, validator, server_at } => {
+                    let ProviderCommentDelta { page, changed, cursor, replace } = value;
                     let comments =
-                        collect_pages((value.items, value.next_cursor), |cursor| async move {
+                        collect_pages((page.items, page.next_cursor), |cursor| async move {
                             let page = self
                                 .adapter()
                                 .comments(&self.repository_identity, self.number, cursor)
@@ -657,7 +673,13 @@ impl DeltaSource for AdapterSnapshotSource {
                         .await?;
                     *self.fetched_threads.lock().await =
                         Some(provider_threads(&self.provider_account_id, &comments)?);
-                    Ok(snapshot_delta("", comments, observed_mark(validator, None)?, true))
+                    let upserts = if replace { comments } else { changed };
+                    Ok(snapshot_delta(
+                        "",
+                        upserts,
+                        server_mark(validator, cursor, server_at)?,
+                        replace,
+                    ))
                 }
             }
         })
@@ -678,13 +700,57 @@ impl DeltaSource for AdapterSnapshotSource {
     fn checks(
         &self,
         head_oid: String,
-        _mark: Option<SnapshotMark>,
+        mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderCheck>> {
         Box::pin(async move {
             let request = self.current_request(&head_oid).await?;
-            let mut checks = self.check_listing(&request, false).await?;
-            checks.extend(self.check_listing(&request, true).await?);
-            Ok(snapshot_delta(&head_oid, checks, observed_mark(None, None)?, true))
+            let validator = mark.and_then(|mark| mark.validator);
+            let fetched = self
+                .adapter()
+                .checks_if_changed(&self.repository_identity, &request, validator.as_deref())
+                .await?;
+            match fetched {
+                ConditionalFetch::NotModified { server_at } => Ok(SnapshotDelta {
+                    resource: SnapshotResource::CiChecks,
+                    synced_head: head_oid,
+                    mark: server_mark(validator, None, server_at)?,
+                    upserts: Vec::new(),
+                    deletes: Vec::new(),
+                    replace: false,
+                }),
+                ConditionalFetch::Fresh { value, validator, server_at } => {
+                    let request = &request;
+                    let mut checks = collect_pages(
+                        (value.runs.items, value.runs.next_cursor),
+                        |cursor| async move {
+                            let page = self
+                                .adapter()
+                                .checks(&self.repository_identity, request, cursor, false)
+                                .await?;
+                            Ok((page.items, page.next_cursor))
+                        },
+                    )
+                    .await?;
+                    checks.extend(
+                        collect_pages(
+                            (value.statuses.items, value.statuses.next_cursor),
+                            |cursor| async move {
+                                let page = self
+                                    .adapter()
+                                    .checks(&self.repository_identity, request, cursor, true)
+                                    .await?;
+                                Ok((page.items, page.next_cursor))
+                            },
+                        )
+                        .await?,
+                    );
+                    let mark = match server_at {
+                        Some(_) => server_mark(validator, None, server_at)?,
+                        None => observed_mark(validator, None)?,
+                    };
+                    Ok(snapshot_delta(&head_oid, checks, mark, true))
+                }
+            }
         })
     }
 

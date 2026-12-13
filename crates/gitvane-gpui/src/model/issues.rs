@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::mem::{Discriminant, discriminant};
 use std::path::PathBuf;
 
@@ -158,6 +158,9 @@ impl IssueSort {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssuesAction {
     Refresh,
+    SavedQueries,
+    ToggleReviewed,
+    Review(bool),
     SetState(IssueStateFilter),
     SetSort(IssueSort),
     SetSource(Option<IssueOrigin>),
@@ -228,6 +231,7 @@ pub struct IssueEntry {
     pub id: String,
     pub hover_key: String,
     pub cursor: bool,
+    pub reviewed: Option<bool>,
     pub source: Option<IssueOrigin>,
 }
 
@@ -359,6 +363,11 @@ impl ProviderEntry {
 
 #[derive(Debug, Default)]
 pub struct IssuesModel {
+    marks: BTreeMap<(String, String), i64>,
+    marks_generation: u64,
+    pub hide_reviewed: bool,
+    pub cached_tracker: bool,
+    pub cached_provider: bool,
     provider_refresh: bool,
     draft: String,
     prefix: String,
@@ -689,6 +698,10 @@ impl IssuesModel {
         })
     }
 
+    pub fn tracker_connection(&self, id: &str) -> Option<&TrackerConnection> {
+        self.listing.as_ref()?.connections.iter().find(|c| c.connection_id == id)
+    }
+
     pub fn connection_label(&self, connection_id: &str) -> Option<String> {
         connection_label_in(&self.listing.as_ref()?.connections, connection_id).map(str::to_owned)
     }
@@ -763,6 +776,7 @@ impl IssuesModel {
         if !self.provider_paging.gate.admits(generation) {
             return false;
         }
+        self.cached_provider = false;
         self.provider_paging.busy = false;
         self.provider_failure_reported = false;
         if !appended {
@@ -798,6 +812,63 @@ impl IssuesModel {
 
     pub fn set_sort(&mut self, sort: IssueSort) {
         self.sort = sort;
+    }
+
+    pub fn tracker_current(&self, generation: u64) -> bool {
+        self.tracker_paging.gate.admits(generation)
+    }
+
+    pub fn seed_tracker(&mut self, generation: u64, listing: IssueListing) -> bool {
+        if !self.tracker_paging.busy || !self.tracker_paging.gate.admits(generation) {
+            return false;
+        }
+        self.listing = Some(listing);
+        self.cached_tracker = true;
+        true
+    }
+
+    pub fn seed_provider(
+        &mut self,
+        generation: u64,
+        repository: ProviderRepository,
+        page: ProviderIssuePage,
+        kind: ProviderKind,
+    ) {
+        if !self.provider_paging.busy || !self.provider_current(generation) {
+            return;
+        }
+        self.set_provider_origin(kind);
+        self.apply_provider(generation, Some((repository, page)), false);
+        self.provider_seen.clear();
+        self.provider_paging.busy = true;
+        self.cached_provider = true;
+    }
+
+    pub fn begin_marks(&mut self) -> u64 {
+        self.marks_generation = self.marks_generation.wrapping_add(1);
+        self.marks_generation
+    }
+
+    pub fn apply_marks(&mut self, generation: u64, marks: BTreeMap<(String, String), i64>) {
+        if self.marks_generation == generation {
+            self.marks = marks;
+        }
+    }
+
+    pub fn reviewed(&self, issue: &TrackerIssuePreview) -> Option<bool> {
+        self.marks
+            .get(&(issue.connection_id.clone(), issue.issue_id.clone()))
+            .map(|stamp| issue.updated_at_millis.is_none_or(|updated| updated <= *stamp))
+    }
+
+    pub fn apply_mark(&mut self, target: IssueTarget, stamp: Option<i64>) {
+        self.begin_marks();
+        let key = (target.connection_id, target.issue_id);
+        if let Some(value) = stamp {
+            self.marks.insert(key, value);
+        } else {
+            self.marks.remove(&key);
+        }
     }
 
     pub fn begin_refresh(&mut self) -> u64 {
@@ -839,6 +910,7 @@ impl IssuesModel {
         if !self.tracker_paging.gate.admits(generation) {
             return false;
         }
+        self.cached_tracker = incoming.stale;
         self.tracker_paging.busy = false;
         let sent = std::mem::take(&mut self.tracker_sent);
         if let (true, Some(current)) = (appended, self.listing.as_mut()) {
@@ -864,13 +936,12 @@ impl IssuesModel {
     fn admitted(&self) -> impl Iterator<Item = (&TrackerIssuePreview, Option<IssueOrigin>)> {
         let needle = self.draft.trim().to_lowercase();
         self.origins()
+            .filter(|(issue, _)| !self.hide_reviewed || self.reviewed(issue) != Some(true))
             .filter(|(issue, _)| self.state.admits(issue.state_category))
             .filter(|(_, origin)| self.source.is_none_or(|wanted| *origin == Some(wanted)))
             .filter(|(issue, _)| self.filter != IssueFilter::Mentioned || self.is_mentioned(issue))
             .filter(move |(issue, _)| {
-                needle.is_empty()
-                    || issue.issue_id.to_lowercase().contains(&needle)
-                    || issue.summary.to_lowercase().contains(&needle)
+                needle.is_empty() || super::triage::searchable(issue).contains(&needle)
             })
     }
 
@@ -932,7 +1003,7 @@ impl IssuesModel {
     }
 
     pub fn body(&self) -> IssuesBody {
-        if self.unavailable {
+        if self.unavailable && self.loaded_total() == 0 {
             return IssuesBody::Unavailable;
         }
         let first_load = self.listing.is_none() && self.tracker_paging.busy
@@ -973,6 +1044,7 @@ impl IssuesModel {
                     source,
                     id: issue.issue_id.clone(),
                     hover_key: hover_key(&issue.connection_id, &issue.issue_id),
+                    reviewed: self.reviewed(issue),
                     cursor: self.cursor.as_ref().is_some_and(|target| is_target(issue, target)),
                 })
                 .collect(),
@@ -1020,16 +1092,29 @@ impl IssuesModel {
         Some(key_prefix(&self.prefix).map(|prefix| (connection.connection_id.clone(), prefix)))
     }
 
+    pub fn can_follow_cursor(&self) -> bool {
+        self.comment.is_empty()
+            && self.pull_request_url.is_empty()
+            && self.pull_request_title.is_empty()
+            && !self.write_busy
+    }
+
     pub fn select(&mut self, index: usize) -> Option<(u64, IssueTarget)> {
         let target = self.target(index);
-        let reopened = target == self.selected && !matches!(self.description, Description::Idle);
         self.cursor.clone_from(&target);
+        if target == self.selected {
+            return if matches!(self.description, Description::Idle) {
+                self.describe()
+            } else {
+                None
+            };
+        }
         self.selected = target;
         self.transitions.clear();
         self.transition_choice = 0;
         self.comment.clear();
         self.clear_pull_request();
-        if reopened { None } else { self.describe() }
+        self.describe()
     }
 
     pub fn deselect(&mut self) {

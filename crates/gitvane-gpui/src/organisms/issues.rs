@@ -62,6 +62,7 @@ pub struct IssueDetail<'a> {
     pub transitions: &'a [JiraTransition],
     pub chosen_transition: usize,
     pub jira: JiraInputs,
+    pub rich: Option<Div>,
 }
 
 pub struct IssuesPanel<'a> {
@@ -71,7 +72,9 @@ pub struct IssuesPanel<'a> {
     pub now: i64,
     pub state: IssueStateFilter,
     pub sort: IssueSort,
-    pub source: Option<IssueOrigin>,
+    pub hide_reviewed: bool,
+    pub cached: bool,
+    pub review: Option<bool>,
     pub scope: IssueFilter,
     pub input: Div,
     pub list: Stateful<Div>,
@@ -125,8 +128,11 @@ fn issue_table(
         .map(|(offset, (entry, issue))| {
             let index = start + offset;
             let context = Rc::clone(on_context);
-            let row_style =
-                IssueRowStyle { revealed: entry.cursor || selected == Some(index), ..style };
+            let row_style = IssueRowStyle {
+                reviewed: entry.reviewed,
+                revealed: entry.cursor || selected == Some(index),
+                ..style
+            };
             let row = issue_row(index, issue, entry.source, &row_style, on_action, on_context)
                 .id(SharedString::from(issue_row_id(index)))
                 .when(entry.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
@@ -218,7 +224,7 @@ fn jira_section(
 }
 
 fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Div> {
-    let IssueDetail { index, view, issue, transitions, chosen_transition, jira } = detail;
+    let IssueDetail { index, view, issue, transitions, chosen_transition, jira, rich } = detail;
     let palette = theme::palette();
     let card = CardView::tracker(view, issue);
     v_flex()
@@ -271,17 +277,47 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
                     press(action_click(on_action, IssuesAction::StartWork(index))),
                 )),
         )
-        .children(view.description.as_ref().map(|text| {
+        .children(view.description.as_ref().filter(|_| rich.is_none()).map(|text| {
             div().type_primary().child(markdown_text(ISSUE_DESCRIPTION_ID, text.clone()))
         }))
-        .child(card_sections(&card))
+        .child(rich.map_or_else(|| card_sections(&card), std::convert::identity))
         .children(
             view.jira.then(|| jira_section(index, transitions, chosen_transition, jira, on_action)),
         )
 }
 
+pub fn issue_sources(
+    source: Option<IssueOrigin>,
+    saved: bool,
+    on_action: &IssuesHandler,
+    results: Div,
+) -> Div {
+    let choices = IssueOrigin::CHOICES
+        .into_iter()
+        .map(IssuesAction::SetSource)
+        .chain([IssuesAction::SavedQueries]);
+    let current = if saved { IssuesAction::SavedQueries } else { IssuesAction::SetSource(source) };
+    let bar = h_flex()
+        .gap_2()
+        .items_center()
+        .flex_wrap()
+        .child(muted_text(copy::ISSUES_SOURCE_HEADING))
+        .child(choice_segments(
+            choices,
+            current,
+            issues_source_id,
+            |choice| match choice {
+                IssuesAction::SetSource(origin) => IssueOrigin::label(origin),
+                _ => copy::ISSUES_SAVED_QUERIES,
+            },
+            std::convert::identity,
+            on_action,
+        ));
+    panel_frame(ISSUES_PANEL_SELECTOR).child(bar).child(results)
+}
+
 fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler) -> Div {
-    let IssuesPanel { states, state, sort, source, scope, .. } = *props;
+    let IssuesPanel { states, state, sort, scope, .. } = *props;
     h_flex()
         .gap_2()
         .flex_wrap()
@@ -304,18 +340,6 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
             IssuesAction::SetScope,
             on_action,
         ))
-        .child({
-            h_flex().gap_2().items_center().child(muted_text(copy::ISSUES_SOURCE_HEADING)).child(
-                choice_segments(
-                    IssueOrigin::CHOICES,
-                    source,
-                    issues_source_id,
-                    IssueOrigin::label,
-                    IssuesAction::SetSource,
-                    on_action,
-                ),
-            )
-        })
         .child(muted_text(copy::ISSUES_SORT_HEADING))
         .child(choice_segments(
             IssueSort::CHOICES,
@@ -325,6 +349,19 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
             IssuesAction::SetSort,
             on_action,
         ))
+        .child(secondary_button(
+            "issues-hide-reviewed",
+            if props.hide_reviewed { copy::TRIAGE_ALL } else { copy::TRIAGE_HIDE },
+            action_click(on_action, IssuesAction::ToggleReviewed),
+        ))
+        .children(props.review.map(|done| {
+            secondary_button(
+                "issues-mark",
+                if done { copy::TRIAGE_UNMARK } else { copy::TRIAGE_MARK },
+                action_click(on_action, IssuesAction::Review(!done)),
+            )
+        }))
+        .when(props.cached, |row| row.child(muted_text(copy::ISSUES_CACHED)))
         .child(div().ml_auto().child(refresh_button(
             ISSUES_REFRESH_ID,
             action_click(on_action, IssuesAction::Refresh),
@@ -378,7 +415,7 @@ pub fn issues_panel(
             ))
             .into_any_element(),
         IssuesBody::Rows(rows) => {
-            let style = IssueRowStyle { now, show_source, revealed: false };
+            let style = IssueRowStyle { now, show_source, revealed: false, reviewed: None };
             let table = IssueTable { rows, previews, style, selected, card: card.as_ref() };
             issue_table(table, on_action, on_hover, on_context, scroll).into_any_element()
         }
@@ -387,7 +424,10 @@ pub fn issues_panel(
             .child(connection_rows(rows, on_action))
             .into_any_element(),
     };
-    panel_frame(ISSUES_PANEL_SELECTOR)
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .gap_2()
         .child(toolbar)
         .child(input)
         .child(

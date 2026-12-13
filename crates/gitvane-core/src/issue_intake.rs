@@ -16,6 +16,9 @@ use crate::issue_trackers::{
     put_binding_impl, sources_admitted,
 };
 
+mod cache;
+pub use cache::{IssueMarks, cached_provider_issue_page, refresh_provider_issue_page};
+
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
 const WORK_SLUG_LIMIT: usize = 48;
 const WORK_SLUG_FALLBACK: &str = "work";
@@ -202,30 +205,18 @@ impl IssueIntake {
         cursor: &IssueCursor,
         configured: Vec<RepositoryTrackerBinding>,
     ) -> Result<IssueListing> {
-        let connections = list_connections_impl(&self.service).await?;
-        let mut listing = IssueListing {
-            issues: Vec::new(),
-            connections,
-            linked: !configured.is_empty(),
-            failures: Vec::new(),
-            stale: false,
-            cursor: IssueCursor::new(),
-        };
-        for ((connection_id, prefix), offset) in sources(&configured, cursor) {
-            let source = (connection_id.clone(), prefix.clone());
-            match self
-                .list_source(repo_path, scope, source.clone(), offset, configured.clone())
-                .await
-            {
-                Ok(outcome) => listing.absorb(source, outcome),
-                Err(error @ Error::JobCancelled { .. }) => return Err(error),
-                Err(error) => listing.failures.push(SourceFailure {
-                    connection_id,
-                    reason: SourceFailureReason::Read(error.to_string()),
-                }),
-            }
-        }
-        Ok(listing)
+        self.read_listing(repo_path, scope, cursor, configured, true).await
+    }
+
+    pub async fn cached_list(
+        &self,
+        repo_path: &str,
+        scope: IssueScope,
+        cursor: &IssueCursor,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<Option<IssueListing>> {
+        let listing = self.read_listing(repo_path, scope, cursor, configured, false).await?;
+        Ok(listing.stale.then_some(listing))
     }
 
     async fn list_source(

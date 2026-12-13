@@ -86,6 +86,12 @@ pub(crate) const JIRA_PROGRESS: Keyspace<crate::jira_triage::Progress> =
 pub(crate) const JIRA_QUEUE: Keyspace<shared_types::jira_outbox::JiraQueue> =
     Keyspace::new("durable.jira_queue", &[0x31, 0x06], 1, DurabilityClass::Synced);
 
+pub(crate) const ISSUE_PAGES: Keyspace<crate::issue_cache::StoredPage> =
+    Keyspace::new("durable.issue_pages", &[0x31, 0x07], 1, DurabilityClass::Synced);
+
+pub(crate) const ISSUE_MARKS: Keyspace<(String, i64)> =
+    Keyspace::new("durable.issue_marks", &[0x31, 0x08], 1, DurabilityClass::Synced);
+
 pub const SAVED_PR_INBOX_FILTERS: Keyspace<StoredSavedPrInboxFilter> =
     Keyspace::new("durable.saved_pr_inbox_filters", &[0x31, 0x01], 1, DurabilityClass::Synced);
 
@@ -776,6 +782,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         JIRA_ISSUES.descriptor(),
         JIRA_PROGRESS.descriptor(),
         JIRA_QUEUE.descriptor(),
+        ISSUE_MARKS.descriptor(),
+        ISSUE_PAGES.descriptor(),
         SAVED_PR_INBOX_FILTERS.descriptor(),
         PR_INBOX_LAST_USED_FILTER.descriptor(),
         SAVED_PR_INBOX_FILTER_GENERATION.descriptor(),
@@ -985,6 +993,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     JIRA_ISSUES.prefix(),
     JIRA_PROGRESS.prefix(),
     JIRA_QUEUE.prefix(),
+    ISSUE_MARKS.prefix(),
+    ISSUE_PAGES.prefix(),
     SAVED_PR_INBOX_FILTERS.prefix(),
     PR_INBOX_LAST_USED_FILTER.prefix(),
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),

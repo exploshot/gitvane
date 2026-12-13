@@ -519,3 +519,64 @@ fn pending_jira_edits_survive_refresh_without_mutating_the_snapshot() {
     inbox.filter();
     assert_eq!(inbox.current(), Some(&inbox.views[0].issues[0]));
 }
+
+#[test]
+fn cached_mixed_list_survives_offline_and_accepts_repeated_live_cursor() {
+    let mut model = IssuesModel::default();
+    let tracker = model.begin_refresh();
+    let mut data = listing(true);
+    data.connections[0].source = TrackerSource::Jira;
+    assert!(model.seed_tracker(tracker, data));
+    let (generation, _) = model.begin_provider().expect("forge");
+    let (repo, page) = provider_batch(&[5], Some("next")).expect("page");
+    model.seed_provider(generation, repo, page, ProviderKind::GitHub);
+    assert_eq!(rows(&model), ["NGG-2", "NGG-1", "#5"]);
+    assert!(model.cached_tracker && model.cached_provider);
+    assert!(model.next_provider_page().is_none());
+    assert!(model.apply_failed(tracker, false));
+    assert!(!model.apply_provider(generation, provider_batch(&[6], Some("next")), false));
+    assert!(!model.cached_provider);
+    assert_eq!(model.next_provider_page().expect("continuation").1.as_deref(), Some("next"));
+    model.set_source(Some(IssueOrigin::Jira));
+    assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
+    assert!(!model.seed_tracker(tracker, listing(true)));
+    model.set_source(None);
+    assert_eq!(rows(&model), ["NGG-2", "NGG-1", "#6"]);
+}
+
+#[test]
+fn marks_follow_identity_across_refresh_and_updates_resurface() {
+    let mut model = loaded(true);
+    let load = model.begin_marks();
+    let target = model.target(0).expect("tracker");
+    model.apply_mark(target.clone(), Some(40));
+    model.apply_marks(load, Default::default());
+    model.hide_reviewed = true;
+    assert_eq!(rows(&model), ["NGG-1"]);
+    let mut fresh = listing(true);
+    fresh.issues[0].updated_at_millis = Some(41);
+    fresh.issues[1].labels.push("platform".to_owned());
+    let generation = model.begin_refresh();
+    assert!(model.apply(generation, fresh, false));
+    assert_eq!(rows(&model), ["NGG-2", "NGG-1"]);
+    assert_eq!(model.reviewed(model.visible()[0]), Some(false));
+    model.apply_mark(target, None);
+    assert_eq!(model.reviewed(model.visible()[0]), None);
+    model.set_draft("PLATFORM".to_owned());
+    assert_eq!(rows(&model), ["NGG-1"]);
+}
+
+#[test]
+fn following_the_cursor_preserves_unsent_drafts() {
+    let mut model = loaded(true);
+    let _ = model.select(0);
+    model.set_comment("keep".to_owned());
+    model.set_pull_request_url("https://example.org".to_owned());
+    assert!(!model.can_follow_cursor());
+    let _ = model.select(0);
+    assert_eq!(model.comment(), "keep");
+    assert_eq!(model.pull_request_url(), "https://example.org");
+    model.clear_comment();
+    model.clear_pull_request();
+    assert!(model.can_follow_cursor());
+}

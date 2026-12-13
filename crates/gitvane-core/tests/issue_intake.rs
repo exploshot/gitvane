@@ -61,3 +61,122 @@ fn key_prefixes_are_trimmed_uppercased_and_validated() {
     let refusals = rejected.iter().filter(|input| key_prefix(input).is_err()).count();
     assert_eq!(refusals, rejected.len());
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn offline_listing_restores_pages_marks_and_only_matching_jira_details() {
+    use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueScope};
+    use shared_types::{
+        RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerSource,
+    };
+    use std::sync::Arc;
+    use store::issue_cache::{self, CacheKey};
+
+    let root = tempfile::tempdir().unwrap();
+    let repository = tempfile::tempdir().unwrap();
+    let path = repository.path().to_str().unwrap();
+    let jira = TrackerConnection {
+        connection_id: "work".into(),
+        label: "Work".into(),
+        base_url: "https://work.atlassian.net/".into(),
+        source: TrackerSource::Jira,
+    };
+    let bindings = vec![RepositoryTrackerBinding {
+        repository_path: path.into(),
+        connection_id: jira.connection_id.clone(),
+        prefixes: vec!["NGG".into()],
+    }];
+    let issue = |key: &str| {
+        providers::jira::parse_issue_preview(
+            &jira,
+            key,
+            &serde_json::json!({
+                "key":key,
+                "fields":{
+                    "project":{"key":"NGG","name":"Project"},
+                    "summary":"Available offline",
+                    "updated":"2026-10-13T09:30:00.000+0200",
+                    "status":{"name":"Open","statusCategory":{"key":"new"}}
+                }
+            }),
+        )
+        .unwrap()
+    };
+    let mut first = issue(ISSUE_ID);
+    let mut second = issue("NGG-8");
+    let observed = first.updated_at_millis;
+    {
+        let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+        store::put_tracker_connection(&db, &jira).unwrap();
+        let version = store::tracker_preview_version(&db, &jira.connection_id).unwrap().unwrap();
+        let mut stale_detail = second.clone();
+        stale_detail.updated_at_millis = Some(1);
+        store::jira_triage::sync(
+            db.clone(),
+            jira.clone(),
+            "project = NGG".into(),
+            vec![first.clone(), stale_detail, issue("NGG-9")],
+            version,
+        )
+        .await
+        .unwrap();
+        first.details = None;
+        second.details = None;
+        let size = providers::issue_tracker::ISSUE_PAGE_SIZE as u32;
+        for (offset, issues, next_offset) in
+            [(0, vec![first.clone()], Some(size)), (size, vec![first, second], Some(size * 2))]
+        {
+            let key = CacheKey::Tracker {
+                connection: jira.clone(),
+                repository: path.into(),
+                prefix: "NGG".into(),
+                assigned: false,
+                offset,
+                version,
+            };
+            let page = TrackerIssueListOutcome::Fresh {
+                records: issues
+                    .iter()
+                    .map(|row| providers::issue_sources::tracker(&jira, row).unwrap())
+                    .collect(),
+                issues,
+                next_offset,
+                lookup_failures: Vec::new(),
+                fetched_at_millis: 1,
+            };
+            issue_cache::save(&db, &key, &page).await.unwrap();
+        }
+        let intake = IssueIntake::new(db.clone());
+        intake
+            .mark_issue(path, None, jira.connection_id.clone(), ISSUE_ID.into(), observed)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+    }
+    let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let intake = IssueIntake::new(db);
+    let cursor = IssueCursor::new();
+    let listing = intake
+        .cached_list(path, IssueScope::Open, &cursor, bindings.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(listing.stale);
+    assert_eq!(
+        listing.issues.iter().map(|row| row.issue_id.as_str()).collect::<Vec<_>>(),
+        [ISSUE_ID, "NGG-8"]
+    );
+    assert!(listing.issues[0].details.is_some());
+    assert!(listing.issues[1].details.is_none());
+    assert_eq!(
+        listing.cursor[&(jira.connection_id.clone(), "NGG".into())],
+        2 * providers::issue_tracker::ISSUE_PAGE_SIZE as u32
+    );
+    assert!(
+        intake.cached_list(path, IssueScope::Assigned, &cursor, bindings).await.unwrap().is_none()
+    );
+    let marks = intake.issue_marks(path, None).await.unwrap();
+    assert_eq!(marks[&(jira.connection_id.clone(), ISSUE_ID.into())], observed.unwrap());
+    intake.mark_issue(path, None, jira.connection_id.clone(), ISSUE_ID.into(), None).await.unwrap();
+    assert!(intake.issue_marks(path, None).await.unwrap().is_empty());
+}

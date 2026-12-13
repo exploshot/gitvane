@@ -6,7 +6,7 @@ use shared_types::{TrackerIssuePreview, TrackerStateCategory};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, IconButtonKind, IconName, TooltipExt, action_click, avatar, badge,
-    hover_reveal, icon_badge, icon_button, muted_text, press, pressable, status_dot,
+    hover_reveal, icon, icon_badge, icon_button, muted_text, press, pressable,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,7 +14,8 @@ use crate::element_ids::{
     issue_action_id, issue_row_id,
 };
 use crate::model::times::{absolute_label, relative_short};
-use crate::model::{IssueOrigin, IssuesAction, assignee_label, colour_code, initials, source_name};
+use crate::model::triage::{field, story_points};
+use crate::model::{IssueOrigin, IssuesAction, assignee_label, initials, source_name};
 use crate::theme::{self, ThemeStyle};
 
 const MILLIS_PER_SECOND: i64 = 1000;
@@ -25,6 +26,7 @@ pub struct IssueRowStyle {
     pub now: i64,
     pub show_source: bool,
     pub revealed: bool,
+    pub reviewed: Option<bool>,
 }
 
 pub type IssueMenu = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
@@ -52,10 +54,13 @@ pub fn issue_headings(show_source: bool) -> Div {
         .text_color(rgb(theme::palette().text_muted))
         .child(
             leading_columns()
+                .child(cell(theme::ICON_MD_PX))
+                .child(cell(theme::ICON_MD_PX))
                 .child(cell(theme::ISSUE_ID_WIDTH_PX).child(copy::ISSUES_COLUMN_ID))
                 .child(title_cell().child(copy::ISSUES_COLUMN_TITLE))
                 .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(copy::ISSUES_COLUMN_STATE))
-                .child(cell(theme::ISSUE_PRIORITY_WIDTH_PX).child(copy::ISSUES_COLUMN_PRIORITY))
+                .child(cell(theme::CONTROL_H_PX).child(copy::ISSUES_POINTS_SHORT))
+                .child(cell(theme::CONTROL_H_PX).child(copy::ISSUES_PRIORITY_SHORT))
                 .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(copy::ISSUES_COLUMN_ASSIGNEE))
                 .children(
                     show_source.then(|| {
@@ -84,18 +89,6 @@ pub fn state_pill(issue: &TrackerIssuePreview) -> Div {
     }
 }
 
-fn priority_pill(issue: &TrackerIssuePreview) -> Div {
-    match &issue.priority {
-        Some(priority) => div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .children(priority.color.map(|color| status_dot(colour_code(color))))
-            .child(badge(SharedString::from(priority.name.clone()), BadgeTone::Neutral)),
-        None => div().child(muted_text(copy::ISSUE_NO_PRIORITY)),
-    }
-}
-
 fn source_cell(source: Option<IssueOrigin>) -> Div {
     let content = match source {
         Some(source) => {
@@ -112,19 +105,71 @@ fn source_cell(source: Option<IssueOrigin>) -> Div {
     cell(theme::ISSUE_SOURCE_WIDTH_PX).child(content)
 }
 
-fn assignee_cell(index: usize, issue: &TrackerIssuePreview) -> Div {
-    let content = match issue.assignees.first() {
-        Some(assignee) => {
-            let label = assignee_label(assignee);
-            div()
-                .id(issue_action_id(index, ISSUE_ASSIGNEE_SLUG))
-                .child(avatar(initials(label), theme::ISSUE_AVATAR_PX))
-                .hint(label.to_owned())
-                .into_any_element()
-        }
-        None => muted_text(copy::ISSUE_UNASSIGNED).into_any_element(),
+pub fn issue_icon(issue: &TrackerIssuePreview, index: usize) -> gpui::Stateful<Div> {
+    let palette = theme::palette();
+    let name = field(&issue.issue_type);
+    let (glyph, color) = match name.to_ascii_lowercase().as_str() {
+        "bug" | "defect" => (IconName::Bug, palette.danger),
+        "task" => (IconName::SquareCheck, palette.blue),
+        "story" | "user story" => (IconName::Bookmark, palette.success),
+        "epic" => (IconName::Zap, palette.accent),
+        "subtask" | "sub-task" => (IconName::ListTree, palette.teal),
+        _ => (IconName::CircleDot, palette.text_muted),
     };
-    cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(content)
+    div().id(("triage-type", index)).child(icon(glyph, color)).hint(name.to_owned())
+}
+
+fn priority_icon(issue: &TrackerIssuePreview, index: usize) -> gpui::Stateful<Div> {
+    let palette = theme::palette();
+    let name = field(&issue.priority);
+    let (glyph, color) = match name.to_ascii_lowercase().as_str() {
+        "highest" | "blocker" | "critical" => (IconName::ChevronsUp, palette.danger),
+        "high" | "major" => (IconName::ChevronUp, palette.danger),
+        "medium" | "normal" => (IconName::Equal, palette.warning),
+        "low" | "minor" => (IconName::ChevronDown, palette.blue),
+        "lowest" | "trivial" => (IconName::ChevronsDown, palette.blue),
+        _ => (IconName::Minus, palette.text_muted),
+    };
+    div().id(("triage-priority", index)).child(icon(glyph, color)).hint(name.to_owned())
+}
+
+fn assignee_icon(issue: &TrackerIssuePreview, index: usize) -> gpui::Stateful<Div> {
+    let cell = div().id(issue_action_id(index, ISSUE_ASSIGNEE_SLUG)).w(px(theme::ISSUE_AVATAR_PX));
+    if let Some(person) = issue.assignees.first() {
+        let name = assignee_label(person);
+        cell.child(avatar(initials(name), theme::ISSUE_AVATAR_PX)).hint(name.to_owned())
+    } else {
+        cell.child(icon(IconName::UserRound, theme::palette().text_muted))
+            .hint(copy::ISSUE_UNASSIGNED)
+    }
+}
+
+pub fn issue_cells(
+    index: usize,
+    issue: &TrackerIssuePreview,
+    reviewed: Option<bool>,
+    pending: bool,
+) -> Div {
+    leading_columns()
+        .child(cell(theme::ICON_MD_PX).children(reviewed.map(|done| {
+            if done {
+                icon(IconName::CheckCheck, theme::palette().success)
+            } else {
+                icon(IconName::RefreshCw, theme::palette().warning)
+            }
+        })))
+        .when(pending, |row| row.child(icon(IconName::Clock, theme::palette().warning)))
+        .child(issue_icon(issue, index))
+        .child(
+            cell(theme::ISSUE_ID_WIDTH_PX)
+                .font_family(theme::MONO_FONT_FAMILY)
+                .child(SharedString::from(issue.issue_id.clone())),
+        )
+        .child(title_cell().child(SharedString::from(issue.summary.clone())))
+        .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state_pill(issue)))
+        .child(cell(theme::CONTROL_H_PX).child(muted_text(story_points(issue).to_owned())))
+        .child(cell(theme::CONTROL_H_PX).child(priority_icon(issue, index)))
+        .child(cell(theme::ISSUE_ASSIGNEE_WIDTH_PX).child(assignee_icon(issue, index)))
 }
 
 pub fn issue_row(
@@ -149,16 +194,7 @@ pub fn issue_row(
     };
     let menu = Rc::clone(on_menu);
     let select = pressable(
-        leading_columns()
-            .child(
-                cell(theme::ISSUE_ID_WIDTH_PX)
-                    .font_family(theme::MONO_FONT_FAMILY)
-                    .child(SharedString::from(issue.issue_id.clone())),
-            )
-            .child(title_cell().child(SharedString::from(issue.summary.clone())))
-            .child(cell(theme::ISSUE_STATE_WIDTH_PX).child(state_pill(issue)))
-            .child(cell(theme::ISSUE_PRIORITY_WIDTH_PX).child(priority_pill(issue)))
-            .child(assignee_cell(index, issue))
+        issue_cells(index, issue, style.reviewed, false)
             .children(style.show_source.then(|| source_cell(source)))
             .child(updated_cell),
         issue_action_id(index, copy::DEPENDENCY_DETAILS),

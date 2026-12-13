@@ -1,6 +1,6 @@
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{IconName, TooltipExt, avatar, icon, markdown_text, press};
+use crate::atoms::{IconName, icon, markdown_text, press};
 use crate::atoms::{
     muted_text, reveal_row, scroll_column, scrolled_rows, secondary_button, section_title,
     virtual_list,
@@ -9,7 +9,7 @@ use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_J, KEY_K, KEY_SLASH, KEY_SPACE, KEY_UP, TRIAGE_INPUT_ID,
 };
 use crate::model::{
-    ReviewTarget, initials,
+    ReviewTarget,
     times::absolute_label,
     triage::{Facet, Filters, resume_after_refresh, story_points},
 };
@@ -18,7 +18,7 @@ use crate::model::{
     times::{epoch_seconds, relative_short},
     triage::{Inbox, field, reviewed},
 };
-use crate::molecules::{DropdownAlign, dropdown_host, menu_row};
+use crate::molecules::{DropdownAlign, dropdown_host, issue_cells, issue_icon, menu_row};
 use crate::{copy, theme};
 use gitvane_core::issue_intake::TriageAction;
 use gitvane_core::repository_pull_requests::TriageLinks;
@@ -57,6 +57,7 @@ pub(super) struct Triage {
     filters: Filters,
     refresh_pending: bool,
     links: Option<TriageLinks>,
+    links_connection: Option<String>,
     links_revision: u64,
     collapsed: std::collections::BTreeSet<&'static str>,
     inbox: Inbox,
@@ -526,7 +527,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn triage_panel(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn saved_query_results(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.triage;
         let inbox = &state.inbox;
         let command = |cx: &Context<Self>, id: &'static str, label: String, key: &'static str| {
@@ -536,12 +537,7 @@ impl RepositoryView {
                 cx.listener(move |this, _, window, cx| this.triage_command(key, window, cx)),
             )
         };
-        let mut bar = h_flex()
-            .flex_wrap()
-            .gap_2()
-            .items_center()
-            .child(section_title(copy::ISSUES_SOURCE_JIRA))
-            .child(command(cx, "triage-back", copy::ISSUES_TITLE.into(), KEY_ESCAPE));
+        let mut bar = h_flex().flex_wrap().gap_2().items_center();
         if let Some(connection) = state.connections.first() {
             bar = bar
                 .child(command(cx, "triage-connection", connection.label.clone(), "t"))
@@ -563,7 +559,7 @@ impl RepositoryView {
                 cx.listener(|_, _, _, cx| cx.emit(RepositoryEvent::OpenAccountSettings)),
             ));
         }
-        let mut panel = v_flex().size_full().gap_2().p_2().child(bar);
+        let mut panel = v_flex().flex_1().min_h_0().gap_2().child(bar);
         if !state.connections.is_empty() {
             panel = panel.child(self.outbox_header(cx));
             if state.queue_open {
@@ -717,29 +713,12 @@ impl RepositoryView {
                     .when(index == inbox.cursor, |row| row.bg(theme::palette().accent_bg.rgba()))
                     .border_b_1()
                     .border_color(rgb(theme::palette().border))
-                    .child(div().w(px(theme::ICON_MD_PX)).flex_none().when(triaged, |el| {
-                        if reviewed(view, issue) {
-                            el.child(icon(IconName::CheckCheck, theme::palette().success))
-                        } else {
-                            el.child(icon(IconName::RefreshCw, theme::palette().warning))
-                        }
-                    }))
-                    .when(pending, |row| row.child(icon(IconName::Clock, theme::palette().warning)))
-                    .child(issue_icon(issue, index))
-                    .child(muted_text(issue.issue_id.clone()).flex_none())
-                    .child(div().flex_1().min_w_0().truncate().child(issue.summary.clone()))
-                    .child(
-                        crate::molecules::state_pill(issue)
-                            .max_w(px(theme::ISSUE_STATE_WIDTH_PX))
-                            .overflow_hidden(),
-                    )
-                    .child(
-                        muted_text(story_points(issue).to_owned())
-                            .w(px(theme::CONTROL_H_PX))
-                            .text_center(),
-                    )
-                    .child(priority_icon(issue, index))
-                    .child(assignee_icon(issue, index))
+                    .child(issue_cells(
+                        index,
+                        issue,
+                        triaged.then(|| reviewed(view, issue)),
+                        pending,
+                    ))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.triage.editor = None;
                         this.triage.inbox.select(index);
@@ -917,45 +896,6 @@ impl RepositoryView {
     }
 }
 
-fn issue_icon(issue: &TrackerIssuePreview, index: usize) -> gpui::Stateful<Div> {
-    let palette = theme::palette();
-    let name = field(&issue.issue_type);
-    let (glyph, color) = match name.to_ascii_lowercase().as_str() {
-        "bug" | "defect" => (IconName::Bug, palette.danger),
-        "task" => (IconName::SquareCheck, palette.blue),
-        "story" | "user story" => (IconName::Bookmark, palette.success),
-        "epic" => (IconName::Zap, palette.accent),
-        "subtask" | "sub-task" => (IconName::ListTree, palette.teal),
-        _ => (IconName::CircleDot, palette.text_muted),
-    };
-    div().id(("triage-type", index)).child(icon(glyph, color)).hint(name.to_owned())
-}
-
-fn priority_icon(issue: &TrackerIssuePreview, index: usize) -> gpui::Stateful<Div> {
-    let palette = theme::palette();
-    let name = field(&issue.priority);
-    let (glyph, color) = match name.to_ascii_lowercase().as_str() {
-        "highest" | "blocker" | "critical" => (IconName::ChevronsUp, palette.danger),
-        "high" | "major" => (IconName::ChevronUp, palette.danger),
-        "medium" | "normal" => (IconName::Equal, palette.warning),
-        "low" | "minor" => (IconName::ChevronDown, palette.blue),
-        "lowest" | "trivial" => (IconName::ChevronsDown, palette.blue),
-        _ => (IconName::Minus, palette.text_muted),
-    };
-    div().id(("triage-priority", index)).child(icon(glyph, color)).hint(name.to_owned())
-}
-
-fn assignee_icon(issue: &TrackerIssuePreview, index: usize) -> gpui::Stateful<Div> {
-    let cell = div().id(("triage-assignee", index)).w(px(theme::ISSUE_AVATAR_PX));
-    if let Some(person) = issue.assignees.first() {
-        let name = assignee_label(person);
-        cell.child(avatar(initials(name), theme::ISSUE_AVATAR_PX)).hint(name.to_owned())
-    } else {
-        cell.child(icon(IconName::UserRound, theme::palette().text_muted))
-            .hint(copy::ISSUE_UNASSIGNED)
-    }
-}
-
 fn property(label: impl Into<gpui::SharedString>, value: impl Into<gpui::SharedString>) -> Div {
     h_flex()
         .items_start()
@@ -967,11 +907,25 @@ fn property(label: impl Into<gpui::SharedString>, value: impl Into<gpui::SharedS
 impl RepositoryView {
     fn load_triage_links(&mut self, cx: &mut Context<Self>) {
         let Some(connection) = self.triage.connections.first() else { return };
-        let work = self.runtime.triage_links(
-            self.path.clone(),
+        self.load_issue_links(
             connection.connection_id.clone(),
             self.triage.connections.len() == 1,
+            cx,
         );
+    }
+
+    pub(super) fn load_issue_links(
+        &mut self,
+        connection_id: String,
+        only_tracker: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.triage.open && self.triage.links_connection.as_ref() == Some(&connection_id) {
+            return;
+        }
+        self.triage.links = None;
+        self.triage.links_connection = Some(connection_id.clone());
+        let work = self.runtime.triage_links(self.path.clone(), connection_id, only_tracker);
         self.triage.links_revision = self.triage.links_revision.wrapping_add(1);
         let revision = self.triage.links_revision;
         let generation = self.triage.generation;
@@ -981,7 +935,10 @@ impl RepositoryView {
             }
             match result {
                 Ok(links) => view.triage.links = links,
-                Err(error) => view.report_read_error(copy::TRIAGE_PR_ERROR, &error, cx),
+                Err(error) => {
+                    view.triage.links_connection = None;
+                    view.report_read_error(copy::TRIAGE_PR_ERROR, &error, cx)
+                }
             }
             cx.notify();
         });
@@ -1013,7 +970,7 @@ impl RepositoryView {
             .when(!closed, |el| el.child(content))
     }
 
-    fn triage_detail(&self, issue: &TrackerIssuePreview, cx: &mut Context<Self>) -> Div {
+    pub(super) fn triage_detail(&self, issue: &TrackerIssuePreview, cx: &mut Context<Self>) -> Div {
         let mut pane = v_flex()
             .gap_2()
             .px_3()
@@ -1057,11 +1014,20 @@ impl RepositoryView {
                     );
                 }
                 let id = attachment.id.clone();
+                let connection_id = issue.connection_id.clone();
                 files = files.child(file.child(secondary_button(
                     ("jira-attachment", i),
                     copy::attachment_label(&attachment.filename, attachment.size),
                     cx.listener(move |this, _, _, cx| {
-                        let Some(connection) = this.triage.connections.first() else { return };
+                        let Some(connection) = this
+                            .triage
+                            .connections
+                            .iter()
+                            .find(|c| c.connection_id == connection_id)
+                            .or_else(|| this.issues.tracker_connection(&connection_id))
+                        else {
+                            return;
+                        };
                         match providers::jira::attachment_url(connection, &id) {
                             Ok(url) => cx.open_url(&url),
                             Err(error) => {
@@ -1087,7 +1053,8 @@ impl RepositoryView {
             }));
             pane = pane.child(self.triage_section(copy::TRIAGE_LINKS, links, cx));
         }
-        if let Some(links) = &self.triage.links
+        if self.triage.links_connection.as_ref() == Some(&issue.connection_id)
+            && let Some(links) = &self.triage.links
             && let Some(numbers) = links.links.get(&issue.issue_id)
         {
             let mut prs = v_flex().gap_1();

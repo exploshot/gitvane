@@ -119,7 +119,11 @@ pub const ISSUES_COLUMN_PRIORITY: &str = "Priority";
 pub const ISSUES_COLUMN_ASSIGNEE: &str = "Assignee";
 pub const ISSUES_COLUMN_SOURCE: &str = "Source";
 pub const ISSUES_COLUMN_UPDATED: &str = "Updated";
-pub const ISSUES_SHORTCUT_HINT: &str = "\u{2191}/\u{2193} select \u{b7} Enter details";
+pub const ISSUES_SAVED_QUERIES: &str = "Saved JQL · T";
+pub const ISSUES_CACHED: &str = "Showing local issues";
+pub const ISSUES_CACHE_READ_FAILED: &str = "Could not read local issues";
+pub const ISSUES_MARK_FAILED: &str = "Could not save local triage mark";
+pub const ISSUES_SHORTCUT_HINT: &str = "\u{2191}/\u{2193} select \u{b7} Enter details    Space Triage & advance    U Unmark    H Hide triaged    R Refresh";
 pub const ISSUE_NO_PRIORITY: &str = "No priority";
 pub const ISSUE_MORE_ACTIONS: &str = "Issue actions";
 pub const ISSUE_DESCRIPTION_JOB: &str = "Loading issue description";
@@ -282,3 +286,6 @@ pub fn triage_limited(loaded: usize) -> String {
     format!("Showing the first {loaded} issues. More match this filter.")
 }
 pub const TRIAGE_CUSTOM_LIMIT: &str = "Set limit…";
+
+pub const ISSUES_POINTS_SHORT: &str = "Pts";
+pub const ISSUES_PRIORITY_SHORT: &str = "Pri";

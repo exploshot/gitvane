@@ -319,10 +319,17 @@ pub struct TriageLinks {
     pub titles: BTreeMap<u64, String>,
 }
 
-pub async fn triage_links(
+pub(crate) struct CachedRepository {
+    pub repository: ProviderRepository,
+    pub kind: ProviderKind,
+    pub account: String,
+    pub id: store::RecordId,
+}
+
+pub(crate) async fn cached_repository(
     environment: &ProviderEnvironment,
     path: PathBuf,
-) -> Result<Option<TriageLinks>> {
+) -> Result<Option<CachedRepository>> {
     let store = environment.store();
     let discovery = local_discovery(path).await?;
     let ForwardRepositoryLinkResolution::Resolved { repository: linked } =
@@ -347,12 +354,28 @@ pub async fn triage_links(
         environment.provider().review_capture_connection(&account.connection_id).await?;
     let repository =
         read_only_repository(&connection.account, cached.remote_repository_id, cached.full_path);
-    let links = store
-        .repository_issue_links(linked.provider_account_id, repository.remote_id.clone())
-        .await?;
+    Ok(Some(CachedRepository {
+        repository,
+        kind: account.kind,
+        account: linked.provider_account_id,
+        id: cached.id,
+    }))
+}
+
+pub async fn triage_links(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<Option<TriageLinks>> {
+    let Some(CachedRepository { repository, kind, account, id }) =
+        cached_repository(environment, path).await?
+    else {
+        return Ok(None);
+    };
+    let store = environment.store();
+    let links = store.repository_issue_links(account, repository.remote_id.clone()).await?;
     let numbers = links.values().flatten().copied().collect();
-    let titles = store.pull_request_titles_by_number(cached.id, numbers).await?;
-    Ok(Some(TriageLinks { repository, kind: account.kind, links, titles }))
+    let titles = store.pull_request_titles_by_number(id, numbers).await?;
+    Ok(Some(TriageLinks { repository, kind, links, titles }))
 }
 
 async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {

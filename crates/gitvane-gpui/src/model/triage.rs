@@ -27,7 +27,7 @@ pub fn field(value: &Option<TrackerField>) -> &str {
     value.as_ref().map_or("", |field| field.name.as_str())
 }
 
-fn searchable(issue: &TrackerIssuePreview) -> String {
+pub(super) fn searchable(issue: &TrackerIssuePreview) -> String {
     let mut parts = vec![
         issue.issue_id.as_str(),
         &issue.summary,

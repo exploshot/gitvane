@@ -26,7 +26,8 @@ use gitvane_core::dependency_local::{
 use gitvane_core::dependency_policy::{self, read as read_policies};
 use gitvane_core::flow_start;
 use gitvane_core::issue_intake::{
-    IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
+    IssueCursor, IssueIntake, IssueListing, IssueMarks, IssueScope, cached_provider_issue_page,
+    read_tracker_bindings, refresh_provider_issue_page,
 };
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::model_providers;
@@ -37,7 +38,7 @@ use gitvane_core::outbox_provider::replay_repository_outbox;
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
-    get_provider_reference_impl, get_provider_review_overview_impl, list_provider_issues_impl,
+    get_provider_reference_impl, get_provider_review_overview_impl,
     load_provider_review_comments_impl, load_provider_review_events_impl,
     open_provider_review_impl, page_cursor, provider_issue_browser_url_impl, repository_identity,
     run_provider_pull_request_action_impl, submit_provider_review_impl,
@@ -1240,6 +1241,21 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn cached_provider_issue_page(
+        &self,
+        path: PathBuf,
+        cursor: Option<String>,
+        state: ProviderIssueState,
+    ) -> RuntimeFuture<Option<(ProviderRepository, ProviderIssuePage, ProviderKind)>> {
+        let providers = self.providers.clone();
+        run_on(&self.handle, async move {
+            let Some(providers) = providers.filter(|_| !is_remote_path(&path)) else {
+                return Ok(None);
+            };
+            cached_provider_issue_page(&providers.environment, path, cursor, state).await
+        })
+    }
+
     pub fn provider_issue_page(
         &self,
         repository: ProviderRepository,
@@ -1248,9 +1264,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<ProviderIssuePage> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            let environment = providers?.environment;
-            list_provider_issues_impl(environment.provider().as_ref(), repository, cursor, state)
-                .await
+            refresh_provider_issue_page(&providers?.environment, repository, cursor, state).await
         })
     }
 
@@ -1847,6 +1861,47 @@ impl RepositoryRuntime {
         self.issues
             .clone()
             .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn issue_marks(&self, path: PathBuf) -> RuntimeFuture<IssueMarks> {
+        let issues = self.issue_intake();
+        let providers = self.providers.clone().filter(|_| !is_remote_path(&path));
+        run_on(&self.handle, async move {
+            let environment = providers.as_ref().map(|provider| provider.environment.as_ref());
+            issues?.issue_marks(path_text(&path)?, environment).await
+        })
+    }
+
+    pub fn mark_issue(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        key: String,
+        observed_update: Option<i64>,
+    ) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        let providers = self.providers.clone().filter(|_| !is_remote_path(&path));
+        run_on(&self.handle, async move {
+            let environment = providers.as_ref().map(|provider| provider.environment.as_ref());
+            issues?
+                .mark_issue(path_text(&path)?, environment, connection_id, key, observed_update)
+                .await
+        })
+    }
+
+    pub fn cached_issue_listing(
+        &self,
+        path: PathBuf,
+        scope: IssueScope,
+        cursor: IssueCursor,
+    ) -> RuntimeFuture<Option<IssueListing>> {
+        let issues = self.issue_intake();
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let configured = tracker_bindings(&session, &issues, &path).await?;
+            issues.cached_list(path_text(&path)?, scope, &cursor, configured).await
+        })
     }
 
     pub fn issue_listing(

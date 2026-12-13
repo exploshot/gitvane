@@ -77,6 +77,7 @@ mod dependency_policy;
 mod error_tests;
 mod gitlab_review_lock;
 mod history_size_cache;
+pub mod issue_cache;
 pub mod jira_triage;
 mod job_sequence_ledger;
 pub mod lease_ledger;

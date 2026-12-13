@@ -116,11 +116,13 @@ pub(crate) fn clear(
             JiraQueue { revision: next_revision(previous.revision)?, ..JiraQueue::default() };
         writes.put_if(&JIRA_QUEUE, &key, version, &empty)?;
     }
+    crate::issue_cache::clear_marks(writes, id)?;
     clear_views(writes, id)
 }
 
 pub(crate) fn clear_views(writes: &mut WriteSet, id: &str) -> Result<()> {
     let prefix = RecordKey::new().text(id);
+    crate::issue_cache::clear_pages(writes, id)?;
     writes.delete_prefix(&JIRA_PROGRESS, &prefix)?;
     writes.delete_prefix(&JIRA_ISSUES, &prefix)
 }
@@ -136,7 +138,8 @@ async fn access<T: Send + 'static>(
         let stale = || store_failure(OPERATION, JIRA_PROGRESS.name(), STALE);
         #[cfg(unix)]
         let (version, _credentials, _data) =
-            crate::tracker_preview_version::lock_version(&store, id)?.ok_or_else(stale)?;
+            crate::tracker_preview_version::lock_version(store.database_path(), id)?
+                .ok_or_else(stale)?;
         #[cfg(not(unix))]
         let version = crate::tracker_preview_version(&store, id)?.ok_or_else(stale)?;
         if expected.is_some_and(|prior| prior != version)

@@ -51,19 +51,19 @@ pub fn tracker_preview_version(
     store: &SqlStore,
     connection_id: &str,
 ) -> Result<Option<TrackerPreviewVersion>> {
-    Ok(lock_version(store, connection_id)?.map(|(version, _, _)| version))
+    Ok(lock_version(store.database_path(), connection_id)?.map(|(version, _, _)| version))
 }
 
 #[cfg(unix)]
 pub(crate) fn lock_version(
-    store: &SqlStore,
+    path: &std::path::Path,
     connection_id: &str,
 ) -> Result<Option<(TrackerPreviewVersion, File, File)>> {
     crate::issue_tracker::validate_id(connection_id)?;
-    let Some(mut credentials) = try_shared(store, connection_id, CREDENTIAL_NAMESPACE)? else {
+    let Some(mut credentials) = try_shared(path, connection_id, CREDENTIAL_NAMESPACE)? else {
         return Ok(None);
     };
-    let Some(mut data) = try_shared(store, DATA_OWNER, DATA_NAMESPACE)? else {
+    let Some(mut data) = try_shared(path, DATA_OWNER, DATA_NAMESPACE)? else {
         return Ok(None);
     };
     let version = TrackerPreviewVersion {
@@ -141,11 +141,15 @@ pub(crate) fn begin_data_update(_: &SqlStore, _: &str) -> Result<TrackerDataUpda
 }
 
 #[cfg(unix)]
-fn try_shared(store: &SqlStore, connection_id: &str, namespace: &str) -> Result<Option<File>> {
+fn try_shared(
+    path: &std::path::Path,
+    connection_id: &str,
+    namespace: &str,
+) -> Result<Option<File>> {
     use rustix::fs::{FlockOperation, flock};
 
     let file = crate::sidecar_lock::open(
-        store.database_path(),
+        path,
         namespace,
         connection_id,
         VERSION_OPERATION,

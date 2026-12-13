@@ -271,6 +271,17 @@ struct DirectoryPin {
     _directory: std::fs::File,
 }
 
+#[cfg(unix)]
+pub(crate) fn with_repository_key<T>(
+    path: &Path,
+    work: impl FnOnce(&str) -> Result<T>,
+) -> Result<T> {
+    let repository = PinnedRepository::open(path)?;
+    let result = work(&repository.key)?;
+    repository.checkpoint()?;
+    Ok(result)
+}
+
 struct PinnedRepository {
     key: String,
     path: String,

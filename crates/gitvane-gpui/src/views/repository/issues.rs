@@ -16,17 +16,17 @@ use crate::atoms::{reveal_row, scrolled_rows, viewport_rows};
 use crate::copy;
 use crate::element_ids::{
     ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
-    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
+    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID, KEY_J, KEY_K, KEY_SPACE,
 };
 use crate::jobs::{is_endpoint_unsupported, is_user_cancelled, retry_superseded};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail, is_browsable,
-    near_end,
+    CardKey, CardMove, IssueTarget, IssuesAction, IssuesBody, IssuesModel, failure_detail,
+    is_browsable, near_end,
 };
 use crate::organisms::{
     CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
-    issues_panel,
+    issue_sources, issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::{ISSUES_LIST_CONTEXT, IssueOpenInProvider, IssueStartWork};
@@ -58,7 +58,14 @@ impl RepositoryView {
                 }
             }
             IssuesAction::SetSort(sort) => self.issues.set_sort(sort),
-            IssuesAction::SetSource(Some(crate::model::IssueOrigin::Jira)) => self.open_jira(cx),
+            IssuesAction::SavedQueries => self.open_jira(cx),
+            IssuesAction::ToggleReviewed => self.issues.hide_reviewed = !self.issues.hide_reviewed,
+            IssuesAction::Review(done) => self.review_issue(done, cx),
+            IssuesAction::SetSource(source) if self.triage.open => {
+                self.triage.close();
+                self.issues.set_source(source);
+                self.refresh_issues(cx);
+            }
             IssuesAction::SetSource(source) if source != self.issues.source() => {
                 self.issues.set_source(source);
                 if let Some((generation, cursor)) = self.issues.begin_provider() {
@@ -72,6 +79,13 @@ impl RepositoryView {
             IssuesAction::SetSource(_) | IssuesAction::SetScope(_) => {}
             IssuesAction::SelectIssue(index) => {
                 self.issue_card.dismiss();
+                if let Some(target) = self.issues.target(index)
+                    && self.issues.tracker_connection(&target.connection_id).is_some_and(
+                        |connection| connection.source == shared_types::TrackerSource::Jira,
+                    )
+                {
+                    self.load_issue_links(target.connection_id, false, cx);
+                }
                 if let Some((generation, target)) = self.issues.select(index) {
                     self.load_issue_description(generation, target, cx);
                 }
@@ -213,6 +227,21 @@ impl RepositoryView {
     pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
         self.issue_pill.refresh();
         self.sync_issue_branches();
+        let marks = self.issues.begin_marks();
+        self.spawn_tracked(
+            None,
+            self.runtime.issue_marks(self.path.clone()),
+            cx,
+            move |view, outcome, cx| {
+                match outcome {
+                    Ok(values) => view.issues.apply_marks(marks, values),
+                    Err(error) => {
+                        view.report_read_error(copy::ISSUES_CACHE_READ_FAILED, &error, cx)
+                    }
+                }
+                cx.notify();
+            },
+        );
         let generation = self.issues.begin_refresh();
         self.load_issues(generation, IssueCursor::new(), cx);
         if let Some((generation, cursor)) = self.issues.begin_provider() {
@@ -236,7 +265,29 @@ impl RepositoryView {
             (Some(cursor), Some(repository)) => {
                 self.read_provider_page(generation, repository, Some(cursor), cx);
             }
-            _ => self.resolve_provider(generation, cx),
+            _ => {
+                let read = self.runtime.cached_provider_issue_page(
+                    self.path.clone(),
+                    None,
+                    self.issues.provider_state(),
+                );
+                self.spawn_tracked(None, read, cx, move |view, outcome, cx| {
+                    if !view.issues.provider_current(generation) {
+                        return;
+                    }
+                    match outcome {
+                        Ok(Some((repository, page, kind))) => {
+                            view.issues.seed_provider(generation, repository, page, kind)
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            view.report_read_error(copy::ISSUES_CACHE_READ_FAILED, &error, cx)
+                        }
+                    }
+                    view.resolve_provider(generation, cx);
+                    cx.notify();
+                });
+            }
         }
     }
 
@@ -305,12 +356,48 @@ impl RepositoryView {
         if is_endpoint_unsupported(error) {
             self.issues.mark_unavailable();
         }
+        if self.issues.provider_current(generation)
+            && matches!(
+                error,
+                Error::Authentication { .. }
+                    | Error::ProviderPermissionDenied { .. }
+                    | Error::ProviderResponse { status_code: 401 | 403, .. }
+            )
+        {
+            self.issues.apply_provider(generation, None, false);
+        }
         if self.issues.apply_provider_failed(generation, is_user_cancelled(error)) {
             self.report_read_error(summary, error, cx);
         }
     }
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
+        if !cursor.is_empty() {
+            self.fetch_issue_page(generation, cursor, cx);
+            return;
+        }
+        let read = self.runtime.cached_issue_listing(
+            self.path.clone(),
+            self.issues.scope(),
+            cursor.clone(),
+        );
+        self.spawn_tracked(None, read, cx, move |view, outcome, cx| {
+            if !view.issues.tracker_current(generation) {
+                return;
+            }
+            match outcome {
+                Ok(Some(listing)) => {
+                    view.issues.seed_tracker(generation, listing);
+                }
+                Ok(None) => {}
+                Err(error) => view.report_read_error(copy::ISSUES_CACHE_READ_FAILED, &error, cx),
+            }
+            view.fetch_issue_page(generation, cursor, cx);
+            cx.notify();
+        });
+    }
+
+    fn fetch_issue_page(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
         let appended = !cursor.is_empty();
         let scope = self.issues.scope();
         let runtime = self.runtime.clone();
@@ -479,9 +566,15 @@ impl RepositoryView {
     }
 
     pub(super) fn issues_panel(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
-        if self.triage.open {
-            return self.triage_panel(cx);
-        }
+        let results = if self.triage.open {
+            self.saved_query_results(cx)
+        } else {
+            self.repository_issue_results(branches, cx)
+        };
+        issue_sources(self.issues.source(), self.triage.open, &self.issues_handler(cx), results)
+    }
+
+    fn repository_issue_results(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
         let body = self.issues.body();
         let input = self.search_field(if matches!(body, IssuesBody::Unlinked(_)) {
             ISSUES_PREFIX_INPUT_ID
@@ -503,7 +596,13 @@ impl RepositoryView {
             states: self.issues.offered_states(),
             state: self.issues.state(),
             sort: self.issues.sort(),
-            source: self.issues.source(),
+            cached: self.issues.cached_provider || self.issues.cached_tracker,
+            hide_reviewed: self.issues.hide_reviewed,
+            review: self
+                .issues
+                .cursor_index()
+                .and_then(|i| visible.get(i))
+                .map(|issue| self.issues.reviewed(issue) == Some(true)),
             scope: self.issues.filter(),
             input,
             list: self.issues_list(cx),
@@ -521,6 +620,7 @@ impl RepositoryView {
                 issue,
                 transitions: self.issues.transitions(),
                 chosen_transition: self.issues.transition_choice(),
+                rich: view.jira.then(|| self.triage_detail(issue, cx)),
                 jira,
             }),
         };
@@ -530,6 +630,48 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
         });
         issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
+    }
+
+    fn review_issue(&mut self, done: bool, cx: &mut Context<Self>) {
+        let Some(index) = self.issues.cursor_index() else { return };
+        let Some(target) = self.issues.target(index) else { return };
+        let stamp = if done {
+            let Some(updated) =
+                self.issues.visible().get(index).map(|issue| issue.updated_at_millis)
+            else {
+                return;
+            };
+            Some(updated.map_or(i64::MIN, |time| time))
+        } else {
+            None
+        };
+        let save = self.runtime.mark_issue(
+            self.path.clone(),
+            target.connection_id.clone(),
+            target.issue_id.clone(),
+            stamp,
+        );
+        self.spawn_tracked(None, save, cx, move |view, result, cx| {
+            match result {
+                Err(error) => view.report_operation_error(copy::ISSUES_MARK_FAILED, &error, cx),
+                Ok(()) => {
+                    let advance = done
+                        && view.issues.cursor_index().and_then(|i| view.issues.target(i)).as_ref()
+                            == Some(&target);
+                    let next =
+                        view.issues.position_of(&target).and_then(|i| view.issues.target(i + 1));
+                    view.issues.apply_mark(target, stamp);
+                    if advance
+                        && view.issues.can_follow_cursor()
+                        && let Some(i) = next.and_then(|key| view.issues.position_of(&key))
+                    {
+                        reveal_row(&view.issues_scroll, i, theme::ROW_H_PX);
+                        view.issues_action(IssuesAction::SelectIssue(i), cx);
+                    }
+                }
+            }
+            cx.notify();
+        });
     }
 
     fn issues_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -549,12 +691,22 @@ impl RepositoryView {
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "t" && event.keystroke.modifiers == Default::default() {
-                    cx.stop_propagation();
-                    this.open_jira(cx);
-                } else {
-                    this.issues_key(event, cx);
+                if event.keystroke.modifiers == Default::default() {
+                    let action = match event.keystroke.key.as_str() {
+                        "t" => Some(IssuesAction::SavedQueries),
+                        "r" => Some(IssuesAction::Refresh),
+                        "h" => Some(IssuesAction::ToggleReviewed),
+                        KEY_SPACE => Some(IssuesAction::Review(true)),
+                        "u" => Some(IssuesAction::Review(false)),
+                        _ => None,
+                    };
+                    if let Some(action) = action {
+                        cx.stop_propagation();
+                        this.issues_action(action, cx);
+                        return;
+                    }
                 }
+                this.issues_key(event, cx);
             }))
     }
 
@@ -565,12 +717,24 @@ impl RepositoryView {
     }
 
     fn issues_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        match CardKey::of(&event.keystroke) {
+        let key =
+            match (event.keystroke.modifiers == Default::default(), event.keystroke.key.as_str()) {
+                (true, KEY_J) => Some(CardKey::Move(CardMove::Next)),
+                (true, KEY_K) => Some(CardKey::Move(CardMove::Previous)),
+                _ => CardKey::of(&event.keystroke),
+            };
+        match key {
             Some(CardKey::Move(movement)) => {
                 self.issue_card.dismiss();
                 self.issues.move_cursor(movement);
                 if let Some(index) = self.issues.cursor_index() {
                     reveal_row(&self.issues_scroll, index, theme::ROW_H_PX);
+                    if self.issues.selected().is_some()
+                        && self.issues.can_follow_cursor()
+                        && self.issues.selected_index() != Some(index)
+                    {
+                        self.issues_action(IssuesAction::SelectIssue(index), cx);
+                    }
                 }
                 cx.notify();
             }

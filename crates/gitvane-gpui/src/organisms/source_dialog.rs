@@ -1,11 +1,12 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
+use gpui_component::scroll::Scrollable;
 
 use shared_types::remote_connect::RemoteDirectoryEntry;
 
 use crate::atoms::{
-    ActionHandler, FocusRing, action_click, dialog_panel, edit_action, press, secondary_button,
-    section_title, text_input,
+    ActionHandler, FocusRing, ScrollRegion, action_click, dialog_panel, edit_action, press,
+    secondary_button, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -50,13 +51,12 @@ fn list_row(
         .into_any_element()
 }
 
-fn list(rows: Vec<AnyElement>) -> Stateful<Div> {
+fn list(rows: Vec<AnyElement>) -> Scrollable<Div> {
     div()
-        .id(SOURCE_LIST_ID)
         .flex()
         .flex_col()
         .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
-        .overflow_y_scroll()
+        .scroll_y_fit(SOURCE_LIST_ID)
         .children(rows)
 }
 

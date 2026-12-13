@@ -1,12 +1,13 @@
 use super::discard_confirmation;
 use gpui::prelude::*;
-use gpui::{Div, ScrollHandle, SharedString, div, px};
+use gpui::{Div, ElementId, ScrollHandle, SharedString, div, px};
 use shared_types::RebaseAction;
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, TextInput, action_click, badge, button, edit_action,
-    muted_text, press, press_if, secondary_button, section_title, text_action, text_input,
+    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, TextInput, action_click, badge, button,
+    edit_action, muted_text, press, press_if, scrollbar_frame, secondary_button, section_title,
+    text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -20,10 +21,10 @@ use crate::element_ids::{
     OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID, REBASE_BUILD_ID,
     REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR,
     REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACE_ID, REBASE_REPLACEMENT_SELECTOR,
-    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION,
-    UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_pane_id,
-    integration_choice_id, operation_button_id, recovery_abort_id, recovery_close_id,
-    recovery_continue_id, session_resume_id,
+    REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SCROLL_FRAME_SUFFIX, SESSIONS_PANEL_SELECTOR,
+    UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
+    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    recovery_abort_id, recovery_close_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState,
@@ -129,11 +130,10 @@ fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<Operation
         .gap_1()
         .child(
             div()
-                .id(INTEGRATION_COMMITS_ID)
                 .flex()
                 .flex_col()
                 .max_h(px(theme::INTEGRATION_COMMITS_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
+                .scroll_y_fit(INTEGRATION_COMMITS_ID)
                 .children(
                     dialog
                         .moved_commits()
@@ -467,14 +467,17 @@ pub fn conflicts_panel(
         .child(div().flex().gap_2().child(files).child(panes))
         .child(hunk_navigation(selected, on_action))
         .children(selected.editor.as_ref().map(|editor| {
-            div()
-                .id(CONFLICT_HUNK_LIST_ID)
-                .flex()
-                .flex_col()
-                .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
-                .track_scroll(hunk_scroll)
-                .children(hunk_rows(editor, selected.hunk_cursor(), on_action))
+            scrollbar_frame(
+                (ElementId::from(CONFLICT_HUNK_LIST_ID), SCROLL_FRAME_SUFFIX),
+                hunk_scroll,
+                div().id(CONFLICT_HUNK_LIST_ID).flex().flex_col().children(hunk_rows(
+                    editor,
+                    selected.hunk_cursor(),
+                    on_action,
+                )),
+            )
+            .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
+            .flex_none()
         }))
         .child(
             div()

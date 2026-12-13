@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, badge, button, muted_text, press, section_title,
-    text_action,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, badge, button, muted_text, press,
+    section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -118,10 +118,9 @@ pub fn flow_side_panel(
         press(action_click(on_action, FlowAction::ToggleInspector)),
     );
     let scrolled = div()
-        .id(FLOW_PANEL_SELECTOR)
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_y(FLOW_PANEL_SELECTOR)
         .p(px(theme::SPACE_16_PX))
         .child(body)
         .into_any_element();

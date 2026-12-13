@@ -6,6 +6,8 @@ use gpui::{
     div, point, px, rgb,
 };
 
+use crate::atoms::scroll_area::scrollbar_frame;
+use crate::element_ids::SCROLL_FRAME_SUFFIX;
 use crate::model::{HOffset, RowHeights, WrappedText};
 use crate::theme;
 
@@ -96,12 +98,10 @@ pub fn flow_list(
     let before = heights.offset_of(window.start);
     let after = heights.total_px() - heights.offset_of(window.end);
     let first = window.start;
+    let id = id.into();
+    let frame_id = (id.clone(), SCROLL_FRAME_SUFFIX);
     let list = div()
         .id(id)
-        .track_scroll(handle)
-        .overflow_y_scroll()
-        .flex_1()
-        .min_h_0()
         .flex()
         .flex_col()
         .child(spacer(before))
@@ -109,7 +109,7 @@ pub fn flow_list(
             div().flex_none().h(px(heights.height_of(first + position))).child(row)
         }))
         .child(spacer(after));
-    match hscroll {
+    let list = match hscroll {
         Some(HScroll { offset, max_px }) => {
             let offset = offset.clone();
             list.restrict_scroll_to_axis().on_scroll(move |event, window, _| {
@@ -120,5 +120,6 @@ pub fn flow_list(
             })
         }
         None => list,
-    }
+    };
+    scrollbar_frame(frame_id, handle, list)
 }

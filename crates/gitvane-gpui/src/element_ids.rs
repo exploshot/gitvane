@@ -287,6 +287,10 @@ pub fn tab_restoring_selector(index: usize) -> String {
 pub const PR_EMPTY_SELECTOR: &str = "pull-request-empty";
 pub const PR_BROWSER_LIST_ID: &str = "pr-browser-list";
 pub const SCROLLBAR_SUFFIX: &str = "scrollbar";
+pub const SCROLL_FRAME_SUFFIX: &str = "scroll-frame";
+pub const TOAST_SCROLL_ID: &str = "toast-scroll";
+pub const MANAGEMENT_OVERLAY_SCROLL_ID: &str = "management-overlay-scroll";
+pub const CONTEXT_MENU_SCROLL_ID: &str = "context-menu-scroll";
 pub const SCROLLBAR_OVERLAY_SELECTOR: &str = "scrollbar-overlay";
 pub const PR_BROWSER_ID: &str = "pull-request-browser";
 pub const PR_SEARCH_ID: &str = "pull-request-search";

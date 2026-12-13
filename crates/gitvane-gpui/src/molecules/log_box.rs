@@ -18,7 +18,6 @@ pub fn log_box(
         .debug_selector(move || selector.to_owned())
         .flex()
         .flex_col()
-        .overflow_y_scroll()
         .p_2()
         .radius_md()
         .bg(rgb(theme::palette().surface))

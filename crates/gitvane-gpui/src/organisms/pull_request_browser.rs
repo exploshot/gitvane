@@ -105,8 +105,6 @@ pub fn pull_request_browser(
     let shown = visible(&entries, row_px, -f32::from(scroll.offset().y), viewport_px);
     let list = div()
         .id(PR_BROWSER_LIST_ID)
-        .track_scroll(scroll)
-        .overflow_y_scroll()
         .flex()
         .flex_col()
         .child(div().flex_none().h(px(shown.before_px)))

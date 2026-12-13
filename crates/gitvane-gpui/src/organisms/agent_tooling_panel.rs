@@ -7,8 +7,8 @@ use shared_types::agent_tooling::{
 
 use super::consequence_confirmation;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, meta_text, muted_text,
-    press_if, skeleton_block, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button, meta_text,
+    muted_text, press_if, skeleton_block, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -153,10 +153,9 @@ fn grant_section(model: &AgentChannelsModel, on_action: &Handler) -> Div {
 
 pub fn agent_tooling_panel(model: &AgentChannelsModel, on_action: &Handler) -> AnyElement {
     let panel = v_flex()
-        .id(AGENT_TOOLING_PANEL_SELECTOR)
         .debug_selector(|| AGENT_TOOLING_PANEL_SELECTOR.to_owned())
         .size_full()
-        .overflow_y_scroll()
+        .scroll_y(AGENT_TOOLING_PANEL_SELECTOR)
         .p_3()
         .gap_3();
     let tooling = model.tooling.ready();

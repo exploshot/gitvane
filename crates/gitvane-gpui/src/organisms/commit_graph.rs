@@ -9,8 +9,7 @@ use gpui::{
 };
 use workspace_runtime::graph_rows::RowRail;
 
-use crate::atoms::ClickHandler;
-use crate::atoms::{scrolled_rows, virtual_list};
+use crate::atoms::{ClickHandler, ScrollRegion, scrolled_rows, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
@@ -111,12 +110,11 @@ fn ref_menu(
         ref_menu_row(entry, props.open_pending, props.menu_highlight == Some(index), handler)
     });
     div()
-        .id(GRAPH_MENU_ID)
         .debug_selector(|| GRAPH_MENU_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-        .overflow_y_scroll()
+        .scroll_y_fit(GRAPH_MENU_ID)
         .children(rows)
         .into_any_element()
 }

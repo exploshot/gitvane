@@ -8,9 +8,9 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconButtonKind, IconName, MouseDownHandler,
-    SurfaceVariant, TextEditHandler, TooltipExt, avatar, badge, button, count_badge, heading,
-    icon_button, inline_row, input_field, meta_text, muted_text, press, press_if, secondary_button,
-    skeleton_line, surface, text_input, toggle, value_slider,
+    ScrollRegion, SurfaceVariant, TextEditHandler, TooltipExt, avatar, badge, button, count_badge,
+    heading, icon_button, inline_row, input_field, meta_text, muted_text, press, press_if,
+    secondary_button, skeleton_line, surface, text_input, toggle, value_slider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -407,7 +407,7 @@ fn work_queue(view: &MultiplanAnalysisView, tab: &MultiplanTab, on: &Act) -> Div
                 copy::MULTIPLAN_NO_MATCH
             })
         }))
-        .child(v_flex().id(MULTIPLAN_QUEUE_LIST_ID).flex_1().gap_3().overflow_y_scroll().children(
+        .child(v_flex().flex_1().gap_3().scroll_y(MULTIPLAN_QUEUE_LIST_ID).children(
             queue.groups.into_iter().map(|group| {
                 v_flex()
                     .gap_1()

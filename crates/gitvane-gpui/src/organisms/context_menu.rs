@@ -6,14 +6,14 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_click, press, secondary_button, section_title, surface,
-    text_action,
+    ActionHandler, ScrollRegion, SurfaceVariant, action_click, press, secondary_button,
+    section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    CONTEXT_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_MENU_SELECTOR, CONTEXT_PROMPT_CANCEL_ID,
-    CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE,
-    KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
+    CONTEXT_CONFIRMATION, CONTEXT_MENU_ID, CONTEXT_MENU_SCROLL_ID, CONTEXT_MENU_SELECTOR,
+    CONTEXT_PROMPT_CANCEL_ID, CONTEXT_PROMPT_SELECTOR, CONTEXT_PROMPT_SUBMIT_ID, KEY_DOWN, KEY_END,
+    KEY_ENTER, KEY_ESCAPE, KEY_HOME, KEY_UP, context_item_id, context_mainline_id,
 };
 use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirmation, Picker};
 use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
@@ -172,8 +172,6 @@ pub fn context_menu(
                 .debug_selector(|| CONTEXT_MENU_SELECTOR.to_owned())
                 .occlude()
                 .w(px(theme::CONTEXT_MENU_WIDTH_PX))
-                .max_h(props.max_height)
-                .overflow_y_scroll()
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))
                 .when(navigable, |menu| {
                     menu.trap_focus(props.focus).on_key_down(move |event, _, cx| {
@@ -183,7 +181,9 @@ pub fn context_menu(
                         }
                     })
                 })
-                .child(body),
+                .child(
+                    div().max_h(props.max_height).scroll_y_fit(CONTEXT_MENU_SCROLL_ID).child(body),
+                ),
         ),
     )
     .with_priority(1)

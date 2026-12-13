@@ -3,7 +3,9 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, icon_sized, press, pressable, secondary_button};
+use crate::atoms::{
+    IconName, IconSize, ScrollRegion, icon_sized, press, pressable, secondary_button,
+};
 use crate::copy;
 use crate::element_ids::{
     MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, toast_card_id, toast_details_id,
@@ -76,11 +78,10 @@ fn technical_details(
         )
         .children(props.details_open.then(|| {
             message_detail(text)
-                .id((TOAST_DETAILS_TEXT_ID, props.id as usize))
                 .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
                 .mt(px(theme::SPACE_8_PX))
                 .max_h(px(props.details_max_height_px))
-                .overflow_y_scroll()
+                .scroll_y_fit((TOAST_DETAILS_TEXT_ID, props.id as usize))
         }))
         .into_any_element()
 }

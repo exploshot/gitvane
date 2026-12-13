@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px};
 
 use super::panel_header::panel_frame;
-use crate::atoms::{muted_text, section_title};
+use crate::atoms::{ScrollRegion, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{OWNERSHIP_LIST_ID, OWNERSHIP_NOTICE_SELECTOR, OWNERSHIP_PANEL_SELECTOR};
 use crate::model::{OwnershipLine, OwnershipRows};
@@ -32,9 +32,8 @@ pub fn ownership_section(rows: &OwnershipRows) -> Option<Div> {
                 .into_any_element()
         }
         OwnershipRows::Gaps(lines) => div()
-            .id(OWNERSHIP_LIST_ID)
             .max_h(px(theme::OWNERSHIP_LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
+            .scroll_y_fit(OWNERSHIP_LIST_ID)
             .flex()
             .flex_col()
             .children(lines.iter().map(ownership_line))

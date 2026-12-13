@@ -1,14 +1,14 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Stateful, Window, div, px};
+use gpui::{AnyElement, App, ClickEvent, Div, SharedString, Window, div, px};
 
 use super::provider_review::{
     ReviewGutters, action_button as header_action, action_group, grouped_actions, loading_panes,
     pane, review_frame, review_header, skeleton_column, unavailable_body,
 };
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, SurfaceVariant, action_click,
-    badge, button, edit_action, muted_text, press, press_if, pressable, section_title, surface,
-    text_action, text_input,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, IconName, ScrollRegion, SurfaceVariant,
+    action_click, badge, button, edit_action, muted_text, press, press_if, pressable,
+    section_title, surface, text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -34,6 +34,7 @@ use crate::molecules::{
 use crate::organisms::discard_confirmation;
 use crate::theme;
 use gpui_base::v_flex;
+use gpui_component::scroll::Scrollable;
 
 pub type LocalReviewHandler = ActionHandler<LocalReviewAction>;
 
@@ -484,13 +485,12 @@ fn tree(
         }))
 }
 
-fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) -> Stateful<Div> {
+fn side(view: &LocalReviewView<'_>, width: f32, on_action: &LocalReviewHandler) -> Scrollable<Div> {
     pane(width)
-        .id(REVIEW_SIDE_SELECTOR)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
-        .overflow_y_scroll()
         .gap_3()
         .p_3()
+        .scroll_y(REVIEW_SIDE_SELECTOR)
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
         .child(field(view, 0, LocalReviewField::Head, on_action))
         .child(field(view, 1, LocalReviewField::Target, on_action))

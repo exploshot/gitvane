@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use gpui_base::v_flex;
+use gpui_component::scroll::Scrollable;
 
 use crate::atoms::{
     ActionHandler, ButtonKind, SurfaceVariant, action_click, button, mono_text, muted_text, press,
@@ -99,7 +100,7 @@ pub fn stash_page(
     view: &StashPage<'_>,
     on_command: &ActionHandler<StashCommand>,
     parts: Div,
-    files: Option<Stateful<Div>>,
+    files: Option<Scrollable<Div>>,
     diff: Div,
 ) -> Div {
     surface(SurfaceVariant::Island)

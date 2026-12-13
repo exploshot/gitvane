@@ -1,11 +1,12 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, px, rgb};
+use gpui_component::scroll::Scrollable;
 
 use super::dependency_package_facts::{comparison_section, dependency_package_facts, lines};
 use super::dependency_policy_form::PolicyHost;
 use crate::atoms::{
-    ActionHandler, ChipSize, IconButtonKind, IconName, action_click, badge, icon_button, meta_text,
-    mono_text, muted_text, outline_chip, press, pressable, skeleton_line,
+    ActionHandler, ChipSize, IconButtonKind, IconName, ScrollRegion, action_click, badge,
+    icon_button, meta_text, mono_text, muted_text, outline_chip, press, pressable, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -94,27 +95,26 @@ fn title(name: &str, version: Option<&str>) -> Div {
         }))
 }
 
-fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Stateful<Div> {
+fn pane_frame(scope: &str, name: &str, version: Option<&str>) -> Scrollable<Div> {
     let key = match version {
         Some(version) => format!("{scope}-{name}-{version}"),
         None => format!("{scope}-{name}"),
     };
     div()
         .debug_selector(|| DEPENDENCY_DETAIL_SELECTOR.to_owned())
-        .id(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, key))
         .flex()
         .flex_col()
         .h_full()
         .pt(px(theme::SPACE_14_PX))
         .px(px(theme::SPACE_16_PX))
         .pb(px(theme::DEPENDENCY_DETAIL_PADDING_BOTTOM_PX))
-        .overflow_y_scroll()
+        .scroll_y(dependencies_part_id(DEPENDENCY_DETAIL_SELECTOR, key))
 }
 
 pub fn dependency_delta_pane(
     view: &DependencyDeltaDetailView,
     on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
+) -> Scrollable<Div> {
     let heading = div()
         .flex()
         .items_center()
@@ -131,7 +131,7 @@ pub fn dependency_detail_pane(
     view: &DependencyDetailView,
     host: Option<PolicyHost<'_>>,
     on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
+) -> Scrollable<Div> {
     let version = view.row.as_ref().map(|row| row.version.as_str());
     let closable = host.is_none();
     let heading = div()

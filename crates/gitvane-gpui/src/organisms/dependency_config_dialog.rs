@@ -1,11 +1,11 @@
 use gitvane_core::dependency_config::{ConfigFile, Unavailable};
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, action_click, badge, button, dialog_actions,
-    dialog_panel, muted_text, press, press_if, pressable, secondary_button, section_title,
-    skeleton_block, tab_pill,
+    ActionHandler, BadgeTone, ButtonKind, ScrollRegion, action_click, badge, button,
+    dialog_actions, dialog_panel, muted_text, press, press_if, pressable, secondary_button,
+    section_title, skeleton_block, tab_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,6 +19,7 @@ use crate::model::{
 use crate::molecules::empty_state;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
+use gpui_component::scroll::Scrollable;
 
 fn tabs(dialog: &DependencyConfigDialog, on_action: &ActionHandler<DependencyAction>) -> Div {
     div().flex().flex_wrap().gap_2().children(dialog.sections().iter().enumerate().map(
@@ -71,14 +72,13 @@ fn unavailable_copy(reason: &Unavailable) -> String {
     }
 }
 
-fn body(dialog: &DependencyConfigDialog) -> Stateful<Div> {
+fn body(dialog: &DependencyConfigDialog) -> Scrollable<Div> {
     let body = div()
-        .id(DEPENDENCIES_CONFIG_BODY_ID)
         .flex()
         .flex_col()
         .gap_3()
         .max_h(px(theme::DEPENDENCY_CONFIG_BODY_MAX_HEIGHT_PX))
-        .overflow_y_scroll();
+        .scroll_y_fit(DEPENDENCIES_CONFIG_BODY_ID);
     let empty =
         || empty_state(copy::DEPENDENCY_CONFIG_EMPTY, None, DEPENDENCIES_CONFIG_EMPTY_SELECTOR);
     match dialog.sections().get(dialog.tab()) {

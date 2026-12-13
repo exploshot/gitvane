@@ -1,19 +1,20 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, Div, ElementId, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::AgentRun;
 use shared_types::agent_history::AgentArtifact;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconName, SurfaceVariant, action_click, badge, button, muted_text,
-    press, pressable, progress_bar, secondary_button, section_title, surface,
+    ActionHandler, ButtonKind, IconName, ScrollRegion, SurfaceVariant, action_click, badge, button,
+    muted_text, press, pressable, progress_bar, scrollbar_frame, secondary_button, section_title,
+    surface,
 };
 use crate::copy;
 use crate::element_ids::{
     AGENT_RUN_ARTIFACT_LOAD_MORE_ID, AGENT_RUN_CONFIRMATION, AGENT_RUN_CONSOLE_ID,
     AGENT_RUN_CONSOLE_SELECTOR, AGENT_RUN_FOLLOW_ID, AGENT_RUN_INSPECTOR_ID,
     AGENT_RUN_INSPECTOR_SELECTOR, AGENT_RUN_MISSING_SELECTOR, AGENT_RUN_OPEN_FLOW_ID,
-    AGENT_RUNS_EMPTY_SELECTOR, agent_run_artifact_id, agent_run_console_tab_id,
-    agent_run_detail_tab_id, agent_run_toolbar_id,
+    AGENT_RUNS_EMPTY_SELECTOR, SCROLL_FRAME_SUFFIX, agent_run_artifact_id,
+    agent_run_console_tab_id, agent_run_detail_tab_id, agent_run_toolbar_id,
 };
 use crate::messages::escape_control;
 use crate::model::{
@@ -229,9 +230,13 @@ fn console(
                 .then(|| artifacts(model, now_seconds, on_action)),
         )
         .child(
-            log_box(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, console_lines(model))
-                .h(px(theme::AGENT_CONSOLE_HEIGHT_PX))
-                .track_scroll(scroll),
+            scrollbar_frame(
+                (ElementId::from(AGENT_RUN_CONSOLE_ID), SCROLL_FRAME_SUFFIX),
+                scroll,
+                log_box(AGENT_RUN_CONSOLE_ID, AGENT_RUN_CONSOLE_SELECTOR, console_lines(model)),
+            )
+            .h(px(theme::AGENT_CONSOLE_HEIGHT_PX))
+            .flex_none(),
         )
 }
 
@@ -292,10 +297,9 @@ pub fn agent_run_inspector(
     };
     pane.child(toolbar(run, on_action)).child(
         div()
-            .id(AGENT_RUN_INSPECTOR_ID)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scroll_y(AGENT_RUN_INSPECTOR_ID)
             .p(px(theme::SPACE_16_PX))
             .child(v_flex().gap(px(theme::SPACE_16_PX)).child(tabs).child(body)),
     )

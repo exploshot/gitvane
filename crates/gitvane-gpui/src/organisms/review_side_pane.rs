@@ -8,10 +8,10 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, CountStyle, IconName, SurfaceVariant, TooltipExt, action_click, badge,
-    button, count_pill, highlight_card, icon, icon_badge, meta_text, muted_text, order_circle,
-    press, press_if, pressable, section_title, side_card, surface, text_action, toned_bar,
-    underline_tab,
+    BadgeTone, ButtonKind, CountStyle, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
+    action_click, badge, button, count_pill, highlight_card, icon, icon_badge, meta_text,
+    muted_text, order_circle, press, press_if, pressable, scrollbar_frame, section_title,
+    side_card, surface, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -24,7 +24,7 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR, review_check_bar_id,
+    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR, SCROLL_FRAME_SUFFIX, review_check_bar_id,
     review_check_browser_id, review_check_id, review_group_file_id, review_group_id,
     review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
     review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
@@ -144,10 +144,10 @@ fn step_hint() -> String {
 
 fn tab_bar(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> impl IntoElement {
     div()
-        .id(REVIEW_SIDE_TABS_ID)
         .flex()
         .flex_none()
-        .overflow_x_scroll()
+        .h_auto()
+        .scroll_x(REVIEW_SIDE_TABS_ID)
         .border_b_1()
         .border_color(rgb(theme::palette().panel_border))
         .children(
@@ -863,19 +863,29 @@ pub fn review_side_pane(
     overview: Div,
     on_action: &ReviewHandler,
 ) -> Div {
-    let scroller = div().id(REVIEW_SIDE_BODY_ID).flex_1().min_h_0().overflow_y_scroll();
+    let scroller = || div().flex_1().min_h_0().scroll_y(REVIEW_SIDE_BODY_ID);
     let content = match props.tab {
-        ReviewSideTab::Overview => scroller.child(overview).children(
-            props.comparison.map(|(view, handler)| preview_comparison_panel(view, handler)),
-        ),
-        ReviewSideTab::Threads => {
-            scroller.flex().flex_col().gap_3().p_3().track_scroll(props.scroll).children(
-                threads_rows(props, on_action).into_iter().map(|row| div().flex_none().child(row)),
+        ReviewSideTab::Overview => scroller()
+            .child(overview)
+            .children(
+                props.comparison.map(|(view, handler)| preview_comparison_panel(view, handler)),
             )
+            .into_any_element(),
+        ReviewSideTab::Threads => scrollbar_frame(
+            (ElementId::from(REVIEW_SIDE_BODY_ID), SCROLL_FRAME_SUFFIX),
+            props.scroll,
+            div().id(REVIEW_SIDE_BODY_ID).flex().flex_col().gap_3().p_3().children(
+                threads_rows(props, on_action).into_iter().map(|row| div().flex_none().child(row)),
+            ),
+        )
+        .into_any_element(),
+        ReviewSideTab::Checks => scroller().child(checks_body(props, on_action)).into_any_element(),
+        ReviewSideTab::Pending => {
+            scroller().child(pending_body(props, on_action)).into_any_element()
         }
-        ReviewSideTab::Checks => scroller.child(checks_body(props, on_action)),
-        ReviewSideTab::Pending => scroller.child(pending_body(props, on_action)),
-        ReviewSideTab::Analysis => scroller.child(analysis_body(props, on_action)),
+        ReviewSideTab::Analysis => {
+            scroller().child(analysis_body(props, on_action)).into_any_element()
+        }
     };
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())

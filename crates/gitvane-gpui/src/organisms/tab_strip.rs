@@ -3,19 +3,20 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Decorations, Div, MouseButton, MouseDownEvent, Pixels, Role,
-    ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
+    AnyElement, App, Bounds, Decorations, Div, ElementId, MouseButton, MouseDownEvent, Pixels,
+    Role, ScrollHandle, SharedString, Stateful, Window, div, px, rgb,
 };
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, IconSize, TooltipExt, action_click, icon, icon_button,
-    icon_sized, named, press, press_if, pressable,
+    icon_sized, named, press, press_if, pressable, scrollbar_frame_x,
 };
 use crate::copy;
 use crate::element_ids::{
-    NAV_BACK_ID, NAV_FORWARD_ID, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID,
-    SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID, TAB_STRIP_SCROLL_ID,
-    TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector, tab_repository_id,
+    NAV_BACK_ID, NAV_FORWARD_ID, SCROLL_FRAME_SUFFIX, SEARCH_TRIGGER_ID, SOURCE_CLONE_ID,
+    SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, TAB_DASHBOARD_ID, TAB_MENU_ID,
+    TAB_STRIP_SCROLL_ID, TAB_STRIP_SELECTOR, tab_menu_repository_id, tab_menu_selected_selector,
+    tab_repository_id,
 };
 use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
@@ -303,8 +304,6 @@ pub fn tab_strip(
         .min_w_0()
         .gap(px(theme::SPACE_8_PX))
         .id(TAB_STRIP_SCROLL_ID)
-        .overflow_x_scroll()
-        .track_scroll(&props.scroll.handle)
         .children(tabs.into_iter().map(|tab| {
             let press = Rc::clone(on_press);
             let slot = tab.props.repository.as_ref().map(|repository| repository.index);
@@ -341,7 +340,11 @@ pub fn tab_strip(
         })
         .child(window_drag_exempt(navigation(&props, on_action)))
         .children(overflow.map(window_drag_exempt))
-        .child(strip)
+        .child(scrollbar_frame_x(
+            (ElementId::from(TAB_STRIP_SCROLL_ID), SCROLL_FRAME_SUFFIX),
+            &props.scroll.handle,
+            strip,
+        ))
         .child(window_drag_exempt(search_trigger(props.search_hint.clone())))
         .child(window_drag_exempt(open_button(props.source_menu_open, props.opening, on_action)))
         .children(

@@ -7,8 +7,8 @@ use shared_types::agent_bus::{
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconName, action_click, badge, button, input_field,
-    meta_text, press, press_if, secondary_button,
+    ActionHandler, BadgeTone, ButtonKind, IconName, ScrollRegion, action_click, badge, button,
+    input_field, meta_text, press, press_if, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -111,10 +111,9 @@ pub fn agent_bus_panel(
             rows.iter().map(move |row| held_row(principal, row, on_action))
         });
     v_flex()
-        .id(AGENT_BUS_PANEL_SELECTOR)
         .debug_selector(|| AGENT_BUS_PANEL_SELECTOR.to_owned())
         .size_full()
-        .overflow_y_scroll()
+        .scroll_y(AGENT_BUS_PANEL_SELECTOR)
         .p_3()
         .gap_3()
         .children(question)

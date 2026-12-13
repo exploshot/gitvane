@@ -10,9 +10,9 @@ use gpui::{
 };
 use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 
-use crate::atoms::{press, text_action};
+use crate::atoms::{ScrollRegion, press, text_action};
 use crate::copy;
-use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
+use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_SCROLL_ID, toast_action_selector};
 use crate::jobs::{is_endpoint_unsupported, is_superseded};
 use crate::model::WorktreeFailure;
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
@@ -990,21 +990,24 @@ impl Render for MessageCentre {
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .w(px(width))
-            .max_h(px(height - theme::TOAST_BOTTOM_OFFSET_PX - theme::SPACE_32_PX))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_8_PX))
-            .children(
-                toasts
-                    .into_iter()
-                    .map(|toast| Self::toast_element(toast, details_max_height_px, cx)),
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_8_PX))
+                    .max_h(px(height - theme::TOAST_BOTTOM_OFFSET_PX - theme::SPACE_32_PX))
+                    .scroll_y_fit(TOAST_SCROLL_ID)
+                    .children(
+                        toasts
+                            .into_iter()
+                            .map(|toast| Self::toast_element(toast, details_max_height_px, cx)),
+                    )
+                    .children((hidden > 0).then(|| {
+                        toast_overflow(
+                            hidden,
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.request_open(cx)),
+                        )
+                    })),
             )
-            .children((hidden > 0).then(|| {
-                toast_overflow(
-                    hidden,
-                    cx.listener(|this, _: &ClickEvent, _, cx| this.request_open(cx)),
-                )
-            }))
     }
 }

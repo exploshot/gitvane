@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 583
-AARCH64_LINUX_AGENT_NAME_DIGEST = 'b5910e11058fbea8bd807465e3fa417b00e02336c13de901e45ec94f43ef0999'
+AARCH64_LINUX_AGENT_TEST_COUNT = 585
+AARCH64_LINUX_AGENT_NAME_DIGEST = 'f4099a120020f1f27f282dfc6c4ba92d9e0a1c7d765e4d7052edc6f6faa88ae5'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -235,6 +235,22 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertGreater(len(found), 0)
         self.assertEqual(len(found), len(set(found)))
         self.assertEqual(set(found) - pinned, set())
+
+    def test_repin_check_fails_on_a_stale_aarch64_lane_pin(self):
+        repin = repin_module()
+        source = MODULE_PATH.read_text()
+        stale = re.sub(r"(AARCH64_LINUX_CONSOLIDATED_TESTS = \{[^}]*?: )\d+",
+                       r"\g<1>1", source)
+        self.assertNotEqual(stale, source)
+        with tempfile.TemporaryDirectory() as directory:
+            lane_copy = Path(directory) / 'lane_population.py'
+            lane_copy.write_text(stale)
+            with mock.patch.object(repin, 'LANE_PATH', lane_copy):
+                updated = repin.updated_files(module)[lane_copy]
+        self.assertNotEqual(updated, stale)
+        self.assertEqual(
+            repin.assignment_value(updated, 'AARCH64_LINUX_CONSOLIDATED_TESTS'),
+            module.AARCH64_LINUX_CONSOLIDATED_TESTS)
 
     def test_workspace_runtime_pins_match_repin_population(self):
         repin_path = MODULE_PATH.with_name('repin.py')

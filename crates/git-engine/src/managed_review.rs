@@ -339,6 +339,9 @@ impl ManagedReviewControl {
         if bytes > MAX_FETCH_BYTES {
             return Err(budget(Budget::TransferBytes));
         }
+        if u64::try_from(bytes).map_err(storage)? > self.sandbox_bytes {
+            return Err(budget(Budget::DiskBytes));
+        }
         if objects > MAX_FETCH_OBJECTS {
             return Err(budget(Budget::ObjectCount));
         }
@@ -849,7 +852,11 @@ fn prepare(
         }
         if !missing.is_empty() {
             usage_cache::invalidate(&stage_path)?;
-            driver(&staged, &missing, control)?;
+            let remaining = growth
+                .sandbox_bytes
+                .checked_sub(usage(&stage)?.bytes)
+                .ok_or_else(|| budget(Budget::DiskBytes))?;
+            driver(&staged, &missing, &growth.clone().with_sandbox_quota(remaining))?;
         }
         control.check()?;
         verify_pair(&staged, request, control)?;
@@ -1158,7 +1165,7 @@ fn verify_object(
     oid: Oid,
     kind: ObjectType,
     walk: &mut ObjectWalk,
-) -> Result<u64> {
+) -> Result<()> {
     let (size, actual_kind) =
         odb.read_header(oid).map_err(|_| refused(Rejection::MissingCommit))?;
     if size > MAX_OBJECT_BYTES {
@@ -1176,7 +1183,7 @@ fn verify_object(
             return Err(refused(Rejection::CorruptRepository));
         }
     }
-    Ok(size as u64)
+    Ok(())
 }
 
 fn collect_commit(
@@ -1189,7 +1196,6 @@ fn collect_commit(
     let mut counted: BTreeMap<(Oid, i32), usize> = BTreeMap::new();
     let mut pending = vec![(oid, ObjectType::Commit, 0)];
     let mut entries = 0_usize;
-    let mut bytes = 0_u64;
     while let Some((oid, kind, depth)) = pending.pop() {
         control.check()?;
         if depth > MAX_TREE_DEPTH {
@@ -1199,14 +1205,8 @@ fn collect_commit(
         if covered {
             continue;
         }
-        let first = counted.insert((oid, kind as i32), depth).is_none();
-        let size = verify_object(&odb, oid, kind, walk)?;
-        if first {
-            bytes = bytes.checked_add(size).ok_or_else(|| budget(Budget::DiskBytes))?;
-        }
-        if bytes > control.sandbox_bytes {
-            return Err(budget(Budget::DiskBytes));
-        }
+        counted.insert((oid, kind as i32), depth);
+        verify_object(&odb, oid, kind, walk)?;
         match kind {
             ObjectType::Commit => {
                 let commit = repo.find_commit(oid).map_err(corrupt)?;
@@ -1444,13 +1444,19 @@ fn install_verified_pack(
     let mut indexer =
         git2::Indexer::new(None, &from.path().join(VERIFIED_PACK_DIRECTORY), PACK_FILE_MODE, false)
             .map_err(corrupt)?;
+    let pack_budget = control
+        .sandbox_bytes
+        .checked_sub(usage(stage)?.bytes)
+        .ok_or_else(|| budget(Budget::DiskBytes))?;
     let mut written = 0_usize;
     let mut write_failure = None;
     let outcome = builder.foreach(|bytes| {
         let write = (|| {
             control.check()?;
             written = written.checked_add(bytes.len()).ok_or_else(|| budget(Budget::DiskBytes))?;
-            if written > MAX_VERIFIED_PACK_BYTES {
+            if written > MAX_VERIFIED_PACK_BYTES
+                || u64::try_from(written).map_err(storage)? > pack_budget
+            {
                 return Err(budget(Budget::DiskBytes));
             }
             indexer.write_all(bytes).map_err(storage)

@@ -2158,7 +2158,7 @@ impl RepositoryView {
         match self.compare_files.apply(generation, outcome) {
             Some(Ok(())) if self.compare_files.entries().is_empty() => {
                 let generation = self.diff.generation();
-                self.diff.apply(generation, Ok(Vec::new()));
+                self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));
             }
             Some(Ok(())) => {
                 if let Some(error) = self.compare_files.take_ancestry_error() {
@@ -2402,7 +2402,7 @@ impl RepositoryView {
     fn show_first_commit_file(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.detail.select(0) else {
             let generation = self.diff.generation();
-            self.diff.apply(generation, Ok(Vec::new()));
+            self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));
             return;
         };
         let path = file.path.to_string();

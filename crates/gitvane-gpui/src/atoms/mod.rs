@@ -26,6 +26,7 @@ mod spark_bars;
 mod split_handle;
 mod status_code;
 mod status_dot;
+mod status_icon;
 mod stepper;
 mod surface;
 mod tab_pill;
@@ -83,6 +84,7 @@ pub use spark_bars::spark_bars;
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
 pub use status_dot::{color_swatch, ring_dot, status_dot, status_square};
+pub use status_icon::{StatusKind, status_icon};
 pub use stepper::stepper;
 pub use surface::{
     SurfaceStyle, SurfaceVariant, dialog_actions, dialog_panel, inline_row, opaque_surface,

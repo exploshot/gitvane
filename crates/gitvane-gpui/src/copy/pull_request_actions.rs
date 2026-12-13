@@ -57,3 +57,24 @@ pub fn pr_action_subject(reference: &str, title: &str) -> String {
 }
 
 pub const PR_ACTION_FAILED_TO_START: &str = "Pull request action could not start";
+
+pub const PR_MERGE_CHECKING: &str = "Checking merge options…";
+pub const PR_MERGE_UNAVAILABLE: &str =
+    "Could not verify merge options. Refresh or open the pull request on GitHub.";
+pub const PR_MERGE_BLOCKED: &str = "GitHub has no available merge action for this pull request";
+pub const PR_AUTO_QUEUE: &str = "Enable auto-merge via queue";
+pub const PR_AUTO_QUEUE_WARNING: &str = "GitHub will add this pull request to the merge queue when it meets the requirements. The queue chooses the merge method.";
+pub const PR_AUTO_MERGE: &str = "Enable auto-merge (merge commit)";
+pub const PR_AUTO_SQUASH: &str = "Enable auto-merge (squash)";
+pub const PR_AUTO_REBASE: &str = "Enable auto-merge (rebase)";
+pub const PR_DISABLE_AUTO: &str = "Disable auto-merge";
+pub const PR_ENQUEUE: &str = "Add to merge queue";
+pub const PR_DEQUEUE: &str = "Leave merge queue";
+pub const PR_AUTO_WARNING: &str = "GitHub will merge this pull request when its requirements are met. This may happen immediately.";
+pub const PR_DISABLE_WARNING: &str =
+    "GitHub will stop waiting to merge this pull request automatically.";
+pub const PR_ENQUEUE_WARNING: &str =
+    "GitHub will use the queue’s merge method and merge when the required checks pass.";
+pub const PR_DEQUEUE_WARNING: &str = "GitHub will remove this pull request from the merge queue.";
+pub const PR_SCHEDULE_JOB: &str = "Updating GitHub merge settings";
+pub const PR_SCHEDULE_FAILED: &str = "Could not update GitHub merge settings";

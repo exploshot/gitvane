@@ -98,6 +98,7 @@ type ReviewLockKey = (AccountScope, RemoteRepositoryId, u64);
 type ReviewLockRegistry = tokio::sync::Mutex<HashMap<ReviewLockKey, Weak<tokio::sync::Mutex<()>>>>;
 static REVIEW_LOCKS: OnceLock<ReviewLockRegistry> = OnceLock::new();
 
+const GITHUB_MERGE_ONLY: &str = "GitHub merge controls require a GitHub account";
 const GITLAB_REBASE_MERGE_UNSUPPORTED: &str =
     "GitLab applies the merge method from the project settings; a rebase merge cannot be requested";
 const GITLAB_NOT_A_DRAFT: &str = "the merge request is not a draft";
@@ -1394,6 +1395,15 @@ impl GitlabAdapter {
     ) -> Result<PreparedAction> {
         if matches!(
             action,
+            ProviderPullRequestAction::EnableAutoMerge { .. }
+                | ProviderPullRequestAction::DisableAutoMerge
+                | ProviderPullRequestAction::Enqueue
+                | ProviderPullRequestAction::Dequeue
+        ) {
+            return Err(wire::invalid(GITHUB_MERGE_ONLY));
+        }
+        if matches!(
+            action,
             ProviderPullRequestAction::Merge { method: ProviderMergeMethod::Rebase }
         ) {
             return Err(Error::Validation { reason: GITLAB_REBASE_MERGE_UNSUPPORTED.to_owned() });
@@ -1439,6 +1449,10 @@ impl GitlabAdapter {
                 self.request_reviewers_action(path, &current, reviewers).await
             }
             ProviderPullRequestAction::SetLabels { labels } => set_labels_action(path, labels),
+            ProviderPullRequestAction::EnableAutoMerge { .. }
+            | ProviderPullRequestAction::DisableAutoMerge
+            | ProviderPullRequestAction::Enqueue
+            | ProviderPullRequestAction::Dequeue => Err(wire::invalid(GITHUB_MERGE_ONLY)),
         }
     }
 

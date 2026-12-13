@@ -115,6 +115,19 @@ pub enum OutboxOperation {
 }
 
 impl OutboxOperation {
+    pub fn is_scheduled_merge(&self) -> bool {
+        matches!(
+            self,
+            Self::PullRequestAction(ProviderPullRequestActionRequest {
+                action: ProviderPullRequestAction::EnableAutoMerge { .. }
+                    | ProviderPullRequestAction::DisableAutoMerge
+                    | ProviderPullRequestAction::Enqueue
+                    | ProviderPullRequestAction::Dequeue,
+                ..
+            })
+        )
+    }
+
     pub fn is_approval(&self) -> bool {
         match self {
             Self::Review(request) => request.action != ProviderReviewAction::Comment,

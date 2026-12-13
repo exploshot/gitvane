@@ -14,6 +14,7 @@ pub mod github_account_emails;
 pub mod github_conversation;
 mod github_graphql;
 mod github_inbox;
+mod github_merge;
 pub mod github_mutations;
 pub mod github_review_comment;
 mod github_signal;

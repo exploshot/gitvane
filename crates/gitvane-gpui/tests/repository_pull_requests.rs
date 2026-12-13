@@ -466,3 +466,121 @@ fn the_pull_request_list_renders_inside_the_scrollbar_frame() {
     let overlay = overlay.expect("the list should carry a scrollbar overlay");
     assert!(overlay.size.height > gpui::px(0.0));
 }
+
+mod github_merge {
+    use super::*;
+    use gitvane_gpui::model::{
+        PullRequestBarAction as Click, PullRequestBarEffect as Effect, PullRequestBarState,
+        PullRequestCommand, PullRequestHead,
+    };
+    use shared_types::provider::{
+        ProviderKind, ProviderMergeMethod as Method, ProviderMergeMode as Mode,
+        ProviderMergeOptions as Options, ProviderPullRequestAction as Action,
+    };
+
+    fn row() -> PullRequestRowView {
+        let mut model = RepositoryPullRequestsModel::default();
+        load(&mut model, &linked(false, false));
+        model.select(FIRST_KEY).expect("linked selection");
+        let mut row = model.selected_row().expect("selected PR").clone();
+        row.provider_kind = Some(ProviderKind::GitHub);
+        row.detail.draft = false;
+        row.head = Some(PullRequestHead { oid: "abc".into(), branch: "topic".into() });
+        row
+    }
+
+    fn set_mode(bar: &mut PullRequestBarState, row: &PullRequestRowView, mode: Mode) {
+        let revision = bar.begin_merge_options(row).expect("request");
+        let methods = match mode {
+            Mode::Direct | Mode::EnableAuto => vec![Method::Squash],
+            _ => vec![],
+        };
+        bar.finish_merge_options(revision, Some(Options { mode, methods }));
+    }
+
+    #[test]
+    fn only_the_confirmed_github_action_is_dispatched() {
+        let mut row = row();
+        row.detail.failed_checks = Some(1);
+        for (mode, action, label) in [
+            (Mode::Direct, Action::Merge { method: Method::Squash }, copy::PR_ACTION_BUTTON_SQUASH),
+            (
+                Mode::EnableAuto,
+                Action::EnableAutoMerge { method: Some(Method::Squash) },
+                copy::PR_AUTO_SQUASH,
+            ),
+            (Mode::EnableAutoQueue, Action::EnableAutoMerge { method: None }, copy::PR_AUTO_QUEUE),
+            (Mode::DisableAuto, Action::DisableAutoMerge, copy::PR_DISABLE_AUTO),
+            (Mode::Enqueue, Action::Enqueue, copy::PR_ENQUEUE),
+            (Mode::Dequeue, Action::Dequeue, copy::PR_DEQUEUE),
+        ] {
+            let mut bar = PullRequestBarState::default();
+            set_mode(&mut bar, &row, mode);
+            let view = bar.view_for(&row, false);
+            if matches!(mode, Mode::Direct | Mode::EnableAuto) {
+                assert_eq!(view.merge_method, Method::Squash);
+                assert!(matches!(
+                    bar.apply(Click::Merge(Method::Rebase), &row, false),
+                    Effect::Refused(_)
+                ));
+            }
+            assert_eq!(view.merge_label(view.merge_method), label);
+            assert!(matches!(
+                bar.apply(Click::Merge(view.merge_method), &row, false),
+                Effect::None
+            ));
+            assert_eq!(bar.confirmation(&row).expect("confirmation").confirm, label);
+            let Effect::Run(PullRequestCommand::Action(request)) =
+                bar.apply(Click::Confirm, &row, false)
+            else {
+                panic!("expected a confirmed action")
+            };
+            assert_eq!(request.expected_head, "abc");
+            assert_eq!(request.action, action);
+        }
+    }
+
+    #[test]
+    fn unavailable_or_stale_options_never_fall_back_to_direct_merge() {
+        let mut row = row();
+        let mut bar = PullRequestBarState::default();
+        let click = Click::Merge(Method::Squash);
+        let old = bar.begin_merge_options(&row).unwrap();
+        bar.reset();
+        let current = bar.begin_merge_options(&row).unwrap();
+        bar.finish_merge_options(
+            old,
+            Some(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
+        );
+        assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
+        bar.finish_merge_options(current, None);
+        assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
+        set_mode(&mut bar, &row, Mode::Blocked);
+        assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
+        set_mode(&mut bar, &row, Mode::Direct);
+        let refreshing = bar.begin_merge_options(&row).unwrap();
+        assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
+        bar.finish_merge_options(refreshing, None);
+        set_mode(&mut bar, &row, Mode::EnableAuto);
+        bar.apply(click.clone(), &row, true);
+        set_mode(&mut bar, &row, Mode::Direct);
+        assert!(matches!(bar.apply(Click::Confirm, &row, true), Effect::None));
+        bar.apply(click, &row, true);
+        row.head.as_mut().unwrap().oid = "def".into();
+        assert!(bar.confirmation(&row).is_none());
+        assert!(matches!(bar.apply(Click::Confirm, &row, true), Effect::Refused(_)));
+    }
+
+    #[test]
+    fn gitlab_keeps_existing_direct_merge_and_check_guards() {
+        let mut row = row();
+        row.provider_kind = Some(ProviderKind::GitLab);
+        let mut bar = PullRequestBarState::default();
+        assert!(bar.begin_merge_options(&row).is_none());
+        row.detail.failed_checks = Some(1);
+        assert!(matches!(bar.apply(Click::Merge(Method::Squash), &row, false), Effect::Refused(_)));
+        row.detail.failed_checks = Some(0);
+        bar.apply(Click::Merge(Method::Squash), &row, false);
+        assert!(matches!(bar.apply(Click::Confirm, &row, false), Effect::Run(_)));
+    }
+}

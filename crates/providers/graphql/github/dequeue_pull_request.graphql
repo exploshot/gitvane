@@ -1,0 +1,5 @@
+mutation DequeuePullRequest($pullRequestId: ID!) {
+  dequeuePullRequest(input: {id: $pullRequestId}) {
+    mergeQueueEntry { pullRequest { id headRefOid isInMergeQueue } }
+  }
+}

@@ -371,6 +371,7 @@ impl RepositoryView {
                 }
                 Ok(()) if !view.repository_pull_requests.admits(generation) => {}
                 Ok(()) => {
+                    view.refresh_merge_options(cx);
                     view.refresh_offline_marks(cx);
                     view.announce_pull_request_notices(cx);
                     view.backfill_open_count(cx);
@@ -685,7 +686,12 @@ impl RepositoryView {
                 view.repository_pull_requests.apply_sync_refresh(generation, &page, now)
             });
             match applied {
-                Ok(()) => view.announce_pull_request_notices(cx),
+                Ok(()) => {
+                    if view.repository_pull_requests.admits(generation) {
+                        view.refresh_merge_options(cx);
+                    }
+                    view.announce_pull_request_notices(cx);
+                }
                 Err(error) => {
                     if view.repository_pull_requests.first_sync_refresh_failure(generation) {
                         view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
@@ -877,12 +883,26 @@ impl RepositoryView {
         });
     }
 
+    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
+        let Some(revision) = self.repository_pull_requests.bar_mut().begin_merge_options(&row)
+        else {
+            return;
+        };
+        let work = self.runtime.merge_options(&row);
+        self.spawn_tracked(None, work, cx, move |view, result, cx| {
+            view.repository_pull_requests.bar_mut().finish_merge_options(revision, result.ok());
+            cx.notify();
+        });
+    }
+
     fn load_ci_insights(
         &mut self,
         repository: ProviderRepository,
         number: u64,
         cx: &mut Context<Self>,
     ) {
+        self.refresh_merge_options(cx);
         let loading = self.runtime.repository_ci_insights(repository, number);
         spawn_ci_insights(
             self.jobs.clone(),
@@ -1001,6 +1021,7 @@ impl RepositoryView {
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
                     view.repository_pull_requests.bar_mut().finish();
+                    view.refresh_merge_options(cx);
                     if delivered {
                         view.load_repository_pull_requests(true, cx);
                     }
@@ -1030,7 +1051,7 @@ impl RepositoryView {
                     ci: model.ci(),
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
-                    bar: model.bar().view(true),
+                    bar: model.bar().view_for(row, true),
                     confirmation: model.bar().confirmation(row),
                     outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
                 },

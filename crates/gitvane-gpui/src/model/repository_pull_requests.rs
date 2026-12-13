@@ -145,6 +145,7 @@ fn linked_row(
     let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
     let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
     Ok(PullRequestRowView {
+        provider_kind: kind,
         key: format!("{REPO_PR_ROW_PREFIX}{number}"),
         connection_id: repository.connection_id.clone(),
         repository_remote_id: repository.remote_id.clone(),

@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, ReviewTarget, control_block, merge_button_label, merge_method_label,
+    PullRequestRowView, ReviewTarget, control_block,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -92,18 +92,23 @@ fn overflow_menu<A: Clone + 'static>(
 }
 
 fn merge_methods_panel<A: Clone + 'static>(
+    view: &PullRequestBarView,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> AnyElement {
     v_flex()
-        .children(MERGE_METHODS.into_iter().enumerate().map(|(index, method)| {
-            menu_row(
-                choice_id(REPO_PR_MERGE_METHODS_ID, index),
-                merge_method_label(method),
-                false,
-                press(action_click(on_action, wrap(PullRequestBarAction::Merge(method)))),
-            )
-        }))
+        .children(
+            MERGE_METHODS.into_iter().enumerate().filter(|(_, method)| view.allows(*method)).map(
+                |(index, method)| {
+                    menu_row(
+                        choice_id(REPO_PR_MERGE_METHODS_ID, index),
+                        view.merge_label(method),
+                        false,
+                        press(action_click(on_action, wrap(PullRequestBarAction::Merge(method)))),
+                    )
+                },
+            ),
+        )
         .into_any_element()
 }
 
@@ -144,11 +149,20 @@ fn merge_split<A: Clone + 'static>(
             .type_primary()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(rgb(palette.accent))
-            .child(merge_button_label(view.merge_method)),
+            .child(view.merge_label(view.merge_method)),
         id,
         press(action_click(on_action, wrap(PullRequestBarAction::Merge(view.merge_method)))),
     )
     .debug_selector(move || selector.clone());
+    if view.allowed.into_iter().filter(|allowed| *allowed).count() <= 1
+        || !matches!(
+            view.mode,
+            shared_types::provider::ProviderMergeMode::Direct
+                | shared_types::provider::ProviderMergeMode::EnableAuto
+        )
+    {
+        return div().flex_shrink_0().child(primary);
+    }
     let chevron = pressable(
         div()
             .flex()
@@ -166,7 +180,7 @@ fn merge_split<A: Clone + 'static>(
     )
     .debug_selector(|| REPO_PR_MERGE_METHODS_ID.to_owned())
     .hint(copy::PR_ACTION_MERGE_METHODS);
-    let panel = view.merge_menu_open.then(|| merge_methods_panel(wrap, on_action));
+    let panel = view.merge_menu_open.then(|| merge_methods_panel(view, wrap, on_action));
     let dismiss = Rc::clone(on_action);
     dropdown_host(
         REPO_PR_MERGE_METHODS_ID,

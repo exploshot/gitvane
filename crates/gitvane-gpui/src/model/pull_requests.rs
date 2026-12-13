@@ -310,6 +310,7 @@ pub struct PullRequestHead {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestRowView {
+    pub provider_kind: Option<shared_types::provider::ProviderKind>,
     pub key: String,
     pub connection_id: String,
     pub repository_remote_id: String,
@@ -637,6 +638,7 @@ pub(super) fn row_view(
         .as_deref()
         .map(|url| Arc::new(ReferenceUrls::new(inbox.provider_kind, url)));
     PullRequestRowView {
+        provider_kind: Some(inbox.provider_kind),
         key: format!("{}-{}", inbox.connection_id, inbox.pull_request.id),
         connection_id: inbox.connection_id.clone(),
         repository_remote_id: inbox.repository_remote_id.clone(),

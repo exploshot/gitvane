@@ -815,6 +815,24 @@ pub struct ProviderReviewReceipt {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProviderMergeMode {
+    #[default]
+    Direct,
+    EnableAuto,
+    EnableAutoQueue,
+    DisableAuto,
+    Enqueue,
+    Dequeue,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderMergeOptions {
+    pub mode: ProviderMergeMode,
+    pub methods: Vec<ProviderMergeMethod>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderMergeMethod {
@@ -832,6 +850,12 @@ pub enum ProviderMergeMethod {
     deny_unknown_fields
 )]
 pub enum ProviderPullRequestAction {
+    EnableAutoMerge {
+        method: Option<ProviderMergeMethod>,
+    },
+    DisableAutoMerge,
+    Enqueue,
+    Dequeue,
     Merge {
         method: ProviderMergeMethod,
     },

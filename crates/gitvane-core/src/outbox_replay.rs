@@ -134,6 +134,17 @@ pub async fn replay_outbox(
     let mut held_threads: HashSet<String> = HashSet::new();
     for entry in entries {
         let mut entry = entry;
+        if entry.operation.is_scheduled_merge()
+            && matches!(
+                entry.state,
+                OutboxState::Queued | OutboxState::Sending | OutboxState::Uncertain
+            )
+        {
+            let reason = OutboxConflictReason::Validation;
+            move_entry(store, clock, &entry, OutboxState::Conflict(reason)).await?;
+            report.conflicts.push((entry.idempotency_key, reason));
+            continue;
+        }
         if let Some(thread) = entry.operation.thread_id() {
             if held_threads.contains(thread) {
                 continue;

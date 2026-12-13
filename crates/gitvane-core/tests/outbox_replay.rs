@@ -10,7 +10,9 @@ use shared_types::outbox::{
     OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation, OutboxState,
 };
 use shared_types::provider::{
-    ProviderIssueCommentRequest, ProviderRepository, ProviderReviewAction, ProviderReviewSubmit,
+    ProviderIssueCommentRequest, ProviderMergeMethod, ProviderPullRequestAction,
+    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewAction,
+    ProviderReviewSubmit,
 };
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
@@ -181,6 +183,49 @@ async fn replay_twice_sends_once() {
     assert!(second.sent.is_empty());
     assert_eq!(sent(&provider).len(), ENQUEUED);
     assert!(sql.list_outbox(key).await.expect("outbox").is_empty());
+}
+
+#[tokio::test]
+async fn replay_requires_live_confirmation_for_merge_scheduling() {
+    let directory = tempfile::tempdir().unwrap();
+    let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
+    let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: false };
+    let targets = [
+        (
+            "enable",
+            ProviderPullRequestAction::EnableAutoMerge {
+                method: Some(ProviderMergeMethod::Squash),
+            },
+        ),
+        ("disable", ProviderPullRequestAction::DisableAutoMerge),
+        ("enqueue", ProviderPullRequestAction::Enqueue),
+        ("dequeue", ProviderPullRequestAction::Dequeue),
+    ];
+    let expected = targets.len();
+    for (name, action) in targets {
+        let operation = OutboxOperation::PullRequestAction(ProviderPullRequestActionRequest {
+            repository: repository(),
+            number: 7,
+            expected_head: HEAD.to_owned(),
+            action,
+        });
+        sql.enqueue_outbox(key.clone(), enqueue(name, operation), NOW).await.unwrap();
+    }
+    sql.transition_outbox(
+        key.clone(),
+        "enable".into(),
+        OutboxState::Queued,
+        OutboxState::Sending,
+        NOW,
+    )
+    .await
+    .unwrap();
+    let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.unwrap();
+    assert_eq!(sent(&provider), [COMMENT_KEY, APPROVE_KEY]);
+    assert_eq!(report.conflicts.len(), expected);
+    for (_, reason) in report.conflicts {
+        assert_eq!(reason, OutboxConflictReason::Validation);
+    }
 }
 
 #[tokio::test]

@@ -94,6 +94,10 @@ const UNMINIMIZE_UNAVAILABLE: &str = "Restoring a minimized comment is not avail
 const CONFIRMED_COMMENT_DETAIL: &str = "The provider confirmed the comment change";
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
 const CONFIRMED_MERGE_DETAIL: &str = "The provider confirmed the merge";
+const AUTO_MERGE_ENABLED: &str = "GitHub enabled auto-merge";
+const AUTO_MERGE_DISABLED: &str = "GitHub disabled auto-merge";
+const MERGE_ENQUEUED: &str = "GitHub added the pull request to the merge queue";
+const MERGE_DEQUEUED: &str = "GitHub removed the pull request from the merge queue";
 const CONFIRMED_CLOSE_DETAIL: &str = "The provider confirmed the pull request is closed";
 const CONFIRMED_REOPEN_DETAIL: &str = "The provider confirmed the pull request is reopened";
 const CONFIRMED_MARK_READY_DETAIL: &str = "The provider confirmed the pull request is ready";
@@ -1537,6 +1541,10 @@ fn minimized_node(
 fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {
     match action {
         ProviderPullRequestAction::Merge { .. } => CONFIRMED_MERGE_DETAIL,
+        ProviderPullRequestAction::EnableAutoMerge { .. } => AUTO_MERGE_ENABLED,
+        ProviderPullRequestAction::DisableAutoMerge => AUTO_MERGE_DISABLED,
+        ProviderPullRequestAction::Enqueue => MERGE_ENQUEUED,
+        ProviderPullRequestAction::Dequeue => MERGE_DEQUEUED,
         ProviderPullRequestAction::Close => CONFIRMED_CLOSE_DETAIL,
         ProviderPullRequestAction::Reopen => CONFIRMED_REOPEN_DETAIL,
         ProviderPullRequestAction::MarkReady => CONFIRMED_MARK_READY_DETAIL,

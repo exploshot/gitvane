@@ -1592,6 +1592,27 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn merge_options(
+        &self,
+        row: &crate::model::PullRequestRowView,
+    ) -> RuntimeFuture<shared_types::provider::ProviderMergeOptions> {
+        let providers = self.providers();
+        let repository = ReviewTarget::from_row(row).repository();
+        let number = row.number;
+        let head = row.head.as_ref().map(|head| head.oid.clone());
+        run_on(&self.handle, async move {
+            gitvane_core::provider_service::merge_options_on_provider(
+                providers?.environment.provider().as_ref(),
+                repository?,
+                number,
+                &head.ok_or_else(|| shared_errors::Error::Validation {
+                    reason: crate::copy::PR_ACTION_NO_HEAD.to_owned(),
+                })?,
+            )
+            .await
+        })
+    }
+
     pub fn pull_request_action(
         &self,
         request: ProviderPullRequestActionRequest,

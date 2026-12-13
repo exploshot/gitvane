@@ -325,6 +325,7 @@ impl PullRequestPanel {
         self.leave_multiplan();
         self.local_selected = false;
         self.rebuild();
+        self.refresh_merge_options(cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -463,6 +464,7 @@ impl PullRequestPanel {
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();
+        self.refresh_merge_options(cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -634,9 +636,24 @@ impl PullRequestPanel {
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
+        self.refresh_merge_options(cx);
         self.load_outbox(cx);
         self.load_ci(cx);
         cx.notify();
+    }
+
+    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.selected_row() else { return };
+        let Some(revision) = self.bar.begin_merge_options(&row) else { return };
+        let Ok(runtime) = self.runtime.repositories() else {
+            self.bar.finish_merge_options(revision, None);
+            return;
+        };
+        let work = runtime.merge_options(&row);
+        self.spawn_tracked(None, work, cx, move |panel, result, cx| {
+            panel.bar.finish_merge_options(revision, result.ok());
+            cx.notify();
+        });
     }
 
     fn ci_loading(&self, row: &PullRequestRowView) -> Result<RuntimeFuture<CiInsights>> {
@@ -733,6 +750,7 @@ impl PullRequestPanel {
                 self.messages.clone(),
                 |panel: &mut Self, delivered, cx| {
                     panel.bar.finish();
+                    panel.refresh_merge_options(cx);
                     if delivered {
                         panel.sweep(cx);
                     }
@@ -1094,7 +1112,7 @@ impl Render for PullRequestPanel {
                     ci: self.ci.as_ref(),
                     preview: None,
                     comparison: None,
-                    bar: self.bar.view(false),
+                    bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),
                     outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
                 },

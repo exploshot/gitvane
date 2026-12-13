@@ -15,6 +15,7 @@ use crate::github_review_comment::{
 pub(crate) trait ReadQuery: GraphQLQuery {}
 
 impl ReadQuery for PullRequestHoverReview {}
+impl ReadQuery for PullRequestMergeOptions {}
 impl ReadQuery for PullRequestTimeline {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
@@ -208,3 +209,38 @@ pub(crate) struct PullRequestReviewThreads;
     extern_enums("CommentAuthorAssociation", "ReactionContent", "PullRequestReviewState")
 )]
 pub(crate) struct ReviewThreadComments;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_merge_options.graphql"
+)]
+pub(crate) struct PullRequestMergeOptions;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/enable_pull_request_auto_merge.graphql"
+)]
+pub(crate) struct EnablePullRequestAutoMerge;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/disable_pull_request_auto_merge.graphql"
+)]
+pub(crate) struct DisablePullRequestAutoMerge;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/enqueue_pull_request.graphql"
+)]
+pub(crate) struct EnqueuePullRequest;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/dequeue_pull_request.graphql"
+)]
+pub(crate) struct DequeuePullRequest;

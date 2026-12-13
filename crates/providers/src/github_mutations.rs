@@ -215,7 +215,7 @@ fn reaction_receipt(
 }
 
 impl GithubAdapter {
-    async fn write_mutation<Q: GraphQLQuery, T>(
+    pub(crate) async fn write_mutation<Q: GraphQLQuery, T>(
         &self,
         variables: Q::Variables,
         parse: impl FnOnce(&Q::ResponseData) -> Result<T>,

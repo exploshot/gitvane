@@ -1028,6 +1028,15 @@ impl GithubAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<WriteOutcome<()>> {
+        if matches!(
+            action,
+            ProviderPullRequestAction::EnableAutoMerge { .. }
+                | ProviderPullRequestAction::DisableAutoMerge
+                | ProviderPullRequestAction::Enqueue
+                | ProviderPullRequestAction::Dequeue
+        ) {
+            return self.merge_action(repository, number, expected_head, action).await;
+        }
         let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
         let number_path = pre_send(positive_number(number))?;
         let payload = pre_send(action_payload(action, &expected_head))?;
@@ -1067,6 +1076,12 @@ impl GithubAdapter {
             }
             ProviderPullRequestAction::RerunJob { job_id } => {
                 self.rerun_job(path, job_id, &expected_head).await
+            }
+            ProviderPullRequestAction::EnableAutoMerge { .. }
+            | ProviderPullRequestAction::DisableAutoMerge
+            | ProviderPullRequestAction::Enqueue
+            | ProviderPullRequestAction::Dequeue => {
+                pre_send(Err(wire::invalid("GraphQL merge action required")))
             }
             ProviderPullRequestAction::MarkReady => {
                 path.extend(["pulls".into(), number_path]);
@@ -1457,6 +1472,10 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
         }
         ProviderPullRequestAction::RerunFailedChecks
         | ProviderPullRequestAction::RerunJob { .. }
+        | ProviderPullRequestAction::EnableAutoMerge { .. }
+        | ProviderPullRequestAction::DisableAutoMerge
+        | ProviderPullRequestAction::Enqueue
+        | ProviderPullRequestAction::Dequeue
         | ProviderPullRequestAction::MarkReady => Ok(Value::Null),
     }
 }

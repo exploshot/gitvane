@@ -102,7 +102,7 @@ pub const DELTA_WIRE_VERSION: u32 = 1;
 pub struct SnapshotMark {
     pub validator: Option<String>,
     pub cursor: Option<String>,
-    pub server_at: Option<i64>,
+    pub server_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

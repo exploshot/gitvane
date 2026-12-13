@@ -174,6 +174,9 @@ impl SqlStore {
             else {
                 return Ok((writes, false));
             };
+            if !existing.value.pinned {
+                return Ok((writes, false));
+            }
             let mut manifest = existing.value;
             manifest.pinned = false;
             writes.put_if(

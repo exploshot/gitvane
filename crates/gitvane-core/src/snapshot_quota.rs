@@ -41,7 +41,12 @@ pub async fn pinned_review_keys(
     store: &store::SqlStore,
 ) -> Result<BTreeSet<git_engine::ManagedReviewKey>, Error> {
     let mut keys = BTreeSet::new();
-    for manifest in store.list_all_pull_request_snapshots().await? {
+    for manifest in store
+        .list_all_pull_request_snapshots()
+        .await?
+        .into_iter()
+        .filter(|manifest| manifest.pinned)
+    {
         keys.insert(managed_key(store, &manifest).await?);
     }
     Ok(keys)

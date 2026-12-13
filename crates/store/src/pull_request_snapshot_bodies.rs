@@ -22,6 +22,7 @@ use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_reposi
 
 const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
 const DELTA_RESOURCE_MISMATCH: &str = "snapshot delta resource does not match its body type";
+const DELTA_ID_MISMATCH: &str = "snapshot delta upsert id does not match its body stable id";
 const INVALID_BODY_KEY: &str = "snapshot body key is shorter than its manifest prefix";
 
 pub trait SnapshotBody: Serialize + DeserializeOwned {
@@ -136,7 +137,12 @@ impl SqlStore {
         let upserted = delta
             .upserts
             .iter()
-            .map(|upsert| Ok((body_key(&key, &upsert.id), encode_body(&upsert.body)?)))
+            .map(|upsert| {
+                if upsert.id != upsert.body.stable_id() {
+                    return Err(Error::Validation { reason: DELTA_ID_MISMATCH.to_owned() });
+                }
+                Ok((body_key(&key, upsert.body.stable_id()), encode_body(&upsert.body)?))
+            })
             .collect::<Result<Vec<_>>>()?;
         self.durable().commit_optimistic(|snapshot| {
             let record_key = manifest_key(&key);
@@ -152,20 +158,15 @@ impl SqlStore {
                 writes.put(&T::KEYSPACE, body_record_key, value)?;
             }
             let mut manifest = existing.value;
-            let previous = manifest
-                .resources
-                .iter()
-                .find(|state| state.resource == delta.resource)
-                .and_then(|state| state.fetched_at);
             manifest.resources.retain(|state| state.resource != delta.resource);
             manifest.resources.push(SnapshotResourceState {
                 resource: delta.resource,
                 complete: delta.mark.cursor.is_none(),
                 cursor: delta.mark.cursor.clone(),
                 validator: delta.mark.validator.clone(),
-                fetched_at: delta.mark.server_at.or(previous),
+                fetched_at: Some(delta.mark.server_at),
                 synced_head: Some(delta.synced_head.clone()),
-                server_cursor_at: delta.mark.server_at,
+                server_cursor_at: Some(delta.mark.server_at),
                 swept_at: None,
             });
             writes.put_if(

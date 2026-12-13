@@ -233,6 +233,7 @@ pub async fn sync_snapshots(
         None => list_pull_request_snapshots(&target.store, repository_id.clone())
             .await?
             .into_iter()
+            .filter(|status| status.manifest.pinned)
             .map(|status| status.manifest.key.number)
             .collect(),
     };

@@ -78,7 +78,7 @@ fn status(head: &str, actions: Vec<ProviderReviewAction>) -> ProviderReviewStatu
 fn verdicts_are_submittable_before_the_status_stage_lands() {
     let mut model = ProviderReviewModel::new(target());
     let generation = model.begin();
-    assert_eq!(model.apply(generation, files_stage()).unwrap(), true);
+    assert!(model.apply(generation, files_stage()).unwrap());
     assert!(ReviewVerdict::ALL.len() >= 3);
     for verdict in ReviewVerdict::ALL {
         assert_eq!(model.verdict_block(verdict), None);

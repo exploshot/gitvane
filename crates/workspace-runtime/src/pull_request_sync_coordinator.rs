@@ -7,7 +7,7 @@ use futures_util::future::join_all;
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResourceState};
 use tokio::runtime::Handle;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 
 use crate::blocking::run_blocking;
@@ -16,6 +16,7 @@ use crate::pull_request_snapshot::{
 };
 
 const EVENT_CAPACITY: usize = 256;
+const EXTERNAL_SNAPSHOT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const LEASE_OPERATION: &str = "pull_request_sync_lease";
 const LEASE_PREFIX: &str = "pr-sync";
 const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
@@ -55,7 +56,7 @@ pub enum SyncEvent {
     Fault { reason: String },
     ProviderState(ProviderState),
     SaasState(SaasState),
-    StoreChanged,
+    SnapshotChanged(PullRequestSnapshotKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,6 +113,7 @@ struct CoordinatorState {
     next_generation: u64,
     budget_sleeping: bool,
     visible: Option<PullRequestSnapshotKey>,
+    external_watches: HashMap<PullRequestSnapshotKey, AbortHandle>,
     sequence: u64,
     provider: ProviderState,
     saas: SaasState,
@@ -152,6 +154,7 @@ impl PullRequestSyncCoordinator {
                 next_generation: 0,
                 budget_sleeping: false,
                 visible: None,
+                external_watches: HashMap::new(),
                 sequence: 0,
                 provider: ProviderState::Ok,
                 saas: SaasState::Ok,
@@ -161,16 +164,6 @@ impl PullRequestSyncCoordinator {
 
     pub fn subscribe(&self) -> broadcast::Receiver<SyncEvent> {
         self.events.subscribe()
-    }
-
-    pub fn relay_store_changes(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
-        let coordinator = Arc::clone(self);
-        let mut changes: watch::Receiver<u64> = coordinator.store.profile_changes();
-        self.runtime.spawn(async move {
-            while changes.changed().await.is_ok() {
-                coordinator.emit(SyncEvent::StoreChanged);
-            }
-        })
     }
 
     pub async fn on_list_page(
@@ -217,9 +210,44 @@ impl PullRequestSyncCoordinator {
     }
 
     pub fn prioritize(self: &Arc<Self>, key: PullRequestSnapshotKey) -> Result<(), Error> {
-        self.locked()?.visible = Some(key.clone());
-        self.enqueue(key)?;
-        self.pump()
+        let watching = {
+            let mut state = self.locked()?;
+            state.visible = Some(key.clone());
+            let watching = state.external_watches.get(&key).is_none_or(AbortHandle::is_finished);
+            if watching {
+                let coordinator = Arc::clone(self);
+                let watch_key = key.clone();
+                let handle = self
+                    .runtime
+                    .spawn(async move { coordinator.watch_external_writes(watch_key).await });
+                state.external_watches.insert(key.clone(), handle.abort_handle());
+            }
+            watching
+        };
+        let queued = self.enqueue(key.clone()).and_then(|_| self.pump());
+        if watching && queued.is_err() {
+            self.cancel(&key)?;
+        }
+        queued
+    }
+
+    async fn watch_external_writes(self: Arc<Self>, key: PullRequestSnapshotKey) {
+        if let Err(error) = self.poll_external_writes(&key).await {
+            self.emit_fault(error);
+        }
+    }
+
+    async fn poll_external_writes(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
+        let mut seen = None;
+        loop {
+            let manifest = self.store.read_pull_request_snapshot(key.clone()).await?;
+            let syncing = self.locked()?.running.contains_key(key);
+            if !syncing && seen.as_ref().is_some_and(|seen| seen != &manifest) {
+                self.emit(SyncEvent::SnapshotChanged(key.clone()));
+            }
+            seen = Some(manifest);
+            tokio::time::sleep(EXTERNAL_SNAPSHOT_POLL_INTERVAL).await;
+        }
     }
 
     pub fn cancel(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
@@ -227,6 +255,9 @@ impl PullRequestSyncCoordinator {
         state.queued.remove(key);
         if state.visible.as_ref() == Some(key) {
             state.visible = None;
+        }
+        if let Some(watch) = state.external_watches.remove(key) {
+            watch.abort();
         }
         if let Some(running) = state.running.remove(key) {
             running.handle.abort();

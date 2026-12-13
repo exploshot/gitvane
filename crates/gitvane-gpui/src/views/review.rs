@@ -89,6 +89,13 @@ const STATUS_RELOAD_LIMIT: u32 = 2;
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
     "local review files unavailable, paging provider files instead";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SnapshotWake {
+    Synced,
+    Changed,
+    Closed,
+}
+
 #[derive(Clone, Copy)]
 enum Advance {
     File(usize),
@@ -750,15 +757,26 @@ impl ReviewView {
         let jobs = self.jobs.clone();
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_REVIEW_FILES, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut following = None;
             let outcome = match opening.await {
-                Ok(stream) => match this.upgrade() {
+                Ok(mut stream) => match this.upgrade() {
                     Some(view) => {
                         view.update(cx, |view, cx| {
                             if let Some(previous) = view.snapshot_key.replace(stream.key.clone()) {
                                 view.close_snapshot_stream(&previous, cx);
                             }
                         });
-                        Self::follow_snapshot(&this, &runtime, stream, generation, job, cx).await
+                        let followed = Self::follow_snapshot(
+                            &this,
+                            &runtime,
+                            &mut stream,
+                            generation,
+                            job,
+                            cx,
+                        )
+                        .await;
+                        following = Some(stream);
+                        followed
                     }
                     None => {
                         if let Err(error) = runtime.close_review_stream(&stream.key) {
@@ -790,6 +808,9 @@ impl ReviewView {
                 });
             }
             settle(&jobs, &messages, job, finished, cx);
+            if let Some(mut stream) = following {
+                Self::follow_external_writes(&this, &runtime, &mut stream, generation, cx).await;
+            }
         })
         .detach();
     }
@@ -797,52 +818,108 @@ impl ReviewView {
     async fn follow_snapshot(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
-        stream: ReviewStream,
+        stream: &mut ReviewStream,
         generation: u64,
         job: u64,
         cx: &mut AsyncApp,
     ) -> shared_errors::Result<()> {
-        let ReviewStream { key, mut events } = stream;
         let mut settled = false;
         loop {
-            let files = runtime.review_snapshot_files(key.clone()).await?;
-            let Some(view) = this.upgrade() else { return Ok(()) };
-            let known: HashSet<String> =
-                view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
-            let prepared = cx.background_spawn(async move { prepare_files(known, files) }).await;
-            let admitted = view.update(cx, |view, cx| {
-                let outcome =
-                    prepared.and_then(|prepared| view.model.append_files(generation, prepared))?;
-                let admitted = outcome.is_some();
-                if let Some((drawable, errors)) = outcome {
-                    view.show_readability(drawable, errors, cx);
-                    view.report_files_progress(job, view.model.files_progress(), cx);
-                    cx.notify();
-                }
-                Ok::<_, Error>(admitted)
-            })?;
+            let admitted =
+                Self::reload_snapshot_files(this, runtime, &stream.key, generation, Some(job), cx)
+                    .await?;
             if settled || !admitted {
                 return Ok(());
             }
-            settled = Self::await_sync_change(&mut events, &key).await?;
+            let wake = Self::await_sync_change(&mut stream.events, &stream.key).await?;
+            settled = wake != SnapshotWake::Changed;
         }
+    }
+
+    async fn follow_external_writes(
+        this: &WeakEntity<Self>,
+        runtime: &RepositoryRuntime,
+        stream: &mut ReviewStream,
+        generation: u64,
+        cx: &mut AsyncApp,
+    ) {
+        loop {
+            let outcome = match Self::await_sync_change(&mut stream.events, &stream.key).await {
+                Ok(SnapshotWake::Closed) => return,
+                Ok(_) => {
+                    Self::reload_snapshot_files(this, runtime, &stream.key, generation, None, cx)
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            match outcome {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    let Some(view) = this.upgrade() else { return };
+                    let admitted = view.update(cx, |view, cx| {
+                        let admitted = view.model.admits(generation);
+                        if admitted && files_failure_reportable(&error, view.model.file_count()) {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                        }
+                        admitted
+                    });
+                    if !admitted {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn reload_snapshot_files(
+        this: &WeakEntity<Self>,
+        runtime: &RepositoryRuntime,
+        key: &PullRequestSnapshotKey,
+        generation: u64,
+        job: Option<u64>,
+        cx: &mut AsyncApp,
+    ) -> shared_errors::Result<bool> {
+        let files = runtime.review_snapshot_files(key.clone()).await?;
+        let Some(view) = this.upgrade() else { return Ok(false) };
+        let known: HashSet<String> =
+            view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
+        let prepared = cx.background_spawn(async move { prepare_files(known, files) }).await;
+        view.update(cx, |view, cx| {
+            let outcome =
+                prepared.and_then(|prepared| view.model.append_files(generation, prepared))?;
+            let admitted = outcome.is_some();
+            if let Some((drawable, errors)) = outcome {
+                view.show_readability(drawable, errors, cx);
+                if let Some(job) = job {
+                    view.report_files_progress(job, view.model.files_progress(), cx);
+                }
+                cx.notify();
+            }
+            Ok::<_, Error>(admitted)
+        })
     }
 
     async fn await_sync_change(
         events: &mut broadcast::Receiver<SyncEvent>,
         key: &PullRequestSnapshotKey,
-    ) -> shared_errors::Result<bool> {
+    ) -> shared_errors::Result<SnapshotWake> {
         loop {
             match events.recv().await {
-                Ok(SyncEvent::Synced(synced)) if &synced == key => return Ok(true),
-                Ok(SyncEvent::StoreChanged) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                    return Ok(false);
+                Ok(SyncEvent::Synced(synced)) if &synced == key => {
+                    return Ok(SnapshotWake::Synced);
+                }
+                Ok(SyncEvent::SnapshotChanged(changed)) if &changed == key => {
+                    return Ok(SnapshotWake::Changed);
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    return Ok(SnapshotWake::Changed);
                 }
                 Ok(SyncEvent::Failed { key: failed, error }) if &failed == key => {
                     return Err(Error::clone(&error));
                 }
                 Ok(_) => {}
-                Err(broadcast::error::RecvError::Closed) => return Ok(true),
+                Err(broadcast::error::RecvError::Closed) => return Ok(SnapshotWake::Closed),
             }
         }
     }

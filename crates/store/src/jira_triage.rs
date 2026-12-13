@@ -4,14 +4,16 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
+use shared_types::jira_outbox::JiraQueue;
 use shared_types::{TrackerConnection, TrackerIssuePreview, TrackerSource};
 
-use crate::engine::{JIRA_ISSUES, JIRA_PROGRESS, RecordKey, WriteSet};
+use crate::engine::{JIRA_ISSUES, JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
 use crate::error::{store_err, store_failure};
 use crate::{SqlStore, TrackerPreviewVersion};
 
 const OPERATION: &str = "jira_triage";
 const INVALID_VIEW: &str = "invalid Jira triage view";
+const PENDING_EDITS: &str = "Resolve or discard pending Jira changes before updating credentials or removing this connection.";
 const STALE: &str = "Jira connection changed during triage";
 
 #[derive(Clone, Debug, Default)]
@@ -48,7 +50,43 @@ fn invalid() -> Error {
     store_failure(OPERATION, JIRA_PROGRESS.name(), INVALID_VIEW)
 }
 
-pub(crate) fn clear(writes: &mut WriteSet, id: &str) -> Result<()> {
+fn read_queue(
+    snapshot: &crate::engine::Snapshot,
+    key: &RecordKey,
+) -> Result<(RecordVersion, JiraQueue)> {
+    Ok(match snapshot.get(&JIRA_QUEUE, key)? {
+        Some(record) => (record.version, record.value),
+        None => (RecordVersion::ABSENT, JiraQueue::default()),
+    })
+}
+
+fn next_revision(revision: u64) -> Result<u64> {
+    revision
+        .checked_add(1)
+        .ok_or_else(|| store_failure(OPERATION, JIRA_QUEUE.name(), "Jira queue revision exhausted"))
+}
+
+pub(crate) fn clear(
+    snapshot: &crate::engine::Snapshot,
+    writes: &mut WriteSet,
+    id: &str,
+) -> Result<()> {
+    if crate::issue_tracker::stored_connection(snapshot, id)?
+        .is_some_and(|connection| connection.source == TrackerSource::Jira)
+    {
+        let key = RecordKey::new().text(id);
+        let (version, previous) = read_queue(snapshot, &key)?;
+        if previous.entries.iter().any(|entry| !entry.state.is_finished()) {
+            return Err(Error::Validation { reason: PENDING_EDITS.to_owned() });
+        }
+        let empty =
+            JiraQueue { revision: next_revision(previous.revision)?, ..JiraQueue::default() };
+        writes.put_if(&JIRA_QUEUE, &key, version, &empty)?;
+    }
+    clear_views(writes, id)
+}
+
+pub(crate) fn clear_views(writes: &mut WriteSet, id: &str) -> Result<()> {
     let prefix = RecordKey::new().text(id);
     writes.delete_prefix(&JIRA_PROGRESS, &prefix)?;
     writes.delete_prefix(&JIRA_ISSUES, &prefix)
@@ -78,6 +116,38 @@ async fn access<T: Send + 'static>(
     })
     .await
     .map_err(store_err(OPERATION, JIRA_PROGRESS.name()))?
+}
+
+pub async fn queue(store: Arc<SqlStore>, connection: TrackerConnection) -> Result<JiraQueue> {
+    let key = RecordKey::new().text(&connection.connection_id);
+    access(store, connection, None, move |store, _| {
+        Ok(read_queue(&store.durable().snapshot()?, &key)?.1)
+    })
+    .await
+}
+
+pub async fn save_queue(
+    store: Arc<SqlStore>,
+    connection: TrackerConnection,
+    mut queue: JiraQueue,
+) -> Result<JiraQueue> {
+    let key = RecordKey::new().text(&connection.connection_id);
+    access(store, connection, None, move |store, _| {
+        let (version, previous) = read_queue(&store.durable().snapshot()?, &key)?;
+        if previous.revision != queue.revision {
+            return Err(Error::StoreWriteConflict {
+                keyspace: JIRA_QUEUE.name(),
+                expected: queue.revision,
+                found: previous.revision,
+            });
+        }
+        queue.revision = next_revision(queue.revision)?;
+        let mut writes = WriteSet::new();
+        writes.put_if(&JIRA_QUEUE, &key, version, &queue)?;
+        store.durable().commit(writes)?;
+        Ok(queue)
+    })
+    .await
 }
 
 pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result<Vec<Snapshot>> {

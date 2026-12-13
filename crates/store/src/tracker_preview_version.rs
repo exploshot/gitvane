@@ -83,10 +83,41 @@ pub fn begin_tracker_credential_update(
     store: &SqlStore,
     connection_id: &str,
 ) -> Result<TrackerCredentialUpdate> {
+    credential_update(store, connection_id, false)
+}
+
+#[cfg(unix)]
+pub fn renew_jira_credentials(
+    store: &SqlStore,
+    connection_id: &str,
+) -> Result<TrackerCredentialUpdate> {
+    credential_update(store, connection_id, true)
+}
+
+#[cfg(not(unix))]
+pub fn renew_jira_credentials(
+    store: &SqlStore,
+    connection_id: &str,
+) -> Result<TrackerCredentialUpdate> {
+    begin_tracker_credential_update(store, connection_id)
+}
+
+#[cfg(unix)]
+fn credential_update(
+    store: &SqlStore,
+    connection_id: &str,
+    renew: bool,
+) -> Result<TrackerCredentialUpdate> {
     let file = begin_update(store, connection_id, CREDENTIAL_NAMESPACE)?;
-    let mut writes = crate::engine::WriteSet::new();
-    crate::jira_triage::clear(&mut writes, connection_id)?;
-    store.durable().commit(writes)?;
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = crate::engine::WriteSet::new();
+        if renew {
+            crate::jira_triage::clear_views(&mut writes, connection_id)?;
+        } else {
+            crate::jira_triage::clear(snapshot, &mut writes, connection_id)?;
+        }
+        Ok((writes, ()))
+    })?;
     Ok(TrackerCredentialUpdate { _file: file })
 }
 

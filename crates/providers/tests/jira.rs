@@ -217,6 +217,7 @@ impl Server {
             .expect("trusted certificate");
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .no_proxy()
             .add_root_certificate(certificate)
             .resolve(JIRA_HOST, self.address)
@@ -538,10 +539,38 @@ async fn retryable_read_retries_once_and_write_does_not_retry() {
     let read_requests = read.captured(2);
     assert!(read_requests.iter().all(|request| request.starts_with("GET /rest/api/3/myself ")));
 
-    let write = Server::new(vec![reply(503, json!({}))]);
-    assert!(write.client().transition("PROJ-123", "31").await.is_err());
-    let write_requests = write.captured(1);
+    let write = Server::new(vec![reply(503, json!({})), reply(504, json!({}))]);
+    let client = write.client();
+    assert!(matches!(client.transition("PROJ-123", "31").await, Err(Error::Provider { .. })));
+    assert!(matches!(client.comment("PROJ-123", "Reviewed").await, Err(Error::Provider { .. })));
+    let write_requests = write.captured(2);
     assert!(write_requests[0].starts_with("POST /rest/api/3/issue/PROJ-123/transitions "));
+    assert!(write_requests[1].starts_with("POST /rest/api/3/issue/PROJ-123/comment "));
+}
+
+#[tokio::test]
+async fn jira_writes_distinguish_rejections_from_unconfirmed_responses() {
+    let server = Server::new(vec![
+        reply(400, json!({"errorMessages":["confidential detail"]})),
+        reply(409, json!({})),
+        reply(408, json!({})),
+        reply(499, json!({})),
+        reply(401, json!({})),
+        reply(429, json!({})),
+    ]);
+    let client = server.client();
+    let rejected = client.comment("PROJ-123", "Reviewed").await.expect_err("rejected comment");
+    assert!(!rejected.to_string().contains("confidential detail"));
+    assert!(matches!(rejected, Error::ProviderResponse { status_code: 400, .. }));
+    assert!(matches!(
+        client.transition("PROJ-123", "31").await,
+        Err(Error::ProviderResponse { status_code: 409, .. })
+    ));
+    assert!(matches!(client.comment("PROJ-123", "Reviewed").await, Err(Error::Provider { .. })));
+    assert!(matches!(client.transition("PROJ-123", "31").await, Err(Error::Provider { .. })));
+    assert!(matches!(client.transition("PROJ-123", "31").await, Err(Error::Authentication { .. })));
+    assert!(matches!(client.comment("PROJ-123", "Reviewed").await, Err(Error::RateLimited { .. })));
+    server.captured(6);
 }
 
 #[tokio::test]

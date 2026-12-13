@@ -180,12 +180,12 @@ pub const TRIAGE_JQL: &str = "JQL · project = PROJ ORDER BY updated DESC";
 pub const TRIAGE_SEARCH: &str = "Search local tickets";
 pub const TRIAGE_ASSIGN: &str = "Assign · me, account ID or unassign";
 pub const TRIAGE_PRIORITY: &str = "Priority name";
-pub const TRIAGE_STATUS: &str = "Status · enter transition ID";
+pub const TRIAGE_STATUS: &str = "Transition name or ID";
 pub const TRIAGE_APPLY: &str = "Apply";
 pub const TRIAGE_CANCEL: &str = "Cancel";
 pub const TRIAGE_EMPTY: &str = "Enter JQL to save your first view.";
-pub const TRIAGE_NO_STATUS: &str = "No transitions available";
-pub const TRIAGE_KEYS: &str = "J/K Navigate   Space Triage   U Unmark   / Search   F Filters   H Hide triaged   C Comment   A Assign   P Priority   S Status   Q JQL   T Account   V View   R Sync   Esc Back";
+pub const TRIAGE_NO_STATUS: &str = "Enter a transition name or ID to verify on publish";
+pub const TRIAGE_KEYS: &str = "J/K Navigate   Space Triage   U Unmark   / Search   F Filters   H Hide triaged   C Comment   A Assign   P Priority   S Status   Q JQL   T Account   V View   R Sync   O Outbox   Z Undo   Esc Back";
 pub const TRIAGE_PARTIAL: &str = "Partial details";
 pub const TRIAGE_ALL: &str = "Show triaged";
 pub const TRIAGE_HIDE: &str = "Hide triaged";
@@ -231,3 +231,37 @@ pub fn triage_pr(number: u64, title: &str) -> String {
 }
 
 pub const JIRA_DEVELOPMENT: &str = "Development";
+
+pub const JIRA_LOCAL_COMMENT: &str = "You · pending";
+pub const JIRA_QUEUE_SAVE: &str = "Queue change";
+pub const JIRA_QUEUE_AUTO_SAVE: &str = "Queue and publish";
+pub const JIRA_QUEUE_AUTO: &str = "Enable automatic publishing";
+pub const JIRA_QUEUE_MANUAL: &str = "Switch to manual publishing";
+pub const JIRA_QUEUE_PUBLISH: &str = "Publish queued";
+pub const JIRA_QUEUE_UNDO: &str = "Undo last · Z";
+pub const JIRA_QUEUE_KEEP: &str = "Keep mine";
+pub const JIRA_QUEUE_REMOTE: &str = "Use Jira";
+pub const JIRA_QUEUE_EMPTY: &str = "No pending changes";
+pub const JIRA_QUEUE_BUSY: &str = "Updating outbox…";
+pub const JIRA_QUEUE_FAILED: &str = "Could not update the Jira outbox";
+pub const JIRA_QUEUE_UNCERTAIN: &str = "Delivery unknown. Check Jira before retrying.";
+pub const JIRA_QUEUE_RESEND: &str = "Queue again";
+pub const JIRA_QUEUE_PENDING: &str = "Queued";
+pub const JIRA_QUEUE_CONFLICT: &str = "Conflict";
+pub const JIRA_QUEUE_REJECTED: &str = "Failed";
+pub const JIRA_QUEUE_AUTO_ON: &str = "Auto";
+pub const JIRA_QUEUE_AUTO_OFF: &str = "Manual";
+pub fn jira_queue_title(count: usize, attention: usize, automatic: bool) -> String {
+    let mode = if automatic { JIRA_QUEUE_AUTO_ON } else { JIRA_QUEUE_AUTO_OFF };
+    if attention > 0 {
+        format!("{count} pending · {attention} need review · {mode}")
+    } else {
+        format!("{count} pending · {mode}")
+    }
+}
+pub fn jira_conflict_values(base: &str, remote: &str) -> String {
+    format!("Previously {base}  ·  Jira now {remote}")
+}
+pub fn jira_edit_title(key: &str, field: &str, value: &str) -> String {
+    format!("{key}  ·  {field}  →  {value}")
+}

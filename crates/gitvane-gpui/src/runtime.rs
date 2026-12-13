@@ -4055,3 +4055,14 @@ impl RepositoryRuntime {
         })
     }
 }
+
+impl RepositoryRuntime {
+    pub fn jira_queue(
+        &self,
+        connection: shared_types::TrackerConnection,
+        action: shared_types::jira_outbox::JiraQueueAction,
+    ) -> RuntimeFuture<shared_types::jira_outbox::JiraQueue> {
+        let intake = self.issue_intake();
+        run_on(&self.handle, async move { intake?.jira_queue(connection, action).await })
+    }
+}

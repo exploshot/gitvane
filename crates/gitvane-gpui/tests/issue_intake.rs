@@ -433,3 +433,60 @@ fn jira_refresh_keeps_the_current_key_or_its_next_surviving_neighbor() {
     view.issues.retain(|issue| issue.issue_id != "NGG-1");
     assert_eq!(resume_after_refresh(&inbox, &view).as_deref(), Some("NGG-3"));
 }
+
+#[test]
+fn pending_jira_edits_survive_refresh_without_mutating_the_snapshot() {
+    use gitvane_gpui::model::triage::Inbox;
+    use shared_types::jira_outbox::{JiraEdit, JiraEntry, JiraField, JiraQueue};
+    use shared_types::outbox::OutboxState;
+    use store::jira_triage::Snapshot;
+    let mut tickets = listing(true).issues;
+    tickets[0].details = Some(shared_types::IssueDetails {
+        jira: None,
+        description: None,
+        comments: Some(vec![]),
+        linked_issues: None,
+        linked_pull_requests: None,
+        partial: false,
+    });
+    let original = tickets[0].clone();
+    let mut inbox = Inbox::default();
+    inbox.views.push(Snapshot { issues: tickets, ..Snapshot::default() });
+    inbox.activate(None);
+    let entries = [
+        (JiraField::Comment, "reviewed offline"),
+        (JiraField::Assignee, "alex"),
+        (JiraField::Priority, "Urgent"),
+        (JiraField::Status, "Resolved"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (field, value))| JiraEntry {
+        id: index as u64 + 1,
+        state: OutboxState::Queued,
+        remote: None,
+        error: None,
+        edit: JiraEdit {
+            key: original.issue_id.clone(),
+            field,
+            base: field.current(&original),
+            value: value.into(),
+            created_at: 42,
+        },
+    })
+    .collect();
+    inbox.set_queue(JiraQueue { entries, ..JiraQueue::default() });
+    assert!(inbox.pending(0));
+    assert_eq!(inbox.views[0].issues[0], original);
+    inbox.views[0].issues[0].summary = "New summary".into();
+    inbox.query = "new offline alex urgent resolved".into();
+    inbox.activate(None);
+    assert_eq!(inbox.rows, vec![0]);
+    assert_eq!(inbox.current().expect("pending issue").comment_count, Some(1));
+    inbox.set_queue(JiraQueue::default());
+    assert!(inbox.rows.is_empty());
+    assert!(!inbox.pending(0));
+    inbox.query.clear();
+    inbox.filter();
+    assert_eq!(inbox.current(), Some(&inbox.views[0].issues[0]));
+}

@@ -87,3 +87,67 @@ async fn jira_views_reopen_with_review_progress_and_reject_stale_sync() {
     put_tracker_connection(&db, &connection()).unwrap();
     assert!(load(db, connection()).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn jira_queue_fences_concurrent_saves_restarts_and_account_replacement() {
+    use shared_types::jira_outbox::{JiraEdit, JiraEntry, JiraField};
+    use shared_types::outbox::OutboxState;
+    use store::jira_triage::{queue, save_queue};
+
+    let root = tempfile::tempdir().unwrap();
+    let db = Arc::new(open_app_sql_store(root.path()).unwrap());
+    put_tracker_connection(&db, &connection()).unwrap();
+    let mut pending = queue(db.clone(), connection()).await.unwrap();
+    pending.automatic = true;
+    pending.entries.push(JiraEntry {
+        id: 1,
+        edit: JiraEdit {
+            key: issue().issue_id,
+            field: JiraField::Priority,
+            base: "Normal".into(),
+            value: "High".into(),
+            created_at: 1,
+        },
+        state: OutboxState::Queued,
+        remote: None,
+        error: None,
+    });
+    let (a, b) = tokio::join!(
+        save_queue(db.clone(), connection(), pending.clone()),
+        save_queue(db.clone(), connection(), pending.clone()),
+    );
+    let (saved, conflict) = if a.is_ok() { (a, b) } else { (b, a) };
+    assert!(matches!(conflict, Err(shared_errors::Error::StoreWriteConflict { .. })));
+    pending.revision += 1;
+    assert_eq!(saved.unwrap(), pending);
+    db.close().await.unwrap();
+    drop(db);
+
+    let db = Arc::new(open_app_sql_store(root.path()).unwrap());
+    let mut restored = queue(db.clone(), connection()).await.unwrap();
+    assert_eq!(restored, pending);
+    restored.entries.clear();
+    let empty = save_queue(db.clone(), connection(), restored).await.unwrap();
+    assert_eq!(empty.revision, pending.revision + 1);
+    assert_eq!(queue(db.clone(), connection()).await.unwrap(), empty);
+    pending.revision = empty.revision;
+    let mut previous = save_queue(db.clone(), connection(), pending).await.unwrap();
+    assert!(matches!(
+        begin_tracker_credential_update(&db, "work"),
+        Err(shared_errors::Error::Validation { reason }) if reason.contains("pending Jira changes")
+    ));
+    assert!(matches!(
+        remove_tracker_connection(&db, "work"),
+        Err(shared_errors::Error::Validation { reason }) if reason.contains("pending Jira changes")
+    ));
+    assert_eq!(queue(db.clone(), connection()).await.unwrap(), previous);
+    drop(store::renew_jira_credentials(&db, "work").unwrap());
+    assert_eq!(queue(db.clone(), connection()).await.unwrap(), previous);
+    previous.entries.clear();
+    let previous = save_queue(db.clone(), connection(), previous).await.unwrap();
+    drop(begin_tracker_credential_update(&db, "work").unwrap());
+    let fresh = queue(db.clone(), connection()).await.unwrap();
+    assert!(fresh.entries.is_empty());
+    assert!(!fresh.automatic);
+    assert!(save_queue(db, connection(), previous).await.is_err());
+}

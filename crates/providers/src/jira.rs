@@ -27,6 +27,8 @@ use crate::transport::tracker;
 use crate::wire;
 
 const PROVIDER: &str = "Jira Cloud";
+const REJECTED_REQUEST: &str = "Jira Cloud rejected the request";
+const UNCONFIRMED_RESPONSE: &str = "Jira Cloud did not confirm the request";
 const RATE_LIMIT_SCOPE: &str = "jira-cloud";
 const KEYCHAIN_SERVICE: &str = "com.gitvane.issue-tracker.jira-cloud.v1";
 const EMAIL_SEPARATOR: u8 = b'\n';
@@ -319,6 +321,7 @@ impl JiraClient {
         }
         let client = Client::builder()
             .redirect(Policy::none())
+            .retry(reqwest::retry::never())
             .timeout(Duration::from_secs(TIMEOUT_SECONDS))
             .build()
             .map_err(|_| failure("could not initialize Jira transport"))?;
@@ -911,7 +914,18 @@ impl JiraClient {
                 ),
                 reset_at: None,
             },
-            _ => failure("Jira Cloud rejected the request"),
+            status
+                if status.is_client_error()
+                    && status != StatusCode::REQUEST_TIMEOUT
+                    && status.canonical_reason().is_some() =>
+            {
+                Error::ProviderResponse {
+                    provider: PROVIDER.to_owned(),
+                    status_code: status.as_u16(),
+                    detail: REJECTED_REQUEST.to_owned(),
+                }
+            }
+            _ => failure(UNCONFIRMED_RESPONSE),
         };
         Err(error)
     }

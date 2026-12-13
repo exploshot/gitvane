@@ -110,6 +110,7 @@ pub mod repository_unavailable;
 pub use repository_insights::{
     MessageAvailability, MessageInsights, MessageUnavailableReason, MessageWarning, TicketPosition,
 };
+pub mod jira_outbox;
 pub mod outbox;
 pub mod pull_request_issue_links;
 pub mod pull_request_snapshot;

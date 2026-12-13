@@ -1,3 +1,4 @@
+mod outbox;
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{IconName, TooltipExt, avatar, icon, markdown_text, press};
 use crate::atoms::{
@@ -24,6 +25,8 @@ use gitvane_core::repository_pull_requests::TriageLinks;
 use gpui::{Context, Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
 use gpui::{Image, ImageFormat, ObjectFit, img, relative};
 use gpui_base::{h_flex, v_flex};
+use shared_types::jira_outbox::{JiraEdit, JiraField, JiraQueueAction};
+use shared_types::outbox::OutboxState;
 use shared_types::{JiraTransition, TrackerConnection, TrackerIssuePreview};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -59,6 +62,10 @@ pub(super) struct Triage {
     editor: Option<Editor>,
     transitions: Vec<JiraTransition>,
     busy: bool,
+    queue_busy: bool,
+    queue_open: bool,
+    check_pending: bool,
+    edit_target: Option<(String, JiraField, String)>,
     syncing: bool,
     view_revision: u64,
     revision: u64,
@@ -191,14 +198,6 @@ impl RepositoryView {
                 Ok(values) => values,
                 Err(error) => {
                     state.stale |= syncing;
-                    if let TriageAction::Comment { key, body } = &action
-                        && state.inbox.current().is_some_and(|issue| &issue.issue_id == key)
-                        && state.editor.is_none()
-                    {
-                        state.editor = Some(Editor::Comment);
-                        state.input.clone_from(body);
-                        view.focus_search(TRIAGE_INPUT_ID, cx);
-                    }
                     if syncing && view.triage.refresh_pending {
                         view.refresh_triage(cx);
                     }
@@ -211,6 +210,9 @@ impl RepositoryView {
             match action {
                 TriageAction::Load => {
                     inbox.views = snapshots;
+                    view.queue_action(JiraQueueAction::Load, cx);
+                    let state = &mut view.triage;
+                    let inbox = &mut state.inbox;
                     inbox.activate(None);
                     state.reveal();
                     if state.inbox.views.is_empty() {
@@ -236,6 +238,7 @@ impl RepositoryView {
                         inbox.views.insert(0, snapshot);
                         inbox.activate(selected);
                         state.reveal();
+                        view.queue_action(JiraQueueAction::Check, cx);
                     }
                 }
                 TriageAction::Mark { jql, key, observed_update, selected } => {
@@ -260,7 +263,6 @@ impl RepositoryView {
                     );
                     state.reveal();
                 }
-                _ => view.refresh_triage(cx),
             }
             if view.triage.refresh_pending && !view.triage.syncing && !view.triage.busy {
                 view.refresh_triage(cx);
@@ -272,44 +274,51 @@ impl RepositoryView {
 
     fn triage_editor(&mut self, editor: Editor, cx: &mut Context<Self>) {
         let state = &mut self.triage;
-        if (state.busy || state.syncing) && editor != Editor::Search {
+        if state.busy && editor != Editor::Search
+            || state.syncing && matches!(editor, Editor::Build | Editor::Jql)
+        {
             return;
         }
+        state.edit_target = None;
         state.input = match editor {
             Editor::Project => String::new(),
             Editor::Build => state.filters.query(),
             Editor::Search => state.inbox.query.clone(),
             Editor::Jql => state.inbox.views.first().map_or_else(String::new, |v| v.jql.clone()),
             Editor::Comment | Editor::Priority | Editor::Assign | Editor::Status => {
+                if state.queue_busy {
+                    return;
+                }
                 let Some(issue) = state.inbox.current() else { return };
+                let field = match editor {
+                    Editor::Comment => JiraField::Comment,
+                    Editor::Priority => JiraField::Priority,
+                    Editor::Assign => JiraField::Assignee,
+                    Editor::Status => JiraField::Status,
+                    _ => return,
+                };
+                state.edit_target = Some((issue.issue_id.clone(), field, field.current(issue)));
                 if editor == Editor::Status {
+                    state.transitions.clear();
+                    state.input.clear();
+                    state.editor = Some(Editor::Status);
                     let Some(connection) = state.connections.first().cloned() else { return };
                     let generation = state.generation;
-                    let target = issue.issue_id.clone();
-                    let work = self.runtime.triage_transitions(connection, target.clone());
-                    state.busy = true;
+                    let key = issue.issue_id.clone();
+                    let work = self.runtime.triage_transitions(connection, key.clone());
+                    self.focus_search(TRIAGE_INPUT_ID, cx);
                     self.spawn_tracked(None, work, cx, move |view, result, cx| {
-                        if generation != view.triage.generation {
+                        if generation != view.triage.generation
+                            || view.triage.editor != Some(Editor::Status)
+                            || view.triage.inbox.current().is_none_or(|issue| issue.issue_id != key)
+                        {
                             return;
                         }
-                        view.triage.busy = false;
                         match result {
-                            Ok(choices) => {
-                                if view
-                                    .triage
-                                    .inbox
-                                    .current()
-                                    .is_none_or(|issue| issue.issue_id != target)
-                                {
-                                    cx.notify();
-                                    return;
-                                }
-                                view.triage.transitions = choices;
-                                view.triage.editor = Some(Editor::Status);
-                                view.triage.input.clear();
-                                view.focus_search(TRIAGE_INPUT_ID, cx);
+                            Ok(choices) => view.triage.transitions = choices,
+                            Err(error) => {
+                                view.report_read_error(copy::JIRA_TRANSITIONS_FAILED, &error, cx)
                             }
-                            Err(error) => view.report_read_error(copy::TRIAGE_FAILED, &error, cx),
                         }
                         cx.notify();
                     });
@@ -338,27 +347,27 @@ impl RepositoryView {
                 }
                 Some(Editor::Search) | None => None,
                 Some(Editor::Jql | Editor::Build) => return,
-                Some(editor) => {
-                    let Some(key) = state.inbox.current().map(|issue| issue.issue_id.clone())
-                    else {
+                Some(_) => {
+                    if input.is_empty() || state.queue_busy {
                         return;
-                    };
-                    match editor {
-                        Editor::Comment if !input.is_empty() => {
-                            Some(TriageAction::Comment { key, body: input })
-                        }
-                        Editor::Priority if !input.is_empty() => {
-                            Some(TriageAction::Priority { key, name: input })
-                        }
-                        Editor::Assign if !input.is_empty() => Some(TriageAction::Assign {
-                            key,
-                            account_id: if input == "unassign" { String::new() } else { input },
-                        }),
-                        Editor::Status if state.transitions.iter().any(|t| t.id == input) => {
-                            Some(TriageAction::Transition { key, id: input })
-                        }
-                        _ => return,
                     }
+                    let Some((key, field, base)) = state.edit_target.take() else { return };
+                    let value = if field == JiraField::Assignee && input == "unassign" {
+                        String::new()
+                    } else {
+                        input
+                    };
+                    let edit = JiraEdit {
+                        key,
+                        field,
+                        base,
+                        value,
+                        created_at: chrono::Utc::now().timestamp_millis(),
+                    };
+                    state.editor = None;
+                    window.focus(&self.issues_list_focus, cx);
+                    self.queue_action(JiraQueueAction::Enqueue(edit), cx);
+                    return;
                 }
             }
         } else {
@@ -395,6 +404,16 @@ impl RepositoryView {
             "p" => self.triage_editor(Editor::Priority, cx),
             "s" => self.triage_editor(Editor::Status, cx),
             "r" => self.refresh_triage(cx),
+            "o" => state.queue_open = !state.queue_open,
+            "z" => {
+                let Some(last) =
+                    inbox.queue.entries.last().filter(|entry| entry.state == OutboxState::Queued)
+                else {
+                    return;
+                };
+                let id = last.id;
+                self.queue_action(JiraQueueAction::Discard(id), cx);
+            }
             "h" => {
                 inbox.hide_reviewed = !inbox.hide_reviewed;
                 inbox.filter();
@@ -407,11 +426,13 @@ impl RepositoryView {
                 inbox.activate(None);
                 self.refresh_triage(cx);
             }
-            "t" if !state.busy && state.connections.len() > 1 => {
+            "t" if !state.busy && !state.queue_busy && state.connections.len() > 1 => {
                 state.view_revision = state.view_revision.wrapping_add(1);
                 state.stale = false;
                 state.connections.rotate_left(1);
                 state.inbox = Inbox::default();
+                state.queue_open = false;
+                state.edit_target = None;
                 state.links_revision = state.links_revision.wrapping_add(1);
                 state.links = None;
                 state.filters = Filters::default();
@@ -475,6 +496,12 @@ impl RepositoryView {
             ));
         }
         let mut panel = v_flex().size_full().gap_2().p_2().child(bar);
+        if !state.connections.is_empty() {
+            panel = panel.child(self.outbox_header(cx));
+            if state.queue_open {
+                panel = panel.child(self.outbox_panel(cx));
+            }
+        }
         if let Some(editor) = state.editor {
             if editor == Editor::Build {
                 panel = panel.child(self.filter_bar(cx));
@@ -488,6 +515,13 @@ impl RepositoryView {
                 Editor::Assign => copy::TRIAGE_ASSIGN,
                 Editor::Search => copy::TRIAGE_SEARCH,
                 Editor::Status => copy::TRIAGE_STATUS,
+            };
+            let label = match (&state.edit_target, editor) {
+                (
+                    Some((key, _, _)),
+                    Editor::Comment | Editor::Assign | Editor::Priority | Editor::Status,
+                ) => format!("{key} · {label}"),
+                _ => label.to_owned(),
             };
             let input = self.search_field(TRIAGE_INPUT_ID).flex_1().capture_key_down(cx.listener(
                 |this, event: &KeyDownEvent, window, cx| {
@@ -508,6 +542,15 @@ impl RepositoryView {
                         "triage-apply",
                         if matches!(editor, Editor::Jql | Editor::Build) {
                             copy::TRIAGE_SYNC
+                        } else if matches!(
+                            editor,
+                            Editor::Comment | Editor::Assign | Editor::Status | Editor::Priority
+                        ) {
+                            if inbox.queue.automatic {
+                                copy::JIRA_QUEUE_AUTO_SAVE
+                            } else {
+                                copy::JIRA_QUEUE_SAVE
+                            }
                         } else {
                             copy::TRIAGE_APPLY
                         },
@@ -563,7 +606,9 @@ impl RepositoryView {
         let rows = range
             .clone()
             .map(|index| {
-                let issue = &view.issues[inbox.rows[index]];
+                let original = &view.issues[inbox.rows[index]];
+                let issue = inbox.displayed(inbox.rows[index], original);
+                let pending = inbox.pending(inbox.rows[index]);
                 let triaged = view.reviewed.contains_key(&issue.issue_id);
                 h_flex()
                     .id(("triage-row", index))
@@ -582,6 +627,7 @@ impl RepositoryView {
                             el.child(icon(IconName::RefreshCw, theme::palette().warning))
                         }
                     }))
+                    .when(pending, |row| row.child(icon(IconName::Clock, theme::palette().warning)))
                     .child(issue_icon(issue, index))
                     .child(muted_text(issue.issue_id.clone()).flex_none())
                     .child(div().flex_1().min_w_0().truncate().child(issue.summary.clone()))

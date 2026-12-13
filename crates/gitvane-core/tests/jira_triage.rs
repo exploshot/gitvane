@@ -77,3 +77,66 @@ async fn triage_resumes_offline_only_at_the_configured_origin() {
         assert!(intake.triage(rejected, TriageAction::Load).await.is_err());
     }
 }
+
+#[tokio::test]
+async fn jira_queue_retains_successive_edits_and_recovers_interrupted_comments_offline() {
+    use shared_types::jira_outbox::{JiraEdit, JiraField, JiraQueueAction as Action};
+    use shared_types::outbox::{OutboxConflictReason, OutboxState};
+
+    let root = tempfile::tempdir().unwrap();
+    let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let jira = TrackerConnection {
+        connection_id: "work".into(),
+        label: "Work".into(),
+        source: TrackerSource::Jira,
+        base_url: "https://work.atlassian.net/".into(),
+    };
+    store::put_tracker_connection(&db, &jira).unwrap();
+    let intake = IssueIntake::new(db.clone());
+    let run = |action| intake.jira_queue(jira.clone(), action);
+    let edit = |field, value: &str| {
+        Action::Enqueue(JiraEdit {
+            key: "PROJ-123".into(),
+            field,
+            base: "Medium".into(),
+            value: value.into(),
+            created_at: 1,
+        })
+    };
+    let first = run(edit(JiraField::Priority, "High")).await.unwrap();
+    let second = run(edit(JiraField::Priority, "Low")).await.unwrap();
+    assert_eq!(second.entries.len(), 2);
+    assert_eq!(second.entries[1].edit.base, "High");
+    let id = second.entries[1].id;
+    let mut remaining = run(Action::Discard(first.entries[0].id)).await.unwrap();
+    assert_eq!(remaining.entries[0].id, id);
+    assert_eq!(remaining.entries[0].edit.base, "Medium");
+    remaining.entries[0].state = OutboxState::Conflict(OutboxConflictReason::HeadMoved);
+    remaining.entries[0].remote = Some("Highest".into());
+    store::jira_triage::save_queue(db.clone(), jira.clone(), remaining).await.unwrap();
+    assert!(run(Action::Retry(id)).await.is_err());
+    let mine = run(Action::KeepMine(id)).await.unwrap();
+    assert_eq!(mine.entries[0].state, OutboxState::Queued);
+    assert_eq!(mine.entries[0].edit.base, "Highest");
+    run(Action::Discard(id)).await.unwrap();
+    for (field, value) in [(JiraField::Status, "31"), (JiraField::Assignee, "me")] {
+        let pending = run(edit(field, value)).await.unwrap();
+        assert!(run(edit(field, "other")).await.is_err());
+        run(Action::Discard(pending.entries[0].id)).await.unwrap();
+    }
+    let mut comments = run(edit(JiraField::Comment, "Feedback")).await.unwrap();
+    let comment_id = comments.entries[0].id;
+    assert!(comment_id > id);
+    comments.entries[0].state = OutboxState::Sending;
+    store::jira_triage::save_queue(db, jira.clone(), comments).await.unwrap();
+    let recovered = run(Action::Load).await.unwrap();
+    assert_eq!(recovered.entries[0].state, OutboxState::Uncertain);
+    assert!(run(Action::Publish(first.revision)).await.is_err());
+    assert!(run(Action::Automatic(true, first.revision)).await.is_err());
+    let automatic = run(Action::Automatic(true, recovered.revision)).await.unwrap();
+    assert_eq!(run(Action::Check).await.unwrap(), automatic);
+    assert_eq!(run(Action::Publish(automatic.revision)).await.unwrap(), automatic);
+    let retried = run(Action::Retry(comment_id)).await.unwrap();
+    assert_eq!(retried.entries[0].state, OutboxState::Queued);
+    assert!(run(Action::Discard(comment_id)).await.unwrap().entries.is_empty());
+}

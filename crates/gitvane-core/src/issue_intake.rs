@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result};
+use shared_types::jira_outbox::{JiraQueue, JiraQueueAction};
 use shared_types::{
     JiraTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
@@ -176,6 +177,14 @@ impl IssueIntake {
         action: TriageAction,
     ) -> Result<Vec<store::jira_triage::Snapshot>> {
         self.service.triage(connection, action).await
+    }
+
+    pub async fn jira_queue(
+        &self,
+        connection: TrackerConnection,
+        action: JiraQueueAction,
+    ) -> Result<JiraQueue> {
+        self.service.jira_queue(connection, action).await
     }
 
     pub async fn triage_transitions(

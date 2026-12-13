@@ -1,0 +1,61 @@
+use crate::{TrackerIssuePreview, outbox::OutboxState};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JiraField {
+    Priority,
+    Assignee,
+    Status,
+    Comment,
+}
+
+impl JiraField {
+    pub fn current(self, issue: &TrackerIssuePreview) -> String {
+        match self {
+            Self::Priority => issue.priority.as_ref().map(|field| field.name.clone()),
+            Self::Assignee => issue.assignees.first().map(|person| person.login.clone()),
+            Self::Status => issue.state.as_ref().map(|field| field.name.clone()),
+            Self::Comment => {
+                Some(issue.updated_at_millis.map_or_else(String::new, |stamp| stamp.to_string()))
+            }
+        }
+        .map_or_else(String::new, |text| text)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraEdit {
+    pub key: String,
+    pub field: JiraField,
+    pub base: String,
+    pub value: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraEntry {
+    pub id: u64,
+    pub edit: JiraEdit,
+    pub state: OutboxState,
+    pub remote: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JiraQueue {
+    pub revision: u64,
+    pub automatic: bool,
+    pub entries: Vec<JiraEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JiraQueueAction {
+    Load,
+    Enqueue(JiraEdit),
+    Discard(u64),
+    KeepMine(u64),
+    Retry(u64),
+    Automatic(bool, u64),
+    Publish(u64),
+    Check,
+}

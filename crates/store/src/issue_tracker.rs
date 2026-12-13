@@ -152,7 +152,10 @@ fn connection_count(snapshot: &Snapshot) -> Result<u64> {
     Ok(count)
 }
 
-fn stored_connection(snapshot: &Snapshot, id: &str) -> Result<Option<TrackerConnection>> {
+pub(crate) fn stored_connection(
+    snapshot: &Snapshot,
+    id: &str,
+) -> Result<Option<TrackerConnection>> {
     durable_blob::get(snapshot, &TRACKER_CONNECTIONS, &plain_key(id), TRACKER_RECORD_BUDGET_BYTES)?
         .map(|value| decode_connection(id, &value))
         .transpose()
@@ -254,7 +257,7 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
                     )?;
                 }
             }
-            crate::jira_triage::clear(&mut writes, &id)?;
+            crate::jira_triage::clear(snapshot, &mut writes, &id)?;
             writes.delete(&TRACKER_CONNECTIONS, &plain_key(&id))?;
             Ok((writes, ()))
         })

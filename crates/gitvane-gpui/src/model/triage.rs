@@ -1,5 +1,8 @@
 use super::assignee_label;
+use shared_types::jira_outbox::{JiraEdit, JiraField, JiraQueue};
+use shared_types::{IssueComment, TrackerAssignee};
 use shared_types::{TrackerField, TrackerIssuePreview};
+use std::collections::BTreeMap;
 use store::jira_triage::Snapshot;
 
 #[derive(Default)]
@@ -10,6 +13,8 @@ pub struct Inbox {
     pub cursor: usize,
     pub rows: Vec<usize>,
     index: Vec<String>,
+    pub queue: JiraQueue,
+    projected: BTreeMap<usize, TrackerIssuePreview>,
 }
 
 pub fn reviewed(view: &Snapshot, issue: &TrackerIssuePreview) -> bool {
@@ -46,12 +51,52 @@ fn searchable(issue: &TrackerIssuePreview) -> String {
 
 impl Inbox {
     pub fn current(&self) -> Option<&TrackerIssuePreview> {
-        self.views.first()?.issues.get(*self.rows.get(self.cursor)?)
+        let index = *self.rows.get(self.cursor)?;
+        let issue = self.views.first()?.issues.get(index)?;
+        Some(self.displayed(index, issue))
+    }
+
+    pub fn pending(&self, index: usize) -> bool {
+        self.projected.contains_key(&index)
+    }
+
+    pub fn displayed<'a>(
+        &'a self,
+        index: usize,
+        issue: &'a TrackerIssuePreview,
+    ) -> &'a TrackerIssuePreview {
+        self.projected.get(&index).map_or(issue, |local| local)
+    }
+
+    pub fn set_queue(&mut self, queue: JiraQueue) {
+        let selected = self.current().map(|issue| issue.issue_id.clone());
+        self.queue = queue;
+        self.activate(selected);
     }
 
     pub fn activate(&mut self, selected: Option<String>) {
-        self.index =
-            self.views.first().into_iter().flat_map(|view| &view.issues).map(searchable).collect();
+        self.projected.clear();
+        self.index.clear();
+        if let Some(view) = self.views.first() {
+            let mut edits = BTreeMap::new();
+            for entry in &self.queue.entries {
+                if !entry.state.is_finished() {
+                    edits.entry(entry.edit.key.as_str()).or_insert_with(Vec::new).push(&entry.edit);
+                }
+            }
+            for (index, issue) in view.issues.iter().enumerate() {
+                if let Some(changes) = edits.get(issue.issue_id.as_str()) {
+                    let mut local = issue.clone();
+                    for edit in changes {
+                        apply_edit(&mut local, edit);
+                    }
+                    self.index.push(searchable(&local));
+                    self.projected.insert(index, local);
+                } else {
+                    self.index.push(searchable(issue));
+                }
+            }
+        }
         self.filter();
         if let Some(view) = self.views.first() {
             let key = selected.as_ref().or(view.selected.as_ref());
@@ -228,4 +273,39 @@ pub fn resume_after_refresh(inbox: &Inbox, next: &Snapshot) -> Option<String> {
         .map(|&i| &previous.issues[i].issue_id)
         .find(|key| keys.contains(*key))
         .cloned()
+}
+
+fn apply_edit(issue: &mut TrackerIssuePreview, edit: &JiraEdit) {
+    let value = &edit.value;
+    match edit.field {
+        JiraField::Priority => {
+            issue.priority = Some(TrackerField { name: value.clone(), color: None })
+        }
+        JiraField::Status => issue.state = Some(TrackerField { name: value.clone(), color: None }),
+        JiraField::Assignee => {
+            issue.assignees.clear();
+            if !value.is_empty() {
+                issue.assignees.push(TrackerAssignee {
+                    login: value.clone(),
+                    name: None,
+                    avatar: None,
+                });
+            }
+        }
+        JiraField::Comment => {
+            if let Some(details) = &mut issue.details {
+                let comments = details.comments.get_or_insert_with(Vec::new);
+                comments.push(IssueComment {
+                    body: value.clone(),
+                    author: Some(crate::copy::JIRA_LOCAL_COMMENT.to_owned()),
+                    created_at_millis: edit.created_at,
+                });
+                issue.comment_count = Some(
+                    issue
+                        .comment_count
+                        .map_or(comments.len() as u64, |count| count.saturating_add(1)),
+                );
+            }
+        }
+    }
 }

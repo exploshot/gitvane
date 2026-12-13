@@ -24,6 +24,7 @@ use tokio::sync::{Mutex, watch};
 use workspace_runtime::reads::IssuePrefixSources;
 pub use workspace_runtime::reads::MAX_ISSUE_PREFIX_REFS;
 
+mod jira_queue;
 pub(crate) mod triage;
 
 const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this repository";
@@ -1183,6 +1184,7 @@ async fn connect_with_token(
     replace_credentialed_connection(
         service,
         canonical,
+        None,
         |validated, update| service.credentials.save_guarded(validated, &token, update),
         |validated, update| service.credentials.disconnect_guarded(validated, update),
     )
@@ -1218,6 +1220,7 @@ async fn connect_jira_with_credential(
     replace_credentialed_connection(
         service,
         canonical,
+        Some(credential.email()),
         |validated, update| service.jira_credentials.save_guarded(validated, &credential, update),
         |validated, update| service.jira_credentials.disconnect_guarded(validated, update),
     )
@@ -1227,6 +1230,7 @@ async fn connect_jira_with_credential(
 async fn replace_credentialed_connection(
     service: &TrackerService,
     canonical: TrackerConnection,
+    jira_email: Option<&str>,
     save: impl FnOnce(&ValidatedTrackerConnection, Arc<dyn Send + Sync>) -> Result<(), Error>,
     disconnect: impl FnOnce(&ValidatedTrackerConnection, Arc<dyn Send + Sync>) -> Result<(), Error>,
 ) -> Result<TrackerPersistence, Error> {
@@ -1234,10 +1238,22 @@ async fn replace_credentialed_connection(
     let lock = service.store.provider_refresh_lock();
     let connection_id = canonical.connection_id.clone();
     let _connection_lock = blocking_store(move || lock.acquire(&connection_id)).await?;
-    let credential_update = service.begin_credential_update(&canonical.connection_id).await?;
     let previous = previous_connection_at_origin(service, &canonical).await?;
-    service.invalidate_connection(&canonical.connection_id).await?;
     let validated = ValidatedTrackerConnection::new(&canonical)?;
+    let renewal = match (jira_email, &previous) {
+        (Some(email), Some(_)) => {
+            service.jira_credentials.load(&validated)?.is_some_and(|prior| prior.email() == email)
+        }
+        _ => false,
+    };
+    let credential_update = if renewal {
+        let store = Arc::clone(&service.store);
+        let id = canonical.connection_id.clone();
+        Arc::new(blocking_store(move || store::renew_jira_credentials(&store, &id)).await?)
+    } else {
+        service.begin_credential_update(&canonical.connection_id).await?
+    };
+    service.invalidate_connection(&canonical.connection_id).await?;
     save(&validated, Arc::clone(&credential_update) as Arc<dyn Send + Sync>)?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();

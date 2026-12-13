@@ -164,7 +164,7 @@ mod tracker_preview_version;
 pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
 pub use tracker_preview_version::{
     TrackerCredentialUpdate, TrackerPreviewVersion, begin_tracker_credential_update,
-    tracker_preview_version,
+    renew_jira_credentials, tracker_preview_version,
 };
 #[cfg(test)]
 #[path = "../tests/unit/secure_fs.rs"]

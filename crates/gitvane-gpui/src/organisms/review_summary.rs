@@ -12,7 +12,7 @@ use crate::model::{
     BranchSide, LineCounts, MergeabilityView, ReviewHeader, ReviewSummary, RowChange,
 };
 use crate::molecules::{
-    author_chip, change_bar, ci_bar, ci_pill, copy_button, label_badges, reviewer_stack,
+    author_chip, change_bar, ci_bar, ci_status, copy_button, label_badges, reviewer_stack,
 };
 use crate::theme::{self, ThemeStyle};
 
@@ -127,6 +127,6 @@ pub fn review_summary(header: &ReviewHeader, on_action: &ReviewHandler) -> Div {
         .children(summary.and_then(|summary| summary.ci.as_ref()).map(|ci| {
             row()
                 .children(ci.counts.map(|counts| ci_bar(counts.cells)))
-                .child(ci_pill(REVIEW_SUMMARY_KEY, ci))
+                .child(ci_status(REVIEW_SUMMARY_KEY, ci))
         }))
 }

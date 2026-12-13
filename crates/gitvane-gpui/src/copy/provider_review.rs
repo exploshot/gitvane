@@ -1,4 +1,5 @@
 pub const JOB_LOADING_REVIEW: &str = "Loading pull request review";
+pub const JOB_LOADING_REVIEW_STATUS: &str = "Loading pull request checks";
 pub const REVIEW_MARK_LABEL: &str = "Reviewed";
 pub const REVIEW_MARK_UNAVAILABLE: &str =
     "Marking needs the review analysis. Open the Constellation to run it.";

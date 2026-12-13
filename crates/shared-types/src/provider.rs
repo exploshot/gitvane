@@ -763,6 +763,16 @@ pub struct ProviderReviewDetail {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderReviewStatus {
+    pub head_oid: String,
+    pub checks: ProviderCheckPage,
+    pub statuses: ProviderCheckPage,
+    pub actions: Vec<ProviderReviewAction>,
+    pub diagnostics: Vec<ProviderReviewDiagnostic>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderReviewDiagnostic {
     pub kind: ProviderReviewDiagnosticKind,
     pub message: String,

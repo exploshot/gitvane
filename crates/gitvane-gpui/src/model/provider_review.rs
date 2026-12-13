@@ -23,7 +23,7 @@ use shared_types::provider::{
     ProviderPullRequestTimeline, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
     ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
     ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState,
-    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
+    ProviderReviewStatus, ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -1387,8 +1387,8 @@ impl ProviderReviewModel {
         self.ci_failure.take()
     }
 
-    fn set_ci_finished(&mut self, detail: &ProviderReviewDetail) {
-        match ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid) {
+    fn set_ci_finished(&mut self, status: &ProviderReviewStatus) {
+        match ci_finished_entry(status.checks.items.iter(), &status.head_oid) {
             Ok(entry) => {
                 self.ci_finished = entry;
                 self.ci_failure = None;
@@ -1400,12 +1400,10 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
-        let CheckRows { rows, runs } = check_rows(
-            detail.checks.items.iter().chain(&detail.statuses.items),
-            &detail.request.head_oid,
-        );
-        self.set_ci_finished(detail);
+    pub fn refresh_checks(&mut self, status: &ProviderReviewStatus) {
+        let CheckRows { rows, runs } =
+            check_rows(status.checks.items.iter().chain(&status.statuses.items), &status.head_oid);
+        self.set_ci_finished(status);
         self.checks = rows;
         self.check_runs = runs;
         let surviving = self
@@ -1415,6 +1413,17 @@ impl ProviderReviewModel {
         if !surviving {
             self.confirming_rerun = None;
         }
+    }
+
+    pub fn apply_status(&mut self, generation: u64, status: ProviderReviewStatus) -> bool {
+        let current =
+            self.request.as_ref().is_some_and(|request| request.head_oid == status.head_oid);
+        if !self.gate.admits(generation) || !current {
+            return false;
+        }
+        self.refresh_checks(&status);
+        self.offered = status.actions;
+        true
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -1434,13 +1443,10 @@ impl ProviderReviewModel {
             &HashMap::new(),
             &self.unresolved,
         )?;
-        let CheckRows { rows: checks, runs: check_runs } = check_rows(
-            detail.checks.items.iter().chain(&detail.statuses.items),
-            &detail.request.head_oid,
-        );
-        self.set_ci_finished(&detail);
-        self.checks = checks;
-        self.check_runs = check_runs;
+        self.checks = Vec::new();
+        self.check_runs = Vec::new();
+        self.ci_finished = None;
+        self.ci_failure = None;
         self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics

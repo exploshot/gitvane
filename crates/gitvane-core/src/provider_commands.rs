@@ -1018,16 +1018,82 @@ pub async fn get_provider_review_overview_impl(
 ) -> Result<ProviderReviewDetail, Error> {
     let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
     let request = connection.request(&repository, number).await?;
-    if request.number != number {
-        return Err(invalid(REVIEW_DETAIL_NUMBER_INVALID));
-    }
-    let (files, checks, statuses) = tokio::join!(
+    ensure_review_request_number(&request, number)?;
+    let (files, status) = tokio::join!(
         connection.files(&repository, number, PageCursor::First),
-        connection.checks(&repository, &request, PageCursor::First, false),
-        connection.checks(&repository, &request, PageCursor::First, true),
+        review_status(connection.as_ref(), &repository, &request, number),
     );
     let mut diagnostics = Vec::new();
-    let files = match files {
+    let files = review_files_or_diagnostic(files, &mut diagnostics);
+    diagnostics.extend(status.diagnostics);
+    Ok(ProviderReviewDetail {
+        request: request_dto(request),
+        files,
+        comments: ProviderCommentPage {
+            items: Vec::new(),
+            pending_review: None,
+            next_cursor: None,
+        },
+        checks: status.checks,
+        statuses: status.statuses,
+        actions: status.actions,
+        diagnostics,
+    })
+}
+
+pub async fn get_provider_review_files_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderReviewDetail, Error> {
+    let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
+    let (request, files) = tokio::join!(
+        connection.request(&repository, number),
+        connection.files(&repository, number, PageCursor::First),
+    );
+    let request = request?;
+    ensure_review_request_number(&request, number)?;
+    let mut diagnostics = Vec::new();
+    let files = review_files_or_diagnostic(files, &mut diagnostics);
+    Ok(ProviderReviewDetail {
+        request: request_dto(request),
+        files,
+        comments: ProviderCommentPage {
+            items: Vec::new(),
+            pending_review: None,
+            next_cursor: None,
+        },
+        checks: empty_check_page(),
+        statuses: empty_check_page(),
+        actions: Vec::new(),
+        diagnostics,
+    })
+}
+
+pub async fn get_provider_review_status_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<ProviderReviewStatus, Error> {
+    let (connection, repository) = resolve_provider_review_read_target(source, &repository).await?;
+    let request = connection.request(&repository, number).await?;
+    ensure_review_request_number(&request, number)?;
+    Ok(review_status(connection.as_ref(), &repository, &request, number).await)
+}
+
+fn ensure_review_request_number(request: &domain::ChangeRequest, number: u64) -> Result<(), Error> {
+    if request.number == number { Ok(()) } else { Err(invalid(REVIEW_DETAIL_NUMBER_INVALID)) }
+}
+
+fn empty_check_page() -> ProviderCheckPage {
+    ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
+}
+
+fn review_files_or_diagnostic(
+    files: Result<ProviderFilePage, Error>,
+    diagnostics: &mut Vec<ProviderReviewDiagnostic>,
+) -> ProviderFilePage {
+    match files {
         Ok(page) => page,
         Err(error) => {
             diagnostics.push(ProviderReviewDiagnostic {
@@ -1036,27 +1102,27 @@ pub async fn get_provider_review_overview_impl(
             });
             ProviderFilePage { items: Vec::new(), next_cursor: None }
         }
-    };
-    let checks = match checks {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic {
-                kind: ProviderReviewDiagnosticKind::Checks,
-                message: error.to_string(),
-            });
-            ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
-        }
-    };
-    let statuses = match statuses {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(ProviderReviewDiagnostic {
-                kind: ProviderReviewDiagnosticKind::Statuses,
-                message: error.to_string(),
-            });
-            ProviderCheckPage { items: Vec::new(), next_cursor: None, diagnostics: Vec::new() }
-        }
-    };
+    }
+}
+
+async fn review_status(
+    connection: &dyn ProviderCommandConnection,
+    repository: &identity::RepositoryIdentity,
+    request: &domain::ChangeRequest,
+    number: u64,
+) -> ProviderReviewStatus {
+    let (checks, statuses) = tokio::join!(
+        connection.checks(repository, request, PageCursor::First, false),
+        connection.checks(repository, request, PageCursor::First, true),
+    );
+    let mut diagnostics = Vec::new();
+    let checks =
+        review_checks_or_diagnostic(checks, ProviderReviewDiagnosticKind::Checks, &mut diagnostics);
+    let statuses = review_checks_or_diagnostic(
+        statuses,
+        ProviderReviewDiagnosticKind::Statuses,
+        &mut diagnostics,
+    );
     let actions = if !connection.can_review() {
         Vec::new()
     } else {
@@ -1068,7 +1134,7 @@ pub async fn get_provider_review_overview_impl(
             ],
             identity::ProviderKind::GitLab => match connection.token_write_access().await {
                 Ok(TokenWriteAccess::Granted) => {
-                    match connection.approvals(&repository, number).await {
+                    match connection.approvals(repository, number).await {
                         Ok(CapabilityOutcome::Available(_)) => {
                             vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
                         }
@@ -1112,19 +1178,27 @@ pub async fn get_provider_review_overview_impl(
             },
         }
     };
-    Ok(ProviderReviewDetail {
-        request: request_dto(request),
-        files,
-        comments: ProviderCommentPage {
-            items: Vec::new(),
-            pending_review: None,
-            next_cursor: None,
-        },
+    ProviderReviewStatus {
+        head_oid: request.head_oid.clone(),
         checks,
         statuses,
         actions,
         diagnostics,
-    })
+    }
+}
+
+fn review_checks_or_diagnostic(
+    checks: Result<ProviderCheckPage, Error>,
+    kind: ProviderReviewDiagnosticKind,
+    diagnostics: &mut Vec<ProviderReviewDiagnostic>,
+) -> ProviderCheckPage {
+    match checks {
+        Ok(page) => page,
+        Err(error) => {
+            diagnostics.push(ProviderReviewDiagnostic { kind, message: error.to_string() });
+            empty_check_page()
+        }
+    }
 }
 
 pub async fn open_provider_review_impl(

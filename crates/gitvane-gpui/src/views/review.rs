@@ -386,6 +386,7 @@ impl ReviewView {
                             view.load_review_marks(false, cx);
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
+                            view.load_status(generation, cx);
                         }
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -399,6 +400,33 @@ impl ReviewView {
             }
         });
         cx.notify();
+    }
+
+    fn load_status(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
+            return;
+        };
+        let loading = self.runtime.provider_review_status(repository, self.model.target().number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REVIEW_STATUS,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(status) => {
+                    let diagnostics: Vec<String> =
+                        status.diagnostics.iter().map(|d| d.message.clone()).collect();
+                    if view.model.apply_status(generation, status) {
+                        view.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &diagnostics, cx);
+                        view.report_ci_failure(cx);
+                    }
+                }
+                Err(error) => {
+                    if view.model.admits(generation) {
+                        view.report(copy::REVIEW_LOAD_FAILED, &error, cx);
+                    }
+                }
+            },
+        );
     }
 
     fn reload_drafts_if_pending(&mut self, cx: &mut Context<Self>) {
@@ -2104,19 +2132,16 @@ impl ReviewView {
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
         };
-        let loading = self.runtime.provider_review(repository, self.model.target().number);
-        self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW,
-            loading,
-            cx,
-            |view, outcome, cx| match outcome {
-                Ok(detail) => {
-                    view.model.refresh_checks(&detail);
+        let loading = self.runtime.provider_review_status(repository, self.model.target().number);
+        self.spawn_tracked(copy::JOB_LOADING_REVIEW_STATUS, loading, cx, |view, outcome, cx| {
+            match outcome {
+                Ok(status) => {
+                    view.model.refresh_checks(&status);
                     view.report_ci_failure(cx);
                 }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
-            },
-        );
+            }
+        });
     }
 
     fn refresh_check_log(&mut self, cx: &mut Context<Self>) {
@@ -2188,7 +2213,7 @@ impl ReviewView {
                     let repository =
                         shown.then(|| view.repository(copy::REVIEW_LOAD_FAILED, cx)).flatten();
                     repository.map(|repository| {
-                        view.runtime.provider_review(repository, view.model.target().number)
+                        view.runtime.provider_review_status(repository, view.model.target().number)
                     })
                 })
             });
@@ -2197,9 +2222,9 @@ impl ReviewView {
                 Some(loading) => loading,
             };
             let detail = match loading {
-                Some(loading) => {
-                    Some(track(&jobs, &messages, copy::JOB_LOADING_REVIEW, loading, cx).await)
-                }
+                Some(loading) => Some(
+                    track(&jobs, &messages, copy::JOB_LOADING_REVIEW_STATUS, loading, cx).await,
+                ),
                 None => None,
             };
             view.update(cx, |view, cx| {
@@ -2207,8 +2232,8 @@ impl ReviewView {
                     return;
                 }
                 match detail {
-                    Some(Ok(detail)) => {
-                        view.model.refresh_checks(&detail);
+                    Some(Ok(status)) => {
+                        view.model.refresh_checks(&status);
                         view.report_ci_failure(cx);
                         let running = view
                             .check_log

@@ -588,34 +588,53 @@ pub async fn sync_pull_request_snapshot(
     job: &JobContext,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<PullRequestSnapshotStatus, Error> {
+    sync_pull_request_snapshot_reporting(
+        store,
+        source,
+        key,
+        now,
+        |step| job.report(step, Some(SYNC_STEPS)),
+        sink,
+    )
+    .await
+}
+
+pub async fn sync_pull_request_snapshot_reporting(
+    store: &store::SqlStore,
+    source: &dyn DeltaSource,
+    key: &PullRequestSnapshotKey,
+    now: i64,
+    report: impl Fn(u32) -> Result<(), Error>,
+    sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
+) -> Result<PullRequestSnapshotStatus, Error> {
     let stored = store.read_pull_request_snapshot(key.clone()).await?.ok_or_else(not_cached)?;
     let commits_before = resource_state(&stored, SnapshotResource::Commits)?;
     let commits_from = commits_before.complete.then_some(commits_before.synced_head).flatten();
     let base_before = stored.base_oid.clone();
-    job.report(0, Some(SYNC_STEPS))?;
+    report(0)?;
     source.health().await?;
 
     let manifest = refresh_metadata(store, source, stored, now, sink).await?;
     let head_oid = manifest.head_oid.clone();
-    job.report(1, Some(SYNC_STEPS))?;
+    report(1)?;
 
     let files = resource_state(&manifest, SnapshotResource::FilesAndDiff)?;
     let (manifest, files_next) = match first_files_page(&files, &head_oid) {
         Some(page) => fetch_files_page(store, source, &manifest, page, sink).await?,
         None => (manifest, None),
     };
-    job.report(2, Some(SYNC_STEPS))?;
+    report(2)?;
 
     let manifest = refresh_threads(store, source, manifest, now, sink).await?;
-    job.report(3, Some(SYNC_STEPS))?;
+    report(3)?;
 
     let manifest = fetch_remaining_files(store, source, manifest, files_next, sink).await?;
-    job.report(4, Some(SYNC_STEPS))?;
+    report(4)?;
 
     let checks = resource_state(&manifest, SnapshotResource::CiChecks)?;
     let delta = source.checks(head_oid.clone(), head_bound_mark(&checks, &head_oid)).await?;
     let manifest = commit_delta(store, key, delta, None, sink).await?;
-    job.report(5, Some(SYNC_STEPS))?;
+    report(5)?;
 
     let commits = resource_state(&manifest, SnapshotResource::Commits)?;
     if !is_current(&commits, &head_oid) {
@@ -627,7 +646,7 @@ pub async fn sync_pull_request_snapshot(
     let contents = completed(SnapshotResource::FileContents, now);
     let recorded = record_state(store, key, &head_oid, contents).await?;
     emit(sink, &recorded).await?;
-    job.report(SYNC_STEPS, Some(SYNC_STEPS))?;
+    report(SYNC_STEPS)?;
 
     let synced = store.read_pull_request_snapshot(key.clone()).await?.ok_or_else(not_cached)?;
     status_of(store, synced).await

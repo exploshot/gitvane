@@ -223,16 +223,16 @@ CONSOLIDATED_TESTS = {
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1013),
-    'providers': ('providers_integration', 1047),
+    'providers': ('providers_integration', 1049),
     'shared-errors': ('shared_errors_integration', 61),
     'shared-types': ('shared_types_integration', 523),
-    'workspace-runtime': ('workspace_runtime_integration', 1866),
+    'workspace-runtime': ('workspace_runtime_integration', 1868),
     'gitvane-cli': ('gitvane_cli_integration', 1562),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 582}
-MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2489, 'shared-types': 524, 'workspace-runtime': 1869, 'gitvane-cli': 1562}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1892}
+MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2489, 'shared-types': 524, 'workspace-runtime': 1871, 'gitvane-cli': 1562}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1894}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
     ('gitvane-core', 'issue_intake', 4),
@@ -331,7 +331,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1889)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1891)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '97db40725f47f1b968ec09dbfeeacdc4382c8982f16350c14b62b4424af870c2',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
@@ -360,12 +360,12 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
     'store': '89df50d925a1699c6391f5e35bd9dd22daa245b1810c6d55133a842eb7211970',
-    'providers': 'bcf05d9d406c1812af43668f87374feab7fe0f4ed063bf2ae54d306543281d10',
+    'providers': '6db3db6683d53a3d4e17546227a26ae2115c90e0ba6dde6224b84b770fb7be90',
     'shared-errors': 'ca720818a0c0499d300c0212fd3e830830876ff0ec15ebee23fe2ed831b81699',
     'shared-types': '708731cc9e9ad4482ca134c15df416eba5cf8bde3ae84d9c33f832c9ea6b2a55',
     'gitvane-cli': 'd76c3923a02734ff0282f1f405602a6b4d157a0d37d7171d234cdd5c65bb7e14',
-    'workspace-runtime': 'e301141db6141c383cbe0571750e85a48fd702a56967de2c1818f2c8944cd479',
-    'workspace-runtime+lease-test-support': '5fa49c738357a7bf9c4652fd45025d4c4f0217362bb2bddd8c6d2ab6ba59632b',
+    'workspace-runtime': '8a83431dfe3e6877dccb1909e224e4034311440f7cc2460c6dfadf81cd763e1a',
+    'workspace-runtime+lease-test-support': '4c349703f1d894c80bbbbd0424b8c707ba01e52ff80a55d639648d2536dee871',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
     'agents/conflict_delivery': '3ff798f3579c3ab55eb297edce6cb5e6ae7e221c50e67a6bc7086310b75925c8',
     'gitvane-gpui/dashboard_flow': '08df89f6dfa11f999a71ffe89d45604f2991521636d8b610db308dbde5d24237',
@@ -430,8 +430,8 @@ MACOS_NAME_DIGESTS = {
     'agents': '4d77318ad6a5fc8088269efbc5e16cc37eaa6d38f6dfd6264cadbbe023dce245',
     'shared-types': 'e256dd54adf192760c1ed2b5a54e5252c06dc5ec85e008b64cf7ed9c7ad26064',
     'gitvane-cli': '62003d1e014901396b6eab050e747815c89e2bc51be66ac18a5ac31719a71c0b',
-    'workspace-runtime': 'b8451d0983b1fee99dfa0445f48d865fe43a7555cafc659e20550094db647d9c',
-    'workspace-runtime+lease-test-support': '1da2357fdfa377124d64c24393bb6e62489114d0e8951e9a799d52c2f722cc93',
+    'workspace-runtime': 'f728c600d60aea3ab1d0f94a9d60995136fbe050934ebb950b9bec575f094871',
+    'workspace-runtime+lease-test-support': '890ee3e6586076e3fa1be0008f001fb0705ba8248ef8c303bfda01ed71c76f22',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2492),

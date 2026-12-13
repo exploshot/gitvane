@@ -1,0 +1,382 @@
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use shared_errors::Error;
+use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResourceState};
+use tokio::runtime::Handle;
+use tokio::sync::{broadcast, watch};
+use tokio::task::AbortHandle;
+
+use crate::blocking::run_blocking;
+use crate::pull_request_snapshot::{
+    DeltaSource, SnapshotFuture, sync_pull_request_snapshot_reporting,
+};
+
+const EVENT_CAPACITY: usize = 256;
+const LEASE_OPERATION: &str = "pull_request_sync_lease";
+const LEASE_PREFIX: &str = "pr-sync";
+const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
+
+pub trait DeltaSourceFactory: Send + Sync {
+    fn source_for(&self, key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>>;
+}
+
+pub trait SyncBudget: Send + Sync {
+    fn retry_after(&self) -> Result<Option<Duration>, Error>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderState {
+    Ok,
+    RateLimited,
+    Offline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaasState {
+    Ok,
+    Down,
+    Disabled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncEvent {
+    DeltaQueued(PullRequestSnapshotKey),
+    Synced(PullRequestSnapshotKey),
+    Failed { key: PullRequestSnapshotKey, reason: String },
+    Fault { reason: String },
+    ProviderState(ProviderState),
+    SaasState(SaasState),
+    StoreChanged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestListObservation {
+    pub number: u64,
+    pub updated_at: i64,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SyncPriority {
+    Background,
+    Visible,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct QueuedSync {
+    priority: SyncPriority,
+    sequence: std::cmp::Reverse<u64>,
+    key_number: u64,
+    repository: String,
+}
+
+impl Ord for QueuedSync {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.priority.cmp(&other.priority).then_with(|| self.sequence.cmp(&other.sequence))
+    }
+}
+
+impl PartialOrd for QueuedSync {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl QueuedSync {
+    fn key(&self) -> PullRequestSnapshotKey {
+        PullRequestSnapshotKey {
+            provider_repository_id: self.repository.clone(),
+            number: self.key_number,
+        }
+    }
+}
+
+struct RunningSync {
+    generation: u64,
+    handle: AbortHandle,
+}
+
+struct CoordinatorState {
+    heap: BinaryHeap<QueuedSync>,
+    queued: HashSet<PullRequestSnapshotKey>,
+    running: HashMap<PullRequestSnapshotKey, RunningSync>,
+    next_generation: u64,
+    budget_sleeping: bool,
+    visible: Option<PullRequestSnapshotKey>,
+    sequence: u64,
+    provider: ProviderState,
+    saas: SaasState,
+}
+
+pub struct PullRequestSyncCoordinator {
+    store: Arc<store::SqlStore>,
+    sources: Arc<dyn DeltaSourceFactory>,
+    budget: Arc<dyn SyncBudget>,
+    runtime: Handle,
+    concurrency: NonZeroUsize,
+    events: broadcast::Sender<SyncEvent>,
+    state: Mutex<CoordinatorState>,
+}
+
+impl PullRequestSyncCoordinator {
+    pub fn new(
+        store: Arc<store::SqlStore>,
+        sources: Arc<dyn DeltaSourceFactory>,
+        budget: Arc<dyn SyncBudget>,
+        runtime: Handle,
+        concurrency: NonZeroUsize,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            sources,
+            budget,
+            runtime,
+            concurrency,
+            events: broadcast::channel(EVENT_CAPACITY).0,
+            state: Mutex::new(CoordinatorState {
+                heap: BinaryHeap::new(),
+                queued: HashSet::new(),
+                running: HashMap::new(),
+                next_generation: 0,
+                budget_sleeping: false,
+                visible: None,
+                sequence: 0,
+                provider: ProviderState::Ok,
+                saas: SaasState::Ok,
+            }),
+        })
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<SyncEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn relay_store_changes(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let coordinator = Arc::clone(self);
+        let mut changes: watch::Receiver<u64> = coordinator.store.profile_changes();
+        self.runtime.spawn(async move {
+            while changes.changed().await.is_ok() {
+                coordinator.emit(SyncEvent::StoreChanged);
+            }
+        })
+    }
+
+    pub async fn on_list_page(
+        self: &Arc<Self>,
+        provider_repository_id: &str,
+        observations: &[PullRequestListObservation],
+    ) -> Result<usize, Error> {
+        let mut queued = 0;
+        for observation in observations {
+            let key = PullRequestSnapshotKey {
+                provider_repository_id: provider_repository_id.to_owned(),
+                number: observation.number,
+            };
+            let Some(manifest) = self.store.read_pull_request_snapshot(key.clone()).await? else {
+                continue;
+            };
+            if is_stale(&manifest.head_oid, &manifest.resources, observation)
+                && self.enqueue(key)?
+            {
+                queued += 1;
+            }
+        }
+        self.pump()?;
+        Ok(queued)
+    }
+
+    pub fn select(self: &Arc<Self>, key: Option<PullRequestSnapshotKey>) -> Result<(), Error> {
+        let previous = {
+            let mut state = self.locked()?;
+            std::mem::replace(&mut state.visible, key.clone())
+        };
+        if let Some(previous) = previous.filter(|previous| Some(previous) != key.as_ref()) {
+            self.cancel(&previous)?;
+        }
+        if let Some(key) = key {
+            self.enqueue(key)?;
+        }
+        self.pump()
+    }
+
+    pub fn cancel(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        state.queued.remove(key);
+        if let Some(running) = state.running.remove(key) {
+            running.handle.abort();
+        }
+        Ok(())
+    }
+
+    pub fn report_saas(&self, next: SaasState) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        if std::mem::replace(&mut state.saas, next) != next {
+            self.emit(SyncEvent::SaasState(next));
+        }
+        Ok(())
+    }
+
+    fn set_provider(&self, next: ProviderState) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        if std::mem::replace(&mut state.provider, next) != next {
+            self.emit(SyncEvent::ProviderState(next));
+        }
+        Ok(())
+    }
+
+    fn enqueue(&self, key: PullRequestSnapshotKey) -> Result<bool, Error> {
+        let mut state = self.locked()?;
+        let priority = if state.visible.as_ref() == Some(&key) {
+            SyncPriority::Visible
+        } else {
+            SyncPriority::Background
+        };
+        if state.running.contains_key(&key) {
+            return Ok(false);
+        }
+        let newly_queued = state.queued.insert(key.clone());
+        if !newly_queued && priority == SyncPriority::Background {
+            return Ok(false);
+        }
+        state.sequence += 1;
+        let sequence = std::cmp::Reverse(state.sequence);
+        state.heap.push(QueuedSync {
+            priority,
+            sequence,
+            key_number: key.number,
+            repository: key.provider_repository_id.clone(),
+        });
+        if newly_queued {
+            self.emit(SyncEvent::DeltaQueued(key));
+        }
+        Ok(newly_queued)
+    }
+
+    fn pump(self: &Arc<Self>) -> Result<(), Error> {
+        if let Some(wait) = self.budget.retry_after()? {
+            self.set_provider(ProviderState::RateLimited)?;
+            return self.sleep_through(wait);
+        }
+        let mut state = self.locked()?;
+        while state.running.len() < self.concurrency.get() {
+            let Some(next) = state.heap.pop() else { break };
+            let key = next.key();
+            if !state.queued.remove(&key) {
+                continue;
+            }
+            state.next_generation += 1;
+            let generation = state.next_generation;
+            let coordinator = Arc::clone(self);
+            let task_key = key.clone();
+            let handle =
+                self.runtime.spawn(async move { coordinator.run(task_key, generation).await });
+            state.running.insert(key, RunningSync { generation, handle: handle.abort_handle() });
+        }
+        Ok(())
+    }
+
+    fn sleep_through(self: &Arc<Self>, wait: Duration) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        if std::mem::replace(&mut state.budget_sleeping, true) {
+            return Ok(());
+        }
+        let coordinator = Arc::clone(self);
+        self.runtime.spawn(async move {
+            tokio::time::sleep(wait).await;
+            let woken = coordinator.locked().map(|mut state| state.budget_sleeping = false);
+            if let Err(error) = woken.and_then(|()| coordinator.pump()) {
+                coordinator.emit_fault(error);
+            }
+        });
+        Ok(())
+    }
+
+    async fn run(self: Arc<Self>, key: PullRequestSnapshotKey, generation: u64) {
+        let outcome = self.sync(&key).await;
+        let current = self.locked().map(|mut state| {
+            let owned = state.running.get(&key).is_some_and(|run| run.generation == generation);
+            if owned {
+                state.running.remove(&key);
+            }
+            owned
+        });
+        match (outcome, current) {
+            (_, Ok(false)) => {}
+            (Ok(()), Ok(true)) => {
+                if let Err(error) = self.set_provider(ProviderState::Ok) {
+                    self.emit_fault(error);
+                }
+                self.emit(SyncEvent::Synced(key));
+            }
+            (Err(error), Ok(true)) | (Ok(()), Err(error)) | (Err(_), Err(error)) => {
+                let provider = match &error {
+                    Error::RateLimited { .. } => Some(ProviderState::RateLimited),
+                    Error::Transport { .. } => Some(ProviderState::Offline),
+                    _ => None,
+                };
+                if let Some(provider) = provider
+                    && let Err(error) = self.set_provider(provider)
+                {
+                    self.emit_fault(error);
+                }
+                self.emit(SyncEvent::Failed { key, reason: error.to_string() });
+            }
+        }
+        if let Err(error) = self.pump() {
+            self.emit_fault(error);
+        }
+    }
+
+    async fn sync(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
+        let lease_name = format!("{LEASE_PREFIX}-{}-{}", key.provider_repository_id, key.number);
+        let lock = self.store.provider_refresh_lock();
+        let _lease = run_blocking(LEASE_OPERATION, move || lock.acquire(&lease_name)).await?;
+        let source = self.sources.source_for(key.clone()).await?;
+        sync_pull_request_snapshot_reporting(
+            &self.store,
+            source.as_ref(),
+            key,
+            jiff::Timestamp::now().as_second(),
+            |_| Ok(()),
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub fn open_set(&self) -> Result<Vec<PullRequestSnapshotKey>, Error> {
+        let state = self.locked()?;
+        let mut open: Vec<_> = state.running.keys().cloned().collect();
+        if let Some(visible) = state.visible.clone()
+            && !open.contains(&visible)
+        {
+            open.push(visible);
+        }
+        Ok(open)
+    }
+
+    fn emit_fault(&self, error: Error) {
+        self.emit(SyncEvent::Fault { reason: error.to_string() });
+    }
+
+    fn emit(&self, event: SyncEvent) {
+        drop(self.events.send(event));
+    }
+
+    fn locked(&self) -> Result<MutexGuard<'_, CoordinatorState>, Error> {
+        self.state.lock().map_err(|_| Error::Validation { reason: COORDINATOR_POISONED.to_owned() })
+    }
+}
+
+fn is_stale(
+    cached_head: &str,
+    resources: &[SnapshotResourceState],
+    observation: &PullRequestListObservation,
+) -> bool {
+    let server_cursor = resources.iter().filter_map(|state| state.server_cursor_at).max();
+    cached_head != observation.head_oid
+        || server_cursor.is_none_or(|cursor| observation.updated_at > cursor)
+}

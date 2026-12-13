@@ -1008,7 +1008,18 @@ impl RepositoryView {
                     .gap_2()
                     .items_center()
                     .child(crate::molecules::state_pill(issue))
-                    .child(muted_text(field(&issue.issue_type).to_owned())),
+                    .child(muted_text(field(&issue.issue_type).to_owned()))
+                    .children(
+                        [
+                            (copy::TRIAGE_CREATED, issue.created_at_millis),
+                            (copy::TRIAGE_UPDATED, issue.updated_at_millis),
+                        ]
+                        .into_iter()
+                        .filter_map(|(label, stamp)| {
+                            let date = absolute_label(stamp?)?;
+                            Some(muted_text(format!("{label} {date}")))
+                        }),
+                    ),
             );
         let details = issue.details.as_ref();
         if let Some(description) =

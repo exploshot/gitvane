@@ -275,6 +275,7 @@ fn cloud_v3_issue_parses_adf_fields_and_comment() {
     let preview = parse_issue_preview(&connection(), "PROJ-123", &value).expect("issue");
     assert_eq!(preview.summary, "Ship the Jira adapter");
     assert_eq!(preview.state_category, TrackerStateCategory::InProgress);
+    assert_eq!(preview.created_at_millis, Some(1_791_871_200_000));
     assert_eq!(preview.updated_at_millis, Some(1_791_876_600_000));
     assert_eq!(preview.due_date_millis, Some(1_792_454_400_000));
     assert_eq!(preview.linked_issues.len(), 1);

@@ -208,6 +208,8 @@ pub const TRIAGE_NO_LABELS: &str = "No labels";
 pub const TRIAGE_CLEAR: &str = "Clear";
 pub const TRIAGE_FILTER_NAMES: [&str; 7] =
     ["Project", "Type", "Status", "Assignee", "Priority", "Label", "Sprint"];
+pub const TRIAGE_CREATED: &str = "Created";
+pub const TRIAGE_UPDATED: &str = "Last updated";
 pub const TRIAGE_DESCRIPTION: &str = "Description";
 pub const TRIAGE_FILES: &str = "Attachments";
 pub const TRIAGE_COMMENTS: &str = "Comments";

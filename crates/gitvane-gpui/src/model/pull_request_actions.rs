@@ -97,6 +97,7 @@ pub struct PullRequestBarView {
     pub merge_method: ProviderMergeMethod,
     pub busy: bool,
     pub local_repository_open: bool,
+    pub review_open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -278,6 +279,7 @@ impl PullRequestBarState {
             merge_method: self.merge_method,
             busy: self.busy,
             local_repository_open,
+            review_open: false,
         }
     }
 

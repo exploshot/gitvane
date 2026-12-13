@@ -46,11 +46,23 @@ pub struct SnapshotResourceState {
     pub validator: Option<String>,
     pub fetched_at: Option<i64>,
     pub complete: bool,
+    pub synced_head: Option<String>,
+    pub server_cursor_at: Option<i64>,
+    pub swept_at: Option<i64>,
 }
 
 impl SnapshotResourceState {
     pub const fn pending(resource: SnapshotResource) -> Self {
-        Self { resource, cursor: None, validator: None, fetched_at: None, complete: false }
+        Self {
+            resource,
+            cursor: None,
+            validator: None,
+            fetched_at: None,
+            complete: false,
+            synced_head: None,
+            server_cursor_at: None,
+            swept_at: None,
+        }
     }
 }
 
@@ -63,6 +75,8 @@ pub struct PullRequestSnapshotManifest {
     pub base_oid: Option<String>,
     pub pinned_at: i64,
     pub resources: Vec<SnapshotResourceState>,
+    pub pinned: bool,
+    pub opened_at: i64,
 }
 
 impl PullRequestSnapshotManifest {
@@ -79,4 +93,33 @@ impl PullRequestSnapshotManifest {
 pub struct PullRequestSnapshotStatus {
     pub manifest: PullRequestSnapshotManifest,
     pub available_offline: bool,
+}
+
+pub const DELTA_WIRE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotMark {
+    pub validator: Option<String>,
+    pub cursor: Option<String>,
+    pub server_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotUpsert<T> {
+    pub id: String,
+    pub provider_version: Option<String>,
+    pub body: T,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotDelta<T> {
+    pub resource: SnapshotResource,
+    pub synced_head: String,
+    pub mark: SnapshotMark,
+    pub upserts: Vec<SnapshotUpsert<T>>,
+    pub deletes: Vec<String>,
+    pub replace: bool,
 }

@@ -21,6 +21,8 @@ fn manifest() -> PullRequestSnapshotManifest {
         base_oid: None,
         pinned_at: 1,
         resources: Vec::new(),
+        pinned: true,
+        opened_at: 1,
     }
 }
 

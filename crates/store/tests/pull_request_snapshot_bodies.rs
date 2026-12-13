@@ -24,6 +24,8 @@ fn manifest() -> PullRequestSnapshotManifest {
         base_oid: None,
         pinned_at: 1,
         resources: Vec::new(),
+        pinned: true,
+        opened_at: 1,
     }
 }
 
@@ -163,7 +165,7 @@ async fn pruning_removes_ids_absent_from_the_full_listing() {
 }
 
 #[tokio::test]
-async fn unpinning_deletes_every_body_record() {
+async fn unpinning_keeps_every_body_record() {
     let directory = scratch();
     let store = open_store(directory.path());
     store.pin_pull_request_snapshot(manifest()).await.expect("pin");
@@ -172,55 +174,26 @@ async fn unpinning_deletes_every_body_record() {
     assert!(before > 0);
     assert_eq!(before, seeded);
     assert!(store.unpin_pull_request_snapshot(key()).await.expect("unpin"));
-    assert_eq!(population(&store).await, 0);
+    assert_eq!(population(&store).await, before);
+    let stored = store.read_pull_request_snapshot(key()).await.expect("read").expect("cached");
+    assert!(!stored.pinned);
 }
 
 #[tokio::test]
-async fn bodies_of_other_pull_requests_survive_an_unpin() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let other = PullRequestSnapshotKey { number: 8, ..key() };
-    let other_manifest = PullRequestSnapshotManifest { key: other.clone(), ..manifest() };
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
-    store.pin_pull_request_snapshot(other_manifest).await.expect("pin other");
-    store
-        .upsert_pull_request_snapshot_bodies(key(), HEAD.to_owned(), vec![file("a.rs")])
-        .await
-        .expect("first");
-    store
-        .upsert_pull_request_snapshot_bodies(other.clone(), HEAD.to_owned(), vec![file("a.rs")])
-        .await
-        .expect("other");
-    assert!(store.unpin_pull_request_snapshot(key()).await.expect("unpin"));
-    let removed =
-        store.read_pull_request_snapshot_bodies::<ProviderChangedFile>(key()).await.expect("read");
-    let survivors =
-        store.read_pull_request_snapshot_bodies::<ProviderChangedFile>(other).await.expect("read");
-    assert!(removed.is_empty());
-    assert_eq!(survivors.len(), 1);
-}
-
-#[tokio::test]
-async fn upserting_after_unpin_is_refused_and_writes_nothing() {
+async fn upserting_after_unpin_still_writes_to_the_cached_snapshot() {
     let directory = scratch();
     let store = open_store(directory.path());
     store.pin_pull_request_snapshot(manifest()).await.expect("pin");
-    store
-        .upsert_pull_request_snapshot_bodies(key(), HEAD.to_owned(), vec![check("k1"), check("k2")])
-        .await
-        .expect("seed");
-    let seeded =
-        store.read_pull_request_snapshot_bodies::<ProviderCheck>(key()).await.expect("read").len();
-    assert_eq!(seeded, 2);
     assert!(store.unpin_pull_request_snapshot(key()).await.expect("unpin"));
-    let late =
-        store.upsert_pull_request_snapshot_bodies(key(), HEAD.to_owned(), vec![check("k3")]).await;
+    store
+        .upsert_pull_request_snapshot_bodies(key(), HEAD.to_owned(), vec![check("k3")])
+        .await
+        .expect("upsert");
     let stale = store
         .upsert_pull_request_snapshot_bodies(key(), "bbbb".to_owned(), vec![check("k4")])
         .await;
     let stored =
         store.read_pull_request_snapshot_bodies::<ProviderCheck>(key()).await.expect("read");
-    assert!(late.is_err());
     assert!(stale.is_err());
-    assert!(stored.is_empty());
+    assert_eq!(stored.len(), 1);
 }

@@ -102,6 +102,8 @@ mod pull_request_issue_links;
 mod pull_request_snapshot;
 #[path = "../pull_request_snapshot_bodies.rs"]
 mod pull_request_snapshot_bodies;
+#[path = "../pull_request_snapshot_manifest_migration.rs"]
+mod pull_request_snapshot_manifest_migration;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]

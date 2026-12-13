@@ -112,6 +112,8 @@ pub async fn pin_pull_request_snapshot(
             base_oid: record.base_oid.map(|oid| oid.as_str().to_owned()),
             pinned_at,
             resources: initial_resources(record.fetched_at),
+            pinned: true,
+            opened_at: pinned_at,
         })
         .await?;
     status_of(store, manifest).await
@@ -161,11 +163,10 @@ fn completed(
     now: i64,
 ) -> SnapshotResourceState {
     SnapshotResourceState {
-        resource,
-        cursor: None,
         validator,
         fetched_at: Some(now),
         complete: true,
+        ..SnapshotResourceState::pending(resource)
     }
 }
 
@@ -238,6 +239,8 @@ async fn refresh_metadata(
                     base_oid: value.base_oid,
                     pinned_at: manifest.pinned_at,
                     resources,
+                    pinned: manifest.pinned,
+                    opened_at: manifest.opened_at,
                 })
                 .await
         }

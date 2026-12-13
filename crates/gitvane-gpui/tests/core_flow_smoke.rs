@@ -288,7 +288,8 @@ fn repository_pull_request_list_carries_a_scrollbar_and_scrolls_to_its_last_row(
     };
     assert_eq!(view.rows.len(), usize::try_from(LIST_PULL_REQUESTS).expect("count"));
     assert!(view.rows.first().is_some_and(|row| row.repository == FULL_PATH));
-    let last_key = view.rows.last().expect("last row").key.clone();
+    let shown = view.visible(&PullRequestFilter::default());
+    let last_key = shown.last().expect("last row").key.clone();
     let scroll = ScrollHandle::new();
     let mut cx = TestAppContext::single();
     let (_host, window) = cx.add_window_view(|_, _| ListHost {

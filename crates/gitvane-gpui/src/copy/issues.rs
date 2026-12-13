@@ -301,3 +301,5 @@ pub const MEDIA_SHOW: &str = "Show image";
 pub const MEDIA_IMAGE_ERROR: &str = "Could not load the image. Check your Jira connection.";
 pub const MEDIA_VIDEO_ERROR: &str =
     "Could not play this video. Check Jira access and FFmpeg 7 or later.";
+pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
+pub const MEDIA_CLOSE: &str = "Close · Esc";

@@ -1,10 +1,12 @@
 use super::RepositoryView;
 use crate::atoms::{muted_text, secondary_button};
-use crate::copy;
+use crate::element_ids::{KEY_ESCAPE, KEY_SPACE};
+use crate::organisms::FocusTrap;
 use crate::runtime::{RepositoryRuntime, jira_media::Media};
+use crate::{copy, theme};
 use gpui::{
-    App, Context, Div, Image, ImageFormat, ObjectFit, RenderImage, Task, Window, div, img,
-    prelude::*, px,
+    App, Context, Div, FocusHandle, Image, ImageFormat, KeyDownEvent, ObjectFit, RenderImage, Task,
+    Window, anchored, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_base::{h_flex, v_flex};
 use shared_types::{JiraAttachment, TrackerConnection, TrackerIssuePreview};
@@ -12,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 
+const OVERLAY_PRIORITY: usize = 2;
 const AUTO_IMAGES: usize = 3;
 const PREVIEW_DELAY: Duration = Duration::from_millis(180);
 const THUMB_HEIGHT: f32 = 200.0;
@@ -49,6 +52,7 @@ impl RepositoryView {
                         runtime: self.runtime.clone(),
                         connection: connection.clone(),
                         id: file.id.clone(),
+                        filename: file.filename.clone(),
                         kind,
                         auto,
                         thumbnail: file.thumbnail_png.clone(),
@@ -95,6 +99,7 @@ struct Preview {
     runtime: RepositoryRuntime,
     connection: TrackerConnection,
     id: String,
+    filename: String,
     kind: Media,
     auto: bool,
     thumbnail: Option<Vec<u8>>,
@@ -103,13 +108,21 @@ struct Preview {
 impl RenderOnce for Preview {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = self.key.clone();
-        let state =
-            window.use_keyed_state(key.clone(), cx, |_, cx| cx.new(|cx| Player::new(self, cx)));
+        let state = window.use_keyed_state(key.clone(), cx, |window, cx| {
+            cx.new(|cx| Player::new(self, window, cx))
+        });
         div().id(key).w_full().child(state.read(cx).clone())
     }
 }
 
+struct Fullscreen {
+    focus: FocusHandle,
+    previous: Option<FocusHandle>,
+    entered: bool,
+}
+
 struct Player {
+    fullscreen: Option<Fullscreen>,
     source: Preview,
     image: Option<Arc<RenderImage>>,
     task: Option<Task<()>>,
@@ -118,10 +131,20 @@ struct Player {
 }
 
 impl Player {
-    fn new(source: Preview, cx: &mut Context<Self>) -> Self {
+    fn new(source: Preview, window: &Window, cx: &mut Context<Self>) -> Self {
         cx.on_release(|player, cx| player.clear(cx)).detach();
-        let mut player =
-            Self { source, image: None, task: None, pause: watch::channel(false).0, failed: false };
+        cx.on_release_in(window, |player, window, _| {
+            let _ = player.leave_fullscreen(window);
+        })
+        .detach();
+        let mut player = Self {
+            fullscreen: None,
+            source,
+            image: None,
+            task: None,
+            pause: watch::channel(false).0,
+            failed: false,
+        };
         if player.source.auto {
             player.start(cx);
         }
@@ -169,25 +192,44 @@ impl Player {
             }
         }));
     }
-}
 
-impl Render for Player {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut panel = v_flex().w_full().gap_1();
-        let video = self.source.kind == Media::Video;
-        if let Some(image) = &self.image {
-            let size = image.size(0);
-            panel = panel.child(
-                div()
-                    .w_full()
-                    .flex_none()
-                    .aspect_ratio(size.width.0 as f32 / size.height.0 as f32)
-                    .max_h(px(MAX_HEIGHT))
-                    .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain)),
-            );
-        } else if let Some(bytes) = &self.source.thumbnail {
-            panel = panel.child(thumbnail(bytes.clone()));
+    fn enter_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = cx.focus_handle();
+        let entered = !window.is_fullscreen();
+        self.fullscreen =
+            Some(Fullscreen { focus: focus.clone(), previous: window.focused(cx), entered });
+        window.focus(&focus, cx);
+        if entered {
+            window.toggle_fullscreen();
         }
+        if self.image.is_none() && self.task.is_none() && !self.failed {
+            self.start(cx);
+        }
+        cx.notify();
+    }
+
+    fn leave_fullscreen(&mut self, window: &Window) -> Option<FocusHandle> {
+        let state = self.fullscreen.take()?;
+        if state.entered && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        state.previous
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self.leave_fullscreen(window) {
+            window.focus(&previous, cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_pause(&self) {
+        self.pause.send_modify(|paused| *paused = !*paused);
+    }
+
+    fn controls(&self, cx: &mut Context<Self>) -> Div {
+        let video = self.source.kind == Media::Video;
+        let mut panel = h_flex().flex_wrap().gap_2().items_center().flex_none();
         if self.failed {
             panel = panel.child(muted_text(if video {
                 copy::MEDIA_VIDEO_ERROR
@@ -207,8 +249,8 @@ impl Render for Player {
                         .child(secondary_button(
                             "media-pause",
                             if paused { copy::MEDIA_RESUME } else { copy::MEDIA_PAUSE },
-                            cx.listener(move |player, _, _, cx| {
-                                player.pause.send_replace(!paused);
+                            cx.listener(|player, _, _, cx| {
+                                player.toggle_pause();
                                 cx.notify();
                             }),
                         ))
@@ -240,5 +282,83 @@ impl Render for Player {
             ));
         }
         panel
+    }
+}
+
+impl Render for Player {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut panel = v_flex().w_full().gap_1().relative();
+        if let Some(image) = &self.image {
+            let size = image.size(0);
+            panel = panel.child(
+                div()
+                    .w_full()
+                    .flex_none()
+                    .aspect_ratio(size.width.0 as f32 / size.height.0 as f32)
+                    .max_h(px(MAX_HEIGHT))
+                    .child(img(image.clone()).size_full().object_fit(ObjectFit::Contain)),
+            );
+        } else if let Some(bytes) = &self.source.thumbnail {
+            panel = panel.child(thumbnail(bytes.clone()));
+        }
+        let controls = self.controls(cx);
+        let Some(state) = &self.fullscreen else {
+            return panel.child(controls.child(secondary_button(
+                "media-fullscreen",
+                copy::MEDIA_FULLSCREEN,
+                cx.listener(|player, _, window, cx| player.enter_fullscreen(window, cx)),
+            )));
+        };
+        let viewport = window.viewport_size();
+        let mut stage = div().flex_1().min_h_0().w_full().overflow_hidden();
+        if let Some(image) = &self.image {
+            stage = stage.child(img(image.clone()).size_full().object_fit(ObjectFit::Contain));
+        } else if let Some(bytes) = &self.source.thumbnail {
+            stage = stage.child(
+                img(Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone())))
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            );
+        }
+        let header = h_flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .child(muted_text(self.source.filename.clone()).flex_1().min_w_0().truncate())
+            .child(secondary_button(
+                "media-close",
+                copy::MEDIA_CLOSE,
+                cx.listener(|player, _, window, cx| player.close(window, cx)),
+            ));
+        let overlay = v_flex()
+            .w(viewport.width)
+            .h(viewport.height)
+            .flex_none()
+            .bg(rgb(theme::palette().surface))
+            .occlude()
+            .trap_focus(&state.focus)
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|player, event: &KeyDownEvent, window, cx| {
+                cx.stop_propagation();
+                match event.keystroke.key.as_str() {
+                    KEY_ESCAPE => player.close(window, cx),
+                    KEY_SPACE if player.source.kind == Media::Video && player.task.is_some() => {
+                        player.toggle_pause();
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            }))
+            .child(header)
+            .child(stage)
+            .child(controls.justify_center().py_2());
+        panel.child(div().flex_none().h(px(theme::BUTTON_H_PX))).child(
+            div().absolute().size_0().child(
+                deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
+                    .with_priority(OVERLAY_PRIORITY),
+            ),
+        )
     }
 }

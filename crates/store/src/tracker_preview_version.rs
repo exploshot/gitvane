@@ -51,6 +51,14 @@ pub fn tracker_preview_version(
     store: &SqlStore,
     connection_id: &str,
 ) -> Result<Option<TrackerPreviewVersion>> {
+    Ok(lock_version(store, connection_id)?.map(|(version, _, _)| version))
+}
+
+#[cfg(unix)]
+pub(crate) fn lock_version(
+    store: &SqlStore,
+    connection_id: &str,
+) -> Result<Option<(TrackerPreviewVersion, File, File)>> {
     crate::issue_tracker::validate_id(connection_id)?;
     let Some(mut credentials) = try_shared(store, connection_id, CREDENTIAL_NAMESPACE)? else {
         return Ok(None);
@@ -58,10 +66,11 @@ pub fn tracker_preview_version(
     let Some(mut data) = try_shared(store, DATA_OWNER, DATA_NAMESPACE)? else {
         return Ok(None);
     };
-    Ok(Some(TrackerPreviewVersion {
+    let version = TrackerPreviewVersion {
         credentials: read_version(&mut credentials)?,
         data: read_version(&mut data)?,
-    }))
+    };
+    Ok(Some((version, credentials, data)))
 }
 
 #[cfg(not(unix))]
@@ -74,8 +83,11 @@ pub fn begin_tracker_credential_update(
     store: &SqlStore,
     connection_id: &str,
 ) -> Result<TrackerCredentialUpdate> {
-    begin_update(store, connection_id, CREDENTIAL_NAMESPACE)
-        .map(|file| TrackerCredentialUpdate { _file: file })
+    let file = begin_update(store, connection_id, CREDENTIAL_NAMESPACE)?;
+    let mut writes = crate::engine::WriteSet::new();
+    crate::jira_triage::clear(&mut writes, connection_id)?;
+    store.durable().commit(writes)?;
+    Ok(TrackerCredentialUpdate { _file: file })
 }
 
 #[cfg(not(unix))]

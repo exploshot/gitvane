@@ -137,6 +137,7 @@ mod thread_anchor;
 mod thread_ui;
 pub mod times;
 mod tooltip;
+pub mod triage;
 mod working_tree;
 mod worktree_health;
 mod worktree_modal;

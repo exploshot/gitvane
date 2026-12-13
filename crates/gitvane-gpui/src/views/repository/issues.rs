@@ -196,7 +196,10 @@ impl RepositoryView {
             return;
         }
         self.issues_activation = Some(cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() && this.subview == RepositorySubview::Issues {
+            if window.is_window_active()
+                && this.subview == RepositorySubview::Issues
+                && !this.triage.open
+            {
                 this.refresh_issues(cx);
                 cx.notify();
             }
@@ -468,6 +471,9 @@ impl RepositoryView {
     }
 
     pub(super) fn issues_panel(&self, branches: &[BranchRef], cx: &mut Context<Self>) -> Div {
+        if self.triage.open {
+            return self.triage_panel(cx);
+        }
         let body = self.issues.body();
         let input = self.search_field(if matches!(body, IssuesBody::Unlinked(_)) {
             ISSUES_PREFIX_INPUT_ID
@@ -515,7 +521,19 @@ impl RepositoryView {
         let on_context: IssueContext = Rc::new(move |index, position, cx| {
             entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
         });
-        issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
+        gpui_base::v_flex()
+            .size_full()
+            .gap_1()
+            .child(crate::atoms::secondary_button(
+                "open-triage",
+                copy::TRIAGE,
+                cx.listener(|this, _, window, cx| this.open_triage(window, cx)),
+            ))
+            .child(
+                issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
+                    .flex_1()
+                    .min_h_0(),
+            )
     }
 
     fn issues_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -534,9 +552,14 @@ impl RepositoryView {
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
-            .on_key_down(
-                cx.listener(|this, event: &KeyDownEvent, _, cx| this.issues_key(event, cx)),
-            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "t" && event.keystroke.modifiers == Default::default() {
+                    cx.stop_propagation();
+                    this.open_triage(window, cx);
+                } else {
+                    this.issues_key(event, cx);
+                }
+            }))
     }
 
     fn cursor_issue_action(&mut self, action: fn(usize) -> IssuesAction, cx: &mut Context<Self>) {

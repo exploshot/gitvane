@@ -359,3 +359,36 @@ fn a_repeated_provider_cursor_is_reported_once_and_stops_provider_paging() {
     assert!(model.apply_provider(generation, provider_batch(&[2], Some("same")), true));
     assert!(model.next_provider_page().is_none());
 }
+
+#[test]
+fn triage_filters_local_details_and_resurfaces_changed_tickets() {
+    use gitvane_gpui::model::triage::Inbox;
+    use store::jira_triage::Snapshot;
+
+    let mut tickets = listing(true).issues;
+    let count = tickets.len();
+    assert!(count > 1);
+    tickets[0].description_excerpt = Some("Charging session".into());
+    let selected = tickets[0].issue_id.clone();
+    let mut inbox = Inbox::default();
+    inbox.views.push(Snapshot {
+        issues: tickets,
+        selected: Some(selected.clone()),
+        reviewed: [(selected.clone(), 40), ("NGG-1".into(), 29)].into(),
+        ..Snapshot::default()
+    });
+    inbox.activate(None);
+    assert_eq!(inbox.rows.len(), count);
+    assert_eq!(inbox.current().unwrap().issue_id, selected);
+    inbox.hide_reviewed = true;
+    inbox.filter();
+    assert_eq!(inbox.rows.len(), count - 1);
+    assert_eq!(inbox.current().unwrap().issue_id, "NGG-1");
+    inbox.query = "BETA charging".into();
+    inbox.filter();
+    assert!(inbox.current().is_none());
+    inbox.views[0].issues[0].updated_at_millis = Some(41);
+    inbox.activate(None);
+    assert_eq!(inbox.rows.len(), 1);
+    assert_eq!(inbox.current().unwrap().issue_id, selected);
+}

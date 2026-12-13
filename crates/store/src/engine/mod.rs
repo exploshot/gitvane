@@ -33,6 +33,7 @@ use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
 use shared_errors::Error;
 use tokio::sync::watch;
 
+pub(crate) use self::registry::{JIRA_ISSUES, JIRA_PROGRESS};
 #[cfg(feature = "test-support")]
 pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
 pub use self::{

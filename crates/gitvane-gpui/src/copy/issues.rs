@@ -170,3 +170,28 @@ pub fn provider_card_link(id: &str, title: &str) -> String {
     format!("{id}{}{title}", super::DETAIL_SEPARATOR)
 }
 pub const JIRA_APPLY_TRANSITION: &str = "Transition";
+
+pub const TRIAGE: &str = "Jira · Triage";
+pub const TRIAGE_VIEW: &str = "Next view";
+pub const TRIAGE_SYNC: &str = "Save & sync";
+pub const TRIAGE_LOADING: &str = "Syncing Jira…";
+pub const TRIAGE_FAILED: &str = "Jira triage failed";
+pub const TRIAGE_STALE: &str = "Sync failed · showing local data";
+pub const TRIAGE_JQL: &str = "JQL · project = PROJ ORDER BY updated DESC";
+pub const TRIAGE_SEARCH: &str = "Search local tickets";
+pub const TRIAGE_ASSIGN: &str = "Assign · me, account ID or unassign";
+pub const TRIAGE_PRIORITY: &str = "Priority name";
+pub const TRIAGE_STATUS: &str = "Status · enter transition ID";
+pub const TRIAGE_APPLY: &str = "Apply";
+pub const TRIAGE_CANCEL: &str = "Cancel";
+pub const TRIAGE_EMPTY: &str = "Enter JQL to save your first view.";
+pub const TRIAGE_NO_STATUS: &str = "No transitions available";
+pub const TRIAGE_KEYS: &str = "J/K Navigate   Space Review   U Unreview   / Search   H Hide reviewed   A Assign   P Priority   S Status   Q JQL   T Account   V View   R Sync   Esc Back";
+pub const TRIAGE_PARTIAL: &str = "Partial details";
+pub const TRIAGE_ALL: &str = "Show reviewed";
+pub const TRIAGE_HIDE: &str = "Hide reviewed";
+pub fn triage_progress(reviewed: usize, total: usize, age: String) -> String {
+    format!("{reviewed}/{total} reviewed  ·  Synced {age}")
+}
+pub const TRIAGE_JQL_LABEL: &str = "Edit JQL";
+pub const TRIAGE_REFRESH: &str = "Sync";

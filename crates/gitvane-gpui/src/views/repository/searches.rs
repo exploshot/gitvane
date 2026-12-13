@@ -24,7 +24,16 @@ pub(super) struct SearchSpec {
     write: Write,
 }
 
-pub(super) const SEARCHES: [SearchSpec; 20] = [
+pub(super) const SEARCHES: [SearchSpec; 21] = [
+    SearchSpec {
+        id: crate::element_ids::TRIAGE_INPUT_ID,
+        placeholder: None,
+        read: |view| &view.triage.input,
+        write: |view, text, _, cx| {
+            view.triage.edit(text);
+            cx.notify();
+        },
+    },
     SearchSpec {
         id: COMPARE_OLD_INPUT_ID,
         placeholder: Some(copy::COMPARE_OLD_PLACEHOLDER),

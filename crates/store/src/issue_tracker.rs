@@ -254,6 +254,7 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
                     )?;
                 }
             }
+            crate::jira_triage::clear(&mut writes, &id)?;
             writes.delete(&TRACKER_CONNECTIONS, &plain_key(&id))?;
             Ok((writes, ()))
         })

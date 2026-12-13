@@ -24,6 +24,8 @@ use tokio::sync::{Mutex, watch};
 use workspace_runtime::reads::IssuePrefixSources;
 pub use workspace_runtime::reads::MAX_ISSUE_PREFIX_REFS;
 
+pub(crate) mod triage;
+
 const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this repository";
 const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configured";
 const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";

@@ -1289,6 +1289,7 @@ pub fn setting_reset_id(key: &str) -> SharedString {
 }
 pub const ISSUES_BUTTON_ID: &str = "issues-button";
 pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
+pub const TRIAGE_INPUT_ID: &str = "triage-input";
 pub const ISSUES_INPUT_ID: &str = "issues-input";
 pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
 pub const ISSUES_REFRESH_ID: &str = "issues-refresh";

@@ -1,0 +1,89 @@
+#![cfg(unix)]
+
+use std::sync::Arc;
+
+use shared_types::{
+    TrackerConnection, TrackerIssuePreview, TrackerProject, TrackerSource, TrackerStateCategory,
+};
+use store::jira_triage::{load, mark, sync};
+use store::{
+    begin_tracker_credential_update, open_app_sql_store, put_tracker_connection,
+    remove_tracker_connection, tracker_preview_version,
+};
+
+fn connection() -> TrackerConnection {
+    TrackerConnection {
+        connection_id: "work".into(),
+        base_url: "https://fixture.atlassian.net/".into(),
+        label: "Work".into(),
+        source: TrackerSource::Jira,
+    }
+}
+
+fn issue() -> TrackerIssuePreview {
+    TrackerIssuePreview {
+        connection_id: connection().connection_id,
+        issue_id: "APP-1".into(),
+        summary: "Offline".into(),
+        project: TrackerProject { key: "APP".into(), name: "App".into(), icon: None },
+        issue_type: None,
+        state: None,
+        state_category: TrackerStateCategory::Open,
+        priority: None,
+        assignees: vec![],
+        labels: vec![],
+        due_date_millis: None,
+        resolved_at_millis: None,
+        description_excerpt: Some("Cached body".into()),
+        reporter: None,
+        created_at_millis: None,
+        updated_at_millis: Some(1),
+        linked_issues: vec![],
+        subtask_progress: None,
+        estimate_minutes: None,
+        spent_minutes: None,
+        comment_count: None,
+        latest_comment: None,
+        details: None,
+    }
+}
+
+#[tokio::test]
+async fn jira_views_reopen_with_review_progress_and_reject_stale_sync() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Arc::new(open_app_sql_store(root.path()).unwrap());
+    put_tracker_connection(&db, &connection()).unwrap();
+    let version = tracker_preview_version(&db, "work").unwrap().unwrap();
+    let query = "project = APP";
+    let key = issue().issue_id;
+    for jql in [query, "filter = 42"] {
+        sync(db.clone(), connection(), jql.into(), vec![issue()], version).await.unwrap();
+    }
+    mark(db.clone(), connection(), query.into(), key.clone(), Some(1), Some(key.clone()))
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    drop(db);
+
+    let db = Arc::new(open_app_sql_store(root.path()).unwrap());
+    let saved = load(db.clone(), connection()).await.unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(saved[0].jql, query);
+    assert_eq!(saved[0].selected.as_ref(), Some(&key));
+    assert_eq!(saved[0].issues, vec![issue()]);
+    assert_eq!(saved[0].reviewed[&key], 1);
+    assert_eq!(saved[1].reviewed.len() + 1, saved[0].reviewed.len());
+    let current = tracker_preview_version(&db, "work").unwrap().unwrap();
+    let refreshed =
+        sync(db.clone(), connection(), query.into(), vec![issue()], current).await.unwrap();
+    assert_eq!(refreshed.reviewed, saved[0].reviewed);
+    drop(begin_tracker_credential_update(&db, "work").unwrap());
+    assert!(sync(db.clone(), connection(), query.into(), vec![issue()], current).await.is_err());
+    assert!(load(db.clone(), connection()).await.unwrap().is_empty());
+
+    let new_version = tracker_preview_version(&db, "work").unwrap().unwrap();
+    sync(db.clone(), connection(), query.into(), vec![issue()], new_version).await.unwrap();
+    remove_tracker_connection(&db, "work").unwrap();
+    put_tracker_connection(&db, &connection()).unwrap();
+    assert!(load(db, connection()).await.unwrap().is_empty());
+}

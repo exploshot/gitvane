@@ -177,6 +177,7 @@ mod stack;
 mod stack_plan;
 mod submodule_modal;
 mod tracked;
+mod triage;
 mod worktrees_modal;
 use tracked::LoadKind;
 mod workers;
@@ -384,6 +385,7 @@ pub struct RepositoryView {
     stack_plan: StackPlanModel,
     stack_jobs: Vec<(u64, StackAttention)>,
     issues: IssuesModel,
+    triage: triage::Triage,
     issues_list_focus: FocusHandle,
     issues_scroll: ScrollHandle,
     issues_activation: Option<Subscription>,
@@ -588,6 +590,7 @@ impl RepositoryView {
             stack_plan: StackPlanModel::default(),
             stack_jobs: Vec::new(),
             issues: IssuesModel::default(),
+            triage: triage::Triage::default(),
             issues_list_focus: cx.focus_handle(),
             issues_scroll: ScrollHandle::new(),
             issues_activation: None,
@@ -1207,6 +1210,7 @@ impl RepositoryView {
 
     fn close_subviews(&mut self) {
         self.issues.close();
+        self.triage.close();
         self.stack.close();
         self.close_local_review();
         self.insights.close();

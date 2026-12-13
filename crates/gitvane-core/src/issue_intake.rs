@@ -8,6 +8,7 @@ use shared_types::{
 };
 use workspace_runtime::reads::IssuePrefixSources;
 
+pub use crate::issue_trackers::triage::TriageAction;
 use crate::issue_trackers::{
     JiraIssueAction, TrackerService, jira_action_admitted, list_assigned_admitted,
     list_connections_impl, list_open_admitted, open_issue_admitted, preview_admitted,
@@ -161,6 +162,28 @@ fn sources(
 impl IssueIntake {
     pub fn new(store: Arc<store::SqlStore>) -> Self {
         Self { service: TrackerService::new(Arc::clone(&store)), store }
+    }
+
+    pub async fn triage_connections(&self) -> Result<Vec<TrackerConnection>> {
+        let mut connections = list_connections_impl(&self.service).await?;
+        connections.retain(|connection| connection.source == shared_types::TrackerSource::Jira);
+        Ok(connections)
+    }
+
+    pub async fn triage(
+        &self,
+        connection: TrackerConnection,
+        action: TriageAction,
+    ) -> Result<Vec<store::jira_triage::Snapshot>> {
+        self.service.triage(connection, action).await
+    }
+
+    pub async fn triage_transitions(
+        &self,
+        connection: TrackerConnection,
+        key: String,
+    ) -> Result<Vec<JiraTransition>> {
+        self.service.triage_transitions(connection, key).await
     }
 
     pub async fn list(

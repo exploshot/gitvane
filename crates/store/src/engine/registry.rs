@@ -77,6 +77,12 @@ pub const PROVIDER_PROFILES: Keyspace<StoredProviderProfile> =
 pub const PROVIDER_PROFILE_GENERATION: Keyspace<()> =
     Keyspace::new("durable.provider_profile_generation", &[0x30, 0x04], 1, DurabilityClass::Synced);
 
+pub(crate) const JIRA_ISSUES: Keyspace<String> =
+    Keyspace::new("durable.jira_issues", &[0x31, 0x04], 1, DurabilityClass::Synced);
+
+pub(crate) const JIRA_PROGRESS: Keyspace<crate::jira_triage::Progress> =
+    Keyspace::new("durable.jira_progress", &[0x31, 0x05], 1, DurabilityClass::Synced);
+
 pub const SAVED_PR_INBOX_FILTERS: Keyspace<StoredSavedPrInboxFilter> =
     Keyspace::new("durable.saved_pr_inbox_filters", &[0x31, 0x01], 1, DurabilityClass::Synced);
 
@@ -764,6 +770,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         DEPENDENCY_POLICIES.descriptor(),
         PROVIDER_PROFILES.descriptor(),
         PROVIDER_PROFILE_GENERATION.descriptor(),
+        JIRA_ISSUES.descriptor(),
+        JIRA_PROGRESS.descriptor(),
         SAVED_PR_INBOX_FILTERS.descriptor(),
         PR_INBOX_LAST_USED_FILTER.descriptor(),
         SAVED_PR_INBOX_FILTER_GENERATION.descriptor(),
@@ -970,6 +978,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     DEPENDENCY_POLICIES.prefix(),
     PROVIDER_PROFILES.prefix(),
     PROVIDER_PROFILE_GENERATION.prefix(),
+    JIRA_ISSUES.prefix(),
+    JIRA_PROGRESS.prefix(),
     SAVED_PR_INBOX_FILTERS.prefix(),
     PR_INBOX_LAST_USED_FILTER.prefix(),
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),

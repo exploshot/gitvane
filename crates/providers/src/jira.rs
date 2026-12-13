@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +34,9 @@ const MAX_EMAIL_BYTES: usize = 254;
 const MAX_RESPONSE_BYTES: usize = 262_144;
 const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
+const TRIAGE_LIMIT: usize = 1_000;
+const TRIAGE_INDEX: &str = "key,updated";
+const MYSELF_ENDPOINT: &str = "rest/api/3/myself";
 const PROJECT_PAGE_SIZE: usize = 1_000;
 const PROJECT_TOTAL_CAP: usize = 10_000;
 const COMMENT_PAGE_SIZE: usize = 100;
@@ -367,7 +370,7 @@ impl JiraClient {
     }
 
     pub async fn verify_account(&self) -> Result<()> {
-        let response = self.request(Method::GET, "rest/api/3/myself", None).await?;
+        let response = self.request(Method::GET, MYSELF_ENDPOINT, None).await?;
         self.require_status(response, StatusCode::OK).await.map(|_| ())
     }
 
@@ -550,24 +553,10 @@ impl JiraClient {
         let mut next_token: Option<String> = None;
         let mut position = 0;
         loop {
-            let mut body = json!({
-                "jql": jql, "maxResults": top, "fields": ISSUE_FIELDS.split(',').collect::<Vec<_>>()
-            });
-            if let Some(token) = &next_token {
-                body["nextPageToken"] = json!(token);
-            }
-            let response = self.request(Method::POST, SEARCH_ENDPOINT, Some(body)).await?;
-            let value = tracker::read_json(
-                self.require_status(response, StatusCode::OK).await?,
-                MAX_RESPONSE_BYTES,
-            )
-            .await?;
+            let (value, token) = self
+                .search_page(jql, top, ISSUE_FIELDS, next_token.as_deref(), MAX_RESPONSE_BYTES)
+                .await?;
             let issues = parse_search_results(self.connection.connection(), &value, top)?;
-            let token = match value.get("nextPageToken") {
-                None | Some(Value::Null) => None,
-                Some(Value::String(token)) => Some(wire::bounded_text(token, "nextPageToken")?),
-                Some(_) => return Err(wire::rejected("nextPageToken")),
-            };
             if position == offset {
                 return Ok((issues, token.is_some()));
             }
@@ -577,6 +566,157 @@ impl JiraClient {
             next_token = Some(token.ok_or_else(|| wire::rejected("nextPageToken"))?);
             position += top;
         }
+    }
+
+    async fn search_page(
+        &self,
+        jql: &str,
+        top: u32,
+        fields: &str,
+        token: Option<&str>,
+        byte_limit: usize,
+    ) -> Result<(Value, Option<String>)> {
+        let mut body = json!({
+            "jql": jql, "maxResults": top, "fields": fields.split(',').collect::<Vec<_>>()
+        });
+        if let Some(token) = token {
+            body["nextPageToken"] = json!(token);
+        }
+        let response = self.request(Method::POST, SEARCH_ENDPOINT, Some(body)).await?;
+        let value =
+            tracker::read_json(self.require_status(response, StatusCode::OK).await?, byte_limit)
+                .await?;
+        let next = wire::optional_text(&value, "nextPageToken")?;
+        Ok((value, next))
+    }
+
+    async fn triage_rows<T>(
+        &self,
+        jql: &str,
+        fields: &str,
+        limit: usize,
+        parse: impl Fn(&Value) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut rows = Vec::new();
+        let mut tokens = HashSet::new();
+        let mut cursor: Option<String> = None;
+        let size = limit.min(MAX_SEARCH_RESULTS as usize);
+        let byte_limit =
+            if fields == TRIAGE_INDEX { MAX_RESPONSE_BYTES } else { MAX_RESPONSE_BYTES * size };
+        loop {
+            let (page, next) =
+                self.search_page(jql, size as u32, fields, cursor.as_deref(), byte_limit).await?;
+            let found = wire::list(&page, "issues")?;
+            if found.len() > size || rows.len() + found.len() > limit {
+                return Err(failure("Jira triage result exceeds its limit"));
+            }
+            for row in found {
+                rows.push(parse(row)?);
+            }
+            match next {
+                Some(token) if !found.is_empty() && tokens.insert(token.clone()) => {
+                    cursor = Some(token);
+                }
+                None if page.get("isLast").is_none_or(|last| last.as_bool() == Some(true)) => {
+                    return Ok(rows);
+                }
+                _ => return Err(wire::rejected("nextPageToken")),
+            }
+        }
+    }
+
+    pub async fn triage_sync(
+        &self,
+        jql: &str,
+        previous: &[TrackerIssuePreview],
+    ) -> Result<Vec<TrackerIssuePreview>> {
+        if jql.trim().is_empty() || jql.len() > MAX_JQL_BYTES || jql.chars().any(char::is_control) {
+            return Err(wire::invalid("invalid Jira JQL search"));
+        }
+        let connection = self.connection.connection();
+        let cached: HashMap<_, _> = previous
+            .iter()
+            .filter(|issue| issue.connection_id == connection.connection_id)
+            .map(|issue| (issue.issue_id.as_str(), issue))
+            .collect();
+        let mut ordered = Vec::new();
+        let mut changed = Vec::new();
+        let mut issues = HashMap::new();
+        let mut seen = HashSet::new();
+        let index = self
+            .triage_rows(jql, TRIAGE_INDEX, TRIAGE_LIMIT, |row| {
+                let key = wire::text(row, "key")?;
+                validate_issue_id(&key)?;
+                let updated =
+                    jira_timestamp(&wire::text(wire::object(row, "fields")?, "updated")?)?;
+                Ok((key, updated))
+            })
+            .await?;
+        for (key, updated) in index {
+            if !seen.insert(key.clone()) {
+                return Err(wire::rejected("duplicate Jira issue"));
+            }
+            match cached.get(key.as_str()).copied() {
+                Some(issue)
+                    if issue.updated_at_millis == Some(updated) && issue.details.is_some() =>
+                {
+                    issues.insert(key.clone(), issue.clone());
+                }
+                _ => changed.push(key.clone()),
+            }
+            ordered.push(key);
+        }
+        for batch in changed.chunks(crate::issue_tracker::PREVIEW_BATCH_CAPACITY) {
+            let query = format!("key in ({})", batch.join(", "));
+            for mut row in
+                self.triage_rows(&query, ISSUE_FIELDS, batch.len(), |row| Ok(row.clone())).await?
+            {
+                let key = wire::text(&row, "key")?;
+                if !batch.contains(&key) || issues.contains_key(&key) {
+                    return Err(wire::rejected("unexpected Jira issue"));
+                }
+                self.complete_comments(&key, &mut row).await?;
+                let issue = parse_issue_preview(connection, &key, &row)?;
+                if issue.updated_at_millis.is_none() {
+                    return Err(wire::rejected("fields.updated"));
+                }
+                issues.insert(key, issue);
+            }
+        }
+        ordered
+            .into_iter()
+            .map(|key| issues.remove(&key).ok_or_else(|| wire::rejected("missing Jira issue")))
+            .collect()
+    }
+
+    pub async fn set_priority(&self, key: &str, name: &str) -> Result<()> {
+        validate_issue_id(key)?;
+        let name = wire::bounded_text(name.trim(), "priority")?;
+        let body = json!({"fields": {"priority": {"name": name}}});
+        let endpoint = format!("rest/api/3/issue/{key}");
+        let response = self.request(Method::PUT, &endpoint, Some(body)).await?;
+        self.require_status(response, StatusCode::NO_CONTENT).await.map(|_| ())
+    }
+
+    pub async fn set_assignee(&self, key: &str, account_id: &str) -> Result<()> {
+        validate_issue_id(key)?;
+        let account = match account_id {
+            "" => None,
+            "me" => {
+                let response = self.request(Method::GET, MYSELF_ENDPOINT, None).await?;
+                let user = tracker::read_json(
+                    self.require_status(response, StatusCode::OK).await?,
+                    MAX_RESPONSE_BYTES,
+                )
+                .await?;
+                Some(wire::text(&user, "accountId")?)
+            }
+            id => Some(wire::bounded_text(id.trim(), "accountId")?),
+        };
+        let endpoint = format!("rest/api/3/issue/{key}/assignee");
+        let response =
+            self.request(Method::PUT, &endpoint, Some(json!({"accountId": account}))).await?;
+        self.require_status(response, StatusCode::NO_CONTENT).await.map(|_| ())
     }
 
     pub async fn transitions(&self, issue_id: &str) -> Result<Vec<JiraTransition>> {

@@ -793,3 +793,115 @@ fn jira_scope_uses_the_shared_rate_limit_ledger() {
         RateLimitStatus::Available { remaining: None }
     );
 }
+
+#[tokio::test]
+async fn triage_preserves_jql_order_and_fetches_only_changed_members() {
+    let first = fixture_issue();
+    let mut second = first.clone();
+    second["key"] = json!("PROJ-124");
+    let mut third = first.clone();
+    third["key"] = json!("PROJ-125");
+    let mut updated = second.clone();
+    updated["fields"]["summary"] = json!("Changed");
+    updated["fields"]["updated"] = json!("2026-10-14T09:30:00.000+0200");
+    let index =
+        |row: &Value| json!({"key": row["key"], "fields": {"updated": row["fields"]["updated"]}});
+    let server = Server::new(vec![
+        reply(200, json!({"issues": [index(&first),index(&second),index(&third)]})),
+        reply(200, json!({"issues": [third,second,first]})),
+        reply(200, json!({"issues": [index(&updated)], "nextPageToken":"continue"})),
+        reply(200, json!({"issues": [index(&first)], "isLast":true})),
+        reply(200, json!({"issues": [updated]})),
+        reply(200, json!({"issues": [index(&updated),index(&first)]})),
+    ]);
+    let client = server.client();
+    let jql = "project = PROJ ORDER BY updated DESC";
+    let initial = client.triage_sync(jql, &[]).await.expect("initial");
+    assert_eq!(initial.len(), 3);
+    assert_eq!(initial[0].issue_id, "PROJ-123");
+    let delta = client.triage_sync(jql, &initial).await.expect("delta");
+    assert_eq!(delta.len(), 2);
+    assert_eq!(delta[0].issue_id, "PROJ-124");
+    assert_eq!(delta[0].summary, "Changed");
+    assert_eq!(delta[1], initial[0]);
+    assert_eq!(client.triage_sync(jql, &delta).await.expect("unchanged"), delta);
+    let requests = server.captured(6);
+    assert!(requests.iter().all(|request| request.starts_with("POST /rest/api/3/search/jql ")));
+    assert!(requests[3].contains(r#""nextPageToken":"continue""#));
+    assert!(requests[4].contains("key in (PROJ-124)"));
+}
+
+#[tokio::test]
+async fn triage_rejects_malicious_keys_before_requesting_details() {
+    let server = Server::new(vec![reply(
+        200,
+        json!({"issues": [
+            {"key":"PROJ-123) OR status = Open", "fields":{"updated":"2026-10-14T09:30:00.000+0200"}}
+        ]}),
+    )]);
+    assert!(server.client().triage_sync("project = PROJ", &[]).await.is_err());
+    server.captured(1);
+}
+
+#[tokio::test]
+async fn triage_writes_use_validated_keys_and_explicit_account_ids() {
+    let server = Server::new(vec![
+        reply(204, Value::Null),
+        reply(200, json!({"accountId": "my-id"})),
+        reply(204, Value::Null),
+        reply(204, Value::Null),
+        reply(204, Value::Null),
+    ]);
+    let client = server.client();
+    assert!(client.set_assignee("../myself", "me").await.is_err());
+    client.set_priority("PROJ-123", "High").await.expect("priority");
+    client.set_assignee("PROJ-123", "me").await.expect("self");
+    client.set_assignee("PROJ-123", "agent").await.expect("other");
+    client.set_assignee("PROJ-123", "").await.expect("unassigned");
+    let requests = server.captured(5);
+    assert!(requests[0].starts_with("PUT /rest/api/3/issue/PROJ-123 "));
+    assert!(requests[0].ends_with(r#"{"fields":{"priority":{"name":"High"}}}"#));
+    assert!(requests[1].starts_with("GET /rest/api/3/myself "));
+    assert!(requests[2].starts_with("PUT /rest/api/3/issue/PROJ-123/assignee "));
+    assert!(requests[2].ends_with(r#"{"accountId":"my-id"}"#));
+    assert!(requests[3].ends_with(r#"{"accountId":"agent"}"#));
+    assert!(requests[4].ends_with(r#"{"accountId":null}"#));
+}
+
+#[tokio::test]
+async fn triage_sync_batches_a_hundred_issues_and_skips_unchanged_details() {
+    let issues: Vec<_> = (1..=100)
+        .map(|number| {
+            let mut issue = fixture_issue();
+            issue["key"] = json!(format!("PROJ-{number}"));
+            issue
+        })
+        .collect();
+    let index: Vec<_> = issues
+        .iter()
+        .map(
+            |issue| json!({"key": issue["key"], "fields": {"updated": issue["fields"]["updated"]}}),
+        )
+        .collect();
+    let pages = || {
+        [
+            reply(200, json!({"issues": &index[..50], "nextPageToken": "more"})),
+            reply(200, json!({"issues": &index[50..], "isLast": true})),
+        ]
+    };
+    let mut replies = Vec::from(pages());
+    replies.extend(
+        issues
+            .chunks(providers::issue_tracker::PREVIEW_BATCH_CAPACITY)
+            .map(|batch| reply(200, json!({"issues": batch}))),
+    );
+    replies.extend(pages());
+    let server = Server::new(replies);
+    let client = server.client();
+    let initial = client.triage_sync("project = PROJ", &[]).await.expect("initial");
+    assert_eq!(initial.len(), 100);
+    let refreshed = client.triage_sync("project = PROJ", &initial).await.expect("refresh");
+    assert_eq!(refreshed, initial);
+    let requests = server.captured(11);
+    assert!(requests.iter().all(|request| request.starts_with("POST /rest/api/3/search/jql ")));
+}

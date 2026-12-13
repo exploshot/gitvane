@@ -3993,3 +3993,28 @@ async fn history_range(
             .collect(),
     })
 }
+
+impl RepositoryRuntime {
+    pub fn triage_connections(&self) -> RuntimeFuture<Vec<shared_types::TrackerConnection>> {
+        let intake = self.issue_intake();
+        run_on(&self.handle, async move { intake?.triage_connections().await })
+    }
+
+    pub fn triage(
+        &self,
+        connection: shared_types::TrackerConnection,
+        action: gitvane_core::issue_intake::TriageAction,
+    ) -> RuntimeFuture<Vec<store::jira_triage::Snapshot>> {
+        let intake = self.issue_intake();
+        run_on(&self.handle, async move { intake?.triage(connection, action).await })
+    }
+
+    pub fn triage_transitions(
+        &self,
+        connection: shared_types::TrackerConnection,
+        key: String,
+    ) -> RuntimeFuture<Vec<JiraTransition>> {
+        let intake = self.issue_intake();
+        run_on(&self.handle, async move { intake?.triage_transitions(connection, key).await })
+    }
+}

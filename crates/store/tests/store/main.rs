@@ -57,6 +57,8 @@ mod guest_layer_copy;
 mod history_size_cache;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
+#[path = "../jira_triage.rs"]
+mod jira_triage;
 #[path = "../job_sequence_ledger.rs"]
 mod job_sequence_ledger;
 #[path = "../lease_ledger.rs"]

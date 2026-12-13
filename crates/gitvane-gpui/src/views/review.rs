@@ -2275,7 +2275,7 @@ impl ReviewView {
             self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx);
             return;
         };
-        match self.bar.apply(action, &row, self.linked.is_some()) {
+        match self.bar.apply(action, row, self.linked.is_some()) {
             PullRequestBarEffect::None | PullRequestBarEffect::OpenReview(_) => {}
             PullRequestBarEffect::OpenInBrowser(_) => self.open_provider(cx),
             PullRequestBarEffect::Copy(text) => {
@@ -3285,7 +3285,37 @@ impl Render for ReviewView {
                 (comparison @ RepositoryPullRequestsAction::Comparison(_), Some(handler)) => {
                     handler(comparison, cx)
                 }
-                (RepositoryPullRequestsAction::Comparison(_), None) | (_, _) => {
+                (RepositoryPullRequestsAction::Comparison(_), None)
+                | (
+                    RepositoryPullRequestsAction::Sync
+                    | RepositoryPullRequestsAction::Select(_)
+                    | RepositoryPullRequestsAction::PlanStack
+                    | RepositoryPullRequestsAction::ToggleMark(_)
+                    | RepositoryPullRequestsAction::TakeMarkedOffline
+                    | RepositoryPullRequestsAction::TakeRepositoryOffline
+                    | RepositoryPullRequestsAction::RefreshCi
+                    | RepositoryPullRequestsAction::EditLocal(..)
+                    | RepositoryPullRequestsAction::SetStateFilter(_)
+                    | RepositoryPullRequestsAction::StartViewNaming
+                    | RepositoryPullRequestsAction::EditViewName(_)
+                    | RepositoryPullRequestsAction::SubmitViewName
+                    | RepositoryPullRequestsAction::CancelViewName
+                    | RepositoryPullRequestsAction::RemoveView(_)
+                    | RepositoryPullRequestsAction::CreateLocal
+                    | RepositoryPullRequestsAction::CancelLocal
+                    | RepositoryPullRequestsAction::SetLocalMenu(_)
+                    | RepositoryPullRequestsAction::PickLocal(..)
+                    | RepositoryPullRequestsAction::OpenLocal(_)
+                    | RepositoryPullRequestsAction::PickSuggestion(_)
+                    | RepositoryPullRequestsAction::CloseSuggestions
+                    | RepositoryPullRequestsAction::ReplaceToken { .. }
+                    | RepositoryPullRequestsAction::SetQuery(_)
+                    | RepositoryPullRequestsAction::SelectView(..)
+                    | RepositoryPullRequestsAction::SetFacetMenu(_)
+                    | RepositoryPullRequestsAction::ToggleFacet(..)
+                    | RepositoryPullRequestsAction::Preview(..),
+                    _,
+                ) => {
                     let error =
                         Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
                     messages.update(cx, |messages, cx| {
@@ -3297,8 +3327,8 @@ impl Render for ReviewView {
         let overview = match self.model.pull_request_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
-                    confirmation: self.bar.confirmation(&row),
-                    row: &row,
+                    confirmation: self.bar.confirmation(row),
+                    row,
                     ci: None,
                     preview: None,
                     comparison: comparison.as_ref(),

@@ -23,6 +23,7 @@ use store::team_organizations;
 
 use crate::atoms::{AvatarSource, BadgeTone, StatusKind};
 use crate::copy;
+use crate::model::FilterChip;
 use crate::model::TooltipCard;
 use crate::model::link_references;
 use crate::model::person_picture::login_picture;
@@ -32,7 +33,6 @@ use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
 };
-use crate::model::{FilterChip, ReviewTarget};
 use crate::theme;
 
 const LABEL_COLOR_HEX_DIGITS: usize = 6;
@@ -322,9 +322,9 @@ fn is_self_reviewed(pull_request: &NormalizedPullRequest) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestBarAction {
-    OpenReview(ReviewTarget),
-    OpenInBrowser(ReviewTarget),
-    TakeOffline(ReviewTarget),
+    OpenReview,
+    OpenInBrowser,
+    TakeOffline,
     SetOverflow(bool),
     Copy(String),
     Merge(ProviderMergeMethod),
@@ -525,6 +525,7 @@ pub struct PullRequestRowDetail {
     pub created: Option<String>,
     pub created_absolute: Option<String>,
     pub mergeability: Option<PillView>,
+    pub conflicts: Option<PullRequestMergeability>,
     pub decision: Option<PillView>,
     pub description: Option<String>,
     pub draft: bool,
@@ -537,6 +538,13 @@ pub struct PullRequestRowDetail {
 }
 
 impl PullRequestRowDetail {
+    pub fn refresh_mergeability(&mut self) {
+        let blocked = self.draft
+            || self.ci.as_ref().is_some_and(|ci| ci.tone == BadgeTone::Danger)
+            || self.decision.as_ref().is_some_and(|decision| decision.tone == BadgeTone::Danger);
+        self.mergeability = Some(mergeability_pill(self.conflicts, blocked));
+    }
+
     pub fn is_inline_pill(&self, pill: &PillView) -> bool {
         self.ci.as_ref().is_some_and(|ci| &ci.pill == pill)
             || self
@@ -550,6 +558,7 @@ pub struct ReviewSummary {
     pub created: Option<String>,
     pub created_absolute: Option<String>,
     pub mergeability: Option<MergeabilityView>,
+    pub conflicts: Option<PullRequestMergeability>,
     pub labels: Option<Vec<LabelView>>,
     pub reviewers: Option<Vec<ReviewerView>>,
     pub ci: Option<RowCi>,
@@ -571,6 +580,7 @@ impl ReviewSummary {
                 pill: pill.clone(),
                 card: mergeability_card(detail, pill),
             }),
+            conflicts: detail.conflicts,
             labels: detail.labels.clone(),
             reviewers: detail.reviewers.clone(),
             ci: detail.ci.clone(),
@@ -738,16 +748,14 @@ pub(super) fn row_detail(
     let assignees = display.assignees.as_ref().map(|assignees| {
         assignees.iter().map(|assignee| reviewer_view(assignee, origin)).collect()
     });
-    let blocked = display.draft == Some(true)
-        || display.ci_rollup.as_ref().is_some_and(|rollup| ci_tone(rollup) == BadgeTone::Danger)
-        || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
     let mut detail = PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
         created_absolute: display
             .created_at
             .and_then(|created| created.checked_mul(MILLIS_PER_SECOND))
             .and_then(absolute_label),
-        mergeability: Some(mergeability_pill(display.mergeability, blocked)),
+        mergeability: None,
+        conflicts: display.mergeability,
         state: Some(pull_request.state.clone()),
         checks,
         comments: display.comment_count.map(copy::repo_pr_comments),
@@ -776,6 +784,7 @@ pub(super) fn row_detail(
         self_reviewed: is_self_reviewed(pull_request),
         summary: None,
     };
+    detail.refresh_mergeability();
     detail.summary = Some(Arc::new(ReviewSummary::from_detail(&detail)));
     detail
 }

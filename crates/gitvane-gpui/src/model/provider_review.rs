@@ -477,7 +477,8 @@ pub struct ProviderReviewModel {
     gate: LoadGate,
     failed: bool,
     files_unavailable: bool,
-    checks_complete: bool,
+    checks_coverage: ChecksCoverage,
+    row: Option<PullRequestRowView>,
     request: Option<ProviderChangeRequest>,
     parsed_issue_keys: Vec<SharedString>,
     stored_issue_keys: Vec<SharedString>,
@@ -526,7 +527,8 @@ impl ProviderReviewModel {
             gate: LoadGate::default(),
             failed: false,
             files_unavailable: false,
-            checks_complete: false,
+            checks_coverage: ChecksCoverage::Unloaded,
+            row: None,
             request: None,
             parsed_issue_keys: Vec::new(),
             stored_issue_keys: Vec::new(),
@@ -1301,7 +1303,8 @@ impl ProviderReviewModel {
             check_rows(status.checks.items.iter().chain(&status.statuses.items), &status.head_oid);
         self.checks = rows;
         self.check_runs = runs;
-        self.checks_complete = checks_complete(status);
+        self.checks_coverage = checks_coverage(status);
+        self.row = self.build_pull_request_row();
         let surviving = self
             .confirming_rerun
             .as_deref()
@@ -1344,7 +1347,7 @@ impl ProviderReviewModel {
         )?;
         self.checks = Vec::new();
         self.check_runs = Vec::new();
-        self.checks_complete = false;
+        self.checks_coverage = ChecksCoverage::Unloaded;
         self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
@@ -1357,6 +1360,7 @@ impl ProviderReviewModel {
         self.offered = None;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
+        self.row = self.build_pull_request_row();
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -1498,7 +1502,11 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn pull_request_row(&self) -> Option<PullRequestRowView> {
+    pub fn pull_request_row(&self) -> Option<&PullRequestRowView> {
+        self.row.as_ref()
+    }
+
+    fn build_pull_request_row(&self) -> Option<PullRequestRowView> {
         let request = self.request.as_ref()?;
         let head = Some(PullRequestHead {
             branch: request.source_branch.clone(),
@@ -1525,15 +1533,15 @@ impl ProviderReviewModel {
         row.detail.state = Some(query_state(request.state));
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
-        if self.checks_complete {
-            row.detail.failed_checks = Some(failed);
-            row.detail.ci = checks_ci(passed, failed, pending);
-            row.detail.checks = Some(copy::repo_pr_checks(passed, failed, pending));
-        } else if failed > 0 {
-            row.detail.failed_checks =
-                Some(row.detail.failed_checks.map_or(failed, |listed| listed.max(failed)));
-            row.detail.ci = checks_ci(passed, failed, pending);
-        }
+        let known = match self.checks_coverage {
+            ChecksCoverage::Complete => true,
+            ChecksCoverage::Partial => failed > 0,
+            ChecksCoverage::Unloaded => false,
+        };
+        row.detail.failed_checks = known.then_some(failed);
+        row.detail.ci = known.then(|| checks_ci(passed, failed, pending)).flatten();
+        row.detail.checks = known.then(|| copy::repo_pr_checks(passed, failed, pending));
+        row.detail.refresh_mergeability();
         Some(row)
     }
 
@@ -1566,9 +1574,7 @@ impl ProviderReviewModel {
             detail: PullRequestRowDetail {
                 created: summary.and_then(|summary| summary.created.clone()),
                 created_absolute: summary.and_then(|summary| summary.created_absolute.clone()),
-                mergeability: summary
-                    .and_then(|summary| summary.mergeability.as_ref())
-                    .map(|mergeability| mergeability.pill.clone()),
+                conflicts: summary.and_then(|summary| summary.conflicts),
                 labels: summary.and_then(|summary| summary.labels.clone()),
                 reviewers: summary.and_then(|summary| summary.reviewers.clone()),
                 change: summary.and_then(|summary| summary.change),
@@ -2132,13 +2138,21 @@ pub fn patch_download_name(path: &str) -> String {
     }
 }
 
-fn checks_complete(status: &ProviderReviewStatus) -> bool {
-    status.checks.next_cursor.is_none()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChecksCoverage {
+    Unloaded,
+    Partial,
+    Complete,
+}
+
+fn checks_coverage(status: &ProviderReviewStatus) -> ChecksCoverage {
+    let complete = status.checks.next_cursor.is_none()
         && status.statuses.next_cursor.is_none()
         && !status.diagnostics.iter().any(|diagnostic| {
             matches!(
                 diagnostic.kind,
                 ProviderReviewDiagnosticKind::Checks | ProviderReviewDiagnosticKind::Statuses
             )
-        })
+        });
+    if complete { ChecksCoverage::Complete } else { ChecksCoverage::Partial }
 }

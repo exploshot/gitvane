@@ -137,7 +137,11 @@ impl FeedbackForm {
     }
 
     pub fn toggle_anonymous(&mut self) {
-        self.anonymous = !self.anonymous;
+        self.set_anonymous(!self.anonymous);
+    }
+
+    pub fn set_anonymous(&mut self, anonymous: bool) {
+        self.anonymous = anonymous;
         if self.anonymous {
             self.email.clear();
         } else if self.email.is_empty() {
@@ -317,9 +321,11 @@ impl FeedbackForm {
         let kinds = std::mem::take(&mut self.kinds);
         let kind = self.kind;
         let remembered_email = std::mem::take(&mut self.remembered_email);
+        let anonymous = self.anonymous;
         *self = Self::default();
         self.kinds = kinds;
         self.kind = kind;
         self.remembered_email = remembered_email;
+        self.set_anonymous(anonymous);
     }
 }

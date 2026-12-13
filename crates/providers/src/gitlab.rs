@@ -21,7 +21,8 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    borrow_path, map_page, map_write, page_query, positive_number, settle_retarget,
+    REVIEW_HEAD_CHANGED, borrow_path, map_page, map_write, page_query, positive_number,
+    settle_retarget,
 };
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
@@ -44,9 +45,6 @@ pub const GITLAB_UNAVAILABLE_CAPABILITIES: [Capability; 4] = [
     Capability::NativeStacks,
 ];
 
-const NOTE_CREATED_AT_FIELD: &str = "created_at";
-const NOTE_UPDATED_AT_FIELD: &str = "updated_at";
-const NOTE_RESOLVED_AT_FIELD: &str = "resolved_at";
 const GITLAB_DRAFT_PREFIX: &str = "Draft: ";
 const MINIMUM_VERSION_SEPARATOR: &str = ".";
 
@@ -750,7 +748,7 @@ impl GitlabAdapter {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let (value, tip) = self.merge_request_with_tip(repository, number).await?;
         if tip != expected_head {
-            return Err(wire::rejected("review head changed"));
+            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
         }
         let refs = wire::object(&value, "diff_refs")?;
         let refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
@@ -1043,20 +1041,6 @@ impl GitlabAdapter {
         map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_changed_file)
     }
 
-    pub async fn changed_files_if_changed(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<Page<ChangedFile>>> {
-        let (path, query) = self.changed_files_request(repository, number)?;
-        self.client
-            .conditional_page(&borrow_path(&path), &query, cursor, validator)
-            .await?
-            .try_map(|page| map_page(page, parse_changed_file))
-    }
-
     fn changed_files_request(
         &self,
         repository: &RepositoryIdentity,
@@ -1091,19 +1075,13 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         cursor: PageCursor,
-        since: Option<&Timestamp>,
         validator: Option<&str>,
     ) -> Result<ConditionalFetch<Page<ReviewThread>>> {
         let path = self.discussions_path(repository, number)?;
         self.client
             .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
             .await?
-            .try_map(|mut page| {
-                if let Some(since) = since {
-                    page.items = changed_discussions(page.items, since)?;
-                }
-                map_page(page, parse_discussion)
-            })
+            .try_map(|page| map_page(page, parse_discussion))
     }
 
     fn discussions_path(
@@ -1282,7 +1260,7 @@ impl GitlabAdapter {
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         if current.head_oid != expected_head {
             return Err(
-                wire::rejected("review head changed").with_dispatch_phase(DispatchPhase::PreSend)
+                wire::rejected(REVIEW_HEAD_CHANGED).with_dispatch_phase(DispatchPhase::PreSend)
             );
         }
         let mut path = self
@@ -1407,7 +1385,7 @@ impl GitlabAdapter {
             return Err(wire::rejected("merge request number"));
         }
         if change.head_oid != expected_head {
-            return Err(wire::rejected("review head changed"));
+            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
         }
         match action {
             ProviderPullRequestAction::Merge { method } => {
@@ -2114,29 +2092,4 @@ pub(crate) fn gitlab_merge_requests_query(state: &'static str) -> Vec<(&'static 
     query.push((GITLAB_SORT_KEY, GITLAB_SORT_ASCENDING.to_owned()));
     query.push((GITLAB_LABEL_DETAILS_KEY, GITLAB_LABEL_DETAILS_ENABLED.to_owned()));
     query
-}
-
-fn changed_discussions(discussions: Vec<Value>, since: &Timestamp) -> Result<Vec<Value>> {
-    let mut changed = Vec::new();
-    for discussion in discussions {
-        if discussion_changed_since(&discussion, since)? {
-            changed.push(discussion);
-        }
-    }
-    Ok(changed)
-}
-
-fn discussion_changed_since(discussion: &Value, since: &Timestamp) -> Result<bool> {
-    for note in wire::list(discussion, "notes")? {
-        let resolved_at = Timestamp::optional_from_field(note, NOTE_RESOLVED_AT_FIELD)?;
-        if Timestamp::from_field(note, NOTE_CREATED_AT_FIELD)?.epoch_seconds()
-            >= since.epoch_seconds()
-            || Timestamp::from_field(note, NOTE_UPDATED_AT_FIELD)?.epoch_seconds()
-                >= since.epoch_seconds()
-            || resolved_at.is_some_and(|resolved| resolved.epoch_seconds() >= since.epoch_seconds())
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }

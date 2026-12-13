@@ -21,7 +21,9 @@ fn consent_row(grant: &RemoteDeploymentConsentGrant) -> ManagedRow {
     let destination = copy::consent_destination(grant.user.as_deref(), &grant.host, grant.port);
     let (granted, failure) = match grant_time_label(grant.granted_at_unix_seconds, &grant.host) {
         Ok(label) => (Some(copy::labelled(copy::ENGINE_CONSENT_GRANTED, label)), None),
-        Err(error) => (None, Some(error.to_string())),
+        Err(error) => {
+            (None, Some((copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID, error.to_string())))
+        }
     };
     let versions = grant
         .artifacts

@@ -23,7 +23,7 @@ use shared_types::provider::{
     ProviderPullRequestTimeline, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
     ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
     ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState,
-    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
+    ProviderReviewStatus, ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -479,7 +479,7 @@ pub struct ProviderReviewModel {
     stored_issue_keys: Vec<SharedString>,
     issue_options: Vec<IssueOption>,
     issue_options_loaded: bool,
-    offered: Vec<ProviderReviewAction>,
+    offered: Option<Vec<ProviderReviewAction>>,
     form: ReviewForm,
     files: Vec<ProviderChangedFile>,
     files_cursor: Option<String>,
@@ -527,6 +527,13 @@ struct CopiedBranch {
     generation: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusEffect {
+    Applied,
+    Superseded,
+    HeadMoved,
+}
+
 impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
         let mut diff = DiffModel::default();
@@ -541,7 +548,7 @@ impl ProviderReviewModel {
             stored_issue_keys: Vec::new(),
             issue_options: Vec::new(),
             issue_options_loaded: false,
-            offered: Vec::new(),
+            offered: None,
             form: ReviewForm::default(),
             files: Vec::new(),
             files_cursor: None,
@@ -1068,7 +1075,7 @@ impl ProviderReviewModel {
             Some(request) => verdict_block(
                 verdict,
                 request.state == ProviderRequestState::Open,
-                Some(&self.offered),
+                self.offered.as_deref(),
             ),
         }
     }
@@ -1387,8 +1394,8 @@ impl ProviderReviewModel {
         self.ci_failure.take()
     }
 
-    fn set_ci_finished(&mut self, detail: &ProviderReviewDetail) {
-        match ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid) {
+    fn set_ci_finished(&mut self, status: &ProviderReviewStatus) {
+        match ci_finished_entry(status.checks.items.iter(), &status.head_oid) {
             Ok(entry) => {
                 self.ci_finished = entry;
                 self.ci_failure = None;
@@ -1400,12 +1407,10 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
-        let CheckRows { rows, runs } = check_rows(
-            detail.checks.items.iter().chain(&detail.statuses.items),
-            &detail.request.head_oid,
-        );
-        self.set_ci_finished(detail);
+    pub fn refresh_checks(&mut self, status: &ProviderReviewStatus) {
+        let CheckRows { rows, runs } =
+            check_rows(status.checks.items.iter().chain(&status.statuses.items), &status.head_oid);
+        self.set_ci_finished(status);
         self.checks = rows;
         self.check_runs = runs;
         let surviving = self
@@ -1415,6 +1420,20 @@ impl ProviderReviewModel {
         if !surviving {
             self.confirming_rerun = None;
         }
+    }
+
+    pub fn apply_status(&mut self, generation: u64, status: ProviderReviewStatus) -> StatusEffect {
+        if !self.gate.admits(generation) {
+            return StatusEffect::Superseded;
+        }
+        let current =
+            self.request.as_ref().is_some_and(|request| request.head_oid == status.head_oid);
+        if !current {
+            return StatusEffect::HeadMoved;
+        }
+        self.refresh_checks(&status);
+        self.offered = Some(status.actions);
+        StatusEffect::Applied
     }
 
     pub fn apply(&mut self, generation: u64, detail: ProviderReviewDetail) -> Result<bool> {
@@ -1434,13 +1453,10 @@ impl ProviderReviewModel {
             &HashMap::new(),
             &self.unresolved,
         )?;
-        let CheckRows { rows: checks, runs: check_runs } = check_rows(
-            detail.checks.items.iter().chain(&detail.statuses.items),
-            &detail.request.head_oid,
-        );
-        self.set_ci_finished(&detail);
-        self.checks = checks;
-        self.check_runs = check_runs;
+        self.checks = Vec::new();
+        self.check_runs = Vec::new();
+        self.ci_finished = None;
+        self.ci_failure = None;
         self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
@@ -1450,7 +1466,7 @@ impl ProviderReviewModel {
         self.files_capped = false;
         self.local_from = None;
         self.files = detail.files.items;
-        self.offered = detail.actions;
+        self.offered = None;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
         self.timeline.clear();
@@ -1676,6 +1692,10 @@ pub struct PreparedFiles {
     entries: Vec<FileEntry>,
     paths: Vec<TreePath>,
     readability: Readability,
+}
+
+pub fn files_failure_reportable(error: &Error, loaded_files: usize) -> bool {
+    loaded_files == 0 || !matches!(error, Error::Transport { .. } | Error::RateLimited { .. })
 }
 
 pub fn read_files(files: &[ProviderChangedFile]) -> Readability {

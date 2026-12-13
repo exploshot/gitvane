@@ -100,7 +100,7 @@ pub use settings_file::{
 mod pull_request_issue_links;
 mod pull_request_snapshot;
 pub use outbox::OUTBOX_TABLE;
-pub use pull_request_snapshot::PULL_REQUEST_SNAPSHOT_TABLE;
+pub use pull_request_snapshot::{PULL_REQUEST_SNAPSHOT_TABLE, SnapshotEvictionOutcome};
 mod pull_request_snapshot_bodies;
 pub use pull_request_snapshot_bodies::SnapshotBody;
 mod review_marks;

@@ -667,3 +667,38 @@ fn a_full_ledger_of_active_cooldowns_refuses_new_accounts() {
         RateLimitStatus::Limited { .. }
     ));
 }
+
+#[test]
+fn longest_retry_reports_the_largest_active_cooldown_across_accounts() {
+    let ledger = RateLimitLedger::new().unwrap();
+    assert_eq!(ledger.longest_retry_in_seconds(&now()).unwrap(), None);
+    let waits = [("short", "60"), ("long", "120"), ("middle", "90")];
+    assert!(waits.len() >= 3, "the cooldown population is too small");
+    for (account, wait) in waits {
+        ledger
+            .observe(
+                &scope(account),
+                StatusCode::TOO_MANY_REQUESTS,
+                &headers(&[("retry-after", wait)]),
+                &now(),
+            )
+            .unwrap();
+    }
+    assert_eq!(ledger.longest_retry_in_seconds(&now()).unwrap(), Some(120));
+    assert_eq!(ledger.longest_retry_in_seconds(&at(100)).unwrap(), Some(20));
+    assert_eq!(ledger.longest_retry_in_seconds(&at(120)).unwrap(), None);
+}
+
+#[test]
+fn longest_retry_is_bounded_by_the_retry_after_ceiling() {
+    let ledger = RateLimitLedger::new().unwrap();
+    ledger
+        .observe(
+            &scope("capped"),
+            StatusCode::TOO_MANY_REQUESTS,
+            &headers(&[("retry-after", "86400")]),
+            &now(),
+        )
+        .unwrap();
+    assert_eq!(ledger.longest_retry_in_seconds(&now()).unwrap(), Some(MAX_RETRY_AFTER_SECONDS));
+}

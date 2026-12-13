@@ -1,4 +1,5 @@
 pub const JOB_LOADING_REVIEW: &str = "Loading pull request review";
+pub const JOB_LOADING_REVIEW_STATUS: &str = "Loading pull request checks";
 pub const REVIEW_MARK_LABEL: &str = "Reviewed";
 pub const REVIEW_MARK_UNAVAILABLE: &str =
     "Marking needs the review analysis. Open the Constellation to run it.";
@@ -30,7 +31,13 @@ pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
+pub fn review_list_item_sync_failed(number: u64) -> String {
+    format!("Could not check pull request #{number} for updates")
+}
+pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
+pub const REVIEW_STATUS_HEAD_MOVED: &str =
+    "The pull request changed while its checks were loading. Reload the review to see them.";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
 pub const REVIEW_EVENTS_FAILED: &str = "Could not load the pull request timeline";
 pub const REVIEW_EVENTS_UNAVAILABLE: &str =
@@ -155,10 +162,8 @@ pub const REVIEW_VERDICT_NOT_OPEN: &str = "Only open pull requests can be review
 pub const REVIEW_VERDICT_NOT_OFFERED: &str =
     "The provider does not offer this review action for this pull request";
 pub const REVIEW_VERDICT_REQUIRED: &str = "Choose a verdict before submitting the review";
-pub const REVIEW_SUBMIT_IN_PROGRESS: &str = "A review submission is already in progress";
 pub const REVIEW_VERDICT_LOADING: &str = "Wait for the pull request to finish loading";
 pub const REVIEW_SUBMIT_CONFIRM: &str = "Submit";
-pub const REVIEW_SUBMITTING: &str = "Submitting\u{2026}";
 pub const REVIEW_BODY_PLACEHOLDER: &str = "Write the review summary";
 pub const REVIEW_COMMENT_BODY_REQUIRED: &str = "Write a comment before submitting";
 pub const REVIEW_BODY_TOO_LONG: &str = "The review summary is too long";
@@ -211,3 +216,9 @@ pub const JOB_SAVING_REVIEW_ISSUE: &str = "Saving the issue link";
 pub const REVIEW_LINK_REPOSITORY: &str = "Link local repository";
 pub const REVIEW_REANALYZE: &str = "Reanalyze";
 pub const REVIEW_DRAFTS_SAVED: &str = "Saved";
+
+pub const REVIEW_SYNC_RATE_LIMITED: &str =
+    "The provider is rate limiting requests; review sync resumes automatically";
+pub const REVIEW_SYNC_OFFLINE: &str = "The provider is unreachable; showing cached pull requests";
+pub const REVIEW_SYNC_SAAS_DOWN: &str = "The GitVane service is unreachable; team sync is paused";
+pub const REVIEW_SYNC_SAAS_DISABLED: &str = "Team sync is disabled for this workspace";

@@ -87,7 +87,6 @@ const LIST_PROVIDER_ACCOUNT_ID: &str = "account";
 const REMOTE_ACCOUNT_ID: &str = "4711";
 const REPOSITORY_ID_SEED: &str = "d4";
 const COMMIT_SEED: &str = "aa";
-const MOVED_COMMIT_SEED: &str = "bb";
 const FIXTURE_TIMESTAMP: i64 = 1_700_000_000;
 const PROVIDER_HOST_NAME: &str = "github.com";
 const CREDENTIAL: &str = "keychain:github.com/ngg";
@@ -486,7 +485,6 @@ fn repository_outbox_replay_with_five_thousand_cached_pull_requests_and_long_thr
         ProviderEnvironment::from_store(Arc::clone(&store), SpendCaller::ManualRefresh)
             .expect("environment");
     let head = seeded_head(COMMIT_SEED);
-    let moved_head = seeded_head(MOVED_COMMIT_SEED);
     let (report, cached, thread_comments, draft_key, outbox_after) = runtime.block_on(async {
         let records =
             seed_repository_with_cached_pull_requests(&store, &head, LARGE_CACHED_PULL_REQUESTS)
@@ -500,15 +498,22 @@ fn repository_outbox_replay_with_five_thousand_cached_pull_requests_and_long_thr
             .expect("cached identities")
             .len();
         store
+            .upsert_pull_request(PullRequestRecord {
+                state: PullRequestState::Closed,
+                ..target.clone()
+            })
+            .await
+            .expect("target closed");
+        store
             .enqueue_outbox(
                 target.id.as_str().to_owned(),
                 OutboxEnqueue {
                     idempotency_key: APPROVAL_KEY.to_owned(),
-                    expected_head: moved_head.as_str().to_owned(),
+                    expected_head: head.as_str().to_owned(),
                     operation: OutboxOperation::Review(ProviderReviewSubmit {
                         repository: outbox_repository(),
                         number: u64::try_from(target.number).expect("number"),
-                        expected_head: moved_head.as_str().to_owned(),
+                        expected_head: head.as_str().to_owned(),
                         action: ProviderReviewAction::Approve,
                         body: String::new(),
                     }),
@@ -535,10 +540,7 @@ fn repository_outbox_replay_with_five_thousand_cached_pull_requests_and_long_thr
     assert_eq!(usize::try_from(thread_comments).expect("comment count"), LONG_THREAD_COMMENTS);
     assert!(report.sent.is_empty());
     assert!(report.uncertain.is_empty());
-    assert_eq!(
-        report.conflicts,
-        vec![(APPROVAL_KEY.to_owned(), OutboxConflictReason::ForcePushed)]
-    );
+    assert_eq!(report.conflicts, vec![(APPROVAL_KEY.to_owned(), OutboxConflictReason::Closed)]);
     assert_eq!(
         outbox_after
             .into_iter()
@@ -546,7 +548,7 @@ fn repository_outbox_replay_with_five_thousand_cached_pull_requests_and_long_thr
             .collect::<Vec<_>>(),
         vec![
             (draft_key, OutboxState::Queued),
-            (APPROVAL_KEY.to_owned(), OutboxState::Conflict(OutboxConflictReason::ForcePushed)),
+            (APPROVAL_KEY.to_owned(), OutboxState::Conflict(OutboxConflictReason::Closed)),
         ]
     );
 }

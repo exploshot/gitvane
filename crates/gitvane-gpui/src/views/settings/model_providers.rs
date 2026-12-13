@@ -8,7 +8,7 @@ use shared_types::AgentRunId;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::settings_schema::SettingScope;
 
-use super::{SettingsView, report_to};
+use super::{SettingsView, report_row_failures, report_to};
 use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::{JobOutcome, track};
@@ -359,9 +359,7 @@ impl SettingsView {
         }
         match outcome {
             Ok(rows) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
-                });
+                report_row_failures(&self.messages, &rows, cx);
                 self.managed = Some((ManagedPage::ModelProviders, ManagedState::Loaded(rows)));
                 cx.notify();
             }

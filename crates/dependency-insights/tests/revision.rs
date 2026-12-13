@@ -567,3 +567,37 @@ fn workspace_member_configuration_cannot_make_a_private_workspace_source_public(
             .expect("member dependency"),
     );
 }
+
+#[test]
+fn unparseable_manifest_is_a_notice_not_a_failure_for_the_revision() {
+    let documents = BTreeMap::from([
+        ("package.json".to_owned(), br#"{"dependencies":{"left":"1.0.0"}}"#.to_vec()),
+        ("fixtures/broken/package.json".to_owned(), b"{ not json".to_vec()),
+    ]);
+    let (rows, notices) =
+        revision::analyze(&documents, &[Ecosystem::Npm]).expect("revision analysis");
+    assert!(rows.iter().any(|row| row.identity.manifest_path == "package.json"));
+    assert!(matches!(
+        notices.as_slice(),
+        [DependencyNotice::UnreadableManifest { manifest, .. }] if manifest == "fixtures/broken/package.json"
+    ));
+    assert!(revision::reject_notices((rows, notices)).is_err());
+}
+
+#[test]
+fn unparseable_workspace_root_is_the_manifest_named_by_the_notice() {
+    let documents = BTreeMap::from([
+        ("Cargo.toml".to_owned(), b"[workspace\nmembers = [".to_vec()),
+        (
+            "member/Cargo.toml".to_owned(),
+            b"[package]\nname = \"member\"\nversion = \"0.1.0\"\n".to_vec(),
+        ),
+    ]);
+    let (_, notices) =
+        revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("revision analysis");
+    assert!(!notices.is_empty());
+    assert!(notices.iter().all(|notice| matches!(
+        notice,
+        DependencyNotice::UnreadableManifest { manifest, .. } if manifest == "Cargo.toml"
+    )));
+}

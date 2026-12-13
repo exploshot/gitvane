@@ -315,7 +315,7 @@ pub struct ProviderModeChange {
     pub new: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChangedFile {
     pub path: String,
@@ -326,6 +326,7 @@ pub struct ProviderChangedFile {
     pub deletions: Option<u64>,
     pub binary: Option<bool>,
     pub patch: Option<String>,
+    pub blob_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -755,6 +756,16 @@ pub struct ProviderReviewDetail {
     pub request: ProviderChangeRequest,
     pub files: ProviderFilePage,
     pub comments: ProviderCommentPage,
+    pub checks: ProviderCheckPage,
+    pub statuses: ProviderCheckPage,
+    pub actions: Vec<ProviderReviewAction>,
+    pub diagnostics: Vec<ProviderReviewDiagnostic>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderReviewStatus {
+    pub head_oid: String,
     pub checks: ProviderCheckPage,
     pub statuses: ProviderCheckPage,
     pub actions: Vec<ProviderReviewAction>,

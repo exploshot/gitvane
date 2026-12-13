@@ -442,21 +442,36 @@ impl AppShell {
         let messages = self.messages.clone();
         cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
             loop {
+                let mut batch = SyncBatch::default();
                 match events.recv().await {
-                    Ok(event) => announce_sync_event(&messages, event, cx),
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        match runtime.sync_state_events() {
-                            Ok(states) => {
-                                for state in states {
-                                    announce_sync_event(&messages, state, cx);
-                                }
-                            }
-                            Err(error) => messages.update(cx, |messages, cx| {
-                                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
-                            }),
-                        }
-                    }
+                    Ok(event) => batch.push(event),
+                    Err(broadcast::error::RecvError::Lagged(missed)) => batch.missed += missed,
                     Err(broadcast::error::RecvError::Closed) => return,
+                }
+                let closed = loop {
+                    match events.try_recv() {
+                        Ok(event) => batch.push(event),
+                        Err(broadcast::error::TryRecvError::Lagged(missed)) => {
+                            batch.missed += missed
+                        }
+                        Err(broadcast::error::TryRecvError::Empty) => break false,
+                        Err(broadcast::error::TryRecvError::Closed) => break true,
+                    }
+                };
+                if batch.missed > 0 {
+                    batch.states = match runtime.sync_state_events() {
+                        Ok(states) => states.into(),
+                        Err(error) => {
+                            messages.update(cx, |messages, cx| {
+                                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+                            });
+                            Vec::new()
+                        }
+                    };
+                }
+                announce_sync_batch(&messages, batch, cx);
+                if closed {
+                    return;
                 }
             }
         })
@@ -618,6 +633,15 @@ impl AppShell {
 
     fn open_repository_views(&self) -> Vec<Entity<RepositoryView>> {
         self.tabs.tabs().iter().filter_map(OpenRepository::view).cloned().collect()
+    }
+
+    fn refresh_offline_marks(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.refresh_offline_marks(cx));
+        }
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, |panel, cx| panel.refresh_offline_marks(cx));
+        }
     }
 
     fn reload_pull_request_lists(&self, repository: &ProviderRepository, cx: &mut Context<Self>) {
@@ -793,6 +817,7 @@ impl AppShell {
             ReviewEvent::PullRequestsResynced(repository) => {
                 this.reload_pull_request_lists(repository, cx)
             }
+            ReviewEvent::OfflineStateChanged => this.refresh_offline_marks(cx),
         })
         .detach();
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {
@@ -2865,24 +2890,48 @@ fn saas_state_notice(state: SaasState) -> Option<&'static str> {
     }
 }
 
-fn announce_sync_event(messages: &Entity<MessageCentre>, event: SyncEvent, cx: &mut AsyncApp) {
-    match event {
-        SyncEvent::Fault { reason } => {
+#[derive(Default)]
+struct SyncBatch {
+    faults: Vec<String>,
+    item_failures: Vec<(String, Arc<Error>)>,
+    states: Vec<SyncEvent>,
+    missed: u64,
+}
+
+impl SyncBatch {
+    fn push(&mut self, event: SyncEvent) {
+        match event {
+            SyncEvent::Fault { reason } => self.faults.push(reason),
+            SyncEvent::ListItemFailed { key, error } => {
+                self.item_failures.push((copy::review_list_item_name(key.number), error))
+            }
+            SyncEvent::ProviderState(_) | SyncEvent::SaasState(_) => self.states.push(event),
+            _ => {}
+        }
+    }
+}
+
+fn announce_sync_batch(messages: &Entity<MessageCentre>, batch: SyncBatch, cx: &mut AsyncApp) {
+    let SyncBatch { faults, item_failures, states, missed } = batch;
+    messages.update(cx, |messages, cx| {
+        if missed > 0 {
+            messages.push_warning(copy::review_sync_notices_missed(missed), cx);
+        }
+        for reason in faults {
             let error = Error::Validation { reason };
-            messages.update(cx, |messages, cx| {
-                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
-            });
+            messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx);
         }
-        SyncEvent::ListItemFailed { key, error } => {
-            messages.update(cx, |messages, cx| {
-                messages.push_error(copy::review_list_item_sync_failed(key.number), &error, cx)
-            });
-        }
-        SyncEvent::ProviderState(state) => {
-            notify_sync_state(messages, provider_state_notice(state), cx)
-        }
-        SyncEvent::SaasState(state) => notify_sync_state(messages, saas_state_notice(state), cx),
-        _ => {}
+        let failures: Vec<(&str, &Error)> =
+            item_failures.iter().map(|(name, error)| (name.as_str(), &**error)).collect();
+        messages.push_batch_errors(copy::REVIEW_LIST_SYNC_FAILED, &failures, cx);
+    });
+    for state in states {
+        let notice = match state {
+            SyncEvent::ProviderState(state) => provider_state_notice(state),
+            SyncEvent::SaasState(state) => saas_state_notice(state),
+            _ => None,
+        };
+        notify_sync_state(messages, notice, cx);
     }
 }
 

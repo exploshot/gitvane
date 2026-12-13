@@ -34,6 +34,10 @@ name = "issue_text"
 path = "tests/issue_text.rs"
 
 [[test]]
+name = "ci_status_icon"
+path = "tests/ci_status_icon.rs"
+
+[[test]]
 name = "selection_check"
 path = "tests/selection_check.rs"
 
@@ -112,6 +116,10 @@ path = "tests/changed_files.rs"
 [[test]]
 name = "repository_pull_requests"
 path = "tests/repository_pull_requests.rs"
+
+[[test]]
+name = "review_sidebar_row"
+path = "tests/review_sidebar_row.rs"
 
 [[test]]
 name = "repository_model"
@@ -363,6 +371,14 @@ path = "tests/core_flow_smoke.rs"
 [[test]]
 name = "commit_message_reflow"
 path = "tests/commit_message_reflow.rs"
+
+[[test]]
+name = "review_submit_outbox"
+path = "tests/review_submit_outbox.rs"
+
+[[test]]
+name = "review_verdict_before_status"
+path = "tests/review_verdict_before_status.rs"
 
 [[test]]
 name = "review_sync_failure"

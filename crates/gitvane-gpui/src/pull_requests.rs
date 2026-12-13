@@ -38,7 +38,7 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
     ProviderPrIdentity,
 };
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState};
+use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
@@ -72,7 +72,7 @@ use workspace_runtime::pull_request_snapshot::open_pull_request_snapshot;
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
-use workspace_runtime::pull_request_sync_coordinator::PullRequestListObservation;
+use workspace_runtime::pull_request_sync_coordinator::PullRequestSyncCoordinator;
 
 use crate::copy;
 use crate::model::{
@@ -360,6 +360,7 @@ impl PullRequestRuntime {
                 state: None,
                 summary: None,
                 stack_designation: None,
+                source: None,
             })
         })
     }
@@ -711,21 +712,11 @@ pub async fn load_outbox_entries(
         .collect())
 }
 
-pub fn list_observations(
+pub async fn sync_listed_pull_requests(
+    sync: &Arc<PullRequestSyncCoordinator>,
     items: &[NormalizedPullRequest],
-) -> Result<Vec<PullRequestListObservation>> {
-    items
-        .iter()
-        .filter_map(|item| {
-            item.provider_updated_at.map(|updated_at| {
-                Ok(PullRequestListObservation {
-                    number: pull_request_number(item.number)?,
-                    updated_at,
-                    head_oid: item.head_oid.clone(),
-                })
-            })
-        })
-        .collect()
+) -> Result<()> {
+    sync.on_listed_page(items).await.map(drop)
 }
 
 pub async fn open_review_snapshot(
@@ -810,6 +801,19 @@ async fn repository_outbox(
         .collect()
 }
 
+fn review_in_flight(entry: &OutboxEntry) -> bool {
+    match entry.operation {
+        OutboxOperation::Review(_) => matches!(
+            entry.state,
+            OutboxState::Queued | OutboxState::Sending | OutboxState::Uncertain
+        ),
+        OutboxOperation::ReviewDraft { .. } => {
+            matches!(entry.state, OutboxState::Sending | OutboxState::Uncertain)
+        }
+        _ => false,
+    }
+}
+
 pub async fn load_offline_marks(
     environment: &ProviderEnvironment,
     repositories: Vec<(String, String)>,
@@ -834,12 +838,17 @@ pub async fn load_offline_marks(
                 status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
         }
         for (number, entry) in repository_outbox(store, &record).await? {
+            let reviewing = review_in_flight(&entry);
+            if reviewing {
+                marks.entry(number).or_default().reviewing = true;
+            }
             match entry.state {
-                OutboxState::Queued => marks.entry(number).or_default().queued += 1,
+                OutboxState::Queued if !reviewing => marks.entry(number).or_default().queued += 1,
                 OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
                     marks.entry(number).or_default().conflicts += 1;
                 }
-                OutboxState::Sending
+                OutboxState::Queued
+                | OutboxState::Sending
                 | OutboxState::Uncertain
                 | OutboxState::Conflict(_)
                 | OutboxState::Sent => {}

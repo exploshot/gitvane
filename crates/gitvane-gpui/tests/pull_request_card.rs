@@ -6,12 +6,13 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
     dashboard_default_filter,
 };
-use gitvane_gpui::atoms::BadgeTone;
+use gitvane_gpui::atoms::{BadgeTone, pull_request_state_visual};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestCardState, PullRequestRowView, SavedField, SavedPullRequests, filter_label,
     is_browsable, notice_text, pull_request_notices, updated_ago,
 };
+use gitvane_gpui::theme;
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxRow, PrInboxStateCounts};
@@ -325,4 +326,16 @@ fn saved_view_save_requires_a_preview_of_the_current_conditions() {
     saved.set_text(SavedField::ClauseValue(0), "other".to_owned()).unwrap();
     assert_eq!(saved.editor().unwrap().current_preview(), None);
     assert!(saved.view_input().is_err());
+}
+
+#[test]
+fn draft_dashboard_row_uses_the_muted_state_icon() {
+    let account = DashboardPullRequestAccount::Connected {
+        login: LOGIN.to_owned(),
+        web_url: WEB_URL.to_owned(),
+    };
+    let view = row_view_of(row(account, true, None, None), true);
+    let state = view.detail.state.as_ref().expect("state");
+    let (_, color) = pull_request_state_visual(state, view.detail.draft);
+    assert_eq!(color, theme::palette().text_muted);
 }

@@ -2,6 +2,7 @@ use crate::model::ManagedPage;
 use shared_errors::MicroVmRefusal;
 use shared_types::agent_runtime::IsolationClass;
 use workspace_runtime::guest_layers;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 pub const MANAGED_EMPTY: &str = "Nothing is configured here yet.";
 pub const MANAGED_RETRY: &str = "Retry";
@@ -102,6 +103,11 @@ pub const ENGINE_REMOTE_OID: &str = "Remote commit after push";
 pub const JOB_LOADING_AGENT_STATUS: &str = "Checking agent CLIs";
 pub const AGENT_STATUS_LOAD_GROUP: &str = "settings-agent-status-load";
 pub const AGENT_STATUS_LOAD_FAILED: &str = "The agent status could not be loaded";
+pub const JOB_LOADING_SNAPSHOT_USAGE: &str = "Measuring offline storage";
+pub const SNAPSHOT_USAGE_LOAD_GROUP: &str = "settings-snapshot-usage-load";
+pub const SNAPSHOT_USAGE_LOAD_FAILED: &str = "The offline storage usage could not be measured";
+pub const SNAPSHOT_USAGE_ID: &str = "snapshot-usage";
+pub const SNAPSHOT_USAGE_TITLE: &str = "Offline storage used";
 pub const AGENT_CLI_INSTALLED: &str = "installed";
 pub const AGENT_CLI_MISSING: &str = "missing";
 pub const AGENT_CLI_GUEST_INSTALLED: &str = "installed in guest";
@@ -239,5 +245,40 @@ pub fn agent_backend_detail(
     match fallback {
         Some(reason) => format!("{label}{GUEST_LAYER_DETAIL_SEPARATOR}{reason}"),
         None => label.to_owned(),
+    }
+}
+
+const BYTE_LABEL: &str = "B";
+const BYTE_UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
+const LARGEST_BYTE_UNIT: &str = "TiB";
+const BYTE_UNIT_STEP: u128 = 1024;
+const BYTE_DECIMAL_SCALE: f64 = 10.0;
+
+fn scaled_bytes(bytes: u128) -> String {
+    if bytes < BYTE_UNIT_STEP {
+        return format!("{bytes} {BYTE_LABEL}");
+    }
+    let step = BYTE_UNIT_STEP as f64;
+    let mut value = bytes as f64;
+    for unit in BYTE_UNITS {
+        value /= step;
+        let rounded = (value * BYTE_DECIMAL_SCALE).round() / BYTE_DECIMAL_SCALE;
+        if rounded < step {
+            return format!("{rounded:.1} {unit}");
+        }
+    }
+    format!("{:.1} {LARGEST_BYTE_UNIT}", value / step)
+}
+
+pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {
+    let snapshots = u128::from(usage.store_bytes);
+    match usage.sandbox_bytes.map(u128::from) {
+        Some(sandbox) => format!(
+            "{}: snapshots {}, review repositories {}",
+            scaled_bytes(snapshots + sandbox),
+            scaled_bytes(snapshots),
+            scaled_bytes(sandbox),
+        ),
+        None => format!("{}: snapshots only", scaled_bytes(snapshots)),
     }
 }

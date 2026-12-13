@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, Entity, MouseButton, SharedString, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, IconSize, ScrollRegion, SurfaceVariant, action_click,
-    icon_sized, input_field, press_if, status_dot, surface, text_action,
+    ActionHandler, IconName, ScrollRegion, StatusKind, SurfaceVariant, action_click, input_field,
+    press_if, status_dot, status_icon, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -22,13 +22,7 @@ use crate::theme;
 use gpui_base::v_flex;
 
 fn run_icon(row: &ExecutionRow) -> impl IntoElement + use<> {
-    let name = match row.tone {
-        BadgeTone::Success => IconName::CircleCheck,
-        BadgeTone::Danger => IconName::CircleX,
-        BadgeTone::Warning => IconName::Loader,
-        _ => IconName::Clock,
-    };
-    icon_sized(name, IconSize::Status, row.tone.color())
+    status_icon(StatusKind::of_tone(row.tone), row.tone.color())
 }
 
 fn flow_rows(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Vec<AnyElement> {

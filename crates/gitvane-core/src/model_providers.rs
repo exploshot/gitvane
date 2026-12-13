@@ -6,7 +6,7 @@ use shared_errors::{
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
-    DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+    DEFAULT_ACCOUNT_CONCURRENCY_CAP, LoginEmail,
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -109,6 +109,7 @@ pub struct ModelProviderAccount {
     pub cooling: Option<ModelProviderCooling>,
     pub availability: ModelProviderAvailability,
     pub login_command: Option<String>,
+    pub login_email: LoginEmail,
 }
 
 #[derive(Serialize)]
@@ -400,15 +401,19 @@ fn account_view(
             ModelProviderCooling { until_ms: at.value(), estimated: true }
         }
     });
+    let mut login_email = LoginEmail::Absent;
     let mut availability = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
-            match agents::vendor_auth_probe(
+            match agents::vendor_sign_in(
                 profile.tool,
                 profile_root,
                 &profile_root.join(profile.directory_name()),
             ) {
-                Ok(true) => ModelProviderAvailability::SignedIn,
-                Ok(false) => ModelProviderAvailability::SignedOut,
+                Ok(sign_in) if sign_in.signed_in => {
+                    login_email = sign_in.email;
+                    ModelProviderAvailability::SignedIn
+                }
+                Ok(_) => ModelProviderAvailability::SignedOut,
                 Err(_) => ModelProviderAvailability::Unavailable,
             }
         }
@@ -451,6 +456,7 @@ fn account_view(
         cooling,
         availability,
         login_command,
+        login_email,
     })
 }
 

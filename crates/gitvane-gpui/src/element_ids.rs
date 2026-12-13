@@ -2134,12 +2134,6 @@ pub const REVIEW_COPY_OID_ID: &str = "review-copy-oid";
 pub const REVIEW_LINK_REPOSITORY_ID: &str = "review-link-repository";
 pub const REVIEW_REANALYZE_ID: &str = "review-reanalyze";
 pub const REVIEW_DRAFTS_SAVED_ID: &str = "review-drafts-saved";
-pub const REVIEW_COPY_SOURCE_BRANCH_ID: &str = "review-copy-source-branch";
-pub const REVIEW_COPY_TARGET_BRANCH_ID: &str = "review-copy-target-branch";
-pub const REVIEW_SUMMARY_KEY: &str = "review-summary-key";
-pub const REVIEW_SUMMARY_SELECTOR: &str = "review-summary";
-pub const REVIEW_SUMMARY_MERGEABILITY_ID: &str = "review-summary-mergeability";
-pub const REVIEW_SUMMARY_OPENED_ID: &str = "review-summary-opened";
 pub const REVIEW_PREVIOUS_FILE_ID: &str = "review-previous-file";
 pub const REVIEW_NEXT_FILE_ID: &str = "review-next-file";
 pub const REVIEW_MODE_FILES_ID: &str = "review-mode-files";
@@ -2171,19 +2165,12 @@ pub fn review_directory_id(path: &str) -> SharedString {
     SharedString::from(format!("{REVIEW_DIRECTORY_PREFIX}{path}"))
 }
 
-pub const REVIEW_DESCRIPTION_ID: &str = "review-description";
-pub const REVIEW_DESCRIPTION_OVERFLOW_ID: &str = "review-description-overflow";
-pub const REVIEW_DESCRIPTION_TOGGLE_ID: &str = "review-description-toggle";
-pub const REVIEW_DESCRIPTION_EMPTY_SELECTOR: &str = "review-description-empty";
 const REVIEW_TIMELINE_ROW_PREFIX: &str = "review-timeline-row-";
 
 pub fn review_timeline_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{REVIEW_TIMELINE_ROW_PREFIX}{index}"))
 }
 
-pub const REVIEW_DETAILS_SELECTOR: &str = "review-details";
-pub const REVIEW_DETAILS_MERGEABILITY_ID: &str = "review-details-mergeability";
-pub const REVIEW_DETAILS_FETCHED_ID: &str = "review-details-fetched";
 pub const REVIEW_TREE_LIST_ID: &str = "review-tree-list";
 pub const REVIEW_MARK_TOGGLE_ID: &str = "review-mark-toggle";
 pub const REVIEW_SIDE_BODY_ID: &str = "review-side-body";

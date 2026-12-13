@@ -17,7 +17,7 @@ pub const SOURCE_NOT_UTF8: &str = "Only valid UTF-8 text can be edited here.";
 pub const SOURCE_UNSAVED_EDIT: &str = "Save or cancel your edit before changing the selection";
 pub const SOURCE_UNSUPPORTED_PLATFORM: &str = "File editing is unavailable on this platform.";
 
-const BYTES_PER_MIB: usize = 1024 * 1024;
+pub(super) const BYTES_PER_MIB: usize = 1024 * 1024;
 
 pub fn source_too_large() -> String {
     format!(

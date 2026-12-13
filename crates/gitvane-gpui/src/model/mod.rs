@@ -100,6 +100,7 @@ mod pull_request_preview;
 mod pull_requests;
 mod queue;
 mod rebase;
+mod recency_cache;
 mod ref_folders;
 mod release;
 mod remote_host;
@@ -112,7 +113,6 @@ mod review_actions;
 mod review_drafts;
 mod review_insight;
 mod review_marks;
-mod review_timeline;
 mod revision_browser;
 mod rows;
 mod saved_pull_requests;
@@ -254,8 +254,8 @@ pub use detail::{
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths, GapRow,
-    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, flatten, image_change_line,
-    image_preview, is_image_path,
+    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache, flatten,
+    image_change_line, image_preview, is_image_path,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -351,7 +351,8 @@ pub use local_review::{
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
     ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
-    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, tracker_rows,
+    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, snapshot_usage_rows,
+    tracker_rows,
 };
 pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
@@ -407,10 +408,10 @@ pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
-    BranchSide, CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability,
-    ReviewCheck, ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
+    CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability, ReviewCheck,
+    ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
     ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
-    files_failure_reportable, patch_download_name, prepare_files, read_files,
+    StatusEffect, files_failure_reportable, patch_download_name, prepare_files, read_files,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
@@ -422,12 +423,12 @@ pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
-    CiCounts, LabelView, MergeabilityView, OfflineMarks, PillView, PullRequestBarAction,
+    CiCounts, LabelView, OfflineMark, OfflineMarks, PillView, PullRequestBarAction,
     PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
     PullRequestNotice, PullRequestRowDetail, PullRequestRowView, RepositoryOfflineMarks,
-    ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, filter_label, is_browsable,
-    notice_text, pull_request_notices, row_has_conflicts, row_offline_texts, state_pill,
-    sync_failure_detail, updated_ago,
+    ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, ci_status_kind, filter_label,
+    is_browsable, notice_text, pull_request_notices, row_has_conflicts, row_offline_texts,
+    row_review_pending, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

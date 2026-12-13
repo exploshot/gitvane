@@ -69,6 +69,7 @@ pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be 
 const PR_TEAM_SINGULAR: &str = "team";
 const PR_TEAM_PLURAL: &str = "teams";
 pub const OFFLINE_READY: &str = "offline-ready";
+pub const OFFLINE_REVIEW_SUBMITTING: &str = "review submitting";
 pub const OFFLINE_LOAD_FAILED: &str = "Could not read offline pull request state";
 
 pub fn offline_synced(ago: &str) -> String {

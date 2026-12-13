@@ -21,7 +21,8 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::github::{
-    borrow_path, map_page, map_write, page_query, positive_number, settle_retarget,
+    REVIEW_HEAD_CHANGED, borrow_path, map_page, map_write, page_query, positive_number,
+    settle_retarget,
 };
 use crate::token_scope::TokenWriteAccess;
 use crate::transport::{
@@ -747,7 +748,7 @@ impl GitlabAdapter {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let (value, tip) = self.merge_request_with_tip(repository, number).await?;
         if tip != expected_head {
-            return Err(wire::rejected("review head changed"));
+            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
         }
         let refs = wire::object(&value, "diff_refs")?;
         let refs_head = wire::commit_oid(&wire::text(refs, "head_sha")?, "head_sha")?;
@@ -1259,7 +1260,7 @@ impl GitlabAdapter {
             .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         if current.head_oid != expected_head {
             return Err(
-                wire::rejected("review head changed").with_dispatch_phase(DispatchPhase::PreSend)
+                wire::rejected(REVIEW_HEAD_CHANGED).with_dispatch_phase(DispatchPhase::PreSend)
             );
         }
         let mut path = self
@@ -1384,7 +1385,7 @@ impl GitlabAdapter {
             return Err(wire::rejected("merge request number"));
         }
         if change.head_oid != expected_head {
-            return Err(wire::rejected("review head changed"));
+            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
         }
         match action {
             ProviderPullRequestAction::Merge { method } => {
@@ -1818,6 +1819,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         binary: binary.then_some(true),
         patch,
         supplied_patch,
+        blob_oid: None,
     })
 }
 

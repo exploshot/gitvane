@@ -17,7 +17,7 @@ use crate::element_ids::{
 use crate::model::{
     CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxConflictView, PreviewPanelView,
     PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsAction, ReviewTarget, control_block, initials, state_pill,
+    RepositoryPullRequestsAction, control_block, initials, state_pill,
 };
 use crate::molecules::{
     assignee_stack, control_button, empty_state, outbox_conflict_row, pull_request_action_bar,
@@ -42,7 +42,7 @@ pub struct PullRequestDetail<'a> {
     pub comparison: Option<&'a ComparisonView>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
-    pub outbox: OutboxConflicts<'a>,
+    pub outbox: Option<OutboxConflicts<'a>>,
 }
 
 fn section(title: &'static str, body: impl IntoElement) -> Div {
@@ -99,9 +99,7 @@ fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -
                     IconButtonKind::Compact,
                     press(action_click(
                         on_action,
-                        RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenInBrowser(
-                            ReviewTarget::from_row(row),
-                        )),
+                        RepositoryPullRequestsAction::bar(PullRequestBarAction::OpenInBrowser),
                     )),
                 ))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))
@@ -185,7 +183,7 @@ fn sections(
                     rerun,
                     ButtonKind::Ghost,
                     control_block(rerun, row, bar),
-                    RepositoryPullRequestsAction::Bar,
+                    RepositoryPullRequestsAction::bar,
                     on_action,
                 )
                 .into_any_element()
@@ -272,11 +270,11 @@ pub fn pull_request_detail(
     let row = detail.row;
     detail_frame(
         div().child(header(row, on_action)).children(person_row(row)).child(
-            pull_request_action_bar(row, &detail.bar, RepositoryPullRequestsAction::Bar, on_action),
+            pull_request_action_bar(row, &detail.bar, RepositoryPullRequestsAction::bar, on_action),
         ),
         div()
             .children(sections(row, &detail.bar, on_action))
-            .children(outbox_section(&detail.outbox))
+            .children(detail.outbox.as_ref().and_then(outbox_section))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(
                 detail
@@ -304,10 +302,10 @@ fn action_confirmation(
         text.warning,
         text.confirm,
         Box::new(move |_, _, cx| {
-            confirm(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Confirm), cx)
+            confirm(RepositoryPullRequestsAction::bar(PullRequestBarAction::Confirm), cx)
         }),
         Box::new(move |_, _, cx| {
-            cancel(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Cancel), cx)
+            cancel(RepositoryPullRequestsAction::bar(PullRequestBarAction::Cancel), cx)
         }),
     );
     scrim_modal(panel)

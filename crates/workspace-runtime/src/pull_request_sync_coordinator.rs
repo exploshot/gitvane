@@ -5,19 +5,22 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 use shared_errors::Error;
+use shared_types::pull_request_ipc::NormalizedPullRequest;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResourceState};
 use tokio::runtime::Handle;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 
 use crate::blocking::run_blocking;
 use crate::pull_request_snapshot::{
-    DeltaSource, SnapshotFuture, sync_pull_request_snapshot_reporting,
+    DeltaSource, SnapshotFuture, SnapshotPriority, sync_pull_request_snapshot_reporting,
 };
 
 const EVENT_CAPACITY: usize = 256;
+const EXTERNAL_SNAPSHOT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const LEASE_OPERATION: &str = "pull_request_sync_lease";
 const LEASE_PREFIX: &str = "pr-sync";
+const LIST_NUMBER_INVALID: &str = "provider returned a negative pull request number";
 const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
 
 pub trait DeltaSourceFactory: Send + Sync {
@@ -55,14 +58,25 @@ pub enum SyncEvent {
     Fault { reason: String },
     ProviderState(ProviderState),
     SaasState(SaasState),
-    StoreChanged,
+    SnapshotChanged(PullRequestSnapshotKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequestListObservation {
     pub number: u64,
-    pub updated_at: i64,
+    pub updated_at: Option<i64>,
     pub head_oid: String,
+}
+
+impl PullRequestListObservation {
+    fn from_listed(item: &NormalizedPullRequest) -> Result<Self, Error> {
+        Ok(Self {
+            number: u64::try_from(item.number)
+                .map_err(|_| Error::Validation { reason: LIST_NUMBER_INVALID.to_owned() })?,
+            updated_at: item.provider_updated_at,
+            head_oid: item.head_oid.clone(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,6 +126,8 @@ struct CoordinatorState {
     next_generation: u64,
     budget_sleeping: bool,
     visible: Option<PullRequestSnapshotKey>,
+    hint: SnapshotPriority,
+    external_watches: HashMap<PullRequestSnapshotKey, AbortHandle>,
     sequence: u64,
     provider: ProviderState,
     saas: SaasState,
@@ -152,6 +168,8 @@ impl PullRequestSyncCoordinator {
                 next_generation: 0,
                 budget_sleeping: false,
                 visible: None,
+                hint: SnapshotPriority::default(),
+                external_watches: HashMap::new(),
                 sequence: 0,
                 provider: ProviderState::Ok,
                 saas: SaasState::Ok,
@@ -163,14 +181,18 @@ impl PullRequestSyncCoordinator {
         self.events.subscribe()
     }
 
-    pub fn relay_store_changes(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
-        let coordinator = Arc::clone(self);
-        let mut changes: watch::Receiver<u64> = coordinator.store.profile_changes();
-        self.runtime.spawn(async move {
-            while changes.changed().await.is_ok() {
-                coordinator.emit(SyncEvent::StoreChanged);
-            }
-        })
+    pub async fn on_listed_page(
+        self: &Arc<Self>,
+        items: &[NormalizedPullRequest],
+    ) -> Result<usize, Error> {
+        let Some(first) = items.first() else {
+            return Ok(0);
+        };
+        let observations = items
+            .iter()
+            .map(PullRequestListObservation::from_listed)
+            .collect::<Result<Vec<_>, Error>>()?;
+        Ok(self.on_list_page(&first.provider_repository_id, &observations).await)
     }
 
     pub async fn on_list_page(
@@ -216,10 +238,62 @@ impl PullRequestSyncCoordinator {
         Ok([SyncEvent::ProviderState(state.provider), SyncEvent::SaasState(state.saas)])
     }
 
-    pub fn prioritize(self: &Arc<Self>, key: PullRequestSnapshotKey) -> Result<(), Error> {
-        self.locked()?.visible = Some(key.clone());
-        self.enqueue(key)?;
-        self.pump()
+    pub fn prioritize(
+        self: &Arc<Self>,
+        key: PullRequestSnapshotKey,
+        hint: SnapshotPriority,
+    ) -> Result<(), Error> {
+        let watching = {
+            let mut state = self.locked()?;
+            state.visible = Some(key.clone());
+            state.hint = hint;
+            let watching = state.external_watches.get(&key).is_none_or(AbortHandle::is_finished);
+            if watching {
+                let coordinator = Arc::clone(self);
+                let watch_key = key.clone();
+                let handle = self
+                    .runtime
+                    .spawn(async move { coordinator.watch_external_writes(watch_key).await });
+                state.external_watches.insert(key.clone(), handle.abort_handle());
+            }
+            watching
+        };
+        let queued = self.enqueue(key.clone()).and_then(|_| self.pump());
+        if watching && queued.is_err() {
+            self.cancel(&key)?;
+        }
+        queued
+    }
+
+    async fn watch_external_writes(self: Arc<Self>, key: PullRequestSnapshotKey) {
+        if let Err(error) = self.poll_external_writes(&key).await {
+            self.emit_fault(error);
+        }
+    }
+
+    async fn poll_external_writes(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
+        let mut seen = None;
+        loop {
+            let manifest = self.store.read_pull_request_snapshot(key.clone()).await?;
+            let syncing = self.locked()?.running.contains_key(key);
+            if !syncing && seen.as_ref().is_some_and(|seen| seen != &manifest) {
+                self.emit(SyncEvent::SnapshotChanged(key.clone()));
+            }
+            seen = Some(manifest);
+            tokio::time::sleep(EXTERNAL_SNAPSHOT_POLL_INTERVAL).await;
+        }
+    }
+
+    pub fn update_hint(
+        &self,
+        key: &PullRequestSnapshotKey,
+        hint: SnapshotPriority,
+    ) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        if state.visible.as_ref() == Some(key) {
+            state.hint = hint;
+        }
+        Ok(())
     }
 
     pub fn cancel(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
@@ -227,6 +301,10 @@ impl PullRequestSyncCoordinator {
         state.queued.remove(key);
         if state.visible.as_ref() == Some(key) {
             state.visible = None;
+            state.hint = SnapshotPriority::default();
+        }
+        if let Some(watch) = state.external_watches.remove(key) {
+            watch.abort();
         }
         if let Some(running) = state.running.remove(key) {
             running.handle.abort();
@@ -364,6 +442,7 @@ impl PullRequestSyncCoordinator {
             key,
             jiff::Timestamp::now().as_second(),
             |_| Ok(()),
+            || self.hint_for(key),
             None,
         )
         .await?;
@@ -372,6 +451,15 @@ impl PullRequestSyncCoordinator {
             self.emit_fault(error);
         }
         Ok(())
+    }
+
+    fn hint_for(&self, key: &PullRequestSnapshotKey) -> Result<SnapshotPriority, Error> {
+        let state = self.locked()?;
+        Ok(if state.visible.as_ref() == Some(key) {
+            state.hint.clone()
+        } else {
+            SnapshotPriority::default()
+        })
     }
 
     fn open_reviews(
@@ -406,5 +494,7 @@ fn is_stale(
 ) -> bool {
     let server_cursor = resources.iter().filter_map(|state| state.server_cursor_at).max();
     cached_head != observation.head_oid
-        || server_cursor.is_none_or(|cursor| observation.updated_at > cursor)
+        || observation
+            .updated_at
+            .is_none_or(|updated_at| server_cursor.is_none_or(|cursor| updated_at > cursor))
 }

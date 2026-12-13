@@ -288,6 +288,7 @@ pub async fn get_review_file_diff_for_review(
         return Ok(None);
     };
     let projection_scope = scope.clone();
+    let settings_store = Arc::clone(store);
     let projected = tokio::task::spawn_blocking(move || match access {
         ReviewFileRepository::Linked { admission, scope } => {
             checkpoint()?;
@@ -305,10 +306,12 @@ pub async fn get_review_file_diff_for_review(
             })
         }
         ReviewFileRepository::Managed { root, request } => {
+            let sandbox_bytes = crate::snapshot_quota::offline_quota_bytes(&settings_store)?;
             git_engine::managed_review::with_managed_review_repository(
                 &root,
                 &request,
                 false,
+                sandbox_bytes,
                 |path| {
                     let path =
                         path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;

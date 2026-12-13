@@ -462,7 +462,7 @@ impl RepositoryView {
     pub(super) fn triage_panel(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.triage;
         let inbox = &state.inbox;
-        let command = |id: &'static str, label: String, key: &'static str| {
+        let command = |cx: &Context<Self>, id: &'static str, label: String, key: &'static str| {
             secondary_button(
                 id,
                 label,
@@ -474,16 +474,17 @@ impl RepositoryView {
             .gap_2()
             .items_center()
             .child(section_title(copy::ISSUES_SOURCE_JIRA))
-            .child(command("triage-back", copy::ISSUES_TITLE.into(), KEY_ESCAPE));
+            .child(command(cx, "triage-back", copy::ISSUES_TITLE.into(), KEY_ESCAPE));
         if let Some(connection) = state.connections.first() {
             bar = bar
-                .child(command("triage-connection", connection.label.clone(), "t"))
-                .child(command("triage-next", copy::TRIAGE_VIEW.into(), "v"))
-                .child(command("triage-filters", copy::TRIAGE_FILTERS.into(), "f"))
-                .child(command("triage-jql", copy::TRIAGE_JQL_LABEL.into(), "q"))
-                .child(command("triage-sync", copy::TRIAGE_REFRESH.into(), "r"))
-                .child(command("triage-search", copy::TRIAGE_SEARCH.into(), KEY_SLASH))
+                .child(command(cx, "triage-connection", connection.label.clone(), "t"))
+                .child(command(cx, "triage-next", copy::TRIAGE_VIEW.into(), "v"))
+                .child(command(cx, "triage-filters", copy::TRIAGE_FILTERS.into(), "f"))
+                .child(command(cx, "triage-jql", copy::TRIAGE_JQL_LABEL.into(), "q"))
+                .child(command(cx, "triage-sync", copy::TRIAGE_REFRESH.into(), "r"))
+                .child(command(cx, "triage-search", copy::TRIAGE_SEARCH.into(), KEY_SLASH))
                 .child(command(
+                    cx,
                     "triage-hide",
                     if inbox.hide_reviewed { copy::TRIAGE_ALL } else { copy::TRIAGE_HIDE }.into(),
                     "h",
@@ -698,19 +699,19 @@ impl RepositoryView {
                     }),
                 ))
                 .child(div().ml_auto().child(if reviewed(view, issue) {
-                    command("unmark", copy::TRIAGE_UNMARK.into(), "u")
+                    command(cx, "unmark", copy::TRIAGE_UNMARK.into(), "u")
                 } else {
-                    command("mark", copy::TRIAGE_MARK.into(), KEY_SPACE)
+                    command(cx, "mark", copy::TRIAGE_MARK.into(), KEY_SPACE)
                 }));
             side = side.child(header).child(
                 h_flex()
                     .flex_wrap()
                     .gap_1()
                     .px_3()
-                    .child(command("jira-status", copy::ISSUES_COLUMN_STATE.into(), "s"))
-                    .child(command("jira-assign", copy::ISSUES_COLUMN_ASSIGNEE.into(), "a"))
-                    .child(command("jira-priority", copy::ISSUES_COLUMN_PRIORITY.into(), "p"))
-                    .child(command("jira-comment", copy::JIRA_COMMENT.into(), "c")),
+                    .child(command(cx, "jira-status", copy::ISSUES_COLUMN_STATE.into(), "s"))
+                    .child(command(cx, "jira-assign", copy::ISSUES_COLUMN_ASSIGNEE.into(), "a"))
+                    .child(command(cx, "jira-priority", copy::ISSUES_COLUMN_PRIORITY.into(), "p"))
+                    .child(command(cx, "jira-comment", copy::JIRA_COMMENT.into(), "c")),
             );
             if done {
                 side = side.child(

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use shared_errors::Error;
 
-use crate::worktrees::REMOVE_OPERATION;
+const REMOVE_OPERATION: &str = "remove";
 
 pub(crate) const MODULES_DIRECTORY: &str = "modules";
 pub(crate) const NESTED_REPOSITORY_BLOCKER: &str = "the worktree contains a nested repository";

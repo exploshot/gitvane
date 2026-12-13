@@ -48,6 +48,7 @@ use shared_types::{
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::settings_document::{
     SettingChange, SettingDisplay, SettingEdit, SettingValue,
 };

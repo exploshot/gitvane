@@ -79,6 +79,7 @@ pub struct DependencyDiffSummary {
     pub online: bool,
     pub files: Vec<DependencyFileSummary>,
     pub insights: Vec<DependencyInsight>,
+    pub unavailable: Option<DependencyUnavailable>,
 }
 
 pub fn is_dependency_source(path: &str) -> bool {
@@ -271,8 +272,13 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let scope = diff_scope(head_revision, base_revision, settings);
-    let (_, head) = routed_pair(read, repository, &scope, directory, settings).await?;
-    Ok(summarize(paths, head, settings))
+    let (head, unavailable) = match routed_pair(read, repository, &scope, directory, settings).await
+    {
+        Ok((_, head)) => (head, None),
+        Err(Error::RevisionNotFound { .. }) => (Vec::new(), Some(DependencyUnavailable::Revision)),
+        Err(error) => return Err(error),
+    };
+    Ok(summarize(paths, head, unavailable, settings))
 }
 
 pub async fn working_tree_summary(
@@ -291,7 +297,7 @@ pub async fn working_tree_summary(
         match_read_pair(&directory, &owned, &[], &rows)
     })
     .await?;
-    Ok(summarize(paths, head, settings))
+    Ok(summarize(paths, head, None, settings))
 }
 
 fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
@@ -342,9 +348,11 @@ fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<Strin
 fn summarize(
     paths: &[String],
     head: Vec<DependencyInsight>,
+    unavailable: Option<DependencyUnavailable>,
     settings: &DependencyInsightSettings,
 ) -> DependencyDiffSummary {
     DependencyDiffSummary {
+        unavailable,
         online: online_scan_available(settings),
         files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
         insights: head

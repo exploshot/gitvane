@@ -115,98 +115,15 @@ pub(crate) fn collect(
     let mut notices = Vec::new();
     let mut cargo_cache = cargo::CargoDocumentCache::default();
     for (path, bytes) in documents {
-        let name = path.rsplit('/').next();
-        let analysed = (|| -> Result<Option<Vec<DependencyInsight>>> {
-            let rows = if name == Some(CARGO_MANIFEST) && ecosystems.contains(&Ecosystem::CratesIo)
-            {
-                if cargo_cache.unreadable_member(path) {
-                    return Ok(None);
-                }
-                let text = text(path, bytes)?;
-                let mut root = directory(path);
-                let mut workspace = None;
-                for ancestor in ancestors(path) {
-                    let candidate = join(ancestor, CARGO_MANIFEST);
-                    if let Some(content) = documents.get(&candidate) {
-                        let content = self::text(&candidate, content)?;
-                        if cargo_cache.has_workspace(content, &candidate, parser)? {
-                            root = ancestor;
-                            workspace = Some(content);
-                            break;
-                        }
-                    }
-                }
-                let lock_path = join(root, CARGO_LOCK);
-                let configured = Configuration::from_result(cargo_configuration(documents, path));
-                let workspace_configured = Configuration::from_result(cargo_configuration(
-                    documents,
-                    &join(root, CARGO_MANIFEST),
-                ));
-                let mut attempt = |lock: Option<&str>| -> Result<Vec<DependencyInsight>> {
-                    let mut rows = cargo::analyze_cargo_cached(
-                        cargo::CargoAnalysisInput {
-                            manifest_path: path,
-                            manifest_text: text,
-                            workspace_root: root,
-                            workspace_manifest: workspace,
-                            lockfile: lock
-                                .map(|text| cargo::CargoLockfile { path: &lock_path, text }),
-                        },
-                        &mut cargo_cache,
-                        parser,
-                        Some(documents),
-                    )?;
-                    registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
-                    if let Some(graphs) = graphs.as_deref_mut() {
-                        graphs.record(&rows, |_| cargo_cache.lock_graph(&lock_path))?;
-                    }
-                    Ok(rows)
-                };
-                let first = documents
-                    .get(&lock_path)
-                    .map(|bytes| lock_text(&lock_path, bytes))
-                    .transpose()
-                    .and_then(&mut attempt);
-                unlocked_on_lock_failure(first, path, &mut notices, || attempt(None))?
-            } else if name == Some(npm::NPM_MANIFEST_NAME) && ecosystems.contains(&Ecosystem::Npm) {
-                let lock = match npm_lock(documents, path, npm_manager(path, bytes)?.as_deref()) {
-                    LockChoice::Locked(lock) => Some(lock),
-                    LockChoice::Unlocked => None,
-                    LockChoice::Ambiguous(lockfiles) => {
-                        notices.push(DependencyNotice::AmbiguousLockfiles {
-                            manifest: path.clone(),
-                            lockfiles,
-                        });
-                        None
-                    }
-                };
-                let configured = Configuration::from_result(npm_configuration(documents, path));
-                let context = registry_context(&configured);
-                let mut attempt =
-                    |lock: Option<npm::NpmLockfile<'_>>| -> Result<Vec<DependencyInsight>> {
-                        let workspace_path = match lock {
-                            Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
-                            None => path.to_owned(),
-                        };
-                        let workspace_configured = Configuration::from_result(npm_configuration(
-                            documents,
-                            &workspace_path,
-                        ));
-                        let (mut rows, parsed_lock) =
-                            npm::parse_manifest_locked(path, bytes, lock, &context)?;
-                        registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
-                        if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock)
-                        {
-                            graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
-                        }
-                        Ok(rows)
-                    };
-                unlocked_on_lock_failure(attempt(lock), path, &mut notices, || attempt(None))?
-            } else {
-                return Ok(None);
-            };
-            Ok(Some(rows))
-        })();
+        let analysed = manifest_rows(
+            documents,
+            ecosystems,
+            parser,
+            graphs.as_deref_mut(),
+            &mut cargo_cache,
+            &mut notices,
+            (path, bytes),
+        );
         let mut rows = match analysed {
             Ok(Some(rows)) => rows,
             Ok(None) => continue,
@@ -231,6 +148,98 @@ pub(crate) fn collect(
         result.append(&mut rows);
     }
     Ok((result, notices))
+}
+
+fn manifest_rows(
+    documents: &BTreeMap<String, Vec<u8>>,
+    ecosystems: &[Ecosystem],
+    parser: &mut impl cargo::CargoDocumentParser,
+    mut graphs: Option<&mut LockGraphs>,
+    cargo_cache: &mut cargo::CargoDocumentCache,
+    notices: &mut Vec<DependencyNotice>,
+    (path, bytes): (&String, &Vec<u8>),
+) -> Result<Option<Vec<DependencyInsight>>> {
+    let name = path.rsplit('/').next();
+    let rows = if name == Some(CARGO_MANIFEST) && ecosystems.contains(&Ecosystem::CratesIo) {
+        if cargo_cache.unreadable_member(path) {
+            return Ok(None);
+        }
+        let text = text(path, bytes)?;
+        let mut root = directory(path);
+        let mut workspace = None;
+        for ancestor in ancestors(path) {
+            let candidate = join(ancestor, CARGO_MANIFEST);
+            if let Some(content) = documents.get(&candidate) {
+                let content = self::text(&candidate, content)?;
+                if cargo_cache.has_workspace(content, &candidate, parser)? {
+                    root = ancestor;
+                    workspace = Some(content);
+                    break;
+                }
+            }
+        }
+        let lock_path = join(root, CARGO_LOCK);
+        let configured = Configuration::from_result(cargo_configuration(documents, path));
+        let workspace_configured =
+            Configuration::from_result(cargo_configuration(documents, &join(root, CARGO_MANIFEST)));
+        let mut attempt = |lock: Option<&str>| -> Result<Vec<DependencyInsight>> {
+            let mut rows = cargo::analyze_cargo_cached(
+                cargo::CargoAnalysisInput {
+                    manifest_path: path,
+                    manifest_text: text,
+                    workspace_root: root,
+                    workspace_manifest: workspace,
+                    lockfile: lock.map(|text| cargo::CargoLockfile { path: &lock_path, text }),
+                },
+                cargo_cache,
+                parser,
+                Some(documents),
+            )?;
+            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+            if let Some(graphs) = graphs.as_deref_mut() {
+                graphs.record(&rows, |_| cargo_cache.lock_graph(&lock_path))?;
+            }
+            Ok(rows)
+        };
+        let first = documents
+            .get(&lock_path)
+            .map(|bytes| lock_text(&lock_path, bytes))
+            .transpose()
+            .and_then(&mut attempt);
+        unlocked_on_lock_failure(first, path, notices, || attempt(None))?
+    } else if name == Some(npm::NPM_MANIFEST_NAME) && ecosystems.contains(&Ecosystem::Npm) {
+        let lock = match npm_lock(documents, path, npm_manager(path, bytes)?.as_deref()) {
+            LockChoice::Locked(lock) => Some(lock),
+            LockChoice::Unlocked => None,
+            LockChoice::Ambiguous(lockfiles) => {
+                notices.push(DependencyNotice::AmbiguousLockfiles {
+                    manifest: path.clone(),
+                    lockfiles,
+                });
+                None
+            }
+        };
+        let configured = Configuration::from_result(npm_configuration(documents, path));
+        let context = registry_context(&configured);
+        let mut attempt = |lock: Option<npm::NpmLockfile<'_>>| -> Result<Vec<DependencyInsight>> {
+            let workspace_path = match lock {
+                Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
+                None => path.to_owned(),
+            };
+            let workspace_configured =
+                Configuration::from_result(npm_configuration(documents, &workspace_path));
+            let (mut rows, parsed_lock) = npm::parse_manifest_locked(path, bytes, lock, &context)?;
+            registry::refuse_redirected(&mut rows, &configured, &workspace_configured);
+            if let (Some(graphs), Some(parsed)) = (graphs.as_deref_mut(), &parsed_lock) {
+                graphs.record(&rows, |truncated| parsed.graph(&context, truncated))?;
+            }
+            Ok(rows)
+        };
+        unlocked_on_lock_failure(attempt(lock), path, notices, || attempt(None))?
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(rows))
 }
 
 fn npm_manager(path: &str, bytes: &[u8]) -> Result<Option<String>> {

@@ -245,6 +245,7 @@ pub const DEPENDENCY_LABEL_UNKNOWN: &str = "Unknown";
 pub const DEPENDENCY_LABEL_UNSUPPORTED: &str = "Unsupported";
 pub const DEPENDENCY_LABEL_STALE: &str = "Stale";
 pub const DEPENDENCY_LABEL_OFFLINE: &str = "Offline";
+pub const DEPENDENCY_LABEL_REVISION_MISSING: &str = "Not fetched";
 pub const DEPENDENCY_LABEL_ABSENT: &str = "Unavailable";
 pub const DEPENDENCY_LABEL_INVALID: &str = "Invalid";
 pub const DEPENDENCY_LABEL_FAILED: &str = "Failed";

@@ -389,8 +389,22 @@ fn file_state(file: &DependencyFileSummary) -> (DependencyStatus, String) {
     (state, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
 }
 
-fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
-    let (status, summary) = file_state(file);
+fn row_view(
+    file: &DependencyFileSummary,
+    unavailable: Option<DependencyUnavailable>,
+) -> DependencyRowView {
+    let (status, summary) = match unavailable {
+        Some(reason) => (
+            short_status(
+                copy::DEPENDENCY_STATUS_REVISION_MISSING,
+                copy::DEPENDENCY_LABEL_REVISION_MISSING,
+                BadgeTone::Neutral,
+                IconName::GitBranch,
+            ),
+            unavailable_line(reason).to_owned(),
+        ),
+        None => file_state(file),
+    };
     DependencyRowView { path: file.path.clone(), status, summary }
 }
 
@@ -818,7 +832,12 @@ impl DependencyInsightsModel {
     }
 
     pub fn changed_rows(&self) -> Vec<DependencyRowView> {
-        self.summary.iter().flat_map(|summary| summary.files.iter().map(row_view)).collect()
+        self.summary
+            .iter()
+            .flat_map(|summary| {
+                summary.files.iter().map(|file| row_view(file, summary.unavailable))
+            })
+            .collect()
     }
 
     pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {

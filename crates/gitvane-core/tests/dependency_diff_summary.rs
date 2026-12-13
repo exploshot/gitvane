@@ -1,5 +1,9 @@
 use dependency_insights::revision::{MANIFEST_NAMES, RELATED_NAMES};
-use gitvane_core::dependency_local::{DEPENDENCY_SOURCE_FILES, is_dependency_source};
+use gitvane_core::dependency_local::{DEPENDENCY_SOURCE_FILES, diff_summary, is_dependency_source};
+use shared_errors::Error;
+use shared_types::{DependencyInsightSettings, DependencyUnavailable};
+use std::path::Path;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const LOCKFILE_EXTENSIONS: [&str; 3] = [".lock", ".json", ".yaml"];
 
@@ -18,4 +22,27 @@ fn source_files_match_at_any_depth_and_nothing_else() {
     }
     assert_eq!(recognised, MANIFEST_NAMES.len() + lockfiles);
     assert!(!is_dependency_source("README.md"));
+}
+
+#[tokio::test]
+async fn missing_head_revision_is_an_unavailable_summary_not_an_error() {
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+    let manifest = "Cargo.toml".to_owned();
+    let read = |_operation: ReadOperation| async {
+        Err::<ReadResult, _>(Error::RevisionNotFound { revision: HEAD.to_owned() })
+    };
+    let summary = diff_summary(
+        &read,
+        Path::new("."),
+        HEAD,
+        None,
+        std::slice::from_ref(&manifest),
+        Path::new("."),
+        &DependencyInsightSettings::default(),
+    )
+    .await
+    .expect("typed unavailable state");
+    assert_eq!(summary.unavailable, Some(DependencyUnavailable::Revision));
+    assert!(summary.insights.is_empty());
+    assert_eq!(summary.files.len(), 1);
 }

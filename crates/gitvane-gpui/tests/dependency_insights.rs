@@ -26,6 +26,7 @@ fn summary(status: Option<DependencyInsightStatus>) -> DependencyDiffSummary {
             advisories: 0,
         }],
         insights: Vec::new(),
+        unavailable: None,
     }
 }
 

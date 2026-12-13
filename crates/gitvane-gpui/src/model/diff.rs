@@ -895,6 +895,7 @@ impl DiffModel {
     }
 
     pub fn reset(&mut self) {
+        self.tokens.clear();
         self.clear(DiffStatus::Idle);
     }
 
@@ -1150,8 +1151,9 @@ impl DiffModel {
     }
 
     fn reflow(&mut self) {
-        let files = self.files.clone();
+        let files = std::mem::take(&mut self.files);
         let rows = self.laid_out(&files);
+        self.files = files;
         self.set_rows(rows);
         self.refresh_marked();
     }

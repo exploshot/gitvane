@@ -77,7 +77,8 @@ async fn stored_paths(store: &store::SqlStore) -> Vec<String> {
 async fn delta_applies_upserts_deletes_and_cursor_in_one_commit() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     store.commit_snapshot_delta(key(), delta(HEAD, &["a.rs", "b.rs"], &[])).await.expect("seed");
     assert_eq!(stored_paths(&store).await.len(), 2);
 
@@ -100,7 +101,8 @@ async fn delta_applies_upserts_deletes_and_cursor_in_one_commit() {
 async fn delta_fenced_on_a_stale_head_is_refused_and_writes_nothing() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     store.commit_snapshot_delta(key(), delta(HEAD, &["a.rs"], &[])).await.expect("seed");
     let before = stored_paths(&store).await;
     assert_eq!(before.len(), 1);
@@ -115,7 +117,8 @@ async fn delta_fenced_on_a_stale_head_is_refused_and_writes_nothing() {
 async fn delta_whose_upsert_id_differs_from_the_body_is_refused() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     let mut mismatched = delta(HEAD, &["a.rs"], &[]);
     mismatched.upserts[0].id = "other.rs".to_owned();
 

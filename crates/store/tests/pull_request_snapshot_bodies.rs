@@ -120,7 +120,8 @@ async fn population(store: &SqlStore) -> usize {
 async fn upserting_twice_keeps_one_record_per_stable_id() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     store
         .upsert_pull_request_snapshot_bodies(key(), HEAD.to_owned(), vec![check("k1")])
         .await
@@ -139,7 +140,8 @@ async fn upserting_twice_keeps_one_record_per_stable_id() {
 async fn pruning_removes_ids_absent_from_the_full_listing() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     store
         .upsert_pull_request_snapshot_bodies(
             key(),
@@ -168,12 +170,13 @@ async fn pruning_removes_ids_absent_from_the_full_listing() {
 async fn unpinning_keeps_every_body_record() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     let seeded = seed_all(&store).await;
     let before = population(&store).await;
     assert!(before > 0);
     assert_eq!(before, seeded);
-    assert!(store.unpin_pull_request_snapshot(key()).await.expect("unpin"));
+    assert!(!store.set_pull_request_snapshot_pinned(key(), false).await.expect("unpin").pinned);
     assert_eq!(population(&store).await, before);
     let stored = store.read_pull_request_snapshot(key()).await.expect("read").expect("cached");
     assert!(!stored.pinned);
@@ -183,8 +186,9 @@ async fn unpinning_keeps_every_body_record() {
 async fn upserting_after_unpin_still_writes_to_the_cached_snapshot() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
-    assert!(store.unpin_pull_request_snapshot(key()).await.expect("unpin"));
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
+    assert!(!store.set_pull_request_snapshot_pinned(key(), false).await.expect("unpin").pinned);
     store
         .upsert_pull_request_snapshot_bodies(key(), HEAD.to_owned(), vec![check("k3")])
         .await

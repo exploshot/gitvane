@@ -111,7 +111,8 @@ async fn current_manifest_records() -> Vec<RawRecord> {
     let current = {
         let store = open_store(directory.path());
         for number in NUMBERS {
-            store.pin_pull_request_snapshot(manifest(number)).await.expect("pin");
+            let cached = store.cache_pull_request_snapshot(manifest(number)).await.expect("cache");
+            store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
         }
         directory.path().join(DURABLE_ENGINE_FILE_NAME)
     };

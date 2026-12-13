@@ -147,7 +147,7 @@ use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::conflict_agent::ConflictAgentAdmission;
 use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{
-    DashboardFailure, DashboardService, DashboardSnapshot, RowFailureSource,
+    DashboardFailure, DashboardService, DashboardSnapshot, READS_FAILURE_SOURCE, RowFailureSource,
 };
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -658,7 +658,8 @@ fn spawn_refresh(handle: &Handle, service: DashboardService) {
 fn spawn_fresh_refresh(handle: &Handle, service: DashboardService) {
     handle.spawn(async move {
         if let Err(error) = service.invalidate_reads() {
-            service.set_watch_failure(Some(DashboardFailure::from(&error)));
+            service
+                .set_watch_failure(READS_FAILURE_SOURCE.to_owned(), DashboardFailure::from(&error));
             return;
         }
         service.refresh().await;
@@ -668,7 +669,7 @@ fn spawn_fresh_refresh(handle: &Handle, service: DashboardService) {
 fn spawn_path_refresh(handle: &Handle, service: DashboardService, path: String) {
     handle.spawn(async move {
         if let Err(error) = service.invalidate_path(&path) {
-            service.set_watch_failure(Some(DashboardFailure::from(&error)));
+            service.set_watch_failure(path.clone(), DashboardFailure::from(&error));
             return;
         }
         service.refresh().await;

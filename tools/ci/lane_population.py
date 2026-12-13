@@ -271,7 +271,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'pull_request_card', 14),
     ('gitvane-gpui', 'window_placement', 9),
     ('gitvane-gpui', 'repository_model', 61),
-    ('gitvane-gpui', 'repository_pull_requests', 20),
+    ('gitvane-gpui', 'repository_pull_requests', 21),
     ('gitvane-core', 'repository_pull_requests', 4),
     ('gitvane-gpui', 'commit_graph', 97),
     ('gitvane-gpui', 'diff_viewer', 24),
@@ -313,8 +313,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'selection_check', 11),
     ('store', 'owned_remote_data', 11),
 )
-TOOLS_CI_TEST_COUNT = 906
-TOOLS_CI_TEST_DIGEST = '6d58a2129b88f5310650e1db08db1a57ac32ce147a1c3217f36d69bfdadcc969'
+TOOLS_CI_TEST_COUNT = 907
+TOOLS_CI_TEST_DIGEST = '6488985f0d165fafcc61eee74bdb32d7d90f33094087be15a1cdc4ff3f78f7a7'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -387,7 +387,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/window_placement': '810db3f8c17145fe1c39bdb0110fcb53979287c26812a4a80fb1a5fd7b3f1d22',
     'gitvane-gpui/pull_request_card': 'cd6d5edafe965b591259a4b7384548d4832af361761bb9a64192c07fb075d08f',
     'gitvane-gpui/repository_model': 'c498f4e3e6a4f06c6efba80523701bf61bef31bf35f75127614c68867024a51d',
-    'gitvane-gpui/repository_pull_requests': '8b6863d87850da2c4c379ee5d6c98358b9ca923f0dd9f1225bbcd726f1e82182',
+    'gitvane-gpui/repository_pull_requests': '1d0ee24c52920fb9dbaeb88b14ff35275d490b4558961c737c5f39e90c99ca6d',
     'gitvane-gpui/diff_viewer': '872ff08a96893e405b39246d78900f046bd48f08b1026f6b34849d0c7a54565a',
     'gitvane-gpui/diff_presentation': '13eeec72649c982756b6b1072e97e18e08fb8d482359974b7300e8473566c4a8',
     'gitvane-gpui/diff_context': 'e2997d273566a1df5a2949eddc558dfe90139efc79344d99c102cdf0705d5715',

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LANE_PATH = ROOT / 'tools/ci/lane_population.py'
 CI_TARGETS_PATH = ROOT / 'ci/tests/test_consolidated_integration_targets.py'
 LANE_TEST_PATH = ROOT / 'tools/ci/tests/test_lane_population.py'
-AGENTS_MAIN_PATH = ROOT / 'crates/agents/tests/agents/main.rs'
+AARCH64_AGENT_PACKAGE = 'agents'
 AARCH64_LINUX_TRIPLE = 'aarch64-unknown-linux-gnu'
 AARCH64_AGENT_COUNT_PIN = 'AARCH64_LINUX_AGENT_TEST_COUNT'
 AARCH64_AGENT_DIGEST_PIN = 'AARCH64_LINUX_AGENT_NAME_DIGEST'
@@ -311,6 +311,19 @@ def dev_features(crate):
     return set(dependency.get('features', ()))
 
 
+def consolidated_inputs(package, target):
+    if package == 'gitvane-cli':
+        crate = ROOT / 'crates/cli'
+    else:
+        crate = ROOT / 'crates' / package
+    if package in ('gitvane-core', 'shared-errors'):
+        source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
+    else:
+        directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp'}.get(package, package)
+        source = crate / 'tests' / directory / 'main.rs'
+    return source, dev_features(crate)
+
+
 def populate(lane):
     consolidated = {}
     macos_consolidated = {}
@@ -319,16 +332,7 @@ def populate(lane):
     macos_digests = {}
     all_names = {}
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
-        if package == 'gitvane-cli':
-            crate = ROOT / 'crates/cli'
-        else:
-            crate = ROOT / 'crates' / package
-        if package in ('gitvane-core', 'shared-errors'):
-            source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
-        else:
-            directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp'}.get(package, package)
-            source = crate / 'tests' / directory / 'main.rs'
-        features = dev_features(crate)
+        source, features = consolidated_inputs(package, target)
         names = source_tests(source, features)
         if not names:
             raise ValueError(f'{package}: empty population')
@@ -516,28 +520,35 @@ def ci_target_pins(source):
     return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)
 
 
-def aarch64_agent_names(main_path=None):
-    names = target_tests(main_path or AGENTS_MAIN_PATH, AARCH64_LINUX_TRIPLE)
+def aarch64_names(source, features):
+    names = target_tests(source, AARCH64_LINUX_TRIPLE, features)
     if not names:
-        raise ValueError('agents/aarch64-linux: empty population')
+        raise ValueError(f'{source}: empty aarch64 linux population')
     if len(set(names)) != len(names):
-        raise ValueError('agents/aarch64-linux: duplicate test names')
+        raise ValueError(f'{source}: duplicate aarch64 linux test names')
     return names
 
 
-def aarch64_lane_pins(source, lane, main_path=None):
-    names = aarch64_agent_names(main_path)
-    target = lane.CONSOLIDATED_TESTS['agents'][0]
-    source = replace_assignment(source, AARCH64_LANE_COUNT_PIN, {('agents', target): len(names)})
-    return replace_assignment(
-        source, AARCH64_LANE_DIGEST_PIN,
-        {'agents': digest(names, 'agents', lane.ADDED_TEST_NAMES.get('agents', ()))})
+def aarch64_populations(lane):
+    populations = {}
+    for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
+        source, features = consolidated_inputs(package, target)
+        names = aarch64_names(source, features)
+        if package == AARCH64_AGENT_PACKAGE or sorted(names) != sorted(source_tests(source, features)):
+            populations[package] = names
+    return populations
 
 
-def aarch64_agent_pins(source, main_path=None):
-    names = aarch64_agent_names(main_path)
+def aarch64_lane_pins(source, lane, populations):
+    counts = {(package, lane.CONSOLIDATED_TESTS[package][0]): len(names) for package, names in populations.items()}
+    digests = {package: digest(names, package, lane.ADDED_TEST_NAMES.get(package, ())) for package, names in populations.items()}
+    source = replace_assignment(source, AARCH64_LANE_COUNT_PIN, counts)
+    return replace_assignment(source, AARCH64_LANE_DIGEST_PIN, digests)
+
+
+def aarch64_agent_pins(source, names):
     source = replace_assignment(source, AARCH64_AGENT_COUNT_PIN, len(names))
-    return replace_assignment(source, AARCH64_AGENT_DIGEST_PIN, digest(names, 'agents'))
+    return replace_assignment(source, AARCH64_AGENT_DIGEST_PIN, digest(names, AARCH64_AGENT_PACKAGE))
 
 
 def updated_files(lane):
@@ -547,11 +558,12 @@ def updated_files(lane):
     values = populate(lane)
     for name, value in zip(PIN_NAMES, values):
         source = replace_assignment(source, name, value)
-    source = aarch64_lane_pins(source, lane)
+    populations = aarch64_populations(lane)
+    source = aarch64_lane_pins(source, lane, populations)
     return {
         LANE_PATH: source,
         CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),
-        LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text()),
+        LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text(), populations[AARCH64_AGENT_PACKAGE]),
     }
 
 

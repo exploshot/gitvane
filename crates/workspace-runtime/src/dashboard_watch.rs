@@ -65,7 +65,7 @@ impl DashboardWatches {
 }
 
 impl Inner {
-    fn desired(&self, held: &BTreeMap<String, Held>) -> BTreeSet<String> {
+    fn desired(&self, state: &State) -> BTreeSet<String> {
         if !*self.shown.borrow() {
             return BTreeSet::new();
         }
@@ -75,7 +75,9 @@ impl Inner {
                 .iter()
                 .filter(|row| match row.state.phase() {
                     RowPhase::Ready | RowPhase::Stale => true,
-                    RowPhase::Loading => held.contains_key(row.path()),
+                    RowPhase::Loading => {
+                        state.held.contains_key(row.path()) || state.failed.contains_key(row.path())
+                    }
                     _ => false,
                 })
                 .take(DASHBOARD_WATCH_LIMIT)
@@ -86,14 +88,19 @@ impl Inner {
 
     async fn reconcile(&self) {
         let mut state = self.state.lock().await;
-        let desired = self.desired(&state.held);
+        let desired = self.desired(&state);
         let generation = self.service.with_snapshot(|snapshot| snapshot.generation);
         let released: Vec<String> =
             state.held.keys().filter(|path| !desired.contains(*path)).cloned().collect();
         for path in released {
             state.held.remove(&path);
         }
-        state.failed.retain(|path, _| desired.contains(path));
+        let abandoned: Vec<String> =
+            state.failed.keys().filter(|path| !desired.contains(*path)).cloned().collect();
+        for path in abandoned {
+            state.failed.remove(&path);
+            self.service.clear_watch_failure(&path);
+        }
         for path in desired {
             let retried = state.failed.get(&path).is_some_and(|(failed, _)| *failed == generation);
             if state.held.contains_key(&path) || retried {
@@ -102,20 +109,20 @@ impl Inner {
             match self.acquire(path.clone()).await {
                 Ok(watch) => {
                     state.failed.remove(&path);
+                    self.service.clear_watch_failure(&path);
                     state.held.insert(path, watch);
                 }
                 Err(_) if !Path::new(&path).exists() => {
                     state.held.remove(&path);
+                    state.failed.remove(&path);
+                    self.service.clear_watch_failure(&path);
                 }
                 Err(error) => {
                     let failure = watch_failure(&path, &error);
+                    self.service.set_watch_failure(path.clone(), failure.clone());
                     state.failed.insert(path, (generation, failure));
                 }
             }
-        }
-        if *self.shown.borrow() {
-            let failure = state.failed.values().next().map(|(_, failure)| failure.clone());
-            self.service.set_watch_failure(failure);
         }
     }
 

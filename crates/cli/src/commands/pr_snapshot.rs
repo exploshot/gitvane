@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gitvane_core::cli_provider::LinkedAccount;
@@ -76,6 +77,7 @@ fn service_target(
         scheduler: local.scheduler().clone(),
         app_data_dir: data_dir::app_data_dir()?,
         store: Arc::clone(store),
+        open_reviews: HashSet::new(),
     })
 }
 

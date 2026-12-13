@@ -10,7 +10,7 @@ use tokio::task::AbortHandle;
 
 use crate::blocking::run_blocking;
 use crate::jobs::GitScheduler;
-use crate::pull_request_snapshot::{DeltaSource, run_pull_request_snapshot_sync};
+use crate::pull_request_snapshot::{DeltaSource, SnapshotFuture, run_pull_request_snapshot_sync};
 
 const EVENT_CAPACITY: usize = 256;
 const LEASE_OPERATION: &str = "pull_request_sync_lease";
@@ -19,6 +19,10 @@ const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poiso
 
 pub trait SyncBudget: Send + Sync {
     fn retry_after(&self) -> Result<Option<Duration>, Error>;
+}
+
+pub trait SnapshotBudgetEnforcer: Send + Sync {
+    fn enforce(&self, open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +106,7 @@ pub struct PullRequestSyncCoordinator {
     store: Arc<store::SqlStore>,
     source: Arc<dyn DeltaSource>,
     budget: Arc<dyn SyncBudget>,
+    enforcer: Arc<dyn SnapshotBudgetEnforcer>,
     scheduler: Arc<GitScheduler>,
     scope: PathBuf,
     concurrency: usize,
@@ -114,6 +119,7 @@ impl PullRequestSyncCoordinator {
         store: Arc<store::SqlStore>,
         source: Arc<dyn DeltaSource>,
         budget: Arc<dyn SyncBudget>,
+        enforcer: Arc<dyn SnapshotBudgetEnforcer>,
         scheduler: Arc<GitScheduler>,
         scope: PathBuf,
         concurrency: usize,
@@ -122,6 +128,7 @@ impl PullRequestSyncCoordinator {
             store,
             source,
             budget,
+            enforcer,
             scheduler,
             scope,
             concurrency,
@@ -315,7 +322,22 @@ impl PullRequestSyncCoordinator {
             None,
         )
         .await?;
+        let open = self.open_reviews(key)?;
+        if let Err(error) = self.enforcer.enforce(open).await {
+            self.emit_fault(error);
+        }
         Ok(())
+    }
+
+    fn open_reviews(
+        &self,
+        syncing: &PullRequestSnapshotKey,
+    ) -> Result<HashSet<PullRequestSnapshotKey>, Error> {
+        let state = self.locked()?;
+        let mut open: HashSet<PullRequestSnapshotKey> = state.running.keys().cloned().collect();
+        open.extend(state.visible.clone());
+        open.insert(syncing.clone());
+        Ok(open)
     }
 
     fn emit_fault(&self, error: Error) {

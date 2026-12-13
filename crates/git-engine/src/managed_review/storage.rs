@@ -118,6 +118,8 @@ pub(super) fn mark_analysis(path: &Path, directory: &OwnedFd) -> Result<()> {
 }
 
 pub(super) fn remove(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result<bool> {
+    let _root_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
+    verify_binding(&root.path, &root.directory)?;
     let host = match child_directory(&root.directory, key.host(), false) {
         Ok(host) => host,
         Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => return Ok(false),
@@ -134,6 +136,7 @@ pub(super) fn remove(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result
     let _activity =
         eviction_lease(&directory)?.ok_or_else(|| refused(Rejection::StorageUnavailable))?;
     verify_binding(&path, lock.descriptor())?;
+    cleanup_stage(root, &host, key.host(), &format!("{}{STAGING_SUFFIX}", key.remote_id()))?;
     usage_cache::invalidate(&path)?;
     let mut removed = DiskUsage { bytes: 0, entries: 0 };
     scan(&directory, 0, &mut removed, true)?;

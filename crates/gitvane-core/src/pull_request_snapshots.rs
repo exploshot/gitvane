@@ -68,6 +68,7 @@ pub async fn snapshot_key(
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
     pub mirror_failure: Option<Error>,
+    pub budget_failure: Option<Error>,
     pub fallback_reason: Option<Error>,
 }
 
@@ -79,6 +80,7 @@ pub struct SnapshotServiceTarget {
     pub scheduler: GitScheduler,
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
+    pub open_reviews: HashSet<PullRequestSnapshotKey>,
 }
 
 pub async fn execute_snapshot_operation(
@@ -250,11 +252,17 @@ pub async fn sync_snapshots(
             &target.store,
             Arc::clone(&connection),
             PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
+            &target.open_reviews,
         )
         .await;
         match synced {
             Ok(synced) => {
                 if let Some(error) = synced.mirror_failure {
+                    report
+                        .mirror_failed
+                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
+                }
+                if let Some(error) = synced.budget_failure {
                     report
                         .mirror_failed
                         .push(SnapshotSyncFailure { number, reason: error.to_string() });
@@ -307,6 +315,7 @@ async fn sync_pull_request_impl(
     store: &Arc<store::SqlStore>,
     connection: Arc<dyn SubmissionConnection>,
     key: PullRequestSnapshotKey,
+    open_reviews: &HashSet<PullRequestSnapshotKey>,
 ) -> Result<SyncedSnapshot, Error> {
     let repository = store
         .find_provider_repository(store::RecordId::parse(&key.provider_repository_id)?)
@@ -347,7 +356,6 @@ async fn sync_pull_request_impl(
         None,
     )
     .await?;
-    enforce_snapshot_budget(store, app_data_dir, &HashSet::from([key.clone()])).await?;
     let fetched = direct.fetched_threads.lock().await.take();
     let mirror_failure = match fetched {
         Some(threads) => match mirror_pull_request_threads(store, &key, &threads).await {
@@ -359,9 +367,13 @@ async fn sync_pull_request_impl(
         },
         None => None,
     };
+    let mut open = open_reviews.clone();
+    open.insert(key);
+    let budget_failure = enforce_snapshot_budget(store, app_data_dir, &open).await.err();
     Ok(SyncedSnapshot {
         status,
         mirror_failure,
+        budget_failure,
         fallback_reason: source.take_fallback_reason().await,
     })
 }
@@ -391,6 +403,7 @@ pub struct ProviderOfflineSyncer {
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
     pub provider: Arc<ProviderService>,
+    pub open_reviews: HashSet<PullRequestSnapshotKey>,
 }
 
 impl OfflineSyncer for ProviderOfflineSyncer {
@@ -408,11 +421,13 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 &self.store,
                 connection,
                 key,
+                &self.open_reviews,
             )
             .await?;
             Ok(OfflineSync {
                 status: synced.status,
                 mirror_failure: synced.mirror_failure,
+                budget_failure: synced.budget_failure,
                 fallback_reason: synced.fallback_reason,
             })
         })
@@ -531,7 +546,7 @@ impl AdapterSnapshotSource {
             let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
             let control = git_engine::ManagedReviewControl::new()
                 .with_protected(protected)
-                .with_sandbox_quota(quota_bytes);
+                .with_sandbox_quota(quota_bytes.max(git_engine::managed_review::MAX_SANDBOX_BYTES));
             let lease = git_engine::ensure_managed_review_repository(
                 &root,
                 &request,

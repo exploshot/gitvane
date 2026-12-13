@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,8 @@ use workspace_runtime::pull_request_snapshot::{
     DeltaSource, SnapshotFuture, SnapshotMetadata, open_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_sync_coordinator::{
-    ProviderState, PullRequestListObservation, PullRequestSyncCoordinator, SyncBudget, SyncEvent,
+    ProviderState, PullRequestListObservation, PullRequestSyncCoordinator, SnapshotBudgetEnforcer,
+    SyncBudget, SyncEvent,
 };
 
 const CACHED_NUMBER: u64 = 7;
@@ -32,6 +34,14 @@ struct SaturatedBudget;
 impl SyncBudget for SaturatedBudget {
     fn retry_after(&self) -> Result<Option<Duration>, Error> {
         Ok(Some(DEFERRAL))
+    }
+}
+
+struct NoopEnforcer;
+
+impl SnapshotBudgetEnforcer for NoopEnforcer {
+    fn enforce(&self, _open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -173,6 +183,7 @@ async fn list_update_queues_delta_only_for_cached_pr() {
         Arc::clone(&store),
         Arc::new(UnusedSource),
         Arc::new(SaturatedBudget),
+        Arc::new(NoopEnforcer),
         Arc::new(GitScheduler::new(Default::default()).expect("scheduler")),
         directory.path().to_owned(),
         CONCURRENCY,

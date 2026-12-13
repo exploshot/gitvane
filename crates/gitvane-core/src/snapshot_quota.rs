@@ -9,6 +9,7 @@ const REPOSITORY_NOT_CACHED: &str =
     "Pinned snapshot provider repository is not present in the cache";
 const ACCOUNT_TABLE: &str = "provider_account";
 const REPOSITORY_TABLE: &str = "provider_repository";
+const SHARING_MISSING: &str = "snapshot repository is missing from the sharing count";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct PullRequestSnapshotUsage {
@@ -117,21 +118,24 @@ fn charge(total: u64, bytes: u64, budget_bytes: u64) -> Result<u64, Error> {
     total.checked_add(bytes).ok_or_else(|| over_budget(u64::MAX, budget_bytes))
 }
 
+fn release(total: u64, bytes: u64, budget_bytes: u64) -> Result<u64, Error> {
+    total.checked_sub(bytes).ok_or_else(|| over_budget(total, budget_bytes))
+}
+
 pub fn plan_eviction(
     footprints: &[SnapshotFootprint],
     sandbox_bytes: &BTreeMap<git_engine::ManagedReviewKey, u64>,
     open: &HashSet<PullRequestSnapshotKey>,
     budget_bytes: u64,
 ) -> Result<SnapshotEviction, Error> {
-    let sandbox_of = |repository: &git_engine::ManagedReviewKey| {
-        sandbox_bytes.get(repository).map_or(0, |bytes| *bytes)
-    };
     let mut used = 0u64;
     for footprint in footprints {
         used = charge(used, footprint.body_bytes, budget_bytes)?;
         if open.contains(&footprint.key) {
-            let alone =
-                charge(footprint.body_bytes, sandbox_of(&footprint.repository), budget_bytes)?;
+            let alone = match sandbox_bytes.get(&footprint.repository) {
+                Some(bytes) => charge(footprint.body_bytes, *bytes, budget_bytes)?,
+                None => footprint.body_bytes,
+            };
             if alone > budget_bytes {
                 return Err(over_budget(alone, budget_bytes));
             }
@@ -154,14 +158,17 @@ pub fn plan_eviction(
         if used <= budget_bytes {
             break;
         }
-        used = used.saturating_sub(footprint.body_bytes);
+        used = release(used, footprint.body_bytes, budget_bytes)?;
         eviction.snapshots.push(footprint.key.clone());
-        if let Some(count) = sharing.get_mut(&footprint.repository) {
-            *count -= 1;
-            if *count == 0 {
-                used = used.saturating_sub(sandbox_of(&footprint.repository));
-                eviction.repositories.push(footprint.repository.clone());
+        let count = sharing
+            .get_mut(&footprint.repository)
+            .ok_or_else(|| Error::Validation { reason: SHARING_MISSING.to_owned() })?;
+        *count -= 1;
+        if *count == 0 {
+            if let Some(bytes) = sandbox_bytes.get(&footprint.repository) {
+                used = release(used, *bytes, budget_bytes)?;
             }
+            eviction.repositories.push(footprint.repository.clone());
         }
     }
     eviction.remaining_bytes = used;
@@ -173,11 +180,26 @@ pub async fn enforce_snapshot_budget(
     app_data_dir: &std::path::Path,
     open: &HashSet<PullRequestSnapshotKey>,
 ) -> Result<SnapshotEviction, Error> {
-    let budget_bytes = offline_quota_bytes(store)?;
+    enforce_with_budget(store, app_data_dir, open, offline_quota_bytes(store)?).await
+}
+
+pub async fn enforce_with_budget(
+    store: &store::SqlStore,
+    app_data_dir: &std::path::Path,
+    open: &HashSet<PullRequestSnapshotKey>,
+    budget_bytes: u64,
+) -> Result<SnapshotEviction, Error> {
     let mut footprints = Vec::new();
     let mut sandboxes = BTreeMap::new();
+    let mut unresolved: Option<Error> = None;
     for manifest in store.list_all_pull_request_snapshots().await? {
-        let repository = managed_key(store, &manifest).await?;
+        let repository = match managed_key(store, &manifest).await {
+            Ok(repository) => repository,
+            Err(error) => {
+                unresolved.get_or_insert(error);
+                continue;
+            }
+        };
         if !sandboxes.contains_key(&repository)
             && let Some(bytes) =
                 sandbox_bytes(app_data_dir.to_path_buf(), repository.clone()).await?
@@ -193,9 +215,6 @@ pub async fn enforce_snapshot_budget(
         });
     }
     let eviction = plan_eviction(&footprints, &sandboxes, open, budget_bytes)?;
-    for key in &eviction.snapshots {
-        store.delete_pull_request_snapshot(key.clone()).await?;
-    }
     for repository in &eviction.repositories {
         let repository = repository.clone();
         with_review_root(app_data_dir.to_path_buf(), move |root| {
@@ -203,8 +222,32 @@ pub async fn enforce_snapshot_budget(
         })
         .await?;
     }
+    for key in &eviction.snapshots {
+        store.delete_pull_request_snapshot(key.clone()).await?;
+    }
     if eviction.remaining_bytes > budget_bytes {
         return Err(over_budget(eviction.remaining_bytes, budget_bytes));
     }
-    Ok(eviction)
+    match unresolved {
+        Some(error) => Err(error),
+        None => Ok(eviction),
+    }
+}
+
+pub struct StoreSnapshotBudgetEnforcer {
+    pub store: std::sync::Arc<store::SqlStore>,
+    pub app_data_dir: PathBuf,
+}
+
+impl workspace_runtime::pull_request_sync_coordinator::SnapshotBudgetEnforcer
+    for StoreSnapshotBudgetEnforcer
+{
+    fn enforce(
+        &self,
+        open: HashSet<PullRequestSnapshotKey>,
+    ) -> workspace_runtime::pull_request_snapshot::SnapshotFuture<'_, ()> {
+        Box::pin(async move {
+            enforce_snapshot_budget(&self.store, &self.app_data_dir, &open).await.map(|_| ())
+        })
+    }
 }

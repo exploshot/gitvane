@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -174,6 +175,7 @@ pub fn provider_offline_syncer(
         app_data_dir: workspace_runtime::app_data::app_data_dir()?,
         store: Arc::clone(environment.store()),
         provider: Arc::clone(environment.provider()),
+        open_reviews: HashSet::new(),
     })
 }
 
@@ -701,6 +703,7 @@ pub async fn resolve_outbox_operation(
         scheduler,
         app_data_dir: workspace_runtime::app_data::app_data_dir()?,
         store: Arc::clone(environment.store()),
+        open_reviews: HashSet::new(),
     };
     let linked = linked_account(environment, connection_id, repository_remote_id).await?;
     match execute_snapshot_operation(target, &linked, None, SpendCaller::ManualRefresh, operation)

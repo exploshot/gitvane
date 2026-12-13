@@ -2,9 +2,10 @@ use std::path::Path;
 
 use shared_errors::Error;
 
+use crate::worktrees::REMOVE_OPERATION;
+
 pub(crate) const MODULES_DIRECTORY: &str = "modules";
 pub(crate) const NESTED_REPOSITORY_BLOCKER: &str = "the worktree contains a nested repository";
-const REMOVE_OPERATION: &str = "remove";
 
 pub(crate) fn admin_modules_present(admin: &Path) -> Result<bool, Error> {
     match std::fs::symlink_metadata(admin.join(MODULES_DIRECTORY)) {

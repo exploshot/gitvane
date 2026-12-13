@@ -23,7 +23,11 @@ pub(crate) fn refuse_staged_modules_unless_verified(
     staged_admin: &Path,
     verified: bool,
 ) -> Result<(), Error> {
-    if !verified || !admin_modules_present(staged_admin)? {
+    let modules_present = match admin_modules_present(staged_admin) {
+        Ok(present) => present,
+        Err(error) => return restore_staged_admin(admin, staged_admin, error),
+    };
+    if !verified || !modules_present {
         return refuse_staged_admin_modules(admin, staged_admin);
     }
     let gitdirs = match module_gitdirs(staged_admin) {
@@ -62,7 +66,7 @@ pub(crate) fn module_gitdirs(admin: &Path) -> Result<Option<BTreeSet<PathBuf>>, 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Some(gitdirs));
         }
-        Err(error) => return Err(io_error(error)),
+        Err(error) => return Err(remove_error(error)),
     }
     let mut directories = vec![modules.canonicalize().map_err(remove_error)?];
     while let Some(directory) = directories.pop() {

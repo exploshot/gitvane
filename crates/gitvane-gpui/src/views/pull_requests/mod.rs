@@ -695,8 +695,8 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
-        if let PullRequestBarAction::TakeOffline(target) = &action {
-            let set = Ok(OfflineSet::ReviewTargets(vec![target.clone()]));
+        if action == PullRequestBarAction::TakeOffline {
+            let set = Ok(OfflineSet::ReviewTargets(vec![ReviewTarget::from_row(&row)]));
             self.bar.apply(PullRequestBarAction::SetOverflow(false), &row, false);
             self.take_offline(set, cx);
             cx.notify();

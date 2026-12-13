@@ -103,13 +103,6 @@ pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     }
 }
 
-pub fn review_merge_blocker_checks(failed: i64) -> String {
-    if failed == 1 { "1 failing check".to_owned() } else { format!("{failed} failing checks") }
-}
-
-pub const REVIEW_MERGE_BLOCKER: &str = "Blocked by";
-pub const REVIEW_MERGE_BLOCKER_DRAFT: &str = "Draft pull request";
-
 pub const JOB_SUBMITTING_REVIEW: &str = "Submitting pull request review";
 pub const REVIEW_SUBMIT_FAILED: &str = "Could not submit the review";
 pub const REVIEW_SUBMIT_UNCONFIRMED: &str = "The provider did not confirm the review";

@@ -16,6 +16,7 @@ use gpui::{
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
@@ -757,7 +758,11 @@ impl ReviewView {
             self.load_dependencies(cx);
             return;
         };
-        let opening = self.runtime.open_review_stream(repository, self.model.target().number);
+        let opening = self.runtime.open_review_stream(
+            repository,
+            self.model.target().number,
+            self.snapshot_priority(),
+        );
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -1796,6 +1801,18 @@ impl ReviewView {
         }
     }
 
+    fn snapshot_priority(&self) -> SnapshotPriority {
+        SnapshotPriority {
+            selected: self.model.selected_file().map(|file| file.path.clone()),
+            group: self
+                .analysis
+                .iter()
+                .flat_map(|analysis| analysis.selected_paths())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.model.selected() == Some(index) {
             return;
@@ -1805,6 +1822,11 @@ impl ReviewView {
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+        }
+        if let Some(key) = &self.snapshot_key
+            && let Err(error) = self.runtime.update_review_priority(key, self.snapshot_priority())
+        {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
         self.dependency_card.dismiss();
         self.focus_dependency_tokens();
@@ -2281,7 +2303,7 @@ impl ReviewView {
             self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx);
             return;
         };
-        match self.bar.apply(action, &row, self.linked.is_some()) {
+        match self.bar.apply(action, row, self.linked.is_some()) {
             PullRequestBarEffect::None | PullRequestBarEffect::OpenReview(_) => {}
             PullRequestBarEffect::OpenInBrowser(_) => self.open_provider(cx),
             PullRequestBarEffect::Copy(text) => {
@@ -3293,7 +3315,37 @@ impl Render for ReviewView {
                 (comparison @ RepositoryPullRequestsAction::Comparison(_), Some(handler)) => {
                     handler(comparison, cx)
                 }
-                (RepositoryPullRequestsAction::Comparison(_), None) | (_, _) => {
+                (RepositoryPullRequestsAction::Comparison(_), None)
+                | (
+                    RepositoryPullRequestsAction::Sync
+                    | RepositoryPullRequestsAction::Select(_)
+                    | RepositoryPullRequestsAction::PlanStack
+                    | RepositoryPullRequestsAction::ToggleMark(_)
+                    | RepositoryPullRequestsAction::TakeMarkedOffline
+                    | RepositoryPullRequestsAction::TakeRepositoryOffline
+                    | RepositoryPullRequestsAction::RefreshCi
+                    | RepositoryPullRequestsAction::EditLocal(..)
+                    | RepositoryPullRequestsAction::SetStateFilter(_)
+                    | RepositoryPullRequestsAction::StartViewNaming
+                    | RepositoryPullRequestsAction::EditViewName(_)
+                    | RepositoryPullRequestsAction::SubmitViewName
+                    | RepositoryPullRequestsAction::CancelViewName
+                    | RepositoryPullRequestsAction::RemoveView(_)
+                    | RepositoryPullRequestsAction::CreateLocal
+                    | RepositoryPullRequestsAction::CancelLocal
+                    | RepositoryPullRequestsAction::SetLocalMenu(_)
+                    | RepositoryPullRequestsAction::PickLocal(..)
+                    | RepositoryPullRequestsAction::OpenLocal(_)
+                    | RepositoryPullRequestsAction::PickSuggestion(_)
+                    | RepositoryPullRequestsAction::CloseSuggestions
+                    | RepositoryPullRequestsAction::ReplaceToken { .. }
+                    | RepositoryPullRequestsAction::SetQuery(_)
+                    | RepositoryPullRequestsAction::SelectView(..)
+                    | RepositoryPullRequestsAction::SetFacetMenu(_)
+                    | RepositoryPullRequestsAction::ToggleFacet(..)
+                    | RepositoryPullRequestsAction::Preview(..),
+                    _,
+                ) => {
                     let error =
                         Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
                     messages.update(cx, |messages, cx| {
@@ -3305,8 +3357,8 @@ impl Render for ReviewView {
         let overview = match self.model.pull_request_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
-                    confirmation: self.bar.confirmation(&row),
-                    row: &row,
+                    confirmation: self.bar.confirmation(row),
+                    row,
                     ci: None,
                     preview: None,
                     comparison: comparison.as_ref(),

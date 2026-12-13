@@ -6,7 +6,7 @@ use rustix::fs::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, CredentialSettlementCause, Error, Result};
-use shared_types::account_registry::AccountToolKind;
+use shared_types::account_registry::{AccountToolKind, LoginEmail};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -18,11 +18,6 @@ const ROOT_DIRECTORY: &str = "/";
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
 const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const CLAUDE_ACCOUNT_FILE: &str = ".claude.json";
-const CLAUDE_ACCOUNT_KEY: &str = "oauthAccount";
-const CLAUDE_EMAIL_KEY: &str = "emailAddress";
-const CODEX_TOKENS_KEY: &str = "tokens";
-const CODEX_ID_TOKEN_KEY: &str = "id_token";
-const CODEX_EMAIL_KEY: &str = "email";
 const MAX_LOGIN_EMAIL_BYTES: usize = 254;
 const CREDENTIAL_BYTE_CAP: u64 = 1_048_576;
 const DIRECTORY_FLAGS: OFlags =
@@ -861,21 +856,40 @@ pub fn read_selected_cli_credential(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum LoginEmail {
-    Known(String),
-    Absent,
-    Unreadable,
-}
-
 pub struct VendorSignIn {
     pub signed_in: bool,
     pub email: LoginEmail,
 }
 
-fn text_at<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(serde_json::Value::as_str).filter(|text| !text.is_empty())
+#[derive(Deserialize)]
+struct CodexAuth {
+    tokens: Option<CodexTokens>,
+}
+
+#[derive(Deserialize)]
+struct CodexTokens {
+    id_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IdTokenClaims {
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeAccountFile {
+    oauth_account: Option<ClaudeOAuthAccount>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClaudeOAuthAccount {
+    email_address: Option<String>,
+}
+
+fn non_empty(text: Option<String>) -> Option<String> {
+    text.filter(|text| !text.is_empty())
 }
 
 fn plausible_email(email: &str) -> bool {
@@ -897,31 +911,22 @@ fn classify(found: Result<Option<String>>) -> LoginEmail {
 }
 
 fn codex_email(credential: &[u8]) -> Result<Option<String>> {
-    let credential: serde_json::Value =
-        serde_json::from_slice(credential).map_err(|_| unavailable())?;
-    let Some(token) =
-        credential.get(CODEX_TOKENS_KEY).and_then(|tokens| text_at(tokens, CODEX_ID_TOKEN_KEY))
-    else {
+    let auth: CodexAuth = serde_json::from_slice(credential).map_err(|_| unavailable())?;
+    let Some(token) = non_empty(auth.tokens.and_then(|tokens| tokens.id_token)) else {
         return Ok(None);
     };
     let payload = token.split('.').nth(1).ok_or_else(unavailable)?.trim_end_matches('=');
     let claims = URL_SAFE_NO_PAD.decode(payload).map_err(|_| unavailable())?;
-    let claims: serde_json::Value = serde_json::from_slice(&claims).map_err(|_| unavailable())?;
-    Ok(text_at(&claims, CODEX_EMAIL_KEY).map(str::to_owned))
+    let claims: IdTokenClaims = serde_json::from_slice(&claims).map_err(|_| unavailable())?;
+    Ok(non_empty(claims.email))
 }
 
 fn claude_email(directory: &File) -> Result<Option<String>> {
     let Some((_, bytes)) = read_file_snapshot(directory, OsStr::new(CLAUDE_ACCOUNT_FILE))? else {
         return Ok(None);
     };
-    let account: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
-    if !account.is_object() {
-        return Err(unavailable());
-    }
-    Ok(account
-        .get(CLAUDE_ACCOUNT_KEY)
-        .and_then(|account| text_at(account, CLAUDE_EMAIL_KEY))
-        .map(str::to_owned))
+    let account: ClaudeAccountFile = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    Ok(non_empty(account.oauth_account.and_then(|account| account.email_address)))
 }
 
 pub fn vendor_sign_in(

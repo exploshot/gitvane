@@ -48,7 +48,6 @@ pub const MAX_FETCH_OBJECTS: usize = 100_000;
 pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TREE_ENTRIES: usize = 100_000;
 pub const MAX_TREE_DEPTH: usize = 64;
-pub const MAX_REPOSITORY_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_SANDBOX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_SANDBOX_REPOSITORIES: usize = 32;
 pub const MAX_ACTIVE_PREPARATIONS: usize = 2;
@@ -75,8 +74,6 @@ const FILESYSTEM_BLOCK_BYTES: u64 = 512;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const OID_HEX_BYTES: usize = 40;
 const LOOSE_PREFIX_BYTES: usize = 2;
-const STAGING_RESERVATION_BYTES: u64 =
-    MAX_REPOSITORY_BYTES * (MAX_REQUESTED_COMMITS as u64) + MAX_REPOSITORY_BYTES * 2;
 const PROVIDER_GITHUB: &str = "github";
 const PROVIDER_GITLAB: &str = "gitlab";
 const MAX_TRACKED_FLIGHTS: usize = 128;
@@ -105,9 +102,7 @@ const EMPTY_REF_MESSAGE: &str = "";
 const PIN_SIGNATURE_NAME: &str = "GitVane";
 const PIN_SIGNATURE_EMAIL: &str = "managed-review@gitvane.invalid";
 const _: () = assert!(MAX_ACTIVE_PREPARATIONS <= MAX_SANDBOX_REPOSITORIES);
-const _: () = assert!(MAX_REPOSITORY_BYTES <= MAX_SANDBOX_BYTES);
 const _: () = assert!(MAX_REQUESTED_COMMITS == 2);
-const _: () = assert!(MAX_VERIFIED_PACK_BYTES as u64 <= MAX_REPOSITORY_BYTES);
 
 fn refused(reason: Rejection) -> Error {
     Error::ReviewRepository { reason }
@@ -808,10 +803,20 @@ fn prepare(
     usage_cache::invalidate(&path)?;
     let repo = open_or_init(&directory, &path, request)?;
     let _activity = storage::activity_lease(&directory)?;
-    usage_cache::measure(root, &path, &directory)?;
+    let share = storage::preparation_share(control.sandbox_bytes);
+    let growth = match growth_control(root, &path, &directory, control, share) {
+        Ok(growth) => growth,
+        Err(error) => {
+            let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
+            let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
+            drop(cleanup_lock);
+            cleanup?;
+            return Err(error);
+        }
+    };
     if pinned(&repo, request)? && range_complete(&repo, request, control)? {
         pin(&repo, request, control)?;
-        usage_cache::measure(root, &path, &directory)?;
+        usage_cache::measure(root, &path, &directory, share)?;
         let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
         let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
         drop(cleanup_lock);
@@ -833,13 +838,13 @@ fn prepare(
                 continue;
             }
             if request.range_commits == 0 && published_commit(&repo, oid)? {
-                copy_commit(&repo, &staged, oid, control, &mut staged_usage)?;
+                copy_commit(&repo, &staged, oid, &growth, &mut staged_usage)?;
                 copied = true;
             } else {
                 missing.push(oid);
             }
         }
-        if copied && usage(&stage)?.bytes > MAX_REPOSITORY_BYTES {
+        if copied && usage(&stage)?.bytes > growth.sandbox_bytes {
             return Err(budget(Budget::DiskBytes));
         }
         if !missing.is_empty() {
@@ -848,14 +853,14 @@ fn prepare(
         }
         control.check()?;
         verify_pair(&staged, request, control)?;
-        if usage(&stage)?.bytes > MAX_REPOSITORY_BYTES {
+        if usage(&stage)?.bytes > growth.sandbox_bytes {
             return Err(budget(Budget::DiskBytes));
         }
         verify_binding(&path, &directory)?;
         verify_binding(&stage_path, &stage)?;
-        install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
+        install_verified_pack(&staged, &repo, &stage, &directory, request, &growth)?;
         pin(&repo, request, control)?;
-        usage_cache::measure(root, &path, &directory)?;
+        usage_cache::measure(root, &path, &directory, share)?;
         Ok(())
     })();
     drop(staged);
@@ -867,6 +872,19 @@ fn prepare(
     control.check()?;
     lease(root, path, directory)
 }
+fn growth_control(
+    root: &ManagedReviewRoot,
+    path: &Path,
+    directory: &OwnedFd,
+    control: &ManagedReviewControl,
+    share: u64,
+) -> Result<ManagedReviewControl> {
+    let repository_bytes = usage_cache::measure(root, path, directory, share)?.bytes();
+    let growth_bytes =
+        share.checked_sub(repository_bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
+    Ok(control.clone().with_sandbox_quota(growth_bytes))
+}
+
 fn lease(
     root: &ManagedReviewRoot,
     path: PathBuf,
@@ -879,6 +897,7 @@ fn lease(
 pub fn find_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
+    sandbox_bytes: u64,
 ) -> Result<Option<ManagedReviewLease>> {
     request.kind()?;
     {
@@ -893,7 +912,7 @@ pub fn find_managed_review_repository(
             return Ok(None);
         }
     }
-    match open_managed_review_repository(root, request) {
+    match open_managed_review_repository(root, request, sandbox_bytes) {
         Ok(lease) => Ok(Some(lease)),
         Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => Ok(None),
         Err(error) => Err(error),
@@ -903,8 +922,13 @@ pub fn find_managed_review_repository(
 pub fn open_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
+    sandbox_bytes: u64,
 ) -> Result<ManagedReviewLease> {
-    open_managed_review_repository_controlled(root, request, &ManagedReviewControl::new())
+    open_managed_review_repository_controlled(
+        root,
+        request,
+        &ManagedReviewControl::new().with_sandbox_quota(sandbox_bytes),
+    )
 }
 
 pub fn open_managed_review_repository_controlled(
@@ -922,13 +946,14 @@ pub fn with_managed_review_repository<T>(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
     successful_analysis: bool,
+    sandbox_bytes: u64,
     operation: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     with_managed_review_repository_controlled(
         root,
         request,
         successful_analysis,
-        &ManagedReviewControl::new(),
+        &ManagedReviewControl::new().with_sandbox_quota(sandbox_bytes),
         operation,
     )
 }
@@ -955,7 +980,7 @@ pub fn with_managed_review_repository_controlled<T>(
     if !current_pair(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
-    usage_cache::check(root, &path, &directory)?;
+    usage_cache::check(root, &path, &directory, control.sandbox_bytes)?;
     control.check()?;
     let result = operation(&path)?;
     control.check()?;
@@ -965,7 +990,7 @@ pub fn with_managed_review_repository_controlled<T>(
         let _repository_lock = Lock::acquire(&directory, control)?;
         verify_binding(&path, &directory)?;
         storage::mark_analysis(&path, &directory)?;
-        usage_cache::measure(root, &path, &directory)?;
+        usage_cache::measure(root, &path, &directory, control.sandbox_bytes)?;
     }
     Ok(result)
 }
@@ -1179,7 +1204,7 @@ fn collect_commit(
         if first {
             bytes = bytes.checked_add(size).ok_or_else(|| budget(Budget::DiskBytes))?;
         }
-        if bytes > MAX_REPOSITORY_BYTES {
+        if bytes > control.sandbox_bytes {
             return Err(budget(Budget::DiskBytes));
         }
         match kind {
@@ -1305,7 +1330,7 @@ fn copy_commit(
             return Err(refused(Rejection::CorruptRepository));
         }
         let after = loose_object_usage(&object_directory, prefix, filename)?;
-        account_copied_object(usage, before, after)?;
+        account_copied_object(usage, before, after, control.sandbox_bytes)?;
     }
     Ok(())
 }
@@ -1337,7 +1362,12 @@ fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result
     Ok(result)
 }
 
-fn account_copied_object(usage: &mut DiskUsage, before: DiskUsage, after: DiskUsage) -> Result<()> {
+fn account_copied_object(
+    usage: &mut DiskUsage,
+    before: DiskUsage,
+    after: DiskUsage,
+    limit_bytes: u64,
+) -> Result<()> {
     let added_bytes = after
         .bytes
         .checked_sub(before.bytes)
@@ -1349,7 +1379,7 @@ fn account_copied_object(usage: &mut DiskUsage, before: DiskUsage, after: DiskUs
     usage.bytes = usage.bytes.checked_add(added_bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
     usage.entries =
         usage.entries.checked_add(added_entries).ok_or_else(|| budget(Budget::TreeEntries))?;
-    if usage.bytes > MAX_REPOSITORY_BYTES {
+    if usage.bytes > limit_bytes {
         return Err(budget(Budget::DiskBytes));
     }
     if usage.entries > MAX_DIRECTORY_ENTRIES {
@@ -1359,12 +1389,17 @@ fn account_copied_object(usage: &mut DiskUsage, before: DiskUsage, after: DiskUs
 }
 
 #[cfg(debug_assertions)]
-pub fn managed_review_account_copy_bytes(current: u64, added: u64) -> Result<u64> {
+pub fn managed_review_account_copy_bytes(
+    current: u64,
+    added: u64,
+    limit_bytes: u64,
+) -> Result<u64> {
     let mut usage = DiskUsage { bytes: current, entries: 0 };
     account_copied_object(
         &mut usage,
         DiskUsage { bytes: 0, entries: 0 },
         DiskUsage { bytes: added, entries: 0 },
+        limit_bytes,
     )?;
     Ok(usage.bytes)
 }
@@ -1375,9 +1410,16 @@ pub fn managed_review_copy_commit_with_budget(
     to: &Repository,
     oid: Oid,
     current_bytes: u64,
+    limit_bytes: u64,
 ) -> Result<u64> {
     let mut usage = DiskUsage { bytes: current_bytes, entries: 0 };
-    copy_commit(from, to, oid, &ManagedReviewControl::new(), &mut usage)?;
+    copy_commit(
+        from,
+        to,
+        oid,
+        &ManagedReviewControl::new().with_sandbox_quota(limit_bytes),
+        &mut usage,
+    )?;
     Ok(usage.bytes)
 }
 
@@ -1431,9 +1473,8 @@ fn install_verified_pack(
         return Err(refused(Rejection::CorruptRepository));
     }
     let added = usage(&pack_directory)?.bytes;
-    if usage(stage)?.bytes > MAX_REPOSITORY_BYTES
-        || usage(destination)?.bytes.checked_add(added).ok_or_else(|| budget(Budget::DiskBytes))?
-            > MAX_REPOSITORY_BYTES
+    if usage(stage)?.bytes.checked_add(added).ok_or_else(|| budget(Budget::DiskBytes))?
+        > control.sandbox_bytes
     {
         return Err(budget(Budget::DiskBytes));
     }
@@ -1490,9 +1531,12 @@ fn install_verified_pack(
             )
             .map_err(storage)?;
             let mut target = File::from(fd);
-            let copied = std::io::copy(&mut source.take(MAX_REPOSITORY_BYTES + 1), &mut target)
-                .map_err(storage)?;
-            if copied > MAX_REPOSITORY_BYTES {
+            let copied = std::io::copy(
+                &mut source.take(control.sandbox_bytes.saturating_add(1)),
+                &mut target,
+            )
+            .map_err(storage)?;
+            if copied > control.sandbox_bytes {
                 return Err(budget(Budget::DiskBytes));
             }
             target.sync_all().map_err(storage)?;

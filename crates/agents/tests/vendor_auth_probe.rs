@@ -1,10 +1,10 @@
 use agents::{
-    CredentialPublication, CredentialPublicationHooks, LoginEmail, read_selected_cli_credential,
+    CredentialPublication, CredentialPublicationHooks, read_selected_cli_credential,
     replace_selected_cli_credential_with_hooks_for_test,
     replace_selected_cli_credential_with_interleaving_for_test, vendor_sign_in,
 };
 use shared_errors::{CredentialSettlementCause, Error};
-use shared_types::account_registry::AccountToolKind;
+use shared_types::account_registry::{AccountToolKind, LoginEmail};
 use std::cell::{Cell, RefCell};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};

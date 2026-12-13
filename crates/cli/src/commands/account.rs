@@ -220,13 +220,13 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .iter()
                 .map(|account| {
                     let email = match &account.login_email {
-                        gitvane_core::model_providers::LoginEmail::Known(email) => {
+                        shared_types::account_registry::LoginEmail::Known(email) => {
                             format!("  {email}")
                         }
-                        gitvane_core::model_providers::LoginEmail::Unreadable => {
+                        shared_types::account_registry::LoginEmail::Unreadable => {
                             format!("  {LOGIN_EMAIL_UNREADABLE}")
                         }
-                        gitvane_core::model_providers::LoginEmail::Absent => String::new(),
+                        shared_types::account_registry::LoginEmail::Absent => String::new(),
                     };
                     format!(
                         "{}  {}  {:?}{}\n",

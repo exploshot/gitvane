@@ -483,7 +483,7 @@ async fn cancelling_the_visible_key_clears_its_eviction_protection() {
     let mut events = coordinator.subscribe();
     let closed = key(&repository, CACHED_NUMBER);
 
-    coordinator.prioritize(closed.clone()).expect("prioritize");
+    coordinator.prioritize(closed.clone(), Default::default()).expect("prioritize");
     next_terminal(&mut events).await;
     coordinator.cancel(&closed).expect("cancel");
     coordinator.on_list_page(repository.as_str(), &[observation(FOLLOWING_NUMBER)]).await;

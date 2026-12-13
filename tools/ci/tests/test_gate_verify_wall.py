@@ -11,6 +11,7 @@ gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
 TS_SOURCE = Path(__file__).resolve().parents[3] / 'ci/src/verify-lanes.ts'
 BUDGET_MINUTES = 60
+MIN_PREPARATION_GRACE_SECONDS = 600
 
 
 def verify_command(*options):
@@ -26,6 +27,20 @@ class VerifyWallTests(unittest.TestCase):
         self.assertIn(f'DEFAULT_VERIFY_MINUTES = {gate.DEFAULT_VERIFY_MINUTES}\n', TS_SOURCE.read_text())
         wall = gate.verify_wall_seconds(verify_command())
         self.assertEqual(wall, gate.DEFAULT_VERIFY_MINUTES * gate.SECONDS_PER_MINUTE + gate.VERIFY_GRACE_SECONDS)
+
+    def test_wall_arms_through_the_rewritten_make_verify_command(self):
+        source = Path('/tmp/source')
+        command = gate.command_with_source(verify_command(f'--verify-minutes={BUDGET_MINUTES}'), source)
+        self.assertNotEqual(command[:len(gate.PINNED_DAGGER)], list(gate.PINNED_DAGGER))
+        self.assertEqual(
+            gate.verify_wall_seconds(command),
+            BUDGET_MINUTES * gate.SECONDS_PER_MINUTE + gate.VERIFY_GRACE_SECONDS)
+        slotted = gate.command_with_source(
+            [*gate.PINNED_DAGGER, f'{gate.CACHE_SLOT_OPTION}a', 'verify', '--source=.'], source)
+        self.assertIsNotNone(gate.verify_wall_seconds(slotted))
+
+    def test_grace_covers_module_load_and_engine_preparation(self):
+        self.assertGreaterEqual(gate.VERIFY_GRACE_SECONDS, MIN_PREPARATION_GRACE_SECONDS)
 
     def test_other_commands_have_no_wall(self):
         self.assertIsNone(gate.verify_wall_seconds(['git', 'status']))

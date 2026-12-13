@@ -85,7 +85,7 @@ CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
 CACHE_SLOT_OPTION = '--cache-slot='
 VERIFY_MINUTES_OPTION = '--verify-minutes='
 DEFAULT_VERIFY_MINUTES = 45
-VERIFY_GRACE_SECONDS = 120
+VERIFY_GRACE_SECONDS = 900
 SECONDS_PER_MINUTE = 60
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=', '--verify-minutes=')
 VERIFY_LANE_OPTIONS = ('--lane-package=', '--lane-tests=')
@@ -1015,9 +1015,15 @@ def report_failure(args, message):
 
 
 def verify_wall_seconds(command):
-    if tuple(command[:len(PINNED_DAGGER)]) != PINNED_DAGGER or 'verify' not in command[len(PINNED_DAGGER):][:2]:
+    flags = [index for index, argument in enumerate(command) if argument in MODULE_FLAGS]
+    if command[:2] != ['dagger', 'call'] or len(flags) != 1:
         return None
-    minutes = next((int(option[len(VERIFY_MINUTES_OPTION):]) for option in command
+    rest = command[flags[0] + 2:]
+    if rest and rest[0].startswith(CACHE_SLOT_OPTION):
+        rest = rest[1:]
+    if rest[:1] != ['verify']:
+        return None
+    minutes = next((int(option[len(VERIFY_MINUTES_OPTION):]) for option in rest
                     if option.startswith(VERIFY_MINUTES_OPTION)), DEFAULT_VERIFY_MINUTES)
     return minutes * SECONDS_PER_MINUTE + VERIFY_GRACE_SECONDS
 
@@ -1111,8 +1117,9 @@ def run(args):
                                         'bytes transferred\n').encode()
                             write_terminal(sys.stdout.buffer, progress, deadline, received)
                     last_export_sizes = current_export_sizes
-                    wall_expired = wall_deadline is not None and time.monotonic() >= wall_deadline
-                    remaining = min(deadline, wall_deadline or deadline) - time.monotonic()
+                    now = time.monotonic()
+                    wall_expired = wall_deadline is not None and now >= wall_deadline
+                    remaining = min(deadline, wall_deadline or deadline) - now
                     if remaining <= 0:
                         if process.poll() is not None:
                             continue

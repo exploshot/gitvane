@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::instrumentation::{
@@ -68,6 +68,7 @@ use gitvane_core::review_marks::{
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
+use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
@@ -216,6 +217,7 @@ const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed"
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+const OPEN_REVIEWS_POISONED: &str = "open review registry is poisoned";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
 
@@ -932,6 +934,29 @@ struct RepositoryProviders {
     environment: Arc<ProviderEnvironment>,
     cache: Arc<store::StoreHandle>,
     sync: Arc<PullRequestSyncCoordinator>,
+    open_reviews: Arc<Mutex<HashSet<PullRequestSnapshotKey>>>,
+}
+
+impl RepositoryProviders {
+    fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
+        Ok(self.open_reviews()?.clone())
+    }
+
+    fn register_open_review(&self, key: PullRequestSnapshotKey) -> Result<()> {
+        self.open_reviews()?.insert(key);
+        Ok(())
+    }
+
+    fn release_open_review(&self, key: &PullRequestSnapshotKey) -> Result<()> {
+        self.open_reviews()?.remove(key);
+        Ok(())
+    }
+
+    fn open_reviews(&self) -> Result<std::sync::MutexGuard<'_, HashSet<PullRequestSnapshotKey>>> {
+        self.open_reviews
+            .lock()
+            .map_err(|_| Error::Validation { reason: OPEN_REVIEWS_POISONED.to_owned() })
+    }
 }
 
 pub struct ReviewStream {
@@ -1099,6 +1124,10 @@ impl RepositoryRuntime {
         cache: Arc<store::StoreHandle>,
         app_data_dir: PathBuf,
     ) -> Self {
+        let enforcer = Arc::new(StoreSnapshotBudgetEnforcer {
+            store: Arc::clone(environment.store()),
+            app_data_dir: app_data_dir.clone(),
+        });
         let sources = Arc::new(ProviderSnapshotSources {
             provider: Arc::clone(environment.provider()),
             store: Arc::clone(environment.store()),
@@ -1108,11 +1137,13 @@ impl RepositoryRuntime {
             Arc::clone(environment.store()),
             sources,
             Arc::new(LedgerSyncBudget),
+            enforcer,
             self.handle.clone(),
             crate::theme::PULL_REQUEST_SYNC_CONCURRENCY,
         );
         sync.relay_store_changes();
-        self.providers = Some(RepositoryProviders { environment, cache, sync });
+        self.providers =
+            Some(RepositoryProviders { environment, cache, sync, open_reviews: Arc::default() });
         self
     }
 
@@ -1184,9 +1215,11 @@ impl RepositoryRuntime {
         let providers = self.providers();
         let scheduler = self.session.scheduler();
         run_on(&self.handle, async move {
+            let providers = providers?;
             resolve_outbox_operation(
-                &providers?.environment,
+                &providers.environment,
                 scheduler,
+                providers.open_review_keys()?,
                 &connection_id,
                 &repository_remote_id,
                 operation,
@@ -1213,8 +1246,10 @@ impl RepositoryRuntime {
         let providers = self.providers();
         let scheduler = self.session.scheduler();
         run_on(&self.handle, async move {
-            let environment = providers?.environment;
-            let syncer = provider_offline_syncer(scheduler, &environment)?;
+            let providers = providers?;
+            let environment = providers.environment.clone();
+            let syncer =
+                provider_offline_syncer(scheduler, &environment, providers.open_review_keys()?)?;
             take_offline_set(&environment, &syncer, set).await
         })
     }
@@ -1444,13 +1479,20 @@ impl RepositoryRuntime {
             let providers = providers?;
             let events = providers.sync.subscribe();
             let key = open_review_snapshot(&providers.environment, &repository, number).await?;
+            providers.register_open_review(key.clone())?;
             providers.sync.select(Some(key.clone()))?;
             Ok(ReviewStream { key, events })
         })
     }
 
     pub fn close_review_stream(&self, key: &PullRequestSnapshotKey) -> Result<()> {
-        self.providers()?.sync.cancel(key)
+        let providers = self.providers()?;
+        providers.release_open_review(key)?;
+        providers.sync.cancel(key)
+    }
+
+    pub fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
+        self.providers()?.open_review_keys()
     }
 
     pub fn review_snapshot_files(

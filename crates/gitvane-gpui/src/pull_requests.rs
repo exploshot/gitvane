@@ -173,13 +173,14 @@ async fn repository_set(
 pub fn provider_offline_syncer(
     scheduler: GitScheduler,
     environment: &ProviderEnvironment,
+    open_reviews: HashSet<PullRequestSnapshotKey>,
 ) -> Result<ProviderOfflineSyncer> {
     Ok(ProviderOfflineSyncer {
         scheduler,
         app_data_dir: workspace_runtime::app_data::app_data_dir()?,
         store: Arc::clone(environment.store()),
         provider: Arc::clone(environment.provider()),
-        open_reviews: HashSet::new(),
+        open_reviews,
     })
 }
 
@@ -451,11 +452,15 @@ impl PullRequestRuntime {
         operation: PullRequestSnapshotOperation,
     ) -> RuntimeFuture<OutboxEntry> {
         let environment = Arc::clone(&self.environment);
-        let scheduler = self.repositories().map(|repositories| repositories.session.scheduler());
+        let repositories = self.repositories().and_then(|repositories| {
+            Ok((repositories.session.scheduler(), repositories.open_review_keys()?))
+        });
         run_on(&self.handle, async move {
+            let (scheduler, open_reviews) = repositories?;
             resolve_outbox_operation(
                 &environment,
-                scheduler?,
+                scheduler,
+                open_reviews,
                 &connection_id,
                 &repository_remote_id,
                 operation,
@@ -465,7 +470,12 @@ impl PullRequestRuntime {
     }
 
     fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {
-        provider_offline_syncer(self.repositories()?.session.scheduler(), &self.environment)
+        let repositories = self.repositories()?;
+        provider_offline_syncer(
+            repositories.session.scheduler(),
+            &self.environment,
+            repositories.open_review_keys()?,
+        )
     }
 
     pub fn recent_local_paths(&self) -> Result<Vec<String>> {
@@ -730,6 +740,7 @@ pub async fn open_review_snapshot(
 pub async fn resolve_outbox_operation(
     environment: &ProviderEnvironment,
     scheduler: GitScheduler,
+    open_reviews: HashSet<PullRequestSnapshotKey>,
     connection_id: &str,
     repository_remote_id: &str,
     operation: PullRequestSnapshotOperation,
@@ -738,7 +749,7 @@ pub async fn resolve_outbox_operation(
         scheduler,
         app_data_dir: workspace_runtime::app_data::app_data_dir()?,
         store: Arc::clone(environment.store()),
-        open_reviews: HashSet::new(),
+        open_reviews,
     };
     let linked = linked_account(environment, connection_id, repository_remote_id).await?;
     match execute_snapshot_operation(target, &linked, None, SpendCaller::ManualRefresh, operation)

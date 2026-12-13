@@ -134,7 +134,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
         guest = self.workflows['guest-image.yml']['jobs']['guest-image']
         self.assertEqual(guest['strategy']['max-parallel'], 1)
         self.assertEqual(guest['concurrency'], {
-            'group': '${{ matrix.engine_group }}', 'cancel-in-progress': False,
+            'group': '${{ matrix.engine_group }}', 'cancel-in-progress': False, 'queue': 'max',
         })
         entries = guest['strategy']['matrix']['include']
         self.assertEqual(len(entries), len(ENGINE_GROUPS))

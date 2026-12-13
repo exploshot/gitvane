@@ -577,6 +577,7 @@ define_error_codes! {
     Error::SnapshotHeadMismatch { .. } => "snapshot_head_mismatch", Conflict,
     Error::SnapshotBudgetExceeded { .. } => "snapshot_budget_exceeded", Refused,
     Error::SnapshotPinned { .. } => "snapshot_pinned", Refused,
+    Error::SnapshotOpen { .. } => "snapshot_open", Refused,
     Error::OutboxDuplicateIdempotencyKey { .. } => "outbox_duplicate_idempotency_key", Conflict,
     Error::OutboxIdempotencyKeyAlreadySent { .. } => "outbox_idempotency_key_already_sent", Conflict,
     Error::OutboxStateMismatch { .. } => "outbox_state_mismatch", Conflict,

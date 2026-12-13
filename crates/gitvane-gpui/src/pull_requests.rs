@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,6 +62,7 @@ use workspace_runtime::multiplan_imports::{
     add_providers, create_from_stack, current_analysis, nearby,
 };
 use workspace_runtime::multiplan_questions::ask_question;
+use workspace_runtime::open_reviews::OpenReviews;
 use workspace_runtime::pull_request_offline::{
     OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection,
     find_offline_repository, release_offline, repository_offline_selections, take_offline,
@@ -173,7 +173,7 @@ async fn repository_set(
 pub fn provider_offline_syncer(
     scheduler: GitScheduler,
     environment: &ProviderEnvironment,
-    open_reviews: HashSet<PullRequestSnapshotKey>,
+    open_reviews: Arc<OpenReviews>,
 ) -> Result<ProviderOfflineSyncer> {
     Ok(ProviderOfflineSyncer {
         scheduler,
@@ -458,7 +458,7 @@ impl PullRequestRuntime {
     ) -> RuntimeFuture<OutboxEntry> {
         let environment = Arc::clone(&self.environment);
         let repositories = self.repositories().and_then(|repositories| {
-            Ok((repositories.session.scheduler(), repositories.open_review_keys()?))
+            Ok((repositories.session.scheduler(), repositories.open_reviews()?))
         });
         run_on(&self.handle, async move {
             let (scheduler, open_reviews) = repositories?;
@@ -479,7 +479,7 @@ impl PullRequestRuntime {
         provider_offline_syncer(
             repositories.session.scheduler(),
             &self.environment,
-            repositories.open_review_keys()?,
+            repositories.open_reviews()?,
         )
     }
 
@@ -745,7 +745,7 @@ pub async fn open_review_snapshot(
 pub async fn resolve_outbox_operation(
     environment: &ProviderEnvironment,
     scheduler: GitScheduler,
-    open_reviews: HashSet<PullRequestSnapshotKey>,
+    open_reviews: Arc<OpenReviews>,
     connection_id: &str,
     repository_remote_id: &str,
     operation: PullRequestSnapshotOperation,

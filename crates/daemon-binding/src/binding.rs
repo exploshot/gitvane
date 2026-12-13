@@ -1130,10 +1130,6 @@ impl DaemonReadBinding {
         }
     }
 
-    pub fn open_reviews(&self) -> Arc<workspace_runtime::open_reviews::OpenReviews> {
-        Arc::clone(&self.open_reviews)
-    }
-
     pub fn with_transport_credentials(
         mut self,
         credentials: Arc<dyn git_engine::CredentialSource>,
@@ -1983,7 +1979,7 @@ impl DaemonReadBinding {
             scheduler: self.scheduler.clone(),
             app_data_dir: self.data_dir.path()?.to_path_buf(),
             store,
-            open_reviews: self.open_reviews.keys()?,
+            open_reviews: Arc::clone(&self.open_reviews),
         };
         execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
             .await

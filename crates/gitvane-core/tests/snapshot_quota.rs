@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
 
+use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, enforce_for_request};
 use gitvane_core::snapshot_quota::{
-    SnapshotFootprint, apply_eviction, enforce_with_budget, plan_eviction,
+    SnapshotFootprint, apply_eviction, enforce_with_budget, evict_snapshot, plan_eviction,
 };
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
@@ -10,8 +11,10 @@ use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord, RecordId,
     StoredDeployment, StoredProviderKind,
 };
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::pull_request_snapshot::SnapshotFuture;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::SnapshotBudgetEnforcer;
 
 const ORIGIN: &str = "https://github.com";
@@ -23,7 +26,7 @@ const REPOSITORY: &str = "repository";
 const HOST: &str = "github.com";
 const REMOTE_ID: &str = "42";
 const SNAPSHOT_BYTES: u64 = 100;
-const PINNED_NUMBER: u64 = 1;
+const FIRST_NUMBER: u64 = 1;
 const OPEN_NUMBER: u64 = 2;
 const OLDEST_NUMBER: u64 = 3;
 const NEWER_NUMBER: u64 = 4;
@@ -47,7 +50,7 @@ fn footprint(number: u64, pinned: bool, opened_at: i64) -> SnapshotFootprint {
 #[test]
 fn eviction_skips_pinned_and_open_drops_oldest() {
     let footprints = [
-        footprint(PINNED_NUMBER, true, 1),
+        footprint(FIRST_NUMBER, true, 1),
         footprint(OPEN_NUMBER, false, 1),
         footprint(OLDEST_NUMBER, false, 2),
         footprint(NEWER_NUMBER, false, 3),
@@ -135,7 +138,7 @@ async fn enforcement_deletes_the_oldest_unprotected_snapshot_from_the_store() {
     let repository = seed_snapshots(
         &sql,
         [
-            (PINNED_NUMBER, true, 1),
+            (FIRST_NUMBER, true, 1),
             (OPEN_NUMBER, false, 1),
             (OLDEST_NUMBER, false, 2),
             (NEWER_NUMBER, false, 3),
@@ -143,7 +146,7 @@ async fn enforcement_deletes_the_oldest_unprotected_snapshot_from_the_store() {
     )
     .await;
     let mut bytes = 0;
-    for number in [PINNED_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
+    for number in [FIRST_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
         bytes += sql
             .pull_request_snapshot_body_bytes(PullRequestSnapshotKey {
                 provider_repository_id: repository.clone(),
@@ -164,7 +167,7 @@ async fn enforcement_deletes_the_oldest_unprotected_snapshot_from_the_store() {
 
     assert_eq!(evicted.snapshots.len(), 1);
     assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
-    for survivor in [PINNED_NUMBER, OPEN_NUMBER, NEWER_NUMBER] {
+    for survivor in [FIRST_NUMBER, OPEN_NUMBER, NEWER_NUMBER] {
         assert!(cached(&sql, &repository, survivor).await);
     }
     assert!(matches!(
@@ -185,7 +188,7 @@ async fn eviction_skips_a_snapshot_pinned_after_planning_and_tolerates_a_removed
     let repository = seed_snapshots(
         &sql,
         [
-            (PINNED_NUMBER, false, 1),
+            (FIRST_NUMBER, false, 1),
             (OPEN_NUMBER, false, 1),
             (OLDEST_NUMBER, false, 2),
             (NEWER_NUMBER, false, 3),
@@ -193,12 +196,12 @@ async fn eviction_skips_a_snapshot_pinned_after_planning_and_tolerates_a_removed
     )
     .await;
     let planned_opened_at = 1;
-    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, PINNED_NUMBER), true)
+    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, FIRST_NUMBER), true)
         .await
         .expect("pin after planning");
 
     let protected = sql
-        .evict_pull_request_snapshot(snapshot_key(&repository, PINNED_NUMBER), planned_opened_at)
+        .evict_pull_request_snapshot(snapshot_key(&repository, FIRST_NUMBER), planned_opened_at)
         .await
         .expect("evict pinned");
     let evicted = sql
@@ -213,7 +216,7 @@ async fn eviction_skips_a_snapshot_pinned_after_planning_and_tolerates_a_removed
     assert_eq!(protected, store::SnapshotEvictionOutcome::Protected);
     assert_eq!(evicted, store::SnapshotEvictionOutcome::Evicted);
     assert_eq!(repeated, store::SnapshotEvictionOutcome::AlreadyEvicted);
-    assert!(cached(&sql, &repository, PINNED_NUMBER).await);
+    assert!(cached(&sql, &repository, FIRST_NUMBER).await);
     assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
 }
 
@@ -250,7 +253,7 @@ async fn sandbox_survives_a_snapshot_pinned_after_planning_and_goes_with_an_evic
     let repository = seed_snapshots(
         &sql,
         [
-            (PINNED_NUMBER, false, 1),
+            (FIRST_NUMBER, false, 1),
             (OPEN_NUMBER, false, 2),
             (OLDEST_NUMBER, false, 3),
             (NEWER_NUMBER, false, 4),
@@ -310,43 +313,128 @@ impl SnapshotBudgetEnforcer for BudgetedEnforcer {
     }
 }
 
-#[tokio::test]
-async fn daemon_enforcement_keeps_a_registered_open_snapshot_and_evicts_an_older_unopened_one() {
-    let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
-    let repository = seed_snapshots(
-        &sql,
-        [
-            (PINNED_NUMBER, false, 3),
-            (OPEN_NUMBER, false, 1),
-            (OLDEST_NUMBER, false, 2),
-            (NEWER_NUMBER, false, 4),
-        ],
-    )
-    .await;
+async fn seeded_budget(sql: &store::SqlStore, entries: [(u64, bool, i64); 4]) -> (String, u64) {
+    let repository = seed_snapshots(sql, entries).await;
     let mut bytes = 0;
-    for number in [PINNED_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
+    for (number, _, _) in entries {
         bytes += sql
             .pull_request_snapshot_body_bytes(snapshot_key(&repository, number))
             .await
             .expect("bytes");
     }
     assert!(bytes > 0);
+    (repository, bytes)
+}
+
+#[tokio::test]
+async fn a_request_carrying_an_open_key_keeps_that_snapshot_and_evicts_an_older_unopened_one() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
+    let (repository, bytes) = seeded_budget(
+        &sql,
+        [
+            (FIRST_NUMBER, true, 3),
+            (OPEN_NUMBER, false, 1),
+            (OLDEST_NUMBER, false, 2),
+            (NEWER_NUMBER, false, 4),
+        ],
+    )
+    .await;
+    let target = SnapshotServiceTarget {
+        scheduler: GitScheduler::new(Default::default()).expect("scheduler"),
+        app_data_dir: directory.path().to_path_buf(),
+        store: Arc::clone(&sql),
+        open_reviews: Arc::default(),
+    };
+    let operation = PullRequestSnapshotOperation::Evict {
+        number: None,
+        open_reviews: vec![snapshot_key(&repository, OPEN_NUMBER)],
+    };
+    assert_eq!(operation.caller_open_reviews().len(), 1);
+
+    enforce_for_request(&target, operation.caller_open_reviews(), bytes - 1)
+        .await
+        .expect("enforce");
+
+    assert!(cached(&sql, &repository, OPEN_NUMBER).await);
+    assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
+    assert!(cached(&sql, &repository, FIRST_NUMBER).await);
+    assert!(cached(&sql, &repository, NEWER_NUMBER).await);
+    assert!(target.open_reviews.keys().expect("keys").is_empty());
+}
+
+#[tokio::test]
+async fn a_key_being_synced_survives_concurrent_enforcement_until_its_guard_drops() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
+    let (repository, bytes) = seeded_budget(
+        &sql,
+        [
+            (FIRST_NUMBER, true, 3),
+            (OPEN_NUMBER, false, 1),
+            (OLDEST_NUMBER, false, 2),
+            (NEWER_NUMBER, false, 4),
+        ],
+    )
+    .await;
     let open_reviews = Arc::new(OpenReviews::default());
-    open_reviews.register(snapshot_key(&repository, OPEN_NUMBER)).expect("register");
     let enforcer = OpenReviewEnforcer {
         inner: BudgetedEnforcer {
             store: Arc::clone(&sql),
             app_data_dir: directory.path().to_path_buf(),
             budget_bytes: bytes - 1,
         },
-        open_reviews,
+        open_reviews: Arc::clone(&open_reviews),
     };
+    let syncing = open_reviews.hold([snapshot_key(&repository, OPEN_NUMBER)]).expect("hold");
+    assert_eq!(open_reviews.keys().expect("keys").len(), 1);
 
-    enforcer.enforce(HashSet::new()).await.expect("enforce");
-
+    enforcer.enforce(HashSet::new()).await.expect("enforce while syncing");
     assert!(cached(&sql, &repository, OPEN_NUMBER).await);
     assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
-    assert!(cached(&sql, &repository, PINNED_NUMBER).await);
-    assert!(cached(&sql, &repository, NEWER_NUMBER).await);
+
+    drop(syncing);
+    assert!(open_reviews.keys().expect("keys").is_empty());
+    let enforcer = OpenReviewEnforcer {
+        inner: BudgetedEnforcer {
+            store: Arc::clone(&sql),
+            app_data_dir: directory.path().to_path_buf(),
+            budget_bytes: bytes - bytes / 2,
+        },
+        open_reviews,
+    };
+    enforcer.enforce(HashSet::new()).await.expect("enforce after release");
+    assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
+    assert!(cached(&sql, &repository, FIRST_NUMBER).await);
+}
+
+#[tokio::test]
+async fn explicit_eviction_refuses_an_open_or_syncing_snapshot_and_allows_it_after_release() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
+    let (repository, _) = seeded_budget(
+        &sql,
+        [
+            (FIRST_NUMBER, true, 3),
+            (OPEN_NUMBER, false, 1),
+            (OLDEST_NUMBER, false, 2),
+            (NEWER_NUMBER, false, 4),
+        ],
+    )
+    .await;
+    let open_reviews = Arc::new(OpenReviews::default());
+    let key = snapshot_key(&repository, OPEN_NUMBER);
+    let syncing = open_reviews.hold([key.clone()]).expect("hold");
+    let open = open_reviews.keys().expect("keys");
+    assert_eq!(open.len(), 1);
+
+    let refused = evict_snapshot(&sql, directory.path(), key.clone(), &open).await;
+    assert!(matches!(refused, Err(Error::SnapshotOpen { number: OPEN_NUMBER })));
+    assert!(cached(&sql, &repository, OPEN_NUMBER).await);
+
+    drop(syncing);
+    let open = open_reviews.keys().expect("keys");
+    assert!(open.is_empty());
+    evict_snapshot(&sql, directory.path(), key, &open).await.expect("evict");
+    assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
 }

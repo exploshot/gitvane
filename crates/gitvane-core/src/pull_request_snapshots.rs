@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,6 +22,7 @@ use shared_types::pull_request_snapshot::{
 };
 use tokio::sync::Mutex;
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::open_reviews::OpenReviews;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
     DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
@@ -47,8 +47,9 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
 use crate::snapshot_quota::{
-    enforce_snapshot_budget, evict_snapshot, eviction_report, offline_quota_bytes,
-    pinned_review_keys, pull_request_snapshot_usage, total_snapshot_usage,
+    SnapshotEviction, enforce_snapshot_budget, enforce_with_budget, evict_snapshot,
+    eviction_report, offline_quota_bytes, pinned_review_keys, pull_request_snapshot_usage,
+    total_snapshot_usage,
 };
 use crate::stack_submission::SubmissionConnection;
 use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
@@ -86,7 +87,7 @@ pub struct SnapshotServiceTarget {
     pub scheduler: GitScheduler,
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
-    pub open_reviews: HashSet<PullRequestSnapshotKey>,
+    pub open_reviews: Arc<OpenReviews>,
 }
 
 pub async fn execute_snapshot_operation(
@@ -97,8 +98,8 @@ pub async fn execute_snapshot_operation(
     operation: PullRequestSnapshotOperation,
 ) -> Result<PullRequestSnapshotResult, Error> {
     match operation {
-        PullRequestSnapshotOperation::Sync { number } => {
-            sync_snapshots(target, linked, token, caller, number)
+        PullRequestSnapshotOperation::Sync { number, open_reviews } => {
+            sync_snapshots(target, linked, token, caller, number, &open_reviews)
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
@@ -111,7 +112,7 @@ pub async fn execute_snapshot_operation(
                 SystemClock.unix_seconds()?,
             )
             .await?;
-            sync_snapshots(target, linked, token, caller, Some(number))
+            sync_snapshots(target, linked, token, caller, Some(number), &[])
                 .await
                 .map(PullRequestSnapshotResult::Synced)
         }
@@ -127,14 +128,16 @@ pub async fn execute_snapshot_operation(
                 .await
                 .map(PullRequestSnapshotResult::Snapshot)
         }
-        PullRequestSnapshotOperation::Evict { number: Some(number) } => {
+        PullRequestSnapshotOperation::Evict { number: Some(number), open_reviews } => {
             let key = snapshot_key(linked, &target.store, number).await?;
-            evict_snapshot(&target.store, &target.app_data_dir, key)
+            let _caller = target.open_reviews.hold(open_reviews)?;
+            let open = target.open_reviews.keys()?;
+            evict_snapshot(&target.store, &target.app_data_dir, key, &open)
                 .await
                 .map(PullRequestSnapshotResult::Evicted)
         }
-        PullRequestSnapshotOperation::Evict { number: None } => {
-            enforce_snapshot_budget(&target.store, &target.app_data_dir, &target.open_reviews)
+        PullRequestSnapshotOperation::Evict { number: None, open_reviews } => {
+            enforce_for_request(&target, &open_reviews, offline_quota_bytes(&target.store)?)
                 .await
                 .map(|eviction| PullRequestSnapshotResult::Evicted(eviction_report(&eviction)))
         }
@@ -257,13 +260,25 @@ async fn transition_repository_outbox(
         .await
 }
 
+pub async fn enforce_for_request(
+    target: &SnapshotServiceTarget,
+    caller_open_reviews: &[PullRequestSnapshotKey],
+    budget_bytes: u64,
+) -> Result<SnapshotEviction, Error> {
+    let _caller = target.open_reviews.hold(caller_open_reviews.iter().cloned())?;
+    let open = target.open_reviews.keys()?;
+    enforce_with_budget(&target.store, &target.app_data_dir, &open, budget_bytes).await
+}
+
 pub async fn sync_snapshots(
     target: SnapshotServiceTarget,
     linked: &LinkedAccount,
     token: Option<ApiToken>,
     caller: SpendCaller,
     number: Option<u64>,
+    caller_open_reviews: &[PullRequestSnapshotKey],
 ) -> Result<SnapshotSyncReport, Error> {
+    let _caller = target.open_reviews.hold(caller_open_reviews.iter().cloned())?;
     let explicit = number.is_some();
     let repository_id = linked.cached_repository(&target.store).await?.id.as_str().to_owned();
     let numbers = match number {
@@ -276,11 +291,9 @@ pub async fn sync_snapshots(
             .collect(),
     };
     let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token, caller)?);
-    let mut open = target.open_reviews.clone();
-    open.extend(numbers.iter().map(|&number| PullRequestSnapshotKey {
-        provider_repository_id: repository_id.clone(),
-        number,
-    }));
+    let _syncing = target.open_reviews.hold(numbers.iter().map(|&number| {
+        PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number }
+    }))?;
     let mut report = SnapshotSyncReport::default();
     for number in numbers {
         let synced = sync_pull_request_impl(
@@ -289,7 +302,7 @@ pub async fn sync_snapshots(
             &target.store,
             Arc::clone(&connection),
             PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
-            &open,
+            &target.open_reviews,
         )
         .await;
         match synced {
@@ -440,8 +453,9 @@ async fn sync_pull_request_impl(
     store: &Arc<store::SqlStore>,
     connection: Arc<dyn SubmissionConnection>,
     key: PullRequestSnapshotKey,
-    open_reviews: &HashSet<PullRequestSnapshotKey>,
+    open_reviews: &Arc<OpenReviews>,
 ) -> Result<SyncedSnapshot, Error> {
+    let _syncing = open_reviews.hold([key.clone()])?;
     let resolved = resolve_key(store, &key).await?;
     let now = SystemClock.unix_seconds()?;
     open_pull_request_snapshot(store, key.clone(), resolved.account.id.as_str().to_owned(), now)
@@ -459,8 +473,7 @@ async fn sync_pull_request_impl(
     )
     .await?;
     let mirror_failure = direct.take_mirror_failure().await;
-    let mut open = open_reviews.clone();
-    open.insert(key);
+    let open = open_reviews.keys()?;
     let budget_failure = enforce_snapshot_budget(store, app_data_dir, &open).await.err();
     Ok(SyncedSnapshot {
         status,
@@ -475,7 +488,7 @@ pub struct ProviderOfflineSyncer {
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
     pub provider: Arc<ProviderService>,
-    pub open_reviews: HashSet<PullRequestSnapshotKey>,
+    pub open_reviews: Arc<OpenReviews>,
 }
 
 impl OfflineSyncer for ProviderOfflineSyncer {

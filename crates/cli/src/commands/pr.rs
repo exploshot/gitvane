@@ -985,9 +985,10 @@ fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, T
         PrCacheCommand::Ls { number: None } => {
             (PullRequestSnapshotOperation::List, TokenArgs::default())
         }
-        PrCacheCommand::Evict { number } => {
-            (PullRequestSnapshotOperation::Evict { number: *number }, TokenArgs::default())
-        }
+        PrCacheCommand::Evict { number } => (
+            PullRequestSnapshotOperation::Evict { number: *number, open_reviews: Vec::new() },
+            TokenArgs::default(),
+        ),
         PrCacheCommand::Usage { number } => {
             (PullRequestSnapshotOperation::Usage { number: *number }, TokenArgs::default())
         }
@@ -996,9 +997,10 @@ fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, T
 
 fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperation, TokenArgs)> {
     match command {
-        PrCommand::Sync { number: Some(number), token } => {
-            Some((PullRequestSnapshotOperation::Sync { number: Some(*number) }, token.clone()))
-        }
+        PrCommand::Sync { number: Some(number), token } => Some((
+            PullRequestSnapshotOperation::Sync { number: Some(*number), open_reviews: Vec::new() },
+            token.clone(),
+        )),
         PrCommand::Cache { command } => Some(cache_operation(command)),
         PrCommand::OutboxRetry { pull_request_id, idempotency_key } => Some((
             PullRequestSnapshotOperation::OutboxRetry {

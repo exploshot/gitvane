@@ -938,8 +938,8 @@ struct RepositoryProviders {
 }
 
 impl RepositoryProviders {
-    fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
-        self.open_reviews.keys()
+    fn open_reviews(&self) -> Arc<OpenReviews> {
+        Arc::clone(&self.open_reviews)
     }
 }
 
@@ -1206,7 +1206,7 @@ impl RepositoryRuntime {
             resolve_outbox_operation(
                 &providers.environment,
                 scheduler,
-                providers.open_review_keys()?,
+                providers.open_reviews(),
                 &connection_id,
                 &repository_remote_id,
                 operation,
@@ -1236,7 +1236,7 @@ impl RepositoryRuntime {
             let providers = providers?;
             let environment = providers.environment.clone();
             let syncer =
-                provider_offline_syncer(scheduler, &environment, providers.open_review_keys()?)?;
+                provider_offline_syncer(scheduler, &environment, providers.open_reviews())?;
             take_offline_set(&environment, &syncer, set).await
         })
     }
@@ -1484,8 +1484,8 @@ impl RepositoryRuntime {
         self.providers.as_ref().map(|providers| providers.sync.subscribe())
     }
 
-    pub fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
-        self.providers()?.open_review_keys()
+    pub fn open_reviews(&self) -> Result<Arc<OpenReviews>> {
+        Ok(self.providers()?.open_reviews())
     }
 
     pub fn review_snapshot_files(

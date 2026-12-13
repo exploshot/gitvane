@@ -9,6 +9,7 @@ use crate::pull_request_sync_coordinator::SnapshotBudgetEnforcer;
 
 const OPEN_REVIEWS_POISONED: &str = "open review registry is poisoned";
 const OPEN_REVIEWS_TABLE: &str = "open_reviews";
+const OPEN_REVIEW_RELEASE_FAILED: &str = "open review guard failed to release a key";
 const REVIEW_NOT_OPEN: &str = "review stream was never opened";
 
 #[derive(Default)]
@@ -40,8 +41,35 @@ impl OpenReviews {
         Ok(last)
     }
 
+    pub fn hold(
+        self: &Arc<Self>,
+        keys: impl IntoIterator<Item = PullRequestSnapshotKey>,
+    ) -> Result<OpenReviewGuard> {
+        let mut guard = OpenReviewGuard { reviews: Arc::clone(self), keys: Vec::new() };
+        for key in keys {
+            self.register(key.clone())?;
+            guard.keys.push(key);
+        }
+        Ok(guard)
+    }
+
     fn locked(&self) -> Result<MutexGuard<'_, HashMap<PullRequestSnapshotKey, usize>>> {
         self.0.lock().map_err(|_| Error::Validation { reason: OPEN_REVIEWS_POISONED.to_owned() })
+    }
+}
+
+pub struct OpenReviewGuard {
+    reviews: Arc<OpenReviews>,
+    keys: Vec<PullRequestSnapshotKey>,
+}
+
+impl Drop for OpenReviewGuard {
+    fn drop(&mut self) {
+        for key in &self.keys {
+            if let Err(error) = self.reviews.release(key) {
+                tracing::error!(%error, "{OPEN_REVIEW_RELEASE_FAILED}");
+            }
+        }
     }
 }
 

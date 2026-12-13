@@ -646,6 +646,9 @@ pub enum Error {
     #[error("pull request #{number} is pinned and cannot be evicted; unpin it first")]
     SnapshotPinned { number: u64 },
 
+    #[error("pull request #{number} is open or syncing and cannot be evicted")]
+    SnapshotOpen { number: u64 },
+
     #[error("outbox idempotency key already enqueued: {idempotency_key}")]
     OutboxDuplicateIdempotencyKey { idempotency_key: String },
 

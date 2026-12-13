@@ -244,7 +244,11 @@ pub async fn evict_snapshot(
     store: &store::SqlStore,
     app_data_dir: &std::path::Path,
     key: PullRequestSnapshotKey,
+    open: &HashSet<PullRequestSnapshotKey>,
 ) -> Result<SnapshotEvictionReport, Error> {
+    if open.contains(&key) {
+        return Err(Error::SnapshotOpen { number: key.number });
+    }
     let CollectedFootprints { footprints, sandboxes, .. } =
         collect_footprints(store, app_data_dir).await?;
     let target = footprints.iter().find(|footprint| footprint.key == key).ok_or_else(|| {

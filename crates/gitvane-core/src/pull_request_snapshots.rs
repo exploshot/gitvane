@@ -782,18 +782,6 @@ impl DeltaSource for AdapterSnapshotSource {
         })
     }
 
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
-        Box::pin(async move {
-            let comments = collect_listing(|cursor| async move {
-                let page =
-                    self.adapter().comments(&self.repository_identity, self.number, cursor).await?;
-                Ok((page.items, page.next_cursor))
-            })
-            .await?;
-            Ok(comments.into_iter().map(|comment| comment.id).collect())
-        })
-    }
-
     fn checks(
         &self,
         head_oid: String,

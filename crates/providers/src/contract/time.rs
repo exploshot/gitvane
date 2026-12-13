@@ -154,6 +154,10 @@ impl Timestamp {
         self.epoch_seconds
     }
 
+    pub fn is_unchanged_since(&self, since: &Self) -> bool {
+        self.epoch_seconds <= since.epoch_seconds
+    }
+
     pub fn seconds_since_epoch(&self) -> u64 {
         self.epoch_seconds.max(MIN_EPOCH_SECONDS).unsigned_abs()
     }

@@ -126,10 +126,6 @@ impl DeltaSource for CompleteSource {
         Box::pin(async { Ok(snapshot_delta("", Vec::new(), server_mark(), true)) })
     }
 
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
     fn checks(
         &self,
         head_oid: String,
@@ -229,10 +225,6 @@ impl DeltaSource for UnusedSource {
         unused()
     }
 
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
-        unused()
-    }
-
     fn checks(
         &self,
         _head_oid: String,
@@ -309,7 +301,11 @@ fn key(repository: &RecordId, number: u64) -> PullRequestSnapshotKey {
 }
 
 fn observation(number: u64) -> PullRequestListObservation {
-    PullRequestListObservation { number, updated_at: UPDATED_AT, head_oid: MOVED_HEAD.to_owned() }
+    PullRequestListObservation {
+        number,
+        updated_at: Some(UPDATED_AT),
+        head_oid: MOVED_HEAD.to_owned(),
+    }
 }
 
 #[tokio::test]
@@ -523,13 +519,46 @@ async fn list_row_enqueues_a_sync_only_when_updated_at_moved() {
 
     let unchanged = PullRequestListObservation {
         number: CACHED_NUMBER,
-        updated_at: UPDATED_AT,
+        updated_at: Some(UPDATED_AT),
         head_oid: MOVED_HEAD.to_owned(),
     };
-    let moved = PullRequestListObservation { updated_at: UPDATED_AT + 1, ..unchanged.clone() };
+    let moved =
+        PullRequestListObservation { updated_at: Some(UPDATED_AT + 1), ..unchanged.clone() };
     let after_unchanged = coordinator.on_list_page(repository.as_str(), &[unchanged]).await;
     let after_moved = coordinator.on_list_page(repository.as_str(), &[moved]).await;
 
     assert_eq!(after_unchanged, 0);
     assert_eq!(after_moved, 1);
+}
+
+#[tokio::test]
+async fn row_without_provider_updated_at_is_enqueued() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let repository = seed_repository(&store).await;
+    cache_pull_request(&store, &repository, CACHED_NUMBER).await;
+    open_pull_request_snapshot(
+        &store,
+        key(&repository, CACHED_NUMBER),
+        "account".to_owned(),
+        OPENED_AT,
+    )
+    .await
+    .expect("open");
+    let coordinator = PullRequestSyncCoordinator::new(
+        Arc::clone(&store),
+        Arc::new(CompleteSources),
+        Arc::new(OpenBudget),
+        Arc::new(NoopEnforcer),
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(1).expect("concurrency"),
+    );
+    let mut events = coordinator.subscribe();
+    coordinator.on_list_page(repository.as_str(), &[observation(CACHED_NUMBER)]).await;
+    next_terminal(&mut events).await;
+
+    let undated = PullRequestListObservation { updated_at: None, ..observation(CACHED_NUMBER) };
+    let queued = coordinator.on_list_page(repository.as_str(), &[undated]).await;
+
+    assert_eq!(queued, 1);
 }

@@ -310,6 +310,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'no_inline_banners', 2),
     ('gitvane-gpui', 'splitter_paint', 1),
     ('gitvane-gpui', 'selection_check', 11),
+    ('store', 'owned_remote_data', 11),
 )
 TOOLS_CI_TEST_COUNT = 894
 TOOLS_CI_TEST_DIGEST = 'c49d96f92569d7b7b3ef91fd22761d17f7d358a0ca78f7892136086beeb8ef8f'
@@ -420,6 +421,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/repository_settings': 'd170f89f945961436f7ad0ffea806721d6f9ee4fd8932fdbe5b44073871f8906',
     'gitvane-gpui/no_inline_banners': '7b15449890c0833cc49ce67f9201e24de771ad5caa121ad91319bb6096c1fceb',
     'gitvane-gpui/splitter_paint': 'f0be1325e51286afbaab870838f0e034d53eaae931569a5669811961a5b3f5d0',
+    'store/owned_remote_data': 'caa994bc9961cff09e4fcbe032e48d10c709fec920edd32c98670e2901203616',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
     'agents': '86e143f43203de09f8a140025b6ad0a277889fb0657682c83edc79855f9acb84',

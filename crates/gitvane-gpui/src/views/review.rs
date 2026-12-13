@@ -21,7 +21,7 @@ use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
     ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
-    keep_top, muted_text, press_if, split_pane_handle,
+    keep_top, muted_text, press_if, scrolled_rows, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -317,10 +317,16 @@ impl ReviewView {
         }
     }
 
+    fn visible_files(&self) -> Vec<String> {
+        let window = scrolled_rows(&self.tree_scroll, self.model.rows().len(), theme::ROW_H_PX);
+        self.model.visible_paths(window)
+    }
+
     fn absorb_files(&mut self, from: usize, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let files = self.model.files_from(from);
-        let reading = cx.background_spawn(async move { read_files(&files) });
+        let visible = self.visible_files();
+        let reading = cx.background_spawn(async move { read_files(&files, &visible) });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let readability = reading.await;
             let Some(view) = this.upgrade() else { return };
@@ -2322,7 +2328,7 @@ impl ReviewView {
             self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx);
             return;
         };
-        match self.bar.apply(action, &row, self.linked.is_some()) {
+        match self.bar.apply(action, row, self.linked.is_some()) {
             PullRequestBarEffect::None | PullRequestBarEffect::OpenReview(_) => {}
             PullRequestBarEffect::OpenInBrowser(_) => self.open_provider(cx),
             PullRequestBarEffect::Copy(text) => {
@@ -3031,6 +3037,8 @@ impl ReviewView {
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_escape_watch(cx);
+        let visible = self.visible_files();
+        self.model.protect_files(visible);
         let check_log_find = self.check_log_find.get_or_insert_with(|| {
             SearchInput::with_enter(
                 copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,
@@ -3332,7 +3340,37 @@ impl Render for ReviewView {
                 (comparison @ RepositoryPullRequestsAction::Comparison(_), Some(handler)) => {
                     handler(comparison, cx)
                 }
-                (RepositoryPullRequestsAction::Comparison(_), None) | (_, _) => {
+                (RepositoryPullRequestsAction::Comparison(_), None)
+                | (
+                    RepositoryPullRequestsAction::Sync
+                    | RepositoryPullRequestsAction::Select(_)
+                    | RepositoryPullRequestsAction::PlanStack
+                    | RepositoryPullRequestsAction::ToggleMark(_)
+                    | RepositoryPullRequestsAction::TakeMarkedOffline
+                    | RepositoryPullRequestsAction::TakeRepositoryOffline
+                    | RepositoryPullRequestsAction::RefreshCi
+                    | RepositoryPullRequestsAction::EditLocal(..)
+                    | RepositoryPullRequestsAction::SetStateFilter(_)
+                    | RepositoryPullRequestsAction::StartViewNaming
+                    | RepositoryPullRequestsAction::EditViewName(_)
+                    | RepositoryPullRequestsAction::SubmitViewName
+                    | RepositoryPullRequestsAction::CancelViewName
+                    | RepositoryPullRequestsAction::RemoveView(_)
+                    | RepositoryPullRequestsAction::CreateLocal
+                    | RepositoryPullRequestsAction::CancelLocal
+                    | RepositoryPullRequestsAction::SetLocalMenu(_)
+                    | RepositoryPullRequestsAction::PickLocal(..)
+                    | RepositoryPullRequestsAction::OpenLocal(_)
+                    | RepositoryPullRequestsAction::PickSuggestion(_)
+                    | RepositoryPullRequestsAction::CloseSuggestions
+                    | RepositoryPullRequestsAction::ReplaceToken { .. }
+                    | RepositoryPullRequestsAction::SetQuery(_)
+                    | RepositoryPullRequestsAction::SelectView(..)
+                    | RepositoryPullRequestsAction::SetFacetMenu(_)
+                    | RepositoryPullRequestsAction::ToggleFacet(..)
+                    | RepositoryPullRequestsAction::Preview(..),
+                    _,
+                ) => {
                     let error =
                         Error::Validation { reason: copy::REVIEW_ACTION_UNHANDLED.to_owned() };
                     messages.update(cx, |messages, cx| {
@@ -3344,8 +3382,8 @@ impl Render for ReviewView {
         let overview = match self.model.pull_request_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
-                    confirmation: self.bar.confirmation(&row),
-                    row: &row,
+                    confirmation: self.bar.confirmation(row),
+                    row,
                     ci: None,
                     preview: None,
                     comparison: comparison.as_ref(),

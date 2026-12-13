@@ -100,6 +100,7 @@ mod pull_request_preview;
 mod pull_requests;
 mod queue;
 mod rebase;
+mod recency_cache;
 mod ref_folders;
 mod release;
 mod remote_host;
@@ -253,8 +254,8 @@ pub use detail::{
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths, GapRow,
-    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, flatten, image_change_line,
-    image_preview, is_image_path,
+    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache, flatten,
+    image_change_line, image_preview, is_image_path,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
@@ -423,13 +424,12 @@ pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
-    CiCounts, LabelView, MergeabilityView, OfflineMark, OfflineMarks, PillView,
-    PullRequestBarAction, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
-    PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
-    RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals,
-    ci_status_kind, filter_label, is_browsable, notice_text, pull_request_notices,
-    row_has_conflicts, row_offline_texts, row_review_pending, state_pill, sync_failure_detail,
-    updated_ago,
+    CiCounts, LabelView, OfflineMark, OfflineMarks, PillView, PullRequestBarAction,
+    PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
+    PullRequestNotice, PullRequestRowDetail, PullRequestRowView, RepositoryOfflineMarks,
+    ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, ci_status_kind, filter_label,
+    is_browsable, notice_text, pull_request_notices, row_has_conflicts, row_offline_texts,
+    row_review_pending, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

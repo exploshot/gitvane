@@ -72,7 +72,9 @@ use workspace_runtime::pull_request_snapshot::open_pull_request_snapshot;
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
-use workspace_runtime::pull_request_sync_coordinator::PullRequestListObservation;
+use workspace_runtime::pull_request_sync_coordinator::{
+    PullRequestListObservation, PullRequestSyncCoordinator,
+};
 
 use crate::copy;
 use crate::model::{
@@ -727,6 +729,16 @@ pub fn list_observations(
             })
         })
         .collect()
+}
+
+pub async fn sync_listed_pull_requests(
+    sync: &Arc<PullRequestSyncCoordinator>,
+    items: &[NormalizedPullRequest],
+) -> Result<()> {
+    if let Some(first) = items.first() {
+        sync.on_list_page(&first.provider_repository_id, &list_observations(items)?).await;
+    }
+    Ok(())
 }
 
 pub async fn open_review_snapshot(

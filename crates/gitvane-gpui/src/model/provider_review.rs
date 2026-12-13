@@ -42,12 +42,12 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
-use crate::model::diff::ParsedFiles;
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::RowFacts;
 use crate::model::pull_requests::checks_ci;
 use crate::model::rebase::short_oid;
+use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
@@ -478,7 +478,8 @@ pub struct ProviderReviewModel {
     gate: LoadGate,
     failed: bool,
     files_unavailable: bool,
-    checks_complete: bool,
+    checks_coverage: ChecksCoverage,
+    row: Option<PullRequestRowView>,
     request: Option<ProviderChangeRequest>,
     parsed_issue_keys: Vec<SharedString>,
     stored_issue_keys: Vec<SharedString>,
@@ -496,7 +497,7 @@ pub struct ProviderReviewModel {
     collapsed: HashSet<String>,
     entries: Vec<FileEntry>,
     tree: FileTree,
-    parsed: ParsedFiles,
+    parsed: RecencyCache<String, Arc<DiffFile>>,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
     side_tab: ReviewSideTab,
@@ -527,7 +528,8 @@ impl ProviderReviewModel {
             gate: LoadGate::default(),
             failed: false,
             files_unavailable: false,
-            checks_complete: false,
+            checks_coverage: ChecksCoverage::Unloaded,
+            row: None,
             request: None,
             parsed_issue_keys: Vec::new(),
             stored_issue_keys: Vec::new(),
@@ -545,7 +547,7 @@ impl ProviderReviewModel {
             collapsed: HashSet::new(),
             entries: Vec::new(),
             tree: FileTree::default(),
-            parsed: ParsedFiles::default(),
+            parsed: RecencyCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
             rows: Vec::new(),
             diff,
             side_tab: ReviewSideTab::default(),
@@ -875,6 +877,7 @@ impl ProviderReviewModel {
                 .filter(|check| check.state == ReviewCheckState::Running)
                 .for_each(|check| check.state = ReviewCheckState::Failed);
         }
+        self.row = self.build_pull_request_row();
     }
 
     pub fn check_running(&self, job_id: &str) -> bool {
@@ -1302,7 +1305,8 @@ impl ProviderReviewModel {
             check_rows(status.checks.items.iter().chain(&status.statuses.items), &status.head_oid);
         self.checks = rows;
         self.check_runs = runs;
-        self.checks_complete = checks_complete(status);
+        self.checks_coverage = checks_coverage(status);
+        self.row = self.build_pull_request_row();
         let surviving = self
             .confirming_rerun
             .as_deref()
@@ -1345,7 +1349,7 @@ impl ProviderReviewModel {
         )?;
         self.checks = Vec::new();
         self.check_runs = Vec::new();
-        self.checks_complete = false;
+        self.checks_coverage = ChecksCoverage::Unloaded;
         self.confirming_rerun = None;
         self.files_unavailable = detail
             .diagnostics
@@ -1358,6 +1362,7 @@ impl ProviderReviewModel {
         self.offered = None;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
+        self.row = self.build_pull_request_row();
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -1377,9 +1382,11 @@ impl ProviderReviewModel {
         self.selected = Some(index);
         let cached = match self.parsed.get(&file.path) {
             Some(parsed) => Ok(parsed),
-            None => {
-                diff_file(file).map(|parsed| self.parsed.admit_first(file.path.clone(), parsed))
-            }
+            None => diff_file(file).map(|parsed| {
+                let parsed = Arc::new(parsed);
+                self.parsed.admit(file.path.clone(), Arc::clone(&parsed));
+                parsed
+            }),
         };
         let converted = match cached {
             Ok(converted) => converted,
@@ -1389,7 +1396,7 @@ impl ProviderReviewModel {
             }
         };
         let generation = self.diff.begin(&file.path);
-        Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
+        Ok(Some(self.diff.apply_shared(generation, Ok(vec![converted]))))
     }
 
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
@@ -1440,6 +1447,22 @@ impl ProviderReviewModel {
             self.collapsed.insert(path.to_owned());
         }
         self.rebuild_rows()
+    }
+
+    pub fn visible_paths(&self, window: Range<usize>) -> Vec<String> {
+        let visible = self.rows.get(window).into_iter().flatten();
+        visible
+            .filter_map(|row| match row {
+                ReviewRow::File { index, .. } => {
+                    self.files.get(*index).map(|file| file.path.clone())
+                }
+                ReviewRow::Directory { .. } => None,
+            })
+            .collect()
+    }
+
+    pub fn protect_files(&mut self, paths: Vec<String>) {
+        self.parsed.protect(paths);
     }
 
     pub fn deselect(&mut self) {
@@ -1499,7 +1522,11 @@ impl ProviderReviewModel {
         }
     }
 
-    pub fn pull_request_row(&self) -> Option<PullRequestRowView> {
+    pub fn pull_request_row(&self) -> Option<&PullRequestRowView> {
+        self.row.as_ref()
+    }
+
+    fn build_pull_request_row(&self) -> Option<PullRequestRowView> {
         let request = self.request.as_ref()?;
         let head = Some(PullRequestHead {
             branch: request.source_branch.clone(),
@@ -1526,14 +1553,16 @@ impl ProviderReviewModel {
         row.detail.state = Some(query_state(request.state));
         row.detail.draft = request.draft;
         row.detail.description = (!request.body.trim().is_empty()).then(|| request.body.clone());
-        if self.checks_complete {
+        row.detail.checks_unknown = self.checks_coverage != ChecksCoverage::Complete;
+        if !row.detail.checks_unknown {
             row.detail.failed_checks = Some(failed);
             row.detail.ci = checks_ci(passed, failed, pending);
             row.detail.checks = Some(copy::repo_pr_checks(passed, failed, pending));
-        } else if failed > 0 {
-            row.detail.failed_checks =
-                Some(row.detail.failed_checks.map_or(failed, |listed| listed.max(failed)));
-            row.detail.ci = checks_ci(passed, failed, pending);
+        } else {
+            row.detail.failed_checks = row.detail.failed_checks.max((failed > 0).then_some(failed));
+        }
+        if row.detail.conflicts.is_some() || row.detail.mergeability.is_some() {
+            row.detail.refresh_mergeability();
         }
         Some(row)
     }
@@ -1567,9 +1596,7 @@ impl ProviderReviewModel {
             detail: PullRequestRowDetail {
                 created: summary.and_then(|summary| summary.created.clone()),
                 created_absolute: summary.and_then(|summary| summary.created_absolute.clone()),
-                mergeability: summary
-                    .and_then(|summary| summary.mergeability.as_ref())
-                    .map(|mergeability| mergeability.pill.clone()),
+                conflicts: summary.and_then(|summary| summary.conflicts),
                 labels: summary.and_then(|summary| summary.labels.clone()),
                 reviewers: summary.and_then(|summary| summary.reviewers.clone()),
                 change: summary.and_then(|summary| summary.change),
@@ -1610,7 +1637,7 @@ fn tree_paths(files: &[ProviderChangedFile]) -> Result<Vec<TreePath>> {
 pub struct Readability {
     drawable: HashSet<String>,
     errors: Vec<Error>,
-    parsed: Vec<(String, DiffFile)>,
+    parsed: Vec<(String, Arc<DiffFile>)>,
 }
 
 pub struct PreparedFiles {
@@ -1624,15 +1651,17 @@ pub fn files_failure_reportable(error: &Error, loaded_files: usize) -> bool {
     loaded_files == 0 || !matches!(error, Error::Transport { .. } | Error::RateLimited { .. })
 }
 
-pub fn read_files(files: &[ProviderChangedFile]) -> Readability {
+pub fn read_files(files: &[ProviderChangedFile], visible: &[String]) -> Readability {
     let mut readability =
         Readability { drawable: HashSet::new(), errors: Vec::new(), parsed: Vec::new() };
     for file in files {
         match diff_file(file) {
             Ok(converted) if !converted.hunks.is_empty() => {
                 readability.drawable.insert(file.path.clone());
-                if readability.parsed.len() < theme::REVIEW_PARSED_FILES_CAPACITY {
-                    readability.parsed.push((file.path.clone(), converted));
+                if visible.contains(&file.path)
+                    || readability.parsed.len() < theme::REVIEW_PARSED_FILES_CAPACITY
+                {
+                    readability.parsed.push((file.path.clone(), Arc::new(converted)));
                 }
             }
             Ok(_) => {}
@@ -1651,7 +1680,7 @@ pub fn prepare_files(
     Ok(PreparedFiles {
         entries: build_entries(&files)?,
         paths: tree_paths(&files)?,
-        readability: read_files(&files),
+        readability: read_files(&files, &[]),
         files,
     })
 }
@@ -1972,7 +2001,10 @@ fn review_rows(
                 Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
             }
             DetailRow::Directory { path, label, depth, files: total, collapsed } => {
-                let reviewed = reviewed_directories.get(path.as_str()).map_or(0, |count| *count);
+                let reviewed =
+                    reviewed_directories.get(path.as_str()).copied().ok_or_else(|| {
+                        Error::Validation { reason: copy::REVIEW_DIRECTORY_UNKNOWN.to_owned() }
+                    })?;
                 Ok(ReviewRow::Directory { path, label, depth, files: total, reviewed, collapsed })
             }
         })
@@ -1984,9 +2016,10 @@ fn reviewed_by_directory<'a>(
     marks: &ReviewMarks,
 ) -> HashMap<&'a str, usize> {
     let mut counts = HashMap::new();
-    for file in files.iter().filter(|file| marks.is_reviewed(&file.path)) {
+    for file in files {
+        let reviewed = usize::from(marks.is_reviewed(&file.path));
         for (at, _) in file.path.match_indices(DIRECTORY_SEPARATOR) {
-            *counts.entry(&file.path[..at]).or_insert(0) += 1;
+            *counts.entry(&file.path[..at]).or_insert(0) += reviewed;
         }
     }
     counts
@@ -2134,10 +2167,18 @@ pub fn patch_download_name(path: &str) -> String {
     }
 }
 
-fn checks_complete(status: &ProviderReviewStatus) -> bool {
-    status.checks.next_cursor.is_none()
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChecksCoverage {
+    Unloaded,
+    Partial,
+    Complete,
+}
+
+fn checks_coverage(status: &ProviderReviewStatus) -> ChecksCoverage {
+    let complete = status.checks.next_cursor.is_none()
         && status.statuses.next_cursor.is_none()
-        && !status.diagnostics.iter().any(is_checks_diagnostic)
+        && !status.diagnostics.iter().any(is_checks_diagnostic);
+    if complete { ChecksCoverage::Complete } else { ChecksCoverage::Partial }
 }
 
 fn is_checks_diagnostic(diagnostic: &ProviderReviewDiagnostic) -> bool {

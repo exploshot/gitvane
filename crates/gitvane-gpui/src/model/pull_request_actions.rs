@@ -207,6 +207,8 @@ pub fn control_block(
                 Some(copy::PR_ACTION_DRAFT)
             } else if row.detail.failed_checks.is_some_and(|failed| failed > 0) {
                 Some(copy::PR_ACTION_CHECKS_FAILING)
+            } else if row.detail.checks_unknown {
+                Some(copy::PR_ACTION_CHECKS_UNKNOWN)
             } else {
                 None
             }
@@ -318,12 +320,14 @@ impl PullRequestBarState {
     ) -> PullRequestBarEffect {
         let view = self.view(local_repository_open);
         match action {
-            PullRequestBarAction::OpenReview(target) => PullRequestBarEffect::OpenReview(target),
-            PullRequestBarAction::OpenInBrowser(target) => {
-                self.overflow_open = false;
-                PullRequestBarEffect::OpenInBrowser(target)
+            PullRequestBarAction::OpenReview => {
+                PullRequestBarEffect::OpenReview(ReviewTarget::from_row(row))
             }
-            PullRequestBarAction::TakeOffline(_) => {
+            PullRequestBarAction::OpenInBrowser => {
+                self.overflow_open = false;
+                PullRequestBarEffect::OpenInBrowser(ReviewTarget::from_row(row))
+            }
+            PullRequestBarAction::TakeOffline => {
                 self.overflow_open = false;
                 PullRequestBarEffect::None
             }

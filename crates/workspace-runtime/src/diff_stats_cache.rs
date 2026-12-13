@@ -48,7 +48,7 @@ impl DiffStatsCache {
             return Ok(hit);
         }
         let computed = compute()?;
-        if !computed.iter().all(|stats| matches!(stats, DiffFileStats::Ready { .. })) {
+        if computed.iter().any(|stats| matches!(stats, DiffFileStats::Unavailable { .. })) {
             return Ok(computed);
         }
         let mut entries = self.lock()?;

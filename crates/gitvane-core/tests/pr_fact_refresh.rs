@@ -1466,6 +1466,7 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     let directory = tempfile::tempdir().unwrap();
     let sql = store::open_app_sql_store(directory.path()).unwrap();
 
+    let attempted_at = SystemClock.unix_seconds().unwrap();
     sync_pull_requests_for_adapter(
         &sql,
         &connected.adapter,
@@ -1480,7 +1481,6 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     assert_eq!(population, 1);
     assert!(!pending.targets[0].needs_fact_refresh);
 
-    let attempted_at = SystemClock.unix_seconds().unwrap();
     sync_pull_requests_for_adapter_refreshing_facts(
         &sql,
         &connected.adapter,

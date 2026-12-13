@@ -195,23 +195,18 @@ impl PullRequestSyncCoordinator {
         Ok(queued)
     }
 
-    pub fn select(self: &Arc<Self>, key: Option<PullRequestSnapshotKey>) -> Result<(), Error> {
-        let previous = {
-            let mut state = self.locked()?;
-            std::mem::replace(&mut state.visible, key.clone())
-        };
-        if let Some(previous) = previous.filter(|previous| Some(previous) != key.as_ref()) {
-            self.cancel(&previous)?;
-        }
-        if let Some(key) = key {
-            self.enqueue(key)?;
-        }
+    pub fn prioritize(self: &Arc<Self>, key: PullRequestSnapshotKey) -> Result<(), Error> {
+        self.locked()?.visible = Some(key.clone());
+        self.enqueue(key)?;
         self.pump()
     }
 
     pub fn cancel(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
         let mut state = self.locked()?;
         state.queued.remove(key);
+        if state.visible.as_ref() == Some(key) {
+            state.visible = None;
+        }
         if let Some(running) = state.running.remove(key) {
             running.handle.abort();
         }

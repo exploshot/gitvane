@@ -229,7 +229,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, fixture: &Fixture) -> Mounted<'a> {
     );
     let cache = Arc::new(store::open_gui_cache_store(&data).expect("cache store"));
     let runtime = RepositoryRuntime::new(fixture.tokio.handle().clone(), Arc::clone(&session))
-        .with_providers(environment, cache);
+        .with_providers(environment, cache, data.to_path_buf());
     let dashboard_runtime = DashboardRuntime::from_session(fixture.tokio.handle().clone(), session);
     let executor = cx.executor();
     let messages = cx.new(|_| MessageCentre::new());

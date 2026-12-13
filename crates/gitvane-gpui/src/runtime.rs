@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::instrumentation::{
@@ -39,15 +39,15 @@ use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
     get_provider_reference_impl, get_provider_review_overview_impl, list_provider_issues_impl,
     load_provider_review_comments_impl, load_provider_review_events_impl,
-    open_provider_review_impl, page_cursor, provider_issue_browser_url_impl, repository_identity,
-    run_provider_pull_request_action_impl, submit_provider_review_impl,
-    write_provider_review_comment_impl,
+    provider_issue_browser_url_impl, repository_identity, run_provider_pull_request_action_impl,
+    submit_provider_review_impl, write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{Connection, ProviderService};
 use gitvane_core::pull_request_issue_links::{
     connected_pull_request_scope, set_pull_request_issue,
 };
+use gitvane_core::pull_request_snapshots::{LedgerSyncBudget, ProviderSnapshotSources};
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
 use gitvane_core::remote_worktrees::remote_worktree_listing;
@@ -68,6 +68,7 @@ use gitvane_core::review_marks::{
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
+use gitvane_core::snapshot_quota::StoreSnapshotBudgetEnforcer;
 use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
@@ -77,7 +78,6 @@ use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
 use providers::release::{RegistryReleaseTransport, ReqwestReleaseHttp};
-use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::ContextTargetState;
 use shared_types::DependencyInsightSettings;
@@ -99,6 +99,7 @@ use shared_types::provider::{
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
+use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{
     CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
@@ -134,7 +135,7 @@ use shared_types::{
 use shared_types::{FileBlame, FileHistoryEntry};
 use shared_types::{StashEntry, SubmoduleListing, SubtreeListing, Worktree};
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_leases::parse_agent_lease_id;
@@ -164,7 +165,11 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::pull_request_snapshot::SnapshotFuture;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
+use workspace_runtime::pull_request_sync_coordinator::{
+    PullRequestSyncCoordinator, SnapshotBudgetEnforcer, SyncEvent,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
@@ -182,8 +187,8 @@ use crate::model::{
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
-    OfflineSet, ProviderRequestMode, load_offline_marks, load_outbox_entries,
-    provider_offline_syncer, resolve_outbox_operation, take_offline_set,
+    OfflineSet, ProviderRequestMode, list_observations, load_offline_marks, load_outbox_entries,
+    open_review_snapshot, provider_offline_syncer, resolve_outbox_operation, take_offline_set,
 };
 use crate::remote::RemoteRuntime;
 use workspace_runtime::pull_request_offline::OfflineReport;
@@ -215,7 +220,9 @@ const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed"
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
-const REVIEW_PAGE_CURSOR_STALLED: &str = "the provider repeated its file page cursor";
+const OPEN_REVIEWS_POISONED: &str = "open review registry is poisoned";
+const OPEN_REVIEWS_TABLE: &str = "open_reviews";
+const REVIEW_NOT_OPEN: &str = "review stream was never opened";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
 
@@ -931,6 +938,67 @@ struct DependencySource {
 struct RepositoryProviders {
     environment: Arc<ProviderEnvironment>,
     cache: Arc<store::StoreHandle>,
+    sync: Arc<PullRequestSyncCoordinator>,
+    open_reviews: Arc<OpenReviews>,
+}
+
+impl RepositoryProviders {
+    fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
+        self.open_reviews.keys()
+    }
+}
+
+#[derive(Default)]
+struct OpenReviews(Mutex<HashMap<PullRequestSnapshotKey, usize>>);
+
+impl OpenReviews {
+    fn keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
+        Ok(self.locked()?.keys().cloned().collect())
+    }
+
+    fn register(&self, key: PullRequestSnapshotKey) -> Result<()> {
+        *self.locked()?.entry(key).or_default() += 1;
+        Ok(())
+    }
+
+    fn release(&self, key: &PullRequestSnapshotKey) -> Result<bool> {
+        let mut open = self.locked()?;
+        let Some(count) = open.get_mut(key) else {
+            return Err(Error::RecordNotFound {
+                table: OPEN_REVIEWS_TABLE,
+                detail: REVIEW_NOT_OPEN.to_owned(),
+            });
+        };
+        *count -= 1;
+        let last = *count == 0;
+        if last {
+            open.remove(key);
+        }
+        Ok(last)
+    }
+
+    fn locked(&self) -> Result<std::sync::MutexGuard<'_, HashMap<PullRequestSnapshotKey, usize>>> {
+        self.0.lock().map_err(|_| Error::Validation { reason: OPEN_REVIEWS_POISONED.to_owned() })
+    }
+}
+
+struct OpenReviewEnforcer {
+    inner: StoreSnapshotBudgetEnforcer,
+    open_reviews: Arc<OpenReviews>,
+}
+
+impl SnapshotBudgetEnforcer for OpenReviewEnforcer {
+    fn enforce(&self, mut open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
+        Box::pin(async move {
+            open.extend(self.open_reviews.keys()?);
+            self.inner.enforce(open).await
+        })
+    }
+}
+
+pub struct ReviewStream {
+    pub key: PullRequestSnapshotKey,
+    pub events: broadcast::Receiver<SyncEvent>,
 }
 
 #[derive(Debug, Clone)]
@@ -1091,8 +1159,31 @@ impl RepositoryRuntime {
         mut self,
         environment: Arc<ProviderEnvironment>,
         cache: Arc<store::StoreHandle>,
+        app_data_dir: PathBuf,
     ) -> Self {
-        self.providers = Some(RepositoryProviders { environment, cache });
+        let open_reviews = Arc::<OpenReviews>::default();
+        let enforcer = Arc::new(OpenReviewEnforcer {
+            inner: StoreSnapshotBudgetEnforcer {
+                store: Arc::clone(environment.store()),
+                app_data_dir: app_data_dir.clone(),
+            },
+            open_reviews: Arc::clone(&open_reviews),
+        });
+        let sources = Arc::new(ProviderSnapshotSources {
+            provider: Arc::clone(environment.provider()),
+            store: Arc::clone(environment.store()),
+            app_data_dir,
+        });
+        let sync = PullRequestSyncCoordinator::new(
+            Arc::clone(environment.store()),
+            sources,
+            Arc::new(LedgerSyncBudget),
+            enforcer,
+            self.handle.clone(),
+            crate::theme::PULL_REQUEST_SYNC_CONCURRENCY,
+        );
+        sync.relay_store_changes();
+        self.providers = Some(RepositoryProviders { environment, cache, sync, open_reviews });
         self
     }
 
@@ -1121,8 +1212,19 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<PrPageResponse> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            load_repository_pull_requests_page(&providers?.environment, &repository, state, page)
-                .await
+            let providers = providers?;
+            let listed = load_repository_pull_requests_page(
+                &providers.environment,
+                &repository,
+                state,
+                page,
+            )
+            .await?;
+            if let Some(first) = listed.items.first() {
+                let observations = list_observations(&listed.items)?;
+                providers.sync.on_list_page(&first.provider_repository_id, &observations).await?;
+            }
+            Ok(listed)
         })
     }
 
@@ -1153,9 +1255,11 @@ impl RepositoryRuntime {
         let providers = self.providers();
         let scheduler = self.session.scheduler();
         run_on(&self.handle, async move {
+            let providers = providers?;
             resolve_outbox_operation(
-                &providers?.environment,
+                &providers.environment,
                 scheduler,
+                providers.open_review_keys()?,
                 &connection_id,
                 &repository_remote_id,
                 operation,
@@ -1182,8 +1286,10 @@ impl RepositoryRuntime {
         let providers = self.providers();
         let scheduler = self.session.scheduler();
         run_on(&self.handle, async move {
-            let environment = providers?.environment;
-            let syncer = provider_offline_syncer(scheduler, &environment)?;
+            let providers = providers?;
+            let environment = providers.environment.clone();
+            let syncer =
+                provider_offline_syncer(scheduler, &environment, providers.open_review_keys()?)?;
             take_offline_set(&environment, &syncer, set).await
         })
     }
@@ -1403,55 +1509,45 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn provider_review_remaining_files(
+    pub fn open_review_stream(
         &self,
         repository: ProviderRepository,
         number: u64,
-        expected_head: String,
-        first_cursor: String,
-        loaded: usize,
-        pages: mpsc::UnboundedSender<Vec<ProviderChangedFile>>,
-    ) -> RuntimeFuture<bool> {
+    ) -> RuntimeFuture<ReviewStream> {
         let providers = self.providers();
-        let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let environment = providers?.environment;
-            let github = pull_request_checkout::provider_kind(&session, &repository.connection_id)
-                .await?
-                == ProviderKind::GitHub;
-            let mut remaining = if github {
-                GITHUB_REVIEW_FILES_PAGE_CEILING.saturating_sub(loaded)
-            } else {
-                usize::MAX
-            };
-            let (connection, identity, _) = open_provider_review_impl(
-                environment.provider().as_ref(),
-                &repository,
-                number,
-                &expected_head,
-            )
-            .await?;
-            let mut cursor = first_cursor;
-            while remaining > 0 {
-                let page =
-                    connection.files(&identity, number, page_cursor(Some(cursor.clone()))?).await?;
-                let mut items = page.items;
-                items.truncate(remaining);
-                remaining -= items.len();
-                if pages.send(items).is_err() {
-                    return Ok(false);
-                }
-                match page.next_cursor {
-                    Some(next) if next != cursor => cursor = next,
-                    Some(_) => {
-                        return Err(Error::Validation {
-                            reason: REVIEW_PAGE_CURSOR_STALLED.to_owned(),
-                        });
-                    }
-                    None => return Ok(remaining == 0),
-                }
-            }
-            Ok(true)
+            let providers = providers?;
+            let events = providers.sync.subscribe();
+            let key = open_review_snapshot(&providers.environment, &repository, number).await?;
+            providers.open_reviews.register(key.clone())?;
+            providers.sync.prioritize(key.clone())?;
+            Ok(ReviewStream { key, events })
+        })
+    }
+
+    pub fn close_review_stream(&self, key: &PullRequestSnapshotKey) -> Result<()> {
+        let providers = self.providers()?;
+        if providers.open_reviews.release(key)? {
+            providers.sync.cancel(key)?;
+        }
+        Ok(())
+    }
+
+    pub fn subscribe_sync_events(&self) -> Option<broadcast::Receiver<SyncEvent>> {
+        self.providers.as_ref().map(|providers| providers.sync.subscribe())
+    }
+
+    pub fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
+        self.providers()?.open_review_keys()
+    }
+
+    pub fn review_snapshot_files(
+        &self,
+        key: PullRequestSnapshotKey,
+    ) -> RuntimeFuture<Vec<ProviderChangedFile>> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            providers?.environment.store().read_pull_request_snapshot_bodies(key).await
         })
     }
 

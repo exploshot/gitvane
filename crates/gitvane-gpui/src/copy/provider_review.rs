@@ -30,6 +30,7 @@ pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
+pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
 pub const REVIEW_EVENTS_FAILED: &str = "Could not load the pull request timeline";
@@ -211,3 +212,9 @@ pub const JOB_SAVING_REVIEW_ISSUE: &str = "Saving the issue link";
 pub const REVIEW_LINK_REPOSITORY: &str = "Link local repository";
 pub const REVIEW_REANALYZE: &str = "Reanalyze";
 pub const REVIEW_DRAFTS_SAVED: &str = "Saved";
+
+pub const REVIEW_SYNC_RATE_LIMITED: &str =
+    "The provider is rate limiting requests; review sync resumes automatically";
+pub const REVIEW_SYNC_OFFLINE: &str = "The provider is unreachable; showing the cached review";
+pub const REVIEW_SYNC_SAAS_DOWN: &str = "The GitVane service is unreachable; team sync is paused";
+pub const REVIEW_SYNC_SAAS_DISABLED: &str = "Team sync is disabled for this workspace";

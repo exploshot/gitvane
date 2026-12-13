@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use gpui::HighlightStyle;
 use gpui_base::input::{HighlightStyleResolver, Rope};
@@ -12,7 +13,7 @@ use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
 use crate::theme;
 
 const LINE_BYTES_LIMIT: usize = 4096;
-const WORD_TOKENS_LIMIT: usize = 256;
+const LINE_TOKENS_LIMIT: usize = 256;
 const REPLACEMENT_LINES_LIMIT: usize = 32;
 
 pub type SyntaxLanguage = &'static str;
@@ -131,6 +132,7 @@ impl SideSyntax {
         if self.text.len() > theme::SYNTAX_SIDE_BYTES_LIMIT {
             return plain();
         }
+        let started = Instant::now();
         HIGHLIGHTERS.with_borrow_mut(|cache| {
             let highlighter =
                 cache.entry(self.language).or_insert_with(|| SyntaxHighlighter::new(self.language));
@@ -139,12 +141,18 @@ impl SideSyntax {
                 &Rope::from_str(&self.text),
                 Some(theme::SYNTAX_PARSE_BUDGET),
             ) {
+                cache.remove(self.language);
                 return plain();
             }
             self.lines
                 .iter()
                 .map(|line| {
-                    highlighter
+                    if line.len() > LINE_BYTES_LIMIT
+                        || started.elapsed() > theme::SYNTAX_PARSE_BUDGET
+                    {
+                        return Vec::new();
+                    }
+                    let mut ranges: Vec<SyntaxRange> = highlighter
                         .styles(line, &KindResolver)
                         .into_iter()
                         .filter_map(|(range, style)| {
@@ -153,7 +161,10 @@ impl SideSyntax {
                                 kind: SyntaxKind::of_mark(&style)?,
                             })
                         })
-                        .collect()
+                        .take(LINE_TOKENS_LIMIT)
+                        .collect();
+                    ranges.sort_by_key(|entry| entry.range.start);
+                    ranges
                 })
                 .collect()
         })
@@ -163,12 +174,23 @@ impl SideSyntax {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Emphasis {
     side: Option<(Arc<SideSyntax>, usize)>,
+    old_side: Option<(Arc<SideSyntax>, usize)>,
     pub changed: Option<Range<usize>>,
+    runs: OnceLock<Vec<TextRun>>,
 }
 
 impl Emphasis {
     pub fn with_changed(self, changed: Option<Range<usize>>) -> Self {
-        Self { changed, ..self }
+        Self { changed, runs: OnceLock::new(), ..self }
+    }
+
+    pub fn on_old_side(&self) -> Self {
+        Self {
+            side: self.old_side.clone().or_else(|| self.side.clone()),
+            old_side: None,
+            changed: self.changed.clone(),
+            runs: OnceLock::new(),
+        }
     }
 
     pub fn syntax(&self) -> &[SyntaxRange] {
@@ -199,22 +221,22 @@ pub fn syntax_emphases(
     lines
         .iter()
         .map(|line| {
-            let side = match line.origin {
+            let (side, old_side) = match line.origin {
                 DiffLineOrigin::Deletion => {
                     old += 1;
-                    (Arc::clone(&removed), old - 1)
+                    (Some((Arc::clone(&removed), old - 1)), None)
                 }
                 DiffLineOrigin::Addition => {
                     new += 1;
-                    (Arc::clone(&added), new - 1)
+                    (Some((Arc::clone(&added), new - 1)), None)
                 }
                 DiffLineOrigin::Context => {
                     old += 1;
                     new += 1;
-                    (Arc::clone(&added), new - 1)
+                    (Some((Arc::clone(&added), new - 1)), Some((Arc::clone(&removed), old - 1)))
                 }
             };
-            Emphasis { side: Some(side), changed: None }
+            Emphasis { side, old_side, ..Emphasis::default() }
         })
         .collect()
 }
@@ -247,7 +269,7 @@ fn word_tokens(text: &str) -> Option<Vec<Range<usize>>> {
     let mut tokens = Vec::new();
     let mut cursor = 0;
     while let Some(character) = first_char(text, cursor) {
-        if tokens.len() == WORD_TOKENS_LIMIT {
+        if tokens.len() == LINE_TOKENS_LIMIT {
             return None;
         }
         let same: fn(char) -> bool = if is_word_part(character) {
@@ -322,7 +344,11 @@ pub fn word_emphasis(hunk: &DiffHunk) -> Vec<Option<Range<usize>>> {
     emphasis
 }
 
-pub fn text_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
+pub fn text_runs<'a>(text: &str, emphasis: &'a Emphasis) -> &'a [TextRun] {
+    emphasis.runs.get_or_init(|| compute_runs(text, emphasis))
+}
+
+fn compute_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
     let syntax = emphasis.syntax();
     let mut bounds = vec![0, text.len()];
     let ranges = syntax.iter().map(|entry| &entry.range).chain(emphasis.changed.as_ref());
@@ -332,11 +358,14 @@ pub fn text_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
     }
     bounds.sort_unstable();
     bounds.dedup();
+    let mut from = 0;
     bounds
         .windows(2)
         .map(|pair| {
             let range = pair[0]..pair[1];
-            let token = syntax
+            from +=
+                syntax[from..].iter().take_while(|entry| entry.range.end <= range.start).count();
+            let token = syntax[from..]
                 .iter()
                 .find(|entry| entry.range.start <= range.start && entry.range.end >= range.end);
             let changed = emphasis

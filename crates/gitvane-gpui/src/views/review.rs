@@ -48,7 +48,7 @@ use crate::model::{
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, sync_outcome, thread_slot,
 };
-use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
+use crate::model::{CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
     hovercard_host, keyed_hover, preview_runtime_hovercard,
@@ -169,7 +169,7 @@ pub struct ReviewView {
     mode: ReviewMode,
     constellation: ConstellationSession,
     card_range: LineRange,
-    card_hunks: HashMap<usize, Vec<DiffLine>>,
+    card_hunks: HashMap<usize, CardHunk>,
     constellation_generation: u64,
     constellation_clock: Option<StartupClock>,
     constellation_head: Option<String>,
@@ -3408,7 +3408,8 @@ impl Render for ReviewView {
             })
         };
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
-        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<DiffLine>>) = self
+        let mut held = std::mem::take(&mut self.card_hunks);
+        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, CardHunk>) = self
             .constellation
             .constellation()
             .map(|constellation| {
@@ -3436,7 +3437,11 @@ impl Render for ReviewView {
                                 && self.model.marks().progress(&node.nodes).complete(),
                             first_note_row,
                         };
-                        Some(((unit, rows), (unit, lines)))
+                        let hunk = match held.remove(&unit) {
+                            Some(hunk) if hunk.lines == lines => hunk,
+                            _ => CardHunk::new(&node.path, lines),
+                        };
+                        Some(((unit, rows), (unit, hunk)))
                     })
                     .collect::<Vec<_>>()
             })
@@ -3451,7 +3456,7 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
-                    hunks: &|unit: usize| self.card_hunks.get(&unit).map(Vec::as_slice),
+                    hunks: &|unit: usize| self.card_hunks.get(&unit),
                     review: &|unit: &WalkUnit| self.card_review(unit),
                     commenting: self.drafts.can_comment(),
                 },
@@ -3578,14 +3583,14 @@ impl Render for ReviewView {
 
 struct CardLines<'a> {
     constellation: &'a ConstellationSession,
-    hunks: &'a HashMap<usize, Vec<DiffLine>>,
+    hunks: &'a HashMap<usize, CardHunk>,
 }
 
 impl RangeSource for CardLines<'_> {
     fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
         let node = self.constellation.constellation()?.nodes().get(anchor.file)?;
-        let lines = self.hunks.get(&anchor.file)?;
-        Some((node.path.as_str(), Cow::Borrowed(lines.as_slice())))
+        let hunk = self.hunks.get(&anchor.file)?;
+        Some((node.path.as_str(), Cow::Borrowed(hunk.lines.as_slice())))
     }
 }
 

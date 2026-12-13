@@ -462,6 +462,11 @@ fn line_view(
     }
 }
 
+fn split_context(view: DiffLineView) -> DiffRow {
+    let old = DiffLineView { emphasis: view.emphasis.on_old_side(), ..view.clone() };
+    DiffRow::Split { old: Some(old), new: Some(view) }
+}
+
 fn flush_pairs(
     rows: &mut Vec<DiffRow>,
     removed: &mut Vec<DiffLineView>,
@@ -536,7 +541,7 @@ fn push_split(
         match entry.origin {
             DiffLineOrigin::Context => {
                 flush_pairs(rows, &mut removed, &mut added);
-                rows.push(DiffRow::Split { old: Some(view.clone()), new: Some(view) });
+                rows.push(split_context(view));
             }
             DiffLineOrigin::Deletion => removed.push(view),
             DiffLineOrigin::Addition => added.push(view),
@@ -560,9 +565,7 @@ fn push_context(
                 let view = line_view(file, line, None, &emphasis);
                 match layout {
                     DiffLayout::Unified => DiffRow::Unified(view),
-                    DiffLayout::Split => {
-                        DiffRow::Split { old: Some(view.clone()), new: Some(view) }
-                    }
+                    DiffLayout::Split => split_context(view),
                 }
             }),
     );

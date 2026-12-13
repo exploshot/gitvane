@@ -8,7 +8,6 @@ use gpui::{
 use gpui_base::{InteractiveElementExt as _, v_flex};
 use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
-use shared_types::DiffLine;
 
 use crate::atoms::{
     IconName, RangeAction, TooltipExt, hover_wash, icon, range_background, ranged,
@@ -21,8 +20,8 @@ use crate::element_ids::{
     constellation_title_id,
 };
 use crate::model::{
-    CARD_GUTTERS, CardEdge, CardNote, CardThread, DetailLevel, FoldView, LineAnchor, LineRange,
-    NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text, syntax_emphases, syntax_language,
+    CARD_GUTTERS, CardEdge, CardHunk, CardNote, CardThread, DetailLevel, FoldView, LineAnchor,
+    LineRange, NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text,
 };
 use crate::molecules::{ThreadAction, icon_label, inline_thread, review_mark_toggle};
 use crate::theme::{self, ThemeStyle};
@@ -65,7 +64,7 @@ pub struct ConstellationCard<'a> {
     pub selected: bool,
     pub rect: Rect,
     pub fold: Option<CardFold>,
-    pub lines: Option<&'a [DiffLine]>,
+    pub lines: Option<&'a CardHunk>,
     pub folded: bool,
     pub hunk_open: bool,
     pub actions: CardActions,
@@ -134,12 +133,11 @@ fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement 
         .into_any_element()
 }
 
-fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
+fn diff_block(props: &ConstellationCard<'_>, hunk: &CardHunk) -> Div {
+    let lines = &hunk.lines;
+    let emphases = &hunk.emphases;
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
     let shown_lines = &lines[..shown];
-    let emphases = syntax_emphases(syntax_language(&props.node.path), shown_lines, |line| {
-        diff_text(&line.content)
-    });
     let anchor = |note_line: i64| {
         shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note_line))
     };

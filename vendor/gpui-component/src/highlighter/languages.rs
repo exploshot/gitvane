@@ -542,7 +542,7 @@ impl Language {
             #[cfg(feature = "tree-sitter-tsx")]
             Self::Tsx => (
                 tree_sitter_typescript::LANGUAGE_TSX,
-                tree_sitter_typescript::HIGHLIGHTS_QUERY,
+                include_str!("languages/typescript/highlights.scm"),
                 "",
                 tree_sitter_typescript::LOCALS_QUERY,
             ),

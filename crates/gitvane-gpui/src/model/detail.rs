@@ -18,6 +18,11 @@ use crate::copy;
 use crate::theme;
 
 const INITIALS_LENGTH: usize = 2;
+const BULLET_MARKERS: [&str; 2] = ["- ", "* "];
+const CODE_FENCES: [&str; 2] = ["```", "~~~"];
+const QUOTE_MARKER: &str = ">";
+const TRAILER_SEPARATOR: &str = ": ";
+const ORDERED_MARKER_SUFFIX: &str = ". ";
 
 #[derive(Debug, Clone)]
 pub struct CommitHeader {
@@ -31,12 +36,52 @@ pub struct CommitHeader {
     pub parents: Vec<String>,
 }
 
+fn is_list_item(line: &str) -> bool {
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    BULLET_MARKERS.iter().any(|marker| line.starts_with(marker))
+        || (digits > 0 && line[digits..].starts_with(ORDERED_MARKER_SUFFIX))
+}
+
+fn is_trailer(line: &str) -> bool {
+    line.split_once(TRAILER_SEPARATOR).is_some_and(|(key, _)| {
+        !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn is_prose(line: &str, trailers: bool) -> bool {
+    !line.trim().is_empty()
+        && !line.starts_with([' ', '\t'])
+        && !line.starts_with(QUOTE_MARKER)
+        && !is_list_item(line)
+        && !(trailers && is_trailer(line))
+}
+
+pub fn reflow_message(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut fenced = false;
+    let mut joinable = false;
+    let lines: Vec<&str> = body.lines().collect();
+    let trailer_start =
+        lines.iter().rposition(|line| line.trim().is_empty()).map_or(0, |at| at + 1);
+    for (index, line) in lines.into_iter().enumerate() {
+        let fence = CODE_FENCES.iter().any(|fence| line.trim_start().starts_with(fence));
+        let prose = !fenced && !fence && is_prose(line, index >= trailer_start);
+        if index > 0 {
+            out.push(if prose && joinable { ' ' } else { '\n' });
+        }
+        out.push_str(if prose { line.trim_end() } else { line });
+        joinable = prose;
+        fenced ^= fence;
+    }
+    out
+}
+
 pub fn trimmed_body(node: &CommitNode) -> Option<SharedString> {
     node.body
         .as_deref()
         .map(str::trim)
         .filter(|body| !body.is_empty())
-        .map(|body| SharedString::from(body.to_owned()))
+        .map(|body| SharedString::from(reflow_message(body)))
 }
 
 pub fn initials(name: &str) -> String {

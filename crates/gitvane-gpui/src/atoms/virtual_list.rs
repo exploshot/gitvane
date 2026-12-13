@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui::{AnyElement, Div, ElementId, ScrollHandle, Stateful, point, px};
 
 use crate::atoms::flow_list::{flow_list, flow_window};
-use crate::model::{RowHeights, scroll_into_view};
+use crate::model::{RowHeights, reveal_span};
 use crate::theme;
 
 pub fn visible_rows(row_px: f32, offset_px: f32, viewport_px: f32, total: usize) -> Range<usize> {
@@ -26,9 +26,14 @@ pub fn scrolled_rows(handle: &ScrollHandle, total: usize, row_px: f32) -> Range<
 }
 
 pub fn reveal_row(handle: &ScrollHandle, index: usize, row_px: f32) {
+    reveal_row_after(handle, index, row_px, 0.0);
+}
+
+pub fn reveal_row_after(handle: &ScrollHandle, index: usize, row_px: f32, leading_px: f32) {
     let viewport = f32::from(handle.bounds().size.height);
     let offset = -f32::from(handle.offset().y);
-    let target = scroll_into_view(index, row_px, viewport, offset);
+    let top = leading_px + index as f32 * row_px;
+    let target = reveal_span(top, row_px, viewport, offset);
     handle.set_offset(point(px(0.0), px(-target)));
 }
 

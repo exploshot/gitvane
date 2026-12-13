@@ -8,17 +8,18 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ClickHandler, IconName, SurfaceVariant, icon, muted_text, press, press_if, scrolled_rows,
-    surface, text_action, virtual_list,
+    ClickHandler, IconName, SurfaceVariant, flow_leading_px, flow_rows, flow_window_after, icon,
+    muted_text, press, press_if, scrollbar_frame, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     DETAIL_EMPTY_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR, DETAIL_LIST_ID, DETAIL_LIST_SELECTOR,
-    DETAIL_MISSING_SHA_SELECTOR, DETAIL_SUMMARY_SELECTOR, DETAIL_TOOLBAR_SELECTOR,
-    DETAIL_VIEW_TOGGLE_ID, INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID, detail_directory_id,
-    detail_directory_selector, detail_file_id, detail_file_selector,
+    DETAIL_MISSING_SHA_SELECTOR, DETAIL_SCROLL_ID, DETAIL_SUMMARY_SELECTOR,
+    DETAIL_TOOLBAR_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID,
+    SCROLL_FRAME_SUFFIX, detail_directory_id, detail_directory_selector, detail_file_id,
+    detail_file_selector,
 };
-use crate::model::{DetailModel, DetailRow, DetailStatus, SplitLayout, Unavailable};
+use crate::model::{DetailModel, DetailRow, DetailStatus, RowHeights, SplitLayout, Unavailable};
 use crate::molecules::{
     CommitHeaderProps, HashAction, IssueHover, IssueOpen, RowContext, changed_file_row,
     commit_header, directory_row, empty_state, panel_header, stat_summary, untitled_panel_header,
@@ -149,14 +150,17 @@ fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
         return notice(copy::DETAIL_NO_FILES, None);
     }
     let total = model.row_count();
-    let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
+    let heights = RowHeights::uniform(total, theme::COMMIT_ROW_HEIGHT_PX);
+    let leading = flow_leading_px(props.scroll, theme::DETAIL_LIST_CHILD_INDEX);
+    let window = flow_window_after(props.scroll, &heights, leading);
     let rows = model
         .visible_rows(window.clone())
         .into_iter()
         .enumerate()
         .map(|(offset, row)| detail_row(model, window.start + offset, row, actions))
         .collect();
-    virtual_list(DETAIL_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
+    flow_rows(&heights, window, rows)
+        .id(DETAIL_LIST_ID)
         .debug_selector(|| DETAIL_LIST_SELECTOR.to_owned())
         .into_any_element()
 }
@@ -198,15 +202,6 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .child(toolbar)
 }
 
-fn files(props: &CommitDetail, actions: &DetailActions) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .child(files_header(props, &actions.on_intent))
-        .child(file_list(props, actions))
-}
-
 pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
     let body = match props.model.status() {
         DetailStatus::Idle => clock_notice(copy::DETAIL_IDLE, None, None),
@@ -217,22 +212,27 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
             props.model.missing_sha(),
         ),
         DetailStatus::Unavailable(reason) => notice(reason.line(), Some(reason.detail())),
-        DetailStatus::Ready => v_flex()
-            .flex_1()
-            .min_h_0()
-            .children(props.model.header().map(|header| {
-                commit_header(&CommitHeaderProps {
-                    header,
-                    copied: props.model.copied(),
-                    on_reveal: &hash_action(&actions.on_intent, DetailIntent::Navigate),
-                    on_copy: &hash_action(&actions.on_intent, DetailIntent::CopyHash),
-                    issue_binding: props.issue_binding,
-                    on_issue: &actions.on_issue,
-                    on_issue_hover: &actions.on_issue_hover,
-                })
-            }))
-            .child(files(props, actions))
-            .into_any_element(),
+        DetailStatus::Ready => scrollbar_frame(
+            DETAIL_SCROLL_ID,
+            props.scroll,
+            v_flex()
+                .min_w_0()
+                .id((DETAIL_SCROLL_ID, SCROLL_FRAME_SUFFIX))
+                .children(props.model.header().map(|header| {
+                    commit_header(&CommitHeaderProps {
+                        header,
+                        copied: props.model.copied(),
+                        on_reveal: &hash_action(&actions.on_intent, DetailIntent::Navigate),
+                        on_copy: &hash_action(&actions.on_intent, DetailIntent::CopyHash),
+                        issue_binding: props.issue_binding,
+                        on_issue: &actions.on_issue,
+                        on_issue_hover: &actions.on_issue_hover,
+                    })
+                }))
+                .child(files_header(props, &actions.on_intent))
+                .child(file_list(props, actions)),
+        )
+        .into_any_element(),
     };
     inspector_panel(props.layout, copy::DETAIL_TITLE, &actions.on_intent, body)
 }

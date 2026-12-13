@@ -197,7 +197,6 @@ pub use command_palette::{
 pub use comment_body::{BodySegment, anchor_segments, body_segments, suggestion_block};
 pub use commit_card::{
     CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, near_end, reveal_span,
-    scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use compare_files::{CompareFiles, RangeSummary};
@@ -250,7 +249,7 @@ pub use dependency_policy_form::{
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
-    StatCells, StatsTruncation, StatusCode, Unavailable, initials,
+    StatCells, StatsTruncation, StatusCode, Unavailable, initials, reflow_message,
 };
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,

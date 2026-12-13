@@ -795,6 +795,7 @@ pub const DIFF_LESS_ALL_ID: &str = "diff-less-context";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const DETAIL_LIST_ID: &str = "detail-list";
+pub const DETAIL_SCROLL_ID: &str = "detail-scroll";
 pub const DETAIL_LIST_SELECTOR: &str = "detail-list";
 pub const DETAIL_EMPTY_SELECTOR: &str = "detail-empty";
 pub const DETAIL_HEADER_SELECTOR: &str = "detail-header";

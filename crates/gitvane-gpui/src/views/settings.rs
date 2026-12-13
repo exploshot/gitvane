@@ -76,6 +76,25 @@ pub(super) fn report_to(
     messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
 }
 
+pub(super) fn report_row_failures(
+    messages: &Entity<MessageCentre>,
+    rows: &[ManagedRow],
+    cx: &mut App,
+) {
+    for (row, (summary, detail)) in rows.iter().filter_map(|row| Some((row, row.failure.as_ref()?)))
+    {
+        report_to(
+            messages,
+            copy::MANAGED_LOAD_GROUP,
+            MessageKind::SettingsFailed,
+            Some(row.id.clone()),
+            summary,
+            detail.clone(),
+            cx,
+        );
+    }
+}
+
 fn load_state(
     store: &SqlStore,
     messages: &Entity<MessageCentre>,
@@ -368,19 +387,7 @@ impl SettingsView {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
                     });
-                    for (row, (summary, detail)) in
-                        rows.iter().filter_map(|row| Some((row, row.failure.as_ref()?)))
-                    {
-                        report_to(
-                            &view.messages,
-                            copy::MANAGED_LOAD_GROUP,
-                            MessageKind::SettingsFailed,
-                            Some(row.id.clone()),
-                            summary,
-                            detail.clone(),
-                            cx,
-                        );
-                    }
+                    report_row_failures(&view.messages, &rows, cx);
                     match tracker_outcome {
                         Some(Ok(tracker_rows)) => rows.extend(tracker_rows),
                         Some(Err(error)) if view.managed_page() == Some(page) => report_to(

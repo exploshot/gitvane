@@ -1,7 +1,7 @@
 use agents::{
     CredentialPublication, CredentialPublicationHooks, LoginEmail, read_selected_cli_credential,
     replace_selected_cli_credential_with_hooks_for_test,
-    replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe, vendor_sign_in,
+    replace_selected_cli_credential_with_interleaving_for_test, vendor_sign_in,
 };
 use shared_errors::{CredentialSettlementCause, Error};
 use shared_types::account_registry::AccountToolKind;
@@ -54,7 +54,7 @@ fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
 }
 
 fn inspect(tool: AccountToolKind, root: &Path, profile: &Path) -> shared_errors::Result<bool> {
-    vendor_auth_probe(tool, root, profile)
+    vendor_sign_in(tool, root, profile).map(|sign_in| sign_in.signed_in)
 }
 
 #[test]
@@ -1077,6 +1077,7 @@ fn signed_in_account_email_is_typed_and_never_changes_sign_in() {
     const LOGIN_EMAIL: &str = "person@example.com";
     const OVERSIZED_EMAIL_BYTES: usize = 300;
     const ESCAPE_EMAIL: &str = "person@exam\u{1b}[31mple.com";
+    const BIDI_EMAIL: &str = "person@exam\u{202e}ple.com";
     let (_directory, root, profile) = profile();
     let codex_file = profile.join(CODEX_CREDENTIAL_FILE);
     let claude_file = profile.join(".claude.json");
@@ -1095,7 +1096,8 @@ fn signed_in_account_email_is_typed_and_never_changes_sign_in() {
         assert_eq!(sign_in_email(tool, &root, &profile), LoginEmail::Known(LOGIN_EMAIL.to_owned()));
     }
     let oversized = format!("{}@example.com", "a".repeat(OVERSIZED_EMAIL_BYTES));
-    for rejected in [oversized.as_str(), ESCAPE_EMAIL, "no-at-sign", "two@@example.com"] {
+    for rejected in [oversized.as_str(), ESCAPE_EMAIL, BIDI_EMAIL, "no-at-sign", "two@@example.com"]
+    {
         std::fs::write(
             &codex_file,
             codex_credential(&encode_claims(serde_json::json!({ "email": rejected }))),

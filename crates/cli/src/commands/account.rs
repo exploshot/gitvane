@@ -40,6 +40,7 @@ pub fn provider_map_output(
     )
 }
 
+const LOGIN_EMAIL_UNREADABLE: &str = "login email unreadable";
 const TOKEN_ENV_MISSING: &str = "provider token environment variable is unavailable";
 const TRUSTED_ROOT_OPERATION: &str = "read_provider_trusted_root";
 const TRUSTED_ROOT_TOO_LARGE: &str = "provider trusted root exceeds its size limit";
@@ -222,8 +223,10 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                         gitvane_core::model_providers::LoginEmail::Known(email) => {
                             format!("  {email}")
                         }
-                        gitvane_core::model_providers::LoginEmail::Absent
-                        | gitvane_core::model_providers::LoginEmail::Unreadable => String::new(),
+                        gitvane_core::model_providers::LoginEmail::Unreadable => {
+                            format!("  {LOGIN_EMAIL_UNREADABLE}")
+                        }
+                        gitvane_core::model_providers::LoginEmail::Absent => String::new(),
                     };
                     format!(
                         "{}  {}  {:?}{}\n",

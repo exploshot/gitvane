@@ -107,6 +107,14 @@ fn read_credential_snapshot(
     directory: &File,
     name: &OsStr,
 ) -> Result<Option<(FileIdentity, Vec<u8>)>> {
+    let snapshot = read_file_snapshot(directory, name)?;
+    if let Some((_, bytes)) = &snapshot {
+        validate_credential(bytes)?;
+    }
+    Ok(snapshot)
+}
+
+fn read_file_snapshot(directory: &File, name: &OsStr) -> Result<Option<(FileIdentity, Vec<u8>)>> {
     let mut credential = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(credential) => File::from(credential),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -127,7 +135,6 @@ fn read_credential_snapshot(
     if bytes.len() as u64 > CREDENTIAL_BYTE_CAP {
         return Err(unavailable());
     }
-    validate_credential(&bytes)?;
     Ok(Some((FileIdentity::of(&metadata), bytes)))
 }
 
@@ -849,14 +856,6 @@ fn replace_selected_cli_credential_with_hooks(
     }
 }
 
-pub fn vendor_auth_probe(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-) -> Result<bool> {
-    read_credential(tool, profile_root, profile).map(|credential| credential.is_some())
-}
-
 pub fn read_selected_cli_credential(
     tool: AccountToolKind,
     profile_root: &Path,
@@ -893,7 +892,9 @@ fn text_at<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
 
 fn plausible_email(email: &str) -> bool {
     email.len() <= MAX_LOGIN_EMAIL_BYTES
-        && !email.chars().any(|character| character.is_control() || character.is_whitespace())
+        && email
+            .chars()
+            .all(|character| character.is_alphanumeric() || character.is_ascii_punctuation())
         && email.split_once('@').is_some_and(|(local, domain)| {
             !local.is_empty() && !domain.is_empty() && !domain.contains('@')
         })
@@ -921,16 +922,14 @@ fn codex_email(credential: &[u8]) -> Result<Option<String>> {
     Ok(text_at(&claims, CODEX_EMAIL_KEY).map(str::to_owned))
 }
 
-fn claude_email(profile_root: &Path, profile: &Path) -> Result<Option<String>> {
-    if profile.parent() != Some(profile_root) {
-        return Err(unavailable());
-    }
-    let directory = open_directory(profile)?;
-    let Some((_, bytes)) = read_credential_snapshot(&directory, OsStr::new(CLAUDE_ACCOUNT_FILE))?
-    else {
+fn claude_email(directory: &File) -> Result<Option<String>> {
+    let Some((_, bytes)) = read_file_snapshot(directory, OsStr::new(CLAUDE_ACCOUNT_FILE))? else {
         return Ok(None);
     };
     let account: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    if !account.is_object() {
+        return Err(unavailable());
+    }
     Ok(account
         .get(CLAUDE_ACCOUNT_KEY)
         .and_then(|account| text_at(account, CLAUDE_EMAIL_KEY))
@@ -942,12 +941,16 @@ pub fn vendor_sign_in(
     profile_root: &Path,
     profile: &Path,
 ) -> Result<VendorSignIn> {
-    let Some(credential) = read_credential(tool, profile_root, profile)? else {
+    if profile.parent() != Some(profile_root) {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    let Some(credential) = read_credential_in_directory(&directory, credential_name(tool))? else {
         return Ok(VendorSignIn { signed_in: false, email: LoginEmail::Absent });
     };
     let email = classify(match tool {
         AccountToolKind::Codex => codex_email(&credential),
-        AccountToolKind::ClaudeCode => claude_email(profile_root, profile),
+        AccountToolKind::ClaudeCode => claude_email(&directory),
     });
     Ok(VendorSignIn { signed_in: true, email })
 }

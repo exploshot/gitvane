@@ -19,10 +19,10 @@ use crate::element_ids::{
     DEPENDENCIES_REF_FILTER_ID, DEPENDENCIES_SEARCH_ID, DEPENDENCIES_TABLE_ID,
     DEPENDENCY_POLICY_FORM_ID, KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP,
 };
-use crate::messages::{MessageKind, MessageSeverity};
+use crate::messages::MessageKind;
 use crate::model::{
-    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, Notice,
-    RefSide, RepositorySubview, day_label, epoch_day, read_omission,
+    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, RefSide,
+    RepositorySubview, day_label, epoch_day, read_notices,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
@@ -33,22 +33,6 @@ use crate::theme;
 
 const DEPENDENCY_NOTICE_GROUP: &str = "repository-dependency-notice";
 const DEPENDENCY_PARTIAL_GROUP: &str = "repository-dependency-partial";
-
-fn warning(summary: &str, detail: Vec<String>) -> Notice {
-    Notice { severity: MessageSeverity::Warning, summary: summary.to_owned(), detail }
-}
-
-fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
-    let lockfile = (!read.notices.is_empty()).then(|| {
-        warning(
-            copy::DEPENDENCY_LOCKFILE_NOTICE,
-            read.notices.iter().map(copy::dependency_notice_line).collect(),
-        )
-    });
-    let omission = read_omission(read)
-        .map(|text| warning(copy::DEPENDENCY_OMISSION_NOTICE, vec![text.to_owned()]));
-    lockfile.into_iter().chain(omission).collect()
-}
 
 impl RepositoryView {
     pub(super) fn load_dependency_inventory(&mut self, cx: &mut Context<Self>) {

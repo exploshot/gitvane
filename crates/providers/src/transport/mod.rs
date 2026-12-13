@@ -1038,8 +1038,14 @@ impl ApiClient {
             let page = self.github_file_page(&endpoint, &url, visited_pages).await?;
             return Ok(ConditionalFetch::Fresh { value: page, validator: None });
         }
-        self.supplied_exchange(&url, validator).await?.try_map(|response| {
+        let fetched = self.supplied_exchange(&url, validator).await?.try_map(|response| {
             self.page_from_response(&endpoint, &url, &response, None, visited_pages)
+        })?;
+        Ok(match fetched {
+            ConditionalFetch::Fresh { value, .. } if value.next.is_some() => {
+                ConditionalFetch::Fresh { value, validator: None }
+            }
+            other => other,
         })
     }
 

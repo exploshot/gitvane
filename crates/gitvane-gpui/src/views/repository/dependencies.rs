@@ -96,8 +96,7 @@ impl RepositoryView {
         let Some(load) = self.dependencies_mut(slot).begin(&changed) else {
             return;
         };
-        let reading =
-            self.runtime.dependency_summary(self.path.clone(), load.head, load.base, load.paths);
+        let reading = self.runtime.dependency_summary(self.path.clone(), load.head, load.paths);
         let generation = load.generation;
         self.spawn_tracked(
             copy::JOB_LOADING_DEPENDENCIES,

@@ -576,6 +576,10 @@ impl GraphModel {
         self.can_page_before() && (near_top || !query.trim().is_empty())
     }
 
+    pub fn admits(&self, generation: u64) -> bool {
+        self.gate.admits(generation)
+    }
+
     pub fn apply(&mut self, generation: u64, outcome: Result<GraphPage>) -> PageEffect {
         if !self.gate.admits(generation) {
             return PageEffect::Stale;

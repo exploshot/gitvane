@@ -2709,14 +2709,18 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
-    pub fn graph_page(
+    pub fn graph_page_with_baseline(
         &self,
         path: PathBuf,
         request: PageRequest,
         clock: Option<StartupClock>,
-    ) -> RuntimeFuture<GraphPage> {
+    ) -> RuntimeFuture<(GraphPage, Option<Listing<Vec<Worktree>>>)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let baseline = match request.cursor {
+                None => Some(read_worktree_listing(&session, &path).await),
+                Some(_) => None,
+            };
             let read = |operation: ReadOperation| {
                 let name = operation.command_name();
                 let loading = session.load(path.clone(), operation);
@@ -2735,11 +2739,11 @@ impl RepositoryRuntime {
                 request.pinned_sha.as_deref(),
                 request.seed_filter.as_ref(),
             )
-            .await;
+            .await?;
             if let Some(clock) = clock {
                 clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
             }
-            page
+            Ok((page, baseline))
         })
     }
 

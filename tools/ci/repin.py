@@ -30,6 +30,7 @@ APPLE_OS = 'darwin'
 platform = dict(DEFAULT_PLATFORM)
 PIN_NAMES = ('CONSOLIDATED_TESTS', 'MACOS_CONSOLIDATED_TESTS', 'ADDITIONAL_TESTS', 'FEATURE_TESTS', 'MACOS_FEATURE_TESTS', 'EXPECTED_NAME_DIGESTS', 'MACOS_NAME_DIGESTS', 'FILTERED_TESTS', 'TOOLS_CI_TEST_COUNT', 'TOOLS_CI_TEST_DIGEST', 'RESTORED_COMMIT_ROW_TESTS')
 REQUIRED_ADDITIONAL_TARGETS = (
+    ('gitvane-core', 'jira_triage'),
     ('gitvane-core', 'review_analysis'),
     ('review-analysis', 'ordering'),
     ('agents', 'conflict_delivery'),

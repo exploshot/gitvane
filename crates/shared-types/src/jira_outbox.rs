@@ -12,14 +12,19 @@ pub enum JiraField {
 impl JiraField {
     pub fn current(self, issue: &TrackerIssuePreview) -> String {
         match self {
-            Self::Priority => issue.priority.as_ref().map(|field| field.name.clone()),
-            Self::Assignee => issue.assignees.first().map(|person| person.login.clone()),
-            Self::Status => issue.state.as_ref().map(|field| field.name.clone()),
+            Self::Priority => {
+                issue.priority.as_ref().map_or_else(String::new, |field| field.name.clone())
+            }
+            Self::Assignee => {
+                issue.assignees.first().map_or_else(String::new, |person| person.login.clone())
+            }
+            Self::Status => {
+                issue.state.as_ref().map_or_else(String::new, |field| field.name.clone())
+            }
             Self::Comment => {
-                Some(issue.updated_at_millis.map_or_else(String::new, |stamp| stamp.to_string()))
+                issue.updated_at_millis.map_or_else(String::new, |stamp| stamp.to_string())
             }
         }
-        .map_or_else(String::new, |text| text)
     }
 }
 

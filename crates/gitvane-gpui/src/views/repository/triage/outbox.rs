@@ -4,7 +4,7 @@ use shared_types::jira_outbox::{JiraEntry, JiraField, JiraQueueAction};
 use shared_types::outbox::{OutboxConflictReason, OutboxState};
 
 use super::{Editor, RepositoryView};
-use crate::atoms::{muted_text, secondary_button};
+use crate::atoms::{ScrollRegion, muted_text, secondary_button};
 use crate::{copy, theme};
 
 fn attention(entry: &JiraEntry) -> bool {
@@ -222,9 +222,8 @@ impl RepositoryView {
         });
         div().child(
             v_flex()
-                .id("jira-queue-list")
                 .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
+                .scroll_y_fit("jira-queue-list")
                 .children(rows),
         )
     }

@@ -1,6 +1,6 @@
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
-use crate::atoms::{IconName, icon, markdown_text, press};
+use crate::atoms::{IconName, ScrollRegion, icon, markdown_text, press};
 use crate::atoms::{
     muted_text, reveal_row, scroll_column, scrolled_rows, scrolled_top, secondary_button,
     section_title, virtual_list,
@@ -852,9 +852,8 @@ impl RepositoryView {
             );
             let menu = (filters.open == Some(facet)).then(|| {
                 let mut options = v_flex()
-                    .id("triage-options")
                     .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-                    .overflow_y_scroll();
+                    .scroll_y_fit("triage-options");
                 if facet == Facet::Project {
                     options = options.child(menu_row(
                         "filter-project",

@@ -258,16 +258,20 @@ impl ReviewView {
             files_settled: false,
             snapshot_key: None,
         };
-        cx.on_release(|view, cx| view.close_snapshot_stream(cx)).detach();
+        cx.on_release(|view, cx| {
+            if let Some(key) = view.snapshot_key.take() {
+                view.close_snapshot_stream(&key, cx);
+            }
+        })
+        .detach();
         view.load(cx);
         view.load_constellation(cx);
         view.probe_preview_runtime(cx);
         view
     }
 
-    fn close_snapshot_stream(&mut self, cx: &mut App) {
-        let Some(key) = self.snapshot_key.take() else { return };
-        if let Err(error) = self.runtime.close_review_stream(&key) {
+    fn close_snapshot_stream(&self, key: &PullRequestSnapshotKey, cx: &mut App) {
+        if let Err(error) = self.runtime.close_review_stream(key) {
             self.messages.update(cx, |messages, cx| {
                 messages.push_error(copy::REVIEW_FILES_FAILED, &error, cx)
             });
@@ -700,13 +704,27 @@ impl ReviewView {
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_REVIEW_FILES, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = match opening.await {
-                Ok(stream) => {
-                    if let Some(view) = this.upgrade() {
-                        view.update(cx, |view, _| view.snapshot_key = Some(stream.key.clone()));
-                    }
-                    Self::follow_snapshot(&this, &runtime, &messages, stream, generation, job, cx)
+                Ok(stream) => match this.upgrade() {
+                    Some(view) => {
+                        view.update(cx, |view, cx| {
+                            if let Some(previous) = view.snapshot_key.replace(stream.key.clone()) {
+                                view.close_snapshot_stream(&previous, cx);
+                            }
+                        });
+                        Self::follow_snapshot(
+                            &this, &runtime, &messages, stream, generation, job, cx,
+                        )
                         .await
-                }
+                    }
+                    None => {
+                        if let Err(error) = runtime.close_review_stream(&stream.key) {
+                            messages.update(cx, |messages, cx| {
+                                messages.push_error(copy::REVIEW_FILES_FAILED, &error, cx)
+                            });
+                        }
+                        Ok(())
+                    }
+                },
                 Err(error) => Err(error),
             };
             let finished = if outcome.is_ok() { JobOutcome::Finished } else { JobOutcome::Failed };
@@ -715,6 +733,9 @@ impl ReviewView {
                     if view.model.admits(generation) {
                         if let Err(error) = outcome {
                             view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                        }
+                        if finished == JobOutcome::Finished {
+                            view.complete_streamed_files(cx);
                         }
                         view.files_settled = true;
                         view.load_dependencies(cx);
@@ -738,26 +759,28 @@ impl ReviewView {
     ) -> shared_errors::Result<()> {
         let ReviewStream { key, mut events } = stream;
         let mut settled = false;
-        while !settled {
+        loop {
             let files = runtime.review_snapshot_files(key.clone()).await?;
             let Some(view) = this.upgrade() else { return Ok(()) };
             let known: HashSet<String> =
                 view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
             let prepared = cx.background_spawn(async move { prepare_files(known, files) }).await;
-            let appended = view.update(cx, |view, cx| {
+            let admitted = view.update(cx, |view, cx| {
                 let outcome =
                     prepared.and_then(|prepared| view.model.append_files(generation, prepared))?;
+                let admitted = outcome.is_some();
                 if let Some((drawable, errors)) = outcome {
                     view.show_readability(drawable, errors, cx);
                     view.report_files_progress(job, view.model.files_progress(), cx);
                     cx.notify();
                 }
-                Ok::<_, Error>(())
-            });
-            appended?;
+                Ok::<_, Error>(admitted)
+            })?;
+            if settled || !admitted {
+                return Ok(());
+            }
             settled = Self::await_sync_change(&mut events, &key, messages, cx).await?;
         }
-        Ok(())
     }
 
     async fn await_sync_change(
@@ -775,7 +798,12 @@ impl ReviewView {
                 Ok(SyncEvent::Failed { key: failed, reason }) if &failed == key => {
                     return Err(Error::Validation { reason });
                 }
-                Ok(SyncEvent::Fault { reason }) => return Err(Error::Validation { reason }),
+                Ok(SyncEvent::Fault { reason }) => {
+                    let error = Error::Validation { reason };
+                    messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+                    });
+                }
                 Ok(SyncEvent::ProviderState(state)) => {
                     notify_sync_state(messages, provider_state_notice(state), cx);
                 }
@@ -809,6 +837,14 @@ impl ReviewView {
     fn notice_once(&mut self, notice: ReviewNotice, line: String, cx: &mut Context<Self>) {
         if self.noticed.insert(notice) {
             self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+        }
+    }
+
+    fn complete_streamed_files(&mut self, cx: &mut Context<Self>) {
+        let loaded = self.model.file_count() as u64;
+        if self.model.changed_file_total().is_some_and(|total| total > loaded) {
+            self.model.mark_files_capped();
+            self.complete_capped_files(cx);
         }
     }
 

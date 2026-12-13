@@ -165,8 +165,11 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::pull_request_snapshot::SnapshotFuture;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
-use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
+use workspace_runtime::pull_request_sync_coordinator::{
+    PullRequestSyncCoordinator, SnapshotBudgetEnforcer, SyncEvent,
+};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
@@ -934,28 +937,55 @@ struct RepositoryProviders {
     environment: Arc<ProviderEnvironment>,
     cache: Arc<store::StoreHandle>,
     sync: Arc<PullRequestSyncCoordinator>,
-    open_reviews: Arc<Mutex<HashSet<PullRequestSnapshotKey>>>,
+    open_reviews: Arc<OpenReviews>,
 }
 
 impl RepositoryProviders {
     fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
-        Ok(self.open_reviews()?.clone())
+        self.open_reviews.keys()
+    }
+}
+
+#[derive(Default)]
+struct OpenReviews(Mutex<HashMap<PullRequestSnapshotKey, usize>>);
+
+impl OpenReviews {
+    fn keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
+        Ok(self.locked()?.keys().cloned().collect())
     }
 
-    fn register_open_review(&self, key: PullRequestSnapshotKey) -> Result<()> {
-        self.open_reviews()?.insert(key);
+    fn register(&self, key: PullRequestSnapshotKey) -> Result<()> {
+        *self.locked()?.entry(key).or_default() += 1;
         Ok(())
     }
 
-    fn release_open_review(&self, key: &PullRequestSnapshotKey) -> Result<()> {
-        self.open_reviews()?.remove(key);
-        Ok(())
+    fn release(&self, key: &PullRequestSnapshotKey) -> Result<bool> {
+        let mut open = self.locked()?;
+        let Some(count) = open.get_mut(key) else { return Ok(false) };
+        *count -= 1;
+        let last = *count == 0;
+        if last {
+            open.remove(key);
+        }
+        Ok(last)
     }
 
-    fn open_reviews(&self) -> Result<std::sync::MutexGuard<'_, HashSet<PullRequestSnapshotKey>>> {
-        self.open_reviews
-            .lock()
-            .map_err(|_| Error::Validation { reason: OPEN_REVIEWS_POISONED.to_owned() })
+    fn locked(&self) -> Result<std::sync::MutexGuard<'_, HashMap<PullRequestSnapshotKey, usize>>> {
+        self.0.lock().map_err(|_| Error::Validation { reason: OPEN_REVIEWS_POISONED.to_owned() })
+    }
+}
+
+struct OpenReviewEnforcer {
+    inner: StoreSnapshotBudgetEnforcer,
+    open_reviews: Arc<OpenReviews>,
+}
+
+impl SnapshotBudgetEnforcer for OpenReviewEnforcer {
+    fn enforce(&self, mut open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
+        Box::pin(async move {
+            open.extend(self.open_reviews.keys()?);
+            self.inner.enforce(open).await
+        })
     }
 }
 
@@ -1124,9 +1154,13 @@ impl RepositoryRuntime {
         cache: Arc<store::StoreHandle>,
         app_data_dir: PathBuf,
     ) -> Self {
-        let enforcer = Arc::new(StoreSnapshotBudgetEnforcer {
-            store: Arc::clone(environment.store()),
-            app_data_dir: app_data_dir.clone(),
+        let open_reviews = Arc::<OpenReviews>::default();
+        let enforcer = Arc::new(OpenReviewEnforcer {
+            inner: StoreSnapshotBudgetEnforcer {
+                store: Arc::clone(environment.store()),
+                app_data_dir: app_data_dir.clone(),
+            },
+            open_reviews: Arc::clone(&open_reviews),
         });
         let sources = Arc::new(ProviderSnapshotSources {
             provider: Arc::clone(environment.provider()),
@@ -1142,8 +1176,7 @@ impl RepositoryRuntime {
             crate::theme::PULL_REQUEST_SYNC_CONCURRENCY,
         );
         sync.relay_store_changes();
-        self.providers =
-            Some(RepositoryProviders { environment, cache, sync, open_reviews: Arc::default() });
+        self.providers = Some(RepositoryProviders { environment, cache, sync, open_reviews });
         self
     }
 
@@ -1479,16 +1512,18 @@ impl RepositoryRuntime {
             let providers = providers?;
             let events = providers.sync.subscribe();
             let key = open_review_snapshot(&providers.environment, &repository, number).await?;
-            providers.register_open_review(key.clone())?;
-            providers.sync.select(Some(key.clone()))?;
+            providers.open_reviews.register(key.clone())?;
+            providers.sync.prioritize(key.clone())?;
             Ok(ReviewStream { key, events })
         })
     }
 
     pub fn close_review_stream(&self, key: &PullRequestSnapshotKey) -> Result<()> {
         let providers = self.providers()?;
-        providers.release_open_review(key)?;
-        providers.sync.cancel(key)
+        if providers.open_reviews.release(key)? {
+            providers.sync.cancel(key)?;
+        }
+        Ok(())
     }
 
     pub fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {

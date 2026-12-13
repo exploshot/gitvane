@@ -2,6 +2,7 @@ use crate::model::ManagedPage;
 use shared_errors::MicroVmRefusal;
 use shared_types::agent_runtime::IsolationClass;
 use workspace_runtime::guest_layers;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 pub const MANAGED_EMPTY: &str = "Nothing is configured here yet.";
 pub const MANAGED_RETRY: &str = "Retry";
@@ -102,6 +103,24 @@ pub const ENGINE_REMOTE_OID: &str = "Remote commit after push";
 pub const JOB_LOADING_AGENT_STATUS: &str = "Checking agent CLIs";
 pub const AGENT_STATUS_LOAD_GROUP: &str = "settings-agent-status-load";
 pub const AGENT_STATUS_LOAD_FAILED: &str = "The agent status could not be loaded";
+pub const JOB_LOADING_SNAPSHOT_USAGE: &str = "Measuring offline storage";
+pub const SNAPSHOT_USAGE_LOAD_GROUP: &str = "settings-snapshot-usage-load";
+pub const SNAPSHOT_USAGE_LOAD_FAILED: &str = "The offline storage usage could not be measured";
+pub const SNAPSHOT_USAGE_ID: &str = "snapshot-usage";
+pub const SNAPSHOT_USAGE_TITLE: &str = "Offline storage used";
+const BYTES_PER_MIB: u64 = 1024 * 1024;
+
+pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {
+    let snapshots = usage.store_bytes / BYTES_PER_MIB;
+    match usage.sandbox_bytes {
+        Some(sandbox) => format!(
+            "{} MiB: snapshots {snapshots} MiB, review repositories {} MiB",
+            usage.store_bytes.saturating_add(sandbox) / BYTES_PER_MIB,
+            sandbox / BYTES_PER_MIB,
+        ),
+        None => format!("{snapshots} MiB: snapshots only"),
+    }
+}
 pub const AGENT_CLI_INSTALLED: &str = "installed";
 pub const AGENT_CLI_MISSING: &str = "missing";
 pub const AGENT_CLI_GUEST_INSTALLED: &str = "installed in guest";

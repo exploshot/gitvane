@@ -22,13 +22,14 @@ function failureDetail(cause: unknown): string {
 
 export function verifyLanes(
   lanes: Array<{ name: string; run: () => Promise<string> }>,
-  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number; reportAll?: boolean },
+  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number; reportAll?: boolean; unboundedNames?: ReadonlySet<string> },
 ): Promise<string> {
   const {
     failureDrainMs = FAILURE_DRAIN_MS,
     timeoutMs = VERIFY_TIMEOUT_MS,
     maxConcurrent,
     reportAll = false,
+    unboundedNames = new Set<string>(),
   } = options
   if (lanes.length === 0 || new Set(lanes.map(lane => lane.name)).size !== lanes.length) {
     return Promise.reject(new Error('Verification requires nonempty, uniquely named lanes'))
@@ -46,7 +47,9 @@ export function verifyLanes(
     let failed = false
     let finished = false
     let active = 0
-    const queued = lanes.values()
+    let slotted = 0
+    const unbounded = lanes.filter(lane => unboundedNames.has(lane.name))
+    const queued = lanes.filter(lane => !unboundedNames.has(lane.name)).values()
     let failureTimer: ReturnType<typeof setTimeout> | undefined
     const deadline = setTimeout(() => finish('TIMED OUT'), timeoutMs)
 
@@ -62,32 +65,42 @@ export function verifyLanes(
       else resolve(report)
     }
 
+    function launch({ name, run }: { name: string; run: () => Promise<string> }, bounded: boolean) {
+      active += 1
+      if (bounded) slotted += 1
+      Promise.resolve().then(run).then(value => {
+        if (finished) return
+        active -= 1
+        if (bounded) slotted -= 1
+        output.set(name, reportAll ? `[${name}] PASSED\n${value}` : `[${name}]\n${value}`)
+        pending.delete(name)
+        if (pending.size === 0) finish('INCOMPLETE')
+        else if (!reportAll && failed && active === 0) finish('INCOMPLETE')
+        else schedule()
+      }, cause => {
+        if (finished) return
+        active -= 1
+        if (bounded) slotted -= 1
+        output.set(name, `[${name}] FAILED\n${failureDetail(cause)}`)
+        pending.delete(name)
+        if (!failed && !reportAll) failureTimer = setTimeout(() => finish('INCOMPLETE'), failureDrainMs)
+        failed = true
+        if (reportAll) {
+          if (pending.size === 0) finish('INCOMPLETE')
+          else schedule()
+        } else if (active === 0) finish('INCOMPLETE')
+      })
+    }
+
     function schedule() {
-      while (!finished && (!failed || reportAll) && active < maxConcurrent) {
+      for (const lane of unbounded.splice(0)) {
+        if (finished || (failed && !reportAll)) return
+        launch(lane, false)
+      }
+      while (!finished && (!failed || reportAll) && slotted < maxConcurrent) {
         const next = queued.next()
         if (next.done) return
-        const { name, run } = next.value
-        active += 1
-        Promise.resolve().then(run).then(value => {
-          if (finished) return
-          active -= 1
-          output.set(name, reportAll ? `[${name}] PASSED\n${value}` : `[${name}]\n${value}`)
-          pending.delete(name)
-          if (pending.size === 0) finish('INCOMPLETE')
-          else if (!reportAll && failed && active === 0) finish('INCOMPLETE')
-          else schedule()
-        }, cause => {
-          if (finished) return
-          active -= 1
-          output.set(name, `[${name}] FAILED\n${failureDetail(cause)}`)
-          pending.delete(name)
-          if (!failed && !reportAll) failureTimer = setTimeout(() => finish('INCOMPLETE'), failureDrainMs)
-          failed = true
-          if (reportAll) {
-            if (pending.size === 0) finish('INCOMPLETE')
-            else schedule()
-          } else if (active === 0) finish('INCOMPLETE')
-        })
+        launch(next.value, true)
       }
     }
     schedule()

@@ -319,3 +319,23 @@ test('a nested report keeps an exec failure and its sibling untouched', async ()
     return true
   })
 })
+
+test('unbounded lanes start at once and leave the bounded slots free', async () => {
+  const started = []
+  const release = []
+  const gated = name => () => new Promise(resolve => {
+    started.push(name)
+    release.push(() => resolve(name))
+  })
+  const run = verifyLanes(['heavy', 'second', 'third', 'light'].map(name => ({ name, run: gated(name) })), {
+    ...OPTIONS, maxConcurrent: 1, unboundedNames: new Set(['light']),
+  })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(started, ['light', 'heavy'])
+  while (started.length < 4 || release.length > 0) {
+    release.shift()?.()
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.deepEqual(started, ['light', 'heavy', 'second', 'third'])
+  await run
+})

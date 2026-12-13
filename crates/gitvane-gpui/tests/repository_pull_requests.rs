@@ -7,19 +7,21 @@ use gitvane_gpui::atoms::ClickHandler;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
 use gitvane_gpui::model::{
-    CiInsightsBody, PullRequestRowView, PullRequestStateFilter, RepositoryOfflineMarks,
-    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewVerdict, SEARCH_WALK_MAX_PAGES,
-    body_block, ci_unavailable_line, sync_outcome, verdict_block,
+    AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
+    RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewVerdict,
+    SEARCH_WALK_MAX_PAGES, body_block, ci_unavailable_line, sync_outcome, verdict_block,
 };
 use gitvane_gpui::organisms::pull_request_browser;
 use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
 use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
+use shared_types::pr_query::PrQuery;
 use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PrSyncStatus, PrSyncSummary,
 };
+use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewOrigin};
 use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{
     CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
@@ -33,6 +35,10 @@ const NUMBER_FIRST: i32 = 7;
 const NUMBER_SECOND: i32 = 9;
 const STALE_FROM: &str = "octo/old";
 const BRANCH: &str = "main";
+const VIEW_AUTHOR: &str = "octocat";
+const OWN_VIEW: &str = "mine here";
+const OTHER_VIEW: &str = "mine elsewhere";
+const OTHER_REPOSITORY: &str = "someone/else";
 const CHECK_NAME: &str = "unit";
 const JOB_NAME: &str = "build";
 const JOB_SECONDS: u64 = 95;
@@ -465,4 +471,38 @@ fn the_pull_request_list_renders_inside_the_scrollbar_frame() {
     let overlay = support::bounds(window, SCROLLBAR_OVERLAY_SELECTOR.to_owned());
     let overlay = overlay.expect("the list should carry a scrollbar overlay");
     assert!(overlay.size.height > gpui::px(0.0));
+}
+
+fn repository_view(name: &str, repository: &str) -> SavedPrViewDto {
+    SavedPrViewDto {
+        id: name.to_owned(),
+        provider_account_id: "account".to_owned(),
+        name: name.to_owned(),
+        filter: PrQuery::And(vec![
+            PrQuery::RepoPattern(repository.to_owned()),
+            PrQuery::Author(VIEW_AUTHOR.to_owned()),
+        ]),
+        sort_order: 0,
+        updated_at: NOW,
+        origin: SavedPrViewOrigin::Custom,
+    }
+}
+
+#[test]
+fn saved_views_resolve_the_repo_term_against_the_open_repository_without_messages() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    let errors = model.apply_account_views(Some(AccountViews {
+        account_id: "account".to_owned(),
+        views: vec![
+            repository_view(OWN_VIEW, FULL_PATH),
+            repository_view(OTHER_VIEW, OTHER_REPOSITORY),
+        ],
+        last_sort_order: Some(0),
+    }));
+    assert!(errors.is_empty());
+    let chips = model.view_chips();
+    let own = chips.iter().find(|chip| chip.name == OWN_VIEW).expect("own view chip");
+    assert_eq!(own.query, format!("author:{VIEW_AUTHOR}"));
+    assert!(chips.iter().all(|chip| chip.name != OTHER_VIEW));
 }

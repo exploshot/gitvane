@@ -774,10 +774,10 @@ impl RepositoryPullRequestsModel {
         Some((self.gate.current(), repository.connection_id.clone()))
     }
 
-    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
-        let skipped = self.views.apply(loaded);
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Vec<Error> {
+        let unparseable = self.views.apply(loaded, self.repository.as_ref());
         self.refresh_counts();
-        skipped
+        unparseable
     }
 
     pub fn generation(&self) -> u64 {
@@ -1071,7 +1071,7 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = None;
             self.state_views.clear();
             self.clear_preview();
-            self.views.apply(None);
+            self.views.apply(None, None);
         }
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {

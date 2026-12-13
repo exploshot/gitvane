@@ -3,10 +3,10 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use shared_types::pr_query::PrQueryState;
+use shared_types::pr_query::{PrQueryState, repository_matches_pattern};
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrReviewDecision, PullRequestReviewerDisplayKind,
-    PullRequestReviewerDisplayState,
+    NormalizedPullRequest, PrReviewDecision, PullRequestMergeability,
+    PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 use shared_types::text_safety::is_bidi_control;
 
@@ -50,11 +50,18 @@ const KEY_REVIEW: &str = "review";
 const KEY_BASE: &str = "base";
 const KEY_HEAD: &str = "head";
 const KEY_STACK: &str = "stack";
+pub(super) const KEY_REPO: &str = "repo";
+pub(super) const KEY_REPO_ID: &str = "repo-id";
+pub(super) const KEY_HEAD_OID: &str = "head-oid";
+pub(super) const KEY_STACKED_ON: &str = "stacked-on";
 const KEY_SORT: &str = "sort";
 
 pub(super) const IS_OPEN: &str = "open";
 pub(super) const IS_CLOSED: &str = "closed";
 pub(super) const IS_MERGED: &str = "merged";
+pub(super) const IS_LOCKED: &str = "locked";
+pub(super) const IS_CONFLICT: &str = "conflict";
+pub(super) const IS_STACKED: &str = "stacked";
 const STATE_VALUES: [&str; 3] = [IS_OPEN, IS_CLOSED, IS_MERGED];
 const IS_DRAFT: &str = "draft";
 
@@ -92,18 +99,32 @@ enum IsValue {
     Open,
     Closed,
     Merged,
+    Locked,
     Draft,
+    Conflict,
+    Stacked,
 }
 
 impl Vocabulary for IsValue {
-    const ALL: &'static [Self] = &[Self::Open, Self::Closed, Self::Merged, Self::Draft];
+    const ALL: &'static [Self] = &[
+        Self::Open,
+        Self::Closed,
+        Self::Merged,
+        Self::Locked,
+        Self::Draft,
+        Self::Conflict,
+        Self::Stacked,
+    ];
 
     fn value(self) -> &'static str {
         match self {
             Self::Open => IS_OPEN,
             Self::Closed => IS_CLOSED,
             Self::Merged => IS_MERGED,
+            Self::Locked => IS_LOCKED,
             Self::Draft => IS_DRAFT,
+            Self::Conflict => IS_CONFLICT,
+            Self::Stacked => IS_STACKED,
         }
     }
 }
@@ -279,6 +300,7 @@ pub struct RowFacts {
     pub assignees: Vec<String>,
     pub reviewers: Vec<ReviewerFact>,
     pub stack: Option<String>,
+    pub conflicting: bool,
     pub review: ReviewBucket,
     pub comment_count: Option<i64>,
     pub updated_at: Option<i64>,
@@ -347,6 +369,7 @@ impl RowFacts {
                 .collect(),
             reviewers,
             stack: display.stack_name.as_deref().map(str::to_lowercase),
+            conflicting: display.mergeability == Some(PullRequestMergeability::Conflicting),
             review: ReviewBucket::of(pull_request.review_decision, &reviewer_states),
             comment_count: display.comment_count,
             updated_at: pull_request.provider_updated_at,
@@ -381,6 +404,10 @@ pub enum TermKey {
     Base,
     Head,
     Stack,
+    Repo,
+    RepoId,
+    HeadOid,
+    StackedOn,
     Sort,
     Text,
     Unknown,
@@ -401,6 +428,10 @@ impl TermKey {
             KEY_BASE => Self::Base,
             KEY_HEAD => Self::Head,
             KEY_STACK => Self::Stack,
+            KEY_REPO => Self::Repo,
+            KEY_REPO_ID => Self::RepoId,
+            KEY_HEAD_OID => Self::HeadOid,
+            KEY_STACKED_ON => Self::StackedOn,
             KEY_SORT => Self::Sort,
             _ => Self::Unknown,
         }
@@ -426,6 +457,9 @@ impl TermKey {
                 IsValue::Open => row.detail.state == Some(PrQueryState::Open),
                 IsValue::Closed => row.detail.state == Some(PrQueryState::Closed),
                 IsValue::Merged => row.detail.state == Some(PrQueryState::Merged),
+                IsValue::Locked => row.detail.state == Some(PrQueryState::Locked),
+                IsValue::Conflict => facts.conflicting,
+                IsValue::Stacked => facts.stack.is_some(),
             }),
             Self::Author if is_viewer => row.viewer.authored,
             Self::Author => same(&facts.author),
@@ -443,8 +477,11 @@ impl TermKey {
             Self::Base => same(&facts.base),
             Self::Head => same(&facts.head),
             Self::Stack => same(&facts.stack),
+            Self::Repo => repository_matches_pattern(&row.repository.to_lowercase(), value),
+            Self::RepoId => row.repository_remote_id.to_lowercase() == value,
+            Self::HeadOid => row.head.as_ref().is_some_and(|head| head.oid.to_lowercase() == value),
             Self::Text => facts.search_text.contains(value),
-            Self::Sort | Self::Unknown => false,
+            Self::StackedOn | Self::Sort | Self::Unknown => false,
         }
     }
 }
@@ -929,7 +966,12 @@ fn value_candidates(key: TermKey, rows: &[&PullRequestRowView]) -> Vec<String> {
         TermKey::Base => distinct(facts().filter_map(|fact| fact.base.clone())),
         TermKey::Head => distinct(facts().filter_map(|fact| fact.head.clone())),
         TermKey::Stack => distinct(facts().filter_map(|fact| fact.stack.clone())),
-        TermKey::Text | TermKey::Unknown => Vec::new(),
+        TermKey::Repo
+        | TermKey::RepoId
+        | TermKey::HeadOid
+        | TermKey::StackedOn
+        | TermKey::Text
+        | TermKey::Unknown => Vec::new(),
     }
 }
 

@@ -453,8 +453,8 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(loaded) => {
-                if let Some(skipped) = self.repository_pull_requests.apply_account_views(loaded) {
-                    push_note(&self.messages, copy::pr_views_not_shown(&skipped), None, cx);
+                for error in self.repository_pull_requests.apply_account_views(loaded) {
+                    self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx);
                 }
             }
             Err(error) => self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),

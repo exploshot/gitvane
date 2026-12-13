@@ -10,6 +10,10 @@ pub const PR_QUERY_MAX_TEXT_BYTES: usize = 4_096;
 pub const PR_QUERY_MAX_LABEL_BYTES: usize = 256;
 pub const PR_QUERY_EMPTY_GROUP: &str = "pull request query group needs at least one clause";
 
+pub fn repository_matches_pattern(display_name: &str, pattern: &str) -> bool {
+    display_name.contains(pattern)
+}
+
 const ROOT_DEPTH: usize = 1;
 const TOO_DEEP: &str = "pull request query nesting exceeds its budget";
 const TOO_MANY_CLAUSES: &str = "pull request query clause count exceeds its budget";

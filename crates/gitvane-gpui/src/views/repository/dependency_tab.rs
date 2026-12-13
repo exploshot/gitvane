@@ -8,9 +8,7 @@ use gpui::{
     MouseDownEvent, Stateful, div, point, px,
 };
 use shared_errors::{Error, Result};
-use shared_types::{
-    DependencyInsight, DependencyInventoryOutcome, DependencyInventoryRead, PolicyGroup,
-};
+use shared_types::{DependencyInsight, DependencyInventoryOutcome, PolicyGroup};
 
 use super::{DiffSlot, RepositoryState, RepositoryView};
 use crate::atoms::{scrolled_rows, scrolled_top, viewport_rows};
@@ -21,8 +19,8 @@ use crate::element_ids::{
 };
 use crate::messages::MessageKind;
 use crate::model::{
-    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, RefSide,
-    RepositorySubview, day_label, epoch_day, read_notices,
+    DependencyAction, DependencyInsightsModel, DependencySelection, DependencyStep, Notice,
+    RefSide, RepositorySubview, day_label, epoch_day, read_notices,
 };
 use crate::organisms::{
     DependencyInventoryPanel, DependencySidebar, PolicyHost, PolicyTyped, dependency_delta_pane,
@@ -68,7 +66,7 @@ impl RepositoryView {
                 if let Some(notices) = notices {
                     view.sync_notices(
                         DEPENDENCY_NOTICE_GROUP,
-                        MessageKind::DependencyLockfileNotice,
+                        MessageKind::DependencyReadNotice,
                         &notices,
                         cx,
                     );
@@ -173,7 +171,7 @@ impl RepositoryView {
                     cx,
                 );
                 if view.history_deps_mut().compare_is_partial() {
-                    let partial = warning(
+                    let partial = Notice::warning(
                         copy::DEPENDENCY_PARTIAL_TITLE,
                         vec![copy::DEPENDENCY_PARTIAL.to_owned()],
                     );

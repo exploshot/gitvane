@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, ScrollHandle, SharedString, Stateful,
-    Window, div, px, relative, rgb,
+    AnyElement, App, ClickEvent, Div, FontWeight, ScrollHandle, SharedString, Stateful, Window,
+    div, px, relative, rgb,
 };
 
 use super::commit_graph::CardHover;

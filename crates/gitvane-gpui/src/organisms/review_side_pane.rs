@@ -8,10 +8,10 @@ use gpui::{
 };
 
 use crate::atoms::{
-    BadgeTone, ButtonKind, CountStyle, IconName, SurfaceVariant, TooltipExt, action_click, badge,
-    button, count_pill, highlight_card, icon, icon_badge, meta_text, muted_text, order_circle,
-    press, press_if, pressable, scrollbar_frame, section_title, side_card, surface, text_action,
-    toned_bar, underline_tab,
+    BadgeTone, ButtonKind, CountStyle, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
+    action_click, badge, button, count_pill, highlight_card, icon, icon_badge, meta_text,
+    muted_text, order_circle, press, press_if, pressable, scrollbar_frame, section_title,
+    side_card, surface, text_action, toned_bar, underline_tab,
 };
 use crate::copy;
 use crate::element_ids::{

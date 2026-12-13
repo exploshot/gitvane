@@ -3,12 +3,11 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gitvane_core::model_providers::{
-    LoginEmail, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
-    ModelProviderSnapshot,
+    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
+use shared_types::account_registry::{AccountCredentialReference, AccountToolKind, LoginEmail};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};

@@ -1151,6 +1151,7 @@ fn model_account(id: &str, lane: ModelProviderLane, cap: usize) -> ModelProvider
         cooling: None,
         availability: ModelProviderAvailability::SignedOut,
         login_command: None,
+        login_email: None,
     }
 }
 

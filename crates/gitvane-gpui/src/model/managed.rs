@@ -643,6 +643,7 @@ fn account_row(
         model_status(snapshot, account, login.is_some())?,
         copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
+    fields.extend(account.login_email.clone());
     if let (Some(login), Some(command)) = (login, &account.login_command)
         && login.terminal_fallback
     {

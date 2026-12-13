@@ -109,6 +109,7 @@ pub struct ModelProviderAccount {
     pub cooling: Option<ModelProviderCooling>,
     pub availability: ModelProviderAvailability,
     pub login_command: Option<String>,
+    pub login_email: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -424,6 +425,17 @@ fn account_view(
     if status.is_none() {
         availability = ModelProviderAvailability::Unavailable;
     }
+    let mut login_email = None;
+    if matches!(availability, ModelProviderAvailability::SignedIn) {
+        match agents::vendor_account_email(
+            profile.tool,
+            profile_root,
+            &profile_root.join(profile.directory_name()),
+        ) {
+            Ok(email) => login_email = email,
+            Err(_) => availability = ModelProviderAvailability::Unavailable,
+        }
+    }
     let login_command = match &profile.credential {
         AccountCredentialReference::SubscriptionProfile => {
             match providers::model_provider_status::terminal_login_command(
@@ -451,6 +463,7 @@ fn account_view(
         cooling,
         availability,
         login_command,
+        login_email,
     })
 }
 

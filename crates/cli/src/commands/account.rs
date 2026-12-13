@@ -218,7 +218,14 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .accounts
                 .iter()
                 .map(|account| {
-                    format!("{}  {}  {:?}\n", account.id, account.label, account.availability)
+                    let email = account.login_email.iter().map(|email| format!("  {email}"));
+                    format!(
+                        "{}  {}  {:?}{}\n",
+                        account.id,
+                        account.label,
+                        account.availability,
+                        email.collect::<String>()
+                    )
                 })
                 .collect::<String>();
             Output::new("account.model.list", &snapshot, text)

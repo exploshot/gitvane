@@ -94,6 +94,7 @@ fn account(id: &str, family: &str) -> ModelProviderAccount {
         cooling: None,
         availability: ModelProviderAvailability::Ready,
         login_command: None,
+        login_email: None,
     }
 }
 

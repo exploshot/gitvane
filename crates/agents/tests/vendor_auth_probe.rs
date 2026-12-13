@@ -1,7 +1,8 @@
 use agents::{
     CredentialPublication, CredentialPublicationHooks, read_selected_cli_credential,
     replace_selected_cli_credential_with_hooks_for_test,
-    replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe,
+    replace_selected_cli_credential_with_interleaving_for_test, vendor_account_email,
+    vendor_auth_probe,
 };
 use shared_errors::{CredentialSettlementCause, Error};
 use shared_types::account_registry::AccountToolKind;
@@ -1055,4 +1056,25 @@ fn rustix_constants_match_the_platform_libc() {
         (rustix::fs::RenameFlags::EXCHANGE.bits(), rustix::fs::RenameFlags::NOREPLACE.bits()),
         (libc::RENAME_EXCHANGE, libc::RENAME_NOREPLACE)
     );
+}
+
+#[test]
+fn signed_in_account_email_is_read_from_codex_token_and_claude_profile() {
+    const LOGIN_EMAIL: &str = "person@example.com";
+    let (_directory, root, profile) = profile();
+    let claims = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        serde_json::json!({ "email": LOGIN_EMAIL }).to_string(),
+    );
+    let codex =
+        serde_json::json!({ "tokens": { "id_token": format!("header.{claims}.signature") } });
+    std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), codex.to_string()).expect("codex");
+    let claude = serde_json::json!({ "oauthAccount": { "emailAddress": LOGIN_EMAIL } });
+    std::fs::write(profile.join(".claude.json"), claude.to_string()).expect("claude");
+    for tool in [AccountToolKind::Codex, AccountToolKind::ClaudeCode] {
+        assert_eq!(
+            vendor_account_email(tool, &root, &profile).expect("email").as_deref(),
+            Some(LOGIN_EMAIL)
+        );
+    }
 }

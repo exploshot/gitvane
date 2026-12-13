@@ -242,14 +242,19 @@ fn released_shared_root_lock_is_free_while_a_forked_descriptor_survives() {
 }
 
 #[test]
-fn reservation_charges_the_target_size_plus_its_growth_share() {
+fn repository_above_its_share_is_refused_on_every_preparation() {
     let fixture = Fixture::new();
     File::create(fixture.path.join("grown"))
         .unwrap()
         .set_len(TEST_BUDGET_BYTES / MAX_ACTIVE_PREPARATIONS as u64 + 1)
         .unwrap();
-    assert!(matches!(
-        storage::reserve(&fixture.root, &fixture.request.key, &BTreeSet::new(), TEST_BUDGET_BYTES),
-        Err(Error::ReviewRepository { reason: Rejection::PinnedQuotaExceeded })
-    ));
+    let control = ManagedReviewControl::new().with_sandbox_quota(TEST_BUDGET_BYTES);
+    for _ in 0..2 {
+        assert!(matches!(
+            prepare(&fixture.root, &fixture.request, &control, &|_, _, _| Ok(())),
+            Err(Error::ReviewRepository {
+                reason: Rejection::OverBudget { resource: Budget::DiskBytes }
+            })
+        ));
+    }
 }

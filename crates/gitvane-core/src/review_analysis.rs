@@ -109,15 +109,8 @@ pub fn managed_review_request(
 }
 
 pub enum ReviewFileRepository {
-    Linked {
-        admission: Box<RepositoryAdmission>,
-        scope: Arc<RepositoryScope>,
-    },
-    Managed {
-        root: git_engine::ManagedReviewRoot,
-        request: git_engine::ManagedReviewRequest,
-        sandbox_bytes: u64,
-    },
+    Linked { admission: Box<RepositoryAdmission>, scope: Arc<RepositoryScope> },
+    Managed { root: git_engine::ManagedReviewRoot, request: git_engine::ManagedReviewRequest },
 }
 
 fn unavailable_linked_repository(error: &Error) -> bool {
@@ -236,8 +229,7 @@ pub async fn resolve_review_file_repository(
         u64::try_from(pull_request.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
     let request = managed_review_request(&identity, &scope.base_oid, &scope.head_oid, number)?;
     let root = git_engine::ManagedReviewRoot::open(app_data_dir)?;
-    let sandbox_bytes = crate::snapshot_quota::offline_quota_bytes(store)?;
-    Ok(Some(ReviewFileRepository::Managed { root, request, sandbox_bytes }))
+    Ok(Some(ReviewFileRepository::Managed { root, request }))
 }
 
 pub async fn get_review_file_diff_for_review(
@@ -296,6 +288,7 @@ pub async fn get_review_file_diff_for_review(
         return Ok(None);
     };
     let projection_scope = scope.clone();
+    let settings_store = Arc::clone(store);
     let projected = tokio::task::spawn_blocking(move || match access {
         ReviewFileRepository::Linked { admission, scope } => {
             checkpoint()?;
@@ -312,7 +305,8 @@ pub async fn get_review_file_diff_for_review(
                 Ok(diff)
             })
         }
-        ReviewFileRepository::Managed { root, request, sandbox_bytes } => {
+        ReviewFileRepository::Managed { root, request } => {
+            let sandbox_bytes = crate::snapshot_quota::offline_quota_bytes(&settings_store)?;
             git_engine::managed_review::with_managed_review_repository(
                 &root,
                 &request,

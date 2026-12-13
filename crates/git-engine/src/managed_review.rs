@@ -803,10 +803,14 @@ fn prepare(
     usage_cache::invalidate(&path)?;
     let repo = open_or_init(&directory, &path, request)?;
     let _activity = storage::activity_lease(&directory)?;
-    usage_cache::measure(root, &path, &directory, control.sandbox_bytes)?;
+    let share = control.sandbox_bytes / MAX_ACTIVE_PREPARATIONS as u64;
+    let repository_bytes = usage_cache::measure(root, &path, &directory, share)?.bytes();
+    let growth = control.clone().with_sandbox_quota(
+        share.checked_sub(repository_bytes).ok_or_else(|| budget(Budget::DiskBytes))?,
+    );
     if pinned(&repo, request)? && range_complete(&repo, request, control)? {
         pin(&repo, request, control)?;
-        usage_cache::measure(root, &path, &directory, control.sandbox_bytes)?;
+        usage_cache::measure(root, &path, &directory, share)?;
         let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
         let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
         drop(cleanup_lock);
@@ -828,13 +832,13 @@ fn prepare(
                 continue;
             }
             if request.range_commits == 0 && published_commit(&repo, oid)? {
-                copy_commit(&repo, &staged, oid, control, &mut staged_usage)?;
+                copy_commit(&repo, &staged, oid, &growth, &mut staged_usage)?;
                 copied = true;
             } else {
                 missing.push(oid);
             }
         }
-        if copied && usage(&stage)?.bytes > control.sandbox_bytes {
+        if copied && usage(&stage)?.bytes > growth.sandbox_bytes {
             return Err(budget(Budget::DiskBytes));
         }
         if !missing.is_empty() {
@@ -843,14 +847,14 @@ fn prepare(
         }
         control.check()?;
         verify_pair(&staged, request, control)?;
-        if usage(&stage)?.bytes > control.sandbox_bytes {
+        if usage(&stage)?.bytes > growth.sandbox_bytes {
             return Err(budget(Budget::DiskBytes));
         }
         verify_binding(&path, &directory)?;
         verify_binding(&stage_path, &stage)?;
-        install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
+        install_verified_pack(&staged, &repo, &stage, &directory, request, &growth)?;
         pin(&repo, request, control)?;
-        usage_cache::measure(root, &path, &directory, control.sandbox_bytes)?;
+        usage_cache::measure(root, &path, &directory, share)?;
         Ok(())
     })();
     drop(staged);
@@ -1450,9 +1454,8 @@ fn install_verified_pack(
         return Err(refused(Rejection::CorruptRepository));
     }
     let added = usage(&pack_directory)?.bytes;
-    if usage(stage)?.bytes > control.sandbox_bytes
-        || usage(destination)?.bytes.checked_add(added).ok_or_else(|| budget(Budget::DiskBytes))?
-            > control.sandbox_bytes
+    if usage(stage)?.bytes.checked_add(added).ok_or_else(|| budget(Budget::DiskBytes))?
+        > control.sandbox_bytes
     {
         return Err(budget(Budget::DiskBytes));
     }

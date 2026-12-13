@@ -186,9 +186,6 @@ pub(super) fn reserve(
             let path = host_path.join(&name);
             contained(root, &path, &directory)?;
             if key == *target {
-                charged = charged
-                    .checked_add(usage(&directory)?.bytes)
-                    .ok_or_else(|| budget(Budget::DiskBytes))?;
                 continue;
             }
             repositories += 1;
@@ -200,15 +197,9 @@ pub(super) fn reserve(
                 if preparing {
                     preparations += 1;
                 }
-                let reservation = match usage_cache::recorded_bytes(&path)? {
-                    Some(recorded) if preparing => recorded.max(share),
-                    Some(recorded) => recorded,
-                    None => share,
-                };
-                charged =
-                    charged.checked_add(reservation).ok_or_else(|| budget(Budget::DiskBytes))?;
+                charged = charged.checked_add(share).ok_or_else(|| budget(Budget::DiskBytes))?;
                 if !protected.contains(&key) {
-                    unpinned_fixed_bytes += reservation;
+                    unpinned_fixed_bytes += share;
                     unpinned_fixed_count += 1;
                 }
                 continue;

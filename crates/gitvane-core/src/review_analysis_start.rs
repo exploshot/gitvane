@@ -760,11 +760,15 @@ async fn prepare_repository(
         &scope.head_oid,
         number,
     )?;
-    let root =
-        tokio::task::spawn_blocking(move || git_engine::ManagedReviewRoot::open(&app_data_dir))
-            .await
-            .map_err(|_| interrupted())??;
-    let quota_bytes = crate::snapshot_quota::offline_quota_bytes(store)?;
+    let settings_store = Arc::clone(store);
+    let (root, quota_bytes) = tokio::task::spawn_blocking(move || {
+        Ok::<_, Error>((
+            git_engine::ManagedReviewRoot::open(&app_data_dir)?,
+            crate::snapshot_quota::offline_quota_bytes(&settings_store)?,
+        ))
+    })
+    .await
+    .map_err(|_| interrupted())??;
     let find_root = root.clone();
     let find_request = request.clone();
     let existing = tokio::task::spawn_blocking(move || {

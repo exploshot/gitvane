@@ -497,7 +497,6 @@ pub struct ProviderReviewModel {
     entries: Vec<FileEntry>,
     tree: FileTree,
     parsed: RecencyCache<String, Arc<DiffFile>>,
-    read: HashSet<String>,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
     side_tab: ReviewSideTab,
@@ -548,7 +547,6 @@ impl ProviderReviewModel {
             entries: Vec::new(),
             tree: FileTree::default(),
             parsed: RecencyCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
-            read: HashSet::new(),
             rows: Vec::new(),
             diff,
             side_tab: ReviewSideTab::default(),
@@ -1102,11 +1100,11 @@ impl ProviderReviewModel {
         }
         self.entries.extend(prepared.entries);
         self.tree.extend(&prepared.paths, self.files.len());
-        self.read.extend(prepared.files.iter().map(|file| file.path.clone()));
         self.files.extend(prepared.files);
         self.files_cursor = None;
+        let readable = self.cache_readability(prepared.readability);
         self.rebuild_rows()?;
-        Ok(self.settle_readability(generation, prepared.readability))
+        Ok(Some(readable))
     }
 
     pub fn settle_readability(
@@ -1114,18 +1112,18 @@ impl ProviderReviewModel {
         generation: u64,
         readability: Readability,
     ) -> Option<(HashSet<String>, Vec<Error>)> {
-        self.gate.admits(generation).then(|| {
-            for (path, file) in readability.parsed {
-                self.parsed.fill(path, file);
-            }
-            (readability.drawable, readability.errors)
-        })
+        self.gate.admits(generation).then(|| self.cache_readability(readability))
     }
 
-    pub fn files_from(&mut self, from: usize) -> Vec<ProviderChangedFile> {
-        let files: Vec<ProviderChangedFile> = self.files.iter().skip(from).cloned().collect();
-        self.read.extend(files.iter().map(|file| file.path.clone()));
-        files
+    fn cache_readability(&mut self, readability: Readability) -> (HashSet<String>, Vec<Error>) {
+        for (path, file) in readability.parsed {
+            self.parsed.fill(path, file);
+        }
+        (readability.drawable, readability.errors)
+    }
+
+    pub fn files_from(&self, from: usize) -> Vec<ProviderChangedFile> {
+        self.files.iter().skip(from).cloned().collect()
     }
 
     pub fn mark_files_capped(&mut self) {
@@ -1370,7 +1368,6 @@ impl ProviderReviewModel {
         self.entries = entries;
         self.tree = tree;
         self.parsed.clear();
-        self.read.clear();
         self.rows = rows;
         self.selected = None;
         self.diff.reset();
@@ -1462,15 +1459,8 @@ impl ProviderReviewModel {
             .collect()
     }
 
-    pub fn protect_files(&mut self, paths: Vec<String>) -> Vec<ProviderChangedFile> {
-        let unread = self
-            .files
-            .iter()
-            .filter(|file| paths.contains(&file.path) && self.read.insert(file.path.clone()))
-            .cloned()
-            .collect();
+    pub fn protect_files(&mut self, paths: Vec<String>) {
         self.parsed.protect(paths);
-        unread
     }
 
     pub fn deselect(&mut self) {

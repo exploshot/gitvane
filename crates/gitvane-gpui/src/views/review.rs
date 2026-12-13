@@ -75,8 +75,8 @@ use crate::views::{
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
-    ProviderChangedFile, ProviderPullRequestAction, ProviderPullRequestActionRequest,
-    ProviderRepository, ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::{
     DiffLine, DiffSide, DiffTarget, PrSyncSummary, ReviewAnalysisScope, ReviewNodeId,
@@ -322,8 +322,9 @@ impl ReviewView {
         self.model.visible_paths(window)
     }
 
-    fn absorb_files(&mut self, files: Vec<ProviderChangedFile>, cx: &mut Context<Self>) {
+    fn absorb_files(&mut self, from: usize, cx: &mut Context<Self>) {
         let generation = self.model.generation();
+        let files = self.model.files_from(from);
         let visible = self.visible_files();
         let reading = cx.background_spawn(async move { read_files(&files, &visible) });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -440,8 +441,7 @@ impl ReviewView {
                         Ok(true) => {
                             view.select(0, cx);
                             view.constellation.set_drawable(HashSet::new());
-                            let files = view.model.files_from(0);
-                            view.absorb_files(files, cx);
+                            view.absorb_files(0, cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
                             view.load_review_marks(false, cx);
@@ -1035,10 +1035,7 @@ impl ReviewView {
             move |view, outcome, cx| {
                 let from = view.model.file_count();
                 match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
-                    Ok(true) => {
-                        let files = view.model.files_from(from);
-                        view.absorb_files(files, cx)
-                    }
+                    Ok(true) => view.absorb_files(from, cx),
                     Ok(false) => {}
                     Err(error)
                         if view.model.admits(generation)
@@ -3041,10 +3038,7 @@ impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_escape_watch(cx);
         let visible = self.visible_files();
-        let unread = self.model.protect_files(visible);
-        if !unread.is_empty() {
-            self.absorb_files(unread, cx);
-        }
+        self.model.protect_files(visible);
         let check_log_find = self.check_log_find.get_or_insert_with(|| {
             SearchInput::with_enter(
                 copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,

@@ -24,6 +24,7 @@ fn target() -> ReviewTarget {
         state: None,
         summary: None,
         stack_designation: None,
+        source: None,
     }
 }
 

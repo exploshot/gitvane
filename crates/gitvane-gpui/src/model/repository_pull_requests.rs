@@ -380,7 +380,7 @@ pub enum RepositoryPullRequestsAction {
     SetLocalMenu(Option<LocalPullRequestField>),
     PickLocal(LocalPullRequestField, String),
     OpenLocal(String),
-    Bar(PullRequestBarAction),
+    Bar(Box<PullRequestBarAction>),
     PickSuggestion(String),
     CloseSuggestions,
     ReplaceToken { span: Range<usize>, original: String, fix: String },
@@ -390,6 +390,12 @@ pub enum RepositoryPullRequestsAction {
     ToggleFacet(FacetKey, String),
     Preview(PreviewSide, PreviewAction),
     Comparison(ComparisonAction),
+}
+
+impl RepositoryPullRequestsAction {
+    pub fn bar(action: PullRequestBarAction) -> Self {
+        Self::Bar(Box::new(action))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

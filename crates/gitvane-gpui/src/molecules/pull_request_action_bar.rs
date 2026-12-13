@@ -223,7 +223,7 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         .items_center()
         .gap_2()
         .children(primary)
-        .child(open_review)
+        .children((!view.review_open).then_some(open_review))
         .children(Checkout.applies_to(row).then(|| {
             control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
         }))

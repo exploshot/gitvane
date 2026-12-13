@@ -215,6 +215,7 @@ SERIAL_BUDGET_TESTS = {
     ),
 }
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
+LISTED_BINARY = re.compile(r'^\s*Running .+ \(.*/deps/(\w+)-[0-9a-f]+\)$')
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 88),
@@ -225,13 +226,13 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 1053),
     'shared-errors': ('shared_errors_integration', 61),
     'shared-types': ('shared_types_integration', 523),
-    'workspace-runtime': ('workspace_runtime_integration', 1877),
+    'workspace-runtime': ('workspace_runtime_integration', 1878),
     'gitvane-cli': ('gitvane_cli_integration', 1563),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
 AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 583}
-MACOS_CONSOLIDATED_TESTS = {'agents': 604, 'git-engine': 2489, 'shared-types': 524, 'workspace-runtime': 1880, 'gitvane-cli': 1563}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1903}
+MACOS_CONSOLIDATED_TESTS = {'agents': 604, 'git-engine': 2489, 'shared-types': 524, 'workspace-runtime': 1881, 'gitvane-cli': 1563}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1904}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 20),
     ('gitvane-core', 'issue_intake', 4),
@@ -331,7 +332,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1900)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1901)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_reopen': '97db40725f47f1b968ec09dbfeeacdc4382c8982f16350c14b62b4424af870c2',
     'gitvane-core/remote_session_workers': '2be8d158ec06769b8ff7666a34a41fc47ed1417fb745c77571c0f614c5a51974',
@@ -364,8 +365,8 @@ EXPECTED_NAME_DIGESTS = {
     'shared-errors': 'ca720818a0c0499d300c0212fd3e830830876ff0ec15ebee23fe2ed831b81699',
     'shared-types': '708731cc9e9ad4482ca134c15df416eba5cf8bde3ae84d9c33f832c9ea6b2a55',
     'gitvane-cli': '7dfb64d6b4f98bae506ed94f7a22dde57bad1048258c4f8cef41cd32a91e2157',
-    'workspace-runtime': '6ba76e11509bd467cee964216ddd1072949820c387adfecf5c1725aa5f9c888c',
-    'workspace-runtime+lease-test-support': 'f09315cc9bf19b406d004e901a2f453ba256188632c3d88da53f9651915b406a',
+    'workspace-runtime': 'ca1049adb0e3bc40a2c192a656ce5347e5293867c64fe4bf3a53dab2ad23f7da',
+    'workspace-runtime+lease-test-support': '2a818deaaba049ed1fb83e8af48bfb23b6ce6bf333c02da1c747cc36aa98f5b3',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
     'agents/conflict_delivery': '3ff798f3579c3ab55eb297edce6cb5e6ae7e221c50e67a6bc7086310b75925c8',
     'gitvane-gpui/dashboard_flow': '08df89f6dfa11f999a71ffe89d45604f2991521636d8b610db308dbde5d24237',
@@ -431,8 +432,8 @@ MACOS_NAME_DIGESTS = {
     'agents': '7cc55dfffdb79c4251ebcf25df3d43982524388b8da5033eb158d073d460cf40',
     'shared-types': 'e256dd54adf192760c1ed2b5a54e5252c06dc5ec85e008b64cf7ed9c7ad26064',
     'gitvane-cli': 'be88c5db9799f533c82651b511c1111ae897367d653fea3a287056b8c43e978a',
-    'workspace-runtime': 'e4aee6abc56a32bfc8c2da08ce6e7380122cac0292403adcd70bda2884bc2758',
-    'workspace-runtime+lease-test-support': '7aad79e0b533bfa0495a9892216782310d7353dfe2a95acb83e9df02c8681960',
+    'workspace-runtime': 'f3c3f76a2d3b42ec7c6dc79eb1a9738b8de6b45aab1f02d12fc0bb5fa1190432',
+    'workspace-runtime+lease-test-support': '5324e2dff657261c5f761f7fdd973211b73eb04b900cca765bd66c82d7362f63',
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2492),
@@ -787,13 +788,7 @@ def is_aarch64_linux():
     return sys.platform == 'linux' and platform.machine() in AARCH64_MACHINES
 
 
-def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
-    arguments = ['--locked', '-p', package]
-    if features is not None:
-        arguments.extend(['--features', features])
-    arguments.extend(['--test', target, '--', '--list'])
-    if skip is not None:
-        arguments.extend(['--skip', skip])
+def expected_discovered(package, target, expected, features=None, skip=None):
     if sys.platform == 'darwin':
         if features is not None:
             expected = MACOS_FEATURE_TESTS.get((package, features), expected)
@@ -805,7 +800,21 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
                 expected -= unfiltered - filtered
     elif is_aarch64_linux():
         expected = AARCH64_LINUX_CONSOLIDATED_TESTS.get((package, target), expected)
-    output = cargo(arguments, launcher)
+    return expected
+
+
+def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
+    arguments = ['--locked', '-p', package]
+    if features is not None:
+        arguments.extend(['--features', features])
+    arguments.extend(['--test', target, '--', '--list'])
+    if skip is not None:
+        arguments.extend(['--skip', skip])
+    expected = expected_discovered(package, target, expected, features, skip)
+    check_listing(package, target, expected, cargo(arguments, launcher), features, skip)
+
+
+def check_listing(package, target, expected, output, features=None, skip=None):
     names = DISCOVERED_TEST.findall(output)
     summaries = DISCOVERED_SUMMARY.findall(output)
     if len(summaries) != 1 or len(names) != expected or int(summaries[0][0]) != expected:
@@ -864,15 +873,77 @@ def assert_inventory_targets_exist():
         raise ValueError(f'test name inventory keys without a discovered target: {sorted(unknown)}')
 
 
-def consolidated(launcher=None):
-    assert_inventory_targets_exist()
+def listing_sections(output):
+    sections = {}
+    current = None
+    for line in output.splitlines():
+        binary = LISTED_BINARY.fullmatch(line)
+        if binary:
+            current = binary.group(1)
+            if current in sections:
+                raise ValueError(f'{current}: listed by more than one test binary')
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    return {target: '\n'.join(lines) for target, lines in sections.items()}
+
+
+def skipped_listing(listing, skip):
+    kept = [
+        line for line in listing.splitlines()
+        if not DISCOVERED_SUMMARY.fullmatch(line)
+        and not ((name := DISCOVERED_TEST.fullmatch(line)) and skip in name.group(1))
+    ]
+    count = sum(1 for line in kept if DISCOVERED_TEST.fullmatch(line))
+    return '\n'.join([*kept, f'{count} tests, 0 benchmarks'])
+
+
+def listing_groups(requests):
+    groups = {}
+    for package, target, _, _ in requests:
+        targets = groups.setdefault(package, [])
+        if target not in targets:
+            targets.append(target)
+    return groups
+
+
+def group_listings(package, targets, launcher=None):
+    arguments = ['--locked', '-p', package]
+    for target in targets:
+        arguments.extend(['--test', target])
+    arguments.extend(['--', '--list'])
+    sections = listing_sections(cargo(arguments, launcher))
+    if set(sections) != set(targets):
+        raise ValueError(
+            f'{package}: listed test binaries differ from the selection: '
+            f'missing {sorted(set(targets) - set(sections))}, '
+            f'unexpected {sorted(set(sections) - set(targets))}'
+        )
+    return {(package, target): sections[target] for target in targets}
+
+
+def consolidated_requests():
+    requests = []
     for package, (target, expected) in CONSOLIDATED_TESTS.items():
-        assert_discovered(package, target, expected, launcher=launcher)
+        requests.append((package, target, expected, None))
         if package in FILTERED_TESTS:
             skip, filtered_expected = FILTERED_TESTS[package]
-            assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
-    for package, target, expected in ADDITIONAL_TESTS:
-        assert_discovered(package, target, expected, launcher=launcher)
+            requests.append((package, target, filtered_expected, skip))
+    requests.extend((package, target, expected, None) for package, target, expected in ADDITIONAL_TESTS)
+    return requests
+
+
+def consolidated(launcher=None):
+    assert_inventory_targets_exist()
+    requests = consolidated_requests()
+    listings = {}
+    for package, targets in listing_groups(requests).items():
+        listings.update(group_listings(package, targets, launcher))
+    for package, target, expected, skip in requests:
+        listing = listings[(package, target)]
+        if skip is not None:
+            listing = skipped_listing(listing, skip)
+        check_listing(package, target, expected_discovered(package, target, expected, None, skip), listing, None, skip)
     package, target, features, expected = FEATURE_TESTS
     assert_discovered(package, target, expected, features=features, launcher=launcher)
 

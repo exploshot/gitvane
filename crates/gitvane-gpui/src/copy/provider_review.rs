@@ -41,6 +41,7 @@ pub fn review_sync_notices_missed(count: u64) -> String {
 }
 pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
+pub const REVIEW_CHECKS_LOAD_FAILED: &str = "Could not load all checks for the pull request";
 pub const REVIEW_STATUS_HEAD_MOVED: &str =
     "The pull request changed while its checks were loading. Reload the review to see them.";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";

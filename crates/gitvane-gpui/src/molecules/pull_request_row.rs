@@ -6,10 +6,9 @@ use gpui::{
     Window, div, px, relative, rgb, transparent_black,
 };
 
-use shared_types::pr_query::PrQueryState;
-
 use crate::atoms::{
-    AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_icon,
+    AvatarSource, BadgeTone, TooltipExt, avatar, badge, meta_text, pull_request_state_icon,
+    status_icon,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -18,16 +17,6 @@ use crate::element_ids::{
 use crate::model::{PrDensity, PullRequestRowView, RowCi, TooltipCard, initials};
 use crate::molecules::{label_badges, reviewer_stack};
 use crate::theme::{self, ThemeStyle};
-
-fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
-    let palette = theme::palette();
-    let (name, color) = match row.detail.state.as_ref()? {
-        PrQueryState::Open => (IconName::GitPullRequest, palette.success),
-        PrQueryState::Merged => (IconName::GitMerge, palette.accent),
-        PrQueryState::Closed | PrQueryState::Locked => (IconName::CircleX, palette.danger),
-    };
-    Some(icon(name, color))
-}
 
 pub fn ci_status(key: &str, ci: &RowCi) -> Stateful<Div> {
     let color = ci.tone.color();
@@ -59,6 +48,7 @@ pub struct PullRequestRowOptions {
     pub shows_updated: bool,
     pub title_marks: Vec<Range<usize>>,
     pub offline: Vec<String>,
+    pub review_pending: bool,
 }
 
 impl PullRequestRowOptions {
@@ -69,6 +59,7 @@ impl PullRequestRowOptions {
             shows_updated: true,
             title_marks: Vec::new(),
             offline: Vec::new(),
+            review_pending: false,
         }
     }
 }
@@ -154,7 +145,9 @@ pub fn pull_request_row(
         .flex()
         .items_center()
         .gap_2()
-        .children(state_icon(row))
+        .children(
+            row.detail.state.as_ref().map(|state| pull_request_state_icon(state, row.detail.draft)),
+        )
         .child(
             div()
                 .flex_none()
@@ -171,6 +164,9 @@ pub fn pull_request_row(
                 row.pills
                     .iter()
                     .filter(|pill| !row.detail.is_inline_pill(pill))
+                    .filter(|pill| {
+                        !(options.review_pending && row.detail.decision.as_ref() == Some(pill))
+                    })
                     .map(|pill| badge(pill.label.clone(), pill.tone)),
             ),
         );

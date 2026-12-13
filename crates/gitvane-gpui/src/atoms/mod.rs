@@ -13,6 +13,7 @@ mod log_row;
 mod markdown_text;
 mod pressable;
 mod progress_bar;
+mod pull_request_state_icon;
 mod rail_item;
 mod ref_chip;
 mod reveal;
@@ -68,6 +69,7 @@ pub use pressable::{
     action_click, control_chrome, focus_ring, named, press, press_if, pressable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
+pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};
 pub use rail_item::rail_item;
 pub use ref_chip::{ChipColors, ref_chip, ref_glyph, tone_colors};
 pub use reveal::{hover_reveal, reveal_spring};

@@ -410,7 +410,7 @@ pub use provider_review::{
     BranchSide, CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability,
     ReviewCheck, ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
     ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
-    files_failure_reportable, patch_download_name, prepare_files, read_files,
+    StatusEffect, files_failure_reportable, patch_download_name, prepare_files, read_files,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
@@ -422,12 +422,13 @@ pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
-    CiCounts, LabelView, MergeabilityView, OfflineMarks, PillView, PullRequestBarAction,
-    PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
-    PullRequestNotice, PullRequestRowDetail, PullRequestRowView, RepositoryOfflineMarks,
-    ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, ci_status_kind, filter_label,
-    is_browsable, notice_text, pull_request_notices, row_has_conflicts, row_offline_texts,
-    state_pill, sync_failure_detail, updated_ago,
+    CiCounts, LabelView, MergeabilityView, OfflineMark, OfflineMarks, PillView,
+    PullRequestBarAction, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
+    PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
+    RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals,
+    ci_status_kind, filter_label, is_browsable, notice_text, pull_request_notices,
+    row_has_conflicts, row_offline_texts, row_review_pending, state_pill, sync_failure_detail,
+    updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

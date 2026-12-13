@@ -922,18 +922,7 @@ impl DiffModel {
         self.gate.begin()
     }
 
-    pub fn apply(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
-        self.apply_shared(
-            generation,
-            outcome.map(|files| files.into_iter().map(Arc::new).collect()),
-        )
-    }
-
-    pub fn apply_shared(
-        &mut self,
-        generation: u64,
-        outcome: Result<Vec<Arc<DiffFile>>>,
-    ) -> DiffEffect {
+    pub fn apply(&mut self, generation: u64, outcome: Result<Vec<Arc<DiffFile>>>) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
         }
@@ -978,7 +967,7 @@ impl DiffModel {
             return DiffEffect::Unchanged;
         }
         let generation = self.gate.begin();
-        self.apply(generation, outcome)
+        self.apply(generation, outcome.map(|files| files.into_iter().map(Arc::new).collect()))
     }
 
     pub fn reloads_in_place(&self) -> bool {

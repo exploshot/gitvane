@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gitvane_gpui::element_ids::diff_context_selector;
 use gitvane_gpui::model::{
@@ -79,7 +80,7 @@ fn ready(layout: DiffLayout) -> DiffModel {
     let mut model = DiffModel::default();
     model.set_layout(layout);
     let generation = model.begin("abc1234");
-    model.apply(generation, Ok(vec![changed_file()]));
+    model.apply(generation, Ok(vec![Arc::new(changed_file())]));
     model
 }
 
@@ -112,7 +113,7 @@ fn every_gap_between_and_around_hunks_is_a_row() {
 fn a_file_without_a_context_snapshot_has_no_gap_rows() {
     let mut model = DiffModel::default();
     let generation = model.begin("abc1234");
-    model.apply(generation, Ok(vec![DiffFile { context: None, ..changed_file() }]));
+    model.apply(generation, Ok(vec![Arc::new(DiffFile { context: None, ..changed_file() })]));
     assert_eq!(model.len(), 1 + 1 + HUNK_LINES as usize);
     assert!(gap_rows(&model).is_empty());
     assert!(model.begin_context(0, 0, ContextDirection::Up).is_err());

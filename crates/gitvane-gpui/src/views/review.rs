@@ -15,6 +15,7 @@ use gpui::{
 };
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
+use shared_types::provider::ProviderChangedFile;
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
@@ -321,9 +322,8 @@ impl ReviewView {
         self.model.visible_paths(window)
     }
 
-    fn absorb_files(&mut self, from: usize, cx: &mut Context<Self>) {
+    fn read_visible_first(&mut self, files: Vec<ProviderChangedFile>, cx: &mut Context<Self>) {
         let generation = self.model.generation();
-        let files = self.model.files_from(from);
         let visible = self.visible_files();
         let reading = cx.background_spawn(async move { read_files(&files, &visible) });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -416,7 +416,8 @@ impl ReviewView {
                         Ok(true) => {
                             view.select(0, cx);
                             view.constellation.set_drawable(HashSet::new());
-                            view.absorb_files(0, cx);
+                            let files = view.model.files_from(0);
+                            view.read_visible_first(files, cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
                             view.load_review_marks(false, cx);
@@ -1010,7 +1011,10 @@ impl ReviewView {
             move |view, outcome, cx| {
                 let from = view.model.file_count();
                 match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
-                    Ok(true) => view.absorb_files(from, cx),
+                    Ok(true) => {
+                        let files = view.model.files_from(from);
+                        view.read_visible_first(files, cx);
+                    }
                     Ok(false) => {}
                     Err(error)
                         if view.model.admits(generation)
@@ -3013,7 +3017,11 @@ impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_escape_watch(cx);
         let visible = self.visible_files();
+        let unparsed = self.model.unparsed_visible(&visible);
         self.model.protect_files(visible);
+        if !unparsed.is_empty() {
+            self.read_visible_first(unparsed, cx);
+        }
         let check_log_find = self.check_log_find.get_or_insert_with(|| {
             SearchInput::with_enter(
                 copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,

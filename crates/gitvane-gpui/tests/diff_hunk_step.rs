@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gitvane_gpui::model::{DiffLayout, DiffModel, DiffRow};
 use shared_types::{DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin};
 
@@ -41,7 +43,7 @@ fn ready(layout: DiffLayout) -> DiffModel {
     let mut model = DiffModel::default();
     model.set_layout(layout);
     let generation = model.begin("abc1234");
-    model.apply(generation, Ok(vec![file]));
+    model.apply(generation, Ok(vec![Arc::new(file)]));
     model
 }
 

@@ -8,9 +8,19 @@ use crate::copy;
 pub(super) const PATH_SEPARATOR: &str = "/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryRow {
+    pub path: String,
+    pub label: SharedString,
+    pub depth: usize,
+    pub files: usize,
+    pub reviewed: usize,
+    pub collapsed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailRow {
     File { index: usize, depth: usize, label: SharedString },
-    Directory { path: String, label: SharedString, depth: usize, files: usize, collapsed: bool },
+    Directory(DirectoryRow),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,11 +77,17 @@ fn sole_directory(node: &Node) -> Option<(&String, &Node)> {
     }
 }
 
+fn reviewed_count(node: &Node, is_reviewed: &impl Fn(usize) -> bool) -> usize {
+    node.files.iter().filter(|(_, index)| is_reviewed(*index)).count()
+        + node.directories.values().map(|child| reviewed_count(child, is_reviewed)).sum::<usize>()
+}
+
 fn emit(
     node: &Node,
     prefix: &str,
     depth: usize,
     collapsed: &HashSet<String>,
+    is_reviewed: &impl Fn(usize) -> bool,
     rows: &mut Vec<DetailRow>,
 ) {
     for (name, child) in &node.directories {
@@ -84,15 +100,16 @@ fn emit(
             current = next;
         }
         let is_collapsed = collapsed.contains(&path);
-        rows.push(DetailRow::Directory {
+        rows.push(DetailRow::Directory(DirectoryRow {
             path: path.clone(),
             label: SharedString::from(label),
             depth,
             files: current.count,
+            reviewed: reviewed_count(current, is_reviewed),
             collapsed: is_collapsed,
-        });
+        }));
         if !is_collapsed {
-            emit(current, &path, depth + 1, collapsed, rows);
+            emit(current, &path, depth + 1, collapsed, is_reviewed, rows);
         }
     }
     let mut files: Vec<&(String, usize)> = node.files.iter().collect();
@@ -117,9 +134,13 @@ impl FileTree {
         }
     }
 
-    pub fn rows(&self, collapsed: &HashSet<String>) -> Vec<DetailRow> {
+    pub fn rows(
+        &self,
+        collapsed: &HashSet<String>,
+        is_reviewed: impl Fn(usize) -> bool,
+    ) -> Vec<DetailRow> {
         let mut rows = Vec::new();
-        emit(&self.root, "", 0, collapsed, &mut rows);
+        emit(&self.root, "", 0, collapsed, &is_reviewed, &mut rows);
         rows
     }
 }
@@ -127,5 +148,5 @@ impl FileTree {
 pub fn tree_rows(paths: &[TreePath], collapsed: &HashSet<String>) -> Vec<DetailRow> {
     let mut tree = FileTree::default();
     tree.extend(paths, 0);
-    tree.rows(collapsed)
+    tree.rows(collapsed, |_| false)
 }

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use shared_types::repository_insights::GraphHeatMetric;
@@ -2553,6 +2554,7 @@ impl RepositoryView {
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
+        let outcome = outcome.map(|files| files.into_iter().map(Arc::new).collect());
         match self.slot_diff_mut(slot).apply(generation, outcome) {
             DiffEffect::Applied => self.after_diff_applied(slot, cx),
             DiffEffect::Failed(detail) => {

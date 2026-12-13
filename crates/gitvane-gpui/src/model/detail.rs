@@ -9,7 +9,7 @@ use shared_types::{
 
 use super::blame::BlameModel;
 use super::diff::{current_path, path_title};
-use super::file_tree::{DetailRow, TreePath, tree_rows};
+use super::file_tree::{DetailRow, DirectoryRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
 use super::times::relative_long;
@@ -566,7 +566,7 @@ impl DetailModel {
     }
 
     pub fn fold_cursor(&mut self, collapsed: bool) -> bool {
-        let Some(DetailRow::Directory { path, collapsed: current, .. }) =
+        let Some(DetailRow::Directory(DirectoryRow { path, collapsed: current, .. })) =
             self.cursor().and_then(|position| self.row(position))
         else {
             return false;

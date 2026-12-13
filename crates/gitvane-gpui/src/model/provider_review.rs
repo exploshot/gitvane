@@ -41,7 +41,7 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
-use crate::model::file_tree::{DetailRow, FileTree, TreePath};
+use crate::model::file_tree::{DetailRow, DirectoryRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::RowFacts;
 use crate::model::pull_requests::checks_ci;
@@ -67,7 +67,6 @@ fn thread_write_unavailable() -> Error {
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
 const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
 const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
-const DIRECTORY_SEPARATOR: char = '/';
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReviewSideTab {
@@ -462,14 +461,7 @@ pub enum ReviewRow {
         hotspot: Option<u32>,
         unresolved: Option<usize>,
     },
-    Directory {
-        path: String,
-        label: SharedString,
-        depth: usize,
-        files: usize,
-        reviewed: usize,
-        collapsed: bool,
-    },
+    Directory(DirectoryRow),
 }
 
 pub struct ProviderReviewModel {
@@ -497,6 +489,7 @@ pub struct ProviderReviewModel {
     entries: Vec<FileEntry>,
     tree: FileTree,
     parsed: RecencyCache<String, Arc<DiffFile>>,
+    scroll_read: HashSet<String>,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
     side_tab: ReviewSideTab,
@@ -547,6 +540,7 @@ impl ProviderReviewModel {
             entries: Vec::new(),
             tree: FileTree::default(),
             parsed: RecencyCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+            scroll_read: HashSet::new(),
             rows: Vec::new(),
             diff,
             side_tab: ReviewSideTab::default(),
@@ -1368,6 +1362,7 @@ impl ProviderReviewModel {
         self.entries = entries;
         self.tree = tree;
         self.parsed.clear();
+        self.scroll_read.clear();
         self.rows = rows;
         self.selected = None;
         self.diff.reset();
@@ -1395,7 +1390,7 @@ impl ProviderReviewModel {
             }
         };
         let generation = self.diff.begin(&file.path);
-        Ok(Some(self.diff.apply_shared(generation, Ok(vec![converted]))))
+        Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
     }
 
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
@@ -1426,7 +1421,7 @@ impl ProviderReviewModel {
         let file = outcome?.ok_or_else(|| Error::Validation {
             reason: copy::REVIEW_LOCAL_DIFF_MISSING.to_owned(),
         })?;
-        Ok(self.diff.apply(generation, Ok(vec![file])))
+        Ok(self.diff.apply(generation, Ok(vec![Arc::new(file)])))
     }
 
     pub fn next_unreviewed_file(&self) -> Option<usize> {
@@ -1455,8 +1450,20 @@ impl ProviderReviewModel {
                 ReviewRow::File { index, .. } => {
                     self.files.get(*index).map(|file| file.path.clone())
                 }
-                ReviewRow::Directory { .. } => None,
+                ReviewRow::Directory(_) => None,
             })
+            .collect()
+    }
+
+    pub fn unparsed_visible(&mut self, visible: &[String]) -> Vec<ProviderChangedFile> {
+        self.files
+            .iter()
+            .filter(|file| {
+                visible.contains(&file.path)
+                    && self.parsed.get(&file.path).is_none()
+                    && self.scroll_read.insert(file.path.clone())
+            })
+            .cloned()
             .collect()
     }
 
@@ -1985,8 +1992,9 @@ fn review_rows(
     hotspots: &HashMap<String, u32>,
     unresolved: &HashMap<String, usize>,
 ) -> Result<Vec<ReviewRow>> {
-    let reviewed_directories = reviewed_by_directory(files, marks);
-    tree.rows(collapsed)
+    let is_reviewed =
+        |index: usize| files.get(index).is_some_and(|file| marks.is_reviewed(&file.path));
+    tree.rows(collapsed, is_reviewed)
         .into_iter()
         .map(|row| match row {
             DetailRow::File { index, depth, label } => {
@@ -1994,34 +2002,14 @@ fn review_rows(
                     reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
                 })?;
                 let file = files.get(index);
-                let reviewed = file.is_some_and(|file| marks.is_reviewed(&file.path));
+                let reviewed = is_reviewed(index);
                 let hotspot = file.and_then(|file| hotspots.get(&file.path)).copied();
                 let unresolved = file.and_then(|file| unresolved.get(&file.path)).copied();
                 Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
             }
-            DetailRow::Directory { path, label, depth, files: total, collapsed } => {
-                let reviewed =
-                    reviewed_directories.get(path.as_str()).copied().ok_or_else(|| {
-                        Error::Validation { reason: copy::REVIEW_DIRECTORY_UNKNOWN.to_owned() }
-                    })?;
-                Ok(ReviewRow::Directory { path, label, depth, files: total, reviewed, collapsed })
-            }
+            DetailRow::Directory(directory) => Ok(ReviewRow::Directory(directory)),
         })
         .collect()
-}
-
-fn reviewed_by_directory<'a>(
-    files: &'a [ProviderChangedFile],
-    marks: &ReviewMarks,
-) -> HashMap<&'a str, usize> {
-    let mut counts = HashMap::new();
-    for file in files {
-        let reviewed = usize::from(marks.is_reviewed(&file.path));
-        for (at, _) in file.path.match_indices(DIRECTORY_SEPARATOR) {
-            *counts.entry(&file.path[..at]).or_insert(0) += reviewed;
-        }
-    }
-    counts
 }
 
 fn query_state(state: ProviderRequestState) -> PrQueryState {

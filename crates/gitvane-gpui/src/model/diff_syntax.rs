@@ -10,7 +10,8 @@ const REPLACEMENT_LINES_LIMIT: usize = 32;
 const LINE_COMMENT: &str = "//";
 const BLOCK_COMMENT_OPEN: &str = "/*";
 const BLOCK_COMMENT_CLOSE: &str = "*/";
-const CONFIG_COMMENT: char = '#';
+const HASH_COMMENT: &str = "#";
+const REGEX_LEADS: &str = "(,=:[!&|?{};";
 const BACKSLASH: char = '\\';
 const DOUBLE_QUOTE: char = '"';
 const SINGLE_QUOTE: char = '\'';
@@ -19,11 +20,13 @@ const SLASH: char = '/';
 const NUMBER_SUFFIX_LEADS: [char; 3] = ['u', 'i', 'f'];
 const NUMBER_SUFFIX_WIDTHS: [&str; 6] = ["8", "16", "32", "64", "128", "size"];
 
-const EXTENSIONS: [(&str, SyntaxLanguage); 11] = [
+const EXTENSIONS: &[(&str, SyntaxLanguage)] = &[
     ("ts", SyntaxLanguage::JavaScript),
+    ("tsx", SyntaxLanguage::JavaScript),
     ("mts", SyntaxLanguage::JavaScript),
     ("cts", SyntaxLanguage::JavaScript),
     ("js", SyntaxLanguage::JavaScript),
+    ("jsx", SyntaxLanguage::JavaScript),
     ("mjs", SyntaxLanguage::JavaScript),
     ("cjs", SyntaxLanguage::JavaScript),
     ("rs", SyntaxLanguage::Rust),
@@ -31,6 +34,20 @@ const EXTENSIONS: [(&str, SyntaxLanguage); 11] = [
     ("toml", SyntaxLanguage::Config),
     ("yaml", SyntaxLanguage::Config),
     ("yml", SyntaxLanguage::Config),
+    ("py", SyntaxLanguage::Python),
+    ("go", SyntaxLanguage::Go),
+    ("c", SyntaxLanguage::C),
+    ("h", SyntaxLanguage::C),
+    ("cpp", SyntaxLanguage::C),
+    ("cc", SyntaxLanguage::C),
+    ("cxx", SyntaxLanguage::C),
+    ("hpp", SyntaxLanguage::C),
+    ("hh", SyntaxLanguage::C),
+    ("sh", SyntaxLanguage::Shell),
+    ("bash", SyntaxLanguage::Shell),
+    ("css", SyntaxLanguage::Css),
+    ("html", SyntaxLanguage::Html),
+    ("htm", SyntaxLanguage::Html),
 ];
 
 const JAVASCRIPT_KEYWORDS: &[&str] = &[
@@ -86,12 +103,118 @@ const JAVASCRIPT_KEYWORDS: &[&str] = &[
     "void",
     "while",
     "yield",
+    "abstract",
+    "any",
+    "boolean",
+    "declare",
+    "keyof",
+    "namespace",
+    "never",
+    "number",
+    "string",
+    "unknown",
 ];
 const RUST_KEYWORDS: &[&str] = &[
     "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
     "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
     "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "union",
     "unsafe", "use", "where", "while",
+];
+const PYTHON_KEYWORDS: &[&str] = &[
+    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
+    "else", "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is",
+    "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True", "try", "while",
+    "with", "yield",
+];
+const GO_KEYWORDS: &[&str] = &[
+    "break",
+    "case",
+    "chan",
+    "const",
+    "continue",
+    "default",
+    "defer",
+    "else",
+    "fallthrough",
+    "false",
+    "for",
+    "func",
+    "go",
+    "goto",
+    "if",
+    "import",
+    "interface",
+    "map",
+    "nil",
+    "package",
+    "range",
+    "return",
+    "select",
+    "struct",
+    "switch",
+    "true",
+    "type",
+    "var",
+];
+const C_KEYWORDS: &[&str] = &[
+    "auto",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "class",
+    "const",
+    "constexpr",
+    "continue",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "include",
+    "inline",
+    "int",
+    "long",
+    "namespace",
+    "new",
+    "nullptr",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typedef",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "while",
+];
+const SHELL_KEYWORDS: &[&str] = &[
+    "case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "function", "if", "in",
+    "local", "return", "select", "then", "until", "while",
 ];
 const LITERAL_KEYWORDS: &[&str] = &["true", "false", "null"];
 
@@ -101,6 +224,12 @@ pub enum SyntaxLanguage {
     Rust,
     Json,
     Config,
+    Python,
+    Go,
+    C,
+    Shell,
+    Css,
+    Html,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,12 +278,25 @@ impl SyntaxLanguage {
         match self {
             Self::JavaScript => JAVASCRIPT_KEYWORDS,
             Self::Rust => RUST_KEYWORDS,
+            Self::Python => PYTHON_KEYWORDS,
+            Self::Go => GO_KEYWORDS,
+            Self::C => C_KEYWORDS,
+            Self::Shell => SHELL_KEYWORDS,
             Self::Json | Self::Config => LITERAL_KEYWORDS,
+            Self::Css | Self::Html => &[],
         }
     }
 
-    fn is_code(self) -> bool {
-        matches!(self, Self::JavaScript | Self::Rust)
+    fn line_comment(self) -> Option<&'static str> {
+        match self {
+            Self::JavaScript | Self::Rust | Self::Go | Self::C => Some(LINE_COMMENT),
+            Self::Config | Self::Python | Self::Shell => Some(HASH_COMMENT),
+            Self::Json | Self::Css | Self::Html => None,
+        }
+    }
+
+    fn has_block_comments(self) -> bool {
+        matches!(self, Self::JavaScript | Self::Rust | Self::Go | Self::C | Self::Css)
     }
 }
 
@@ -271,17 +413,21 @@ fn opens_string(language: SyntaxLanguage, character: char) -> bool {
     match character {
         DOUBLE_QUOTE => true,
         SINGLE_QUOTE => language != SyntaxLanguage::Json,
-        BACKTICK => language == SyntaxLanguage::JavaScript,
+        BACKTICK => matches!(language, SyntaxLanguage::JavaScript | SyntaxLanguage::Go),
         _ => false,
     }
 }
 
-fn starts_comment(text: &str, at: usize, language: SyntaxLanguage, character: char) -> bool {
-    if language.is_code() {
-        return text[at..].starts_with(LINE_COMMENT);
-    }
+fn starts_comment(text: &str, at: usize, language: SyntaxLanguage) -> bool {
+    let Some(marker) = language.line_comment() else {
+        return false;
+    };
     let after_space = at == 0 || text[..at].chars().next_back().is_some_and(char::is_whitespace);
-    language == SyntaxLanguage::Config && character == CONFIG_COMMENT && after_space
+    text[at..].starts_with(marker) && (marker != HASH_COMMENT || after_space)
+}
+
+fn starts_regex(text: &str, at: usize) -> bool {
+    text[..at].trim_end().chars().next_back().is_none_or(|lead| REGEX_LEADS.contains(lead))
 }
 
 pub fn syntax_ranges(text: &str, language: SyntaxLanguage) -> Vec<SyntaxRange> {
@@ -295,14 +441,17 @@ pub fn syntax_ranges(text: &str, language: SyntaxLanguage) -> Vec<SyntaxRange> {
             return Vec::new();
         }
         let start = cursor;
-        if starts_comment(text, cursor, language, character) {
+        if starts_comment(text, cursor, language) {
             ranges.push(SyntaxRange { range: start..text.len(), kind: SyntaxKind::Comment });
             break;
         }
         let rest = &text[cursor..];
-        let blocked = language.is_code()
+        let blocked = language.has_block_comments()
             && (rest.starts_with(BLOCK_COMMENT_OPEN) || rest.starts_with(BLOCK_COMMENT_CLOSE));
-        if blocked || (language == SyntaxLanguage::JavaScript && character == SLASH) {
+        let regex = language == SyntaxLanguage::JavaScript
+            && character == SLASH
+            && starts_regex(text, cursor);
+        if blocked || regex {
             return Vec::new();
         }
         if opens_string(language, character) {

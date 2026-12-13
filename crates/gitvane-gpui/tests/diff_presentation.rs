@@ -255,6 +255,29 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
 }
 
 #[test]
+fn a_typescript_diff_line_with_a_division_still_highlights() {
+    let text = "const ratio: number = total / count;";
+    let lines = vec![text_line(DiffLineOrigin::Addition, 1, text)];
+    let files = vec![Arc::new(file("src/a.ts", vec![hunk(false, lines)]))];
+    let rows = flatten(
+        &files,
+        &[],
+        DiffLayout::Unified,
+        Anchoring::Staging,
+        &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+    );
+    let highlighted: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::Unified(view) => Some(view.emphasis.syntax(text).len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(highlighted.len(), 1);
+    assert!(highlighted.iter().all(|count| *count > 0));
+}
+
+#[test]
 fn the_pinned_header_needs_two_hunks_and_a_body_row_on_top() {
     let two = ready(two_hunks());
     assert!(two.pinned_header(0).is_none(), "file row");

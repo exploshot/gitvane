@@ -29,8 +29,8 @@ use crate::model::{
     AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity,
     PrFacet, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
     PullRequestCommand, PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
-    escape_step, near_end, sync_outcome,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
+    sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{

@@ -45,6 +45,7 @@ pub struct OfflineReport {
 pub struct OfflineSync {
     pub status: PullRequestSnapshotStatus,
     pub fallback_reason: Option<Error>,
+    pub mirror_failure: Option<Error>,
 }
 
 pub struct OfflineRelease {
@@ -168,6 +169,7 @@ pub async fn take_offline(
         match outcome {
             Ok(Some(synced)) => {
                 report.fallback.extend(synced.fallback_reason);
+                report.mirror_failed.extend(synced.mirror_failure);
             }
             Ok(None) => {}
             Err(error) => report.failed.push(error),

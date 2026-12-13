@@ -20,6 +20,7 @@ use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotDelta, SnapshotMark,
     SnapshotResource, SnapshotUpsert,
 };
+use tokio::sync::Mutex;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
@@ -68,6 +69,7 @@ pub async fn snapshot_key(
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
     pub fallback_reason: Option<Error>,
+    pub mirror_failure: Option<Error>,
 }
 
 fn not_cached(table: &'static str) -> Error {
@@ -256,6 +258,11 @@ pub async fn sync_snapshots(
                 if let Some(error) = synced.fallback_reason {
                     report.fallback.push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
+                if let Some(error) = synced.mirror_failure {
+                    report
+                        .mirror_failed
+                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
+                }
                 report.synced.push(synced.status);
             }
             Err(error) if explicit => return Err(error),
@@ -340,7 +347,18 @@ fn adapter_source(
         number: key.number,
         provider_account_id: account.id.as_str().to_owned(),
         key: key.clone(),
+        mirror_failure: Mutex::new(None),
     })
+}
+
+pub async fn snapshot_source(
+    store: &Arc<store::SqlStore>,
+    app_data_dir: &Path,
+    connection: Arc<dyn SubmissionConnection>,
+    key: &PullRequestSnapshotKey,
+) -> Result<AdapterSnapshotSource, Error> {
+    let resolved = resolve_key(store, key).await?;
+    adapter_source(store, app_data_dir, connection, key, &resolved)
 }
 
 pub struct ProviderSnapshotSources {
@@ -394,7 +412,11 @@ async fn sync_pull_request_impl(
         None,
     )
     .await?;
-    Ok(SyncedSnapshot { status, fallback_reason: source.take_fallback_reason().await })
+    Ok(SyncedSnapshot {
+        status,
+        fallback_reason: source.take_fallback_reason().await,
+        mirror_failure: direct.take_mirror_failure().await,
+    })
 }
 
 pub struct ProviderOfflineSyncer {
@@ -421,12 +443,16 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
             )
             .await?;
-            Ok(OfflineSync { status: synced.status, fallback_reason: synced.fallback_reason })
+            Ok(OfflineSync {
+                status: synced.status,
+                fallback_reason: synced.fallback_reason,
+                mirror_failure: synced.mirror_failure,
+            })
         })
     }
 }
 
-struct AdapterSnapshotSource {
+pub struct AdapterSnapshotSource {
     store: Arc<store::SqlStore>,
     connection: Arc<dyn SubmissionConnection>,
     repository_identity: identity::RepositoryIdentity,
@@ -436,6 +462,7 @@ struct AdapterSnapshotSource {
     number: u64,
     provider_account_id: String,
     key: PullRequestSnapshotKey,
+    mirror_failure: Mutex<Option<Error>>,
 }
 
 fn observed_mark(validator: Option<String>, cursor: Option<String>) -> Result<SnapshotMark, Error> {
@@ -476,6 +503,15 @@ where
 }
 
 impl AdapterSnapshotSource {
+    pub async fn take_mirror_failure(&self) -> Option<Error> {
+        self.mirror_failure.lock().await.take()
+    }
+
+    async fn mirror_threads(&self, comments: &[ProviderReviewComment]) -> Result<(), Error> {
+        let threads = provider_threads(&self.provider_account_id, comments)?;
+        mirror_pull_request_threads(&self.store, &self.key, &threads).await
+    }
+
     fn adapter(&self) -> &Adapter {
         self.connection.adapter()
     }
@@ -662,8 +698,13 @@ impl DeltaSource for AdapterSnapshotSource {
                             Ok((page.items, page.next_cursor))
                         })
                         .await?;
-                    let threads = provider_threads(&self.provider_account_id, &comments)?;
-                    mirror_pull_request_threads(&self.store, &self.key, &threads).await?;
+                    let validator = match self.mirror_threads(&comments).await {
+                        Ok(()) => validator,
+                        Err(error) => {
+                            *self.mirror_failure.lock().await = Some(error);
+                            None
+                        }
+                    };
                     Ok(snapshot_delta("", comments, observed_mark(validator, None)?, true))
                 }
             }

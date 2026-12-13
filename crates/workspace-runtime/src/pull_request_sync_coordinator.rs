@@ -7,7 +7,7 @@ use futures_util::future::join_all;
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResourceState};
 use tokio::runtime::Handle;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::broadcast;
 use tokio::task::AbortHandle;
 
 use crate::blocking::run_blocking;
@@ -56,7 +56,7 @@ pub enum SyncEvent {
     Fault { reason: String },
     ProviderState(ProviderState),
     SaasState(SaasState),
-    StoreChanged,
+    SnapshotChanged(PullRequestSnapshotKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,16 +166,6 @@ impl PullRequestSyncCoordinator {
         self.events.subscribe()
     }
 
-    pub fn relay_store_changes(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
-        let coordinator = Arc::clone(self);
-        let mut changes: watch::Receiver<u64> = coordinator.store.profile_changes();
-        self.runtime.spawn(async move {
-            while changes.changed().await.is_ok() {
-                coordinator.emit(SyncEvent::StoreChanged);
-            }
-        })
-    }
-
     pub async fn on_list_page(
         self: &Arc<Self>,
         provider_repository_id: &str,
@@ -223,7 +213,7 @@ impl PullRequestSyncCoordinator {
         let watching = {
             let mut state = self.locked()?;
             state.visible = Some(key.clone());
-            let watching = !state.external_watches.contains_key(&key);
+            let watching = state.external_watches.get(&key).is_none_or(AbortHandle::is_finished);
             if watching {
                 let coordinator = Arc::clone(self);
                 let watch_key = key.clone();
@@ -253,7 +243,7 @@ impl PullRequestSyncCoordinator {
             let manifest = self.store.read_pull_request_snapshot(key.clone()).await?;
             let syncing = self.locked()?.running.contains_key(key);
             if !syncing && seen.as_ref().is_some_and(|seen| seen != &manifest) {
-                self.emit(SyncEvent::StoreChanged);
+                self.emit(SyncEvent::SnapshotChanged(key.clone()));
             }
             seen = Some(manifest);
             tokio::time::sleep(EXTERNAL_SNAPSHOT_POLL_INTERVAL).await;

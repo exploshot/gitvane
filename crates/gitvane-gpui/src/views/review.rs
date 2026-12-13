@@ -863,7 +863,16 @@ impl ReviewView {
                 Ok(false) => return,
                 Err(error) => {
                     let Some(view) = this.upgrade() else { return };
-                    view.update(cx, |view, cx| view.report(copy::REVIEW_FILES_FAILED, &error, cx));
+                    let admitted = view.update(cx, |view, cx| {
+                        let admitted = view.model.admits(generation);
+                        if admitted && files_failure_reportable(&error, view.model.file_count()) {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                        }
+                        admitted
+                    });
+                    if !admitted {
+                        return;
+                    }
                 }
             }
         }
@@ -906,7 +915,10 @@ impl ReviewView {
                 Ok(SyncEvent::Synced(synced)) if &synced == key => {
                     return Ok(SnapshotWake::Synced);
                 }
-                Ok(SyncEvent::StoreChanged) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                Ok(SyncEvent::SnapshotChanged(changed)) if &changed == key => {
+                    return Ok(SnapshotWake::Changed);
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => {
                     return Ok(SnapshotWake::Changed);
                 }
                 Ok(SyncEvent::Failed { key: failed, error }) if &failed == key => {

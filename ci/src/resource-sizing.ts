@@ -40,7 +40,7 @@ export function sizeGate(
   if (!laneNames.some(name => cargoLaneNames.has(name))) throw new Error('Verification requires a Cargo lane')
   for (const [name, value] of [['Cargo jobs override', cargoJobsOverride], ['Gate lanes override', lanesOverride]] as const) {
     if (!Number.isSafeInteger(value) || value < AUTO_SIZING) {
-      throw new Error(`${name} must be a positive safe integer`)
+      throw new Error(`${name} must be a non-negative safe integer`)
     }
   }
   const availableCpus = Math.max(1, cpus - ENGINE_CPU_HEADROOM)

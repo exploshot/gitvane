@@ -180,7 +180,7 @@ test('small engines and a one-job override keep the musl test lane serial', () =
     { capacity: { cpu_count: 16, memory_bytes: 32 * GIB }, cargoJobsOverride: 1 },
   ]
   assert.ok(capacities.length >= 3)
-  const jobs = capacities.map(({ capacity, cargoJobsOverride = -1 }) => {
+  const jobs = capacities.map(({ capacity, cargoJobsOverride = 0 }) => {
     const gateJobs = sizeGate(capacity, cargoJobsOverride).cargoJobs
     return sizeOptimizedTestJobs(gateJobs, capacity)
   })

@@ -1133,7 +1133,6 @@ impl RepositoryRuntime {
             self.handle.clone(),
             crate::theme::PULL_REQUEST_SYNC_CONCURRENCY,
         );
-        sync.relay_store_changes();
         self.providers = Some(RepositoryProviders { environment, cache, sync, open_reviews });
         self
     }

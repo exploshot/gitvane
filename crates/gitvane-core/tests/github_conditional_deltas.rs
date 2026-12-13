@@ -211,10 +211,11 @@ async fn a_malformed_github_checks_validator_is_a_typed_error() {
     let transport = RoutedTransport::new(Some(SERVER_DATE));
     let (adapter, repository) = adapter(transport.clone());
 
-    let error = adapter
-        .checks_if_changed(&repository, &change_request(), Some("not-a-pair"))
-        .await
-        .unwrap_err();
+    let Err(error) =
+        adapter.checks_if_changed(&repository, &change_request(), Some("not-a-pair")).await
+    else {
+        panic!("a malformed validator must be rejected");
+    };
 
     assert!(matches!(error, Error::Validation { .. }));
     assert!(transport.requests.lock().unwrap().is_empty());
@@ -224,10 +225,12 @@ async fn a_malformed_github_checks_validator_is_a_typed_error() {
 async fn github_checks_not_modified_with_a_malformed_date_header_is_a_typed_error() {
     let (adapter, repository) = adapter(RoutedTransport::new(Some(MALFORMED_DATE)));
 
-    let error = adapter
+    let Err(error) = adapter
         .checks_if_changed(&repository, &change_request(), Some(RUNS_AND_STATUSES_VALIDATORS))
         .await
-        .unwrap_err();
+    else {
+        panic!("a malformed date header must be rejected");
+    };
 
     assert!(matches!(error, Error::Validation { .. }));
 }

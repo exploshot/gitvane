@@ -675,6 +675,20 @@ impl MessageCentre {
         self.dismiss_matching(|key| key.group == group && key.code.as_deref() != Some(code), cx);
     }
 
+    pub fn dismiss_group_except_codes(
+        &mut self,
+        group: &str,
+        codes: &[&str],
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_matching(
+            |key| {
+                key.group == group && !key.code.as_deref().is_some_and(|code| codes.contains(&code))
+            },
+            cx,
+        );
+    }
+
     pub fn dismiss_group(&mut self, group: &str, cx: &mut Context<Self>) {
         self.dismiss_matching(|key| key.group == group, cx);
     }

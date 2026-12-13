@@ -87,18 +87,6 @@ fn credential_name(tool: AccountToolKind) -> &'static OsStr {
     }
 }
 
-fn read_credential(
-    tool: AccountToolKind,
-    profile_root: &Path,
-    profile: &Path,
-) -> Result<Option<Vec<u8>>> {
-    if profile.parent() != Some(profile_root) {
-        return Err(unavailable());
-    }
-    let directory = open_directory(profile)?;
-    read_credential_in_directory(&directory, credential_name(tool))
-}
-
 fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option<Vec<u8>>> {
     read_credential_snapshot(directory, name).map(|snapshot| snapshot.map(|(_, bytes)| bytes))
 }
@@ -894,7 +882,7 @@ fn plausible_email(email: &str) -> bool {
     email.len() <= MAX_LOGIN_EMAIL_BYTES
         && email
             .chars()
-            .all(|character| character.is_alphanumeric() || character.is_ascii_punctuation())
+            .all(|character| character.is_ascii_alphanumeric() || character.is_ascii_punctuation())
         && email.split_once('@').is_some_and(|(local, domain)| {
             !local.is_empty() && !domain.is_empty() && !domain.contains('@')
         })

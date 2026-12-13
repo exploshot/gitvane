@@ -359,8 +359,13 @@ impl SettingsView {
         }
         match outcome {
             Ok(rows) => {
+                let failing: Vec<&str> = rows
+                    .iter()
+                    .filter(|row| row.failure.is_some())
+                    .map(|row| row.id.as_str())
+                    .collect();
                 self.messages.update(cx, |messages, cx| {
-                    messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
+                    messages.dismiss_group_except_codes(copy::MANAGED_LOAD_GROUP, &failing, cx)
                 });
                 report_row_failures(&self.messages, &rows, cx);
                 self.managed = Some((ManagedPage::ModelProviders, ManagedState::Loaded(rows)));

@@ -20,6 +20,7 @@ mod pull_request_support;
 const NUMBER: i32 = 7;
 const FAILED_CHECKS: i64 = 2;
 const ASSIGNEE: &str = "assignee";
+const NEXT_CURSOR: &str = "next-checks-page";
 
 fn listed_row() -> PullRequestRowView {
     let mut failing = pull_request(NUMBER, false);
@@ -143,7 +144,7 @@ fn open_review_sidebar_row_matches_the_listed_row() {
     let mut detail = review_detail(&listed);
     detail.checks = ProviderCheckPage {
         items: Vec::new(),
-        next_cursor: Some(PageCursor::default()),
+        next_cursor: Some(NEXT_CURSOR.to_owned()),
         diagnostics: Vec::new(),
     };
     partial.apply(generation, detail).expect("review applies");

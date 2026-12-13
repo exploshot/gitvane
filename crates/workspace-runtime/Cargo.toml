@@ -52,7 +52,9 @@ path = "tests/workspace-runtime/main.rs"
 [[test]]
 name = "dashboard_status_memo"
 path = "tests/dashboard_status_memo.rs"
+required-features = ["test-support"]
 
 [[test]]
 name = "hotspot_memo"
 path = "tests/hotspot_memo.rs"
+required-features = ["test-support"]

@@ -15,7 +15,8 @@ use workspace_runtime::pull_request_snapshot::{
     DeltaSource, SnapshotFuture, SnapshotMetadata, open_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_sync_coordinator::{
-    ProviderState, PullRequestListObservation, PullRequestSyncCoordinator, SyncBudget, SyncEvent,
+    DeltaSourceFactory, ProviderState, PullRequestListObservation, PullRequestSyncCoordinator,
+    SyncBudget, SyncEvent,
 };
 
 const CACHED_NUMBER: u64 = 7;
@@ -36,6 +37,14 @@ impl SyncBudget for SaturatedBudget {
 }
 
 struct UnusedSource;
+
+struct UnusedSources;
+
+impl DeltaSourceFactory for UnusedSources {
+    fn source_for(&self, _key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async { Ok(Arc::new(UnusedSource) as Arc<dyn DeltaSource>) })
+    }
+}
 
 fn unused<T>() -> SnapshotFuture<'static, T> {
     Box::pin(async { Err(Error::Validation { reason: "unused".to_owned() }) })
@@ -171,7 +180,7 @@ async fn list_update_queues_delta_only_for_cached_pr() {
     .expect("open");
     let coordinator = PullRequestSyncCoordinator::new(
         Arc::clone(&store),
-        Arc::new(UnusedSource),
+        Arc::new(UnusedSources),
         Arc::new(SaturatedBudget),
         tokio::runtime::Handle::current(),
         NonZeroUsize::new(CONCURRENCY).expect("concurrency"),

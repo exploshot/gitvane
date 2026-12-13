@@ -10,12 +10,18 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::AbortHandle;
 
 use crate::blocking::run_blocking;
-use crate::pull_request_snapshot::{DeltaSource, sync_pull_request_snapshot_reporting};
+use crate::pull_request_snapshot::{
+    DeltaSource, SnapshotFuture, sync_pull_request_snapshot_reporting,
+};
 
 const EVENT_CAPACITY: usize = 256;
 const LEASE_OPERATION: &str = "pull_request_sync_lease";
 const LEASE_PREFIX: &str = "pr-sync";
 const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
+
+pub trait DeltaSourceFactory: Send + Sync {
+    fn source_for(&self, key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>>;
+}
 
 pub trait SyncBudget: Send + Sync {
     fn retry_after(&self) -> Result<Option<Duration>, Error>;
@@ -107,7 +113,7 @@ struct CoordinatorState {
 
 pub struct PullRequestSyncCoordinator {
     store: Arc<store::SqlStore>,
-    source: Arc<dyn DeltaSource>,
+    sources: Arc<dyn DeltaSourceFactory>,
     budget: Arc<dyn SyncBudget>,
     runtime: Handle,
     concurrency: NonZeroUsize,
@@ -118,14 +124,14 @@ pub struct PullRequestSyncCoordinator {
 impl PullRequestSyncCoordinator {
     pub fn new(
         store: Arc<store::SqlStore>,
-        source: Arc<dyn DeltaSource>,
+        sources: Arc<dyn DeltaSourceFactory>,
         budget: Arc<dyn SyncBudget>,
         runtime: Handle,
         concurrency: NonZeroUsize,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
-            source,
+            sources,
             budget,
             runtime,
             concurrency,
@@ -328,9 +334,10 @@ impl PullRequestSyncCoordinator {
         let lease_name = format!("{LEASE_PREFIX}-{}-{}", key.provider_repository_id, key.number);
         let lock = self.store.provider_refresh_lock();
         let _lease = run_blocking(LEASE_OPERATION, move || lock.acquire(&lease_name)).await?;
+        let source = self.sources.source_for(key.clone()).await?;
         sync_pull_request_snapshot_reporting(
             &self.store,
-            self.source.as_ref(),
+            source.as_ref(),
             key,
             jiff::Timestamp::now().as_second(),
             |_| Ok(()),

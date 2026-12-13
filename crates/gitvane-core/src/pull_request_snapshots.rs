@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::dto::ChangeRequest;
@@ -10,6 +11,7 @@ use providers::review_repository::ReviewRepositoryIdentity;
 use providers::transport::SpendCaller;
 use providers::transport::conditional::ConditionalFetch;
 use providers::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor};
+use providers::transport::rate_limit::process_ledger;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
@@ -31,6 +33,7 @@ use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
     SnapshotSyncReport,
 };
+use workspace_runtime::pull_request_sync_coordinator::{DeltaSourceFactory, SyncBudget};
 use workspace_runtime::team_thread_mirror::{mirror_pull_request_threads, provider_threads};
 
 use crate::cli_provider::LinkedAccount;
@@ -300,13 +303,15 @@ pub async fn flush_repository_outbox(
     replay_repository_outbox(&environment, provider_repository, linked.account.id.as_str()).await
 }
 
-async fn sync_pull_request_impl(
-    scheduler: &GitScheduler,
-    app_data_dir: &Path,
-    store: &Arc<store::SqlStore>,
-    connection: Arc<dyn SubmissionConnection>,
-    key: PullRequestSnapshotKey,
-) -> Result<SyncedSnapshot, Error> {
+struct ResolvedKey {
+    repository: store::ProviderRepositoryRecord,
+    account: store::ProviderAccountRecord,
+}
+
+async fn resolve_key(
+    store: &store::SqlStore,
+    key: &PullRequestSnapshotKey,
+) -> Result<ResolvedKey, Error> {
     let repository = store
         .find_provider_repository(store::RecordId::parse(&key.provider_repository_id)?)
         .await?
@@ -315,17 +320,26 @@ async fn sync_pull_request_impl(
         .find_provider_account(repository.provider_account_id.clone())
         .await?
         .ok_or_else(|| not_cached(store::PROVIDER_ACCOUNT_TABLE))?;
+    Ok(ResolvedKey { repository, account })
+}
+
+fn adapter_source(
+    store: &Arc<store::SqlStore>,
+    app_data_dir: &Path,
+    connection: Arc<dyn SubmissionConnection>,
+    key: &PullRequestSnapshotKey,
+    resolved: &ResolvedKey,
+) -> Result<AdapterSnapshotSource, Error> {
+    let ResolvedKey { repository, account } = resolved;
     let adapter = connection.adapter();
-    let now = SystemClock.unix_seconds()?;
-    open_pull_request_snapshot(store, key.clone(), account.id.as_str().to_owned(), now).await?;
-    let direct = Arc::new(AdapterSnapshotSource {
+    Ok(AdapterSnapshotSource {
         store: Arc::clone(store),
         repository_identity: repository_identity_from_parts(
             adapter.scope(),
             &repository.remote_repository_id,
             &repository.full_path,
         )?,
-        review_identity: managed_review_identity(adapter, &account, &repository)?,
+        review_identity: managed_review_identity(adapter, account, repository)?,
         login: account.login.clone().ok_or(Error::ReviewRepository {
             reason: ReviewRepositoryRejection::CredentialUnavailable,
         })?,
@@ -334,7 +348,49 @@ async fn sync_pull_request_impl(
         number: key.number,
         provider_account_id: account.id.as_str().to_owned(),
         fetched_threads: tokio::sync::Mutex::new(None),
-    });
+    })
+}
+
+pub struct ProviderSnapshotSources {
+    pub provider: Arc<ProviderService>,
+    pub store: Arc<store::SqlStore>,
+    pub app_data_dir: PathBuf,
+}
+
+impl DeltaSourceFactory for ProviderSnapshotSources {
+    fn source_for(&self, key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async move {
+            let resolved = resolve_key(&self.store, &key).await?;
+            let connection =
+                self.provider.connection_for_account(resolved.account.id.as_str()).await?;
+            let source =
+                adapter_source(&self.store, &self.app_data_dir, connection, &key, &resolved)?;
+            Ok(Arc::new(source) as Arc<dyn DeltaSource>)
+        })
+    }
+}
+
+pub struct LedgerSyncBudget;
+
+impl SyncBudget for LedgerSyncBudget {
+    fn retry_after(&self) -> Result<Option<Duration>, Error> {
+        let now = SystemClock.now()?;
+        Ok(process_ledger()?.longest_retry_in_seconds(&now)?.map(Duration::from_secs))
+    }
+}
+
+async fn sync_pull_request_impl(
+    scheduler: &GitScheduler,
+    app_data_dir: &Path,
+    store: &Arc<store::SqlStore>,
+    connection: Arc<dyn SubmissionConnection>,
+    key: PullRequestSnapshotKey,
+) -> Result<SyncedSnapshot, Error> {
+    let resolved = resolve_key(store, &key).await?;
+    let now = SystemClock.unix_seconds()?;
+    open_pull_request_snapshot(store, key.clone(), resolved.account.id.as_str().to_owned(), now)
+        .await?;
+    let direct = Arc::new(adapter_source(store, app_data_dir, connection, &key, &resolved)?);
     let source = Arc::new(FallbackSource::new(None, Arc::clone(&direct) as Arc<dyn DeltaSource>));
     let status = run_pull_request_snapshot_sync(
         scheduler,

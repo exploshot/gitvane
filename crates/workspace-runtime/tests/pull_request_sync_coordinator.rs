@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +17,7 @@ use workspace_runtime::pull_request_snapshot::{
 };
 use workspace_runtime::pull_request_sync_coordinator::{
     DeltaSourceFactory, ProviderState, PullRequestListObservation, PullRequestSyncCoordinator,
-    SyncBudget, SyncEvent,
+    SnapshotBudgetEnforcer, SyncBudget, SyncEvent,
 };
 
 const CACHED_NUMBER: u64 = 7;
@@ -37,6 +38,14 @@ struct SaturatedBudget;
 impl SyncBudget for SaturatedBudget {
     fn retry_after(&self) -> Result<Option<Duration>, Error> {
         Ok(Some(DEFERRAL))
+    }
+}
+
+struct NoopEnforcer;
+
+impl SnapshotBudgetEnforcer for NoopEnforcer {
+    fn enforce(&self, _open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -223,6 +232,7 @@ async fn list_update_queues_delta_only_for_cached_pr() {
         Arc::clone(&store),
         Arc::new(UnusedSources),
         Arc::new(SaturatedBudget),
+        Arc::new(NoopEnforcer),
         tokio::runtime::Handle::current(),
         NonZeroUsize::new(CONCURRENCY).expect("concurrency"),
     );
@@ -274,6 +284,7 @@ async fn factory_error_emits_failed_and_the_next_queued_key_still_runs() {
         Arc::clone(&store),
         Arc::clone(&sources) as Arc<dyn DeltaSourceFactory>,
         Arc::new(OpenBudget),
+        Arc::new(NoopEnforcer),
         tokio::runtime::Handle::current(),
         NonZeroUsize::new(1).expect("concurrency"),
     );

@@ -117,6 +117,33 @@ pub(super) fn mark_analysis(path: &Path, directory: &OwnedFd) -> Result<()> {
     File::from(fd).set_modified(SystemTime::now()).map_err(storage)
 }
 
+pub(super) fn remove(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result<bool> {
+    let _root_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
+    verify_binding(&root.path, &root.directory)?;
+    let host = match child_directory(&root.directory, key.host(), false) {
+        Ok(host) => host,
+        Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !exists(&host, key.remote_id())? {
+        return Ok(false);
+    }
+    let directory = child_directory(&host, key.remote_id(), false)?;
+    let path = root.path.join(key.host()).join(key.remote_id());
+    contained(root, &path, &directory)?;
+    let lock =
+        Lock::try_acquire(&directory)?.ok_or_else(|| refused(Rejection::StorageUnavailable))?;
+    let _activity =
+        eviction_lease(&directory)?.ok_or_else(|| refused(Rejection::StorageUnavailable))?;
+    verify_binding(&path, lock.descriptor())?;
+    cleanup_stage(root, &host, key.host(), &format!("{}{STAGING_SUFFIX}", key.remote_id()))?;
+    usage_cache::invalidate(&path)?;
+    let mut removed = DiskUsage { bytes: 0, entries: 0 };
+    scan(&directory, 0, &mut removed, true)?;
+    unlinkat(&host, key.remote_id(), AtFlags::REMOVEDIR).map_err(storage)?;
+    Ok(true)
+}
+
 pub(super) fn reserve(
     root: &ManagedReviewRoot,
     target: &ManagedReviewKey,

@@ -38,12 +38,13 @@ impl From<ProviderPrIdentity> for OfflineSelection {
 
 pub struct OfflineReport {
     pub failed: Vec<Error>,
-    pub mirror_failed: Vec<Error>,
+    pub budget_failed: Vec<Error>,
     pub fallback: Vec<Error>,
 }
 
 pub struct OfflineSync {
     pub status: PullRequestSnapshotStatus,
+    pub budget_failure: Option<Error>,
     pub fallback_reason: Option<Error>,
 }
 
@@ -156,7 +157,7 @@ pub async fn take_offline(
     require_selection(&selections)?;
     let mut seen = HashSet::new();
     let mut report =
-        OfflineReport { failed: Vec::new(), mirror_failed: Vec::new(), fallback: Vec::new() };
+        OfflineReport { failed: Vec::new(), budget_failed: Vec::new(), fallback: Vec::new() };
     for selection in selections {
         let outcome = match resolve_offline_key(store, &selection).await {
             Ok(key) if seen.insert(key.clone()) => {
@@ -167,6 +168,7 @@ pub async fn take_offline(
         };
         match outcome {
             Ok(Some(synced)) => {
+                report.budget_failed.extend(synced.budget_failure);
                 report.fallback.extend(synced.fallback_reason);
             }
             Ok(None) => {}

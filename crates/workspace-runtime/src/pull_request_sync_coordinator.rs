@@ -27,6 +27,10 @@ pub trait SyncBudget: Send + Sync {
     fn retry_after(&self) -> Result<Option<Duration>, Error>;
 }
 
+pub trait SnapshotBudgetEnforcer: Send + Sync {
+    fn enforce(&self, open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()>;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderState {
     Ok,
@@ -115,6 +119,7 @@ pub struct PullRequestSyncCoordinator {
     store: Arc<store::SqlStore>,
     sources: Arc<dyn DeltaSourceFactory>,
     budget: Arc<dyn SyncBudget>,
+    enforcer: Arc<dyn SnapshotBudgetEnforcer>,
     runtime: Handle,
     concurrency: NonZeroUsize,
     events: broadcast::Sender<SyncEvent>,
@@ -126,6 +131,7 @@ impl PullRequestSyncCoordinator {
         store: Arc<store::SqlStore>,
         sources: Arc<dyn DeltaSourceFactory>,
         budget: Arc<dyn SyncBudget>,
+        enforcer: Arc<dyn SnapshotBudgetEnforcer>,
         runtime: Handle,
         concurrency: NonZeroUsize,
     ) -> Arc<Self> {
@@ -133,6 +139,7 @@ impl PullRequestSyncCoordinator {
             store,
             sources,
             budget,
+            enforcer,
             runtime,
             concurrency,
             events: broadcast::channel(EVENT_CAPACITY).0,
@@ -344,17 +351,21 @@ impl PullRequestSyncCoordinator {
             None,
         )
         .await?;
+        let open = self.open_reviews(key)?;
+        if let Err(error) = self.enforcer.enforce(open).await {
+            self.emit_fault(error);
+        }
         Ok(())
     }
 
-    pub fn open_set(&self) -> Result<Vec<PullRequestSnapshotKey>, Error> {
+    fn open_reviews(
+        &self,
+        syncing: &PullRequestSnapshotKey,
+    ) -> Result<HashSet<PullRequestSnapshotKey>, Error> {
         let state = self.locked()?;
-        let mut open: Vec<_> = state.running.keys().cloned().collect();
-        if let Some(visible) = state.visible.clone()
-            && !open.contains(&visible)
-        {
-            open.push(visible);
-        }
+        let mut open: HashSet<PullRequestSnapshotKey> = state.running.keys().cloned().collect();
+        open.extend(state.visible.clone());
+        open.insert(syncing.clone());
         Ok(open)
     }
 

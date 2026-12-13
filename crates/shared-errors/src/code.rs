@@ -575,6 +575,7 @@ define_error_codes! {
     Error::StoreNetworkFilesystem { .. } => "store_network_filesystem", Refused,
     Error::StoreReservedKeyspace { .. } => "store_reserved_keyspace", Refused,
     Error::SnapshotHeadMismatch { .. } => "snapshot_head_mismatch", Conflict,
+    Error::SnapshotBudgetExceeded { .. } => "snapshot_budget_exceeded", Refused,
     Error::OutboxDuplicateIdempotencyKey { .. } => "outbox_duplicate_idempotency_key", Conflict,
     Error::OutboxIdempotencyKeyAlreadySent { .. } => "outbox_idempotency_key_already_sent", Conflict,
     Error::OutboxStateMismatch { .. } => "outbox_state_mismatch", Conflict,

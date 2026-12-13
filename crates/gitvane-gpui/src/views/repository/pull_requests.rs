@@ -1034,7 +1034,10 @@ impl RepositoryView {
                     comparison: comparison.as_ref(),
                     bar: model.bar().view(true),
                     confirmation: model.bar().confirmation(row),
-                    outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
+                    outbox: Some(OutboxConflicts {
+                        views: self.outbox.views(),
+                        on_action: &on_outbox,
+                    }),
                 },
                 &self.pull_requests_handler(cx),
             ),

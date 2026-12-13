@@ -1096,7 +1096,10 @@ impl Render for PullRequestPanel {
                     comparison: None,
                     bar: self.bar.view(false),
                     confirmation: self.bar.confirmation(row),
-                    outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
+                    outbox: Some(OutboxConflicts {
+                        views: self.outbox.views(),
+                        on_action: &on_outbox,
+                    }),
                 },
                 &on_bar,
             ),

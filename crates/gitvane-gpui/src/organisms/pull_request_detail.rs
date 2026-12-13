@@ -42,7 +42,7 @@ pub struct PullRequestDetail<'a> {
     pub comparison: Option<&'a ComparisonView>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
-    pub outbox: OutboxConflicts<'a>,
+    pub outbox: Option<OutboxConflicts<'a>>,
 }
 
 fn section(title: &'static str, body: impl IntoElement) -> Div {
@@ -276,7 +276,7 @@ pub fn pull_request_detail(
         ),
         div()
             .children(sections(row, &detail.bar, on_action))
-            .children(outbox_section(&detail.outbox))
+            .children(detail.outbox.as_ref().and_then(outbox_section))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(
                 detail

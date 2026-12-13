@@ -360,6 +360,7 @@ impl PullRequestRuntime {
                 state: None,
                 summary: None,
                 stack_designation: None,
+                source: None,
             })
         })
     }

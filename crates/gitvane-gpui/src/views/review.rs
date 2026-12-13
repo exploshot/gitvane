@@ -55,8 +55,8 @@ use crate::molecules::{
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
     DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
-    OutboxConflicts, PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler, RerunUi,
-    ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog,
+    PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler, RerunUi, ReviewAction,
+    ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog,
     ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer, discard_confirmation,
     node_canvas, pull_request_detail, pull_request_detail_loading, revert_hunk_action,
     review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
@@ -81,7 +81,6 @@ use shared_types::{
     ReviewRepositoryProgress,
 };
 use tokio::sync::{broadcast, mpsc, watch};
-use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
@@ -2087,9 +2086,12 @@ impl ReviewView {
 
     fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
         let Some(row) = self.model.pull_request_row() else {
+            let error =
+                Error::Validation { reason: copy::REVIEW_PULL_REQUEST_UNAVAILABLE.to_owned() };
+            self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx);
             return;
         };
-        match self.bar.apply(action, &row, true) {
+        match self.bar.apply(action, &row, self.linked.is_some()) {
             PullRequestBarEffect::None | PullRequestBarEffect::OpenReview(_) => {}
             PullRequestBarEffect::OpenInBrowser(_) => self.open_provider(cx),
             PullRequestBarEffect::Copy(text) => {
@@ -3087,15 +3089,24 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
+        let repository = self.repository.as_ref().and_then(WeakEntity::upgrade);
+        let comparison = repository.as_ref().and_then(|repository| {
+            repository.read(cx).review_comparison(self.model.target().number)
+        });
         let on_bar: RepositoryPullRequestsHandler = {
             let entity = entity.clone();
-            Rc::new(move |action, cx: &mut App| {
-                if let RepositoryPullRequestsAction::Bar(bar) = action {
-                    entity.update(cx, |view, cx| view.pull_request_bar_action(bar, cx));
+            let comparison_handler = repository.as_ref().map(RepositoryView::comparison_handler);
+            Rc::new(move |action, cx: &mut App| match action {
+                RepositoryPullRequestsAction::Bar(bar) => {
+                    entity.update(cx, |view, cx| view.pull_request_bar_action(bar, cx))
+                }
+                other => {
+                    if let Some(handler) = &comparison_handler {
+                        handler(other, cx);
+                    }
                 }
             })
         };
-        let on_outbox: ActionHandler<PullRequestSnapshotOperation> = Rc::new(|_, _: &mut App| {});
         let overview = match self.model.pull_request_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
@@ -3103,9 +3114,12 @@ impl Render for ReviewView {
                     row: &row,
                     ci: None,
                     preview: None,
-                    comparison: None,
-                    bar: PullRequestBarView { review_open: true, ..self.bar.view(true) },
-                    outbox: OutboxConflicts { views: &[], on_action: &on_outbox },
+                    comparison: comparison.as_ref(),
+                    bar: PullRequestBarView {
+                        review_open: true,
+                        ..self.bar.view(self.linked.is_some())
+                    },
+                    outbox: None,
                 },
                 &on_bar,
             ),

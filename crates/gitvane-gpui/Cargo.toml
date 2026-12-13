@@ -114,6 +114,10 @@ name = "repository_pull_requests"
 path = "tests/repository_pull_requests.rs"
 
 [[test]]
+name = "review_sidebar_row"
+path = "tests/review_sidebar_row.rs"
+
+[[test]]
 name = "repository_model"
 path = "tests/repository_model.rs"
 

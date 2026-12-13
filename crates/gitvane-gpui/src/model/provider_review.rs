@@ -44,6 +44,7 @@ use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
 use crate::model::diff::ParsedFiles;
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
+use crate::model::pr_list_query::RowFacts;
 use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
@@ -360,6 +361,7 @@ pub struct ReviewTarget {
     pub state: Option<PillView>,
     pub summary: Option<Arc<ReviewSummary>>,
     pub stack_designation: Option<String>,
+    pub source: Option<Box<PullRequestRowView>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -399,6 +401,7 @@ impl ReviewTarget {
             state: row.detail.state.as_ref().map(state_pill),
             summary: row.detail.summary.clone(),
             stack_designation: row.detail.stack_designation.clone(),
+            source: Some(Box::new(row.clone())),
         }
     }
 
@@ -1476,8 +1479,38 @@ impl ProviderReviewModel {
     pub fn pull_request_row(&self) -> Option<PullRequestRowView> {
         let request = self.request.as_ref()?;
         let target = &self.target;
+        let detail = PullRequestRowDetail {
+            state: Some(query_state(request.state)),
+            draft: request.draft,
+            description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
+        };
+        Some(match target.source.as_deref() {
+            Some(source) => PullRequestRowView {
+                title: request.title.clone(),
+                head: Some(PullRequestHead {
+                    branch: request.source_branch.clone(),
+                    oid: request.head_oid.clone(),
+                }),
+                detail: PullRequestRowDetail {
+                    state: detail.state,
+                    draft: detail.draft,
+                    description: detail.description,
+                    ..source.detail.clone()
+                },
+                ..source.clone()
+            },
+            None => self.unlisted_row(request, detail),
+        })
+    }
+
+    fn unlisted_row(
+        &self,
+        request: &ProviderChangeRequest,
+        detail: PullRequestRowDetail,
+    ) -> PullRequestRowView {
+        let target = &self.target;
         let summary = target.summary.as_deref();
-        Some(PullRequestRowView {
+        PullRequestRowView {
             key: format!("{REPO_PR_ROW_PREFIX}{}", request.number),
             connection_id: target.connection_id.clone(),
             repository_remote_id: target.remote_id.clone(),
@@ -1485,7 +1518,7 @@ impl ProviderReviewModel {
             repository: target.full_path.clone(),
             number: request.number,
             reference: format!("{} #{}", target.full_path, request.number),
-            pills: target.state.iter().cloned().collect(),
+            pills: Vec::new(),
             author: Some(request.author.clone()),
             author_picture: None,
             avatar_origin: target.avatar_origin.clone(),
@@ -1501,9 +1534,6 @@ impl ProviderReviewModel {
                 oid: request.head_oid.clone(),
             }),
             detail: PullRequestRowDetail {
-                state: Some(query_state(request.state)),
-                draft: request.draft,
-                description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
                 created: summary.and_then(|summary| summary.created.clone()),
                 created_absolute: summary.and_then(|summary| summary.created_absolute.clone()),
                 mergeability: summary
@@ -1514,49 +1544,32 @@ impl ProviderReviewModel {
                 change: summary.and_then(|summary| summary.change),
                 stack_designation: target.stack_designation.clone(),
                 summary: target.summary.clone(),
-                ..PullRequestRowDetail::default()
+                ..detail
             },
             viewer: ViewerSignals::default(),
             facts: RowFacts::default(),
-        })
+        }
     }
 
     pub fn header(&self) -> Option<ReviewHeader> {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
-            number: request.number,
-            author: request.author.clone(),
-            source_branch: escape_control(&request.source_branch),
-            target_branch: escape_control(&request.target_branch),
-            head_oid: request.head_oid.clone(),
             head_short: short_oid(&request.head_oid),
             state: state_label(request.state),
             draft: request.draft,
             from_fork: request.from_fork,
-            description: (!request.body.trim().is_empty())
-                .then(|| link_references(&request.body, self.target.reference_urls.as_deref())),
             web_url: request.web_url.clone(),
-            changed_files: request.changed_files,
-            summary: self.target.summary.clone(),
         })
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct ReviewHeader {
-    pub number: u64,
-    pub author: String,
-    pub source_branch: String,
-    pub target_branch: String,
-    pub head_oid: String,
     pub head_short: String,
     pub state: &'static str,
     pub draft: bool,
     pub from_fork: bool,
-    pub description: Option<String>,
     pub web_url: String,
-    pub changed_files: Option<u64>,
-    pub summary: Option<Arc<ReviewSummary>>,
 }
 
 fn tree_paths(files: &[ProviderChangedFile]) -> Result<Vec<TreePath>> {

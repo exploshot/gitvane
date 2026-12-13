@@ -10,8 +10,9 @@ const REPLACEMENT_LINES_LIMIT: usize = 32;
 const LINE_COMMENT: &str = "//";
 const BLOCK_COMMENT_OPEN: &str = "/*";
 const BLOCK_COMMENT_CLOSE: &str = "*/";
-const HASH_COMMENT: &str = "#";
-const REGEX_LEADS: &str = "(,=:[!&|?{};";
+const CONFIG_COMMENT: char = '#';
+const REGEX_LEAD_CHARS: &str = "(,=:[!&|?{};+-*%<>~^";
+const REGEX_LEAD_WORDS: [&str; 3] = ["return", "typeof", "case"];
 const BACKSLASH: char = '\\';
 const DOUBLE_QUOTE: char = '"';
 const SINGLE_QUOTE: char = '\'';
@@ -20,11 +21,11 @@ const SLASH: char = '/';
 const NUMBER_SUFFIX_LEADS: [char; 3] = ['u', 'i', 'f'];
 const NUMBER_SUFFIX_WIDTHS: [&str; 6] = ["8", "16", "32", "64", "128", "size"];
 
-const EXTENSIONS: &[(&str, SyntaxLanguage)] = &[
+const EXTENSIONS: [(&str, SyntaxLanguage); 13] = [
     ("ts", SyntaxLanguage::JavaScript),
-    ("tsx", SyntaxLanguage::JavaScript),
     ("mts", SyntaxLanguage::JavaScript),
     ("cts", SyntaxLanguage::JavaScript),
+    ("tsx", SyntaxLanguage::JavaScript),
     ("js", SyntaxLanguage::JavaScript),
     ("jsx", SyntaxLanguage::JavaScript),
     ("mjs", SyntaxLanguage::JavaScript),
@@ -34,20 +35,6 @@ const EXTENSIONS: &[(&str, SyntaxLanguage)] = &[
     ("toml", SyntaxLanguage::Config),
     ("yaml", SyntaxLanguage::Config),
     ("yml", SyntaxLanguage::Config),
-    ("py", SyntaxLanguage::Python),
-    ("go", SyntaxLanguage::Go),
-    ("c", SyntaxLanguage::C),
-    ("h", SyntaxLanguage::C),
-    ("cpp", SyntaxLanguage::C),
-    ("cc", SyntaxLanguage::C),
-    ("cxx", SyntaxLanguage::C),
-    ("hpp", SyntaxLanguage::C),
-    ("hh", SyntaxLanguage::C),
-    ("sh", SyntaxLanguage::Shell),
-    ("bash", SyntaxLanguage::Shell),
-    ("css", SyntaxLanguage::Css),
-    ("html", SyntaxLanguage::Html),
-    ("htm", SyntaxLanguage::Html),
 ];
 
 const JAVASCRIPT_KEYWORDS: &[&str] = &[
@@ -120,102 +107,6 @@ const RUST_KEYWORDS: &[&str] = &[
     "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "union",
     "unsafe", "use", "where", "while",
 ];
-const PYTHON_KEYWORDS: &[&str] = &[
-    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif",
-    "else", "except", "False", "finally", "for", "from", "global", "if", "import", "in", "is",
-    "lambda", "None", "nonlocal", "not", "or", "pass", "raise", "return", "True", "try", "while",
-    "with", "yield",
-];
-const GO_KEYWORDS: &[&str] = &[
-    "break",
-    "case",
-    "chan",
-    "const",
-    "continue",
-    "default",
-    "defer",
-    "else",
-    "fallthrough",
-    "false",
-    "for",
-    "func",
-    "go",
-    "goto",
-    "if",
-    "import",
-    "interface",
-    "map",
-    "nil",
-    "package",
-    "range",
-    "return",
-    "select",
-    "struct",
-    "switch",
-    "true",
-    "type",
-    "var",
-];
-const C_KEYWORDS: &[&str] = &[
-    "auto",
-    "bool",
-    "break",
-    "case",
-    "catch",
-    "char",
-    "class",
-    "const",
-    "constexpr",
-    "continue",
-    "default",
-    "delete",
-    "do",
-    "double",
-    "else",
-    "enum",
-    "extern",
-    "false",
-    "float",
-    "for",
-    "goto",
-    "if",
-    "include",
-    "inline",
-    "int",
-    "long",
-    "namespace",
-    "new",
-    "nullptr",
-    "private",
-    "protected",
-    "public",
-    "register",
-    "return",
-    "short",
-    "signed",
-    "sizeof",
-    "static",
-    "struct",
-    "switch",
-    "template",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typedef",
-    "typename",
-    "union",
-    "unsigned",
-    "using",
-    "virtual",
-    "void",
-    "volatile",
-    "while",
-];
-const SHELL_KEYWORDS: &[&str] = &[
-    "case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "function", "if", "in",
-    "local", "return", "select", "then", "until", "while",
-];
 const LITERAL_KEYWORDS: &[&str] = &["true", "false", "null"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,12 +115,6 @@ pub enum SyntaxLanguage {
     Rust,
     Json,
     Config,
-    Python,
-    Go,
-    C,
-    Shell,
-    Css,
-    Html,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,25 +163,12 @@ impl SyntaxLanguage {
         match self {
             Self::JavaScript => JAVASCRIPT_KEYWORDS,
             Self::Rust => RUST_KEYWORDS,
-            Self::Python => PYTHON_KEYWORDS,
-            Self::Go => GO_KEYWORDS,
-            Self::C => C_KEYWORDS,
-            Self::Shell => SHELL_KEYWORDS,
             Self::Json | Self::Config => LITERAL_KEYWORDS,
-            Self::Css | Self::Html => &[],
         }
     }
 
-    fn line_comment(self) -> Option<&'static str> {
-        match self {
-            Self::JavaScript | Self::Rust | Self::Go | Self::C => Some(LINE_COMMENT),
-            Self::Config | Self::Python | Self::Shell => Some(HASH_COMMENT),
-            Self::Json | Self::Css | Self::Html => None,
-        }
-    }
-
-    fn has_block_comments(self) -> bool {
-        matches!(self, Self::JavaScript | Self::Rust | Self::Go | Self::C | Self::Css)
+    fn is_code(self) -> bool {
+        matches!(self, Self::JavaScript | Self::Rust)
     }
 }
 
@@ -413,21 +285,24 @@ fn opens_string(language: SyntaxLanguage, character: char) -> bool {
     match character {
         DOUBLE_QUOTE => true,
         SINGLE_QUOTE => language != SyntaxLanguage::Json,
-        BACKTICK => matches!(language, SyntaxLanguage::JavaScript | SyntaxLanguage::Go),
+        BACKTICK => language == SyntaxLanguage::JavaScript,
         _ => false,
     }
 }
 
-fn starts_comment(text: &str, at: usize, language: SyntaxLanguage) -> bool {
-    let Some(marker) = language.line_comment() else {
-        return false;
-    };
+fn starts_comment(text: &str, at: usize, language: SyntaxLanguage, character: char) -> bool {
+    if language.is_code() {
+        return text[at..].starts_with(LINE_COMMENT);
+    }
     let after_space = at == 0 || text[..at].chars().next_back().is_some_and(char::is_whitespace);
-    text[at..].starts_with(marker) && (marker != HASH_COMMENT || after_space)
+    language == SyntaxLanguage::Config && character == CONFIG_COMMENT && after_space
 }
 
 fn starts_regex(text: &str, at: usize) -> bool {
-    text[..at].trim_end().chars().next_back().is_none_or(|lead| REGEX_LEADS.contains(lead))
+    let before = text[..at].trim_end();
+    let word = before.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next();
+    before.chars().next_back().is_none_or(|lead| REGEX_LEAD_CHARS.contains(lead))
+        || word.is_some_and(|word| REGEX_LEAD_WORDS.contains(&word))
 }
 
 pub fn syntax_ranges(text: &str, language: SyntaxLanguage) -> Vec<SyntaxRange> {
@@ -441,17 +316,18 @@ pub fn syntax_ranges(text: &str, language: SyntaxLanguage) -> Vec<SyntaxRange> {
             return Vec::new();
         }
         let start = cursor;
-        if starts_comment(text, cursor, language) {
+        if starts_comment(text, cursor, language, character) {
             ranges.push(SyntaxRange { range: start..text.len(), kind: SyntaxKind::Comment });
             break;
         }
         let rest = &text[cursor..];
-        let blocked = language.has_block_comments()
+        let blocked = language.is_code()
             && (rest.starts_with(BLOCK_COMMENT_OPEN) || rest.starts_with(BLOCK_COMMENT_CLOSE));
-        let regex = language == SyntaxLanguage::JavaScript
-            && character == SLASH
-            && starts_regex(text, cursor);
-        if blocked || regex {
+        if blocked
+            || (language == SyntaxLanguage::JavaScript
+                && character == SLASH
+                && starts_regex(text, cursor))
+        {
             return Vec::new();
         }
         if opens_string(language, character) {

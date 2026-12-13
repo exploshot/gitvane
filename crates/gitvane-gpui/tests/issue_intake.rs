@@ -632,3 +632,35 @@ fn saved_filter_refresh_preserves_the_viewport_independently_of_selection() {
     view.jql = "project = OTHER".into();
     assert_eq!(inbox.refresh(view, 3), None);
 }
+
+#[test]
+fn jira_preview_only_accepts_supported_bounded_media() {
+    use gitvane_gpui::runtime::jira_media::Media;
+    for name in ["screenshot.jpg", "screen.PNG", "capture.webp", "export.JPEG", "test.gif"] {
+        assert_eq!(Media::classify(name, 144735), Some(Media::Image));
+    }
+    for name in ["clip.MP4", "recording.mov", "screen.webm", "bug.mkv"] {
+        assert_eq!(Media::classify(name, 64 * 1024 * 1024), Some(Media::Video));
+    }
+    for name in ["file.pdf", "script.svg", "test.mp4.exe", "unknown"] {
+        assert_eq!(Media::classify(name, 1), None);
+    }
+    assert_eq!(Media::classify("large.jpeg", 16 * 1024 * 1024 + 1), None);
+    assert_eq!(Media::classify("large.mp4", 64 * 1024 * 1024 + 1), None);
+}
+
+#[test]
+fn jira_preview_decodes_real_pixels_and_rejects_mislabeled_data() {
+    use gitvane_gpui::runtime::jira_media::decode_image;
+    use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+    let mut png = Vec::new();
+    PngEncoder::new(&mut png).write_image(&[1, 2, 3, 255], 1, 1, ExtendedColorType::Rgba8).unwrap();
+    let preview = decode_image(png).unwrap();
+    assert_eq!(preview.as_bytes(0).unwrap(), &[3, 2, 1, 255]);
+    assert!(decode_image(b"<html>Sign in</html>".to_vec()).is_err());
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+        .encode(&[1, 2, 3], 1, 1, ExtendedColorType::Rgb8)
+        .unwrap();
+    assert_eq!(decode_image(jpeg).unwrap().size(0).width.0, 1);
+}

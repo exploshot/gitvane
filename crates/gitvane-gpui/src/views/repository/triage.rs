@@ -1,3 +1,4 @@
+mod media;
 mod outbox;
 use super::{RepositoryEvent, RepositoryView};
 use crate::atoms::{IconName, ScrollRegion, icon, markdown_text, press};
@@ -22,8 +23,8 @@ use crate::molecules::{DropdownAlign, dropdown_host, issue_cells, issue_icon, me
 use crate::{copy, theme};
 use gitvane_core::issue_intake::TriageAction;
 use gitvane_core::repository_pull_requests::TriageLinks;
+use gpui::relative;
 use gpui::{Context, Div, KeyDownEvent, ScrollHandle, Window, div, prelude::*, px, rgb};
-use gpui::{Image, ImageFormat, ObjectFit, img, relative};
 use gpui_base::{h_flex, v_flex};
 use shared_types::jira_outbox::{JiraEdit, JiraField, JiraQueueAction};
 use shared_types::outbox::OutboxState;
@@ -1021,42 +1022,7 @@ impl RepositoryView {
         }
         let jira = details.and_then(|d| d.jira.as_ref());
         if let Some(data) = jira.filter(|data| !data.attachments.is_empty()) {
-            let mut files = v_flex().gap_2();
-            for (i, attachment) in data.attachments.iter().enumerate() {
-                let mut file = v_flex().gap_1();
-                if let Some(bytes) = &attachment.thumbnail_png {
-                    let image = Arc::new(Image::from_bytes(ImageFormat::Png, bytes.clone()));
-                    file = file.child(
-                        img(image)
-                            .w_full()
-                            .h(px(THUMBNAIL_HEIGHT))
-                            .object_fit(ObjectFit::ScaleDown),
-                    );
-                }
-                let id = attachment.id.clone();
-                let connection_id = issue.connection_id.clone();
-                files = files.child(file.child(secondary_button(
-                    ("jira-attachment", i),
-                    copy::attachment_label(&attachment.filename, attachment.size),
-                    cx.listener(move |this, _, _, cx| {
-                        let Some(connection) = this
-                            .triage
-                            .connections
-                            .iter()
-                            .find(|c| c.connection_id == connection_id)
-                            .or_else(|| this.issues.tracker_connection(&connection_id))
-                        else {
-                            return;
-                        };
-                        match providers::jira::attachment_url(connection, &id) {
-                            Ok(url) => cx.open_url(&url),
-                            Err(error) => {
-                                this.report_read_error(copy::ISSUE_OPEN_FAILED, &error, cx)
-                            }
-                        }
-                    }),
-                )));
-            }
+            let files = self.attachment_list(issue, &data.attachments, cx);
             pane = pane.child(self.triage_section(copy::TRIAGE_FILES, files, cx));
         }
         if let Some(progress) = &issue.subtask_progress
@@ -1201,4 +1167,3 @@ impl RepositoryView {
         pane
     }
 }
-const THUMBNAIL_HEIGHT: f32 = 200.0;

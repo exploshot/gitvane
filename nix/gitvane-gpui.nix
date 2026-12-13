@@ -9,7 +9,7 @@ let
   features = "runtime-shaders";
   binaries = [ "gitvane-gpui" "gv" "gitvane-structural-helper" ];
   packages = [ package "gitvane-cli" "git-engine" ];
-  runtimeTools = [ pkgs.git pkgs.openssh pkgs.xdg-utils ];
+  runtimeTools = [ pkgs.git pkgs.openssh pkgs.xdg-utils pkgs.ffmpeg ];
   driverRoot = "/run/opengl-driver";
   libraries = runtimeLibraries ++ [ pkgs.libglvnd ];
   mesa = pkgs.mesa;

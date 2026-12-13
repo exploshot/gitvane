@@ -193,8 +193,9 @@ impl Server {
                     .push(String::from_utf8(request).expect("UTF-8 request"));
                 let reply = replies.pop_front().expect("unexpected Jira request");
                 let body = reply.body;
+                let location = if reply.status == 303 { "Location: /other\r\n" } else { "" };
                 let response = format!(
-                    "HTTP/1.1 {} Fixture\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {} Fixture\r\n{location}Content-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     reply.status,
                     reply.content_type,
                     body.len()
@@ -1059,6 +1060,27 @@ async fn triage_sync_batches_a_hundred_issues_and_skips_unchanged_details() {
 }
 
 #[tokio::test]
+async fn jira_attachment_content_is_authenticated_bounded_and_never_redirects() {
+    let binary =
+        |status| Reply { status, content_type: "application/octet-stream", body: vec![0, 255, 4] };
+    let server = Server::new(vec![binary(200), binary(200), binary(303), binary(403)]);
+    let client = server.client();
+    assert!(client.attachment_content("../other", 3).await.is_err());
+    assert!(client.attachment_content("321?redirect=true", 3).await.is_err());
+    assert_eq!(client.attachment_content("321", 3).await.expect("content"), [0, 255, 4]);
+    assert!(client.attachment_content("321", 2).await.is_err());
+    assert!(client.attachment_content("321", 3).await.is_err());
+    assert!(matches!(
+        client.attachment_content("321", 3).await,
+        Err(Error::ProviderPermissionDenied { .. })
+    ));
+    for request in server.captured(4) {
+        assert!(request.starts_with("GET /rest/api/3/attachment/content/321?redirect=false "));
+        assert!(request.to_ascii_lowercase().contains("authorization: basic "));
+    }
+}
+
+#[tokio::test]
 async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
     let mut issue = fixture_issue();
     let previous = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("old preview");
@@ -1082,7 +1104,8 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
     issue["fields"]["attachment"] = json!([
         {"id":"321","filename":"screen.png","mimeType":"image/png","size":bytes.len(),
          "thumbnail":"https://untrusted.invalid/thumbnail","content":"https://untrusted.invalid/content"},
-        {"id":"322","filename":"trace.txt","mimeType":"text/plain","size":70}
+        {"id":"322","filename":"trace.txt","mimeType":"text/plain","size":70},
+        {"id":"323","filename":"binary.png","mimeType":"image/png","size":bytes.len()}
     ]);
     issue["fields"]["comment"]["comments"][0]["body"]["content"]
         .as_array_mut()
@@ -1102,7 +1125,8 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
             "customfield_39084":"PDM feedback required?"
         },"issues":[issue]}),
         ),
-        Reply { status: 200, content_type: "image/png", body: bytes },
+        Reply { status: 200, content_type: "image/png", body: bytes.clone() },
+        Reply { status: 200, content_type: "application/octet-stream", body: bytes },
         reply(200, index),
     ]);
     let client = server.client();
@@ -1129,7 +1153,8 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
             ("PDM Feedback required?", "Yes"),
         ]
     );
-    assert_eq!(jira.attachments.len(), 2);
+    assert_eq!(jira.attachments.len(), 3);
+    assert_eq!(jira.attachments[2].thumbnail_png, jira.attachments[0].thumbnail_png);
     assert_eq!(jira.attachments[0].filename, "screen.png");
     let png = jira.attachments[0].thumbnail_png.as_ref().expect("thumbnail");
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).expect("PNG");
@@ -1145,7 +1170,8 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
     assert_eq!(jira.attachments[1].size, 70);
     assert!(jira.attachments[1].thumbnail_png.is_none());
     assert_eq!(client.triage_sync(jql, &rows).await.expect("cached"), rows);
-    let requests = server.captured(4);
+    let requests = server.captured(5);
+    assert!(requests[3].starts_with("GET /rest/api/3/attachment/thumbnail/323?redirect=false&"));
     assert!(requests[1].contains(r#""expand":"names""#));
     assert!(requests[2].starts_with("GET /rest/api/3/attachment/thumbnail/321?redirect=false&"));
     assert!(requests[2].to_ascii_lowercase().contains("authorization: basic "));

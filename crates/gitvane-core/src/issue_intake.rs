@@ -190,6 +190,15 @@ impl IssueIntake {
         self.service.jira_queue(connection, action).await
     }
 
+    pub async fn jira_attachment(
+        &self,
+        connection: TrackerConnection,
+        id: String,
+        limit: usize,
+    ) -> Result<Vec<u8>> {
+        self.service.jira_attachment(connection, id, limit).await
+    }
+
     pub async fn triage_transitions(
         &self,
         connection: TrackerConnection,

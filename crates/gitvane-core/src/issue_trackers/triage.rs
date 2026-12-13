@@ -45,6 +45,16 @@ impl TrackerService {
         (self.jira_preview_factory)(connection, credential)
     }
 
+    pub(crate) async fn jira_attachment(
+        &self,
+        connection: TrackerConnection,
+        id: String,
+        limit: usize,
+    ) -> Result<Vec<u8>> {
+        let connection = self.triage_connection(&connection).await?;
+        self.triage_client(&connection).await?.attachment_content(&id, limit).await
+    }
+
     pub(crate) async fn triage_transitions(
         &self,
         connection: TrackerConnection,

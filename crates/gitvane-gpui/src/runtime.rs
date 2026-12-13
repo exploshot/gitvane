@@ -190,6 +190,7 @@ use crate::remote::RemoteRuntime;
 use workspace_runtime::pull_request_offline::OfflineReport;
 
 mod branch_review;
+pub mod jira_media;
 mod local_review;
 mod pull_request_checkout;
 mod review_drafts;

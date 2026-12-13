@@ -63,7 +63,7 @@ pub async fn send(
     Ok(second)
 }
 
-pub async fn read_json(mut response: Response, limit: usize) -> Result<Value> {
+pub(crate) async fn read_bytes(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     if response.content_length().is_some_and(|length| length > limit as u64) {
         return Err(failure("issue tracker response exceeds its limit"));
     }
@@ -76,6 +76,11 @@ pub async fn read_json(mut response: Response, limit: usize) -> Result<Value> {
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok(bytes)
+}
+
+pub async fn read_json(response: Response, limit: usize) -> Result<Value> {
+    let bytes = read_bytes(response, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| failure("issue tracker response is invalid"))
 }
 

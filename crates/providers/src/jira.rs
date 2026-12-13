@@ -49,12 +49,16 @@ const PDM_FEEDBACK: &str = "PDM Feedback required?";
 const TRIAGE_INDEX: &str = "key,updated";
 const TRIAGE_FIELDS: &str = "*all";
 const ATTACHMENT_LIMIT: usize = 64;
+const ATTACHMENT_CONTENT_PATH: &str = "rest/api/3/attachment/content/";
+const ATTACHMENT_MAX_BYTES: usize = 64 * 1024 * 1024;
+const ATTACHMENT_ACCEPT: &str = "*/*";
+const BINARY_CONTENT_TYPE: &str = "application/octet-stream";
 const THUMBNAIL_REQUEST_LIMIT: usize = 32;
 const THUMBNAIL_VIEW_BYTES: usize = 4 * 1024 * 1024;
 const THUMBNAIL_BYTES: usize = 256 * 1024;
 const THUMBNAIL_PATH: &str = "rest/api/3/attachment/thumbnail/";
 const THUMBNAIL_QUERY: &str = "redirect=false&fallbackToDefault=false&width=320&height=240";
-const THUMBNAIL_ACCEPT: &str = "image/png,image/jpeg";
+const THUMBNAIL_ACCEPT: &str = "image/png,image/jpeg,application/octet-stream";
 const MEDIA_PLACEHOLDER: &str = "[attachment]";
 const MYSELF_ENDPOINT: &str = "rest/api/3/myself";
 const PROJECT_PAGE_SIZE: usize = 1_000;
@@ -392,7 +396,13 @@ impl JiraClient {
             .header(AUTHORIZATION, self.credential.authorization()?)
             .header(
                 reqwest::header::ACCEPT,
-                if endpoint.starts_with(THUMBNAIL_PATH) { THUMBNAIL_ACCEPT } else { JSON_ACCEPT },
+                if endpoint.starts_with(ATTACHMENT_CONTENT_PATH) {
+                    ATTACHMENT_ACCEPT
+                } else if endpoint.starts_with(THUMBNAIL_PATH) {
+                    THUMBNAIL_ACCEPT
+                } else {
+                    JSON_ACCEPT
+                },
             );
         if let Some(body) = body {
             let body = serde_json::to_vec(&body).map_err(|_| failure("invalid Jira request"))?;
@@ -851,17 +861,41 @@ impl JiraClient {
         Ok(attachments)
     }
 
+    pub async fn attachment_content(&self, id: &str, limit: usize) -> Result<Vec<u8>> {
+        validate_attachment_id(id)?;
+        let endpoint = format!("{ATTACHMENT_CONTENT_PATH}{id}?redirect=false");
+        let response = self.request(Method::GET, &endpoint, None).await?;
+        let response = self.require_status(response, StatusCode::OK).await?;
+        tracker::read_bytes(response, limit.min(ATTACHMENT_MAX_BYTES)).await
+    }
+
     async fn thumbnail(&self, id: &str) -> Result<Vec<u8>> {
         let endpoint = format!("{THUMBNAIL_PATH}{id}?{THUMBNAIL_QUERY}");
         let response = self.request(Method::GET, &endpoint, None).await?;
-        let image = crate::image_download::download_image(
-            response,
-            THUMBNAIL_BYTES,
-            "Jira thumbnail",
-            failure,
-        )
-        .await
-        .map_err(crate::image_download::DownloadError::into_error)?;
+        let response = self.require_status(response, StatusCode::OK).await?;
+        let mime = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(str::trim);
+        let image = if mime == Some(BINARY_CONTENT_TYPE) {
+            let bytes = tracker::read_bytes(response, THUMBNAIL_BYTES).await?;
+            let format = match image::guess_format(&bytes) {
+                Ok(format @ (image::ImageFormat::Png | image::ImageFormat::Jpeg)) => format,
+                _ => return Err(wire::rejected("attachment.thumbnail")),
+            };
+            crate::image_download::DownloadedImage { bytes, format }
+        } else {
+            crate::image_download::download_image(
+                response,
+                THUMBNAIL_BYTES,
+                "Jira thumbnail",
+                failure,
+            )
+            .await
+            .map_err(crate::image_download::DownloadError::into_error)?
+        };
         tokio::task::spawn_blocking(move || {
             crate::issue_tracker::normalize_tracker_image(&image.bytes, image.format)
         })
@@ -1021,7 +1055,7 @@ pub fn attachment_url(connection: &TrackerConnection, id: &str) -> Result<String
         return Err(wire::invalid("Jira connection required"));
     }
     Ok(ValidatedTrackerConnection::new(connection)?
-        .endpoint(&format!("rest/api/3/attachment/content/{id}"))?
+        .endpoint(&format!("{ATTACHMENT_CONTENT_PATH}{id}"))?
         .to_string())
 }
 

@@ -289,3 +289,13 @@ pub const TRIAGE_CUSTOM_LIMIT: &str = "Set limit…";
 
 pub const ISSUES_POINTS_SHORT: &str = "Pts";
 pub const ISSUES_PRIORITY_SHORT: &str = "Pri";
+
+pub const MEDIA_PLAY: &str = "Play video · muted";
+pub const MEDIA_PAUSE: &str = "Pause";
+pub const MEDIA_RESUME: &str = "Resume";
+pub const MEDIA_STOP: &str = "Stop";
+pub const MEDIA_LOADING: &str = "Loading preview…";
+pub const MEDIA_SHOW: &str = "Show image";
+pub const MEDIA_IMAGE_ERROR: &str = "Could not load the image. Check your Jira connection.";
+pub const MEDIA_VIDEO_ERROR: &str =
+    "Could not play this video. Check Jira access and FFmpeg 7 or later.";

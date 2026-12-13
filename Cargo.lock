@@ -3200,6 +3200,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "providers",
  "providers-remote",
  "reqwest",

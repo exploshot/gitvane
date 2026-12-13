@@ -1060,3 +1060,74 @@ async fn triage_keeps_attachment_metadata_when_thumbnail_is_invalid() {
     assert!(jira.attachments[0].thumbnail_png.is_none());
     server.captured(3);
 }
+
+#[tokio::test]
+async fn triage_window_expands_past_a_thousand_and_reuses_cached_details() {
+    let mut issue = fixture_issue();
+    let mut cached = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("preview");
+    cached.details.as_mut().expect("details").jira = Some(shared_types::JiraDetails {
+        story_points: None,
+        attachments: Vec::new(),
+        more_fields: Vec::new(),
+    });
+    let previous: Vec<_> = (1..=1_000)
+        .map(|number| {
+            let mut row = cached.clone();
+            row.issue_id = format!("PROJ-{number}");
+            row
+        })
+        .collect();
+    issue["key"] = json!("PROJ-1001");
+    let index: Vec<_> = (1..=1_001)
+        .map(|number| {
+            json!({
+                "key":format!("PROJ-{number}"),"fields":{"updated":issue["fields"]["updated"]}
+            })
+        })
+        .collect();
+    let page = |rows: &[Value], token: usize| {
+        reply(
+            200,
+            json!({
+                "issues":rows, "isLast":false, "nextPageToken":format!("continue-{token}")
+            }),
+        )
+    };
+    let mut replies = vec![page(&index[..7], 0)];
+    replies.extend(index[7..1_000].chunks(50).enumerate().map(|(i, rows)| page(rows, i + 1)));
+    let first_pages = replies.len();
+    replies.extend(index[..1_000].chunks(50).enumerate().map(|(i, rows)| page(rows, i)));
+    replies.push(reply(200, json!({"issues":&index[1_000..],"isLast":true})));
+    replies.push(reply(200, json!({"issues":[issue],"isLast":true})));
+    let expected_requests = replies.len();
+    let server = Server::new(replies);
+    let client = server.client();
+    let jql = "project = PROJ ORDER BY key ASC";
+    let (first, more) = client.triage_window(jql, &previous, 1_000).await.expect("first window");
+    assert!(more);
+    assert_eq!(first, previous);
+    let requests = server.captured(first_pages);
+    assert!(requests[first_pages - 1].contains(r#""maxResults":43"#));
+    let (expanded, more) = client.triage_window(jql, &first, 1_001).await.expect("expanded window");
+    assert!(!more);
+    assert_eq!(expanded.len(), 1_001);
+    assert_eq!(&expanded[..1_000], first.as_slice());
+    assert_eq!(expanded[1_000].issue_id, "PROJ-1001");
+    let requests = server.captured(expected_requests);
+    assert!(requests[expected_requests - 2].contains(r#""maxResults":1,"#));
+    assert!(requests.last().expect("detail batch").contains("key in (PROJ-1001)"));
+}
+
+#[tokio::test]
+async fn triage_window_rejects_an_unexpected_continuation_for_a_complete_detail_batch() {
+    let issue = fixture_issue();
+    let server = Server::new(vec![
+        reply(
+            200,
+            json!({"issues":[{"key":"PROJ-123","fields":{"updated":issue["fields"]["updated"]}}]}),
+        ),
+        reply(200, json!({"issues":[issue],"nextPageToken":"extra"})),
+    ]);
+    assert!(server.client().triage_window("project = PROJ", &[], 50).await.is_err());
+    server.captured(2);
+}

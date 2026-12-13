@@ -29,7 +29,6 @@ const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
 const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];
 const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
-const INVALID_PR_NUMBER: &str = "cached pull request number is invalid";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotLinkedReason {
@@ -351,12 +350,8 @@ pub async fn triage_links(
     let links = store
         .repository_issue_links(linked.provider_account_id, repository.remote_id.clone())
         .await?;
-    let mut titles = BTreeMap::new();
-    for request in store.list_pull_requests(cached.id).await? {
-        let number = u64::try_from(request.number)
-            .map_err(|_| Error::Validation { reason: INVALID_PR_NUMBER.to_owned() })?;
-        titles.insert(number, request.title);
-    }
+    let numbers = links.values().flatten().copied().collect();
+    let titles = store.pull_request_titles_by_number(cached.id, numbers).await?;
     Ok(Some(TriageLinks { repository, kind: account.kind, links, titles }))
 }
 

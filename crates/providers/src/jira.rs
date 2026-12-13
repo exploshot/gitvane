@@ -36,7 +36,7 @@ const MAX_EMAIL_BYTES: usize = 254;
 const MAX_RESPONSE_BYTES: usize = 262_144;
 const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
-const TRIAGE_LIMIT: usize = 1_000;
+const DEFAULT_TRIAGE_WINDOW: usize = 1_000;
 const MAX_FIELD_CHARS: usize = 256;
 const MAX_FIELD_OPTIONS: usize = 16;
 const PARENT: &str = "Parent";
@@ -623,32 +623,36 @@ impl JiraClient {
         fields: &str,
         limit: usize,
         parse: impl Fn(&Value, &Value) -> Result<T>,
-    ) -> Result<Vec<T>> {
+    ) -> Result<(Vec<T>, bool)> {
         let mut rows = Vec::new();
         let mut tokens = HashSet::new();
         let mut cursor: Option<String> = None;
-        let size = limit.min(MAX_SEARCH_RESULTS as usize);
-        let byte_limit =
-            if fields == TRIAGE_INDEX { MAX_RESPONSE_BYTES } else { MAX_RESPONSE_BYTES * size };
         loop {
+            let size = (limit - rows.len()).min(MAX_SEARCH_RESULTS as usize);
+            let byte_limit =
+                if fields == TRIAGE_INDEX { MAX_RESPONSE_BYTES } else { MAX_RESPONSE_BYTES * size };
             let (page, next) =
                 self.search_page(jql, size as u32, fields, cursor.as_deref(), byte_limit).await?;
             let found = wire::list(&page, "issues")?;
-            if found.len() > size || rows.len() + found.len() > limit {
+            if found.len() > size {
                 return Err(failure("Jira triage result exceeds its limit"));
             }
             for row in found {
                 rows.push(parse(row, &page)?);
             }
-            match next {
-                Some(token) if !found.is_empty() && tokens.insert(token.clone()) => {
-                    cursor = Some(token);
-                }
-                None if page.get("isLast").is_none_or(|last| last.as_bool() == Some(true)) => {
-                    return Ok(rows);
-                }
-                _ => return Err(wire::rejected("nextPageToken")),
+            if page.get("isLast").is_some_and(|last| last.as_bool() != Some(next.is_none())) {
+                return Err(wire::rejected("isLast"));
             }
+            let Some(token) = next else {
+                return Ok((rows, false));
+            };
+            if found.is_empty() || !tokens.insert(token.clone()) {
+                return Err(wire::rejected("nextPageToken"));
+            }
+            if rows.len() == limit {
+                return Ok((rows, true));
+            }
+            cursor = Some(token);
         }
     }
 
@@ -657,6 +661,22 @@ impl JiraClient {
         jql: &str,
         previous: &[TrackerIssuePreview],
     ) -> Result<Vec<TrackerIssuePreview>> {
+        let (issues, has_more) = self.triage_window(jql, previous, DEFAULT_TRIAGE_WINDOW).await?;
+        if has_more {
+            return Err(failure("Jira triage result exceeds its limit"));
+        }
+        Ok(issues)
+    }
+
+    pub async fn triage_window(
+        &self,
+        jql: &str,
+        previous: &[TrackerIssuePreview],
+        limit: usize,
+    ) -> Result<(Vec<TrackerIssuePreview>, bool)> {
+        if limit == 0 {
+            return Err(wire::invalid("invalid Jira triage window"));
+        }
         if jql.trim().is_empty() || jql.len() > MAX_JQL_BYTES || jql.chars().any(char::is_control) {
             return Err(wire::invalid("invalid Jira JQL search"));
         }
@@ -670,8 +690,8 @@ impl JiraClient {
         let mut changed = Vec::new();
         let mut issues = HashMap::new();
         let mut seen = HashSet::new();
-        let index = self
-            .triage_rows(jql, TRIAGE_INDEX, TRIAGE_LIMIT, |row, _| {
+        let (index, has_more) = self
+            .triage_rows(jql, TRIAGE_INDEX, limit, |row, _| {
                 let key = wire::text(row, "key")?;
                 validate_issue_id(&key)?;
                 let updated =
@@ -707,11 +727,14 @@ impl JiraClient {
         };
         for batch in changed.chunks(crate::issue_tracker::PREVIEW_BATCH_CAPACITY) {
             let query = format!("key in ({})", batch.join(", "));
-            let rows = self
+            let (rows, extra) = self
                 .triage_rows(&query, TRIAGE_FIELDS, batch.len(), |row, page| {
                     Ok((row.clone(), triage_metadata(row, page)?))
                 })
                 .await?;
+            if extra {
+                return Err(wire::rejected("unexpected Jira detail page"));
+            }
             for (mut row, mut jira) in rows {
                 let key = wire::text(&row, "key")?;
                 if !batch.contains(&key) || issues.contains_key(&key) {
@@ -729,10 +752,11 @@ impl JiraClient {
                 issues.insert(key, issue);
             }
         }
-        ordered
+        let ordered = ordered
             .into_iter()
             .map(|key| issues.remove(&key).ok_or_else(|| wire::rejected("missing Jira issue")))
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        Ok((ordered, has_more))
     }
 
     async fn attachments(

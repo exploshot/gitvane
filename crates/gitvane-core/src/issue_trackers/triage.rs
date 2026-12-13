@@ -4,7 +4,7 @@ use providers::issue_tracker::ValidatedTrackerConnection;
 use providers::jira::JiraClient;
 use shared_errors::{Error, Result};
 use shared_types::{JiraTransition, TrackerConnection, TrackerSource};
-use store::jira_triage::{self, Snapshot};
+use store::jira_triage::{self, DEFAULT_ISSUE_LIMIT, IssueWindow, Snapshot};
 
 use super::{
     CONNECTION_NOT_CONFIGURED, JIRA_CONNECTION_REQUIRED, TrackerService, blocking_store, invalid,
@@ -17,6 +17,7 @@ const ACCOUNT_CHANGING: &str = "Jira account changed during synchronization";
 pub enum TriageAction {
     Load,
     Sync(String),
+    SetLimit { jql: String, limit: usize },
     Mark { jql: String, key: String, observed_update: Option<i64>, selected: Option<String> },
 }
 
@@ -60,13 +61,20 @@ impl TrackerService {
     ) -> Result<Vec<Snapshot>> {
         let connection = self.triage_connection(&connection).await?;
         let store = Arc::clone(&self.store);
+        let requested = match &action {
+            TriageAction::SetLimit { limit, .. } if IssueWindow::valid_limit(*limit) => {
+                Some(*limit)
+            }
+            TriageAction::SetLimit { .. } => return Err(invalid("Invalid Jira issue limit")),
+            _ => None,
+        };
         match action {
             TriageAction::Load => jira_triage::load(store, connection).await,
             TriageAction::Mark { jql, key, observed_update, selected } => {
                 jira_triage::mark(store, connection, jql, key, observed_update, selected).await?;
                 Ok(Vec::new())
             }
-            TriageAction::Sync(jql) => {
+            TriageAction::Sync(jql) | TriageAction::SetLimit { jql, .. } => {
                 let version_for_sync = || {
                     let id = connection.connection_id.clone();
                     let db = Arc::clone(&store);
@@ -85,8 +93,21 @@ impl TrackerService {
                     return Err(invalid(ACCOUNT_CHANGING));
                 }
                 let cached = previous.as_ref().map_or(&[][..], |view| view.issues.as_slice());
-                let issues = client.triage_sync(&jql, cached).await?;
-                Ok(vec![jira_triage::sync(store, connection, jql, issues, version).await?])
+                let limit = requested
+                    .or_else(|| previous.as_ref().map(|view| view.window.limit))
+                    .map_or(DEFAULT_ISSUE_LIMIT, |limit| limit);
+                let (issues, has_more) = client.triage_window(&jql, cached, limit).await?;
+                Ok(vec![
+                    jira_triage::sync_window(
+                        store,
+                        connection,
+                        jql,
+                        issues,
+                        version,
+                        IssueWindow { limit, has_more },
+                    )
+                    .await?,
+                ])
             }
         }
     }

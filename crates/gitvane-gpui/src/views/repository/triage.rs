@@ -37,6 +37,7 @@ const MILLIS: i64 = 1000;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Editor {
     Project,
+    Limit,
     Build,
     Comment,
     Jql,
@@ -60,6 +61,7 @@ pub(super) struct Triage {
     collapsed: std::collections::BTreeSet<&'static str>,
     inbox: Inbox,
     editor: Option<Editor>,
+    limit_draft: Option<(Editor, String)>,
     transitions: Vec<JiraTransition>,
     busy: bool,
     queue_busy: bool,
@@ -155,7 +157,7 @@ impl RepositoryView {
     }
 
     fn run_triage(&mut self, action: TriageAction, cx: &mut Context<Self>) {
-        let syncing = matches!(action, TriageAction::Sync(_));
+        let syncing = matches!(action, TriageAction::Sync(_) | TriageAction::SetLimit { .. });
         if self.triage.busy
             || (self.triage.syncing
                 && !matches!(action, TriageAction::Mark { .. } | TriageAction::Load))
@@ -221,7 +223,7 @@ impl RepositoryView {
                         view.refresh_triage(cx);
                     }
                 }
-                TriageAction::Sync(jql) => {
+                TriageAction::Sync(jql) | TriageAction::SetLimit { jql, .. } => {
                     state.stale = false;
                     if let Some(mut snapshot) = snapshots.pop() {
                         let selected = resume_after_refresh(inbox, &snapshot);
@@ -275,12 +277,34 @@ impl RepositoryView {
     fn triage_editor(&mut self, editor: Editor, cx: &mut Context<Self>) {
         let state = &mut self.triage;
         if state.busy && editor != Editor::Search
-            || state.syncing && matches!(editor, Editor::Build | Editor::Jql)
+            || state.syncing && matches!(editor, Editor::Build | Editor::Jql | Editor::Limit)
         {
             return;
         }
         state.edit_target = None;
+        state.limit_draft = None;
         state.input = match editor {
+            Editor::Limit => {
+                let jql = match state.editor {
+                    Some(previous @ (Editor::Build | Editor::Jql))
+                        if !state.input.trim().is_empty() =>
+                    {
+                        state.limit_draft = Some((previous, state.input.clone()));
+                        state.input.trim().to_owned()
+                    }
+                    _ => {
+                        let Some(jql) = state.current_jql() else { return };
+                        jql
+                    }
+                };
+                state
+                    .inbox
+                    .views
+                    .iter()
+                    .find(|view| view.jql == jql)
+                    .map_or(store::jira_triage::DEFAULT_ISSUE_LIMIT, |view| view.window.limit)
+                    .to_string()
+            }
             Editor::Project => String::new(),
             Editor::Build => state.filters.query(),
             Editor::Search => state.inbox.query.clone(),
@@ -333,9 +357,45 @@ impl RepositoryView {
 
     fn finish_triage_input(&mut self, apply: bool, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.triage;
+        if !apply
+            && state.editor == Some(Editor::Limit)
+            && let Some((editor, draft)) = state.limit_draft.take()
+        {
+            state.input = draft;
+            state.editor = Some(editor);
+            self.focus_search(TRIAGE_INPUT_ID, cx);
+            cx.notify();
+            return;
+        }
         let input = state.input.trim().to_owned();
         let action = if apply {
             match state.editor {
+                Some(Editor::Limit) => {
+                    if state.syncing || state.busy {
+                        return;
+                    }
+                    let Some(limit) = input
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|value| store::jira_triage::IssueWindow::valid_limit(*value))
+                    else {
+                        self.warn(
+                            copy::TRIAGE_INVALID_LIMIT,
+                            Some(copy::triage_limit_range(store::jira_triage::MAX_ISSUE_LIMIT)),
+                            cx,
+                        );
+                        return;
+                    };
+                    let Some(jql) = state
+                        .limit_draft
+                        .take()
+                        .map(|(_, draft)| draft.trim().to_owned())
+                        .or_else(|| state.current_jql())
+                    else {
+                        return;
+                    };
+                    Some(TriageAction::SetLimit { jql, limit })
+                }
                 Some(Editor::Project) => {
                     if state.filters.set_project(&input) {
                         self.show_query(cx);
@@ -403,6 +463,13 @@ impl RepositoryView {
             "a" => self.triage_editor(Editor::Assign, cx),
             "p" => self.triage_editor(Editor::Priority, cx),
             "s" => self.triage_editor(Editor::Status, cx),
+            "l" => self.triage_editor(Editor::Limit, cx),
+            "m" if !state.syncing && !state.busy => {
+                let Some(view) = inbox.views.first() else { return };
+                let Some(limit) = view.window.next_limit() else { return };
+                let jql = view.jql.clone();
+                self.run_triage(TriageAction::SetLimit { jql, limit }, cx);
+            }
             "r" => self.refresh_triage(cx),
             "o" => state.queue_open = !state.queue_open,
             "z" => {
@@ -509,6 +576,7 @@ impl RepositoryView {
             }
             let label = match editor {
                 Editor::Build => copy::TRIAGE_READY,
+                Editor::Limit => copy::TRIAGE_LIMIT,
                 Editor::Project => copy::TRIAGE_PROJECT,
                 Editor::Jql => copy::TRIAGE_JQL,
                 Editor::Comment => copy::JIRA_COMMENT_PLACEHOLDER,
@@ -539,9 +607,20 @@ impl RepositoryView {
                     .items_center()
                     .child(muted_text(label))
                     .child(input)
+                    .when(
+                        matches!(editor, Editor::Jql | Editor::Build)
+                            && !state.input.trim().is_empty(),
+                        |bar| {
+                            bar.child(secondary_button(
+                                "triage-custom-limit",
+                                copy::TRIAGE_CUSTOM_LIMIT,
+                                cx.listener(|this, _, _, cx| this.triage_editor(Editor::Limit, cx)),
+                            ))
+                        },
+                    )
                     .child(secondary_button(
                         "triage-apply",
-                        if matches!(editor, Editor::Jql | Editor::Build) {
+                        if matches!(editor, Editor::Jql | Editor::Build | Editor::Limit) {
                             copy::TRIAGE_SYNC
                         } else if matches!(
                             editor,
@@ -603,6 +682,23 @@ impl RepositoryView {
                 el.child(muted_text(copy::TRIAGE_EMPTY))
             }));
         };
+        let mut limits = h_flex().flex_wrap().gap_2().items_center();
+        if view.window.has_more {
+            limits = limits.child(muted_text(copy::triage_limited(view.issues.len())));
+        }
+        if !state.syncing && !state.busy && state.editor.is_none() {
+            if let Some(next) = view.window.next_limit() {
+                limits = limits.child(command(cx, "triage-more", copy::triage_more(next), "m"));
+            } else if view.window.has_more {
+                limits = limits.child(muted_text(copy::TRIAGE_NARROW));
+            }
+            limits = limits.child(command(
+                cx,
+                "triage-limit",
+                copy::triage_limit(view.window.limit),
+                "l",
+            ));
+        }
         let range = scrolled_rows(&state.scroll, inbox.rows.len(), theme::ROW_H_PX);
         let rows = range
             .clone()
@@ -736,7 +832,7 @@ impl RepositoryView {
         let count = view.issues.iter().filter(|issue| reviewed(view, issue)).count();
         let age = relative_short(view.synced_at / MILLIS, epoch_seconds(SystemTime::now()));
         panel
-            .child(muted_text(format!("{}    {}", view.jql, inbox.query)))
+            .child(limits.child(muted_text(format!("{}    {}", view.jql, inbox.query))))
             .child(body)
             .child(muted_text(copy::triage_progress(count, view.issues.len(), age)))
             .child(muted_text(copy::TRIAGE_KEYS))

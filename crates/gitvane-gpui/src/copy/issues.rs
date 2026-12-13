@@ -265,3 +265,20 @@ pub fn jira_conflict_values(base: &str, remote: &str) -> String {
 pub fn jira_edit_title(key: &str, field: &str, value: &str) -> String {
     format!("{key}  ·  {field}  →  {value}")
 }
+
+pub const TRIAGE_LIMIT: &str = "Maximum issues for this filter";
+pub const TRIAGE_INVALID_LIMIT: &str = "Invalid issue limit";
+pub const TRIAGE_NARROW: &str = "Maximum reached. Narrow the filter to see other issues.";
+pub fn triage_limit_range(max: usize) -> String {
+    format!("Enter a whole number from 1 to {max}.")
+}
+pub fn triage_limit(limit: usize) -> String {
+    format!("Limit {limit} · L")
+}
+pub fn triage_more(next: usize) -> String {
+    format!("Increase to {next} · M")
+}
+pub fn triage_limited(loaded: usize) -> String {
+    format!("Showing the first {loaded} issues. More match this filter.")
+}
+pub const TRIAGE_CUSTOM_LIMIT: &str = "Set limit…";

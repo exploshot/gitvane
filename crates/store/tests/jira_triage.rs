@@ -151,3 +151,40 @@ async fn jira_queue_fences_concurrent_saves_restarts_and_account_replacement() {
     assert!(!fresh.automatic);
     assert!(save_queue(db, connection(), previous).await.is_err());
 }
+
+#[tokio::test]
+async fn jira_windows_survive_restart_independently_of_legacy_filters() {
+    use store::jira_triage::{IssueWindow, MAX_ISSUE_LIMIT, sync_window};
+    let root = tempfile::tempdir().unwrap();
+    let db = Arc::new(open_app_sql_store(root.path()).unwrap());
+    put_tracker_connection(&db, &connection()).unwrap();
+    let version = tracker_preview_version(&db, "work").unwrap().unwrap();
+    let window = IssueWindow { limit: 1, has_more: true };
+    sync(db.clone(), connection(), "filter = 1".into(), vec![issue()], version).await.unwrap();
+    sync_window(db.clone(), connection(), "filter = 2".into(), vec![issue()], version, window)
+        .await
+        .unwrap();
+    for limit in [0, MAX_ISSUE_LIMIT + 1] {
+        assert!(
+            sync_window(
+                db.clone(),
+                connection(),
+                "filter = 2".into(),
+                vec![issue()],
+                version,
+                IssueWindow { limit, ..window }
+            )
+            .await
+            .is_err()
+        );
+    }
+    db.close().await.unwrap();
+    drop(db);
+    let db = Arc::new(open_app_sql_store(root.path()).unwrap());
+    let saved = load(db, connection()).await.unwrap();
+    assert_eq!(saved[0].window, window);
+    assert_eq!(saved[0].window.next_limit(), Some(2));
+    assert_eq!(saved[1].window, IssueWindow::default());
+    assert_eq!(saved[1].window.next_limit(), None);
+    assert_eq!(IssueWindow { limit: MAX_ISSUE_LIMIT, ..window }.next_limit(), None);
+}

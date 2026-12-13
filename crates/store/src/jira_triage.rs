@@ -16,8 +16,40 @@ const INVALID_VIEW: &str = "invalid Jira triage view";
 const PENDING_EDITS: &str = "Resolve or discard pending Jira changes before updating credentials or removing this connection.";
 const STALE: &str = "Jira connection changed during triage";
 
+pub const DEFAULT_ISSUE_LIMIT: usize = 1000;
+pub const MAX_ISSUE_LIMIT: usize = 10000;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IssueWindow {
+    pub limit: usize,
+    pub has_more: bool,
+}
+
+impl Default for IssueWindow {
+    fn default() -> Self {
+        Self { limit: DEFAULT_ISSUE_LIMIT, has_more: false }
+    }
+}
+
+impl IssueWindow {
+    pub fn next_limit(self) -> Option<usize> {
+        (self.has_more && self.limit < MAX_ISSUE_LIMIT)
+            .then(|| self.limit.saturating_mul(2).min(MAX_ISSUE_LIMIT))
+    }
+    pub fn valid_limit(limit: usize) -> bool {
+        (1..=MAX_ISSUE_LIMIT).contains(&limit)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedIssues<T> {
+    window: IssueWindow,
+    issues: T,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
+    pub window: IssueWindow,
     pub jql: String,
     pub issues: Vec<TrackerIssuePreview>,
     pub reviewed: BTreeMap<String, i64>,
@@ -35,8 +67,9 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    fn snapshot(self, issues: Vec<TrackerIssuePreview>) -> Snapshot {
+    fn snapshot(self, issues: Vec<TrackerIssuePreview>, window: IssueWindow) -> Snapshot {
         Snapshot {
+            window,
             jql: self.jql,
             issues,
             reviewed: self.reviewed,
@@ -159,9 +192,23 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
             .into_iter()
             .map(|(key, progress)| {
                 let body = snapshot.get(&JIRA_ISSUES, &key)?.ok_or_else(invalid)?;
-                let issues = serde_json::from_str(&body.value)
-                    .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
-                Ok(progress.value.snapshot(issues))
+                let cached: CachedIssues<Vec<TrackerIssuePreview>> =
+                    if body.value.trim_start().starts_with('[') {
+                        CachedIssues {
+                            window: IssueWindow::default(),
+                            issues: serde_json::from_str(&body.value)
+                                .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?,
+                        }
+                    } else {
+                        serde_json::from_str(&body.value)
+                            .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?
+                    };
+                if !IssueWindow::valid_limit(cached.window.limit)
+                    || cached.issues.len() > cached.window.limit
+                {
+                    return Err(invalid());
+                }
+                Ok(progress.value.snapshot(cached.issues, cached.window))
             })
             .collect()
     })
@@ -175,15 +222,38 @@ pub async fn sync(
     issues: Vec<TrackerIssuePreview>,
     version: TrackerPreviewVersion,
 ) -> Result<Snapshot> {
-    if jql.trim().is_empty()
+    sync_window(store, connection, jql, issues, version, IssueWindow::default()).await
+}
+
+pub async fn sync_window(
+    store: Arc<SqlStore>,
+    connection: TrackerConnection,
+    jql: String,
+    issues: Vec<TrackerIssuePreview>,
+    version: TrackerPreviewVersion,
+    window: IssueWindow,
+) -> Result<Snapshot> {
+    if !IssueWindow::valid_limit(window.limit)
+        || issues.len() > window.limit
+        || jql.trim().is_empty()
         || issues.iter().any(|issue| issue.connection_id != connection.connection_id)
     {
         return Err(invalid());
     }
     access(store, connection, Some(version), move |store, prefix| {
         let key = prefix.text(&jql);
-        let body =
-            serde_json::to_string(&issues).map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
+        let body = if window == IssueWindow::default() {
+            serde_json::to_string(&issues)
+        } else {
+            serde_json::to_string(&CachedIssues { window, issues: &issues })
+        }
+        .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
+        const ENCODING_HEADROOM: usize = 64;
+        if body.len() > crate::engine::MAX_RECORD_BYTES - ENCODING_HEADROOM {
+            return Err(Error::Validation {
+                reason: "Jira results are too large to cache. Lower the issue limit or narrow the JQL filter.".to_owned(),
+            });
+        }
         let keys: BTreeSet<_> = issues.iter().map(|issue| issue.issue_id.clone()).collect();
         if keys.len() != issues.len() {
             return Err(invalid());
@@ -202,7 +272,7 @@ pub async fn sync(
             writes.put(&JIRA_ISSUES, &key, &body)?;
             Ok((writes, progress))
         })?;
-        Ok(progress.snapshot(issues))
+        Ok(progress.snapshot(issues, window))
     })
     .await
 }

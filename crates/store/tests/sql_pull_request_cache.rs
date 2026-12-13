@@ -158,6 +158,15 @@ async fn pull_request_listing_reports_overflow_to_review_precompute() {
     assert_eq!(records.len(), expected_rows);
     assert!(records.len() > usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit"));
 
+    let last = u64::try_from(records.len()).expect("last linked number");
+    let titles = store
+        .pull_request_titles_by_number(repository_id.clone(), [1, last, last + 1, u64::MAX].into())
+        .await
+        .expect("linked titles beyond the list limit");
+    assert_eq!(titles.len(), 2);
+    assert_eq!(titles[&1], records.first().expect("first").title);
+    assert_eq!(titles[&last], records.last().expect("last").title);
+
     let result = store.list_pull_requests(repository_id).await;
     assert!(matches!(
         result,

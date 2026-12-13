@@ -144,6 +144,7 @@ mod worktree_modal;
 use std::collections::BTreeMap;
 use std::fmt::Display;
 
+use crate::copy;
 use chrono::TimeZone;
 use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};

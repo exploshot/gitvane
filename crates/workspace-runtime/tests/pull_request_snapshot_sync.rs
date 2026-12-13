@@ -18,10 +18,10 @@ use store::{
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
-    DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
-    SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
-    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
-    sync_pull_request_snapshot_reporting,
+    CURSOR_OVERLAP_SECONDS, DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture,
+    SnapshotMetadata, SnapshotPriority, THREAD_SWEEP_INTERVAL_SECONDS, open_pull_request_snapshot,
+    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    snapshot_delta, sync_pull_request_snapshot_reporting,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -46,7 +46,7 @@ struct FixtureSource {
     versioned: bool,
     paged: bool,
     fail_on: Option<&'static str>,
-    blobbed: bool,
+    thread_marks: Mutex<Vec<Option<i64>>>,
 }
 
 impl FixtureSource {
@@ -58,12 +58,8 @@ impl FixtureSource {
             versioned: false,
             paged: false,
             fail_on: None,
-            blobbed: false,
+            thread_marks: Mutex::new(Vec::new()),
         }
-    }
-
-    fn blobbed() -> Self {
-        Self { blobbed: true, ..Self::new(None) }
     }
 
     fn paged() -> Self {
@@ -193,29 +189,15 @@ impl DeltaSource for FixtureSource {
                 self.record(format!("files:{index}"))?;
                 let next = (index < PAGED_FILES.len() - 1).then(|| "n".repeat(index + 1));
                 let paged_mark = SnapshotMark { cursor: next, ..mark() };
+                let patch = if index == 0 { UNCHANGED_PATCH } else { head_oid.as_str() };
                 return Ok(snapshot_delta(
                     &head_oid,
-                    vec![file(paths[index])],
+                    vec![patched_file(paths[index], patch)],
                     paged_mark,
                     index == 0,
                 ));
             }
             self.record(format!("files:{head_oid}"))?;
-            if self.blobbed {
-                let files = if head_oid == FIRST_HEAD {
-                    vec![
-                        patched_file("src/a.rs", UNCHANGED_PATCH),
-                        patched_file("src/b.rs", FIRST_HEAD),
-                        patched_file("src/c.rs", FIRST_HEAD),
-                    ]
-                } else {
-                    vec![
-                        patched_file("src/a.rs", UNCHANGED_PATCH),
-                        patched_file("src/b.rs", MOVED_HEAD),
-                    ]
-                };
-                return Ok(snapshot_delta(&head_oid, files, mark(), page.is_none()));
-            }
             let files = vec![file("src/a.rs"), file("src/b.rs")];
             let mut delta =
                 snapshot_delta(&head_oid, files, mark(), page.is_none() && !self.versioned);
@@ -234,14 +216,11 @@ impl DeltaSource for FixtureSource {
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
         Box::pin(async move {
             self.record(format!("threads:{}", mark_since.is_some()))?;
+            self.thread_marks
+                .lock()
+                .expect("thread marks lock")
+                .push(mark_since.as_ref().map(|mark| mark.server_at));
             Ok(snapshot_delta("", vec![comment("c1")], mark(), mark_since.is_none()))
-        })
-    }
-
-    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
-        Box::pin(async move {
-            self.record("thread_ids".to_owned())?;
-            Ok(vec!["c1".to_owned()])
         })
     }
 
@@ -269,8 +248,7 @@ impl DeltaSource for FixtureSource {
                 Some(_) => vec![commit(&head_oid)],
                 None => vec![commit(&head_oid), commit(FIRST_COMMIT), commit(SECOND_COMMIT)],
             };
-            let replace = from.is_none();
-            Ok(snapshot_delta(&head_oid, commits, mark(), replace))
+            Ok(snapshot_delta(&head_oid, commits, mark(), from.is_none()))
         })
     }
 }
@@ -378,7 +356,6 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
             "metadata".to_owned(),
             format!("files:{FIRST_HEAD}"),
             "threads:false".to_owned(),
-            "thread_ids".to_owned(),
             format!("checks:{FIRST_HEAD}"),
             format!("commits:none:{FIRST_HEAD}"),
         ]
@@ -644,28 +621,7 @@ async fn stored_files(
 }
 
 #[tokio::test]
-async fn fast_forward_sync_keeps_unchanged_files_and_drops_removed_ones() {
-    let directory = tempfile::tempdir().expect("scratch");
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let key = seed(&store).await;
-    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
-        .await
-        .expect("open");
-    let source = FixtureSource::blobbed();
-    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
-    sync_at_head(&store, &key, &source, MOVED_HEAD, SYNCED_AT + 1).await.expect("moved sync");
-
-    assert_eq!(
-        stored_files(&store, &key).await,
-        [
-            ("src/a.rs".to_owned(), Some(UNCHANGED_PATCH.to_owned())),
-            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn interrupted_then_resumed_walk_at_a_moved_head_drops_files_absent_there() {
+async fn interrupted_walk_at_a_moved_head_keeps_stored_files_until_the_restarted_walk_ends() {
     let directory = tempfile::tempdir().expect("scratch");
     let store = open_app_sql_store(directory.path()).expect("store");
     let key = seed(&store).await;
@@ -684,11 +640,93 @@ async fn interrupted_then_resumed_walk_at_a_moved_head_drops_files_absent_there(
     )
     .await
     .expect_err("interrupted");
+    assert_eq!(
+        stored_files(&store, &key).await,
+        [
+            ("src/a.rs".to_owned(), Some(UNCHANGED_PATCH.to_owned())),
+            ("src/b.rs".to_owned(), Some(FIRST_HEAD.to_owned())),
+            ("src/c.rs".to_owned(), Some(FIRST_HEAD.to_owned())),
+        ]
+    );
     sync_at_head(&store, &key, &FixtureSource::paged(), MOVED_HEAD, SYNCED_AT + 2)
         .await
         .expect("resumed sync");
 
-    let paths: Vec<String> =
-        stored_files(&store, &key).await.into_iter().map(|(path, _)| path).collect();
-    assert_eq!(paths, PAGED_MOVED_FILES);
+    assert_eq!(
+        stored_files(&store, &key).await,
+        [
+            ("src/a.rs".to_owned(), Some(UNCHANGED_PATCH.to_owned())),
+            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
+            ("src/d.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn skip_walk_completes_within_one_sync_while_threads_keep_failing() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("open");
+    sync_at_head(&store, &key, &FixtureSource::paged(), FIRST_HEAD, SYNCED_AT)
+        .await
+        .expect("first sync");
+    sync_at_head(
+        &store,
+        &key,
+        &FixtureSource::paged_failing_on("threads:true"),
+        MOVED_HEAD,
+        SYNCED_AT + 1,
+    )
+    .await
+    .expect_err("threads down");
+
+    assert_eq!(
+        stored_files(&store, &key).await,
+        [
+            ("src/a.rs".to_owned(), Some(UNCHANGED_PATCH.to_owned())),
+            ("src/b.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
+            ("src/d.rs".to_owned(), Some(MOVED_HEAD.to_owned())),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn thread_sweep_tick_bypasses_the_incremental_mark_so_resolve_state_is_refreshed() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    let source = FixtureSource::new(None);
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + 1).await.expect("early sync");
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + THREAD_SWEEP_INTERVAL_SECONDS)
+        .await
+        .expect("sweep sync");
+
+    let thread_calls: Vec<String> =
+        source.calls().into_iter().filter(|call| call.starts_with("threads:")).collect();
+    assert_eq!(thread_calls, ["threads:false", "threads:true", "threads:false"]);
+}
+
+#[tokio::test]
+async fn resumed_thread_mark_keeps_the_overlap_behind_the_stored_server_date() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let key = seed(&store).await;
+    let source = FixtureSource::new(None);
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT).await.expect("first sync");
+    sync_at_head(&store, &key, &source, FIRST_HEAD, SYNCED_AT + 1).await.expect("second sync");
+
+    let marks = source.thread_marks.lock().expect("thread marks lock").clone();
+    assert_eq!(marks, [None, Some(SYNCED_AT - CURSOR_OVERLAP_SECONDS)]);
 }

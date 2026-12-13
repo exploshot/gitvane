@@ -459,15 +459,19 @@ impl AppShell {
                     }
                 };
                 if batch.missed > 0 {
-                    batch.states = match runtime.sync_state_events() {
-                        Ok(states) => states.into(),
+                    match runtime.sync_state_events() {
+                        Ok(current) => {
+                            batch.states.clear();
+                            for event in current {
+                                batch.push(event);
+                            }
+                        }
                         Err(error) => {
                             messages.update(cx, |messages, cx| {
                                 messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
                             });
-                            Vec::new()
                         }
-                    };
+                    }
                 }
                 announce_sync_batch(&messages, batch, cx);
                 if closed {
@@ -2894,7 +2898,7 @@ fn saas_state_notice(state: SaasState) -> Option<&'static str> {
 struct SyncBatch {
     faults: Vec<String>,
     item_failures: Vec<(String, Arc<Error>)>,
-    states: Vec<SyncEvent>,
+    states: Vec<&'static str>,
     missed: u64,
 }
 
@@ -2905,7 +2909,8 @@ impl SyncBatch {
             SyncEvent::ListItemFailed { key, error } => {
                 self.item_failures.push((copy::review_list_item_name(key.number), error))
             }
-            SyncEvent::ProviderState(_) | SyncEvent::SaasState(_) => self.states.push(event),
+            SyncEvent::ProviderState(state) => self.states.extend(provider_state_notice(state)),
+            SyncEvent::SaasState(state) => self.states.extend(saas_state_notice(state)),
             _ => {}
         }
     }
@@ -2925,22 +2930,7 @@ fn announce_sync_batch(messages: &Entity<MessageCentre>, batch: SyncBatch, cx: &
             item_failures.iter().map(|(name, error)| (name.as_str(), &**error)).collect();
         messages.push_batch_errors(copy::REVIEW_LIST_SYNC_FAILED, &failures, cx);
     });
-    for state in states {
-        let notice = match state {
-            SyncEvent::ProviderState(state) => provider_state_notice(state),
-            SyncEvent::SaasState(state) => saas_state_notice(state),
-            _ => None,
-        };
-        notify_sync_state(messages, notice, cx);
-    }
-}
-
-fn notify_sync_state(
-    messages: &Entity<MessageCentre>,
-    notice: Option<&'static str>,
-    cx: &mut AsyncApp,
-) {
-    if let Some(notice) = notice {
+    for notice in states {
         messages.update(cx, |messages, cx| messages.push_warning(notice, cx));
     }
 }

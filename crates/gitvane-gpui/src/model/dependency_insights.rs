@@ -38,7 +38,7 @@ use super::dependency_policy_form::{
     TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
-use super::{LoadGate, invalid};
+use super::{LoadGate, Notice, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
 use crate::model::insights::day_label;
@@ -775,7 +775,7 @@ impl DependencyInsightsModel {
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
-        let (head, _) = self.scope.clone()?;
+        let head = self.scope.as_ref()?.0.clone();
         let (generation, paths) = self.begin_paths(changed)?;
         Some(DependencyLoad { generation, head, paths })
     }
@@ -1498,6 +1498,31 @@ fn inventory_row_view(
         selected: state.selected.as_ref().is_some_and(|selected| selected.key == key),
         menu_open: state.menu == Some(key),
     }
+}
+
+pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
+    let (skipped, lockfile): (Vec<_>, Vec<_>) = read
+        .notices
+        .iter()
+        .partition(|notice| matches!(notice, DependencyNotice::UnreadableManifest { .. }));
+    let group = |summary: &str, notices: Vec<&DependencyNotice>| {
+        (!notices.is_empty()).then(|| {
+            Notice::warning(
+                summary,
+                notices.into_iter().map(copy::dependency_notice_line).collect(),
+            )
+        })
+    };
+    let omission = read_omission(read)
+        .map(|text| Notice::warning(copy::DEPENDENCY_OMISSION_NOTICE, vec![text.to_owned()]));
+    [
+        group(copy::DEPENDENCY_LOCKFILE_NOTICE, lockfile),
+        group(copy::DEPENDENCY_MANIFEST_NOTICE, skipped),
+        omission,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {

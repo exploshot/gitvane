@@ -15,6 +15,8 @@ AGENTS_MAIN_PATH = ROOT / 'crates/agents/tests/agents/main.rs'
 AARCH64_LINUX_TRIPLE = 'aarch64-unknown-linux-gnu'
 AARCH64_AGENT_COUNT_PIN = 'AARCH64_LINUX_AGENT_TEST_COUNT'
 AARCH64_AGENT_DIGEST_PIN = 'AARCH64_LINUX_AGENT_NAME_DIGEST'
+AARCH64_LANE_COUNT_PIN = 'AARCH64_LINUX_CONSOLIDATED_TESTS'
+AARCH64_LANE_DIGEST_PIN = 'AARCH64_LINUX_NAME_DIGESTS'
 TOKEN = re.compile(r'\s+|//[^\n]*|/\*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
 RAW_STRING_START = re.compile(r'(?:br|rb|r)(#*)"')
 ATTRIBUTE_START = ('#', '[')
@@ -514,12 +516,26 @@ def ci_target_pins(source):
     return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)
 
 
-def aarch64_agent_pins(source, main_path=None):
+def aarch64_agent_names(main_path=None):
     names = target_tests(main_path or AGENTS_MAIN_PATH, AARCH64_LINUX_TRIPLE)
     if not names:
         raise ValueError('agents/aarch64-linux: empty population')
     if len(set(names)) != len(names):
         raise ValueError('agents/aarch64-linux: duplicate test names')
+    return names
+
+
+def aarch64_lane_pins(source, lane, main_path=None):
+    names = aarch64_agent_names(main_path)
+    target = lane.CONSOLIDATED_TESTS['agents'][0]
+    source = replace_assignment(source, AARCH64_LANE_COUNT_PIN, {('agents', target): len(names)})
+    return replace_assignment(
+        source, AARCH64_LANE_DIGEST_PIN,
+        {'agents': digest(names, 'agents', lane.ADDED_TEST_NAMES.get('agents', ()))})
+
+
+def aarch64_agent_pins(source, main_path=None):
+    names = aarch64_agent_names(main_path)
     source = replace_assignment(source, AARCH64_AGENT_COUNT_PIN, len(names))
     return replace_assignment(source, AARCH64_AGENT_DIGEST_PIN, digest(names, 'agents'))
 
@@ -531,6 +547,7 @@ def updated_files(lane):
     values = populate(lane)
     for name, value in zip(PIN_NAMES, values):
         source = replace_assignment(source, name, value)
+    source = aarch64_lane_pins(source, lane)
     return {
         LANE_PATH: source,
         CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),

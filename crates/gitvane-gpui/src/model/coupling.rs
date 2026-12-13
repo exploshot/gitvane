@@ -14,10 +14,10 @@ impl Notice {
     pub fn line(severity: MessageSeverity, summary: impl Into<String>) -> Self {
         Self { severity, summary: summary.into(), detail: Vec::new() }
     }
-}
 
-fn warning(summary: String, detail: Vec<String>) -> Notice {
-    Notice { severity: MessageSeverity::Warning, summary, detail }
+    pub fn warning(summary: impl Into<String>, detail: Vec<String>) -> Self {
+        Self { severity: MessageSeverity::Warning, summary: summary.into(), detail }
+    }
 }
 
 fn unavailable() -> Vec<Notice> {
@@ -38,7 +38,10 @@ fn selection_limit(selected: usize, limit: usize) -> Vec<Notice> {
 
 fn unobserved(paths: &[String]) -> Notice {
     let noun = if paths.len() == 1 { copy::COUPLING_FILE_ONE } else { copy::COUPLING_FILE_MANY };
-    warning(format!("{}{}{noun}", copy::COUPLING_UNOBSERVED_LEAD, paths.len()), paths.to_vec())
+    Notice::warning(
+        format!("{}{}{noun}", copy::COUPLING_UNOBSERVED_LEAD, paths.len()),
+        paths.to_vec(),
+    )
 }
 
 pub fn coupling_notices(paths: &[String], report: &CouplingReport) -> Vec<Notice> {

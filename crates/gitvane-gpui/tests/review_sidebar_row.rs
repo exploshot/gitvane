@@ -46,6 +46,7 @@ fn listed_row() -> PullRequestRowView {
             provider_account_id: "account".to_owned(),
             needs_fact_refresh: false,
         },
+        open_pull_requests: Vec::new(),
         local: LocalListing::Listed(Vec::new()),
     }));
     let mut model = RepositoryPullRequestsModel::default();

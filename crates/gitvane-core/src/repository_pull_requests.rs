@@ -4,7 +4,7 @@ use providers::contract::time::SystemClock;
 use shared_errors::{Error, InsightUnavailability, LocalReviewRefusal, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::ProviderRepository;
-use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
+use shared_types::pull_request_ipc::{NormalizedPullRequest, PrPageResponse, PrSyncSummary};
 use shared_types::{
     CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkResolution,
     LinkedProviderRepository, MappedProviderRepository, StaleRemoteUrl,
@@ -18,7 +18,7 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_request_sync::SyncProgressSender;
-use crate::pull_requests::list_cached_pull_requests_for_scope;
+use crate::pull_requests::{list_cached_pull_requests_for_scope, normalize_pull_request};
 use crate::repository_provider_links::{self, resolve_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
@@ -45,6 +45,7 @@ pub struct LinkedPullRequests {
     pub repository: ProviderRepository,
     pub stale_remote_url: Option<StaleRemoteUrl>,
     pub page: PrPageResponse,
+    pub open_pull_requests: Vec<NormalizedPullRequest>,
     pub local: LocalListing,
 }
 
@@ -160,21 +161,23 @@ async fn list_local_beside_linked(path: PathBuf) -> Result<LocalListing> {
     }
 }
 
+async fn linked_scope(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+) -> Result<store::PullRequestSyncScope> {
+    let connection = environment.provider().connection(&repository.connection_id).await?;
+    repository_identity(connection.adapter.scope(), repository)?;
+    resolve_sync_scope(environment.store(), &connection.adapter, &connection.account, repository)
+        .await
+}
+
 async fn list_linked(
     environment: &ProviderEnvironment,
     repository: &ProviderRepository,
     state: Option<PrQueryState>,
     page: u32,
 ) -> Result<PrPageResponse> {
-    let connection = environment.provider().connection(&repository.connection_id).await?;
-    repository_identity(connection.adapter.scope(), repository)?;
-    let scope = resolve_sync_scope(
-        environment.store(),
-        &connection.adapter,
-        &connection.account,
-        repository,
-    )
-    .await?;
+    let scope = linked_scope(environment, repository).await?;
     list_cached_pull_requests_for_scope(
         environment.store(),
         scope,
@@ -184,6 +187,18 @@ async fn list_linked(
         &SystemClock,
     )
     .await
+}
+
+async fn list_open(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+) -> Result<Vec<NormalizedPullRequest>> {
+    let scope = linked_scope(environment, repository).await?;
+    let snapshot = environment
+        .store()
+        .read_pull_request_cache_filtered(scope, Some(store::PullRequestState::Open), None)
+        .await?;
+    Ok(snapshot.items.into_iter().map(normalize_pull_request).collect())
 }
 
 enum Resolved {
@@ -379,11 +394,13 @@ pub async fn load_repository_pull_requests(
         Resolved::Local(path) => Ok(RepositoryPullRequests::Local(list_local_records(path).await?)),
         Resolved::Connected(mapped, path) => {
             let page = list_linked(environment, &mapped.repository, state, FIRST_PAGE).await?;
+            let open_pull_requests = list_open(environment, &mapped.repository).await?;
             let local = list_local_beside_linked(path).await?;
             Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
                 repository: mapped.repository,
                 stale_remote_url: mapped.stale_remote_url,
                 page,
+                open_pull_requests,
                 local,
             })))
         }

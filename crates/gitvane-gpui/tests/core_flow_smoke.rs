@@ -309,6 +309,7 @@ fn long_pull_request_list() -> RepositoryPullRequestsModel {
             provider_account_id: LIST_PROVIDER_ACCOUNT_ID.to_owned(),
             needs_fact_refresh: false,
         },
+        open_pull_requests: Vec::new(),
         local: LocalListing::Listed(Vec::new()),
     }));
     let mut model = RepositoryPullRequestsModel::default();

@@ -325,6 +325,9 @@ impl PullRequestPanel {
                     for error in &report.budget_failed {
                         panel.report_error(copy::OFFLINE_BUDGET_ENFORCEMENT_FAILED, error, cx);
                     }
+                    for error in &report.mirror_failed {
+                        panel.report_error(copy::OFFLINE_THREAD_MIRROR_FAILED, error, cx);
+                    }
                     for error in &report.fallback {
                         panel.report_error(copy::OFFLINE_SYNC_FELL_BACK, error, cx);
                     }

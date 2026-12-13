@@ -6,14 +6,17 @@ use std::time::Duration;
 use shared_errors::Error;
 use shared_types::CommitNode;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
-use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotDelta, SnapshotMark};
+use shared_types::pull_request_snapshot::{
+    PullRequestSnapshotKey, SnapshotDelta, SnapshotMark, SnapshotResource, SnapshotUpsert,
+};
 use store::{
     CommitOid, CredentialReference, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
     PullRequestRecord, PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
     open_app_sql_store,
 };
 use workspace_runtime::pull_request_snapshot::{
-    DeltaSource, SnapshotFuture, SnapshotMetadata, open_pull_request_snapshot,
+    DeltaSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
+    open_pull_request_snapshot, snapshot_delta,
 };
 use workspace_runtime::pull_request_sync_coordinator::{
     DeltaSourceFactory, ProviderState, PullRequestListObservation, PullRequestSyncCoordinator,
@@ -32,6 +35,7 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(30);
 const FACTORY_FAILURE: &str = "factory refused the key";
 const FAILING_NUMBER: u64 = 7;
 const FOLLOWING_NUMBER: u64 = 9;
+const BASE_HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 struct SaturatedBudget;
 
@@ -46,6 +50,101 @@ struct NoopEnforcer;
 impl SnapshotBudgetEnforcer for NoopEnforcer {
     fn enforce(&self, _open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+struct RecordingEnforcer {
+    open_sets: Mutex<Vec<HashSet<PullRequestSnapshotKey>>>,
+}
+
+impl SnapshotBudgetEnforcer for RecordingEnforcer {
+    fn enforce(&self, open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
+        Box::pin(async move {
+            self.open_sets.lock().expect("open sets").push(open);
+            Ok(())
+        })
+    }
+}
+
+struct CompleteSource;
+
+struct CompleteSources;
+
+impl DeltaSourceFactory for CompleteSources {
+    fn source_for(&self, _key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async { Ok(Arc::new(CompleteSource) as Arc<dyn DeltaSource>) })
+    }
+}
+
+fn server_mark() -> SnapshotMark {
+    SnapshotMark { validator: None, cursor: None, server_at: UPDATED_AT }
+}
+
+impl DeltaSource for CompleteSource {
+    fn health(&self) -> SnapshotFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn metadata(
+        &self,
+        _head_oid: String,
+        _mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<SnapshotMetadata>> {
+        Box::pin(async {
+            Ok(SnapshotDelta {
+                resource: SnapshotResource::Metadata,
+                synced_head: MOVED_HEAD.to_owned(),
+                mark: server_mark(),
+                upserts: vec![SnapshotUpsert {
+                    id: SNAPSHOT_METADATA_ID.to_owned(),
+                    provider_version: None,
+                    body: SnapshotMetadata {
+                        head_oid: MOVED_HEAD.to_owned(),
+                        base_oid: Some(BASE_HEAD.to_owned()),
+                    },
+                }],
+                deletes: Vec::new(),
+                replace: false,
+            })
+        })
+    }
+
+    fn files_page(
+        &self,
+        head_oid: String,
+        _base_oid: Option<String>,
+        _mark: Option<SnapshotMark>,
+        _page: Option<String>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderChangedFile>> {
+        Box::pin(async move { Ok(snapshot_delta(&head_oid, Vec::new(), server_mark(), true)) })
+    }
+
+    fn threads_since(
+        &self,
+        _mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
+        Box::pin(async { Ok(snapshot_delta("", Vec::new(), server_mark(), true)) })
+    }
+
+    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn checks(
+        &self,
+        head_oid: String,
+        _mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderCheck>> {
+        Box::pin(async move { Ok(snapshot_delta(&head_oid, Vec::new(), server_mark(), true)) })
+    }
+
+    fn commits_since(
+        &self,
+        _from: Option<String>,
+        head_oid: String,
+        _base_oid: String,
+    ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
+        Box::pin(async move { Ok(snapshot_delta(&head_oid, Vec::new(), server_mark(), true)) })
     }
 }
 
@@ -316,4 +415,47 @@ async fn factory_error_emits_failed_and_the_next_queued_key_still_runs() {
         *sources.requested.lock().expect("requested"),
         vec![FAILING_NUMBER, FOLLOWING_NUMBER]
     );
+}
+
+#[tokio::test]
+async fn enforcement_after_a_sync_protects_queued_keys() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let repository = seed_repository(&store).await;
+    for number in [CACHED_NUMBER, FOLLOWING_NUMBER] {
+        cache_pull_request(&store, &repository, number).await;
+        open_pull_request_snapshot(
+            &store,
+            key(&repository, number),
+            "account".to_owned(),
+            OPENED_AT,
+        )
+        .await
+        .expect("open");
+    }
+    let enforcer = Arc::new(RecordingEnforcer { open_sets: Mutex::new(Vec::new()) });
+    let coordinator = PullRequestSyncCoordinator::new(
+        Arc::clone(&store),
+        Arc::new(CompleteSources),
+        Arc::new(OpenBudget),
+        Arc::clone(&enforcer) as Arc<dyn SnapshotBudgetEnforcer>,
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(1).expect("concurrency"),
+    );
+    let mut events = coordinator.subscribe();
+
+    coordinator
+        .on_list_page(
+            repository.as_str(),
+            &[observation(CACHED_NUMBER), observation(FOLLOWING_NUMBER)],
+        )
+        .await
+        .expect("list page");
+    next_terminal(&mut events).await;
+    next_terminal(&mut events).await;
+
+    let open_sets = enforcer.open_sets.lock().expect("open sets");
+    assert!(!open_sets.is_empty());
+    assert!(open_sets[0].contains(&key(&repository, CACHED_NUMBER)));
+    assert!(open_sets[0].contains(&key(&repository, FOLLOWING_NUMBER)));
 }

@@ -49,18 +49,20 @@ pub struct ComposerHandlers {
 }
 
 fn message_box(summary: TextInput, description: TextInput, counter: Div) -> Div {
+    let palette = theme::palette();
     v_flex()
         .min_w_0()
-        .rounded(px(theme::RADIUS_MD_PX))
-        .border_1()
-        .border_color(rgb(theme::palette().control_border))
-        .bg(rgb(theme::palette().surface_sunken))
+        .gap(px(theme::SPACE_8_PX))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .pr_3()
+                .gap(px(theme::SPACE_8_PX))
+                .pr(px(theme::SPACE_8_PX))
+                .rounded(px(theme::RADIUS_MD_PX))
+                .border_1()
+                .border_color(rgb(palette.control_border))
+                .bg(rgb(palette.surface))
                 .child(div().flex_1().min_w_0().child(summary))
                 .child(counter),
         )
@@ -116,7 +118,7 @@ pub fn commit_composer(
     let counter_color = if props.remaining < 0 { palette.danger } else { palette.text_muted };
     let counter = div()
         .flex_none()
-        .type_primary()
+        .type_secondary()
         .text_color(rgb(counter_color))
         .child(SharedString::from(props.remaining.to_string()));
     let body = {
@@ -132,7 +134,7 @@ pub fn commit_composer(
             (false, false, staged) => SharedString::from(copy::composer_commit_label(staged)),
         };
         let options = v_flex()
-            .gap_2()
+            .gap(px(theme::SPACE_8_PX))
             .child(chevron_action(
                 COMPOSER_OPTIONS_ID,
                 copy::COMPOSER_OPTIONS,
@@ -145,7 +147,7 @@ pub fn commit_composer(
             ))
             .children(props.options_open.then(|| {
                 v_flex()
-                    .gap_2()
+                    .gap(px(theme::SPACE_8_PX))
                     .child(toggle_row(
                         COMPOSER_PUSH_AFTER_ID,
                         copy::COMPOSER_PUSH_AFTER,
@@ -163,11 +165,13 @@ pub fn commit_composer(
                     .children(
                         props.identity.clone().filter(|_| !props.author_editing).map(muted_text),
                     )
-                    .children(
-                        props
-                            .author_editing
-                            .then(|| div().flex().gap_2().child(author.name).child(author.email)),
-                    )
+                    .children(props.author_editing.then(|| {
+                        div()
+                            .flex()
+                            .gap(px(theme::SPACE_8_PX))
+                            .child(author.name)
+                            .child(author.email)
+                    }))
                     .child(text_action(
                         COMPOSER_AUTHOR_TOGGLE_ID,
                         author_label,
@@ -177,7 +181,7 @@ pub fn commit_composer(
                     ))
             }));
         v_flex()
-            .gap_2()
+            .gap(px(theme::SPACE_8_PX))
             .child(toggle_row(
                 COMPOSER_AMEND_ID,
                 copy::COMPOSER_AMEND,
@@ -200,7 +204,7 @@ pub fn commit_composer(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_2()
+                    .gap(px(theme::SPACE_8_PX))
                     .child(muted_text(line).min_w_0())
                     .child(div().flex_shrink_0().child(text_action(
                         COMPOSER_SUGGESTION_ID,

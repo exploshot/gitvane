@@ -4019,7 +4019,7 @@ impl RepositoryView {
         .tab_navigates()
         .selector(id);
         match field {
-            ComposerField::Summary | ComposerField::Description => input.embedded(),
+            ComposerField::Summary => input.embedded(),
             _ => input,
         }
     }

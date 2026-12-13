@@ -82,7 +82,7 @@ fn repository_choices(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAc
         let on_click = action_click(on_action, FlowAction::SelectRepository(index));
         if selected == Some(choice.path.as_path()) {
             button(
-                ButtonKind::Primary,
+                ButtonKind::Pressed,
                 (FLOW_RUN_REPOSITORY_ID, index),
                 choice.label.clone(),
                 press(on_click),

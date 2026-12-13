@@ -33,7 +33,7 @@ pub fn button(
     let id: ElementId = id.into();
     let selector = id.clone();
     let (border, background, text) = match kind {
-        ButtonKind::Primary => (rgb(palette.accent), palette.accent_bg.rgba(), palette.accent),
+        ButtonKind::Primary => (rgb(palette.accent), rgb(palette.accent), palette.on_accent),
         ButtonKind::Secondary => {
             (rgb(palette.control_border), rgb(palette.surface_raised), palette.text)
         }

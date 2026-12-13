@@ -8,9 +8,7 @@ use gpui::{
 
 use shared_types::pr_query::PrQueryState;
 
-use crate::atoms::{
-    AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_dot,
-};
+use crate::atoms::{AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text};
 use crate::copy;
 use crate::element_ids::{
     pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
@@ -29,12 +27,26 @@ fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
     Some(icon(name, color))
 }
 
+fn ci_icon(tone: BadgeTone) -> IconName {
+    match tone {
+        BadgeTone::Success => IconName::CircleCheck,
+        BadgeTone::Danger => IconName::CircleX,
+        BadgeTone::Info => IconName::LoaderCircle,
+        _ => IconName::Clock,
+    }
+}
+
 pub fn ci_pill(key: &str, ci: &RowCi) -> Stateful<Div> {
+    let color = ci.tone.color();
     div()
         .id(pull_request_ci_id(key))
         .card_hint(ci.card.clone())
+        .flex()
         .flex_none()
-        .child(badge(ci.pill.label.clone(), ci.tone))
+        .items_center()
+        .gap_1()
+        .child(icon(ci_icon(ci.tone), color))
+        .child(meta_text(ci.pill.label.clone()).text_color(rgb(color)))
 }
 
 fn change_stats(additions: i64, deletions: i64) -> Div {
@@ -149,7 +161,6 @@ pub fn pull_request_row(
         .flex()
         .items_center()
         .gap_2()
-        .children(row.detail.ci.as_ref().map(|ci| status_dot(ci.tone.color())))
         .children(state_icon(row))
         .child(
             div()

@@ -165,7 +165,7 @@ fn config_comments_need_leading_whitespace() {
 
 #[test]
 fn ambiguous_javascript_and_block_comments_drop_the_line() {
-    assert!(kinds("const a = b / c;", SyntaxLanguage::JavaScript).is_empty());
+    assert!(kinds("const a = /b+/.test(c);", SyntaxLanguage::JavaScript).is_empty());
     assert!(kinds("/* open", SyntaxLanguage::Rust).is_empty());
     assert_eq!(kinds("const a = `t`;", SyntaxLanguage::JavaScript).len(), 2);
 }

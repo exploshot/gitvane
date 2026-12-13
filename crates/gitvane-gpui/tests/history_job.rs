@@ -88,7 +88,7 @@ fn a_history_load_registers_and_completes_one_background_job_and_the_graph_shows
     );
     let cache = Arc::new(store::open_gui_cache_store(data.path()).expect("cache store"));
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
-        .with_providers(environment, cache);
+        .with_providers(environment, cache, data.path().to_path_buf());
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let mut cx = TestAppContext::single();
     let messages = cx.new(|_| MessageCentre::new());

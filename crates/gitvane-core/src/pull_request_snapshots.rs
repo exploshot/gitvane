@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::dto::ChangeRequest;
@@ -9,26 +10,31 @@ use providers::contract::time::{Clock, SystemClock};
 use providers::review_repository::ReviewRepositoryIdentity;
 use providers::transport::SpendCaller;
 use providers::transport::conditional::ConditionalFetch;
-use providers::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor};
+use providers::transport::pagination::PageCursor;
+use providers::transport::rate_limit::process_ledger;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
-    PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotResource, SnapshotResourceState,
+    PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotDelta, SnapshotMark,
+    SnapshotResource, SnapshotUpsert,
 };
-use team_docs::ProviderThread;
+use tokio::sync::Mutex;
 use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::open_reviews::OpenReviews;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
-    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
-    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
+    list_pull_request_snapshots, open_pull_request_snapshot, pin_pull_request_snapshot,
+    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
     unpin_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
     SnapshotSyncReport,
 };
+use workspace_runtime::pull_request_sync_coordinator::{DeltaSourceFactory, SyncBudget};
 use workspace_runtime::team_thread_mirror::{mirror_pull_request_threads, provider_threads};
 
 use crate::cli_provider::LinkedAccount;
@@ -40,15 +46,18 @@ use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
-use crate::snapshot_quota::{offline_quota_bytes, pinned_review_keys};
+use crate::snapshot_quota::{
+    enforce_snapshot_budget, enforce_with_budget, evict_snapshot, eviction_report,
+    offline_quota_bytes, pinned_review_keys, pull_request_snapshot_usage, total_snapshot_usage,
+};
 use crate::stack_submission::SubmissionConnection;
 use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 
 const MAX_SNAPSHOT_PAGES: usize = 100;
 const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
-const SNAPSHOT_THREADS_STATE_MISSING: &str = "snapshot threads resource state is missing";
 const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
+const SNAPSHOT_SERVER_TIME_MISSING: &str = "conditional response carried no server time";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
 const OUTBOX_ENTRY_NOT_IN_REPOSITORY: &str = "outbox entry does not belong to this repository";
 const COMMIT_COUNT_INVALID: &str = "pull request commit count exceeds the supported range";
@@ -64,6 +73,8 @@ pub async fn snapshot_key(
 
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
+    pub budget_failure: Option<Error>,
+    pub fallback_reason: Option<Error>,
     pub mirror_failure: Option<Error>,
 }
 
@@ -75,6 +86,7 @@ pub struct SnapshotServiceTarget {
     pub scheduler: GitScheduler,
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
+    pub open_reviews: Arc<OpenReviews>,
 }
 
 pub async fn execute_snapshot_operation(
@@ -114,6 +126,39 @@ pub async fn execute_snapshot_operation(
             read_pull_request_snapshot(&target.store, key)
                 .await
                 .map(PullRequestSnapshotResult::Snapshot)
+        }
+        PullRequestSnapshotOperation::Evict { number: Some(number) } => {
+            let key = snapshot_key(linked, &target.store, number).await?;
+            let open = target.open_reviews.keys()?;
+            evict_snapshot(&target.store, &target.app_data_dir, key, &open)
+                .await
+                .map(PullRequestSnapshotResult::Evicted)
+        }
+        PullRequestSnapshotOperation::Evict { number: None } => {
+            let open = target.open_reviews.keys()?;
+            enforce_with_budget(
+                &target.store,
+                &target.app_data_dir,
+                &open,
+                offline_quota_bytes(&target.store)?,
+            )
+            .await
+            .map(|eviction| PullRequestSnapshotResult::Evicted(eviction_report(&eviction)))
+        }
+        PullRequestSnapshotOperation::Usage { number: Some(number) } => {
+            let key = snapshot_key(linked, &target.store, number).await?;
+            pull_request_snapshot_usage(&target.store, target.app_data_dir.clone(), key)
+                .await?
+                .map(PullRequestSnapshotResult::Usage)
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+                    detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned(),
+                })
+        }
+        PullRequestSnapshotOperation::Usage { number: None } => {
+            total_snapshot_usage(&target.store, &target.app_data_dir)
+                .await
+                .map(PullRequestSnapshotResult::Usage)
         }
         PullRequestSnapshotOperation::OutboxRetry { pull_request_id, idempotency_key } => {
             transition_repository_outbox(
@@ -233,6 +278,7 @@ pub async fn sync_snapshots(
         None => list_pull_request_snapshots(&target.store, repository_id.clone())
             .await?
             .into_iter()
+            .filter(|status| status.manifest.pinned)
             .map(|status| status.manifest.key.number)
             .collect(),
     };
@@ -245,10 +291,19 @@ pub async fn sync_snapshots(
             &target.store,
             Arc::clone(&connection),
             PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
+            &target.open_reviews,
         )
         .await;
         match synced {
             Ok(synced) => {
+                if let Some(error) = synced.budget_failure {
+                    report
+                        .budget_failed
+                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
+                }
+                if let Some(error) = synced.fallback_reason {
+                    report.fallback.push(SnapshotSyncFailure { number, reason: error.to_string() });
+                }
                 if let Some(error) = synced.mirror_failure {
                     report
                         .mirror_failed
@@ -293,13 +348,15 @@ pub async fn flush_repository_outbox(
     replay_repository_outbox(&environment, provider_repository, linked.account.id.as_str()).await
 }
 
-async fn sync_pull_request_impl(
-    scheduler: &GitScheduler,
-    app_data_dir: &Path,
-    store: &Arc<store::SqlStore>,
-    connection: Arc<dyn SubmissionConnection>,
-    key: PullRequestSnapshotKey,
-) -> Result<SyncedSnapshot, Error> {
+struct ResolvedKey {
+    repository: store::ProviderRepositoryRecord,
+    account: store::ProviderAccountRecord,
+}
+
+async fn resolve_key(
+    store: &store::SqlStore,
+    key: &PullRequestSnapshotKey,
+) -> Result<ResolvedKey, Error> {
     let repository = store
         .find_provider_repository(store::RecordId::parse(&key.provider_repository_id)?)
         .await?
@@ -308,15 +365,26 @@ async fn sync_pull_request_impl(
         .find_provider_account(repository.provider_account_id.clone())
         .await?
         .ok_or_else(|| not_cached(store::PROVIDER_ACCOUNT_TABLE))?;
+    Ok(ResolvedKey { repository, account })
+}
+
+fn adapter_source(
+    store: &Arc<store::SqlStore>,
+    app_data_dir: &Path,
+    connection: Arc<dyn SubmissionConnection>,
+    key: &PullRequestSnapshotKey,
+    resolved: &ResolvedKey,
+) -> Result<AdapterSnapshotSource, Error> {
+    let ResolvedKey { repository, account } = resolved;
     let adapter = connection.adapter();
-    let source = Arc::new(AdapterSnapshotSource {
+    Ok(AdapterSnapshotSource {
         store: Arc::clone(store),
         repository_identity: repository_identity_from_parts(
             adapter.scope(),
             &repository.remote_repository_id,
             &repository.full_path,
         )?,
-        review_identity: managed_review_identity(adapter, &account, &repository)?,
+        review_identity: managed_review_identity(adapter, account, repository)?,
         login: account.login.clone().ok_or(Error::ReviewRepository {
             reason: ReviewRepositoryRejection::CredentialUnavailable,
         })?,
@@ -324,49 +392,84 @@ async fn sync_pull_request_impl(
         app_data_dir: app_data_dir.to_path_buf(),
         number: key.number,
         provider_account_id: account.id.as_str().to_owned(),
-        fetched_threads: tokio::sync::Mutex::new(None),
-    });
+        key: key.clone(),
+        mirror_failure: Mutex::new(None),
+        fetched_request: Mutex::new(None),
+    })
+}
+
+pub async fn snapshot_source(
+    store: &Arc<store::SqlStore>,
+    app_data_dir: &Path,
+    connection: Arc<dyn SubmissionConnection>,
+    key: &PullRequestSnapshotKey,
+) -> Result<AdapterSnapshotSource, Error> {
+    let resolved = resolve_key(store, key).await?;
+    adapter_source(store, app_data_dir, connection, key, &resolved)
+}
+
+pub struct ProviderSnapshotSources {
+    pub provider: Arc<ProviderService>,
+    pub store: Arc<store::SqlStore>,
+    pub app_data_dir: PathBuf,
+}
+
+impl DeltaSourceFactory for ProviderSnapshotSources {
+    fn source_for(&self, key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async move {
+            let resolved = resolve_key(&self.store, &key).await?;
+            let connection =
+                self.provider.connection_for_account(resolved.account.id.as_str()).await?;
+            let source =
+                adapter_source(&self.store, &self.app_data_dir, connection, &key, &resolved)?;
+            Ok(Arc::new(source) as Arc<dyn DeltaSource>)
+        })
+    }
+}
+
+pub struct LedgerSyncBudget;
+
+impl SyncBudget for LedgerSyncBudget {
+    fn retry_after(&self) -> Result<Option<Duration>, Error> {
+        let now = SystemClock.now()?;
+        Ok(process_ledger()?.longest_retry_in_seconds(&now)?.map(Duration::from_secs))
+    }
+}
+
+async fn sync_pull_request_impl(
+    scheduler: &GitScheduler,
+    app_data_dir: &Path,
+    store: &Arc<store::SqlStore>,
+    connection: Arc<dyn SubmissionConnection>,
+    key: PullRequestSnapshotKey,
+    open_reviews: &Arc<OpenReviews>,
+) -> Result<SyncedSnapshot, Error> {
+    let _syncing = open_reviews.hold([key.clone()])?;
+    let resolved = resolve_key(store, &key).await?;
+    let now = SystemClock.unix_seconds()?;
+    open_pull_request_snapshot(store, key.clone(), resolved.account.id.as_str().to_owned(), now)
+        .await?;
+    let direct = Arc::new(adapter_source(store, app_data_dir, connection, &key, &resolved)?);
+    let source = Arc::new(FallbackSource::new(None, Arc::clone(&direct) as Arc<dyn DeltaSource>));
     let status = run_pull_request_snapshot_sync(
         scheduler,
         app_data_dir,
         Arc::clone(store),
-        Arc::clone(&source) as Arc<dyn SnapshotSource>,
+        Arc::clone(&source) as Arc<dyn DeltaSource>,
         key.clone(),
-        SystemClock.unix_seconds()?,
+        now,
+        None,
     )
     .await?;
-    let fetched = source.fetched_threads.lock().await.take();
-    let mirror_failure = match fetched {
-        Some(threads) => match mirror_pull_request_threads(store, &key, &threads).await {
-            Ok(()) => None,
-            Err(failure) => {
-                forget_threads_validator(store, &status).await?;
-                Some(failure)
-            }
-        },
-        None => None,
-    };
-    Ok(SyncedSnapshot { status, mirror_failure })
-}
-
-async fn forget_threads_validator(
-    store: &store::SqlStore,
-    status: &PullRequestSnapshotStatus,
-) -> Result<(), Error> {
-    let manifest = &status.manifest;
-    let threads = manifest
-        .resources
-        .iter()
-        .find(|state| state.resource == SnapshotResource::Threads)
-        .ok_or_else(|| Error::Validation { reason: SNAPSHOT_THREADS_STATE_MISSING.to_owned() })?;
-    store
-        .record_pull_request_snapshot_resource(
-            manifest.key.clone(),
-            SnapshotResourceState { validator: None, ..threads.clone() },
-            manifest.head_oid.clone(),
-        )
-        .await?;
-    Ok(())
+    let mirror_failure = direct.take_mirror_failure().await;
+    let open = open_reviews.keys()?;
+    let budget_failure = enforce_snapshot_budget(store, app_data_dir, &open).await.err();
+    Ok(SyncedSnapshot {
+        status,
+        budget_failure,
+        fallback_reason: source.take_fallback_reason().await,
+        mirror_failure,
+    })
 }
 
 pub struct ProviderOfflineSyncer {
@@ -374,6 +477,7 @@ pub struct ProviderOfflineSyncer {
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
     pub provider: Arc<ProviderService>,
+    pub open_reviews: Arc<OpenReviews>,
 }
 
 impl OfflineSyncer for ProviderOfflineSyncer {
@@ -391,14 +495,20 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 &self.store,
                 connection,
                 key,
+                &self.open_reviews,
             )
             .await?;
-            Ok(OfflineSync { status: synced.status, mirror_failure: synced.mirror_failure })
+            Ok(OfflineSync {
+                status: synced.status,
+                budget_failure: synced.budget_failure,
+                fallback_reason: synced.fallback_reason,
+                mirror_failure: synced.mirror_failure,
+            })
         })
     }
 }
 
-struct AdapterSnapshotSource {
+pub struct AdapterSnapshotSource {
     store: Arc<store::SqlStore>,
     connection: Arc<dyn SubmissionConnection>,
     repository_identity: identity::RepositoryIdentity,
@@ -407,19 +517,23 @@ struct AdapterSnapshotSource {
     app_data_dir: PathBuf,
     number: u64,
     provider_account_id: String,
-    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
+    key: PullRequestSnapshotKey,
+    mirror_failure: Mutex<Option<Error>>,
+    fetched_request: Mutex<Option<ChangeRequest>>,
 }
 
-fn into_snapshot_fetch<T, U>(
-    fetched: ConditionalFetch<T>,
-    convert: impl FnOnce(T) -> U,
-) -> SnapshotFetch<U> {
-    match fetched {
-        ConditionalFetch::NotModified => SnapshotFetch::NotModified,
-        ConditionalFetch::Fresh { value, validator } => {
-            SnapshotFetch::Fresh { value: convert(value), validator }
-        }
-    }
+fn observed_mark(validator: Option<String>, cursor: Option<String>) -> Result<SnapshotMark, Error> {
+    Ok(SnapshotMark { validator, cursor, server_at: SystemClock.unix_seconds()? })
+}
+
+fn server_mark(
+    validator: Option<String>,
+    cursor: Option<String>,
+    server_at: Option<i64>,
+) -> Result<SnapshotMark, Error> {
+    let server_at = server_at
+        .ok_or_else(|| Error::Validation { reason: SNAPSHOT_SERVER_TIME_MISSING.to_owned() })?;
+    Ok(SnapshotMark { validator, cursor, server_at })
 }
 
 async fn collect_listing<T, F, Fut>(mut read: F) -> Result<Vec<T>, Error>
@@ -456,34 +570,38 @@ where
 }
 
 impl AdapterSnapshotSource {
+    pub async fn take_mirror_failure(&self) -> Option<Error> {
+        self.mirror_failure.lock().await.take()
+    }
+
+    async fn mirror_threads(&self, comments: &[ProviderReviewComment]) -> Result<(), Error> {
+        let threads = provider_threads(&self.provider_account_id, comments)?;
+        mirror_pull_request_threads(&self.store, &self.key, &threads).await
+    }
+
     fn adapter(&self) -> &Adapter {
         self.connection.adapter()
     }
 
     async fn current_request(&self, head_oid: &str) -> Result<ChangeRequest, Error> {
+        if let Some(request) = &*self.fetched_request.lock().await
+            && request.head_oid == head_oid
+        {
+            return Ok(request.clone());
+        }
         match self
             .adapter()
             .request_if_changed(&self.repository_identity, self.number, None)
             .await?
         {
-            ConditionalFetch::Fresh { value, .. } if value.head_oid == head_oid => Ok(value),
-            ConditionalFetch::Fresh { .. } | ConditionalFetch::NotModified => {
+            ConditionalFetch::Fresh { value, .. } if value.head_oid == head_oid => {
+                *self.fetched_request.lock().await = Some(value.clone());
+                Ok(value)
+            }
+            ConditionalFetch::Fresh { .. } | ConditionalFetch::NotModified { .. } => {
                 Err(Error::Validation { reason: SNAPSHOT_HEAD_MOVED.to_owned() })
             }
         }
-    }
-
-    async fn check_listing(
-        &self,
-        request: &ChangeRequest,
-        statuses: bool,
-    ) -> Result<Vec<ProviderCheck>, Error> {
-        collect_listing(|cursor| async move {
-            let page =
-                self.adapter().checks(&self.repository_identity, request, cursor, statuses).await?;
-            Ok((page.items, page.next_cursor))
-        })
-        .await
     }
 
     async fn commit_oids(&self) -> Result<Vec<String>, Error> {
@@ -497,7 +615,12 @@ impl AdapterSnapshotSource {
         .await
     }
 
-    async fn pin_objects(&self, head_oid: &str, base_oid: &str) -> Result<Vec<CommitNode>, Error> {
+    async fn pin_objects(
+        &self,
+        from: Option<String>,
+        head_oid: &str,
+        base_oid: &str,
+    ) -> Result<git_engine::ManagedReviewCommitDelta, Error> {
         let range_commits = match self.current_request(head_oid).await?.commit_count {
             Some(count) => usize::try_from(count)
                 .map_err(|_| Error::Validation { reason: COMMIT_COUNT_INVALID.to_owned() })?,
@@ -518,7 +641,7 @@ impl AdapterSnapshotSource {
             let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
             let control = git_engine::ManagedReviewControl::new()
                 .with_protected(protected)
-                .with_sandbox_quota(quota_bytes);
+                .with_sandbox_quota(quota_bytes.max(git_engine::managed_review::MAX_SANDBOX_BYTES));
             let lease = git_engine::ensure_managed_review_repository(
                 &root,
                 &request,
@@ -526,7 +649,12 @@ impl AdapterSnapshotSource {
                 &control,
             )?;
             drop(lease);
-            git_engine::managed_review_commit_nodes(&root, &request, &control)
+            git_engine::managed_review_commit_nodes_since(
+                &root,
+                &request,
+                &control,
+                from.as_deref(),
+            )
         })
         .await
         .map_err(|_| Error::ReviewRepository {
@@ -535,90 +663,105 @@ impl AdapterSnapshotSource {
     }
 }
 
-fn trusted_first_page_validator(
-    validator: Option<String>,
-    first_page_len: usize,
-) -> Option<String> {
-    validator.filter(|_| first_page_len < DEFAULT_PAGE_SIZE as usize)
-}
+impl DeltaSource for AdapterSnapshotSource {
+    fn health(&self) -> SnapshotFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
 
-impl SnapshotSource for AdapterSnapshotSource {
     fn metadata(
         &self,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<SnapshotMetadata>> {
-        let validator = validator.map(str::to_owned);
+        head_oid: String,
+        mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<SnapshotMetadata>> {
         Box::pin(async move {
+            let validator = mark.and_then(|mark| mark.validator);
             let fetched = self
                 .adapter()
                 .request_if_changed(&self.repository_identity, self.number, validator.as_deref())
                 .await?;
-            Ok(into_snapshot_fetch(fetched, |request| SnapshotMetadata {
-                head_oid: request.head_oid,
-                base_oid: request.base_oid,
-            }))
-        })
-    }
-
-    fn files(
-        &self,
-        head_oid: &str,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderChangedFile>>> {
-        let head_oid = head_oid.to_owned();
-        let validator = validator.map(str::to_owned);
-        Box::pin(async move {
-            let fetched = self
-                .adapter()
-                .files_if_changed(
-                    &self.repository_identity,
-                    self.number,
-                    PageCursor::First,
-                    validator.as_deref(),
-                )
-                .await?;
-            match fetched {
-                ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
-                ConditionalFetch::Fresh { value, validator } => {
-                    let validator = trusted_first_page_validator(validator, value.items.len());
-                    let items =
-                        collect_pages((value.items, value.next_cursor), |cursor| async move {
-                            let page = self
-                                .adapter()
-                                .files(&self.repository_identity, self.number, cursor)
-                                .await?;
-                            Ok((page.items, page.next_cursor))
-                        })
-                        .await?;
-                    self.current_request(&head_oid).await?;
-                    Ok(SnapshotFetch::Fresh { value: items, validator })
+            let (upserts, validator, server_at) = match fetched {
+                ConditionalFetch::NotModified { server_at } => (Vec::new(), validator, server_at),
+                ConditionalFetch::Fresh { value, validator, server_at } => {
+                    *self.fetched_request.lock().await = Some(value.clone());
+                    (
+                        vec![SnapshotUpsert {
+                            id: SNAPSHOT_METADATA_ID.to_owned(),
+                            provider_version: validator.clone(),
+                            body: SnapshotMetadata {
+                                head_oid: value.head_oid,
+                                base_oid: value.base_oid,
+                            },
+                        }],
+                        validator,
+                        server_at,
+                    )
                 }
-            }
+            };
+            Ok(SnapshotDelta {
+                resource: SnapshotResource::Metadata,
+                synced_head: head_oid,
+                mark: server_mark(validator, None, server_at)?,
+                upserts,
+                deletes: Vec::new(),
+                replace: false,
+            })
         })
     }
 
-    fn threads(
+    fn files_page(
         &self,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>> {
-        let validator = validator.map(str::to_owned);
+        head_oid: String,
+        _base_oid: Option<String>,
+        _mark: Option<SnapshotMark>,
+        page: Option<String>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderChangedFile>> {
         Box::pin(async move {
+            let replace = page.is_none();
+            let cursor = match page {
+                Some(next) => PageCursor::from_next(&next)?,
+                None => PageCursor::First,
+            };
+            let listed =
+                self.adapter().files(&self.repository_identity, self.number, cursor).await?;
+            if listed.next_cursor.is_none() {
+                self.current_request(&head_oid).await?;
+            }
+            let mark = observed_mark(None, listed.next_cursor)?;
+            Ok(snapshot_delta(&head_oid, listed.items, mark, replace))
+        })
+    }
+
+    fn threads_since(
+        &self,
+        mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
+        Box::pin(async move {
+            let (validator, since) = match mark {
+                Some(mark) => (mark.validator, Some(mark.server_at)),
+                None => (None, None),
+            };
             let fetched = self
                 .adapter()
                 .comments_if_changed(
                     &self.repository_identity,
                     self.number,
                     PageCursor::First,
-                    None,
+                    since,
                     validator.as_deref(),
                 )
                 .await?;
             match fetched {
-                ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
-                ConditionalFetch::Fresh { value, validator } => {
-                    let validator = trusted_first_page_validator(validator, value.items.len());
+                ConditionalFetch::NotModified { server_at } => Ok(SnapshotDelta {
+                    resource: SnapshotResource::Threads,
+                    synced_head: String::new(),
+                    mark: server_mark(validator, None, server_at)?,
+                    upserts: Vec::new(),
+                    deletes: Vec::new(),
+                    replace: false,
+                }),
+                ConditionalFetch::Fresh { value: page, validator, server_at } => {
                     let comments =
-                        collect_pages((value.items, value.next_cursor), |cursor| async move {
+                        collect_pages((page.items, page.next_cursor), |cursor| async move {
                             let page = self
                                 .adapter()
                                 .comments(&self.repository_identity, self.number, cursor)
@@ -626,27 +769,99 @@ impl SnapshotSource for AdapterSnapshotSource {
                             Ok((page.items, page.next_cursor))
                         })
                         .await?;
-                    *self.fetched_threads.lock().await =
-                        Some(provider_threads(&self.provider_account_id, &comments)?);
-                    Ok(SnapshotFetch::Fresh { value: comments, validator })
+                    let validator = match self.mirror_threads(&comments).await {
+                        Ok(()) => validator,
+                        Err(error) => {
+                            *self.mirror_failure.lock().await = Some(error);
+                            None
+                        }
+                    };
+                    Ok(snapshot_delta("", comments, server_mark(validator, None, server_at)?, true))
                 }
             }
         })
     }
 
-    fn checks(&self, head_oid: &str) -> SnapshotFuture<'_, Vec<ProviderCheck>> {
-        let head_oid = head_oid.to_owned();
+    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
         Box::pin(async move {
-            let request = self.current_request(&head_oid).await?;
-            let mut checks = self.check_listing(&request, false).await?;
-            checks.extend(self.check_listing(&request, true).await?);
-            Ok(checks)
+            let comments = collect_listing(|cursor| async move {
+                let page =
+                    self.adapter().comments(&self.repository_identity, self.number, cursor).await?;
+                Ok((page.items, page.next_cursor))
+            })
+            .await?;
+            Ok(comments.into_iter().map(|comment| comment.id).collect())
         })
     }
 
-    fn commits(&self, head_oid: &str, base_oid: &str) -> SnapshotFuture<'_, Vec<CommitNode>> {
-        let head_oid = head_oid.to_owned();
-        let base_oid = base_oid.to_owned();
-        Box::pin(async move { self.pin_objects(&head_oid, &base_oid).await })
+    fn checks(
+        &self,
+        head_oid: String,
+        mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderCheck>> {
+        Box::pin(async move {
+            let request = self.current_request(&head_oid).await?;
+            let validator = mark.and_then(|mark| mark.validator);
+            let fetched = self
+                .adapter()
+                .checks_if_changed(&self.repository_identity, &request, validator.as_deref())
+                .await?;
+            match fetched {
+                ConditionalFetch::NotModified { server_at } => Ok(SnapshotDelta {
+                    resource: SnapshotResource::CiChecks,
+                    synced_head: head_oid,
+                    mark: server_mark(validator, None, server_at)?,
+                    upserts: Vec::new(),
+                    deletes: Vec::new(),
+                    replace: false,
+                }),
+                ConditionalFetch::Fresh { value, validator, server_at } => {
+                    let request = &request;
+                    let mut checks = collect_pages(
+                        (value.runs.items, value.runs.next_cursor),
+                        |cursor| async move {
+                            let page = self
+                                .adapter()
+                                .checks(&self.repository_identity, request, cursor, false)
+                                .await?;
+                            Ok((page.items, page.next_cursor))
+                        },
+                    )
+                    .await?;
+                    checks.extend(
+                        collect_pages(
+                            (value.statuses.items, value.statuses.next_cursor),
+                            |cursor| async move {
+                                let page = self
+                                    .adapter()
+                                    .checks(&self.repository_identity, request, cursor, true)
+                                    .await?;
+                                Ok((page.items, page.next_cursor))
+                            },
+                        )
+                        .await?,
+                    );
+                    let mark = server_mark(validator, None, server_at)?;
+                    Ok(snapshot_delta(&head_oid, checks, mark, true))
+                }
+            }
+        })
+    }
+
+    fn commits_since(
+        &self,
+        from: Option<String>,
+        head_oid: String,
+        base_oid: String,
+    ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
+        Box::pin(async move {
+            let commits = self.pin_objects(from, &head_oid, &base_oid).await?;
+            Ok(snapshot_delta(
+                &head_oid,
+                commits.nodes,
+                observed_mark(None, None)?,
+                commits.replace,
+            ))
+        })
     }
 }

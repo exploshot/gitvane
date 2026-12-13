@@ -363,3 +363,7 @@ path = "tests/core_flow_smoke.rs"
 [[test]]
 name = "commit_message_reflow"
 path = "tests/commit_message_reflow.rs"
+
+[[test]]
+name = "review_sync_failure"
+path = "tests/review_sync_failure.rs"

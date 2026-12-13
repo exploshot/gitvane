@@ -10,6 +10,12 @@ export const VERIFY_LANE_NAMES = [
   'licenseAudit',
 ] as const
 
+export const LIGHT_LANE_NAMES: ReadonlySet<string> = new Set<(typeof VERIFY_LANE_NAMES)[number]>([
+  'youtrackTests',
+  'hookTests',
+  'ciTests',
+])
+
 export const PRODUCTION_CHECK_LANE = 'productionCheck'
 
 export const FAST_VERIFY_LANE_NAMES = [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE] as const

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -657,32 +657,43 @@ fn mark_runs(rows: &mut [DiffRow]) {
 #[derive(Default)]
 pub struct ParsedFiles {
     held: HashMap<String, DiffFile>,
+    recency: VecDeque<String>,
 }
 
 impl ParsedFiles {
     pub fn fill(&mut self, path: String, file: DiffFile) {
-        if self.held.len() < theme::REVIEW_PARSED_FILES_CAPACITY {
-            self.held.entry(path).or_insert(file);
+        if self.held.len() < theme::REVIEW_PARSED_FILES_CAPACITY && !self.held.contains_key(&path) {
+            self.recency.push_back(path.clone());
+            self.held.insert(path, file);
         }
     }
 
-    pub fn admit_first(&mut self, path: String, file: DiffFile) {
-        if self.held.len() >= theme::REVIEW_PARSED_FILES_CAPACITY && !self.held.contains_key(&path)
+    pub fn admit_first(&mut self, path: String, file: DiffFile) -> DiffFile {
+        if self.held.len() >= theme::REVIEW_PARSED_FILES_CAPACITY
+            && !self.held.contains_key(&path)
+            && let Some(evicted) = self.recency.pop_front()
         {
-            let evicted = self.held.keys().next().cloned();
-            if let Some(evicted) = evicted {
-                self.held.remove(&evicted);
-            }
+            self.held.remove(&evicted);
         }
-        self.held.insert(path, file);
+        self.touch(&path);
+        self.held.insert(path, file.clone());
+        file
     }
 
-    pub fn get(&self, path: &str) -> Option<DiffFile> {
-        self.held.get(path).cloned()
+    pub fn get(&mut self, path: &str) -> Option<DiffFile> {
+        let file = self.held.get(path)?.clone();
+        self.touch(path);
+        Some(file)
     }
 
     pub fn clear(&mut self) {
         self.held.clear();
+        self.recency.clear();
+    }
+
+    fn touch(&mut self, path: &str) {
+        self.recency.retain(|held| held != path);
+        self.recency.push_back(path.to_owned());
     }
 }
 

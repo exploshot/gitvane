@@ -1491,9 +1491,9 @@ impl ProviderReviewModel {
         self.selected = Some(index);
         let cached = match self.parsed.get(&file.path) {
             Some(parsed) => Ok(parsed),
-            None => diff_file(file).inspect(|parsed| {
-                self.parsed.admit_first(file.path.clone(), parsed.clone());
-            }),
+            None => {
+                diff_file(file).map(|parsed| self.parsed.admit_first(file.path.clone(), parsed))
+            }
         };
         let converted = match cached {
             Ok(converted) => converted,

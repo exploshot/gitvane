@@ -21,7 +21,7 @@ use shared_types::{
 };
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use git_engine::GitEnvironmentPolicy;
@@ -34,6 +34,7 @@ use shared_types::{
     ImageBlobRead, JobId, RepositoryStatus, WorkingFileRead,
 };
 
+use crate::diff_stats_cache::DiffStatsCache;
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use crate::jobs::{GitOperationKind, GitScheduler, JobLane, named_job_for_request};
@@ -48,6 +49,7 @@ const SUBMODULE_NOT_CHECKED_OUT: &str = "submodule is not checked out";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const GRAPH_CACHE_UNAVAILABLE: &str = "graph cache service is unavailable for this read";
 const GRAPH_PAGES_UNAVAILABLE: &str = "graph page service is unavailable for this read";
+static DIFF_STATS_CACHE: LazyLock<DiffStatsCache> = LazyLock::new(DiffStatsCache::default);
 const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const REVIEW_STORE_UNAVAILABLE: &str = "review thread store is unavailable for this read";
@@ -1330,7 +1332,7 @@ fn dispatch_read(
     services: &ReadServices,
     authority: &ReadAuthority,
     environment: GitEnvironmentPolicy,
-    checkpoint: &impl Fn() -> Result<(), Error>,
+    checkpoint: &(impl Fn() -> Result<(), Error> + Sync),
     progress: &impl Fn(u32, Option<u32>) -> Result<(), Error>,
 ) -> Result<ReadResult, Error> {
     let completed_units = Cell::new(0_u32);
@@ -1674,12 +1676,17 @@ fn dispatch_read(
             let total = u32::try_from(paths.len())
                 .map_err(|_| Error::Validation { reason: READ_PROGRESS_TOO_LARGE.to_owned() })?;
             let rows_started = Cell::new(0_u32);
-            let mut states = git_engine::get_worktree_states_with_hook(path, &paths, |_| {
-                checkpoint()?;
-                let rows_read = rows_started.get();
-                rows_started.set(rows_read.saturating_add(1));
-                progress(rows_read, Some(total))
-            })?;
+            let mut states = git_engine::get_worktree_states_with_hook(
+                path,
+                &paths,
+                |_| {
+                    checkpoint()?;
+                    let rows_read = rows_started.get();
+                    rows_started.set(rows_read.saturating_add(1));
+                    progress(rows_read, Some(total))
+                },
+                checkpoint,
+            )?;
             progress(total, Some(total))?;
             grant_read_worktree_states(
                 &authority.scope,
@@ -1871,9 +1878,9 @@ fn dispatch_read(
             git_engine::resolve_merge_base(path, &base_sha, &head_sha)
                 .map(ReadResult::ResolveMergeBase)
         }
-        ReadOperation::Status {} => {
-            Ok(ReadResult::Status(git_engine::get_repository_status(path)?))
-        }
+        ReadOperation::Status {} => Ok(ReadResult::Status(
+            git_engine::get_repository_status_with_checkpoint(path, checkpoint)?,
+        )),
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(
             git_engine::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,
         )),
@@ -1906,15 +1913,17 @@ fn dispatch_read(
                 &|completed, total| progress(completed, Some(total)),
             )?))
         }
-        ReadOperation::DiffStats { target, paths, tracked_only } => {
-            Ok(ReadResult::DiffStats(git_engine::get_diff_file_stats_with_checkpoint(
-                path,
-                &target,
-                &paths,
-                tracked_only,
-                checkpoint,
-            )?))
-        }
+        ReadOperation::DiffStats { target, paths, tracked_only } => Ok(ReadResult::DiffStats(
+            DIFF_STATS_CACHE.get_or_compute(path, &target, &paths, || {
+                git_engine::get_diff_file_stats_with_checkpoint(
+                    path,
+                    &target,
+                    &paths,
+                    tracked_only,
+                    checkpoint,
+                )
+            })?,
+        )),
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),

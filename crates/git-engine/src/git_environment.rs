@@ -1,8 +1,9 @@
 use git2::{ErrorCode, Repository};
 use shared_errors::Error;
 use std::path::PathBuf;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
+use std::time::Duration;
 
 use crate::capped_output::read_capped_output;
 
@@ -44,6 +45,8 @@ const MAX_PULL_CONFIG_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_PULL_CONFIG_ERROR_BYTES: usize = 16 * 1024;
 const PROCESS_STDOUT_UNAVAILABLE: &str = "Git subprocess stdout pipe is unavailable";
 const PROCESS_STDERR_UNAVAILABLE: &str = "Git subprocess stderr pipe is unavailable";
+const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const PROCESS_STDOUT_READER_FAILED: &str = "Git subprocess stdout reader failed";
 const PROCESS_STDERR_READER_FAILED: &str = "Git subprocess stderr reader failed";
 const COMMIT_IDENTITY_VARIABLES: [&str; 7] = [
     "GIT_AUTHOR_NAME",
@@ -275,6 +278,26 @@ pub(crate) fn capture_capped_output(
     stdout_limit: Option<usize>,
     stderr_limit: usize,
 ) -> Result<Output, Error> {
+    capture_output(command, operation, stdout_limit, stderr_limit, None)
+}
+
+pub(crate) fn capture_capped_output_cancellable(
+    command: &mut Command,
+    operation: &'static str,
+    stdout_limit: Option<usize>,
+    stderr_limit: usize,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Output, Error> {
+    capture_output(command, operation, stdout_limit, stderr_limit, Some(checkpoint))
+}
+
+fn capture_output(
+    command: &mut Command,
+    operation: &'static str,
+    stdout_limit: Option<usize>,
+    stderr_limit: usize,
+    checkpoint: Option<&dyn Fn() -> Result<(), Error>>,
+) -> Result<Output, Error> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(if stdout_limit.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -286,14 +309,26 @@ pub(crate) fn capture_capped_output(
         .take()
         .ok_or_else(|| Error::Git { operation, detail: PROCESS_STDERR_UNAVAILABLE.to_owned() })?;
     let stderr_reader = thread::spawn(move || read_capped_output(stderr, stderr_limit));
-    let stdout_result = match (child.stdout.take(), stdout_limit) {
-        (Some(stdout), Some(limit)) => read_capped_output(stdout, limit),
+    let stdout_reader = match (child.stdout.take(), stdout_limit) {
+        (Some(stdout), Some(limit)) => {
+            Some(thread::spawn(move || read_capped_output(stdout, limit)))
+        }
         (None, Some(_)) => {
             return Err(Error::Git { operation, detail: PROCESS_STDOUT_UNAVAILABLE.to_owned() });
         }
-        (_, None) => Ok((Vec::new(), false)),
+        (_, None) => None,
     };
-    let status_result = child.wait();
+    let status = match checkpoint {
+        Some(checkpoint) => wait_until_cancelled(&mut child, operation, checkpoint),
+        None => child.wait().map_err(|error| Error::Git { operation, detail: error.to_string() }),
+    }?;
+    let stdout_result = match stdout_reader {
+        Some(reader) => reader.join().map_err(|_| Error::Git {
+            operation,
+            detail: PROCESS_STDOUT_READER_FAILED.to_owned(),
+        })?,
+        None => Ok((Vec::new(), false)),
+    };
     let stderr_result = stderr_reader
         .join()
         .map_err(|_| Error::Git { operation, detail: PROCESS_STDERR_READER_FAILED.to_owned() })?;
@@ -301,8 +336,6 @@ pub(crate) fn capture_capped_output(
         stdout_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
     let (stderr, stderr_exceeded) =
         stderr_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
-    let status =
-        status_result.map_err(|error| Error::Git { operation, detail: error.to_string() })?;
     if let (true, Some(limit)) = (stdout_exceeded, stdout_limit) {
         return Err(Error::OutputLimitExceeded { operation, limit });
     }
@@ -310,6 +343,25 @@ pub(crate) fn capture_capped_output(
         return Err(Error::OutputLimitExceeded { operation, limit: stderr_limit });
     }
     Ok(Output { status, stdout, stderr })
+}
+
+fn wait_until_cancelled(
+    child: &mut Child,
+    operation: &'static str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<ExitStatus, Error> {
+    let git_error = |error: std::io::Error| Error::Git { operation, detail: error.to_string() };
+    loop {
+        if let Some(status) = child.try_wait().map_err(git_error)? {
+            return Ok(status);
+        }
+        if let Err(cancelled) = checkpoint() {
+            child.kill().map_err(git_error)?;
+            child.wait().map_err(git_error)?;
+            return Err(cancelled);
+        }
+        thread::sleep(CHILD_POLL_INTERVAL);
+    }
 }
 
 fn remove_repository_location(command: &mut Command) {

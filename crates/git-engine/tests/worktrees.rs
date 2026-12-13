@@ -629,9 +629,13 @@ fn unreadable_linked_checkout_and_admin_remain_listed_with_typed_state() {
             .expect("linked worktree must remain listed");
         assert_eq!(linked.unavailable_reason, Some(WorktreeUnavailableReason::PermissionDenied));
         let paths: Vec<String> = worktrees.iter().map(|worktree| worktree.path.clone()).collect();
-        let states =
-            git_engine::get_worktree_states_with_hook(repo_path(&fixture), &paths, |_| Ok(()))
-                .expect("worktree states must load");
+        let states = git_engine::get_worktree_states_with_hook(
+            repo_path(&fixture),
+            &paths,
+            |_| Ok(()),
+            &|| Ok(()),
+        )
+        .expect("worktree states must load");
         assert_population_and_count(
             states.len(),
             EXPECTED_WORKTREE_COUNT_AFTER_ADD,

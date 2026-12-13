@@ -42,7 +42,7 @@ use crate::{
     staged_admin_removal::{
         NESTED_REPOSITORY_BLOCKER, admin_modules_present, refuse_staged_admin_modules,
     },
-    status::get_repository_status,
+    status::{get_repository_status, get_repository_status_with_checkpoint},
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -4327,6 +4327,7 @@ pub fn get_worktree_states_with_hook(
     repo_path: &str,
     paths: &[String],
     before_status: impl Fn(&Path) -> Result<(), Error>,
+    checkpoint: &(dyn Fn() -> Result<(), Error> + Sync),
 ) -> Result<Vec<WorktreeStateRead>, Error> {
     validate_worktree_state_paths(paths)?;
     let repo = open_repository(repo_path)?;
@@ -4367,7 +4368,7 @@ pub fn get_worktree_states_with_hook(
                     let binding = binding.clone();
                     scope.spawn(move || {
                         crate::repository::enter_repository_binding(binding);
-                        let read = read_worktree_state(records, current, resolved);
+                        let read = read_worktree_state(records, current, resolved, checkpoint);
                         (read, crate::repository::take_read_open_time())
                     })
                 })
@@ -4434,6 +4435,7 @@ fn read_worktree_state(
     records: &HashMap<String, Worktree>,
     current: Option<&str>,
     resolved: &String,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<WorktreeStateRead, Error> {
     let result = match records.get(resolved) {
         Some(record) => {
@@ -4445,7 +4447,7 @@ fn read_worktree_state(
                         Err(Error::RepositoryPathUnavailable { path: PathBuf::from(&resolved) })
                     } else {
                         with_admitted_worktree(Path::new(&resolved), STATE_OPERATION, || {
-                            get_repository_status(resolved)
+                            get_repository_status_with_checkpoint(resolved, checkpoint)
                         })
                     }
                 })
@@ -4468,7 +4470,9 @@ fn read_worktree_state(
             error: None,
             unavailable_reason: None,
         }),
-        Err(error @ Error::RepositoryMetadataChanged { .. }) => Err(error),
+        Err(error @ (Error::RepositoryMetadataChanged { .. } | Error::JobCancelled { .. })) => {
+            Err(error)
+        }
         Err(error) => Ok(WorktreeStateRead {
             path: resolved.clone(),
             state: None,

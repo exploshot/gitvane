@@ -36,6 +36,8 @@ mod bundle;
 mod canonical_oid_validation;
 #[path = "../../src/capped_output.rs"]
 mod capped_output;
+#[path = "../cancel_reads.rs"]
+mod cancel_reads;
 #[path = "../change_token.rs"]
 mod change_token;
 #[path = "../changelog.rs"]

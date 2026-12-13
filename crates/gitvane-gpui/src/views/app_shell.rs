@@ -83,7 +83,7 @@ use shared_types::{
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use tokio::sync::broadcast;
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
-use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
+use workspace_runtime::pull_request_sync_coordinator::{ProviderState, SaasState, SyncEvent};
 use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
 const DASHBOARD_TABS: usize = 1;
@@ -447,6 +447,17 @@ impl AppShell {
                         messages.update(cx, |messages, cx| {
                             messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
                         });
+                    }
+                    Ok(SyncEvent::ListItemFailed { error, .. }) => {
+                        messages.update(cx, |messages, cx| {
+                            messages.push_error(copy::REVIEW_LIST_ITEM_SYNC_FAILED, &error, cx)
+                        });
+                    }
+                    Ok(SyncEvent::ProviderState(state)) => {
+                        notify_sync_state(&messages, provider_state_notice(state), cx);
+                    }
+                    Ok(SyncEvent::SaasState(state)) => {
+                        notify_sync_state(&messages, saas_state_notice(state), cx);
                     }
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => return,
@@ -2839,5 +2850,31 @@ impl AppShell {
 
     pub fn qa_open_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
         self.select_page(page, cx);
+    }
+}
+
+fn provider_state_notice(state: ProviderState) -> Option<&'static str> {
+    match state {
+        ProviderState::Ok => None,
+        ProviderState::RateLimited => Some(copy::REVIEW_SYNC_RATE_LIMITED),
+        ProviderState::Offline => Some(copy::REVIEW_SYNC_OFFLINE),
+    }
+}
+
+fn saas_state_notice(state: SaasState) -> Option<&'static str> {
+    match state {
+        SaasState::Ok => None,
+        SaasState::Down => Some(copy::REVIEW_SYNC_SAAS_DOWN),
+        SaasState::Disabled => Some(copy::REVIEW_SYNC_SAAS_DISABLED),
+    }
+}
+
+fn notify_sync_state(
+    messages: &Entity<MessageCentre>,
+    notice: Option<&'static str>,
+    cx: &mut AsyncApp,
+) {
+    if let Some(notice) = notice {
+        messages.update(cx, |messages, cx| messages.push_warning(notice, cx));
     }
 }

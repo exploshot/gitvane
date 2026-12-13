@@ -16,7 +16,7 @@ use gpui::{
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
-use workspace_runtime::pull_request_sync_coordinator::{ProviderState, SaasState, SyncEvent};
+use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
     ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
@@ -43,8 +43,9 @@ use crate::model::{
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
     SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
-    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, sync_outcome, thread_slot,
+    failure_detail, files_failure_reportable, is_browsable, node_file, ownership_window_start,
+    patch_download_name, prepare_files, read_files, refused, replay_held, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -711,10 +712,7 @@ impl ReviewView {
                                 view.close_snapshot_stream(&previous, cx);
                             }
                         });
-                        Self::follow_snapshot(
-                            &this, &runtime, &messages, stream, generation, job, cx,
-                        )
-                        .await
+                        Self::follow_snapshot(&this, &runtime, stream, generation, job, cx).await
                     }
                     None => {
                         if let Err(error) = runtime.close_review_stream(&stream.key) {
@@ -731,7 +729,9 @@ impl ReviewView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.model.admits(generation) {
-                        if let Err(error) = outcome {
+                        if let Err(error) = outcome
+                            && files_failure_reportable(&error, view.model.file_count())
+                        {
                             view.report(copy::REVIEW_FILES_FAILED, &error, cx);
                         }
                         if finished == JobOutcome::Finished {
@@ -751,7 +751,6 @@ impl ReviewView {
     async fn follow_snapshot(
         this: &WeakEntity<Self>,
         runtime: &RepositoryRuntime,
-        messages: &Entity<MessageCentre>,
         stream: ReviewStream,
         generation: u64,
         job: u64,
@@ -779,15 +778,13 @@ impl ReviewView {
             if settled || !admitted {
                 return Ok(());
             }
-            settled = Self::await_sync_change(&mut events, &key, messages, cx).await?;
+            settled = Self::await_sync_change(&mut events, &key).await?;
         }
     }
 
     async fn await_sync_change(
         events: &mut broadcast::Receiver<SyncEvent>,
         key: &PullRequestSnapshotKey,
-        messages: &Entity<MessageCentre>,
-        cx: &mut AsyncApp,
     ) -> shared_errors::Result<bool> {
         loop {
             match events.recv().await {
@@ -795,14 +792,8 @@ impl ReviewView {
                 Ok(SyncEvent::StoreChanged) | Err(broadcast::error::RecvError::Lagged(_)) => {
                     return Ok(false);
                 }
-                Ok(SyncEvent::Failed { key: failed, reason }) if &failed == key => {
-                    return Err(Error::Validation { reason });
-                }
-                Ok(SyncEvent::ProviderState(state)) => {
-                    notify_sync_state(messages, provider_state_notice(state), cx);
-                }
-                Ok(SyncEvent::SaasState(state)) => {
-                    notify_sync_state(messages, saas_state_notice(state), cx);
+                Ok(SyncEvent::Failed { key: failed, error }) if &failed == key => {
+                    return Err(Error::clone(&error));
                 }
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Closed) => return Ok(true),
@@ -3322,30 +3313,4 @@ fn first_note_row(lines: &[DiffLine], anchors: &[i64]) -> usize {
         }
     }
     lines.len()
-}
-
-fn provider_state_notice(state: ProviderState) -> Option<&'static str> {
-    match state {
-        ProviderState::Ok => None,
-        ProviderState::RateLimited => Some(copy::REVIEW_SYNC_RATE_LIMITED),
-        ProviderState::Offline => Some(copy::REVIEW_SYNC_OFFLINE),
-    }
-}
-
-fn saas_state_notice(state: SaasState) -> Option<&'static str> {
-    match state {
-        SaasState::Ok => None,
-        SaasState::Down => Some(copy::REVIEW_SYNC_SAAS_DOWN),
-        SaasState::Disabled => Some(copy::REVIEW_SYNC_SAAS_DISABLED),
-    }
-}
-
-fn notify_sync_state(
-    messages: &Entity<MessageCentre>,
-    notice: Option<&'static str>,
-    cx: &mut AsyncApp,
-) {
-    if let Some(notice) = notice {
-        messages.update(cx, |messages, cx| messages.push_warning(notice, cx));
-    }
 }

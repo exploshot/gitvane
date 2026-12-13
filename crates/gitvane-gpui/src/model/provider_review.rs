@@ -1671,6 +1671,10 @@ pub struct PreparedFiles {
     readability: Readability,
 }
 
+pub fn files_failure_reportable(error: &Error, cached_files: usize) -> bool {
+    cached_files == 0 || !matches!(error, Error::Transport { .. } | Error::RateLimited { .. })
+}
+
 pub fn read_files(files: &[ProviderChangedFile]) -> Readability {
     let mut readability =
         Readability { drawable: HashSet::new(), errors: Vec::new(), parsed: Vec::new() };

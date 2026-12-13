@@ -3,6 +3,7 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, SnapshotResourceState};
 use tokio::runtime::Handle;
@@ -45,11 +46,12 @@ pub enum SaasState {
     Disabled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum SyncEvent {
     DeltaQueued(PullRequestSnapshotKey),
     Synced(PullRequestSnapshotKey),
-    Failed { key: PullRequestSnapshotKey, reason: String },
+    Failed { key: PullRequestSnapshotKey, error: Arc<Error> },
+    ListItemFailed { key: PullRequestSnapshotKey, error: Arc<Error> },
     Fault { reason: String },
     ProviderState(ProviderState),
     SaasState(SaasState),
@@ -176,19 +178,28 @@ impl PullRequestSyncCoordinator {
         provider_repository_id: &str,
         observations: &[PullRequestListObservation],
     ) -> Result<usize, Error> {
-        let mut queued = 0;
-        for observation in observations {
-            let key = PullRequestSnapshotKey {
+        let keys: Vec<PullRequestSnapshotKey> = observations
+            .iter()
+            .map(|observation| PullRequestSnapshotKey {
                 provider_repository_id: provider_repository_id.to_owned(),
                 number: observation.number,
-            };
-            let Some(manifest) = self.store.read_pull_request_snapshot(key.clone()).await? else {
-                continue;
-            };
-            if is_stale(&manifest.head_oid, &manifest.resources, observation)
-                && self.enqueue(key)?
-            {
-                queued += 1;
+            })
+            .collect();
+        let manifests =
+            join_all(keys.iter().map(|key| self.store.read_pull_request_snapshot(key.clone())))
+                .await;
+        let mut queued = 0;
+        for ((observation, key), manifest) in observations.iter().zip(keys).zip(manifests) {
+            match manifest {
+                Ok(Some(manifest)) => {
+                    if is_stale(&manifest.head_oid, &manifest.resources, observation)
+                        && self.enqueue(key)?
+                    {
+                        queued += 1;
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => self.emit(SyncEvent::ListItemFailed { key, error: Arc::new(error) }),
             }
         }
         self.pump()?;
@@ -324,7 +335,7 @@ impl PullRequestSyncCoordinator {
                 {
                     self.emit_fault(error);
                 }
-                self.emit(SyncEvent::Failed { key, reason: error.to_string() });
+                self.emit(SyncEvent::Failed { key, error: Arc::new(error) });
             }
         }
         if let Err(error) = self.pump() {

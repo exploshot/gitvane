@@ -228,10 +228,11 @@ impl PullRequestSyncCoordinator {
         } else {
             SyncPriority::Background
         };
+        if state.running.contains_key(&key) {
+            return Ok(false);
+        }
         let newly_queued = state.queued.insert(key.clone());
-        if state.running.contains_key(&key)
-            || (!newly_queued && priority == SyncPriority::Background)
-        {
+        if !newly_queued && priority == SyncPriority::Background {
             return Ok(false);
         }
         state.sequence += 1;

@@ -3,7 +3,7 @@ use agents::{
     replace_selected_cli_credential_with_hooks_for_test,
     replace_selected_cli_credential_with_interleaving_for_test, vendor_sign_in,
 };
-use shared_errors::{CredentialSettlementCause, Error};
+use shared_errors::{AgentRunError, CredentialSettlementCause, Error};
 use shared_types::account_registry::{AccountToolKind, LoginEmail};
 use std::cell::{Cell, RefCell};
 use std::io::{Seek, SeekFrom, Write};
@@ -101,7 +101,10 @@ fn non_json_credential_is_unavailable() {
 fn json_array_credential_is_unavailable() {
     let (_temporary, root, profile) = profile();
     std::fs::write(profile.join(CLAUDE_CREDENTIAL_FILE), b"[]").expect("credential");
-    assert!(inspect(AccountToolKind::ClaudeCode, &root, &profile).is_err());
+    assert!(matches!(
+        inspect(AccountToolKind::ClaudeCode, &root, &profile),
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
 }
 
 #[test]

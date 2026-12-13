@@ -227,9 +227,17 @@ fn sections(
             .clone()
             .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
         detail.description.clone().map(|text| {
+            let images = crate::description_images::DescriptionImages::new(
+                &row.connection_id,
+                &row.repository_remote_id,
+                &row.repository,
+                row.head.as_ref().map(|head| (head.branch.as_str(), head.oid.as_str())),
+            );
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,
-                div().type_primary().child(markdown_text(REPO_PR_DESCRIPTION_ID, text)),
+                div()
+                    .type_primary()
+                    .child(images.wrap(markdown_text(REPO_PR_DESCRIPTION_ID, text))),
             )
         }),
     ]

@@ -177,6 +177,7 @@ fn main() {
         Ok(backend) => backend,
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
+    let image_providers = Arc::clone(environment.provider());
     let pull_requests = Arc::new(
         PullRequestRuntime::new(handle.clone(), environment)
             .with_repositories(repository_runtime.clone()),
@@ -204,6 +205,7 @@ fn main() {
         })
         .detach();
         gpui_component::init(cx);
+        gitvane_gpui::description_images::install(image_providers, handle.clone(), cx);
         capture_component_bindings(cx);
         theme::apply(&settings.appearance, cx);
         if let Err(error) = registry.bind(cx) {

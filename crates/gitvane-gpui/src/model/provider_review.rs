@@ -1598,6 +1598,12 @@ impl ProviderReviewModel {
     pub fn header(&self) -> Option<ReviewHeader> {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
+            images: crate::description_images::DescriptionImages::new(
+                &self.target.connection_id,
+                &self.target.remote_id,
+                &self.target.full_path,
+                Some((&request.source_branch, &request.head_oid)),
+            ),
             number: request.number,
             author: request.author.clone(),
             source_branch: escape_control(&request.source_branch),
@@ -1630,6 +1636,7 @@ impl ProviderReviewModel {
 
 #[derive(Debug, Clone)]
 pub struct ReviewHeader {
+    pub(crate) images: crate::description_images::DescriptionImages,
     pub number: u64,
     pub author: String,
     pub source_branch: String,

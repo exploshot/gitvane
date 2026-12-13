@@ -655,7 +655,9 @@ fn description_section(header: &ReviewHeader, on_action: &ReviewHandler) -> Div 
         .child(div().flex().items_center().justify_between().child(caption).children(toggle))
         .child(side_card().px(px(theme::SPACE_12_PX)).py(px(theme::SPACE_10_PX)).child(
             clamped_content(
-                div().type_primary().child(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
+                div().type_primary().child(
+                    header.images.clone().wrap(markdown_text(REVIEW_DESCRIPTION_ID, text.clone())),
+                ),
                 ElementId::from(format!("{REVIEW_DESCRIPTION_OVERFLOW_ID}-{}", header.head_oid)),
                 header.description_overflows,
                 header.description_expanded,

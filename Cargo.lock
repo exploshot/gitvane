@@ -7596,6 +7596,7 @@ dependencies = [
  "keyring",
  "node-semver",
  "openssl",
+ "percent-encoding",
  "regex",
  "reqwest",
  "rustix",

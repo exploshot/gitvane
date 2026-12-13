@@ -1,6 +1,7 @@
 use std::borrow::Cow;
-use std::cell::Cell;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -21,6 +22,7 @@ use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
 use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
 use crate::model::file_tree::PATH_SEPARATOR;
+use crate::model::recency_cache::RecencyCache;
 use crate::model::{
     CommentPrompt, ConsequenceView, HunkLine, LoadGate, ManagementConfirmation, ReviewThread,
     RowHeights, TextFlow, ThreadAnchor, ThreadBlock, ThreadComposeKind, ThreadSlot, ThreadUi,
@@ -511,7 +513,26 @@ fn language(file: &DiffFile) -> Option<SyntaxLanguage> {
 
 fn emphases(file: &DiffFile, body: &DiffHunk) -> Vec<Emphasis> {
     let language = language(file);
-    word_emphasis(body).into_iter().map(|changed| Emphasis { language, changed }).collect()
+    word_emphasis(body)
+        .into_iter()
+        .zip(&body.lines)
+        .map(|(changed, line)| Emphasis::highlighted(line_text(line), language, changed))
+        .collect()
+}
+
+pub type TokenCache = RecencyCache<(String, u64), Arc<[Vec<Emphasis>]>>;
+
+fn token_key(file: &DiffFile) -> (String, u64) {
+    let mut hasher = DefaultHasher::new();
+    for hunk in &file.hunks {
+        hunk.header.hash(&mut hasher);
+        for line in &hunk.lines {
+            line.content.hash(&mut hasher);
+            line.old_lineno.hash(&mut hasher);
+            line.new_lineno.hash(&mut hasher);
+        }
+    }
+    (current_path(&file.old_path, &file.new_path), hasher.finish())
 }
 
 fn push_split(
@@ -541,11 +562,12 @@ fn push_context(
     rows: &mut Vec<DiffRow>,
     file: usize,
     lines: &[DiffLine],
-    emphasis: &Emphasis,
+    language: Option<SyntaxLanguage>,
     layout: DiffLayout,
 ) {
     rows.extend(lines.iter().map(|line| {
-        let view = line_view(file, line, None, emphasis);
+        let emphasis = Emphasis::highlighted(line_text(line), language, None);
+        let view = line_view(file, line, None, &emphasis);
         match layout {
             DiffLayout::Unified => DiffRow::Unified(view),
             DiffLayout::Split => DiffRow::Split { old: Some(view.clone()), new: Some(view) },
@@ -563,8 +585,8 @@ fn push_gap(
     if !gap.visible() {
         return;
     }
-    let emphasis = Emphasis { language: language(file), changed: None };
-    push_context(rows, position.0, &gap.head, &emphasis, layout);
+    let language = language(file);
+    push_context(rows, position.0, &gap.head, language, layout);
     rows.push(DiffRow::Gap(GapRow {
         file: position.0,
         gap: position.1,
@@ -574,7 +596,7 @@ fn push_gap(
         loading: gap.is_loading(),
         expanded: gap.expanded(),
     }));
-    push_context(rows, position.0, &gap.tail, &emphasis, layout);
+    push_context(rows, position.0, &gap.tail, language, layout);
 }
 
 fn encoding_label(encoding: DiffEncoding) -> &'static str {
@@ -593,8 +615,27 @@ pub fn flatten(
     layout: DiffLayout,
     anchoring: Anchoring,
 ) -> Vec<DiffRow> {
+    flatten_cached(
+        files,
+        contexts,
+        layout,
+        anchoring,
+        &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+    )
+}
+
+fn flatten_cached(
+    files: &[DiffFile],
+    contexts: &[Option<Vec<ContextGap>>],
+    layout: DiffLayout,
+    anchoring: Anchoring,
+    tokens: &mut TokenCache,
+) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (file, entry) in files.iter().enumerate() {
+        let file_emphases = tokens.get_or_admit(token_key(entry), || {
+            entry.hunks.iter().map(|body| emphases(entry, body)).collect()
+        });
         rows.push(DiffRow::File(FileHeader {
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
@@ -615,7 +656,7 @@ pub fn flatten(
                 push_gap(rows, entry, (file, index), gap, layout);
             }
         };
-        for (hunk, body) in entry.hunks.iter().enumerate() {
+        for ((hunk, body), emphases) in entry.hunks.iter().enumerate().zip(file_emphases.iter()) {
             push_gap_at(&mut rows, hunk);
             rows.push(DiffRow::Hunk {
                 file,
@@ -623,16 +664,13 @@ pub fn flatten(
                 header: SharedString::from(body.header.trim_end().to_owned()),
             });
             let anchors = anchors(file, hunk, body, anchoring);
-            let emphases = emphases(entry, body);
             match layout {
-                DiffLayout::Unified => {
-                    rows.extend(body.lines.iter().zip(&anchors).zip(&emphases).map(
-                        |((line, anchor), shown)| {
-                            DiffRow::Unified(line_view(file, line, *anchor, shown))
-                        },
-                    ))
-                }
-                DiffLayout::Split => push_split(&mut rows, file, body, &anchors, &emphases),
+                DiffLayout::Unified => rows.extend(
+                    body.lines.iter().zip(&anchors).zip(emphases).map(|((line, anchor), shown)| {
+                        DiffRow::Unified(line_view(file, line, *anchor, shown))
+                    }),
+                ),
+                DiffLayout::Split => push_split(&mut rows, file, body, &anchors, emphases),
             }
         }
         push_gap_at(&mut rows, entry.hunks.len());
@@ -651,49 +689,6 @@ fn mark_runs(rows: &mut [DiffRow]) {
             }
             _ => None,
         };
-    }
-}
-
-#[derive(Default)]
-pub struct ParsedFiles {
-    held: HashMap<String, DiffFile>,
-    recency: VecDeque<String>,
-}
-
-impl ParsedFiles {
-    pub fn fill(&mut self, path: String, file: DiffFile) {
-        if self.held.len() < theme::REVIEW_PARSED_FILES_CAPACITY && !self.held.contains_key(&path) {
-            self.recency.push_back(path.clone());
-            self.held.insert(path, file);
-        }
-    }
-
-    pub fn admit_first(&mut self, path: String, file: DiffFile) -> DiffFile {
-        if self.held.len() >= theme::REVIEW_PARSED_FILES_CAPACITY
-            && !self.held.contains_key(&path)
-            && let Some(evicted) = self.recency.pop_front()
-        {
-            self.held.remove(&evicted);
-        }
-        self.touch(&path);
-        self.held.insert(path, file.clone());
-        file
-    }
-
-    pub fn get(&mut self, path: &str) -> Option<DiffFile> {
-        let file = self.held.get(path)?.clone();
-        self.touch(path);
-        Some(file)
-    }
-
-    pub fn clear(&mut self) {
-        self.held.clear();
-        self.recency.clear();
-    }
-
-    fn touch(&mut self, path: &str) {
-        self.recency.retain(|held| held != path);
-        self.recency.push_back(path.to_owned());
     }
 }
 
@@ -721,6 +716,7 @@ pub struct DiffModel {
     flow: TextFlow,
     gutter_px: Cell<f32>,
     range: LineRange,
+    tokens: RefCell<TokenCache>,
 }
 
 impl Default for DiffModel {
@@ -749,6 +745,7 @@ impl Default for DiffModel {
             flow: TextFlow::default(),
             gutter_px: Cell::new(0.0),
             range: LineRange::default(),
+            tokens: RefCell::new(TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY)),
         }
     }
 }
@@ -1103,7 +1100,13 @@ impl DiffModel {
     }
 
     fn laid_out(&self, files: &[DiffFile]) -> Vec<DiffRow> {
-        let rows = flatten(files, &self.contexts, self.layout, self.anchoring);
+        let rows = flatten_cached(
+            files,
+            &self.contexts,
+            self.layout,
+            self.anchoring,
+            &mut self.tokens.borrow_mut(),
+        );
         weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref())
     }
 

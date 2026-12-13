@@ -211,7 +211,7 @@ fn replacements_pair_by_position_inside_a_hunk() {
 
 #[test]
 fn runs_tile_the_text_and_carry_syntax_and_change() {
-    let emphasis = Emphasis { language: Some(SyntaxLanguage::Rust), changed: Some(4..5) };
+    let emphasis = Emphasis::highlighted("let a = 1;", Some(SyntaxLanguage::Rust), Some(4..5));
     let runs = text_runs("let a = 1;", &emphasis);
     assert!(runs.len() >= 4, "{runs:?}");
     assert_eq!(runs.first().map(|run| run.range.start), Some(0));
@@ -241,7 +241,7 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
             .collect();
         assert_eq!(views.len(), 2);
         for view in views {
-            assert_eq!(view.emphasis.language, Some(SyntaxLanguage::Rust));
+            assert!(!view.emphasis.syntax.is_empty());
             assert_eq!(view.emphasis.changed, Some(4..5));
         }
     }

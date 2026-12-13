@@ -100,6 +100,7 @@ mod pull_request_preview;
 mod pull_requests;
 mod queue;
 mod rebase;
+mod recency_cache;
 mod ref_folders;
 mod release;
 mod remote_host;

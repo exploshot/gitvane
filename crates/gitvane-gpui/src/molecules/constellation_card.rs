@@ -136,13 +136,14 @@ fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement 
 
 fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
-    let emphasis = Emphasis { language: syntax_language(&props.node.path), changed: None };
+    let language = syntax_language(&props.node.path);
     let shown_lines = &lines[..shown];
     let anchor = |note_line: i64| {
         shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note_line))
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
         let text = SharedString::from(diff_text(&line.content).into_owned());
+        let emphasis = Emphasis::highlighted(&text, language, None);
         let at = LineAnchor { file: props.index, hunk: CARD_RANGE_HUNK, index: position as u32 };
         let marked =
             props.review.range.marks(at, line.origin, line.old_lineno, line.new_lineno, None);

@@ -20,7 +20,7 @@ use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
     ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
-    keep_top, muted_text, press_if, split_pane_handle,
+    keep_top, muted_text, press_if, scrolled_rows, split_pane_handle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -315,6 +315,11 @@ impl ReviewView {
         }
     }
 
+    fn protect_visible_files(&mut self) {
+        let window = scrolled_rows(&self.tree_scroll, self.model.rows().len(), theme::ROW_H_PX);
+        self.model.protect_visible(window);
+    }
+
     fn absorb_files(&mut self, from: usize, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let files = self.model.files_from(from);
@@ -323,6 +328,7 @@ impl ReviewView {
             let readability = reading.await;
             let Some(view) = this.upgrade() else { return };
             view.update(cx, |view, cx| {
+                view.protect_visible_files();
                 if let Some((drawable, errors)) =
                     view.model.settle_readability(generation, readability)
                 {
@@ -1796,6 +1802,7 @@ impl ReviewView {
         }
         self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
+        self.protect_visible_files();
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),

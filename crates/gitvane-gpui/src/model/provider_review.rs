@@ -41,12 +41,12 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
-use crate::model::diff::ParsedFiles;
 use crate::model::file_tree::{DetailRow, FileTree, TreePath};
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::RowFacts;
 use crate::model::pull_requests::checks_ci;
 use crate::model::rebase::short_oid;
+use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
@@ -495,7 +495,7 @@ pub struct ProviderReviewModel {
     collapsed: HashSet<String>,
     entries: Vec<FileEntry>,
     tree: FileTree,
-    parsed: ParsedFiles,
+    parsed: RecencyCache<String, Arc<DiffFile>>,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
     side_tab: ReviewSideTab,
@@ -544,7 +544,7 @@ impl ProviderReviewModel {
             collapsed: HashSet::new(),
             entries: Vec::new(),
             tree: FileTree::default(),
-            parsed: ParsedFiles::default(),
+            parsed: RecencyCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
             rows: Vec::new(),
             diff,
             side_tab: ReviewSideTab::default(),
@@ -1376,9 +1376,11 @@ impl ProviderReviewModel {
         self.selected = Some(index);
         let cached = match self.parsed.get(&file.path) {
             Some(parsed) => Ok(parsed),
-            None => {
-                diff_file(file).map(|parsed| self.parsed.admit_first(file.path.clone(), parsed))
-            }
+            None => diff_file(file).map(|parsed| {
+                let parsed = Arc::new(parsed);
+                self.parsed.admit(file.path.clone(), Arc::clone(&parsed));
+                parsed
+            }),
         };
         let converted = match cached {
             Ok(converted) => converted,
@@ -1388,7 +1390,7 @@ impl ProviderReviewModel {
             }
         };
         let generation = self.diff.begin(&file.path);
-        Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
+        Ok(Some(self.diff.apply(generation, Ok(vec![DiffFile::clone(&converted)]))))
     }
 
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
@@ -1439,6 +1441,19 @@ impl ProviderReviewModel {
             self.collapsed.insert(path.to_owned());
         }
         self.rebuild_rows()
+    }
+
+    pub fn protect_visible(&mut self, window: Range<usize>) {
+        let visible = self.rows.get(window).into_iter().flatten();
+        let paths = visible
+            .filter_map(|row| match row {
+                ReviewRow::File { index, .. } => {
+                    self.files.get(*index).map(|file| file.path.clone())
+                }
+                ReviewRow::Directory { .. } => None,
+            })
+            .collect();
+        self.parsed.protect(paths);
     }
 
     pub fn deselect(&mut self) {
@@ -1609,7 +1624,7 @@ fn tree_paths(files: &[ProviderChangedFile]) -> Result<Vec<TreePath>> {
 pub struct Readability {
     drawable: HashSet<String>,
     errors: Vec<Error>,
-    parsed: Vec<(String, DiffFile)>,
+    parsed: Vec<(String, Arc<DiffFile>)>,
 }
 
 pub struct PreparedFiles {
@@ -1631,7 +1646,7 @@ pub fn read_files(files: &[ProviderChangedFile]) -> Readability {
             Ok(converted) if !converted.hunks.is_empty() => {
                 readability.drawable.insert(file.path.clone());
                 if readability.parsed.len() < theme::REVIEW_PARSED_FILES_CAPACITY {
-                    readability.parsed.push((file.path.clone(), converted));
+                    readability.parsed.push((file.path.clone(), Arc::new(converted)));
                 }
             }
             Ok(_) => {}
@@ -1971,7 +1986,10 @@ fn review_rows(
                 Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
             }
             DetailRow::Directory { path, label, depth, files: total, collapsed } => {
-                let reviewed = reviewed_directories.get(path.as_str()).map_or(0, |count| *count);
+                let reviewed =
+                    reviewed_directories.get(path.as_str()).copied().ok_or_else(|| {
+                        Error::Validation { reason: copy::REVIEW_DIRECTORY_UNKNOWN.to_owned() }
+                    })?;
                 Ok(ReviewRow::Directory { path, label, depth, files: total, reviewed, collapsed })
             }
         })
@@ -1983,9 +2001,10 @@ fn reviewed_by_directory<'a>(
     marks: &ReviewMarks,
 ) -> HashMap<&'a str, usize> {
     let mut counts = HashMap::new();
-    for file in files.iter().filter(|file| marks.is_reviewed(&file.path)) {
+    for file in files {
+        let reviewed = usize::from(marks.is_reviewed(&file.path));
         for (at, _) in file.path.match_indices(DIRECTORY_SEPARATOR) {
-            *counts.entry(&file.path[..at]).or_insert(0) += 1;
+            *counts.entry(&file.path[..at]).or_insert(0) += reviewed;
         }
     }
     counts

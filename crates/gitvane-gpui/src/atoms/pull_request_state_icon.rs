@@ -1,5 +1,4 @@
 use gpui::Svg;
-use gpui::prelude::*;
 use shared_types::pr_query::PrQueryState;
 
 use crate::atoms::{IconName, icon};

@@ -120,7 +120,7 @@ use crate::organisms::{
     source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::pull_requests::now_seconds;
-use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
+use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture, StatusRequest};
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
@@ -322,6 +322,7 @@ pub struct RepositoryView {
     commit_prefix: Option<String>,
     working_scrolls: [ScrollHandle; SECTION_COUNT],
     working_side: Option<WorkingGroup>,
+    status_request: StatusRequest,
     pending_file: Option<SharedString>,
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
@@ -524,6 +525,7 @@ impl RepositoryView {
             commit_prefix: None,
             working_scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             working_side: None,
+            status_request: StatusRequest::Passive,
             pending_file: None,
             pending_discard: None,
             composer,
@@ -2537,7 +2539,8 @@ impl RepositoryView {
         if !self.detail_sources_dependencies(slot) {
             self.load_dependencies(slot, cx);
         }
-        self.load_images(self.slot_diff_mut(slot).generation(), slot, cx);
+        let generation = self.slot_diff(slot).generation();
+        self.load_images(generation, slot, cx);
         if slot != DiffSlot::History {
             self.refresh_review_coupling(cx);
         }
@@ -2638,7 +2641,8 @@ impl RepositoryView {
                 (self.inspected_working.begin(), self.shown_path(), JobLane::Background)
             }
         };
-        let loading = self.runtime.status(path, lane);
+        let request = std::mem::replace(&mut self.status_request, StatusRequest::Passive);
+        let loading = self.runtime.status(path, lane, request);
         self.spawn_single_flight(
             LoadKind::Working,
             copy::JOB_LOADING_WORKING,
@@ -3220,6 +3224,7 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => {
+                self.status_request = StatusRequest::Explicit;
                 self.refresh(cx);
                 self.reload_tracker_bindings(cx);
             }
@@ -3640,7 +3645,15 @@ impl RepositoryView {
         if let Some(side) = self.working_side
             && !self.coalesced(LoadKind::Diff { review: false })
         {
+            self.refresh_working_diff(side, cx);
+        }
+    }
+
+    fn refresh_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+        if self.diff.reloads_in_place() {
             self.reload_working_diff(side, cx);
+        } else {
+            self.load_working_diff(side, cx);
         }
     }
 
@@ -4628,8 +4641,9 @@ impl RepositoryView {
                 push_note(&self.messages, copy::SOURCE_SAVE_FAILED, Some(detail), cx)
             }
             SourceEffect::Saved => {
+                self.source.close_unless_dirty();
                 if let Some(side) = self.working_side {
-                    self.load_working_diff(side, cx);
+                    self.refresh_working_diff(side, cx);
                 }
             }
             SourceEffect::Opened | SourceEffect::Refused(_) | SourceEffect::Stale => {}

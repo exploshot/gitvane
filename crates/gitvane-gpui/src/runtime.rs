@@ -394,6 +394,12 @@ pub trait RepositoryActions: Send + Sync + 'static {
     fn set_pinned(&self, path: String, pinned: bool) -> RuntimeFuture<HashSet<String>>;
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusRequest {
+    Passive,
+    Explicit,
+}
+
 pub struct SessionActions(pub Arc<DashboardSession>);
 
 impl RepositoryActions for SessionActions {
@@ -2956,13 +2962,23 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn status(&self, path: PathBuf, lane: JobLane) -> RuntimeFuture<RepositoryStatus> {
+    pub fn status(
+        &self,
+        path: PathBuf,
+        lane: JobLane,
+        request: StatusRequest,
+    ) -> RuntimeFuture<RepositoryStatus> {
         let session = Arc::clone(&self.session);
         run_read_on(&self.handle, async move {
             retry_superseded(|| {
                 let session = Arc::clone(&session);
                 let path = path.clone();
-                Box::pin(async move { session.read_status(path, lane).await })
+                Box::pin(async move {
+                    match request {
+                        StatusRequest::Passive => session.read_status(path, lane).await,
+                        StatusRequest::Explicit => session.read_refreshing_status(path, lane).await,
+                    }
+                })
             })
             .await
         })

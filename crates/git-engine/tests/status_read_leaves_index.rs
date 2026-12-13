@@ -9,6 +9,11 @@ const INDEX_PATH: &str = ".git/index";
 const REFRESH_MARKER_PATH: &str = ".git/gitvane-status-refresh";
 const STAT_DRIFT: Duration = Duration::from_secs(5);
 const STATUS_READS: usize = 3;
+const SLOW_FILTER_NAME: &str = "slow";
+const SLOW_CLEAN_COMMAND: &str = "sleep 0.3; cat";
+const SLOW_SMUDGE_COMMAND: &str = "cat";
+const ATTRIBUTES_FILE: &str = ".gitattributes";
+const ATTRIBUTES: &str = "*.txt filter=slow\n";
 
 fn committed_repository(directory: &Path) {
     let repository = Repository::init(directory).unwrap();
@@ -25,6 +30,11 @@ fn committed_repository(directory: &Path) {
 fn reading_status_never_rewrites_the_index_or_records_a_marker() {
     let directory = tempfile::tempdir().unwrap();
     committed_repository(directory.path());
+    let repository = Repository::open(directory.path()).unwrap();
+    let mut config = repository.config().unwrap();
+    config.set_str(&format!("filter.{SLOW_FILTER_NAME}.clean"), SLOW_CLEAN_COMMAND).unwrap();
+    config.set_str(&format!("filter.{SLOW_FILTER_NAME}.smudge"), SLOW_SMUDGE_COMMAND).unwrap();
+    fs::write(directory.path().join(ATTRIBUTES_FILE), ATTRIBUTES).unwrap();
     let tracked = directory.path().join(TRACKED_FILE);
     let file = fs::File::options().write(true).open(&tracked).unwrap();
     file.set_modified(file.metadata().unwrap().modified().unwrap() + STAT_DRIFT).unwrap();

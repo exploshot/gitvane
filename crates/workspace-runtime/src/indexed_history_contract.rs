@@ -343,6 +343,7 @@ impl ReadOperation {
             | Self::BranchRemoteContainment { .. }
             | Self::Tags { .. }
             | Self::Status { .. }
+            | Self::RefreshedStatus { .. }
             | Self::StatusSnapshot { .. }
             | Self::ChangeToken { .. }
             | Self::Diff { .. }

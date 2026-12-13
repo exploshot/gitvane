@@ -86,7 +86,7 @@ impl RepositoryView {
             }
             LoadKind::Diff { .. } => {
                 if let Some(side) = self.working_side {
-                    self.load_working_diff(side, cx);
+                    self.refresh_working_diff(side, cx);
                 }
             }
             LoadKind::Coupling

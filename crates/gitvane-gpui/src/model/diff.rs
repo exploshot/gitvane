@@ -953,6 +953,10 @@ impl DiffModel {
         self.apply(generation, outcome)
     }
 
+    pub fn reloads_in_place(&self) -> bool {
+        self.subject.as_deref() == Some(copy::WORKING_DIFF_SUBJECT)
+    }
+
     pub fn apply_image(
         &mut self,
         generation: u64,

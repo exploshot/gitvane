@@ -1874,7 +1874,7 @@ impl AppShell {
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
             view.update(cx, |view, cx| view.attach_saved_views(panel, cx));
         }
-        cx.subscribe(&view, |this, view, event: &RepositoryEvent, cx| match event {
+        cx.subscribe(&view, move |this, view, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_view(view.entity_id(), cx),
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
             RepositoryEvent::OpenSubmodule(path) => {

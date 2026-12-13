@@ -392,7 +392,7 @@ impl DashboardView {
     }
 
     pub fn refresh(&self) {
-        self.runtime.refresh();
+        self.runtime.refresh_fresh();
     }
 
     pub fn user_refresh(&mut self) {
@@ -400,7 +400,7 @@ impl DashboardView {
             return;
         }
         self.user_refresh = true;
-        self.runtime.refresh();
+        self.runtime.refresh_fresh();
     }
 
     pub fn open_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {

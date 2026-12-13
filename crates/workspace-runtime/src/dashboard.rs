@@ -33,7 +33,10 @@ pub trait DashboardSource: Send + Sync + 'static {
     fn restoration(&self) -> GrantRestoration {
         GrantRestoration::default()
     }
-    fn invalidate_reads(&self);
+    fn invalidate_reads(&self) -> Result<()>;
+    fn invalidate_path(&self, _path: &str) -> Result<()> {
+        self.invalidate_reads()
+    }
     fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
     fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
@@ -695,7 +698,6 @@ struct ServiceInner {
 
 impl ServiceInner {
     fn begin(&self, control: &mut Control) -> u64 {
-        self.source.invalidate_reads();
         control.generation += 1;
         let generation = control.generation;
         let active = control.active;
@@ -900,7 +902,10 @@ impl DashboardService {
             };
             (snapshot.generation, row.entry.clone(), row.state.report().cloned())
         };
-        source.invalidate_reads();
+        if let Err(error) = source.invalidate_path(path) {
+            self.report_row_failure(path, RowFailureSource::Open, &error);
+            return false;
+        }
         let stamp = self.inner.stamp();
         let Some(grants) = self.inner.grants.borrow().clone() else {
             return false;
@@ -910,8 +915,8 @@ impl DashboardService {
         self.inner.apply_row(generation, stamp, path, state)
     }
 
-    pub fn invalidate_reads(&self) {
-        self.inner.source.invalidate_reads();
+    pub fn invalidate_reads(&self) -> Result<()> {
+        self.inner.source.invalidate_reads()
     }
 
     pub fn with_snapshot<R>(&self, read: impl FnOnce(&DashboardSnapshot) -> R) -> R {

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -37,41 +36,81 @@ pub fn dashboard_status_reads_for_test() -> usize {
     STATUS_READS.load(std::sync::atomic::Ordering::Acquire)
 }
 
-type MemoEntries = HashMap<String, (u64, Instant, RepositoryStatus)>;
+type MemoToken = (u64, Option<u64>);
+
+#[derive(Default)]
+struct MemoState {
+    epoch: u64,
+    generations: HashMap<String, u64>,
+    entries: HashMap<String, (MemoToken, Instant, RepositoryStatus)>,
+}
+
+impl MemoState {
+    fn token(&self, path: &str) -> MemoToken {
+        (self.epoch, self.generations.get(path).copied())
+    }
+}
 
 #[derive(Default)]
 pub struct StatusMemo {
-    generation: AtomicU64,
-    entries: Mutex<MemoEntries>,
+    state: Mutex<MemoState>,
 }
 
 impl StatusMemo {
-    fn locked(&self) -> Result<std::sync::MutexGuard<'_, MemoEntries>> {
-        self.entries.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))
+    fn locked(&self) -> Result<std::sync::MutexGuard<'_, MemoState>> {
+        self.state.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))
     }
 
     fn fresh(&self, path: &str) -> Result<Option<RepositoryStatus>> {
-        let generation = self.generation.load(Ordering::Acquire);
-        let mut entries = self.locked()?;
-        entries.retain(|_, (_, read_at, _)| read_at.elapsed() < STATUS_MEMO_TTL);
-        Ok(entries
+        let mut state = self.locked()?;
+        state.entries.retain(|_, (_, read_at, _)| read_at.elapsed() < STATUS_MEMO_TTL);
+        let token = state.token(path);
+        Ok(state
+            .entries
             .get(path)
-            .filter(|(entry_generation, _, _)| *entry_generation == generation)
+            .filter(|(entry_token, _, _)| *entry_token == token)
             .map(|(_, _, status)| status.clone()))
     }
 
-    fn remember(&self, generation: u64, path: &str, status: &RepositoryStatus) -> Result<()> {
-        self.locked()?.insert(path.to_owned(), (generation, Instant::now(), status.clone()));
+    fn token(&self, path: &str) -> Result<MemoToken> {
+        Ok(self.locked()?.token(path))
+    }
+
+    fn remember(&self, token: MemoToken, path: &str, status: &RepositoryStatus) -> Result<()> {
+        self.locked()?.entries.insert(path.to_owned(), (token, Instant::now(), status.clone()));
         Ok(())
     }
 
-    fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+    fn invalidate(&self, path: &str) -> Result<()> {
+        let mut state = self.locked()?;
+        let next = state.generations.get(path).map_or(1, |generation| generation + 1);
+        state.generations.insert(path.to_owned(), next);
+        state.entries.remove(path);
+        Ok(())
     }
 
-    fn invalidate(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
+    fn invalidate_all(&self) -> Result<()> {
+        let mut state = self.locked()?;
+        state.epoch += 1;
+        state.entries.clear();
+        Ok(())
     }
+}
+
+pub type RemoteSessionsProvider =
+    Arc<dyn Fn() -> Result<(RemoteSessions, LiveLocations)> + Send + Sync>;
+
+pub struct RuntimeDashboardSource {
+    pub store: Arc<store::SqlStore>,
+    pub scope: Arc<RepositoryScope>,
+    pub scheduler: Arc<GitScheduler>,
+    pub services: ReadServices,
+    pub environment: GitEnvironmentPolicy,
+    pub profile: RecentRepositoryProfile,
+    pub grantee: store::DurableGrantee,
+    pub sessions: RemoteSessionsProvider,
+    pub restoration: watch::Receiver<GrantRestoration>,
+    pub statuses: StatusMemo,
 }
 
 fn dashboard_error(path: Option<PathBuf>, detail: &str) -> Error {
@@ -144,9 +183,16 @@ impl DashboardSource for RuntimeDashboardSource {
         self.restoration.borrow().clone()
     }
 
-    fn invalidate_reads(&self) {
-        self.statuses.invalidate();
+    fn invalidate_reads(&self) -> Result<()> {
+        self.statuses.invalidate_all()?;
         self.scheduler.invalidate_reads();
+        Ok(())
+    }
+
+    fn invalidate_path(&self, path: &str) -> Result<()> {
+        self.statuses.invalidate(path)?;
+        self.scheduler.invalidate_reads();
+        Ok(())
     }
 
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {
@@ -158,12 +204,12 @@ impl DashboardSource for RuntimeDashboardSource {
             if let Some(status) = self.statuses.fresh(&path)? {
                 return Ok(status);
             }
-            let generation = self.statuses.generation();
+            let token = self.statuses.token(&path)?;
             match self.read_background(&path, ReadOperation::Status {}).await? {
                 ReadResult::Status(status) => {
                     #[cfg(feature = "test-support")]
                     STATUS_READS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    self.statuses.remember(generation, &path, &status)?;
+                    self.statuses.remember(token, &path, &status)?;
                     Ok(status)
                 }
                 _ => Err(dashboard_error(Some(PathBuf::from(path)), UNEXPECTED_READ_RESULT)),

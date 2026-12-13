@@ -1,7 +1,9 @@
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::Error;
-use shared_types::outbox::{OutboxEntry, OutboxOperation, ReplayReport};
-use shared_types::provider::{ProviderRepository, ProviderReviewComment, ProviderReviewReceipt};
+use shared_types::outbox::{OutboxEnqueue, OutboxEntry, OutboxOperation, ReplayReport};
+use shared_types::provider::{
+    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderReviewSubmit,
+};
 use shared_types::review_draft_ipc::{ReviewDraftReconciliationStatus, SubmitReviewDraftRequest};
 
 use crate::outbox_replay::{
@@ -252,6 +254,8 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
 }
 
 const PROVIDER_REPOSITORY_ABSENT: &str = "outbox replay found no synced provider repository";
+const PULL_REQUEST_ABSENT: &str = "review submission found no cached pull request";
+const ACCOUNT_ABSENT: &str = "review submission found no connected account";
 
 async fn replay_pull_request(
     environment: &ProviderEnvironment,
@@ -318,3 +322,48 @@ pub async fn replay_repository_outbox(
 
 const PULL_REQUEST_NUMBER_UNREPRESENTABLE: &str =
     "stored pull request number is not representable as an unsigned number";
+
+pub async fn queue_review_submission(
+    environment: &ProviderEnvironment,
+    request: ProviderReviewSubmit,
+) -> Result<String, Error> {
+    let store = environment.store();
+    let account = environment
+        .provider()
+        .connected_account_id(&request.repository.connection_id)
+        .await
+        .ok_or_else(|| Error::Validation { reason: ACCOUNT_ABSENT.to_owned() })?;
+    let repository = store
+        .find_provider_repository_by_remote_id(
+            store::RecordId::parse(&account)?,
+            request.repository.remote_id.clone(),
+        )
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PROVIDER_REPOSITORY_TABLE,
+            detail: PROVIDER_REPOSITORY_ABSENT.to_owned(),
+        })?;
+    let number = i32::try_from(request.number).map_err(|_| Error::Validation {
+        reason: PULL_REQUEST_NUMBER_UNREPRESENTABLE.to_owned(),
+    })?;
+    let pull_request = store
+        .find_pull_request_by_provider_repository_and_number(repository.id, number)
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::PULL_REQUEST_TABLE,
+            detail: PULL_REQUEST_ABSENT.to_owned(),
+        })?;
+    let pull_request_id = pull_request.id.as_str().to_owned();
+    store
+        .enqueue_outbox(
+            pull_request_id.clone(),
+            OutboxEnqueue {
+                idempotency_key: store::RecordId::generate()?.as_str().to_owned(),
+                expected_head: request.expected_head.clone(),
+                operation: OutboxOperation::Review(request),
+            },
+            SystemClock.unix_seconds()?,
+        )
+        .await?;
+    Ok(pull_request_id)
+}

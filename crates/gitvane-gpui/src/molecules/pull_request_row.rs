@@ -54,6 +54,7 @@ pub struct PullRequestRowOptions {
     pub shows_updated: bool,
     pub title_marks: Vec<Range<usize>>,
     pub offline: Vec<String>,
+    pub review_pending: bool,
 }
 
 impl PullRequestRowOptions {
@@ -64,6 +65,7 @@ impl PullRequestRowOptions {
             shows_updated: true,
             title_marks: Vec::new(),
             offline: Vec::new(),
+            review_pending: false,
         }
     }
 }
@@ -167,6 +169,9 @@ pub fn pull_request_row(
                 row.pills
                     .iter()
                     .filter(|pill| !row.detail.is_inline_pill(pill))
+                    .filter(|pill| {
+                        !(options.review_pending && row.detail.decision.as_ref() == Some(pill))
+                    })
                     .map(|pill| badge(pill.label.clone(), pill.tone)),
             ),
         );

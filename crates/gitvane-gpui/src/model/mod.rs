@@ -422,12 +422,12 @@ pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
-    CiCounts, LabelView, MergeabilityView, OfflineMarks, PillView, PullRequestBarAction,
-    PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
-    PullRequestNotice, PullRequestRowDetail, PullRequestRowView, RepositoryOfflineMarks,
-    ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, filter_label, is_browsable,
-    notice_text, pull_request_notices, row_has_conflicts, row_offline_texts, state_pill,
-    sync_failure_detail, updated_ago,
+    CiCounts, LabelView, MergeabilityView, OfflineMark, OfflineMarks, PillView,
+    PullRequestBarAction, PullRequestCardState, PullRequestCardView, PullRequestGroupView,
+    PullRequestHead, PullRequestNotice, PullRequestRowDetail, PullRequestRowView,
+    RepositoryOfflineMarks, ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals,
+    filter_label, is_browsable, notice_text, pull_request_notices, row_has_conflicts,
+    row_offline_texts, row_review_pending, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,

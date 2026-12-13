@@ -78,6 +78,7 @@ fn repository_list(
                         .into_iter()
                         .flat_map(|mark| mark.texts(now_seconds))
                         .collect(),
+                    review_pending: offline.get(&row.number).is_some_and(|mark| mark.reviewing),
                 },
                 selected == Some(row.key.as_str()) || marked.contains(&row.number),
                 row_click(on_action, row.number),

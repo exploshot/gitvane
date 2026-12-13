@@ -38,7 +38,7 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
     ProviderPrIdentity,
 };
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState};
+use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
@@ -756,6 +756,19 @@ async fn repository_outbox(
         .collect()
 }
 
+fn review_in_flight(entry: &OutboxEntry) -> bool {
+    match entry.operation {
+        OutboxOperation::Review(_) => matches!(
+            entry.state,
+            OutboxState::Queued | OutboxState::Sending | OutboxState::Uncertain
+        ),
+        OutboxOperation::ReviewDraft { .. } => {
+            matches!(entry.state, OutboxState::Sending | OutboxState::Uncertain)
+        }
+        _ => false,
+    }
+}
+
 pub async fn load_offline_marks(
     environment: &ProviderEnvironment,
     repositories: Vec<(String, String)>,
@@ -780,6 +793,9 @@ pub async fn load_offline_marks(
                 status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
         }
         for (number, entry) in repository_outbox(store, &record).await? {
+            if review_in_flight(&entry) {
+                marks.entry(number).or_default().reviewing = true;
+            }
             match entry.state {
                 OutboxState::Queued => marks.entry(number).or_default().queued += 1,
                 OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {

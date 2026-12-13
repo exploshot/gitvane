@@ -33,15 +33,16 @@ use gitvane_core::model_providers;
 use gitvane_core::multiplan_pull_request::{
     MultiplanPullRequestRequest, prepare_multiplan_pull_request,
 };
-use gitvane_core::outbox_provider::replay_repository_outbox;
+use gitvane_core::outbox_provider::{
+    queue_review_submission, replay_pull_request_outbox, replay_repository_outbox,
+};
 use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
     get_provider_reference_impl, get_provider_review_overview_impl, list_provider_issues_impl,
     load_provider_review_comments_impl, load_provider_review_events_impl,
     open_provider_review_impl, page_cursor, provider_issue_browser_url_impl, repository_identity,
-    run_provider_pull_request_action_impl, submit_provider_review_impl,
-    write_provider_review_comment_impl,
+    run_provider_pull_request_action_impl, write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{Connection, ProviderService};
@@ -1582,13 +1583,28 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn submit_provider_review(
-        &self,
-        request: ProviderReviewSubmit,
-    ) -> RuntimeFuture<ProviderReviewReceipt> {
+    pub fn queue_provider_review(&self, request: ProviderReviewSubmit) -> RuntimeFuture<String> {
         let providers = self.providers();
         run_on(&self.handle, async move {
-            submit_provider_review_impl(providers?.environment.provider().as_ref(), request).await
+            queue_review_submission(&providers?.environment, request).await
+        })
+    }
+
+    pub fn replay_pull_request_outbox(
+        &self,
+        repository: ProviderRepository,
+        pull_request_id: String,
+        number: u64,
+    ) -> RuntimeFuture<ReplayReport> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            replay_pull_request_outbox(
+                &providers?.environment,
+                repository,
+                &pull_request_id,
+                number,
+            )
+            .await
         })
     }
 

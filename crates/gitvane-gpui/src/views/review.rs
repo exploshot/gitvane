@@ -72,6 +72,7 @@ use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
     ProviderPullRequestAction, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderReviewSubmit,
 };
 use shared_types::{
     DiffLine, DiffSide, DiffTarget, PrSyncSummary, ReviewAnalysisScope, ReviewNodeId,
@@ -107,6 +108,7 @@ pub enum ReviewEvent {
     OpenReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
     PullRequestsResynced(ProviderRepository),
+    OfflineStateChanged,
 }
 
 fn requires_linked_repository(error: &Error) -> bool {
@@ -1502,40 +1504,83 @@ impl ReviewView {
             Ok(request) => request,
             Err(error) => return self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx),
         };
-        let submitting: RuntimeFuture<bool> = match self.drafts.begin_submit(&request, verdict) {
-            SubmitRoute::Draft(plan) => self.runtime.submit_review_draft(*plan),
-            SubmitRoute::Plain => {
-                let plain = self.runtime.submit_provider_review(request);
-                Box::pin(async move { plain.await.map(|receipt| receipt.confirmed) })
+        match self.drafts.begin_submit(&request, verdict) {
+            SubmitRoute::Draft(plan) => {
+                let submitting = self.runtime.submit_review_draft(*plan);
+                self.track_submission(submitting, synced_repository, cx);
             }
+            SubmitRoute::Plain => self.queue_review(request, synced_repository, cx),
             SubmitRoute::Refused(reason) => {
-                self.model.form_mut().finish_submit(false);
+                let form = self.model.form_mut();
+                form.open(verdict);
+                form.set_body(request.body);
                 let error = Error::Validation { reason: reason.to_owned() };
                 self.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
-                return;
             }
-        };
-        self.spawn_tracked(copy::JOB_SUBMITTING_REVIEW, submitting, cx, |view, outcome, cx| {
-            let outcome = outcome.and_then(|confirmed| {
-                if confirmed {
-                    Ok(())
-                } else {
-                    Err(Error::Validation { reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned() })
-                }
-            });
-            view.drafts.finish_operation();
-            view.model.form_mut().finish_submit(outcome.is_ok());
-            match outcome {
-                Ok(()) => {
-                    view.resync_pull_requests(synced_repository, cx);
-                    view.load(cx);
-                }
-                Err(error) => {
-                    view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
-                    view.reload_drafts_if_pending(cx);
-                }
+        }
+        cx.emit(ReviewEvent::OfflineStateChanged);
+    }
+
+    fn queue_review(
+        &mut self,
+        request: ProviderReviewSubmit,
+        repository: ProviderRepository,
+        cx: &mut Context<Self>,
+    ) {
+        let number = request.number;
+        let queueing = self.runtime.queue_provider_review(request);
+        let runtime = self.runtime.clone();
+        self.spawn_tracked(None, queueing, cx, move |view, outcome, cx| match outcome {
+            Ok(pull_request_id) => {
+                cx.emit(ReviewEvent::OfflineStateChanged);
+                let replaying =
+                    runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
+                let confirmed =
+                    Box::pin(async move { replaying.await.and_then(replay_held).map(|()| true) });
+                view.track_submission(confirmed, repository, cx);
+            }
+            Err(error) => {
+                view.drafts.finish_operation();
+                view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                cx.emit(ReviewEvent::OfflineStateChanged);
             }
         });
+    }
+
+    fn track_submission(
+        &mut self,
+        submitting: RuntimeFuture<bool>,
+        repository: ProviderRepository,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_tracked(
+            copy::JOB_SUBMITTING_REVIEW,
+            submitting,
+            cx,
+            move |view, outcome, cx| {
+                let outcome = outcome.and_then(|confirmed| {
+                    if confirmed {
+                        Ok(())
+                    } else {
+                        Err(Error::Validation {
+                            reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned(),
+                        })
+                    }
+                });
+                view.drafts.finish_operation();
+                match outcome {
+                    Ok(()) => {
+                        view.resync_pull_requests(repository, cx);
+                        view.load(cx);
+                    }
+                    Err(error) => {
+                        view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
+                        view.reload_drafts_if_pending(cx);
+                    }
+                }
+                cx.emit(ReviewEvent::OfflineStateChanged);
+            },
+        );
     }
 
     fn resync_pull_requests(&mut self, repository: ProviderRepository, cx: &mut Context<Self>) {
@@ -1585,7 +1630,7 @@ impl ReviewView {
         }
         if self.thread_compose.is_some() {
             self.cancel_thread_compose();
-        } else if !self.model.form().submitting() {
+        } else {
             self.model.form_mut().close();
         }
         cx.notify();
@@ -1598,7 +1643,7 @@ impl ReviewView {
             if !composer.saving() {
                 composer.set_body(body);
             }
-        } else if !self.model.form().submitting() {
+        } else {
             self.model.form_mut().set_body(body);
         }
     }
@@ -3021,7 +3066,7 @@ impl Render for ReviewView {
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
                 body: form.body(),
-                submitting: form.submitting(),
+                submitting: false,
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),
             }),
             (None, None, None) => None,

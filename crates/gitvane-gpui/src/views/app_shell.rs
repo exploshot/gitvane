@@ -585,6 +585,15 @@ impl AppShell {
         self.tabs.tabs().iter().filter_map(OpenRepository::view).cloned().collect()
     }
 
+    fn refresh_offline_marks(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.refresh_offline_marks(cx));
+        }
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, |panel, cx| panel.refresh_offline_marks(cx));
+        }
+    }
+
     fn reload_pull_request_lists(&self, repository: &ProviderRepository, cx: &mut Context<Self>) {
         for view in self.open_repository_views() {
             view.update(cx, |view, cx| view.reload_linked_pull_requests(repository, cx));
@@ -758,6 +767,7 @@ impl AppShell {
             ReviewEvent::PullRequestsResynced(repository) => {
                 this.reload_pull_request_lists(repository, cx)
             }
+            ReviewEvent::OfflineStateChanged => this.refresh_offline_marks(cx),
         })
         .detach();
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {

@@ -228,7 +228,7 @@ impl ClauseField {
         }
     }
 
-    fn of(query: &PrQuery) -> Option<(Self, String)> {
+    pub(super) fn of(query: &PrQuery) -> Option<(Self, String)> {
         Some(match query {
             PrQuery::State(state) => {
                 let token = STATE_TOKENS.iter().find(|(_, candidate)| candidate == state)?.0;
@@ -250,7 +250,7 @@ impl ClauseField {
         })
     }
 
-    fn query(self, value: &str) -> Result<PrQuery> {
+    pub(super) fn query(self, value: &str) -> Result<PrQuery> {
         let text = value.to_owned();
         Ok(match self {
             Self::State => PrQuery::State(
@@ -321,7 +321,7 @@ impl InvalidClause {
     }
 }
 
-fn boolean(value: &str) -> Result<bool> {
+pub(super) fn boolean(value: &str) -> Result<bool> {
     value.parse::<bool>().map_err(|_| invalid(copy::SAVED_BOOLEAN_INVALID))
 }
 

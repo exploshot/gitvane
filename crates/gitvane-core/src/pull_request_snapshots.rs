@@ -10,7 +10,7 @@ use providers::contract::time::{Clock, SystemClock};
 use providers::review_repository::ReviewRepositoryIdentity;
 use providers::transport::SpendCaller;
 use providers::transport::conditional::ConditionalFetch;
-use providers::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor};
+use providers::transport::pagination::PageCursor;
 use providers::transport::rate_limit::process_ledger;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
@@ -553,7 +553,12 @@ impl AdapterSnapshotSource {
         .await
     }
 
-    async fn pin_objects(&self, head_oid: &str, base_oid: &str) -> Result<Vec<CommitNode>, Error> {
+    async fn pin_objects(
+        &self,
+        from: Option<String>,
+        head_oid: &str,
+        base_oid: &str,
+    ) -> Result<git_engine::ManagedReviewCommitDelta, Error> {
         let range_commits = match self.current_request(head_oid).await?.commit_count {
             Some(count) => usize::try_from(count)
                 .map_err(|_| Error::Validation { reason: COMMIT_COUNT_INVALID.to_owned() })?,
@@ -582,20 +587,18 @@ impl AdapterSnapshotSource {
                 &control,
             )?;
             drop(lease);
-            git_engine::managed_review_commit_nodes(&root, &request, &control)
+            git_engine::managed_review_commit_nodes_since(
+                &root,
+                &request,
+                &control,
+                from.as_deref(),
+            )
         })
         .await
         .map_err(|_| Error::ReviewRepository {
             reason: ReviewRepositoryRejection::PreparationPanicked,
         })?
     }
-}
-
-fn trusted_first_page_validator(
-    validator: Option<String>,
-    first_page_len: usize,
-) -> Option<String> {
-    validator.filter(|_| first_page_len < DEFAULT_PAGE_SIZE as usize)
 }
 
 impl DeltaSource for AdapterSnapshotSource {
@@ -688,7 +691,6 @@ impl DeltaSource for AdapterSnapshotSource {
                     replace: false,
                 }),
                 ConditionalFetch::Fresh { value, validator } => {
-                    let validator = trusted_first_page_validator(validator, value.items.len());
                     let comments =
                         collect_pages((value.items, value.next_cursor), |cursor| async move {
                             let page = self
@@ -738,13 +740,18 @@ impl DeltaSource for AdapterSnapshotSource {
 
     fn commits_since(
         &self,
-        _from: Option<String>,
+        from: Option<String>,
         head_oid: String,
         base_oid: String,
     ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
         Box::pin(async move {
-            let commits = self.pin_objects(&head_oid, &base_oid).await?;
-            Ok(snapshot_delta(&head_oid, commits, observed_mark(None, None)?, true))
+            let commits = self.pin_objects(from, &head_oid, &base_oid).await?;
+            Ok(snapshot_delta(
+                &head_oid,
+                commits.nodes,
+                observed_mark(None, None)?,
+                commits.replace,
+            ))
         })
     }
 }

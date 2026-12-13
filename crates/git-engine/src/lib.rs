@@ -532,4 +532,4 @@ pub use managed_review::{
     managed_review_repository_bytes, open_managed_review_repository,
 };
 #[cfg(unix)]
-pub use managed_review_commits::managed_review_commit_nodes;
+pub use managed_review_commits::{ManagedReviewCommitDelta, managed_review_commit_nodes_since};

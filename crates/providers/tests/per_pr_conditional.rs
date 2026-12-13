@@ -30,6 +30,8 @@ const ETAG: &str = "\"discussions-v1\"";
 const IF_NONE_MATCH: &str = "if-none-match";
 const MERGE_REQUEST_NUMBER: u64 = 7;
 const SINCE: &str = "2026-12-05T00:00:00Z";
+const ONE_COMMENT_SINCE: &str = "2026-12-09T00:00:00Z";
+const CHANGED_ETAG: &str = "\"discussions-v2\"";
 const FULL: &str = include_str!("fixtures/gitlab/discussions_full.json");
 const MALFORMED: &str = include_str!("fixtures/gitlab/discussions_malformed.json");
 
@@ -296,4 +298,68 @@ fn the_recorded_fixtures_are_populated_json_lists() {
         .map(|body| serde_json::from_str::<Value>(body).unwrap().as_array().unwrap().len())
         .collect();
     assert_eq!(populations, vec![3, 1]);
+}
+
+#[tokio::test]
+async fn unchanged_pr_is_304s_then_one_comment_is_one_delta_page() {
+    let scope = scope();
+    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?per_page=100&page=2>; rel=\"next\"";
+    let transport = ScriptedTransport::new(vec![
+        reply(StatusCode::OK, FULL, &[("etag", ETAG)]),
+        reply(StatusCode::NOT_MODIFIED, "", &[]),
+        reply(StatusCode::OK, FULL, &[("etag", CHANGED_ETAG)]),
+        reply(StatusCode::OK, FULL, &[("etag", ETAG), ("link", next_link)]),
+    ]);
+    let adapter = adapter(&scope, transport.clone());
+    let repository = repository(&scope);
+    let since = Timestamp::parse(ONE_COMMENT_SINCE, "since").unwrap();
+
+    let first = adapter
+        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None, None)
+        .await
+        .unwrap();
+    let ConditionalFetch::Fresh { validator, .. } = first else {
+        panic!("expected a fresh page");
+    };
+    assert_eq!(validator.as_deref(), Some(ETAG));
+
+    let unchanged = adapter
+        .discussions_if_changed(
+            &repository,
+            MERGE_REQUEST_NUMBER,
+            PageCursor::First,
+            Some(&since),
+            validator.as_deref(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(unchanged, ConditionalFetch::NotModified));
+
+    let edited = adapter
+        .discussions_if_changed(
+            &repository,
+            MERGE_REQUEST_NUMBER,
+            PageCursor::First,
+            Some(&since),
+            Some(ETAG),
+        )
+        .await
+        .unwrap();
+    let ConditionalFetch::Fresh { value, validator } = edited else {
+        panic!("expected a fresh page");
+    };
+    assert_eq!(validator.as_deref(), Some(CHANGED_ETAG));
+    assert_eq!(value.items.len(), 1);
+    assert_eq!(value.items[0].id, "bbbb2222");
+
+    let continued = adapter
+        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None, None)
+        .await
+        .unwrap();
+    let ConditionalFetch::Fresh { value, validator } = continued else {
+        panic!("expected a fresh page");
+    };
+    assert!(value.next.is_some());
+    assert_eq!(validator, None);
+    assert_eq!(transport.request_header(1, IF_NONE_MATCH).as_deref(), Some(ETAG));
 }

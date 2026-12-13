@@ -607,6 +607,9 @@ async fn serve_listener(
         Err(std::env::VarError::NotPresent) => DAEMON_READY_LINE.to_vec(),
         Err(std::env::VarError::NotUnicode(_)) => return Err(owned_runtime::lifecycle(invalid())),
     };
+    if stop.checkpoint().await? {
+        return Ok(());
+    }
     runtime.published()?;
     output.write_all(&ready_line).map_err(|error| owned_runtime::io("ready", error))?;
     output.flush().map_err(|error| owned_runtime::io("ready", error))?;

@@ -22,6 +22,22 @@ impl OwnerChannel {
             .map_err(|error| io("owner_nonblocking", error.into()))?;
         Ok(Self(AsyncFd::new(input).map_err(|error| io("watch_owner", error))?))
     }
+    pub fn ended_now(&self) -> Result<bool> {
+        loop {
+            match rustix::io::read(self.0.get_ref(), &mut [0; 1]) {
+                Ok(0) => return Ok(true),
+                Ok(_) => {
+                    return Err(io(
+                        "owner_unexpected_input",
+                        std::io::ErrorKind::InvalidData.into(),
+                    ));
+                }
+                Err(rustix::io::Errno::INTR) => {}
+                Err(rustix::io::Errno::AGAIN) => return Ok(false),
+                Err(error) => return Err(io("owner_read", error.into())),
+            }
+        }
+    }
     pub async fn ended(&self) -> Result<()> {
         loop {
             let mut ready = self.0.readable().await.map_err(|error| io("owner_readable", error))?;
@@ -74,6 +90,11 @@ impl Stop {
         }
     }
     pub async fn checkpoint(&mut self) -> Result<bool> {
+        if let Some(owner) = &self.owner
+            && owner.ended_now()?
+        {
+            return Ok(true);
+        }
         tokio::select! {
             biased;
             result = self.ended() => { result?; Ok(true) },

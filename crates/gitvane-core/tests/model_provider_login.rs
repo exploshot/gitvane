@@ -1,6 +1,7 @@
 use gitvane_core::model_providers::{
-    allowed_login_url, automatic_login_url, cli_search_paths, cli_search_paths_without_shell,
-    login_environment, login_path_from_discovery, printed_login_url,
+    LoginOutput, allowed_login_url, automatic_login_url, classify_login_output, cli_search_paths,
+    cli_search_paths_without_shell, login_environment, login_path_from_discovery,
+    printed_login_url,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use shared_types::account_registry::AccountToolKind;
@@ -142,4 +143,25 @@ fn resolved_login_program_survives_shell_discovery_failure() {
         login_path_from_discovery(Path::new("/bin/sh"), Err(Error::ModelProviderLoginFailed)),
         Err(Error::ModelProviderLoginFailed)
     ));
+}
+
+#[test]
+fn codex_loopback_login_server_line_does_not_force_terminal_fallback() {
+    let url = "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback";
+    let output = format!("Starting local login server on http://localhost:1455.\nOpen {url}\n");
+    assert_eq!(
+        classify_login_output(AccountToolKind::Codex, &output),
+        LoginOutput::Open(url.to_owned())
+    );
+    assert_eq!(
+        classify_login_output(
+            AccountToolKind::Codex,
+            "Starting local login server on http://localhost:1455.\n"
+        ),
+        LoginOutput::Pending
+    );
+    assert_eq!(
+        classify_login_output(AccountToolKind::Codex, "visit https://evil.example/x"),
+        LoginOutput::Untrusted
+    );
 }

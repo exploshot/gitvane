@@ -311,8 +311,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'splitter_paint', 1),
     ('gitvane-gpui', 'selection_check', 11),
 )
-TOOLS_CI_TEST_COUNT = 894
-TOOLS_CI_TEST_DIGEST = 'c49d96f92569d7b7b3ef91fd22761d17f7d358a0ca78f7892136086beeb8ef8f'
+TOOLS_CI_TEST_COUNT = 895
+TOOLS_CI_TEST_DIGEST = '48583f8e55fb46fbfb3e7976aefed4022dd2abe41fe4118aa47fb9454444ab69'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

@@ -80,7 +80,7 @@ TE_GATE_LOCK_WAIT ?= 0
 export TE_GATE_LOCK_WAIT
 override GATE_CARGO_JOBS := $(call read-dagger-var,GATE_CARGO_JOBS)
 override GATE_LANES := $(call read-dagger-var,GATE_LANES)
-override digits-only = $(if $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1)))))))))))),,x)
+override digits-only = $(if $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 4,,$(subst 5,,$(subst 6,,$(subst 7,,$(subst 8,,$(subst 9,,$(1))))))))))),,x)
 override positive-integer = $(and $(filter 1,$(words $(1))),$(filter-out 0%,$(1)),$(call digits-only,$(1)))
 override GATE_VERIFY_MINUTES := $(if $(filter command line,$(origin GATE_VERIFY_MINUTES)),$(if $(call positive-integer,$(GATE_VERIFY_MINUTES)),$(GATE_VERIFY_MINUTES),__INVALID_DAGGER_VAR__),$(call read-dagger-var,GATE_VERIFY_MINUTES))
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)

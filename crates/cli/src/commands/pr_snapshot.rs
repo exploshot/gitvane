@@ -43,12 +43,16 @@ const SANDBOXES_REMOVED_LABEL: &str = "review sandboxes removed";
 fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
     let manifest = &status.manifest;
     let status = if status.available_offline { OFFLINE_AVAILABLE } else { OFFLINE_PARTIAL };
-    let retention = if manifest.pinned { PINNED_LABEL } else { CACHED_LABEL };
+    let (retention, retention_at) = if manifest.pinned {
+        (PINNED_LABEL, manifest.pinned_at)
+    } else {
+        (CACHED_LABEL, manifest.opened_at)
+    };
     let mut text = format!(
         "#{} head {} {retention} {} {status}\n",
         manifest.key.number,
         crate::views::sanitize(&manifest.head_oid),
-        manifest.pinned_at
+        retention_at
     );
     for state in &manifest.resources {
         let fetched =

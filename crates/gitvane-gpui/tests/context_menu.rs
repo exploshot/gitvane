@@ -124,6 +124,7 @@ fn tipped_context() -> BranchContext {
             summary: None,
             stack_designation: None,
             source: None,
+            list: None,
         })),
         ..context
     }

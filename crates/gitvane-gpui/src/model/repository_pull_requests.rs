@@ -124,7 +124,7 @@ fn team_scope<'a>(
 fn stacked_on_parents(
     mut row: PullRequestRowView,
     pull_request: &NormalizedPullRequest,
-    siblings: &[NormalizedPullRequest],
+    open_pull_requests: &[NormalizedPullRequest],
     viewer: Option<&str>,
 ) -> PullRequestRowView {
     let parents: Vec<String> = pull_request
@@ -133,10 +133,8 @@ fn stacked_on_parents(
         .as_deref()
         .into_iter()
         .flat_map(|base| {
-            siblings.iter().filter(move |parent| {
-                parent.id != pull_request.id
-                    && parent.state == PrQueryState::Open
-                    && parent.display.head_branch.as_deref() == Some(base)
+            open_pull_requests.iter().filter(move |parent| {
+                parent.id != pull_request.id && parent.display.head_branch.as_deref() == Some(base)
             })
         })
         .filter_map(|parent| parent.author.as_deref())
@@ -484,6 +482,7 @@ pub struct RepositoryPullRequestsModel {
     facet_options: Vec<FacetOption>,
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     open_backfill: bool,
+    open_pull_requests: Vec<NormalizedPullRequest>,
     views: PrSavedViews,
     viewers: HashMap<String, String>,
     viewer_teams: HashMap<String, ViewerTeams>,
@@ -955,7 +954,11 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn selected_review_target(&self) -> Option<ReviewTarget> {
-        self.selected_row().map(ReviewTarget::from_row)
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        let target = ReviewTarget::from_row(view.row(self.selected?)?);
+        Some(target.in_list(view.visible(&self.filter)))
     }
 
     pub fn syncing(&self) -> bool {
@@ -1013,7 +1016,7 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| {
                 linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
-                    .map(|row| stacked_on_parents(row, item, &page.items, viewer))
+                    .map(|row| stacked_on_parents(row, item, &self.open_pull_requests, viewer))
             })
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
@@ -1111,6 +1114,7 @@ impl RepositoryPullRequestsModel {
         self.sync_wanted = false;
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.repository = None;
+            self.open_pull_requests.clear();
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
@@ -1206,6 +1210,7 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
+        self.open_pull_requests.clone_from(&linked.open_pull_requests);
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(view))
     }
@@ -1221,7 +1226,7 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| {
                 linked_row(item, &linked.repository, viewer, &scope, &origin, kind, now_seconds)
-                    .map(|row| stacked_on_parents(row, item, &linked.page.items, viewer))
+                    .map(|row| stacked_on_parents(row, item, &linked.open_pull_requests, viewer))
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(LinkedView {
@@ -1372,7 +1377,7 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| {
                 linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
-                    .map(|row| stacked_on_parents(row, item, &page.items, viewer))
+                    .map(|row| stacked_on_parents(row, item, &self.open_pull_requests, viewer))
             })
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;

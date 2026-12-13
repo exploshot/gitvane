@@ -141,8 +141,10 @@ mod working_tree;
 mod worktree_health;
 mod worktree_modal;
 
+use std::collections::BTreeMap;
 use std::fmt::Display;
 
+use crate::copy;
 use chrono::TimeZone;
 use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
@@ -239,7 +241,7 @@ pub use dependency_insights::{
     DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
     DependencyOriginView, DependencyRowView, DependencySelection, DependencySettled,
     DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand, StatusNote,
-    ecosystem_tone, read_omission, severity_style,
+    ecosystem_tone, read_notices, read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
@@ -556,6 +558,14 @@ fn invalid(reason: &str) -> shared_errors::Error {
     shared_errors::Error::Validation { reason: reason.to_owned() }
 }
 
+fn watch_summary(failure: &DashboardFailure) -> &'static str {
+    if failure.code == shared_errors::Error::DashboardStatusMemoPoisoned.code() {
+        copy::STATUS_MEMO_FAILED
+    } else {
+        copy::WATCH_FAILED
+    }
+}
+
 fn failure_text(failure: &DashboardFailure) -> String {
     format!("{}: {}", failure.code, failure.detail)
 }
@@ -567,7 +577,7 @@ pub struct DashboardModel {
     pub refreshing: bool,
     pub checking: bool,
     pub recent_failure: Option<String>,
-    pub watch_failure: Option<String>,
+    pub watch_failures: BTreeMap<String, (&'static str, String)>,
     pub rows_loaded: bool,
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,
@@ -584,7 +594,7 @@ impl DashboardModel {
             refreshing: false,
             checking: false,
             recent_failure: None,
-            watch_failure: None,
+            watch_failures: BTreeMap::new(),
             rows_loaded: false,
             empty: Some(EmptyReason::Loading),
             total_rows: 0,
@@ -623,7 +633,13 @@ impl DashboardModel {
             refreshing: snapshot.refreshing,
             checking: snapshot.checking(),
             recent_failure: snapshot.recent_failure.as_ref().map(failure_text),
-            watch_failure: snapshot.watch_failure.as_ref().map(failure_text),
+            watch_failures: snapshot
+                .watch_failures
+                .iter()
+                .map(|(source, failure)| {
+                    (source.clone(), (watch_summary(failure), failure_text(failure)))
+                })
+                .collect(),
             rows_loaded: queue_settled && has_local_rows,
             empty: selection.empty,
             total_rows: selection.total,

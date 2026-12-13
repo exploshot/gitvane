@@ -8,8 +8,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::SCROLLBAR_OVERLAY_SELECTOR;
 use gitvane_gpui::model::{
     AccountViews, CiInsightsBody, PullRequestRowView, PullRequestStateFilter,
-    RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewVerdict,
-    SEARCH_WALK_MAX_PAGES, body_block, ci_unavailable_line, sync_outcome, verdict_block,
+    RepositoryOfflineMarks, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewBucket,
+    ReviewVerdict, SEARCH_WALK_MAX_PAGES, body_block, ci_unavailable_line, sync_outcome,
+    verdict_block,
 };
 use gitvane_gpui::organisms::pull_request_browser;
 use gpui::{
@@ -19,7 +20,8 @@ use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
 use shared_types::pr_query::PrQuery;
 use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
-    PrCacheFreshness, PrPageResponse, PrSyncStatus, PrSyncSummary,
+    PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus, PrSyncSummary,
+    PullRequestReviewerDisplay, PullRequestReviewerDisplayKind, PullRequestReviewerDisplayState,
 };
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewOrigin};
 use shared_types::team_membership::PrTeamMembershipStatus;
@@ -50,6 +52,12 @@ const FLAKE_PERCENT: u32 = 25;
 const EXPECTED_ROWS: usize = 2;
 const FIRST_KEY: u64 = 7;
 const NEXT_PAGE_BASE: i32 = 100;
+const PARENT_NUMBER: i32 = 500;
+const PARENT_BRANCH: &str = "parent-branch";
+const PARENT_AUTHOR: &str = "parent-author";
+const REREQUESTED_REVIEWER: &str = "reviewer";
+const BLOCKING_REVIEWER: &str = "blocker";
+const REVIEW_REQUIRED_QUERY: &str = "review:required";
 const REJECTED_NUMBERS: [i32; 2] = [0, -3];
 
 fn next_not_linked(reason: NotLinkedReason) -> Option<NotLinkedReason> {
@@ -113,6 +121,7 @@ fn linked(truncated: bool, stale: bool) -> RepositoryPullRequests {
             provider_account_id: "account".to_owned(),
             needs_fact_refresh: false,
         },
+        open_pull_requests: Vec::new(),
         local: LocalListing::Listed(Vec::new()),
     }))
 }
@@ -524,5 +533,74 @@ fn saved_views_resolve_the_repo_term_against_the_open_repository_without_message
         chips
             .iter()
             .all(|chip| ![OTHER_VIEW, MIXED_VIEW, OTHER_ID_VIEW].contains(&chip.name.as_str()))
+    );
+}
+
+#[test]
+fn stacked_on_resolves_a_parent_that_is_not_on_the_loaded_page() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    let mut parent = pull_request(PARENT_NUMBER, false);
+    parent.display.head_branch = Some(PARENT_BRANCH.to_owned());
+    parent.author = Some(PARENT_AUTHOR.to_owned());
+    listing.open_pull_requests = vec![parent];
+    listing.page.items[0].display.base_branch = Some(PARENT_BRANCH.to_owned());
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    let row = view.row(FIRST_KEY).expect("stacked row");
+    assert_eq!(row.facts.stacked_on, vec![PARENT_AUTHOR.to_owned()]);
+}
+
+#[test]
+fn a_re_requested_review_after_changes_requested_is_review_required() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    listing.page.items[0].review_decision = Some(PrReviewDecision::ChangesRequested);
+    listing.page.items[0].display.reviewers = Some(vec![PullRequestReviewerDisplay {
+        kind: Some(PullRequestReviewerDisplayKind::User),
+        login: REREQUESTED_REVIEWER.to_owned(),
+        avatar_url: None,
+        state: Some(PullRequestReviewerDisplayState::Requested),
+    }]);
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    model.set_query(REVIEW_REQUIRED_QUERY.to_owned());
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    assert_eq!(view.row(FIRST_KEY).expect("re-requested row").facts.review, ReviewBucket::Required);
+    assert_eq!(view.visible(model.filter()).len(), 1);
+
+    let RepositoryPullRequests::Linked(mut blocked) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    blocked.page.items[0].review_decision = Some(PrReviewDecision::ChangesRequested);
+    blocked.page.items[0].display.reviewers = Some(vec![
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: BLOCKING_REVIEWER.to_owned(),
+            avatar_url: None,
+            state: Some(PullRequestReviewerDisplayState::ChangesRequested),
+        },
+        PullRequestReviewerDisplay {
+            kind: Some(PullRequestReviewerDisplayKind::User),
+            login: REREQUESTED_REVIEWER.to_owned(),
+            avatar_url: None,
+            state: Some(PullRequestReviewerDisplayState::Requested),
+        },
+    ]);
+    let mut blocked_model = RepositoryPullRequestsModel::default();
+    load(&mut blocked_model, &RepositoryPullRequests::Linked(blocked));
+    let Some(RepositoryPullRequestsBody::Linked(blocked_view)) = blocked_model.body() else {
+        panic!("linked body");
+    };
+    assert_eq!(
+        blocked_view.row(FIRST_KEY).expect("blocked row").facts.review,
+        ReviewBucket::Changes
     );
 }

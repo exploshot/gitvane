@@ -361,6 +361,7 @@ impl PullRequestRuntime {
                 summary: None,
                 stack_designation: None,
                 source: None,
+                list: None,
             })
         })
     }

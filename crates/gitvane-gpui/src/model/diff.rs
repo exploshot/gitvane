@@ -895,6 +895,7 @@ impl DiffModel {
     }
 
     pub fn reset(&mut self) {
+        self.tokens.clear();
         self.clear(DiffStatus::Idle);
     }
 
@@ -922,23 +923,17 @@ impl DiffModel {
         self.gate.begin()
     }
 
-    pub fn apply(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
-        self.apply_shared(
-            generation,
-            outcome.map(|files| files.into_iter().map(Arc::new).collect()),
-        )
-    }
-
-    pub fn apply_shared(
+    pub fn apply(
         &mut self,
         generation: u64,
-        outcome: Result<Vec<Arc<DiffFile>>>,
+        outcome: Result<Vec<impl Into<Arc<DiffFile>>>>,
     ) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
         }
         match outcome {
             Ok(files) => {
+                let files: Vec<Arc<DiffFile>> = files.into_iter().map(Into::into).collect();
                 self.images = files
                     .iter()
                     .flat_map(|file| blob_oids(file))
@@ -1156,8 +1151,9 @@ impl DiffModel {
     }
 
     fn reflow(&mut self) {
-        let files = self.files.clone();
+        let files = std::mem::take(&mut self.files);
         let rows = self.laid_out(&files);
+        self.files = files;
         self.set_rows(rows);
         self.refresh_marked();
     }

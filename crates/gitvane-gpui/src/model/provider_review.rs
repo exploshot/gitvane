@@ -68,7 +68,6 @@ fn thread_write_unavailable() -> Error {
 const CHECK_BAR_MIN_PERCENT: f32 = 4.0;
 const REVIEW_ISSUE_KEY_LIMIT: usize = 5;
 const REVIEW_ISSUE_MENU_LIMIT: usize = 50;
-const DIRECTORY_SEPARATOR: char = '/';
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ReviewSideTab {
@@ -364,7 +363,11 @@ pub struct ReviewTarget {
     pub summary: Option<Arc<ReviewSummary>>,
     pub stack_designation: Option<String>,
     pub source: Option<Arc<PullRequestRowView>>,
+    pub list: Option<Arc<ReviewList>>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewList(Vec<ReviewTarget>);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ReviewKey {
@@ -404,7 +407,35 @@ impl ReviewTarget {
             summary: row.detail.summary.clone(),
             stack_designation: row.detail.stack_designation.clone(),
             source: Some(Arc::new(row.clone())),
+            list: None,
         }
+    }
+
+    pub fn in_list<'a>(mut self, rows: impl IntoIterator<Item = &'a PullRequestRowView>) -> Self {
+        let mut seen = HashSet::new();
+        let targets: Vec<Self> = rows
+            .into_iter()
+            .map(Self::from_row)
+            .filter(|target| seen.insert(target.key()))
+            .collect();
+        self.list = (targets.len() > 1).then(|| Arc::new(ReviewList(targets)));
+        self
+    }
+
+    fn list_index(&self) -> Option<usize> {
+        let key = self.key();
+        self.list.as_ref()?.0.iter().position(|entry| entry.key() == key)
+    }
+
+    pub fn list_position(&self) -> Option<(usize, usize)> {
+        Some((self.list_index()? + 1, self.list.as_ref()?.0.len()))
+    }
+
+    pub fn list_neighbour(&self, step: isize) -> Option<Self> {
+        let index = self.list_index()?.checked_add_signed(step)?;
+        let mut next = self.list.as_ref()?.0.get(index)?.clone();
+        next.list.clone_from(&self.list);
+        Some(next)
     }
 
     pub fn repository(&self) -> Result<ProviderRepository> {
@@ -1380,23 +1411,22 @@ impl ProviderReviewModel {
             return Ok(None);
         };
         self.selected = Some(index);
-        let cached = match self.parsed.get(&file.path) {
-            Some(parsed) => Ok(parsed),
-            None => diff_file(file).map(|parsed| {
-                let parsed = Arc::new(parsed);
-                self.parsed.admit(file.path.clone(), Arc::clone(&parsed));
-                parsed
-            }),
-        };
-        let converted = match cached {
-            Ok(converted) => converted,
-            Err(error) => {
-                self.diff.reset();
-                return Err(error);
-            }
+        let converted = match self.parsed.get(&file.path) {
+            Some(parsed) => parsed,
+            None => match diff_file(file) {
+                Ok(parsed) => {
+                    let parsed = Arc::new(parsed);
+                    self.parsed.admit(file.path.clone(), Arc::clone(&parsed));
+                    parsed
+                }
+                Err(error) => {
+                    self.diff.reset();
+                    return Err(error);
+                }
+            },
         };
         let generation = self.diff.begin(&file.path);
-        Ok(Some(self.diff.apply_shared(generation, Ok(vec![converted]))))
+        Ok(Some(self.diff.apply(generation, Ok(vec![converted]))))
     }
 
     pub fn local_diff_request(&self) -> Option<(String, String, String, Option<String>)> {
@@ -1986,8 +2016,9 @@ fn review_rows(
     hotspots: &HashMap<String, u32>,
     unresolved: &HashMap<String, usize>,
 ) -> Result<Vec<ReviewRow>> {
-    let reviewed_directories = reviewed_by_directory(files, marks);
-    tree.rows(collapsed)
+    let is_reviewed =
+        |index: usize| files.get(index).is_some_and(|file| marks.is_reviewed(&file.path));
+    tree.rows(collapsed, is_reviewed)
         .into_iter()
         .map(|row| match row {
             DetailRow::File { index, depth, label } => {
@@ -1995,34 +2026,16 @@ fn review_rows(
                     reason: copy::REVIEW_FILE_INDEX_INVALID.to_owned(),
                 })?;
                 let file = files.get(index);
-                let reviewed = file.is_some_and(|file| marks.is_reviewed(&file.path));
+                let reviewed = is_reviewed(index);
                 let hotspot = file.and_then(|file| hotspots.get(&file.path)).copied();
                 let unresolved = file.and_then(|file| unresolved.get(&file.path)).copied();
                 Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
             }
-            DetailRow::Directory { path, label, depth, files: total, collapsed } => {
-                let reviewed =
-                    reviewed_directories.get(path.as_str()).copied().ok_or_else(|| {
-                        Error::Validation { reason: copy::REVIEW_DIRECTORY_UNKNOWN.to_owned() }
-                    })?;
-                Ok(ReviewRow::Directory { path, label, depth, files: total, reviewed, collapsed })
+            DetailRow::Directory { path, label, depth, files, reviewed, collapsed } => {
+                Ok(ReviewRow::Directory { path, label, depth, files, reviewed, collapsed })
             }
         })
         .collect()
-}
-
-fn reviewed_by_directory<'a>(
-    files: &'a [ProviderChangedFile],
-    marks: &ReviewMarks,
-) -> HashMap<&'a str, usize> {
-    let mut counts = HashMap::new();
-    for file in files {
-        let reviewed = usize::from(marks.is_reviewed(&file.path));
-        for (at, _) in file.path.match_indices(DIRECTORY_SEPARATOR) {
-            *counts.entry(&file.path[..at]).or_insert(0) += reviewed;
-        }
-    }
-    counts
 }
 
 fn query_state(state: ProviderRequestState) -> PrQueryState {

@@ -11,6 +11,8 @@ const LINE_COMMENT: &str = "//";
 const BLOCK_COMMENT_OPEN: &str = "/*";
 const BLOCK_COMMENT_CLOSE: &str = "*/";
 const CONFIG_COMMENT: char = '#';
+const REGEX_LEAD_CHARS: &str = "(,=:[!&|?{};+-*%<>~^";
+const REGEX_LEAD_WORDS: [&str; 3] = ["return", "typeof", "case"];
 const BACKSLASH: char = '\\';
 const DOUBLE_QUOTE: char = '"';
 const SINGLE_QUOTE: char = '\'';
@@ -19,11 +21,13 @@ const SLASH: char = '/';
 const NUMBER_SUFFIX_LEADS: [char; 3] = ['u', 'i', 'f'];
 const NUMBER_SUFFIX_WIDTHS: [&str; 6] = ["8", "16", "32", "64", "128", "size"];
 
-const EXTENSIONS: [(&str, SyntaxLanguage); 11] = [
+const EXTENSIONS: [(&str, SyntaxLanguage); 13] = [
     ("ts", SyntaxLanguage::JavaScript),
     ("mts", SyntaxLanguage::JavaScript),
     ("cts", SyntaxLanguage::JavaScript),
+    ("tsx", SyntaxLanguage::JavaScript),
     ("js", SyntaxLanguage::JavaScript),
+    ("jsx", SyntaxLanguage::JavaScript),
     ("mjs", SyntaxLanguage::JavaScript),
     ("cjs", SyntaxLanguage::JavaScript),
     ("rs", SyntaxLanguage::Rust),
@@ -86,6 +90,16 @@ const JAVASCRIPT_KEYWORDS: &[&str] = &[
     "void",
     "while",
     "yield",
+    "abstract",
+    "any",
+    "boolean",
+    "declare",
+    "keyof",
+    "namespace",
+    "never",
+    "number",
+    "string",
+    "unknown",
 ];
 const RUST_KEYWORDS: &[&str] = &[
     "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
@@ -284,6 +298,13 @@ fn starts_comment(text: &str, at: usize, language: SyntaxLanguage, character: ch
     language == SyntaxLanguage::Config && character == CONFIG_COMMENT && after_space
 }
 
+fn starts_regex(text: &str, at: usize) -> bool {
+    let before = text[..at].trim_end();
+    let word = before.rsplit(|c: char| !c.is_alphanumeric() && c != '_').next();
+    before.chars().next_back().is_none_or(|lead| REGEX_LEAD_CHARS.contains(lead))
+        || word.is_some_and(|word| REGEX_LEAD_WORDS.contains(&word))
+}
+
 pub fn syntax_ranges(text: &str, language: SyntaxLanguage) -> Vec<SyntaxRange> {
     if text.len() > LINE_BYTES_LIMIT {
         return Vec::new();
@@ -302,7 +323,11 @@ pub fn syntax_ranges(text: &str, language: SyntaxLanguage) -> Vec<SyntaxRange> {
         let rest = &text[cursor..];
         let blocked = language.is_code()
             && (rest.starts_with(BLOCK_COMMENT_OPEN) || rest.starts_with(BLOCK_COMMENT_CLOSE));
-        if blocked || (language == SyntaxLanguage::JavaScript && character == SLASH) {
+        if blocked
+            || (language == SyntaxLanguage::JavaScript
+                && character == SLASH
+                && starts_regex(text, cursor))
+        {
             return Vec::new();
         }
         if opens_string(language, character) {

@@ -1032,7 +1032,7 @@ impl RepositoryView {
                     view.update(cx, |view, cx| {
                         let page = outcome.map(|(page, baseline)| {
                             if let Some(baseline) = baseline {
-                                view.history_worktrees = baseline;
+                                view.adopt_history_baseline(generation, baseline, cx);
                             }
                             page
                         });
@@ -1043,6 +1043,22 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    fn adopt_history_baseline(
+        &mut self,
+        generation: u64,
+        baseline: Listing<Vec<Worktree>>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.graph.admits(generation) {
+            return;
+        }
+        if baseline.listed().is_some() {
+            self.history_worktrees = baseline;
+        } else if let Some(error) = baseline.failure().filter(|error| !is_superseded(error)) {
+            self.report_operation_error(copy::WORKTREES_LOAD_FAILED, error, cx);
+        }
     }
 
     fn drop_retired_rows(&mut self, cx: &mut Context<Self>) {

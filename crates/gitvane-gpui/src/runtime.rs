@@ -554,37 +554,6 @@ async fn read_listing<T: Send + 'static>(
     Listing::from_read(read_retried(session, path, operation, extract).await)
 }
 
-async fn indexed_graph_page(
-    session: Arc<DashboardSession>,
-    path: PathBuf,
-    request: PageRequest,
-    clock: Option<StartupClock>,
-) -> Result<GraphPage> {
-    let read = |operation: ReadOperation| {
-        let name = operation.command_name();
-        let loading = session.load(path.clone(), operation);
-        async move {
-            let result = loading.await;
-            if let Some(clock) = clock {
-                clock.emit_read(name);
-            }
-            result
-        }
-    };
-    let page = index_page(
-        &read,
-        request.cursor.as_ref(),
-        request.limit,
-        request.pinned_sha.as_deref(),
-        request.seed_filter.as_ref(),
-    )
-    .await;
-    if let Some(clock) = clock {
-        clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
-    }
-    page
-}
-
 async fn read_worktree_listing(
     session: &Arc<DashboardSession>,
     path: &Path,
@@ -2700,16 +2669,6 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
-    pub fn graph_page(
-        &self,
-        path: PathBuf,
-        request: PageRequest,
-        clock: Option<StartupClock>,
-    ) -> RuntimeFuture<GraphPage> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, indexed_graph_page(session, path, request, clock))
-    }
-
     pub fn graph_page_with_baseline(
         &self,
         path: PathBuf,
@@ -2722,7 +2681,28 @@ impl RepositoryRuntime {
                 None => Some(read_worktree_listing(&session, &path).await),
                 Some(_) => None,
             };
-            let page = indexed_graph_page(session, path, request, clock).await?;
+            let read = |operation: ReadOperation| {
+                let name = operation.command_name();
+                let loading = session.load(path.clone(), operation);
+                async move {
+                    let result = loading.await;
+                    if let Some(clock) = clock {
+                        clock.emit_read(name);
+                    }
+                    result
+                }
+            };
+            let page = index_page(
+                &read,
+                request.cursor.as_ref(),
+                request.limit,
+                request.pinned_sha.as_deref(),
+                request.seed_filter.as_ref(),
+            )
+            .await?;
+            if let Some(clock) = clock {
+                clock.emit_read(GRAPH_PAGE_DONE_OPERATION);
+            }
             Ok((page, baseline))
         })
     }

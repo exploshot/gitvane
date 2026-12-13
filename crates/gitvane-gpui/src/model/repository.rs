@@ -358,8 +358,7 @@ fn worktree_heads(worktrees: &Listing<Vec<Worktree>>) -> Vec<(&str, &str)> {
 impl Listing<Vec<Worktree>> {
     pub fn heads_differ_from(&self, built_from: &Self) -> bool {
         self.listed().is_some()
-            && built_from.listed().is_some()
-            && worktree_heads(self) != worktree_heads(built_from)
+            && (built_from.listed().is_none() || worktree_heads(self) != worktree_heads(built_from))
     }
 }
 

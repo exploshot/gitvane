@@ -86,6 +86,10 @@ fn snapshot(path: &Path) -> Result<ObjectStamps> {
     Ok(ObjectStamps { objects: objects_stamp, pack: pack_stamp, fanout, pack_files })
 }
 
+pub(super) fn recorded_bytes(path: &Path) -> Result<Option<u64>> {
+    Ok(records().lock().map_err(storage)?.get(path).map(|record| record.bytes))
+}
+
 pub(super) fn measure(
     root: &ManagedReviewRoot,
     path: &Path,

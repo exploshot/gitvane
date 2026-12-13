@@ -86,6 +86,7 @@ struct PreparedManagedRepository {
     root: git_engine::ManagedReviewRoot,
     request: git_engine::ManagedReviewRequest,
     lease: git_engine::ManagedReviewLease,
+    sandbox_bytes: u64,
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -664,10 +665,14 @@ async fn publish(
                 })
             }
             PreparedRepository::Managed(managed) => {
-                let PreparedManagedRepository { root, request, lease } = *managed;
+                let PreparedManagedRepository { root, request, lease, sandbox_bytes } = *managed;
                 let _lease = lease;
                 git_engine::managed_review::with_managed_review_repository(
-                    &root, &request, false, analyze,
+                    &root,
+                    &request,
+                    false,
+                    sandbox_bytes,
+                    analyze,
                 )
             }
         }
@@ -741,6 +746,7 @@ async fn prepare_repository(
         git_engine::ManagedReviewRoot,
         git_engine::ManagedReviewRequest,
         git_engine::ManagedReviewLease,
+        u64,
     ),
     Error,
 > {
@@ -758,15 +764,20 @@ async fn prepare_repository(
         tokio::task::spawn_blocking(move || git_engine::ManagedReviewRoot::open(&app_data_dir))
             .await
             .map_err(|_| interrupted())??;
+    let quota_bytes = crate::snapshot_quota::offline_quota_bytes(store)?;
     let find_root = root.clone();
     let find_request = request.clone();
     let existing = tokio::task::spawn_blocking(move || {
-        git_engine::managed_review::find_managed_review_repository(&find_root, &find_request)
+        git_engine::managed_review::find_managed_review_repository(
+            &find_root,
+            &find_request,
+            quota_bytes,
+        )
     })
     .await
     .map_err(|_| interrupted())??;
     if let Some(lease) = existing {
-        return Ok((root, request, lease));
+        return Ok((root, request, lease, quota_bytes));
     }
     let login = target.account.login.as_deref().ok_or(Error::ReviewRepository {
         reason: ReviewRepositoryRejection::CredentialUnavailable,
@@ -776,9 +787,7 @@ async fn prepare_repository(
     let prepare_request = request.clone();
     let prepare_cancellation = cancellation.cloned();
     let protected = crate::snapshot_quota::pinned_review_keys(store).await?;
-    let settings_store = Arc::clone(store);
     let lease = tokio::task::spawn_blocking(move || {
-        let quota_bytes = crate::snapshot_quota::offline_quota_bytes(&settings_store)?;
         let control = match prepare_cancellation {
             Some(cancellation) => {
                 git_engine::ManagedReviewControl::with_checkpoint(Arc::new(move || {
@@ -798,18 +807,20 @@ async fn prepare_repository(
     })
     .await
     .map_err(|_| interrupted())??;
-    Ok((root, request, lease))
+    Ok((root, request, lease, quota_bytes))
 }
 
 async fn mark_analyzed(
     root: git_engine::ManagedReviewRoot,
     request: git_engine::ManagedReviewRequest,
+    sandbox_bytes: u64,
 ) -> Result<(), Error> {
     tokio::task::spawn_blocking(move || {
         git_engine::managed_review::with_managed_review_repository(
             &root,
             &request,
             true,
+            sandbox_bytes,
             |_| Ok(()),
         )
     })
@@ -1017,13 +1028,14 @@ pub async fn start_review_analysis(
             }))
         }
         (ReviewInventorySelection::Provider, _) => {
-            let (root, request, lease) =
+            let (root, request, lease, sandbox_bytes) =
                 prepare_repository(app_data_dir, store, &target, &scope, &connection, cancellation)
                     .await?;
             PreparedRepository::Managed(Box::new(PreparedManagedRepository {
                 root,
                 request,
                 lease,
+                sandbox_bytes,
             }))
         }
         (ReviewInventorySelection::Local, None) => {
@@ -1061,9 +1073,9 @@ pub async fn start_review_analysis(
         checkpoint(cancellation)?;
         match repository {
             PreparedRepository::Managed(managed) => {
-                let PreparedManagedRepository { root, request, lease } = *managed;
+                let PreparedManagedRepository { root, request, lease, sandbox_bytes } = *managed;
                 drop(lease);
-                mark_analyzed(root, request).await?;
+                mark_analyzed(root, request, sandbox_bytes).await?;
             }
             PreparedRepository::Linked(_) => {}
         }
@@ -1072,7 +1084,7 @@ pub async fn start_review_analysis(
     }
     let mark_managed = match &repository {
         PreparedRepository::Managed(managed) => {
-            Some((managed.root.clone(), managed.request.clone()))
+            Some((managed.root.clone(), managed.request.clone(), managed.sandbox_bytes))
         }
         PreparedRepository::Linked(_) => None,
     };
@@ -1093,8 +1105,8 @@ pub async fn start_review_analysis(
         repository,
     )
     .await?;
-    if let Some((root, request)) = mark_managed {
-        mark_analyzed(root, request).await?;
+    if let Some((root, request, sandbox_bytes)) = mark_managed {
+        mark_analyzed(root, request, sandbox_bytes).await?;
     }
     checkpoint(cancellation)?;
     let manifest =

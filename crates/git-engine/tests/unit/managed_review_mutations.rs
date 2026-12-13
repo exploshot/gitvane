@@ -240,3 +240,16 @@ fn released_exclusive_root_lock_is_free_while_a_forked_descriptor_survives() {
 fn released_shared_root_lock_is_free_while_a_forked_descriptor_survives() {
     assert_release_survives_inherited_descriptor(Lock::acquire_shared);
 }
+
+#[test]
+fn reservation_charges_the_target_size_plus_its_growth_share() {
+    let fixture = Fixture::new();
+    File::create(fixture.path.join("grown"))
+        .unwrap()
+        .set_len(TEST_BUDGET_BYTES / MAX_ACTIVE_PREPARATIONS as u64 + 1)
+        .unwrap();
+    assert!(matches!(
+        storage::reserve(&fixture.root, &fixture.request.key, &BTreeSet::new(), TEST_BUDGET_BYTES),
+        Err(Error::ReviewRepository { reason: Rejection::PinnedQuotaExceeded })
+    ));
+}

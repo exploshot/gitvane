@@ -109,8 +109,15 @@ pub fn managed_review_request(
 }
 
 pub enum ReviewFileRepository {
-    Linked { admission: Box<RepositoryAdmission>, scope: Arc<RepositoryScope> },
-    Managed { root: git_engine::ManagedReviewRoot, request: git_engine::ManagedReviewRequest },
+    Linked {
+        admission: Box<RepositoryAdmission>,
+        scope: Arc<RepositoryScope>,
+    },
+    Managed {
+        root: git_engine::ManagedReviewRoot,
+        request: git_engine::ManagedReviewRequest,
+        sandbox_bytes: u64,
+    },
 }
 
 fn unavailable_linked_repository(error: &Error) -> bool {
@@ -229,7 +236,8 @@ pub async fn resolve_review_file_repository(
         u64::try_from(pull_request.number).map_err(|_| invalid(REVIEW_NUMBER_OUT_OF_RANGE))?;
     let request = managed_review_request(&identity, &scope.base_oid, &scope.head_oid, number)?;
     let root = git_engine::ManagedReviewRoot::open(app_data_dir)?;
-    Ok(Some(ReviewFileRepository::Managed { root, request }))
+    let sandbox_bytes = crate::snapshot_quota::offline_quota_bytes(store)?;
+    Ok(Some(ReviewFileRepository::Managed { root, request, sandbox_bytes }))
 }
 
 pub async fn get_review_file_diff_for_review(
@@ -304,11 +312,12 @@ pub async fn get_review_file_diff_for_review(
                 Ok(diff)
             })
         }
-        ReviewFileRepository::Managed { root, request } => {
+        ReviewFileRepository::Managed { root, request, sandbox_bytes } => {
             git_engine::managed_review::with_managed_review_repository(
                 &root,
                 &request,
                 false,
+                sandbox_bytes,
                 |path| {
                     let path =
                         path.to_str().ok_or_else(|| invalid(REVIEW_REPOSITORY_UNAVAILABLE))?;

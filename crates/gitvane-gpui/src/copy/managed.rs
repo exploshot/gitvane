@@ -248,23 +248,26 @@ pub fn agent_backend_detail(
     }
 }
 
-const BYTE_UNITS: [&str; 4] = ["KiB", "MiB", "GiB", "TiB"];
+const BYTE_LABEL: &str = "B";
+const BYTE_UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
+const LARGEST_BYTE_UNIT: &str = "TiB";
 const BYTE_UNIT_STEP: u128 = 1024;
+const BYTE_DECIMAL_SCALE: f64 = 10.0;
 
 fn scaled_bytes(bytes: u128) -> String {
     if bytes < BYTE_UNIT_STEP {
-        return format!("{bytes} B");
+        return format!("{bytes} {BYTE_LABEL}");
     }
+    let step = BYTE_UNIT_STEP as f64;
     let mut value = bytes as f64;
-    let mut scaled = String::new();
     for unit in BYTE_UNITS {
-        value /= BYTE_UNIT_STEP as f64;
-        scaled = format!("{value:.1} {unit}");
-        if value < BYTE_UNIT_STEP as f64 {
-            break;
+        value /= step;
+        let rounded = (value * BYTE_DECIMAL_SCALE).round() / BYTE_DECIMAL_SCALE;
+        if rounded < step {
+            return format!("{rounded:.1} {unit}");
         }
     }
-    scaled
+    format!("{:.1} {LARGEST_BYTE_UNIT}", value / step)
 }
 
 pub fn snapshot_usage_detail(usage: &PullRequestSnapshotUsage) -> String {

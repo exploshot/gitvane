@@ -149,7 +149,8 @@ pub(super) fn reserve(
     protected: &BTreeSet<ManagedReviewKey>,
     quota_bytes: u64,
 ) -> Result<()> {
-    let mut charged = 0u64;
+    let share = quota_bytes / MAX_ACTIVE_PREPARATIONS as u64;
+    let mut charged = share;
     let mut repositories = 1;
     let mut preparations = 1;
     let mut candidates = Vec::new();
@@ -185,6 +186,9 @@ pub(super) fn reserve(
             let path = host_path.join(&name);
             contained(root, &path, &directory)?;
             if key == *target {
+                charged = charged
+                    .checked_add(usage(&directory)?.bytes)
+                    .ok_or_else(|| budget(Budget::DiskBytes))?;
                 continue;
             }
             repositories += 1;
@@ -192,15 +196,15 @@ pub(super) fn reserve(
                 return Err(budget(Budget::RepositoryCount));
             }
             let Some(lock) = Lock::try_acquire(&directory)? else {
-                let stage_name = format!("{name}{STAGING_SUFFIX}");
-                let mut reservation = usage(&directory)?.bytes;
-                if exists(&host, &stage_name)? {
+                let preparing = exists(&host, &format!("{name}{STAGING_SUFFIX}"))?;
+                if preparing {
                     preparations += 1;
-                    let stage = child_directory(&host, &stage_name, false)?;
-                    reservation = reservation
-                        .checked_add(usage(&stage)?.bytes)
-                        .ok_or_else(|| budget(Budget::DiskBytes))?;
                 }
+                let reservation = match usage_cache::recorded_bytes(&path)? {
+                    Some(recorded) if preparing => recorded.max(share),
+                    Some(recorded) => recorded,
+                    None => share,
+                };
                 charged =
                     charged.checked_add(reservation).ok_or_else(|| budget(Budget::DiskBytes))?;
                 if !protected.contains(&key) {

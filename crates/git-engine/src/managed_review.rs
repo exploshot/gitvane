@@ -874,6 +874,7 @@ fn lease(
 pub fn find_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
+    sandbox_bytes: u64,
 ) -> Result<Option<ManagedReviewLease>> {
     request.kind()?;
     {
@@ -888,7 +889,7 @@ pub fn find_managed_review_repository(
             return Ok(None);
         }
     }
-    match open_managed_review_repository(root, request) {
+    match open_managed_review_repository(root, request, sandbox_bytes) {
         Ok(lease) => Ok(Some(lease)),
         Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => Ok(None),
         Err(error) => Err(error),
@@ -898,8 +899,13 @@ pub fn find_managed_review_repository(
 pub fn open_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
+    sandbox_bytes: u64,
 ) -> Result<ManagedReviewLease> {
-    open_managed_review_repository_controlled(root, request, &ManagedReviewControl::new())
+    open_managed_review_repository_controlled(
+        root,
+        request,
+        &ManagedReviewControl::new().with_sandbox_quota(sandbox_bytes),
+    )
 }
 
 pub fn open_managed_review_repository_controlled(
@@ -917,13 +923,14 @@ pub fn with_managed_review_repository<T>(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
     successful_analysis: bool,
+    sandbox_bytes: u64,
     operation: impl FnOnce(&Path) -> Result<T>,
 ) -> Result<T> {
     with_managed_review_repository_controlled(
         root,
         request,
         successful_analysis,
-        &ManagedReviewControl::new(),
+        &ManagedReviewControl::new().with_sandbox_quota(sandbox_bytes),
         operation,
     )
 }

@@ -4,7 +4,6 @@ use std::time::SystemTime;
 const ACTIVITY_LEASE_FILE: &str = "gitvane-analysis-lease";
 const LAST_ANALYSIS_FILE: &str = "gitvane-last-analysis";
 const MAX_ROOT_ENTRIES: usize = MAX_SANDBOX_REPOSITORIES * MAX_LOCATOR_DEPTH;
-const _: () = assert!(STAGING_RESERVATION_BYTES <= MAX_SANDBOX_BYTES);
 
 struct Candidate {
     host: OwnedFd,
@@ -144,13 +143,18 @@ pub(super) fn remove(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result
     Ok(true)
 }
 
+pub(super) fn preparation_share(quota_bytes: u64) -> u64 {
+    quota_bytes / (MAX_ACTIVE_PREPARATIONS as u64 + 1)
+}
+
 pub(super) fn reserve(
     root: &ManagedReviewRoot,
     target: &ManagedReviewKey,
     protected: &BTreeSet<ManagedReviewKey>,
     quota_bytes: u64,
 ) -> Result<()> {
-    let mut charged = STAGING_RESERVATION_BYTES;
+    let share = preparation_share(quota_bytes);
+    let mut charged = share;
     let mut repositories = 1;
     let mut preparations = 1;
     let mut candidates = Vec::new();
@@ -193,16 +197,13 @@ pub(super) fn reserve(
                 return Err(budget(Budget::RepositoryCount));
             }
             let Some(lock) = Lock::try_acquire(&directory)? else {
-                let active = exists(&host, &format!("{name}{STAGING_SUFFIX}"))?;
-                if active {
+                let preparing = exists(&host, &format!("{name}{STAGING_SUFFIX}"))?;
+                if preparing {
                     preparations += 1;
                 }
-                let reservation =
-                    if active { STAGING_RESERVATION_BYTES } else { MAX_REPOSITORY_BYTES };
-                charged =
-                    charged.checked_add(reservation).ok_or_else(|| budget(Budget::DiskBytes))?;
+                charged = charged.checked_add(share).ok_or_else(|| budget(Budget::DiskBytes))?;
                 if !protected.contains(&key) {
-                    unpinned_fixed_bytes += reservation;
+                    unpinned_fixed_bytes += share;
                     unpinned_fixed_count += 1;
                 }
                 continue;
@@ -242,7 +243,7 @@ pub(super) fn reserve(
     for candidate in candidates {
         if charged <= quota_bytes
             && repositories <= MAX_SANDBOX_REPOSITORIES
-            && candidate.bytes <= MAX_REPOSITORY_BYTES
+            && candidate.bytes <= share
         {
             continue;
         }

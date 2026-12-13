@@ -17,7 +17,7 @@ use crate::element_ids::{
 use crate::model::{
     CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxConflictView, PreviewPanelView,
     PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsAction, ReviewTarget, control_block, initials, state_pill,
+    RepositoryPullRequestsAction, control_block, initials, state_pill,
 };
 use crate::molecules::{
     assignee_stack, control_button, empty_state, outbox_conflict_row, pull_request_action_bar,
@@ -99,9 +99,7 @@ fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -
                     IconButtonKind::Compact,
                     press(action_click(
                         on_action,
-                        RepositoryPullRequestsAction::bar(PullRequestBarAction::OpenInBrowser(
-                            ReviewTarget::from_row(row),
-                        )),
+                        RepositoryPullRequestsAction::bar(PullRequestBarAction::OpenInBrowser),
                     )),
                 ))
                 .children(state.map(|pill| badge(pill.label, pill.tone)))

@@ -34,6 +34,10 @@ name = "issue_text"
 path = "tests/issue_text.rs"
 
 [[test]]
+name = "ci_status_icon"
+path = "tests/ci_status_icon.rs"
+
+[[test]]
 name = "selection_check"
 path = "tests/selection_check.rs"
 

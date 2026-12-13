@@ -8,7 +8,9 @@ use gpui::{
 
 use shared_types::pr_query::PrQueryState;
 
-use crate::atoms::{AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text};
+use crate::atoms::{
+    AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_icon,
+};
 use crate::copy;
 use crate::element_ids::{
     pull_request_author_id, pull_request_ci_id, pull_request_row_id, pull_request_row_selector,
@@ -27,16 +29,7 @@ fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
     Some(icon(name, color))
 }
 
-fn ci_icon(tone: BadgeTone) -> IconName {
-    match tone {
-        BadgeTone::Success => IconName::CircleCheck,
-        BadgeTone::Danger => IconName::CircleX,
-        BadgeTone::Info => IconName::LoaderCircle,
-        _ => IconName::Clock,
-    }
-}
-
-pub fn ci_pill(key: &str, ci: &RowCi) -> Stateful<Div> {
+pub fn ci_status(key: &str, ci: &RowCi) -> Stateful<Div> {
     let color = ci.tone.color();
     div()
         .id(pull_request_ci_id(key))
@@ -45,7 +38,7 @@ pub fn ci_pill(key: &str, ci: &RowCi) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap_1()
-        .child(icon(ci_icon(ci.tone), color))
+        .child(status_icon(ci.status, color))
         .child(meta_text(ci.pill.label.clone()).text_color(rgb(color)))
 }
 
@@ -113,7 +106,7 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
         label_badges(row.detail.labels.as_deref(), theme::REPO_PR_ROW_LABELS_MAX)
             .map(IntoElement::into_any_element),
     );
-    items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
+    items.extend(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci).into_any_element()));
     items.extend(
         row.detail
             .change
@@ -137,7 +130,7 @@ fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> V
             .shows_repository
             .then(|| meta_text(row.repository.clone()).min_w_0().truncate().into_any_element()),
     );
-    items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
+    items.extend(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci).into_any_element()));
     items.extend(
         row.detail
             .change

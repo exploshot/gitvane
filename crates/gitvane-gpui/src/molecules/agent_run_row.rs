@@ -4,8 +4,7 @@ use shared_types::agent_run_metrics::RunProgress;
 use shared_types::{AgentRun, RunState};
 
 use crate::atoms::{
-    BadgeTone, IconName, IconSize, badge, hover_reveal, icon_sized, muted_text, press, pressable,
-    progress_bar,
+    StatusKind, badge, hover_reveal, muted_text, press, pressable, progress_bar, status_icon,
 };
 use crate::element_ids::agent_run_row_id;
 use crate::model::{RunGroup, run_kind_label, run_state_label, run_state_tone, run_title};
@@ -14,16 +13,12 @@ use gpui_base::v_flex;
 
 const ROW_GROUP: &str = "agent-run-row";
 
-fn state_icon(state: RunState) -> IconName {
+fn state_kind(state: RunState) -> StatusKind {
     match RunGroup::of(state) {
-        RunGroup::NeedsYou => IconName::TriangleAlert,
-        RunGroup::Active => IconName::LoaderCircle,
-        RunGroup::Queued => IconName::Clock,
-        RunGroup::Finished => match run_state_tone(state) {
-            BadgeTone::Success => IconName::CircleCheck,
-            BadgeTone::Danger => IconName::CircleX,
-            _ => IconName::CircleDot,
-        },
+        RunGroup::NeedsYou => StatusKind::Attention,
+        RunGroup::Active => StatusKind::Running,
+        RunGroup::Queued => StatusKind::Pending,
+        RunGroup::Finished => StatusKind::of_tone(run_state_tone(state)),
     }
 }
 
@@ -37,7 +32,7 @@ fn leading_icon(state: RunState) -> Div {
         .size(px(theme::AGENT_RUN_ICON_BOX_PX))
         .radius_md()
         .bg(rgba((color << 8) | theme::AGENT_TONE_WASH_ALPHA))
-        .child(icon_sized(state_icon(state), IconSize::Status, color))
+        .child(status_icon(state_kind(state), color))
 }
 
 pub fn agent_run_row(

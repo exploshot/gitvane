@@ -21,7 +21,7 @@ use shared_types::pull_request_ipc::{
 };
 use store::team_organizations;
 
-use crate::atoms::{AvatarSource, BadgeTone};
+use crate::atoms::{AvatarSource, BadgeTone, StatusKind};
 use crate::copy;
 use crate::model::TooltipCard;
 use crate::model::link_references;
@@ -253,6 +253,16 @@ pub(super) fn ci_tone(rollup: &str) -> BadgeTone {
     }
 }
 
+pub fn ci_status_kind(rollup: &str) -> StatusKind {
+    match ci_state(&rollup.to_lowercase()) {
+        CiState::Success => StatusKind::Success,
+        CiState::Failure => StatusKind::Failure,
+        CiState::Running => StatusKind::Running,
+        CiState::Pending => StatusKind::Pending,
+        CiState::Neutral | CiState::Unknown => StatusKind::Neutral,
+    }
+}
+
 fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     let title = TooltipCard::titled(rollup.clone());
     let card = match counts {
@@ -262,7 +272,13 @@ fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
             .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string()),
         None => title,
     };
-    RowCi { tone: ci_tone(&rollup), pill: ci_pill(rollup), card, counts }
+    RowCi {
+        tone: ci_tone(&rollup),
+        status: ci_status_kind(&rollup),
+        pill: ci_pill(rollup),
+        card,
+        counts,
+    }
 }
 
 fn label_color(color: &str) -> Option<u32> {
@@ -434,6 +450,7 @@ pub struct LabelView {
 pub struct RowCi {
     pub pill: PillView,
     pub tone: BadgeTone,
+    pub status: StatusKind,
     pub card: TooltipCard,
     pub counts: Option<CiCounts>,
 }

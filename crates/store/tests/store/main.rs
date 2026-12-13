@@ -75,9 +75,6 @@ mod multiplan_goal_migration;
 mod multiplan_revisions;
 #[path = "../outbox.rs"]
 mod outbox;
-#[cfg(unix)]
-#[path = "../owned_remote_data.rs"]
-mod owned_remote_data;
 #[path = "../ownership_gaps_cache.rs"]
 mod ownership_gaps_cache;
 #[path = "../pinned_range_allocation.rs"]

@@ -17,6 +17,7 @@ use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
 };
 use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -839,6 +840,15 @@ pub fn cli_gate(
         (None, _) => None,
     };
     CliGate { enabled: installed == Some(true), status: label }
+}
+
+pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> {
+    vec![row(
+        copy::SNAPSHOT_USAGE_ID,
+        copy::SNAPSHOT_USAGE_TITLE,
+        copy::snapshot_usage_detail(usage),
+        Vec::new(),
+    )]
 }
 
 pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {

@@ -46,6 +46,7 @@ use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
     ModelBusy, RepositoryTarget, SavedSession, SettingsDestination, SettingsModel, SettingsPage,
     SettingsState, agent_status_rows, appearance_draft, category_group, live_effect, page_group,
+    snapshot_usage_rows,
 };
 use crate::molecules::{
     ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
@@ -60,6 +61,7 @@ use crate::organisms::{
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry, TAB_OWNER_CONTEXT};
 use crate::theme;
 use shared_types::durable::KeyboardSettings;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 const SETTINGS_EVENTS_CLOSED: &str = "the settings event receiver closed";
 
@@ -161,6 +163,8 @@ pub struct SettingsView {
     outcome: Vec<ManagedRow>,
     agent_status: Option<AgentSettingsStatus>,
     agent_status_loading: bool,
+    snapshot_usage: Option<PullRequestSnapshotUsage>,
+    snapshot_usage_loading: bool,
     saved_tabs: Option<SavedSession>,
     accounts: accounts::AccountsState,
     engine: engine::EngineState,
@@ -205,6 +209,8 @@ impl SettingsView {
             outcome: Vec::new(),
             agent_status: None,
             agent_status_loading: false,
+            snapshot_usage: None,
+            snapshot_usage_loading: false,
             saved_tabs: None,
             accounts: accounts::AccountsState::default(),
             engine: engine::EngineState::default(),
@@ -221,6 +227,7 @@ impl SettingsView {
         self.backend = Some(backend);
         self.load_signing(cx);
         self.load_agent_status(cx);
+        self.load_snapshot_usage(cx);
     }
 
     fn load_signing(&mut self, cx: &mut Context<Self>) {
@@ -340,6 +347,49 @@ impl SettingsView {
                         MessageKind::SettingsFailed,
                         None,
                         copy::AGENT_STATUS_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn load_snapshot_usage(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.snapshot_usage_loading
+            || self.model.page().selected != Some(SettingCategory::Performance)
+        {
+            return;
+        }
+        self.snapshot_usage_loading = true;
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let loading = backend.snapshot_usage();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_SNAPSHOT_USAGE, loading, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.snapshot_usage_loading = false;
+                match outcome {
+                    Ok(usage) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::SNAPSHOT_USAGE_LOAD_GROUP, cx)
+                        });
+                        view.snapshot_usage = Some(usage);
+                        cx.notify();
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::SNAPSHOT_USAGE_LOAD_GROUP,
+                        MessageKind::SettingsFailed,
+                        None,
+                        copy::SNAPSHOT_USAGE_LOAD_FAILED,
                         error.to_string(),
                         cx,
                     ),
@@ -1141,8 +1191,12 @@ impl SettingsView {
     fn change_model(&mut self, change: impl FnOnce(&mut SettingsModel), cx: &mut Context<Self>) {
         let before = self.model.page().selected;
         change(&mut self.model);
-        if self.model.page().selected != before || self.agent_status.is_none() {
+        let category_changed = self.model.page().selected != before;
+        if category_changed || self.agent_status.is_none() {
             self.load_agent_status(cx);
+        }
+        if category_changed {
+            self.load_snapshot_usage(cx);
         }
     }
 
@@ -1390,6 +1444,26 @@ impl SettingsView {
         })
     }
 
+    fn snapshot_usage_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.model.page().selected != Some(SettingCategory::Performance) {
+            return None;
+        }
+        self.snapshot_usage.as_ref().map(|usage| {
+            settings_group(
+                copy::SETTINGS_GROUP_OFFLINE_STORAGE,
+                None,
+                None,
+                Self::managed_rows(
+                    &snapshot_usage_rows(usage),
+                    &[],
+                    &ModelBusy::default(),
+                    None,
+                    cx,
+                ),
+            )
+        })
+    }
+
     pub fn live_effect(&self) -> Result<Vec<EffectCard>> {
         live_effect(&EffectInputs {
             model: &self.model,
@@ -1537,6 +1611,7 @@ impl SettingsView {
                         .chain(signing)
                         .chain(effective)
                         .chain(self.agent_status_group(cx).map(IntoElement::into_any_element))
+                        .chain(self.snapshot_usage_group(cx).map(IntoElement::into_any_element))
                         .chain(preview)
                         .chain(self.danger_zone(cx)),
                 )

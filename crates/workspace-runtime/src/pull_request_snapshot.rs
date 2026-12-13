@@ -665,13 +665,14 @@ pub async fn sync_pull_request_snapshot_reporting(
         Some(page) => fetch_files_page(store, source, &manifest, page, &mut walk, sink).await?,
         None => (manifest, None),
     };
+    let skipping = !walk.stored.is_empty();
     let (manifest, files_next) = fetch_files_until(
         store,
         source,
         manifest,
         files_next,
         &mut walk,
-        |seen| Ok(priority()?.covered_by(seen)),
+        |seen| Ok(!skipping && priority()?.covered_by(seen)),
         sink,
     )
     .await?;

@@ -36,8 +36,12 @@ pub const REVIEW_LIST_SYNC_FAILED: &str = "Could not check pull requests for upd
 pub fn review_list_item_name(number: u64) -> String {
     format!("#{number}")
 }
+pub const REVIEW_SYNC_NOTICE_MISSED_ONE: &str = "1 pull request sync notice was missed";
 pub fn review_sync_notices_missed(count: u64) -> String {
-    format!("{count} pull request sync notices were missed")
+    match count {
+        1 => REVIEW_SYNC_NOTICE_MISSED_ONE.to_owned(),
+        count => format!("{count} pull request sync notices were missed"),
+    }
 }
 pub const REVIEW_SYNC_FAULT: &str = "Pull request cache maintenance failed";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";

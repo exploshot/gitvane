@@ -4,6 +4,7 @@ const OPTIMIZED_TEST_JOB_PEAK_MEMORY_BUDGET_BYTES = 2 * GIB
 const RELEASE_LTO_JOB_PEAK_MEMORY_BUDGET_BYTES = 4 * GIB
 const MAX_CONCURRENT_RUST_TESTS = 8
 const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB
+const MIN_CARGO_JOBS_PER_LANE = 3
 const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = -1
@@ -62,8 +63,13 @@ export function sizeGate(
     const throughput = jobs * activeRustLanes
     const bestThroughput = best === undefined ? 0 : best.cargoJobs
       * concurrentCargoLanes(laneNames.slice(0, best.laneConcurrency), cargoLaneNames)
-    if (throughput > bestThroughput
-      || (throughput === bestThroughput && best !== undefined && activeLanes > best.laneConcurrency)) {
+    const meetsJobFloor = jobs >= MIN_CARGO_JOBS_PER_LANE
+    const bestMeetsJobFloor = best !== undefined && best.cargoJobs >= MIN_CARGO_JOBS_PER_LANE
+    const preferred = meetsJobFloor !== bestMeetsJobFloor
+      ? meetsJobFloor
+      : throughput > bestThroughput
+        || (throughput === bestThroughput && best !== undefined && activeLanes > best.laneConcurrency)
+    if (preferred) {
       best = { cargoJobs: jobs, laneConcurrency: activeLanes }
     }
   }

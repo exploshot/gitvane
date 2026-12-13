@@ -7,6 +7,8 @@ pub const DIFF_STATS_CACHE_CAPACITY: usize = 64;
 const DIFF_STATS_CACHE_ENTRY_LOST: &str = "diff stats cache entry vanished under lock";
 const DIFF_STATS_CACHE_POISONED: &str = "diff stats cache lock is poisoned";
 
+type CacheEntries = VecDeque<(ImmutableTarget, Vec<DiffFileStats>)>;
+
 #[derive(Clone, PartialEq, Eq)]
 struct ImmutableTarget {
     repository: String,
@@ -30,7 +32,7 @@ impl ImmutableTarget {
 
 #[derive(Clone, Default)]
 pub struct DiffStatsCache {
-    entries: Arc<Mutex<VecDeque<(ImmutableTarget, Vec<DiffFileStats>)>>>,
+    entries: Arc<Mutex<CacheEntries>>,
 }
 
 impl DiffStatsCache {
@@ -72,9 +74,7 @@ impl DiffStatsCache {
         Ok(Some(stats))
     }
 
-    fn lock(
-        &self,
-    ) -> Result<MutexGuard<'_, VecDeque<(ImmutableTarget, Vec<DiffFileStats>)>>, Error> {
+    fn lock(&self) -> Result<MutexGuard<'_, CacheEntries>, Error> {
         self.entries.lock().map_err(|_| Error::Ipc { detail: DIFF_STATS_CACHE_POISONED.to_owned() })
     }
 }

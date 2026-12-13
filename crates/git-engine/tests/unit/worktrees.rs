@@ -305,6 +305,7 @@ fn bulk_worktree_states_propagates_linked_metadata_race_without_row_error() {
                 std::os::unix::fs::symlink(&parked, &linked).expect("alias linked checkout");
                 Ok(())
             },
+            &|| Ok(()),
         );
         assert!(matches!(raced, Err(Error::RepositoryMetadataChanged { .. })));
         std::fs::remove_file(&linked).expect("remove alias");
@@ -313,6 +314,7 @@ fn bulk_worktree_states_propagates_linked_metadata_race_without_row_error() {
             checkout.to_str().expect("checkout path"),
             &paths,
             |_| Ok(()),
+            &|| Ok(()),
         )?;
         assert_eq!(restored.len(), registered_population);
         assert!(restored[0].state.is_some());

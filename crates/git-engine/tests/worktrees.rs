@@ -5330,7 +5330,10 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
         repo_path(&fixture).to_owned(),
         fixture.path.join("unregistered").to_string_lossy().into_owned(),
     ];
-    let states = git_engine::get_worktree_states_with_hook(repo_path(&fixture), &paths, |_| Ok(()))
+    let states =
+        git_engine::get_worktree_states_with_hook(repo_path(&fixture), &paths, |_| Ok(()), &|| {
+            Ok(())
+        })
         .expect("batch read must succeed");
     assert_population_and_count(states.len(), paths.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD);
     for (requested, entry) in paths.iter().zip(&states) {
@@ -5349,6 +5352,7 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
         repo_path(&fixture),
         &[FEATURE_WORKTREE_PATH.to_owned()],
         |_| Ok(()),
+        &|| Ok(()),
     )
     .expect("relative registered worktree state must load");
     assert_eq!(relative.len(), 1);
@@ -5373,7 +5377,7 @@ fn batch_worktree_states_match_individual_reads_and_reject_unregistered_paths() 
 fn batch_worktree_state_requests_reject_duplicate_and_oversized_path_sets() {
     let duplicate_paths = vec!["/repo/worktree".to_owned(), "/repo/worktree".to_owned()];
     let duplicate_error =
-        git_engine::get_worktree_states_with_hook("", &duplicate_paths, |_| Ok(()))
+        git_engine::get_worktree_states_with_hook("", &duplicate_paths, |_| Ok(()), &|| Ok(()))
             .expect_err("duplicate worktree paths must be rejected");
     assert!(matches!(duplicate_error, shared_errors::Error::Validation { .. }));
 
@@ -5383,7 +5387,7 @@ fn batch_worktree_state_requests_reject_duplicate_and_oversized_path_sets() {
     assert!(oversized_paths.len() >= 2, "expected multiple requested paths");
     assert!(oversized_paths.len() > git_engine::MAX_WORKTREE_STATE_PATHS);
     let oversized_error =
-        git_engine::get_worktree_states_with_hook("", &oversized_paths, |_| Ok(()))
+        git_engine::get_worktree_states_with_hook("", &oversized_paths, |_| Ok(()), &|| Ok(()))
             .expect_err("oversized worktree path batches must be rejected");
     assert!(matches!(oversized_error, shared_errors::Error::Validation { .. }));
 }
@@ -5421,7 +5425,10 @@ fn batch_states_include_multiple_linked_worktrees_once_each() {
     let paths = vec![first.worktree.path, second.worktree.path];
     let registered_population = fixture.repo.worktrees().expect("worktrees must enumerate").len();
     assert_eq!(registered_population, paths.len());
-    let states = git_engine::get_worktree_states_with_hook(repo_path(&fixture), &paths, |_| Ok(()))
+    let states =
+        git_engine::get_worktree_states_with_hook(repo_path(&fixture), &paths, |_| Ok(()), &|| {
+            Ok(())
+        })
         .expect("batch read must succeed");
     assert_eq!(states.len(), registered_population);
     for (requested, read) in paths.iter().zip(&states) {
@@ -5443,7 +5450,10 @@ fn batch_states_refuse_unregistered_paths_without_filesystem_reasons() {
         present.to_str().expect("present path").to_owned(),
     ];
     assert_eq!(paths.len(), 2);
-    let reads = git_engine::get_worktree_states_with_hook(repo_path(&fixture), &paths, |_| Ok(()))
+    let reads =
+        git_engine::get_worktree_states_with_hook(repo_path(&fixture), &paths, |_| Ok(()), &|| {
+            Ok(())
+        })
         .expect("unknown paths have typed read results");
     assert_eq!(reads.len(), paths.len());
     for read in &reads {

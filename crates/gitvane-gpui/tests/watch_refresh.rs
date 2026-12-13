@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use gitvane_gpui::copy::HISTORY_LOAD_FAILED;
+use gitvane_gpui::copy::{HISTORY_LOAD_FAILED, JOB_LOADING_REPOSITORY};
 use gitvane_gpui::element_ids::{
     GRAPH_LIST_SELECTOR, commit_ref_chip_selector, commit_row_selector,
 };
@@ -14,7 +14,7 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
-use gitvane_gpui::theme::COMMIT_ROW_HEIGHT_PX;
+use gitvane_gpui::theme::{COMMIT_ROW_HEIGHT_PX, WATCH_REFRESH_MAX_WAIT};
 use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
 use gpui::{
     AppContext, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
@@ -32,6 +32,7 @@ mod support;
 
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
+const SETTLE_POLLS: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const HISTORY_COMMITS: usize = 80;
 const PAGE_COMMITS: usize = DEFAULT_GRAPH_PAGE_SIZE as usize;
@@ -202,6 +203,23 @@ impl Mounted<'_> {
         })
     }
 
+    fn repository_load_jobs(&mut self) -> (usize, usize) {
+        self.dashboard.read_with(&*self.cx, |dashboard, cx| {
+            let jobs = dashboard.jobs().read(cx);
+            let active = jobs
+                .running()
+                .chain(jobs.queued())
+                .filter(|job| job.label.as_ref() == JOB_LOADING_REPOSITORY)
+                .count();
+            let finished = jobs
+                .finished()
+                .iter()
+                .filter(|job| job.label.as_ref() == JOB_LOADING_REPOSITORY)
+                .count();
+            (active, finished)
+        })
+    }
+
     fn failed_jobs(&mut self) -> usize {
         self.dashboard.read_with(&*self.cx, |dashboard, cx| {
             dashboard
@@ -338,6 +356,28 @@ fn mount<'a>(
         "repository never became ready",
     );
     mounted
+}
+
+#[test]
+fn opening_a_repository_loads_it_once() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.wait_until(
+        |mounted| {
+            let (active, finished) = mounted.repository_load_jobs();
+            active == 0 && finished > 0
+        },
+        "opening load never finished",
+    );
+    for _ in 0..SETTLE_POLLS {
+        sleep(WATCH_REFRESH_MAX_WAIT);
+        mounted.redraw();
+    }
+    let (active, finished) = mounted.repository_load_jobs();
+    let loads = active + finished;
+    assert_eq!(loads, 1);
 }
 
 #[test]

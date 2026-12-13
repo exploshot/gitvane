@@ -3198,6 +3198,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.cache.pin",
         "pr.cache.unpin",
         "pr.cache.evict",
+        "pr.cache.sync",
         "pr.outbox-flush",
         "pr.outbox-retry",
         "pr.outbox-discard",
@@ -3275,6 +3276,8 @@ fn initialize_and_list_match_the_clap_tree() {
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
     }
+    let list_sync = actual.iter().find(|tool| tool["name"] == "pr.sync").unwrap();
+    assert!(list_sync["inputSchema"]["properties"]["number"].is_null());
     for advertised in [
         "repo.identity",
         "repo.state",

@@ -351,14 +351,14 @@ async fn list_update_queues_delta_only_for_cached_pr() {
 
     assert_eq!(queued, 1);
     assert_eq!(repeated, 0);
-    assert_eq!(
+    assert!(matches!(
         events.recv().await.expect("queued event"),
-        SyncEvent::DeltaQueued(key(&repository, CACHED_NUMBER))
-    );
-    assert_eq!(
+        SyncEvent::DeltaQueued(queued) if queued == key(&repository, CACHED_NUMBER)
+    ));
+    assert!(matches!(
         events.recv().await.expect("provider event"),
         SyncEvent::ProviderState(ProviderState::RateLimited)
-    );
+    ));
     assert!(events.try_recv().is_err());
 }
 
@@ -399,9 +399,9 @@ async fn factory_error_emits_failed_and_the_next_queued_key_still_runs() {
 
     assert_eq!(queued, 2);
     match next_terminal(&mut events).await {
-        SyncEvent::Failed { key: failed, reason } => {
+        SyncEvent::Failed { key: failed, error } => {
             assert_eq!(failed, key(&repository, FAILING_NUMBER));
-            assert!(reason.contains(FACTORY_FAILURE));
+            assert!(error.to_string().contains(FACTORY_FAILURE));
         }
         other => panic!("expected the factory failure first, got {other:?}"),
     }

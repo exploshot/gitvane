@@ -251,6 +251,7 @@ pub async fn evict_snapshot(
     }
     let CollectedFootprints { footprints, sandboxes, .. } =
         collect_footprints(store, app_data_dir).await?;
+    let number = key.number;
     let target = footprints.iter().find(|footprint| footprint.key == key).ok_or_else(|| {
         Error::RecordNotFound {
             table: store::PULL_REQUEST_SNAPSHOT_TABLE,
@@ -270,6 +271,9 @@ pub async fn evict_snapshot(
     };
     let applied =
         apply_eviction(store, app_data_dir, &footprints, &sandboxes, planned, u64::MAX).await?;
+    if applied.snapshots.is_empty() {
+        return Err(Error::SnapshotPinned { number });
+    }
     Ok(eviction_report(&applied))
 }
 

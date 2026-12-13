@@ -112,8 +112,6 @@ pub enum PrCommand {
     },
     #[command(about = SYNC_ABOUT)]
     Sync {
-        #[arg(help = "Pull request number; omit to refresh the pull request list")]
-        number: Option<u64>,
         #[command(flatten)]
         token: TokenArgs,
     },
@@ -293,6 +291,13 @@ pub enum PrCacheCommand {
     Evict {
         #[arg(help = "Pull request number; omit to enforce the offline budget")]
         number: Option<u64>,
+    },
+    #[command(about = "Refresh one pull request snapshot, or every pinned snapshot when omitted")]
+    Sync {
+        #[arg(help = "Pull request number; omit to refresh every pinned snapshot")]
+        number: Option<u64>,
+        #[command(flatten)]
+        token: TokenArgs,
     },
     #[command(about = "Show the bytes held by one snapshot, or by every cached snapshot")]
     Usage {
@@ -985,6 +990,10 @@ fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, T
         PrCacheCommand::Ls { number: None } => {
             (PullRequestSnapshotOperation::List, TokenArgs::default())
         }
+        PrCacheCommand::Sync { number, token } => (
+            PullRequestSnapshotOperation::Sync { number: *number, open_reviews: Vec::new() },
+            token.clone(),
+        ),
         PrCacheCommand::Evict { number } => (
             PullRequestSnapshotOperation::Evict { number: *number, open_reviews: Vec::new() },
             TokenArgs::default(),
@@ -997,10 +1006,6 @@ fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, T
 
 fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperation, TokenArgs)> {
     match command {
-        PrCommand::Sync { number: Some(number), token } => Some((
-            PullRequestSnapshotOperation::Sync { number: Some(*number), open_reviews: Vec::new() },
-            token.clone(),
-        )),
         PrCommand::Cache { command } => Some(cache_operation(command)),
         PrCommand::OutboxRetry { pull_request_id, idempotency_key } => Some((
             PullRequestSnapshotOperation::OutboxRetry {
@@ -1086,7 +1091,7 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let result = linked.show(&sql, id).await?;
             Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
         }
-        PrCommand::Sync { number: None, token } => {
+        PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;
             let connection =
                 linked.connect(token.provider_token(&linked.profile)?, SpendCaller::Cli)?;

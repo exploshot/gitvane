@@ -1339,3 +1339,22 @@ fn an_oversized_remembered_feedback_email_is_refused_not_dropped() {
     assert!(refused.is_err());
     assert!(!form.has_remembered_email());
 }
+
+#[test]
+fn the_anonymous_choice_survives_a_restart_and_a_sent_draft() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("state");
+    {
+        let store = store::open_app_sql_store(&data_dir).expect("store");
+        workspace_runtime::operational_settings::remember_feedback_identified(&store, true)
+            .expect("saved");
+    }
+    let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
+    let settings =
+        workspace_runtime::operational_settings::app_settings(&reopened).expect("settings");
+    let mut form = FeedbackForm::default();
+    form.set_anonymous(!settings.feedback.identified);
+    assert!(!form.anonymous());
+    form.clear_draft();
+    assert!(!form.anonymous());
+}

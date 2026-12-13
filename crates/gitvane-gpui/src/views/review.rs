@@ -41,8 +41,8 @@ use crate::model::{
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
     SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
-    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name, refused,
-    replay_held, sync_outcome, thread_slot,
+    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, replay_held, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -278,22 +278,40 @@ impl ReviewView {
         }
     }
 
-    fn absorb_files(&mut self, cx: &mut Context<Self>) {
-        let drawable = self.readable_files(0, cx);
-        self.constellation.set_drawable(drawable);
+    fn absorb_files(&mut self, from: usize, cx: &mut Context<Self>) {
+        let generation = self.model.generation();
+        let files = self.model.files_from(from);
+        let reading = cx.background_spawn(async move { read_files(&files) });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let readability = reading.await;
+            let Some(view) = this.upgrade() else { return };
+            view.update(cx, |view, cx| {
+                if let Some((drawable, errors)) =
+                    view.model.settle_readability(generation, readability)
+                {
+                    view.show_readability(from, drawable, errors, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
-    fn absorb_appended_files(&mut self, from: usize, cx: &mut Context<Self>) {
-        let drawable = self.readable_files(from, cx);
-        self.constellation.extend_drawable(drawable);
-    }
-
-    fn readable_files(&self, from: usize, cx: &mut Context<Self>) -> HashSet<String> {
-        let (drawable, errors) = self.model.hunk_readability(from);
+    fn show_readability(
+        &mut self,
+        from: usize,
+        drawable: HashSet<String>,
+        errors: Vec<Error>,
+        cx: &mut Context<Self>,
+    ) {
         for error in errors {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
-        drawable
+        if from == 0 {
+            self.constellation.set_drawable(drawable);
+        } else {
+            self.constellation.extend_drawable(drawable);
+        }
     }
 
     fn report_ci_failure(&mut self, cx: &mut Context<Self>) {
@@ -365,7 +383,7 @@ impl ReviewView {
                         Ok(true) => {
                             view.report_ci_failure(cx);
                             view.select(0, cx);
-                            view.absorb_files(cx);
+                            view.absorb_files(0, cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
                             view.load_events(generation, cx);
@@ -688,19 +706,24 @@ impl ReviewView {
                     batch.extend(page);
                 }
                 let Some(view) = this.upgrade() else { break };
+                let known: HashSet<String> =
+                    view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
+                let prepared =
+                    cx.background_spawn(async move { prepare_files(known, batch) }).await;
                 let (current, failed) = view.update(cx, |view, cx| {
                     let from = view.model.file_count();
-                    let outcome = view.model.append_files(generation, batch);
-                    let current = matches!(outcome, Ok(true));
-                    if current {
-                        view.absorb_appended_files(from, cx);
-                        view.report_files_progress(job, view.model.files_progress(), cx);
-                    }
-                    let failed = match outcome {
-                        Ok(_) => false,
+                    let outcome =
+                        prepared.and_then(|prepared| view.model.append_files(generation, prepared));
+                    let (current, failed) = match outcome {
+                        Ok(Some((drawable, errors))) => {
+                            view.show_readability(from, drawable, errors, cx);
+                            view.report_files_progress(job, view.model.files_progress(), cx);
+                            (true, false)
+                        }
+                        Ok(None) => (false, false),
                         Err(error) => {
                             view.report(copy::REVIEW_FILES_FAILED, &error, cx);
-                            true
+                            (false, true)
                         }
                     };
                     cx.notify();
@@ -812,7 +835,7 @@ impl ReviewView {
             move |view, outcome, cx| {
                 let from = view.model.file_count();
                 match outcome.and_then(|files| view.model.append_local_files(generation, files)) {
-                    Ok(true) => view.absorb_appended_files(from, cx),
+                    Ok(true) => view.absorb_files(from, cx),
                     Ok(false) => {}
                     Err(error)
                         if view.model.admits(generation)

@@ -39,6 +39,7 @@ use crate::copy;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
+use crate::model::diff::ParsedFiles;
 use crate::model::file_tree::{DetailRow, TreePath, tree_rows};
 use crate::model::person_picture::login_picture;
 use crate::model::rebase::short_oid;
@@ -489,6 +490,8 @@ pub struct ProviderReviewModel {
     selected: Option<usize>,
     collapsed: HashSet<String>,
     entries: Vec<FileEntry>,
+    paths: Vec<TreePath>,
+    parsed: ParsedFiles,
     rows: Vec<ReviewRow>,
     diff: DiffModel,
     side_tab: ReviewSideTab,
@@ -549,6 +552,8 @@ impl ProviderReviewModel {
             selected: None,
             collapsed: HashSet::new(),
             entries: Vec::new(),
+            paths: Vec::new(),
+            parsed: ParsedFiles::default(),
             rows: Vec::new(),
             diff,
             side_tab: ReviewSideTab::default(),
@@ -1135,19 +1140,37 @@ impl ProviderReviewModel {
     pub fn append_files(
         &mut self,
         generation: u64,
-        files: Vec<ProviderChangedFile>,
-    ) -> Result<bool> {
+        prepared: PreparedFiles,
+    ) -> Result<Option<(HashSet<String>, Vec<Error>)>> {
         if !self.gate.admits(generation) {
-            return Ok(false);
+            return Ok(None);
         }
-        let mut seen: HashSet<String> = self.files.iter().map(|file| file.path.clone()).collect();
-        let files: Vec<ProviderChangedFile> =
-            files.into_iter().filter(|file| seen.insert(file.path.clone())).collect();
-        self.entries.extend(build_entries(&files)?);
-        self.files.extend(files);
+        self.entries.extend(prepared.entries);
+        self.paths.extend(prepared.paths);
+        self.files.extend(prepared.files);
         self.files_cursor = None;
+        let readable = self.cache_readability(prepared.readability);
         self.rebuild_rows()?;
-        Ok(true)
+        Ok(Some(readable))
+    }
+
+    pub fn settle_readability(
+        &mut self,
+        generation: u64,
+        readability: Readability,
+    ) -> Option<(HashSet<String>, Vec<Error>)> {
+        self.gate.admits(generation).then(|| self.cache_readability(readability))
+    }
+
+    fn cache_readability(&mut self, readability: Readability) -> (HashSet<String>, Vec<Error>) {
+        for (path, file) in readability.parsed {
+            self.parsed.insert(path, file);
+        }
+        (readability.drawable, readability.errors)
+    }
+
+    pub fn files_from(&self, from: usize) -> Vec<ProviderChangedFile> {
+        self.files.iter().skip(from).cloned().collect()
     }
 
     pub fn mark_files_capped(&mut self) {
@@ -1190,6 +1213,7 @@ impl ProviderReviewModel {
             .collect::<Result<Vec<_>>>()?;
         self.local_from = Some(self.files.len());
         self.entries.extend(build_entries(&files)?);
+        self.paths.extend(tree_paths(&files)?);
         self.files.extend(files);
         self.rebuild_rows()?;
         Ok(true)
@@ -1222,21 +1246,6 @@ impl ProviderReviewModel {
     pub fn hunk_lines(&self, path: &str, range: Option<(u32, u32)>) -> Option<Vec<DiffLine>> {
         let file = self.files.iter().find(|file| file.path == path)?;
         diff_file(file).ok().map(|converted| overlapping_lines(&converted, range))
-    }
-
-    pub fn hunk_readability(&self, from: usize) -> (HashSet<String>, Vec<Error>) {
-        let mut drawable = HashSet::new();
-        let mut errors = Vec::new();
-        for file in self.files.iter().skip(from) {
-            match diff_file(file) {
-                Ok(converted) if !converted.hunks.is_empty() => {
-                    drawable.insert(file.path.clone());
-                }
-                Ok(_) => {}
-                Err(error) => errors.push(error),
-            }
-        }
-        (drawable, errors)
     }
 
     pub fn selected_file(&self) -> Option<&ProviderChangedFile> {
@@ -1414,8 +1423,10 @@ impl ProviderReviewModel {
         }
         let collapsed = HashSet::new();
         let entries = build_entries(&detail.files.items)?;
+        let paths = tree_paths(&detail.files.items)?;
         let rows = review_rows(
             &detail.files.items,
+            &paths,
             &entries,
             &collapsed,
             &ReviewMarks::default(),
@@ -1448,6 +1459,8 @@ impl ProviderReviewModel {
         self.marks.clear();
         self.hotspots.clear();
         self.entries = entries;
+        self.paths = paths;
+        self.parsed.clear();
         self.rows = rows;
         self.selected = None;
         self.diff.reset();
@@ -1459,7 +1472,11 @@ impl ProviderReviewModel {
             return Ok(None);
         };
         self.selected = Some(index);
-        let converted = match diff_file(file) {
+        let cached = match self.parsed.take(&file.path) {
+            Some(parsed) => Ok(parsed),
+            None => diff_file(file),
+        };
+        let converted = match cached {
             Ok(converted) => converted,
             Err(error) => {
                 self.diff.reset();
@@ -1543,6 +1560,7 @@ impl ProviderReviewModel {
     fn rebuild_rows(&mut self) -> Result<()> {
         self.rows = review_rows(
             &self.files,
+            &self.paths,
             &self.entries,
             &self.collapsed,
             &self.marks,
@@ -1633,6 +1651,53 @@ pub struct ReviewHeader {
     pub description_expanded: bool,
     pub copied_branch: Option<BranchSide>,
     pub summary: Option<Arc<ReviewSummary>>,
+}
+
+fn tree_paths(files: &[ProviderChangedFile]) -> Result<Vec<TreePath>> {
+    files.iter().map(|file| TreePath::parse(&file.path)).collect()
+}
+
+pub struct Readability {
+    drawable: HashSet<String>,
+    errors: Vec<Error>,
+    parsed: Vec<(String, DiffFile)>,
+}
+
+pub struct PreparedFiles {
+    files: Vec<ProviderChangedFile>,
+    entries: Vec<FileEntry>,
+    paths: Vec<TreePath>,
+    readability: Readability,
+}
+
+pub fn read_files(files: &[ProviderChangedFile]) -> Readability {
+    let mut readability =
+        Readability { drawable: HashSet::new(), errors: Vec::new(), parsed: Vec::new() };
+    for file in files {
+        match diff_file(file) {
+            Ok(converted) if !converted.hunks.is_empty() => {
+                readability.drawable.insert(file.path.clone());
+                readability.parsed.push((file.path.clone(), converted));
+            }
+            Ok(_) => {}
+            Err(error) => readability.errors.push(error),
+        }
+    }
+    readability
+}
+
+pub fn prepare_files(
+    mut known: HashSet<String>,
+    files: Vec<ProviderChangedFile>,
+) -> Result<PreparedFiles> {
+    let files: Vec<ProviderChangedFile> =
+        files.into_iter().filter(|file| known.insert(file.path.clone())).collect();
+    Ok(PreparedFiles {
+        entries: build_entries(&files)?,
+        paths: tree_paths(&files)?,
+        readability: read_files(&files),
+        files,
+    })
 }
 
 fn build_entries(files: &[ProviderChangedFile]) -> Result<Vec<FileEntry>> {
@@ -1929,14 +1994,14 @@ fn check_bar(label: SharedString, span: Duration, longest: Duration) -> Option<C
 
 fn review_rows(
     files: &[ProviderChangedFile],
+    paths: &[TreePath],
     entries: &[FileEntry],
     collapsed: &HashSet<String>,
     marks: &ReviewMarks,
     hotspots: &HashMap<String, u32>,
     unresolved: &HashMap<String, usize>,
 ) -> Result<Vec<ReviewRow>> {
-    let paths = files.iter().map(|file| TreePath::parse(&file.path)).collect::<Result<Vec<_>>>()?;
-    tree_rows(&paths, collapsed)
+    tree_rows(paths, collapsed)
         .into_iter()
         .map(|row| match row {
             DetailRow::File { index, depth, label } => {

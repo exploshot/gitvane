@@ -410,7 +410,7 @@ pub use provider_review::{
     BranchSide, CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability,
     ReviewCheck, ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
     ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
-    patch_download_name,
+    patch_download_name, prepare_files, read_files,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,

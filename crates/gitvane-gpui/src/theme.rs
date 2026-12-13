@@ -729,6 +729,7 @@ pub const REF_ROW_HEAD_BAR_PX: f32 = 2.0;
 pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
 pub const DETAIL_LIST_CHILD_INDEX: usize = 2;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
+pub const REVIEW_PARSED_FILES_CAPACITY: usize = 64;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
 pub const PR_FILTER_POPOVER_WIDTH_PX: f32 = 520.0;

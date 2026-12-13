@@ -79,7 +79,7 @@ fn shared_matcher_matches_preloaded_gui_and_cli_dependency_rows() {
     assert!(base.is_empty());
     assert_eq!(head.len(), rows.len());
     assert!(head.iter().all(|row| row.findings.is_empty()));
-    let comparison = compare_pair(&base, &head).expect("shared comparison");
+    let comparison = compare_pair(&base, &head, None).expect("shared comparison");
     assert_eq!(comparison.added.len(), head.len());
     drop(sql);
 }

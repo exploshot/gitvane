@@ -14,7 +14,7 @@ use sha1::{Digest, Sha1};
 
 use crate::agent_snapshot::INDEX_FILE;
 use crate::git_environment::{
-    GitEnvironmentPolicy, capture_capped_output, select_repository_location,
+    GitEnvironmentPolicy, capture_capped_output_cancellable, select_repository_location,
 };
 use crate::repository::{git_err, open_repository, with_read_repository};
 
@@ -247,6 +247,13 @@ fn hash_workdir_file(
 }
 
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
+    get_repository_status_with_checkpoint(repo_path, &|| Ok(()))
+}
+
+pub fn get_repository_status_with_checkpoint(
+    repo_path: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<RepositoryStatus, Error> {
     with_read_repository(repo_path, |repo| {
         if repo.workdir().is_none() {
             return Err(Error::RepositoryPathUnavailable { path: PathBuf::from(repo_path) });
@@ -254,7 +261,7 @@ pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error>
         let (head, head_sha, detached) = head_info(repo)?;
         let merge_state = merge_state(repo)?;
         let untracked_mode = untracked_files_mode(repo)?;
-        let entries = cli_status_entries(repo, &untracked_mode, false)?;
+        let entries = cli_status_entries(repo, &untracked_mode, false, checkpoint)?;
         Ok(RepositoryStatus { head, head_sha, detached, merge_state, entries })
     })
 }
@@ -438,7 +445,7 @@ pub(crate) fn dirty_workdir_paths(
 ) -> Result<Vec<Vec<u8>>, Error> {
     let mode = if include_untracked { UntrackedFilesMode::All } else { UntrackedFilesMode::No };
     let mut paths = Vec::new();
-    for entry in cli_status_entries(repo, &mode, false)? {
+    for entry in cli_status_entries(repo, &mode, false, &|| Ok(()))? {
         let staged = include_staged && !matches!(entry.index_status, WorkingTreeStatus::Unmodified);
         if matches!(entry.worktree_status, WorkingTreeStatus::Unmodified) && !staged {
             continue;
@@ -452,7 +459,7 @@ pub(crate) fn dirty_workdir_paths(
 }
 
 pub(crate) fn worktree_status_entries(repo: &Repository) -> Result<Vec<StatusEntry>, Error> {
-    cli_status_entries(repo, &UntrackedFilesMode::Normal, false)
+    cli_status_entries(repo, &UntrackedFilesMode::Normal, false, &|| Ok(()))
 }
 
 fn status_io_error(path: PathBuf, error: std::io::Error) -> Error {
@@ -505,6 +512,7 @@ fn cli_status_entries(
     repo: &Repository,
     untracked_mode: &UntrackedFilesMode,
     refresh_index: bool,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<StatusEntry>, Error> {
     let started = Instant::now();
     let mut command = Command::new(GIT_PROGRAM);
@@ -517,11 +525,12 @@ fn cli_status_entries(
         UntrackedFilesMode::Normal => "--untracked-files=normal",
         UntrackedFilesMode::All => "--untracked-files=all",
     });
-    let output = capture_capped_output(
+    let output = capture_capped_output_cancellable(
         &mut command,
         STATUSES_OPERATION,
         Some(MAX_STATUS_CLI_OUTPUT_BYTES),
         MAX_STATUS_CLI_ERROR_BYTES,
+        checkpoint,
     )?;
     if !output.status.success() {
         return Err(Error::Git {
@@ -535,7 +544,7 @@ fn cli_status_entries(
         && index_changed_since_refresh(repo, &current)?
         && marker_writable(repo)?
     {
-        let refreshed = cli_status_entries(repo, untracked_mode, true)?;
+        let refreshed = cli_status_entries(repo, untracked_mode, true, &|| Ok(()))?;
         record_refreshed_index(repo)?;
         return Ok(refreshed);
     }

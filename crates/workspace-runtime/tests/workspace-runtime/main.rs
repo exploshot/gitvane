@@ -60,6 +60,8 @@ mod database_compatibility;
 mod dependency_boundary;
 #[path = "../dependency_missing_path.rs"]
 mod dependency_missing_path;
+#[path = "../diff_stats_cache.rs"]
+mod diff_stats_cache;
 #[path = "../dispatch_backoff.rs"]
 mod dispatch_backoff;
 #[path = "../file_hotspots.rs"]

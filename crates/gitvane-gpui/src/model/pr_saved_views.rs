@@ -1,19 +1,21 @@
 use shared_errors::{Error, Result};
-use shared_types::pr_query::{PrQuery, PrQueryState};
+use shared_types::pr_query::{PrQuery, repository_matches_pattern};
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewInput};
 
 use super::invalid;
 use super::pr_list_query::{
-    IS_CLOSED, IS_MERGED, IS_OPEN, KEY_AUTHOR, KEY_CI, KEY_IS, KEY_LABEL, KEY_REVIEW_REQUESTED,
-    KEY_SEPARATOR, MAX_TOKEN_CHARS, NEGATION_PREFIX, PrListQuery, QUOTE, QueryTerm, TEXT_SEPARATOR,
-    TermKey, VALUE_SEPARATOR, VIEWER_ALIAS, Validity,
+    IS_CLOSED, IS_CONFLICT, IS_LOCKED, IS_MERGED, IS_OPEN, IS_STACKED, KEY_ASSIGNEE, KEY_AUTHOR,
+    KEY_CI, KEY_HEAD_OID, KEY_IS, KEY_LABEL, KEY_REPO, KEY_REPO_ID, KEY_REVIEW_REQUESTED,
+    KEY_SEPARATOR, KEY_STACKED_ON, MAX_TOKEN_CHARS, NEGATION_PREFIX, PrListQuery, QUOTE, QueryTerm,
+    TEXT_SEPARATOR, TermKey, VALUE_SEPARATOR, VIEWER_ALIAS, Validity,
 };
 use super::repository_pull_requests::{LinkedView, PullRequestStateFilter, count_text};
-use super::saved_pull_requests::{SAVED_NAME_MAX_CHARS, checked_name};
+use super::saved_pull_requests::{ClauseField, SAVED_NAME_MAX_CHARS, boolean, checked_name};
 use crate::copy;
 use crate::messages::escape_control;
 
 const TEXT_KEY: &str = "";
+const TRUE: &str = "true";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountViews {
@@ -108,7 +110,6 @@ pub struct PrSavedViews {
     account_id: Option<String>,
     custom: Vec<CustomView>,
     last_sort_order: Option<i32>,
-    skipped: Vec<String>,
     counts: Vec<Option<String>>,
     naming: Option<String>,
 }
@@ -155,26 +156,21 @@ impl PrSavedViews {
         Ok((account_id, SavedPrViewInput { id: None, name, filter, sort_order }))
     }
 
-    pub fn apply(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
-        let mut custom = Vec::new();
-        let mut skipped = Vec::new();
+    pub fn apply(&mut self, loaded: Option<AccountViews>, open: Option<&OpenRepository>) {
         let (account_id, views, last_sort_order) = match loaded {
             Some(account) => (Some(account.account_id), account.views, account.last_sort_order),
             None => (None, Vec::new(), None),
         };
         self.last_sort_order = last_sort_order;
-        for view in views {
-            match render(&view.filter) {
-                Some(query) => custom.push(CustomView { id: view.id, name: view.name, query }),
-                None => skipped.push(bounded_name(&view.name)),
-            }
-        }
+        self.custom = views
+            .into_iter()
+            .filter_map(|view| {
+                let query = render_in(&view.filter, open?)?;
+                Some(CustomView { id: view.id, name: view.name, query })
+            })
+            .collect();
         self.account_id = account_id;
-        self.custom = custom;
         self.counts.clear();
-        let announce = (skipped != self.skipped && !skipped.is_empty()).then(|| skipped.clone());
-        self.skipped = skipped;
-        announce
     }
 
     pub fn chips(
@@ -248,28 +244,57 @@ fn refused(term: &QueryTerm) -> Error {
     invalid(&copy::pr_view_refused(&escape_control(&token)))
 }
 
-fn state_of(value: &str) -> Option<PrQueryState> {
-    match value {
-        IS_OPEN => Some(PrQueryState::Open),
-        IS_CLOSED => Some(PrQueryState::Closed),
-        IS_MERGED => Some(PrQueryState::Merged),
-        _ => None,
+const FIELD_KEYS: [(ClauseField, TermKey, &str); 11] = [
+    (ClauseField::State, TermKey::Is, KEY_IS),
+    (ClauseField::Author, TermKey::Author, KEY_AUTHOR),
+    (ClauseField::Label, TermKey::Label, KEY_LABEL),
+    (ClauseField::TitleContains, TermKey::Text, TEXT_KEY),
+    (ClauseField::RepoPattern, TermKey::Repo, KEY_REPO),
+    (ClauseField::RepoId, TermKey::RepoId, KEY_REPO_ID),
+    (ClauseField::HeadOid, TermKey::HeadOid, KEY_HEAD_OID),
+    (ClauseField::Assignee, TermKey::Assignee, KEY_ASSIGNEE),
+    (ClauseField::ReviewRequested, TermKey::ReviewRequested, KEY_REVIEW_REQUESTED),
+    (ClauseField::CiStatus, TermKey::Ci, KEY_CI),
+    (ClauseField::StackedOnMyBranches, TermKey::StackedOn, KEY_STACKED_ON),
+];
+
+impl ClauseField {
+    fn text_parts(self, value: &str) -> Option<(&'static str, String, bool)> {
+        let flag = |name: &str| Some((KEY_IS, name.to_owned(), !boolean(value).ok()?));
+        match self {
+            Self::HasConflict => flag(IS_CONFLICT),
+            Self::IsStacked => flag(IS_STACKED),
+            _ => FIELD_KEYS
+                .iter()
+                .find(|(field, ..)| *field == self)
+                .map(|(_, _, key)| (*key, value.to_owned(), false)),
+        }
+    }
+
+    fn from_text(key: TermKey, value: &str) -> Option<(Self, &str)> {
+        match (key, value) {
+            (TermKey::Is, IS_OPEN | IS_CLOSED | IS_MERGED | IS_LOCKED) => {
+                Some((Self::State, value))
+            }
+            (TermKey::Is, IS_CONFLICT) => Some((Self::HasConflict, TRUE)),
+            (TermKey::Is, IS_STACKED) => Some((Self::IsStacked, TRUE)),
+            (TermKey::Is, _) => None,
+            _ => FIELD_KEYS
+                .iter()
+                .find(|(_, candidate, _)| *candidate == key)
+                .map(|(field, ..)| (*field, value)),
+        }
     }
 }
 
 fn atom(term: &QueryTerm, value: &str, viewer: Option<&str>) -> Result<PrQuery> {
-    match term.key {
-        TermKey::Is => state_of(value).map(PrQuery::State).ok_or_else(|| refused(term)),
-        TermKey::Author if value == VIEWER_ALIAS => {
-            viewer.map(|login| PrQuery::Author(login.to_owned())).ok_or_else(|| refused(term))
-        }
-        TermKey::Author => Ok(PrQuery::Author(value.to_owned())),
-        TermKey::Label => Ok(PrQuery::Label(value.to_owned())),
-        TermKey::ReviewRequested => Ok(PrQuery::ReviewRequested(value.to_owned())),
-        TermKey::Ci => Ok(PrQuery::CiStatus(value.to_owned())),
-        TermKey::Text => Ok(PrQuery::TitleContains(value.to_owned())),
-        _ => Err(refused(term)),
-    }
+    let value = match (term.key, value) {
+        (TermKey::Author, VIEWER_ALIAS) => viewer.ok_or_else(|| refused(term))?,
+        _ => value,
+    };
+    let (field, field_value) =
+        ClauseField::from_text(term.key, value).ok_or_else(|| refused(term))?;
+    field.query(field_value)
 }
 
 fn any_of(mut atoms: Vec<PrQuery>) -> PrQuery {
@@ -326,32 +351,27 @@ fn value_text(value: &str) -> Option<String> {
     if needs_quotes { quoted(value) } else { Some(value.to_owned()) }
 }
 
-fn atom_parts(atom: &PrQuery) -> Option<(&'static str, String)> {
-    match atom {
-        PrQuery::State(PrQueryState::Open) => Some((KEY_IS, IS_OPEN.to_owned())),
-        PrQuery::State(PrQueryState::Closed) => Some((KEY_IS, IS_CLOSED.to_owned())),
-        PrQuery::State(PrQueryState::Merged) => Some((KEY_IS, IS_MERGED.to_owned())),
-        PrQuery::Author(login) => Some((KEY_AUTHOR, login.clone())),
-        PrQuery::Label(label) => Some((KEY_LABEL, label.clone())),
-        PrQuery::ReviewRequested(login) => Some((KEY_REVIEW_REQUESTED, login.clone())),
-        PrQuery::CiStatus(status) => Some((KEY_CI, status.clone())),
-        PrQuery::TitleContains(text) => Some((TEXT_KEY, text.clone())),
-        _ => None,
-    }
+fn atom_parts(atom: &PrQuery) -> Option<(&'static str, String, bool)> {
+    let (field, value) = ClauseField::of(atom)?;
+    field.text_parts(&value)
 }
 
 fn group_token(atoms: &[&PrQuery], negated: bool) -> Option<String> {
-    let mut key: Option<&'static str> = None;
+    let mut shape: Option<(&'static str, bool)> = None;
     let mut values = Vec::new();
     for atom in atoms {
-        let (atom_key, value) = atom_parts(atom)?;
-        if key.is_some_and(|current| current != atom_key) {
+        let (key, value, flipped) = atom_parts(atom)?;
+        if shape.is_some_and(|current| current != (key, flipped)) {
             return None;
         }
-        key = Some(atom_key);
+        shape = Some((key, flipped));
         values.push(value);
     }
-    let key = key?;
+    let (key, flipped) = shape?;
+    if flipped && atoms.len() > 1 {
+        return None;
+    }
+    let negated = negated != flipped;
     if key == TEXT_KEY {
         return match (values.as_slice(), negated) {
             ([text], false) => quoted(text),
@@ -384,5 +404,68 @@ fn render(query: &PrQuery) -> Option<String> {
         single => std::slice::from_ref(single),
     };
     let tokens = items.iter().map(item_token).collect::<Option<Vec<_>>>()?;
-    (!tokens.is_empty()).then(|| tokens.join(TEXT_SEPARATOR))
+    Some(tokens.join(TEXT_SEPARATOR))
+}
+
+enum Presence {
+    Always,
+    Never,
+    Query(PrQuery),
+}
+
+fn presence(matched: bool) -> Presence {
+    if matched { Presence::Always } else { Presence::Never }
+}
+
+pub struct OpenRepository<'a> {
+    pub full_path: &'a str,
+    pub repository_id: Option<&'a str>,
+}
+
+fn resolve(query: &PrQuery, open: &OpenRepository) -> Presence {
+    match query {
+        PrQuery::RepoPattern(pattern) => {
+            presence(repository_matches_pattern(open.full_path, pattern))
+        }
+        PrQuery::RepoIdEquals(id) => match open.repository_id {
+            Some(known) => presence(known.eq_ignore_ascii_case(id)),
+            None => Presence::Query(query.clone()),
+        },
+        PrQuery::Not(inner) => match resolve(inner, open) {
+            Presence::Always => Presence::Never,
+            Presence::Never => Presence::Always,
+            Presence::Query(kept) => Presence::Query(PrQuery::Not(Box::new(kept))),
+        },
+        PrQuery::And(items) => {
+            let mut kept = Vec::new();
+            for item in items {
+                match resolve(item, open) {
+                    Presence::Never => return Presence::Never,
+                    Presence::Always => {}
+                    Presence::Query(item) => kept.push(item),
+                }
+            }
+            if kept.is_empty() { Presence::Always } else { Presence::Query(all_of(kept)) }
+        }
+        PrQuery::Or(items) => {
+            let mut kept = Vec::new();
+            for item in items {
+                match resolve(item, open) {
+                    Presence::Always => return Presence::Always,
+                    Presence::Never => {}
+                    Presence::Query(item) => kept.push(item),
+                }
+            }
+            if kept.is_empty() { Presence::Never } else { Presence::Query(any_of(kept)) }
+        }
+        other => Presence::Query(other.clone()),
+    }
+}
+
+fn render_in(query: &PrQuery, open: &OpenRepository) -> Option<String> {
+    match resolve(query, open) {
+        Presence::Never => None,
+        Presence::Always => Some(String::new()),
+        Presence::Query(resolved) => render(&resolved),
+    }
 }

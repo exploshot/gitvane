@@ -269,7 +269,7 @@ fn mount<'a>(
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
-        .with_providers(environment, cache);
+        .with_providers(environment, cache, data.to_path_buf());
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let backend = ManagedBackend::new(
         tokio.handle().clone(),

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
@@ -43,6 +43,10 @@ use crate::{
         NESTED_REPOSITORY_BLOCKER, admin_modules_present, refuse_staged_admin_modules,
     },
     status::{get_repository_status, get_repository_status_with_checkpoint},
+    submodule_removal::{
+        SubmoduleCheckout, classify_submodule, module_gitdirs,
+        refuse_staged_modules_unless_verified,
+    },
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -107,7 +111,7 @@ const HEAD_FILE: &str = "HEAD";
 const OBJECTS_DIRECTORY: &str = "objects";
 const REFS_DIRECTORY: &str = "refs";
 const GITDIR_FILE: &str = "gitdir";
-const GITLINK_FILE: &str = ".git";
+pub(crate) const GITLINK_FILE: &str = ".git";
 const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_PREFIX: &str = "gitdir: ";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
@@ -1533,7 +1537,7 @@ pub(crate) fn remove_ignored_only_worktree(
         .map(|removed| removed.state)
 }
 
-fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
+pub(crate) fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata.file_type())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -1541,7 +1545,7 @@ fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
     }
 }
 
-fn nested_repository_at(path: &Path) -> Result<bool, Error> {
+pub(crate) fn nested_repository_at(path: &Path) -> Result<bool, Error> {
     if !removal_file_type(path)?.is_some_and(|file_type| file_type.is_dir()) {
         return Ok(false);
     }
@@ -1555,7 +1559,11 @@ fn nested_repository_at(path: &Path) -> Result<bool, Error> {
     Ok(head && objects && refs)
 }
 
-fn unignored_nested_repository(repo: &Repository, checkout: &Path) -> Result<bool, Error> {
+fn unignored_nested_repository(
+    repo: &Repository,
+    checkout: &Path,
+    absorbed: &HashSet<PathBuf>,
+) -> Result<bool, Error> {
     let mut directories = vec![PathBuf::new()];
     while let Some(relative) = directories.pop() {
         let entries = std::fs::read_dir(checkout.join(&relative)).map_err(remove_error)?;
@@ -1565,6 +1573,9 @@ fn unignored_nested_repository(repo: &Repository, checkout: &Path) -> Result<boo
                 continue;
             }
             let child = relative.join(entry.file_name());
+            if absorbed.contains(&child) {
+                continue;
+            }
             if repo
                 .status_should_ignore(&child)
                 .map_err(|error| git_err(REMOVE_OPERATION, error))?
@@ -1594,10 +1605,7 @@ fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
 ) -> Result<(bool, usize, usize), Error> {
-    let mut nested = admin_modules_present(repo.path())?;
-    if !nested {
-        nested = unignored_nested_repository(repo, checkout)?;
-    }
+    let mut nested = false;
     let mut modified = 0;
     let mut untracked = 0;
     for entry in crate::status::worktree_status_entries(repo)? {
@@ -1614,6 +1622,8 @@ fn worktree_removal_status(
         }
     }
     let index = repo.index().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    let mut absorbed_paths = HashSet::new();
+    let mut absorbed_gitdirs = BTreeSet::new();
     for entry in index.iter() {
         let relative = worktree_removal_path(&entry.path)?;
         if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
@@ -1622,18 +1632,18 @@ fn worktree_removal_status(
         if entry.mode != GITLINK_MODE {
             continue;
         }
-        let path = checkout.join(relative);
-        match std::fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => {
-                let mut entries = std::fs::read_dir(&path).map_err(remove_error)?;
-                if entries.next().transpose().map_err(remove_error)?.is_some() {
-                    nested = true;
-                }
+        match classify_submodule(checkout, relative, entry.id)? {
+            SubmoduleCheckout::Uninitialised => {}
+            SubmoduleCheckout::Absorbed(gitdir) => {
+                nested |= !absorbed_gitdirs.insert(gitdir);
+                absorbed_paths.insert(relative.to_path_buf());
             }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+            SubmoduleCheckout::Blocked => nested = true,
         }
+    }
+    nested |= module_gitdirs(repo.path())?.is_none_or(|found| found != absorbed_gitdirs);
+    if !nested {
+        nested = unignored_nested_repository(repo, checkout, &absorbed_paths)?;
     }
     Ok((nested, modified, untracked))
 }
@@ -1753,11 +1763,12 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    if force < FORCE_OVERRIDE_DIRTY && admin_modules_present(&admin)? {
+    let status_checked = checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY;
+    if force < FORCE_OVERRIDE_DIRTY && !status_checked && admin_modules_present(&admin)? {
         return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
     }
 
-    if checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY {
+    if status_checked {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
         let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
         if nested {
@@ -1925,7 +1936,8 @@ fn remove_worktree_internal(
     }
     before_staged_deletion(&staged_admin);
     if force < FORCE_OVERRIDE_DIRTY
-        && let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin)
+        && let Err(error) =
+            refuse_staged_modules_unless_verified(&admin, &staged_admin, status_checked)
     {
         if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
             return Err(error);

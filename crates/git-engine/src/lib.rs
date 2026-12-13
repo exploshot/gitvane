@@ -95,6 +95,7 @@ pub mod structural_parse;
 pub mod structural_policy;
 pub mod structural_print;
 pub mod structural_replay;
+mod submodule_removal;
 mod tree_search;
 pub use structural_policy::StructuralPolicy;
 mod ref_write;

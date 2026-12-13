@@ -29,6 +29,10 @@ pub trait SnapshotBody: Serialize + DeserializeOwned {
     const RESOURCE: SnapshotResource;
 
     fn stable_id(&self) -> &str;
+
+    fn provider_version(&self) -> Option<String> {
+        None
+    }
 }
 
 impl SnapshotBody for ProviderReviewComment {
@@ -55,6 +59,10 @@ impl SnapshotBody for ProviderChangedFile {
 
     fn stable_id(&self) -> &str {
         &self.path
+    }
+
+    fn provider_version(&self) -> Option<String> {
+        self.blob_oid.clone()
     }
 }
 

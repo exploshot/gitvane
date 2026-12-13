@@ -229,7 +229,7 @@ CONSOLIDATED_TESTS = {
     'gitvane-cli': ('gitvane_cli_integration', 1562),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
-AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 582}
+AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 583}
 MACOS_CONSOLIDATED_TESTS = {'agents': 604, 'git-engine': 2489, 'shared-types': 524, 'workspace-runtime': 1866, 'gitvane-cli': 1562}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1889}
 ADDITIONAL_TESTS = (
@@ -422,7 +422,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/splitter_paint': 'f0be1325e51286afbaab870838f0e034d53eaae931569a5669811961a5b3f5d0',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
-    'agents': '86e143f43203de09f8a140025b6ad0a277889fb0657682c83edc79855f9acb84',
+    'agents': 'b5910e11058fbea8bd807465e3fa417b00e02336c13de901e45ec94f43ef0999',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': 'f671ded4c524efe85bc798b50b62f5137d4ab7afaf5f505ad9a27740ca3f197a',

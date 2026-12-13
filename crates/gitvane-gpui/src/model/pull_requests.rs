@@ -662,7 +662,10 @@ pub(super) fn row_view(
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
         facts: RowFacts::of(&inbox.pull_request),
-        detail: row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref()),
+        detail: PullRequestRowDetail {
+            draft: inbox.is_draft,
+            ..row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref())
+        },
         avatar_origin: origin,
         viewer: ViewerSignals::default(),
     }

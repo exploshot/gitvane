@@ -38,13 +38,16 @@ const UNPINNED_TEXT: &str = "pull request unpinned\n";
 const ALREADY_UNPINNED_TEXT: &str = "pull request was not pinned\n";
 const OFFLINE_AVAILABLE: &str = "available offline";
 const OFFLINE_PARTIAL: &str = "partial";
+const PINNED_LABEL: &str = "pinned";
+const CACHED_LABEL: &str = "cached";
 const MISSING_VALUE: &str = "-";
 
 fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
     let manifest = &status.manifest;
     let status = if status.available_offline { OFFLINE_AVAILABLE } else { OFFLINE_PARTIAL };
+    let retention = if manifest.pinned { PINNED_LABEL } else { CACHED_LABEL };
     let mut text = format!(
-        "#{} head {} pinned {} {status}\n",
+        "#{} head {} {retention} {} {status}\n",
         manifest.key.number,
         crate::views::sanitize(&manifest.head_oid),
         manifest.pinned_at

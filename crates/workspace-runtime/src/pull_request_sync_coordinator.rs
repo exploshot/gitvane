@@ -20,7 +20,7 @@ const EVENT_CAPACITY: usize = 256;
 const EXTERNAL_SNAPSHOT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const LEASE_OPERATION: &str = "pull_request_sync_lease";
 const LEASE_PREFIX: &str = "pr-sync";
-const LIST_NUMBER_INVALID: &str = "provider returned a non-positive pull request number";
+const LIST_NUMBER_INVALID: &str = "provider returned a negative pull request number";
 const COORDINATOR_POISONED: &str = "pull request sync coordinator state is poisoned";
 
 pub trait DeltaSourceFactory: Send + Sync {

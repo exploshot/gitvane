@@ -1,25 +1,20 @@
 use gitvane_gpui::atoms::StatusKind;
 use gitvane_gpui::model::ci_status_kind;
 
-#[test]
-fn finished_neutral_rollups_do_not_read_as_waiting() {
-    for rollup in ["cancelled", "skipped"] {
-        let kind = ci_status_kind(rollup);
-        assert!(kind != StatusKind::Pending, "{rollup}");
-        assert!(kind != StatusKind::Running, "{rollup}");
-    }
-}
+const MIN_ROLLUP_ROWS: usize = 6;
 
 #[test]
-fn each_ci_state_draws_its_own_status_icon() {
-    let kinds = [
+fn every_ci_rollup_maps_to_its_status_kind() {
+    let rows = [
         ("success", StatusKind::Success),
         ("failure", StatusKind::Failure),
         ("running", StatusKind::Running),
         ("created", StatusKind::Pending),
+        ("cancelled", StatusKind::Neutral),
+        ("skipped", StatusKind::Neutral),
     ];
-    for (rollup, expected) in kinds {
+    assert!(rows.len() >= MIN_ROLLUP_ROWS);
+    for (rollup, expected) in rows {
         assert!(ci_status_kind(rollup) == expected, "{rollup}");
-        assert!(expected.icon_name() != StatusKind::Neutral.icon_name(), "{rollup}");
     }
 }

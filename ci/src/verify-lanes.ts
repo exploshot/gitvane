@@ -1,11 +1,13 @@
 export const FAILURE_DRAIN_MS = 250
 const MS_PER_MINUTE = 60 * 1000
-export const VERIFY_TIMEOUT_MS = 45 * MS_PER_MINUTE
-export const DEFAULT_VERIFY_MINUTES = -1
+export const DEFAULT_VERIFY_MINUTES = 45
+export const MAX_VERIFY_MINUTES = 600
+export const VERIFY_TIMEOUT_MS = DEFAULT_VERIFY_MINUTES * MS_PER_MINUTE
 
 export function verifyTimeoutMs(minutes: number): number {
-  if (minutes === DEFAULT_VERIFY_MINUTES) return VERIFY_TIMEOUT_MS
-  if (!Number.isSafeInteger(minutes) || minutes <= 0) throw new Error('Gate verify minutes must be a positive safe integer')
+  if (!Number.isSafeInteger(minutes) || minutes <= 0 || minutes > MAX_VERIFY_MINUTES) {
+    throw new Error(`Gate verify minutes must be a positive safe integer up to ${MAX_VERIFY_MINUTES}`)
+  }
   return minutes * MS_PER_MINUTE
 }
 
@@ -102,7 +104,6 @@ export function verifyLanes(
 
     function schedule() {
       for (const lane of unbounded.splice(0)) {
-        if (finished || (failed && !reportAll)) return
         launch(lane, false)
       }
       while (!finished && (!failed || reportAll) && slotted < maxConcurrent) {

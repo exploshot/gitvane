@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AsyncApp, Context, Div, ParentElement, Pixels, Point, SharedString, Styled, WeakEntity,
-    div,
+    App, AsyncApp, Context, Div, IntoElement, ParentElement, Pixels, Point, SharedString, Styled,
+    WeakEntity, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::{BranchRef, LocalPullRequestId};

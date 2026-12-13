@@ -1,10 +1,9 @@
-query PullRequestConversationProbe($owner: String!, $name: String!, $number: Int!, $since: DateTime) {
+query PullRequestConversationProbe($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     databaseId
     pullRequest(number: $number) {
       number
       updatedAt
-      timelineItems(itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT], since: $since) { totalCount }
     }
   }
   rateLimit { cost }

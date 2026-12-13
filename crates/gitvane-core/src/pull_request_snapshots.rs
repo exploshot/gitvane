@@ -37,7 +37,7 @@ use crate::cli_provider::LinkedAccount;
 use crate::outbox_provider::replay_repository_outbox;
 use crate::outbox_replay::resolve_outbox_anchor;
 use crate::pr_fact_refresh::read_only_repository;
-use crate::provider_adapter::{Adapter, ProviderCommentDelta};
+use crate::provider_adapter::Adapter;
 use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
@@ -637,8 +637,8 @@ impl DeltaSource for AdapterSnapshotSource {
         mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
         Box::pin(async move {
-            let (validator, cursor) = match mark {
-                Some(mark) => (mark.validator, mark.cursor),
+            let (validator, since) = match mark {
+                Some(mark) => (mark.validator, Some(mark.server_at)),
                 None => (None, None),
             };
             let fetched = self
@@ -647,7 +647,7 @@ impl DeltaSource for AdapterSnapshotSource {
                     &self.repository_identity,
                     self.number,
                     PageCursor::First,
-                    cursor.as_deref(),
+                    since,
                     validator.as_deref(),
                 )
                 .await?;
@@ -655,13 +655,12 @@ impl DeltaSource for AdapterSnapshotSource {
                 ConditionalFetch::NotModified { server_at } => Ok(SnapshotDelta {
                     resource: SnapshotResource::Threads,
                     synced_head: String::new(),
-                    mark: server_mark(validator, cursor, server_at)?,
+                    mark: server_mark(validator, None, server_at)?,
                     upserts: Vec::new(),
                     deletes: Vec::new(),
                     replace: false,
                 }),
-                ConditionalFetch::Fresh { value, validator, server_at } => {
-                    let ProviderCommentDelta { page, changed, cursor, replace } = value;
+                ConditionalFetch::Fresh { value: page, validator, server_at } => {
                     let comments =
                         collect_pages((page.items, page.next_cursor), |cursor| async move {
                             let page = self
@@ -673,13 +672,7 @@ impl DeltaSource for AdapterSnapshotSource {
                         .await?;
                     *self.fetched_threads.lock().await =
                         Some(provider_threads(&self.provider_account_id, &comments)?);
-                    let upserts = if replace { comments } else { changed };
-                    Ok(snapshot_delta(
-                        "",
-                        upserts,
-                        server_mark(validator, cursor, server_at)?,
-                        replace,
-                    ))
+                    Ok(snapshot_delta("", comments, server_mark(validator, None, server_at)?, true))
                 }
             }
         })
@@ -744,10 +737,7 @@ impl DeltaSource for AdapterSnapshotSource {
                         )
                         .await?,
                     );
-                    let mark = match server_at {
-                        Some(_) => server_mark(validator, None, server_at)?,
-                        None => observed_mark(validator, None)?,
-                    };
+                    let mark = server_mark(validator, None, server_at)?;
                     Ok(snapshot_delta(&head_oid, checks, mark, true))
                 }
             }

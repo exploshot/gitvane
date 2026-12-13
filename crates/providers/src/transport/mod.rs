@@ -393,7 +393,6 @@ impl GitHubPullRequestTimelineRequest {
 pub struct GitHubConversationProbeRequest {
     repository: GitHubSyncRequest,
     number: u32,
-    since: Option<String>,
 }
 
 impl GitHubConversationProbeRequest {
@@ -402,15 +401,13 @@ impl GitHubConversationProbeRequest {
             owner: self.repository.owner().to_owned(),
             name: self.repository.name().to_owned(),
             number: i64::from(self.number),
-            since: self.since.clone(),
         }
     }
 
-    pub(crate) fn new(owner: &str, name: &str, number: u64, since: Option<&str>) -> Result<Self> {
+    pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
         Ok(Self {
             repository: GitHubSyncRequest::new(owner, name, None, PullRequestSyncPass::Full)?,
             number: crate::contract::sync::checked_pr_number(number)?,
-            since: since.map(checked_cursor).transpose()?,
         })
     }
 }

@@ -11,7 +11,7 @@ use providers::contract::{
     dto as domain, identity,
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
     sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage, SyncPageBudget},
-    time::{Clock, Timestamp},
+    time::{Clock, SystemClock, Timestamp},
 };
 use providers::github::{GithubAdapter, GithubCheckRunPage};
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -61,7 +61,6 @@ use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 
-const THREADS_SINCE_FIELD: &str = "threads since";
 const CHECK_VALIDATOR_MALFORMED: &str = "check validator is not a runs and statuses pair";
 const UNCONDITIONAL_NOT_MODIFIED: &str = "unconditional request answered not modified";
 const CHECK_VALIDATOR_DELIMITER: char = '\n';
@@ -132,13 +131,6 @@ fn invalid(reason: &str) -> Error {
 pub struct VerifiedConnection {
     pub version: ServerVersion,
     pub compatibility: Option<ProviderCompatibility>,
-}
-
-pub struct ProviderCommentDelta {
-    pub page: ProviderCommentPage,
-    pub changed: Vec<ProviderReviewComment>,
-    pub cursor: Option<String>,
-    pub replace: bool,
 }
 
 pub struct ProviderCheckPages {
@@ -636,25 +628,18 @@ impl Adapter {
         repository: &identity::RepositoryIdentity,
         number: u64,
         cursor: PageCursor,
-        since: Option<&str>,
+        since: Option<i64>,
         validator: Option<&str>,
-    ) -> Result<ConditionalFetch<ProviderCommentDelta>, Error> {
-        let since = since.map(|raw| Timestamp::parse(raw, THREADS_SINCE_FIELD)).transpose()?;
+    ) -> Result<ConditionalFetch<ProviderCommentPage>, Error> {
         match self {
             Self::GitHub(adapter) => {
+                let since = since.map(Timestamp::from_epoch_seconds).transpose()?;
                 github_comment_delta(adapter, repository, number, cursor, since.as_ref()).await
             }
             Self::GitLab(adapter) => adapter
-                .discussions_if_changed(repository, number, cursor, since.as_ref(), validator)
+                .discussions_if_changed(repository, number, cursor, None, validator)
                 .await?
-                .try_map(|page| {
-                    Ok(ProviderCommentDelta {
-                        page: gitlab_comment_page(page)?,
-                        changed: Vec::new(),
-                        cursor: None,
-                        replace: true,
-                    })
-                }),
+                .try_map(gitlab_comment_page),
         }
     }
 
@@ -713,7 +698,7 @@ impl Adapter {
                 Ok(ConditionalFetch::Fresh {
                     value: ProviderCheckPages { runs, statuses },
                     validator: None,
-                    server_at: None,
+                    server_at: Some(SystemClock.unix_seconds()?),
                 })
             }
         }
@@ -2568,25 +2553,20 @@ async fn github_comment_delta(
     number: u64,
     cursor: PageCursor,
     since: Option<&Timestamp>,
-) -> Result<ConditionalFetch<ProviderCommentDelta>, Error> {
+) -> Result<ConditionalFetch<ProviderCommentPage>, Error> {
     if cursor != PageCursor::First {
         return Err(Error::Validation { reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned() });
     }
     match adapter.conversation_since(repository, number, since).await? {
-        GithubConversationChange::Unchanged => {
-            Ok(ConditionalFetch::NotModified { server_at: since.map(Timestamp::epoch_seconds) })
+        GithubConversationChange::Unchanged { server_at } => {
+            Ok(ConditionalFetch::NotModified { server_at: Some(server_at) })
         }
         GithubConversationChange::Changed(delta) => {
-            let GithubConversationDelta { full, changed, updated_at, replace } = *delta;
+            let GithubConversationDelta { conversation, server_at } = *delta;
             Ok(ConditionalFetch::Fresh {
-                value: ProviderCommentDelta {
-                    page: github_page(full)?,
-                    changed: conversation_dtos(changed)?,
-                    cursor: Some(updated_at.as_str().to_owned()),
-                    replace,
-                },
+                value: github_page(conversation)?,
                 validator: None,
-                server_at: Some(updated_at.epoch_seconds()),
+                server_at: Some(server_at),
             })
         }
     }

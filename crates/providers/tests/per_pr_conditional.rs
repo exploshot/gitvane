@@ -373,6 +373,9 @@ const GITHUB_STATUSES_ETAG: &str = "\"statuses-v1\"";
 const GITHUB_CURSOR: &str = "2026-12-10T00:00:00Z";
 const GITHUB_EDITED_UPDATED_AT: &str = "2026-12-11T00:00:00Z";
 const GITHUB_EDITED_AT: &str = "2026-12-10T12:00:00Z";
+const GITHUB_FUTURE_UPDATED_AT: &str = "2027-01-01T00:00:00Z";
+const GRAPHQL_DATE: &str = "Fri, 11 Dec 2026 12:00:00 GMT";
+const GRAPHQL_DATE_SECONDS: i64 = 1_796_990_400;
 const SERVER_DATE: &str = "Thu, 01 Jan 1970 00:01:40 GMT";
 const SERVER_DATE_SECONDS: i64 = 100;
 const GRAPHQL_PATH: &str = "/graphql";
@@ -446,8 +449,8 @@ impl RoutedTransport {
         }
         let body = if request.path == GRAPHQL_PATH && request.body.contains(PROBE_OPERATION) {
             json!({"data": {"repository": {"databaseId": 42, "pullRequest": {
-                "number": 7, "updatedAt": self.probe_updated_at,
-                "timelineItems": {"totalCount": 0}}}, "rateLimit": {"cost": 1}}})
+                "number": 7, "updatedAt": self.probe_updated_at}},
+                "rateLimit": {"cost": 1}}})
         } else if request.path == GRAPHQL_PATH && request.body.contains(THREADS_OPERATION) {
             let untouched = self.thread_node("thread-1", "101", "2026-12-01T00:00:00Z", None);
             let edited = self.thread_node(
@@ -468,7 +471,7 @@ impl RoutedTransport {
         } else {
             json!([])
         };
-        reply(StatusCode::OK, &body.to_string(), &[])
+        reply(StatusCode::OK, &body.to_string(), &[("date", GRAPHQL_DATE)])
     }
 }
 
@@ -544,7 +547,10 @@ async fn unchanged_github_pr_costs_one_conditional_request_per_resource() {
         statuses,
         ConditionalFetch::NotModified { server_at: Some(SERVER_DATE_SECONDS) }
     ));
-    assert_eq!(conversation, GithubConversationChange::Unchanged);
+    assert_eq!(
+        conversation,
+        GithubConversationChange::Unchanged { server_at: GRAPHQL_DATE_SECONDS }
+    );
     assert_eq!(transport.conditional_count("/pulls/7"), 1);
     assert_eq!(transport.conditional_count("/check-runs"), 1);
     assert_eq!(transport.conditional_count("/statuses"), 1);
@@ -553,7 +559,7 @@ async fn unchanged_github_pr_costs_one_conditional_request_per_resource() {
 }
 
 #[tokio::test]
-async fn one_edited_github_comment_is_exactly_one_changed_thread() {
+async fn an_edited_github_comment_returns_the_whole_conversation_with_the_server_time() {
     let transport = RoutedTransport::new(GITHUB_EDITED_UPDATED_AT, Some(GITHUB_EDITED_AT));
     let (adapter, identity) = github_adapter(transport.clone());
     let since = Timestamp::parse(GITHUB_CURSOR, "since").unwrap();
@@ -564,9 +570,33 @@ async fn one_edited_github_comment_is_exactly_one_changed_thread() {
     let GithubConversationChange::Changed(delta) = change else {
         panic!("an edited comment must produce a delta");
     };
-    assert!(!delta.replace);
-    assert_eq!(delta.full.threads.len(), 2);
-    assert_eq!(delta.changed.threads.len(), 1);
-    assert_eq!(delta.changed.threads[0].id, "thread-2");
-    assert_eq!(delta.updated_at.as_str(), GITHUB_EDITED_UPDATED_AT);
+    assert_eq!(delta.conversation.threads.len(), 2);
+    assert_eq!(delta.server_at, GRAPHQL_DATE_SECONDS);
+}
+
+#[tokio::test]
+async fn a_github_thread_state_change_without_a_new_comment_still_returns_every_thread() {
+    let transport = RoutedTransport::new(GITHUB_EDITED_UPDATED_AT, None);
+    let (adapter, identity) = github_adapter(transport.clone());
+    let since = Timestamp::parse(GITHUB_CURSOR, "since").unwrap();
+
+    let change =
+        adapter.conversation_since(&identity, MERGE_REQUEST_NUMBER, Some(&since)).await.unwrap();
+
+    let GithubConversationChange::Changed(delta) = change else {
+        panic!("a bumped updatedAt must produce a delta");
+    };
+    assert_eq!(delta.conversation.threads.len(), 2);
+}
+
+#[tokio::test]
+async fn a_probe_updated_at_after_the_server_date_is_rejected() {
+    let transport = RoutedTransport::new(GITHUB_FUTURE_UPDATED_AT, None);
+    let (adapter, identity) = github_adapter(transport.clone());
+    let since = Timestamp::parse(GITHUB_CURSOR, "since").unwrap();
+
+    let outcome = adapter.conversation_since(&identity, MERGE_REQUEST_NUMBER, Some(&since)).await;
+
+    assert!(matches!(outcome, Err(Error::Validation { .. })));
+    assert_eq!(transport.count(|request| request.body.contains(THREADS_OPERATION)), 0);
 }

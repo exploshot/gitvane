@@ -109,9 +109,9 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
     let failed = report.failed.iter().map(|failure| {
         format!("#{} failed {}\n", failure.number, crate::views::sanitize(&failure.reason))
     });
-    let mirror_failed = report.mirror_failed.iter().map(|failure| {
+    let budget_failed = report.budget_failed.iter().map(|failure| {
         format!(
-            "#{} thread mirror failed {}\n",
+            "#{} budget enforcement failed {}\n",
             failure.number,
             crate::views::sanitize(&failure.reason)
         )
@@ -123,7 +123,7 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
             crate::views::sanitize(&failure.reason)
         )
     });
-    synced.chain(failed).chain(mirror_failed).chain(fallback).collect()
+    synced.chain(failed).chain(budget_failed).chain(fallback).collect()
 }
 
 fn pin_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {

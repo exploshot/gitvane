@@ -1,5 +1,6 @@
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::num::NonZeroUsize;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shared_errors::Error;
@@ -11,13 +12,12 @@ use store::{
     PullRequestRecord, PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
     open_app_sql_store,
 };
-use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
     DeltaSource, SnapshotFuture, SnapshotMetadata, open_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_sync_coordinator::{
-    ProviderState, PullRequestListObservation, PullRequestSyncCoordinator, SnapshotBudgetEnforcer,
-    SyncBudget, SyncEvent,
+    DeltaSourceFactory, ProviderState, PullRequestListObservation, PullRequestSyncCoordinator,
+    SnapshotBudgetEnforcer, SyncBudget, SyncEvent,
 };
 
 const CACHED_NUMBER: u64 = 7;
@@ -28,6 +28,10 @@ const CACHED_HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MOVED_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const CONCURRENCY: usize = 2;
 const DEFERRAL: Duration = Duration::from_secs(3600);
+const EVENT_TIMEOUT: Duration = Duration::from_secs(30);
+const FACTORY_FAILURE: &str = "factory refused the key";
+const FAILING_NUMBER: u64 = 7;
+const FOLLOWING_NUMBER: u64 = 9;
 
 struct SaturatedBudget;
 
@@ -45,7 +49,52 @@ impl SnapshotBudgetEnforcer for NoopEnforcer {
     }
 }
 
+struct OpenBudget;
+
+impl SyncBudget for OpenBudget {
+    fn retry_after(&self) -> Result<Option<Duration>, Error> {
+        Ok(None)
+    }
+}
+
+struct FailingFirstSources {
+    requested: Mutex<Vec<u64>>,
+}
+
+impl DeltaSourceFactory for FailingFirstSources {
+    fn source_for(&self, key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async move {
+            self.requested.lock().expect("requested").push(key.number);
+            if key.number == FAILING_NUMBER {
+                return Err(Error::Validation { reason: FACTORY_FAILURE.to_owned() });
+            }
+            Ok(Arc::new(UnusedSource) as Arc<dyn DeltaSource>)
+        })
+    }
+}
+
+async fn next_terminal(events: &mut tokio::sync::broadcast::Receiver<SyncEvent>) -> SyncEvent {
+    tokio::time::timeout(EVENT_TIMEOUT, async {
+        loop {
+            let event = events.recv().await.expect("event");
+            if matches!(event, SyncEvent::Failed { .. } | SyncEvent::Synced(_)) {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("terminal event")
+}
+
 struct UnusedSource;
+
+struct UnusedSources;
+
+impl DeltaSourceFactory for UnusedSources {
+    fn source_for(&self, _key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async { Ok(Arc::new(UnusedSource) as Arc<dyn DeltaSource>) })
+    }
+}
 
 fn unused<T>() -> SnapshotFuture<'static, T> {
     Box::pin(async { Err(Error::Validation { reason: "unused".to_owned() }) })
@@ -181,12 +230,11 @@ async fn list_update_queues_delta_only_for_cached_pr() {
     .expect("open");
     let coordinator = PullRequestSyncCoordinator::new(
         Arc::clone(&store),
-        Arc::new(UnusedSource),
+        Arc::new(UnusedSources),
         Arc::new(SaturatedBudget),
         Arc::new(NoopEnforcer),
-        Arc::new(GitScheduler::new(Default::default()).expect("scheduler")),
-        directory.path().to_owned(),
-        CONCURRENCY,
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(CONCURRENCY).expect("concurrency"),
     );
     let mut events = coordinator.subscribe();
 
@@ -213,4 +261,59 @@ async fn list_update_queues_delta_only_for_cached_pr() {
         SyncEvent::ProviderState(ProviderState::RateLimited)
     );
     assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn factory_error_emits_failed_and_the_next_queued_key_still_runs() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let repository = seed_repository(&store).await;
+    for number in [FAILING_NUMBER, FOLLOWING_NUMBER] {
+        cache_pull_request(&store, &repository, number).await;
+        open_pull_request_snapshot(
+            &store,
+            key(&repository, number),
+            "account".to_owned(),
+            OPENED_AT,
+        )
+        .await
+        .expect("open");
+    }
+    let sources = Arc::new(FailingFirstSources { requested: Mutex::new(Vec::new()) });
+    let coordinator = PullRequestSyncCoordinator::new(
+        Arc::clone(&store),
+        Arc::clone(&sources) as Arc<dyn DeltaSourceFactory>,
+        Arc::new(OpenBudget),
+        Arc::new(NoopEnforcer),
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(1).expect("concurrency"),
+    );
+    let mut events = coordinator.subscribe();
+
+    let queued = coordinator
+        .on_list_page(
+            repository.as_str(),
+            &[observation(FAILING_NUMBER), observation(FOLLOWING_NUMBER)],
+        )
+        .await
+        .expect("list page");
+
+    assert_eq!(queued, 2);
+    match next_terminal(&mut events).await {
+        SyncEvent::Failed { key: failed, reason } => {
+            assert_eq!(failed, key(&repository, FAILING_NUMBER));
+            assert!(reason.contains(FACTORY_FAILURE));
+        }
+        other => panic!("expected the factory failure first, got {other:?}"),
+    }
+    let following = next_terminal(&mut events).await;
+    let followed_key = match following {
+        SyncEvent::Failed { key, .. } | SyncEvent::Synced(key) => key,
+        other => panic!("unexpected terminal event {other:?}"),
+    };
+    assert_eq!(followed_key, key(&repository, FOLLOWING_NUMBER));
+    assert_eq!(
+        *sources.requested.lock().expect("requested"),
+        vec![FAILING_NUMBER, FOLLOWING_NUMBER]
+    );
 }

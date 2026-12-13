@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use providers::contract::auth::ApiToken;
 use providers::contract::dto::ChangeRequest;
@@ -11,15 +12,15 @@ use providers::review_repository::ReviewRepositoryIdentity;
 use providers::transport::SpendCaller;
 use providers::transport::conditional::ConditionalFetch;
 use providers::transport::pagination::{DEFAULT_PAGE_SIZE, PageCursor};
+use providers::transport::rate_limit::process_ledger;
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotDelta, SnapshotMark,
-    SnapshotResource, SnapshotResourceState, SnapshotUpsert,
+    SnapshotResource, SnapshotUpsert,
 };
-use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
@@ -32,6 +33,7 @@ use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult, SnapshotSyncFailure,
     SnapshotSyncReport,
 };
+use workspace_runtime::pull_request_sync_coordinator::{DeltaSourceFactory, SyncBudget};
 use workspace_runtime::team_thread_mirror::{mirror_pull_request_threads, provider_threads};
 
 use crate::cli_provider::LinkedAccount;
@@ -50,7 +52,6 @@ use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 const MAX_SNAPSHOT_PAGES: usize = 100;
 const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
-const SNAPSHOT_THREADS_STATE_MISSING: &str = "snapshot threads resource state is missing";
 const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
 const OUTBOX_ENTRY_NOT_IN_REPOSITORY: &str = "outbox entry does not belong to this repository";
@@ -67,7 +68,6 @@ pub async fn snapshot_key(
 
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
-    pub mirror_failure: Option<Error>,
     pub budget_failure: Option<Error>,
     pub fallback_reason: Option<Error>,
 }
@@ -257,14 +257,9 @@ pub async fn sync_snapshots(
         .await;
         match synced {
             Ok(synced) => {
-                if let Some(error) = synced.mirror_failure {
-                    report
-                        .mirror_failed
-                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
-                }
                 if let Some(error) = synced.budget_failure {
                     report
-                        .mirror_failed
+                        .budget_failed
                         .push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
                 if let Some(error) = synced.fallback_reason {
@@ -309,14 +304,15 @@ pub async fn flush_repository_outbox(
     replay_repository_outbox(&environment, provider_repository, linked.account.id.as_str()).await
 }
 
-async fn sync_pull_request_impl(
-    scheduler: &GitScheduler,
-    app_data_dir: &Path,
-    store: &Arc<store::SqlStore>,
-    connection: Arc<dyn SubmissionConnection>,
-    key: PullRequestSnapshotKey,
-    open_reviews: &HashSet<PullRequestSnapshotKey>,
-) -> Result<SyncedSnapshot, Error> {
+struct ResolvedKey {
+    repository: store::ProviderRepositoryRecord,
+    account: store::ProviderAccountRecord,
+}
+
+async fn resolve_key(
+    store: &store::SqlStore,
+    key: &PullRequestSnapshotKey,
+) -> Result<ResolvedKey, Error> {
     let repository = store
         .find_provider_repository(store::RecordId::parse(&key.provider_repository_id)?)
         .await?
@@ -325,17 +321,26 @@ async fn sync_pull_request_impl(
         .find_provider_account(repository.provider_account_id.clone())
         .await?
         .ok_or_else(|| not_cached(store::PROVIDER_ACCOUNT_TABLE))?;
+    Ok(ResolvedKey { repository, account })
+}
+
+fn adapter_source(
+    store: &Arc<store::SqlStore>,
+    app_data_dir: &Path,
+    connection: Arc<dyn SubmissionConnection>,
+    key: &PullRequestSnapshotKey,
+    resolved: &ResolvedKey,
+) -> Result<AdapterSnapshotSource, Error> {
+    let ResolvedKey { repository, account } = resolved;
     let adapter = connection.adapter();
-    let now = SystemClock.unix_seconds()?;
-    open_pull_request_snapshot(store, key.clone(), account.id.as_str().to_owned(), now).await?;
-    let direct = Arc::new(AdapterSnapshotSource {
+    Ok(AdapterSnapshotSource {
         store: Arc::clone(store),
         repository_identity: repository_identity_from_parts(
             adapter.scope(),
             &repository.remote_repository_id,
             &repository.full_path,
         )?,
-        review_identity: managed_review_identity(adapter, &account, &repository)?,
+        review_identity: managed_review_identity(adapter, account, repository)?,
         login: account.login.clone().ok_or(Error::ReviewRepository {
             reason: ReviewRepositoryRejection::CredentialUnavailable,
         })?,
@@ -343,8 +348,51 @@ async fn sync_pull_request_impl(
         app_data_dir: app_data_dir.to_path_buf(),
         number: key.number,
         provider_account_id: account.id.as_str().to_owned(),
-        fetched_threads: tokio::sync::Mutex::new(None),
-    });
+        key: key.clone(),
+    })
+}
+
+pub struct ProviderSnapshotSources {
+    pub provider: Arc<ProviderService>,
+    pub store: Arc<store::SqlStore>,
+    pub app_data_dir: PathBuf,
+}
+
+impl DeltaSourceFactory for ProviderSnapshotSources {
+    fn source_for(&self, key: PullRequestSnapshotKey) -> SnapshotFuture<'_, Arc<dyn DeltaSource>> {
+        Box::pin(async move {
+            let resolved = resolve_key(&self.store, &key).await?;
+            let connection =
+                self.provider.connection_for_account(resolved.account.id.as_str()).await?;
+            let source =
+                adapter_source(&self.store, &self.app_data_dir, connection, &key, &resolved)?;
+            Ok(Arc::new(source) as Arc<dyn DeltaSource>)
+        })
+    }
+}
+
+pub struct LedgerSyncBudget;
+
+impl SyncBudget for LedgerSyncBudget {
+    fn retry_after(&self) -> Result<Option<Duration>, Error> {
+        let now = SystemClock.now()?;
+        Ok(process_ledger()?.longest_retry_in_seconds(&now)?.map(Duration::from_secs))
+    }
+}
+
+async fn sync_pull_request_impl(
+    scheduler: &GitScheduler,
+    app_data_dir: &Path,
+    store: &Arc<store::SqlStore>,
+    connection: Arc<dyn SubmissionConnection>,
+    key: PullRequestSnapshotKey,
+    open_reviews: &HashSet<PullRequestSnapshotKey>,
+) -> Result<SyncedSnapshot, Error> {
+    let resolved = resolve_key(store, &key).await?;
+    let now = SystemClock.unix_seconds()?;
+    open_pull_request_snapshot(store, key.clone(), resolved.account.id.as_str().to_owned(), now)
+        .await?;
+    let direct = Arc::new(adapter_source(store, app_data_dir, connection, &key, &resolved)?);
     let source = Arc::new(FallbackSource::new(None, Arc::clone(&direct) as Arc<dyn DeltaSource>));
     let status = run_pull_request_snapshot_sync(
         scheduler,
@@ -356,46 +404,14 @@ async fn sync_pull_request_impl(
         None,
     )
     .await?;
-    let fetched = direct.fetched_threads.lock().await.take();
-    let mirror_failure = match fetched {
-        Some(threads) => match mirror_pull_request_threads(store, &key, &threads).await {
-            Ok(()) => None,
-            Err(failure) => {
-                forget_threads_validator(store, &status).await?;
-                Some(failure)
-            }
-        },
-        None => None,
-    };
     let mut open = open_reviews.clone();
     open.insert(key);
     let budget_failure = enforce_snapshot_budget(store, app_data_dir, &open).await.err();
     Ok(SyncedSnapshot {
         status,
-        mirror_failure,
         budget_failure,
         fallback_reason: source.take_fallback_reason().await,
     })
-}
-
-async fn forget_threads_validator(
-    store: &store::SqlStore,
-    status: &PullRequestSnapshotStatus,
-) -> Result<(), Error> {
-    let manifest = &status.manifest;
-    let threads = manifest
-        .resources
-        .iter()
-        .find(|state| state.resource == SnapshotResource::Threads)
-        .ok_or_else(|| Error::Validation { reason: SNAPSHOT_THREADS_STATE_MISSING.to_owned() })?;
-    store
-        .record_pull_request_snapshot_resource(
-            manifest.key.clone(),
-            SnapshotResourceState { validator: None, ..threads.clone() },
-            manifest.head_oid.clone(),
-        )
-        .await?;
-    Ok(())
 }
 
 pub struct ProviderOfflineSyncer {
@@ -426,7 +442,6 @@ impl OfflineSyncer for ProviderOfflineSyncer {
             .await?;
             Ok(OfflineSync {
                 status: synced.status,
-                mirror_failure: synced.mirror_failure,
                 budget_failure: synced.budget_failure,
                 fallback_reason: synced.fallback_reason,
             })
@@ -443,7 +458,7 @@ struct AdapterSnapshotSource {
     app_data_dir: PathBuf,
     number: u64,
     provider_account_id: String,
-    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
+    key: PullRequestSnapshotKey,
 }
 
 fn observed_mark(validator: Option<String>, cursor: Option<String>) -> Result<SnapshotMark, Error> {
@@ -670,8 +685,8 @@ impl DeltaSource for AdapterSnapshotSource {
                             Ok((page.items, page.next_cursor))
                         })
                         .await?;
-                    *self.fetched_threads.lock().await =
-                        Some(provider_threads(&self.provider_account_id, &comments)?);
+                    let threads = provider_threads(&self.provider_account_id, &comments)?;
+                    mirror_pull_request_threads(&self.store, &self.key, &threads).await?;
                     Ok(snapshot_delta("", comments, observed_mark(validator, None)?, true))
                 }
             }

@@ -2,7 +2,8 @@ use gitvane_core::provider_adapter::gitlab_approval_decision;
 use gitvane_core::provider_commands::{
     LinkedRepositoryRequest, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
     RENAMED_REPOSITORY_STATUS_CODES, ReferenceCheckSelection, collect_reference_check_pages,
-    get_provider_reference_impl, get_provider_review_impl, load_provider_review_page_impl,
+    get_provider_reference_impl, get_provider_review_files_impl, get_provider_review_impl,
+    get_provider_review_overview_impl, load_provider_review_page_impl,
     map_linked_provider_repository_impl, map_linked_repository,
     map_provider_repository_and_cache_impl, map_provider_repository_impl,
     resolve_repository_by_path_or_remote_id,
@@ -41,6 +42,7 @@ use tempfile::TempDir;
 const REQUESTED_NUMBER: u64 = 17;
 const RETURNED_NUMBER: u64 = 18;
 const TEST_TIMESTAMP: i64 = 1_700_000_000;
+const STALL_BOUND: std::time::Duration = std::time::Duration::from_millis(500);
 const UNAVAILABLE: &str = "unused provider operation";
 const REQUESTED_REPOSITORY: &str = "example/project";
 const RETURNED_REPOSITORY: &str = "other/project";
@@ -90,6 +92,7 @@ async fn provider_reference_assembles_pull_request_facts_and_rejects_a_changed_n
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: REQUESTED_NUMBER,
+            stall_status: false,
         }),
         registered_account: None,
     };
@@ -297,6 +300,7 @@ async fn gitlab_review_actions_follow_token_write_scope() {
                 review_allowed: true,
                 token_access: access,
                 request_number: REQUESTED_NUMBER,
+                stall_status: false,
             }),
             registered_account: None,
         };
@@ -360,6 +364,7 @@ async fn provider_review_detail_rejects_a_different_request_number() {
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: None,
     };
@@ -389,6 +394,7 @@ async fn provider_review_read_rejects_a_repository_changed_by_the_account() {
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: None,
     };
@@ -417,6 +423,7 @@ async fn provider_repository_lookup_rejects_a_different_repository_path() {
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: None,
     };
@@ -443,6 +450,7 @@ async fn review_pagination_rejects_a_different_request_number_with_the_same_head
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: None,
     };
@@ -744,6 +752,7 @@ async fn linked_mapping_rejects_an_account_that_does_not_belong_to_the_connectio
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -812,6 +821,7 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -843,6 +853,7 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -890,6 +901,7 @@ async fn linked_mapping_rechecks_provider_identity_availability_and_account_chan
             review_allowed: false,
             token_access: TokenWriteAccess::Granted,
             request_number: RETURNED_NUMBER,
+            stall_status: false,
         }),
         registered_account: Some(registered.as_str().to_owned()),
     };
@@ -920,6 +932,7 @@ struct FakeConnection {
     review_allowed: bool,
     token_access: TokenWriteAccess,
     request_number: u64,
+    stall_status: bool,
 }
 
 impl FakeConnection {
@@ -1064,6 +1077,11 @@ impl ProviderCommandConnection for FakeConnection {
         _number: u64,
         _cursor: PageCursor,
     ) -> ProviderFuture<'a, ProviderFilePage> {
+        if self.stall_status {
+            return Box::pin(async {
+                Ok(ProviderFilePage { items: Vec::new(), next_cursor: None })
+            });
+        }
         unavailable()
     }
 
@@ -1084,6 +1102,9 @@ impl ProviderCommandConnection for FakeConnection {
         statuses: bool,
     ) -> ProviderFuture<'a, ProviderCheckPage> {
         Box::pin(async move {
+            if self.stall_status {
+                std::future::pending::<()>().await;
+            }
             let id = if statuses { REFERENCE_STATUS_ID } else { REFERENCE_CHECK_ID };
             Ok(ProviderCheckPage {
                 items: vec![check(id)],
@@ -1188,4 +1209,45 @@ impl ProviderCommandSource for FakeSource {
     ) -> ProviderFuture<'_, ProviderPullRequestActionReceipt> {
         unavailable()
     }
+}
+
+#[tokio::test]
+async fn review_files_stage_returns_before_checks_and_statuses_complete() {
+    let scope = test_scope();
+    let source = FakeSource {
+        connection: Arc::new(FakeConnection {
+            scope: scope.clone(),
+            repository_identity: Some((REQUESTED_REPOSITORY, CACHED_REMOTE_ID)),
+            repository_calls: AtomicUsize::new(0),
+            review_allowed: false,
+            token_access: TokenWriteAccess::Granted,
+            request_number: REQUESTED_NUMBER,
+            stall_status: true,
+        }),
+        registered_account: None,
+    };
+    let repository = ProviderRepository {
+        connection_id: scope.id(),
+        remote_id: CACHED_REMOTE_ID.to_owned(),
+        full_path: REQUESTED_REPOSITORY.to_owned(),
+        web_url: format!("https://{GITHUB_HOST}/{REQUESTED_REPOSITORY}"),
+        can_write: false,
+    };
+    let staged = tokio::time::timeout(
+        STALL_BOUND,
+        get_provider_review_files_impl(&source, repository.clone(), REQUESTED_NUMBER),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(staged.request.number, REQUESTED_NUMBER);
+    assert!(staged.checks.items.is_empty());
+    assert!(
+        tokio::time::timeout(
+            STALL_BOUND,
+            get_provider_review_overview_impl(&source, repository, REQUESTED_NUMBER)
+        )
+        .await
+        .is_err()
+    );
 }

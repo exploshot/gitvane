@@ -112,7 +112,6 @@ mod review_actions;
 mod review_drafts;
 mod review_insight;
 mod review_marks;
-mod review_timeline;
 mod revision_browser;
 mod rows;
 mod saved_pull_requests;

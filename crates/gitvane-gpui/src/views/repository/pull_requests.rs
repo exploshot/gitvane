@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use gitvane_core::pull_request_sync::SyncProgress;
 use gitvane_core::repository_pull_requests::FIRST_PAGE;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
+    App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 use shared_errors::{Error, Result};
@@ -26,9 +26,9 @@ use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AccountViews, CardMove, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet,
-    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
-    PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
+    AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity,
+    PrFacet, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestCommand, PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
@@ -906,7 +906,7 @@ impl RepositoryView {
     ) -> Div {
         let model = &self.repository_pull_requests;
         let now_seconds = epoch_seconds(SystemTime::now());
-        let handler = Self::comparison_handler(&cx.entity());
+        let handler = self.pull_requests_handler(cx);
         repository_pull_requests_panel(
             &RepositoryPullRequestsView {
                 body: model.body(),
@@ -1014,17 +1014,16 @@ impl RepositoryView {
         }
     }
 
-    fn pull_request_detail_body(&self, entity: &Entity<Self>) -> AnyElement {
-        let on_outbox: ActionHandler<PullRequestSnapshotOperation> = {
-            let entity = entity.clone();
+    pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
             Rc::new(move |operation, cx| {
                 entity.update(cx, |view, cx| view.resolve_outbox(operation, cx))
-            })
-        };
+            });
         let model = &self.repository_pull_requests;
         let preview = model.preview_panel();
         let comparison = model.comparison_view();
-        match model.selected_row() {
+        let body = match model.selected_row() {
             Some(row) => pull_request_detail(
                 &PullRequestDetail {
                     row,
@@ -1035,25 +1034,22 @@ impl RepositoryView {
                     confirmation: model.bar().confirmation(row),
                     outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
                 },
-                &Self::comparison_handler(entity),
+                &self.pull_requests_handler(cx),
             ),
             None => pull_request_detail_empty(),
-        }
+        };
+        pull_request_detail_pane(self.pull_request_detail.width(), body)
     }
 
-    pub(super) fn pull_request_detail_surface(&self, cx: &mut Context<Self>) -> Div {
-        pull_request_detail_pane(
-            self.pull_request_detail.width(),
-            self.pull_request_detail_body(&cx.entity()),
-        )
+    fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {
+        Self::comparison_handler(&cx.entity())
     }
 
     pub fn comparison_handler(entity: &Entity<Self>) -> RepositoryPullRequestsHandler {
         Self::bind(entity, Self::pull_requests_action)
     }
 
-    pub fn review_detail(&self, number: u64, entity: &Entity<Self>) -> Option<AnyElement> {
-        let selected = self.repository_pull_requests.selected_row()?;
-        (selected.number == number).then(|| self.pull_request_detail_body(entity))
+    pub fn review_comparison(&self, number: u64) -> Option<ComparisonView> {
+        self.repository_pull_requests.comparison_view_for(number)
     }
 }

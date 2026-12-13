@@ -32,20 +32,6 @@ pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the review";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
-pub const REVIEW_EVENTS_FAILED: &str = "Could not load the pull request timeline";
-pub const REVIEW_EVENTS_UNAVAILABLE: &str =
-    "The pull request timeline is unavailable on this provider";
-pub const REVIEW_CI_FINISHED_FAILED: &str = "Could not read the CI finished time";
-pub const REVIEW_EVENT_TIME_INVALID: &str = "The pull request timeline has an unreadable time";
-pub fn review_event_line(actor: &str, summary: &str) -> String {
-    format!("{actor} {summary}")
-}
-pub const REVIEW_EVENT_OPENED: &str = "opened this pull request";
-pub const REVIEW_EVENT_COMMITS_PUSHED: &str = "pushed commits";
-pub const REVIEW_EVENT_REVIEW_REQUESTED: &str = "requested a review";
-pub const REVIEW_EVENT_REVIEWED: &str = "reviewed";
-pub const REVIEW_EVENT_LABELED: &str = "added a label";
-pub const REVIEW_EVENT_CI_FINISHED: &str = "CI finished";
 pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
 pub const REVIEW_REPOSITORY_UNRESOLVED: &str =

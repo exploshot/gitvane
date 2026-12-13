@@ -2,9 +2,9 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset};
 use gitvane_core::ci_finished::{
     CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES, check_state,
 };
@@ -14,16 +14,17 @@ use gitvane_core::provider_commands::ReferenceUrls;
 use gpui::SharedString;
 use providers::avatar::AvatarOrigin;
 use shared_errors::{Error, Result};
+use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
     ProviderCheck, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
     ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
     ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeRequest,
-    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview,
-    ProviderPullRequestTimeline, ProviderReactRequest, ProviderReactionGroup, ProviderReplyRequest,
-    ProviderRepository, ProviderRequestState, ProviderResolveThreadRequest, ProviderReviewAction,
-    ProviderReviewComment, ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState,
-    ProviderReviewSubmit, ProviderReviewThread, ProviderSubmitPendingRequest,
+    ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview, ProviderReactRequest,
+    ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
+    ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
+    ProviderReviewDetail, ProviderReviewDiagnosticKind, ProviderReviewState, ProviderReviewSubmit,
+    ProviderReviewThread, ProviderSubmitPendingRequest,
 };
 use shared_types::review_marks::ReviewMarkSet;
 use shared_types::{
@@ -36,6 +37,7 @@ use workspace_runtime::review_inventory::LocalReviewFile;
 
 use crate::atoms::{AvatarSource, BadgeTone};
 use crate::copy;
+use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::messages::escape_control;
 use crate::model::change_request_links::link_references;
 use crate::model::comment_body::{BodySegment, anchor_segments, body_segments};
@@ -46,16 +48,13 @@ use crate::model::rebase::short_oid;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
-use crate::model::review_timeline::{
-    TimelineEntry, ci_finished_entry, timeline_entries, timeline_rows,
-};
-use crate::model::times::{epoch_seconds, local_label, relative_short};
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
-    LineCounts, LoadGate, MarkChange, PillView, PullRequestRowView, ReviewMarks,
-    ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor, ThreadComposeKind, ThreadSlot,
-    ThreadWrite, TimelineRow, WriteKey, anchored_original, card_thread_block, is_image_path,
-    issue_key_texts, parse_hunk, place, state_pill, wrapping_step,
+    LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
+    PullRequestRowView, ReviewMarks, ReviewMarksSnapshot, ReviewSummary, StatusCode, ThreadAnchor,
+    ThreadComposeKind, ThreadSlot, ThreadWrite, ViewerSignals, WriteKey, anchored_original,
+    card_thread_block, is_image_path, issue_key_texts, parse_hunk, place, state_pill,
+    wrapping_step,
 };
 use crate::theme;
 
@@ -500,15 +499,10 @@ pub struct ProviderReviewModel {
     unresolved: HashMap<String, usize>,
     thread_cursor: Option<(String, Option<u64>, Option<String>)>,
     threads_status: ReviewThreadsStatus,
-    timeline: Vec<TimelineEntry>,
-    ci_finished: Option<TimelineEntry>,
-    ci_failure: Option<Error>,
-    timeline_commit_count: Option<u32>,
     checks: Vec<ReviewCheck>,
     check_runs: Vec<CheckRun>,
     rerunning_jobs: HashSet<String>,
     confirming_rerun: Option<String>,
-    fetched_at: DateTime<Utc>,
 }
 
 impl ProviderReviewModel {
@@ -546,15 +540,10 @@ impl ProviderReviewModel {
             unresolved: HashMap::new(),
             thread_cursor: None,
             threads_status: ReviewThreadsStatus::default(),
-            timeline: Vec::new(),
-            ci_finished: None,
-            ci_failure: None,
-            timeline_commit_count: None,
             checks: Vec::new(),
             check_runs: Vec::new(),
             rerunning_jobs: HashSet::new(),
             confirming_rerun: None,
-            fetched_at: Utc::now(),
         }
     }
 
@@ -1200,19 +1189,6 @@ impl ProviderReviewModel {
         self.request.as_ref()?.changed_files
     }
 
-    fn files_complete(&self) -> bool {
-        self.unloaded_file_total().is_none()
-            && self
-                .entries
-                .iter()
-                .all(|entry| matches!(entry.stats, FileStats::Ready(_) | FileStats::Binary))
-    }
-
-    fn unloaded_file_total(&self) -> Option<u64> {
-        let loaded = self.files.len() as u64;
-        self.changed_file_total().filter(|total| *total > loaded)
-    }
-
     pub fn files_progress(&self) -> Result<(u32, Option<u32>)> {
         let count = |value: u64| {
             u32::try_from(value).map_err(|_| Error::Validation {
@@ -1278,18 +1254,6 @@ impl ProviderReviewModel {
         self.threads_status = status;
     }
 
-    pub fn apply_events(
-        &mut self,
-        generation: u64,
-        timeline: &ProviderPullRequestTimeline,
-    ) -> Result<()> {
-        if self.gate.admits(generation) {
-            self.timeline = timeline_entries(&timeline.events)?;
-            self.timeline_commit_count = timeline.commit_count;
-        }
-        Ok(())
-    }
-
     pub fn fail_comments(&mut self, generation: u64) -> Result<bool> {
         let admitted = self.gate.admits(generation);
         if admitted {
@@ -1319,29 +1283,11 @@ impl ProviderReviewModel {
         self.files.is_empty() && !self.files_unavailable
     }
 
-    pub fn take_ci_failure(&mut self) -> Option<Error> {
-        self.ci_failure.take()
-    }
-
-    fn set_ci_finished(&mut self, detail: &ProviderReviewDetail) {
-        match ci_finished_entry(detail.checks.items.iter(), &detail.request.head_oid) {
-            Ok(entry) => {
-                self.ci_finished = entry;
-                self.ci_failure = None;
-            }
-            Err(error) => {
-                self.ci_finished = None;
-                self.ci_failure = Some(error);
-            }
-        }
-    }
-
     pub fn refresh_checks(&mut self, detail: &ProviderReviewDetail) {
         let CheckRows { rows, runs } = check_rows(
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
-        self.set_ci_finished(detail);
         self.checks = rows;
         self.check_runs = runs;
         let surviving = self
@@ -1374,7 +1320,6 @@ impl ProviderReviewModel {
             detail.checks.items.iter().chain(&detail.statuses.items),
             &detail.request.head_oid,
         );
-        self.set_ci_finished(&detail);
         self.checks = checks;
         self.check_runs = check_runs;
         self.confirming_rerun = None;
@@ -1389,9 +1334,6 @@ impl ProviderReviewModel {
         self.offered = detail.actions;
         self.parsed_issue_keys = self.collect_issue_keys(&detail.request.body);
         self.request = Some(detail.request);
-        self.timeline.clear();
-        self.timeline_commit_count = None;
-        self.fetched_at = Utc::now();
         self.collapsed = collapsed;
         self.marks.clear();
         self.hotspots.clear();
@@ -1531,6 +1473,54 @@ impl ProviderReviewModel {
         }
     }
 
+    pub fn pull_request_row(&self) -> Option<PullRequestRowView> {
+        let request = self.request.as_ref()?;
+        let target = &self.target;
+        let summary = target.summary.as_deref();
+        Some(PullRequestRowView {
+            key: format!("{REPO_PR_ROW_PREFIX}{}", request.number),
+            connection_id: target.connection_id.clone(),
+            repository_remote_id: target.remote_id.clone(),
+            title: request.title.clone(),
+            repository: target.full_path.clone(),
+            number: request.number,
+            reference: format!("{} #{}", target.full_path, request.number),
+            pills: target.state.iter().cloned().collect(),
+            author: Some(request.author.clone()),
+            author_picture: None,
+            avatar_origin: target.avatar_origin.clone(),
+            account: None,
+            account_unavailable: false,
+            updated: None,
+            web_url: Some(request.web_url.clone()),
+            repository_web_url: target.web_url.clone(),
+            reference_urls: target.reference_urls.clone(),
+            repository_can_write: target.can_write,
+            head: Some(PullRequestHead {
+                branch: request.source_branch.clone(),
+                oid: request.head_oid.clone(),
+            }),
+            detail: PullRequestRowDetail {
+                state: Some(query_state(request.state)),
+                draft: request.draft,
+                description: (!request.body.trim().is_empty()).then(|| request.body.clone()),
+                created: summary.and_then(|summary| summary.created.clone()),
+                created_absolute: summary.and_then(|summary| summary.created_absolute.clone()),
+                mergeability: summary
+                    .and_then(|summary| summary.mergeability.as_ref())
+                    .map(|mergeability| mergeability.pill.clone()),
+                labels: summary.and_then(|summary| summary.labels.clone()),
+                reviewers: summary.and_then(|summary| summary.reviewers.clone()),
+                change: summary.and_then(|summary| summary.change),
+                stack_designation: target.stack_designation.clone(),
+                summary: target.summary.clone(),
+                ..PullRequestRowDetail::default()
+            },
+            viewer: ViewerSignals::default(),
+            facts: RowFacts::default(),
+        })
+    }
+
     pub fn header(&self) -> Option<ReviewHeader> {
         let request = self.request.as_ref()?;
         Some(ReviewHeader {
@@ -1547,15 +1537,6 @@ impl ProviderReviewModel {
                 .then(|| link_references(&request.body, self.target.reference_urls.as_deref())),
             web_url: request.web_url.clone(),
             changed_files: request.changed_files,
-            commit_count: request.commit_count.or(self.timeline_commit_count),
-            timeline: timeline_rows(
-                self.timeline.iter().chain(&self.ci_finished),
-                epoch_seconds(SystemTime::now()),
-            ),
-            base_short: request.base_oid.as_deref().map(short_oid),
-            fetched: relative_short(self.fetched_at.timestamp(), epoch_seconds(SystemTime::now())),
-            fetched_absolute: local_label(self.fetched_at),
-            files_complete: self.files_complete(),
             summary: self.target.summary.clone(),
         })
     }
@@ -1575,12 +1556,6 @@ pub struct ReviewHeader {
     pub description: Option<String>,
     pub web_url: String,
     pub changed_files: Option<u64>,
-    pub commit_count: Option<u32>,
-    pub timeline: Vec<TimelineRow>,
-    pub base_short: Option<String>,
-    pub fetched: String,
-    pub fetched_absolute: String,
-    pub files_complete: bool,
     pub summary: Option<Arc<ReviewSummary>>,
 }
 
@@ -1969,6 +1944,15 @@ fn reviewed_in_directory(
                 && marks.is_reviewed(&file.path)
         })
         .count()
+}
+
+fn query_state(state: ProviderRequestState) -> PrQueryState {
+    match state {
+        ProviderRequestState::Open => PrQueryState::Open,
+        ProviderRequestState::Closed => PrQueryState::Closed,
+        ProviderRequestState::Merged => PrQueryState::Merged,
+        ProviderRequestState::Locked => PrQueryState::Locked,
+    }
 }
 
 pub(super) fn state_label(state: ProviderRequestState) -> &'static str {

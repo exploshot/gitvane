@@ -31,16 +31,18 @@ use crate::instrumentation::{
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
+use crate::model::RepositoryPullRequestsAction;
 use crate::model::{
     CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard, ComposerSurface,
     ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout,
     DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
-    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, RangeGesture,
-    RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
-    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
-    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
-    is_browsable, node_file, ownership_window_start, patch_download_name, prepare_files,
-    read_files, refused, replay_held, sync_outcome, thread_slot,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
+    RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
+    SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
+    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
+    prepare_files, read_files, refused, replay_held, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -50,9 +52,10 @@ use crate::molecules::{
 use crate::organisms::{
     CanvasAction, CanvasHandler, CardHover, CheckLogModal, CloseAction, ComposerBuilder,
     DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
-    PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
-    ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
-    discard_confirmation, node_canvas, pull_request_detail_loading, revert_hunk_action,
+    OutboxConflicts, PendingEdit, PullRequestDetail, RepositoryPullRequestsHandler, RerunUi,
+    ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl, ReviewSide, ReviewSubmitDialog,
+    ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer, discard_confirmation,
+    node_canvas, pull_request_detail, pull_request_detail_loading, revert_hunk_action,
     review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
@@ -65,7 +68,6 @@ use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
     pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
 };
-use providers::contract::capability::CapabilityOutcome;
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
 use shared_types::provider::{
@@ -76,6 +78,7 @@ use shared_types::{
     ReviewRepositoryProgress,
 };
 use tokio::sync::{mpsc, watch};
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
 const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
@@ -171,6 +174,7 @@ pub struct ReviewView {
     preview_runtime: PreviewRuntimeState,
     preview_card: CommitCard,
     install_confirm: bool,
+    bar: PullRequestBarState,
     repository: Option<WeakEntity<RepositoryView>>,
     repository_watch: Option<Subscription>,
     dependencies: DependencyInsightsModel,
@@ -246,6 +250,7 @@ impl ReviewView {
             preview_runtime: PreviewRuntimeState::default(),
             preview_card: CommitCard::default(),
             install_confirm: false,
+            bar: PullRequestBarState::default(),
             repository: None,
             repository_watch: None,
             dependencies: DependencyInsightsModel::default(),
@@ -305,12 +310,6 @@ impl ReviewView {
             self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
         self.constellation.extend_drawable(drawable);
-    }
-
-    fn report_ci_failure(&mut self, cx: &mut Context<Self>) {
-        if let Some(error) = self.model.take_ci_failure() {
-            self.report(copy::REVIEW_CI_FINISHED_FAILED, &error, cx);
-        }
     }
 
     fn report_diagnostics(&self, title: &str, lines: &[String], cx: &mut Context<Self>) {
@@ -374,13 +373,11 @@ impl ReviewView {
                     }
                     match applied {
                         Ok(true) => {
-                            view.report_ci_failure(cx);
                             view.select(0, cx);
                             view.constellation.set_drawable(HashSet::new());
                             view.absorb_files(0, cx);
                             view.reconcile_constellation_head(cx);
                             view.load_comments(generation, cx);
-                            view.load_events(generation, cx);
                             view.load_review_marks(false, cx);
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
@@ -1017,34 +1014,6 @@ impl ReviewView {
                     .into_iter()
                     .for_each(|(summary, refusal)| view.report(summary, &refusal, cx)),
                 Err(error) => view.report(copy::REVIEW_COMMENTS_FAILED, &error, cx),
-            },
-        );
-    }
-
-    fn load_events(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let Some(repository) = self.repository(copy::REVIEW_EVENTS_FAILED, cx) else {
-            return;
-        };
-        let loading = self.runtime.provider_review_events(repository, self.model.target().number);
-        self.spawn_tracked(
-            copy::JOB_LOADING_REVIEW_TIMELINE,
-            loading,
-            cx,
-            move |view, outcome, cx| {
-                if !view.model.admits(generation) {
-                    return;
-                }
-                match outcome {
-                    Ok(CapabilityOutcome::Available(timeline)) => {
-                        if let Err(error) = view.model.apply_events(generation, &timeline) {
-                            view.report(copy::REVIEW_EVENTS_FAILED, &error, cx);
-                        }
-                    }
-                    Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                        view.report_diagnostics(copy::REVIEW_EVENTS_UNAVAILABLE, &[detail], cx);
-                    }
-                    Err(error) => view.report(copy::REVIEW_EVENTS_FAILED, &error, cx),
-                }
             },
         );
     }
@@ -2073,6 +2042,50 @@ impl ReviewView {
         );
     }
 
+    fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
+        let Some(row) = self.model.pull_request_row() else {
+            return;
+        };
+        match self.bar.apply(action, &row, true) {
+            PullRequestBarEffect::None | PullRequestBarEffect::OpenReview(_) => {}
+            PullRequestBarEffect::OpenInBrowser(_) => self.open_provider(cx),
+            PullRequestBarEffect::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text))
+            }
+            PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
+            PullRequestBarEffect::Refused(reason) => {
+                self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
+            }
+            PullRequestBarEffect::Failed(error) => {
+                self.report(copy::PR_ACTION_FAILED_TO_START, &error, cx)
+            }
+        }
+        cx.notify();
+    }
+
+    fn run_pull_request_command(&mut self, command: PullRequestCommand, cx: &mut Context<Self>) {
+        let linked = self.linked.as_ref().map(|linked| linked.path.as_path());
+        match pull_request_command_work(&self.runtime, linked, command.clone()) {
+            Ok(work) => spawn_pull_request_command(
+                &command,
+                work,
+                self.jobs.clone(),
+                self.messages.clone(),
+                |view: &mut Self, delivered, cx| {
+                    view.bar.finish();
+                    if delivered {
+                        view.refresh(cx);
+                    }
+                },
+                cx,
+            ),
+            Err(error) => {
+                self.bar.finish();
+                self.report(command.failure_summary(), &error, cx);
+            }
+        }
+    }
+
     fn reload_checks(&mut self, cx: &mut Context<Self>) {
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             return;
@@ -2085,7 +2098,6 @@ impl ReviewView {
             |view, outcome, cx| match outcome {
                 Ok(detail) => {
                     view.model.refresh_checks(&detail);
-                    view.report_ci_failure(cx);
                 }
                 Err(error) => view.report(copy::REVIEW_LOAD_FAILED, &error, cx),
             },
@@ -2182,7 +2194,6 @@ impl ReviewView {
                 match detail {
                     Some(Ok(detail)) => {
                         view.model.refresh_checks(&detail);
-                        view.report_ci_failure(cx);
                         let running = view
                             .check_log
                             .as_ref()
@@ -3033,12 +3044,28 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
-        let detail =
-            self.repository.as_ref().and_then(WeakEntity::upgrade).and_then(|repository| {
-                repository.read(cx).review_detail(self.model.target().number, &repository)
-            });
-        let overview = match detail {
-            Some(detail) => detail,
+        let on_bar: RepositoryPullRequestsHandler = {
+            let entity = entity.clone();
+            Rc::new(move |action, cx: &mut App| {
+                if let RepositoryPullRequestsAction::Bar(bar) = action {
+                    entity.update(cx, |view, cx| view.pull_request_bar_action(bar, cx));
+                }
+            })
+        };
+        let on_outbox: ActionHandler<PullRequestSnapshotOperation> = Rc::new(|_, _: &mut App| {});
+        let overview = match self.model.pull_request_row() {
+            Some(row) => pull_request_detail(
+                &PullRequestDetail {
+                    confirmation: self.bar.confirmation(&row),
+                    row: &row,
+                    ci: None,
+                    preview: None,
+                    comparison: None,
+                    bar: PullRequestBarView { review_open: true, ..self.bar.view(true) },
+                    outbox: OutboxConflicts { views: &[], on_action: &on_outbox },
+                },
+                &on_bar,
+            ),
             None => pull_request_detail_loading(),
         };
         let pending_rows = self.drafts.rows();

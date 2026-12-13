@@ -737,19 +737,7 @@ impl AppShell {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let label = SharedString::from(target.footer_label());
-        let origin_repository = match self.review_origins.get(&key) {
-            Some(ReviewOrigin::Tab(origin)) => self
-                .tabs
-                .index_of(origin)
-                .and_then(|index| self.tabs.get(index))
-                .and_then(OpenRepository::view)
-                .cloned(),
-            _ => None,
-        };
         let view = cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, cx));
-        if let Some(repository) = origin_repository {
-            view.update(cx, |review, cx| review.attach_repository(repository, cx));
-        }
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => {
                 this.close_tab_for(&key, cx);

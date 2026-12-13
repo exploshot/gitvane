@@ -1117,8 +1117,14 @@ async fn review_status(
     number: u64,
 ) -> ProviderReviewStatus {
     let (checks, statuses) = tokio::join!(
-        connection.checks(repository, request, PageCursor::First, false),
-        connection.checks(repository, request, PageCursor::First, true),
+        collect_reference_check_pages(
+            |cursor| connection.checks(repository, request, cursor, false),
+            ReferenceCheckSelection::All,
+        ),
+        collect_reference_check_pages(
+            |cursor| connection.checks(repository, request, cursor, true),
+            ReferenceCheckSelection::All,
+        ),
     );
     let mut diagnostics = Vec::new();
     let checks = page_or_diagnostic(

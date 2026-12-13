@@ -289,6 +289,9 @@ impl RepositoryView {
                 for error in &report.mirror_failed {
                     view.report_operation_error(copy::OFFLINE_THREAD_MIRROR_FAILED, error, cx);
                 }
+                for error in &report.fallback {
+                    view.report_operation_error(copy::OFFLINE_SYNC_FELL_BACK, error, cx);
+                }
                 view.refresh_offline_marks(cx);
             }
             Err(error) => view.report_operation_error(copy::TAKE_OFFLINE_FAILED, &error, cx),

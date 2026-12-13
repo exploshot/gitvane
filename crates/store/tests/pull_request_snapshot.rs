@@ -39,7 +39,8 @@ fn complete(resource: SnapshotResource) -> SnapshotResourceState {
 async fn recorded_resources_round_trip_and_gate_offline_availability() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     for resource in SnapshotResource::ALL {
         store
             .record_pull_request_snapshot_resource(key(), complete(resource), HEAD.to_owned())
@@ -57,7 +58,8 @@ async fn recorded_resources_round_trip_and_gate_offline_availability() {
 async fn head_mismatch_is_typed_and_leaves_the_manifest_unchanged() {
     let directory = scratch();
     let store = open_store(directory.path());
-    store.pin_pull_request_snapshot(manifest()).await.expect("pin");
+    let cached = store.cache_pull_request_snapshot(manifest()).await.expect("cache");
+    store.set_pull_request_snapshot_pinned(cached.key, true).await.expect("pin");
     let refused = store
         .record_pull_request_snapshot_resource(
             key(),

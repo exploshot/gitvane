@@ -50,24 +50,9 @@ pub(crate) fn require_repository(provider_repository_id: &str) -> Result<()> {
 }
 
 impl SqlStore {
-    pub async fn pin_pull_request_snapshot(
-        &self,
-        manifest: PullRequestSnapshotManifest,
-    ) -> Result<PullRequestSnapshotManifest> {
-        self.store_manifest(manifest, true).await
-    }
-
     pub async fn cache_pull_request_snapshot(
         &self,
         manifest: PullRequestSnapshotManifest,
-    ) -> Result<PullRequestSnapshotManifest> {
-        self.store_manifest(manifest, false).await
-    }
-
-    async fn store_manifest(
-        &self,
-        manifest: PullRequestSnapshotManifest,
-        pinned: bool,
     ) -> Result<PullRequestSnapshotManifest> {
         require_repository(&manifest.key.provider_repository_id)?;
         if manifest.pinned_at < 0 {
@@ -89,7 +74,7 @@ impl SqlStore {
                 }
                 _ => manifest.clone(),
             };
-            next.pinned = pinned || was_pinned;
+            next.pinned = was_pinned;
             let mut writes = WriteSet::new();
             if existing.as_ref().is_none_or(|record| record.value != next) {
                 writes.put_if(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &key, version, &next)?;
@@ -162,30 +147,6 @@ impl SqlStore {
                 &manifest,
             )?;
             Ok((writes, manifest))
-        })
-    }
-
-    pub async fn unpin_pull_request_snapshot(&self, key: PullRequestSnapshotKey) -> Result<bool> {
-        require_repository(&key.provider_repository_id)?;
-        self.durable().commit_optimistic(|snapshot| {
-            let record_key = manifest_key(&key);
-            let mut writes = WriteSet::new();
-            let Some(existing) = snapshot.get(&PULL_REQUEST_SNAPSHOT_MANIFESTS, &record_key)?
-            else {
-                return Ok((writes, false));
-            };
-            if !existing.value.pinned {
-                return Ok((writes, false));
-            }
-            let mut manifest = existing.value;
-            manifest.pinned = false;
-            writes.put_if(
-                &PULL_REQUEST_SNAPSHOT_MANIFESTS,
-                &record_key,
-                existing.version,
-                &manifest,
-            )?;
-            Ok((writes, true))
         })
     }
 

@@ -15,14 +15,16 @@ use shared_types::CommitNode;
 use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, ReplayReport};
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
-    PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotResource, SnapshotResourceState,
+    PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotDelta, SnapshotMark,
+    SnapshotResource, SnapshotResourceState, SnapshotUpsert,
 };
 use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
-    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, list_pull_request_snapshots,
-    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
+    list_pull_request_snapshots, open_pull_request_snapshot, pin_pull_request_snapshot,
+    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
     unpin_pull_request_snapshot,
 };
 use workspace_runtime::pull_request_snapshot_remote::{
@@ -65,6 +67,7 @@ pub async fn snapshot_key(
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
     pub mirror_failure: Option<Error>,
+    pub fallback_reason: Option<Error>,
 }
 
 fn not_cached(table: &'static str) -> Error {
@@ -255,6 +258,9 @@ pub async fn sync_snapshots(
                         .mirror_failed
                         .push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
+                if let Some(error) = synced.fallback_reason {
+                    report.fallback.push(SnapshotSyncFailure { number, reason: error.to_string() });
+                }
                 report.synced.push(synced.status);
             }
             Err(error) if explicit => return Err(error),
@@ -310,7 +316,9 @@ async fn sync_pull_request_impl(
         .await?
         .ok_or_else(|| not_cached(store::PROVIDER_ACCOUNT_TABLE))?;
     let adapter = connection.adapter();
-    let source = Arc::new(AdapterSnapshotSource {
+    let now = SystemClock.unix_seconds()?;
+    open_pull_request_snapshot(store, key.clone(), account.id.as_str().to_owned(), now).await?;
+    let direct = Arc::new(AdapterSnapshotSource {
         store: Arc::clone(store),
         repository_identity: repository_identity_from_parts(
             adapter.scope(),
@@ -327,16 +335,18 @@ async fn sync_pull_request_impl(
         provider_account_id: account.id.as_str().to_owned(),
         fetched_threads: tokio::sync::Mutex::new(None),
     });
+    let source = Arc::new(FallbackSource::new(None, Arc::clone(&direct) as Arc<dyn DeltaSource>));
     let status = run_pull_request_snapshot_sync(
         scheduler,
         app_data_dir,
         Arc::clone(store),
-        Arc::clone(&source) as Arc<dyn SnapshotSource>,
+        Arc::clone(&source) as Arc<dyn DeltaSource>,
         key.clone(),
-        SystemClock.unix_seconds()?,
+        now,
+        None,
     )
     .await?;
-    let fetched = source.fetched_threads.lock().await.take();
+    let fetched = direct.fetched_threads.lock().await.take();
     let mirror_failure = match fetched {
         Some(threads) => match mirror_pull_request_threads(store, &key, &threads).await {
             Ok(()) => None,
@@ -347,7 +357,11 @@ async fn sync_pull_request_impl(
         },
         None => None,
     };
-    Ok(SyncedSnapshot { status, mirror_failure })
+    Ok(SyncedSnapshot {
+        status,
+        mirror_failure,
+        fallback_reason: source.take_fallback_reason().await,
+    })
 }
 
 async fn forget_threads_validator(
@@ -394,7 +408,11 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
             )
             .await?;
-            Ok(OfflineSync { status: synced.status, mirror_failure: synced.mirror_failure })
+            Ok(OfflineSync {
+                status: synced.status,
+                mirror_failure: synced.mirror_failure,
+                fallback_reason: synced.fallback_reason,
+            })
         })
     }
 }
@@ -411,16 +429,8 @@ struct AdapterSnapshotSource {
     fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
 }
 
-fn into_snapshot_fetch<T, U>(
-    fetched: ConditionalFetch<T>,
-    convert: impl FnOnce(T) -> U,
-) -> SnapshotFetch<U> {
-    match fetched {
-        ConditionalFetch::NotModified => SnapshotFetch::NotModified,
-        ConditionalFetch::Fresh { value, validator } => {
-            SnapshotFetch::Fresh { value: convert(value), validator }
-        }
-    }
+fn observed_mark(validator: Option<String>, cursor: Option<String>) -> Result<SnapshotMark, Error> {
+    Ok(SnapshotMark { validator, cursor, server_at: SystemClock.unix_seconds()? })
 }
 
 async fn collect_listing<T, F, Fut>(mut read: F) -> Result<Vec<T>, Error>
@@ -543,67 +553,76 @@ fn trusted_first_page_validator(
     validator.filter(|_| first_page_len < DEFAULT_PAGE_SIZE as usize)
 }
 
-impl SnapshotSource for AdapterSnapshotSource {
+impl DeltaSource for AdapterSnapshotSource {
+    fn health(&self) -> SnapshotFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn metadata(
         &self,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<SnapshotMetadata>> {
-        let validator = validator.map(str::to_owned);
+        head_oid: String,
+        mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<SnapshotMetadata>> {
         Box::pin(async move {
+            let validator = mark.and_then(|mark| mark.validator);
             let fetched = self
                 .adapter()
                 .request_if_changed(&self.repository_identity, self.number, validator.as_deref())
                 .await?;
-            Ok(into_snapshot_fetch(fetched, |request| SnapshotMetadata {
-                head_oid: request.head_oid,
-                base_oid: request.base_oid,
-            }))
+            let (upserts, validator) = match fetched {
+                ConditionalFetch::NotModified => (Vec::new(), validator),
+                ConditionalFetch::Fresh { value, validator } => (
+                    vec![SnapshotUpsert {
+                        id: SNAPSHOT_METADATA_ID.to_owned(),
+                        provider_version: validator.clone(),
+                        body: SnapshotMetadata {
+                            head_oid: value.head_oid,
+                            base_oid: value.base_oid,
+                        },
+                    }],
+                    validator,
+                ),
+            };
+            Ok(SnapshotDelta {
+                resource: SnapshotResource::Metadata,
+                synced_head: head_oid,
+                mark: observed_mark(validator, None)?,
+                upserts,
+                deletes: Vec::new(),
+                replace: false,
+            })
         })
     }
 
-    fn files(
+    fn files_page(
         &self,
-        head_oid: &str,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderChangedFile>>> {
-        let head_oid = head_oid.to_owned();
-        let validator = validator.map(str::to_owned);
+        head_oid: String,
+        _base_oid: Option<String>,
+        _mark: Option<SnapshotMark>,
+        page: Option<String>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderChangedFile>> {
         Box::pin(async move {
-            let fetched = self
-                .adapter()
-                .files_if_changed(
-                    &self.repository_identity,
-                    self.number,
-                    PageCursor::First,
-                    validator.as_deref(),
-                )
-                .await?;
-            match fetched {
-                ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
-                ConditionalFetch::Fresh { value, validator } => {
-                    let validator = trusted_first_page_validator(validator, value.items.len());
-                    let items =
-                        collect_pages((value.items, value.next_cursor), |cursor| async move {
-                            let page = self
-                                .adapter()
-                                .files(&self.repository_identity, self.number, cursor)
-                                .await?;
-                            Ok((page.items, page.next_cursor))
-                        })
-                        .await?;
-                    self.current_request(&head_oid).await?;
-                    Ok(SnapshotFetch::Fresh { value: items, validator })
-                }
+            let replace = page.is_none();
+            let cursor = match page {
+                Some(next) => PageCursor::from_next(&next)?,
+                None => PageCursor::First,
+            };
+            let listed =
+                self.adapter().files(&self.repository_identity, self.number, cursor).await?;
+            if listed.next_cursor.is_none() {
+                self.current_request(&head_oid).await?;
             }
+            let mark = observed_mark(None, listed.next_cursor)?;
+            Ok(snapshot_delta(&head_oid, listed.items, mark, replace))
         })
     }
 
-    fn threads(
+    fn threads_since(
         &self,
-        validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>> {
-        let validator = validator.map(str::to_owned);
+        mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
         Box::pin(async move {
+            let validator = mark.and_then(|mark| mark.validator);
             let fetched = self
                 .adapter()
                 .comments_if_changed(
@@ -615,7 +634,14 @@ impl SnapshotSource for AdapterSnapshotSource {
                 )
                 .await?;
             match fetched {
-                ConditionalFetch::NotModified => Ok(SnapshotFetch::NotModified),
+                ConditionalFetch::NotModified => Ok(SnapshotDelta {
+                    resource: SnapshotResource::Threads,
+                    synced_head: String::new(),
+                    mark: observed_mark(validator, None)?,
+                    upserts: Vec::new(),
+                    deletes: Vec::new(),
+                    replace: false,
+                }),
                 ConditionalFetch::Fresh { value, validator } => {
                     let validator = trusted_first_page_validator(validator, value.items.len());
                     let comments =
@@ -629,25 +655,46 @@ impl SnapshotSource for AdapterSnapshotSource {
                         .await?;
                     *self.fetched_threads.lock().await =
                         Some(provider_threads(&self.provider_account_id, &comments)?);
-                    Ok(SnapshotFetch::Fresh { value: comments, validator })
+                    Ok(snapshot_delta("", comments, observed_mark(validator, None)?, true))
                 }
             }
         })
     }
 
-    fn checks(&self, head_oid: &str) -> SnapshotFuture<'_, Vec<ProviderCheck>> {
-        let head_oid = head_oid.to_owned();
+    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            let comments = collect_listing(|cursor| async move {
+                let page =
+                    self.adapter().comments(&self.repository_identity, self.number, cursor).await?;
+                Ok((page.items, page.next_cursor))
+            })
+            .await?;
+            Ok(comments.into_iter().map(|comment| comment.id).collect())
+        })
+    }
+
+    fn checks(
+        &self,
+        head_oid: String,
+        _mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderCheck>> {
         Box::pin(async move {
             let request = self.current_request(&head_oid).await?;
             let mut checks = self.check_listing(&request, false).await?;
             checks.extend(self.check_listing(&request, true).await?);
-            Ok(checks)
+            Ok(snapshot_delta(&head_oid, checks, observed_mark(None, None)?, true))
         })
     }
 
-    fn commits(&self, head_oid: &str, base_oid: &str) -> SnapshotFuture<'_, Vec<CommitNode>> {
-        let head_oid = head_oid.to_owned();
-        let base_oid = base_oid.to_owned();
-        Box::pin(async move { self.pin_objects(&head_oid, &base_oid).await })
+    fn commits_since(
+        &self,
+        _from: Option<String>,
+        head_oid: String,
+        base_oid: String,
+    ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
+        Box::pin(async move {
+            let commits = self.pin_objects(&head_oid, &base_oid).await?;
+            Ok(snapshot_delta(&head_oid, commits, observed_mark(None, None)?, true))
+        })
     }
 }

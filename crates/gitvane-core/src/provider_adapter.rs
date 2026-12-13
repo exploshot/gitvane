@@ -602,29 +602,6 @@ impl Adapter {
         })
     }
 
-    pub async fn files_if_changed(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<ProviderFilePage>, Error> {
-        let fetched = match self {
-            Self::GitHub(adapter) => {
-                adapter.changed_files_if_changed(repository, number, cursor, validator).await?
-            }
-            Self::GitLab(adapter) => {
-                adapter.changed_files_if_changed(repository, number, cursor, validator).await?
-            }
-        };
-        fetched.try_map(|page| {
-            Ok(ProviderFilePage {
-                items: page.items.into_iter().map(file_dto).collect(),
-                next_cursor: page.next.map(|url| url.to_string()),
-            })
-        })
-    }
-
     pub async fn comments(
         &self,
         repository: &identity::RepositoryIdentity,

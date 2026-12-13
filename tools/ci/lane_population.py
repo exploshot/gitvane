@@ -230,7 +230,9 @@ CONSOLIDATED_TESTS = {
     'gitvane-cli': ('gitvane_cli_integration', 1563),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
-AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 585}
+AARCH64_LINUX_CONSOLIDATED_TESTS = {
+    ('agents', 'agents_integration', None, None): 585,
+}
 MACOS_CONSOLIDATED_TESTS = {'agents': 606, 'git-engine': 2490, 'shared-types': 524, 'workspace-runtime': 1882, 'gitvane-cli': 1563}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1905}
 ADDITIONAL_TESTS = (
@@ -799,7 +801,7 @@ def expected_discovered(package, target, expected, features=None, skip=None):
                 filtered = FILTERED_TESTS[package][1]
                 expected -= unfiltered - filtered
     elif is_aarch64_linux():
-        expected = AARCH64_LINUX_CONSOLIDATED_TESTS.get((package, target), expected)
+        expected = AARCH64_LINUX_CONSOLIDATED_TESTS.get((package, target, features, skip), expected)
     return expected
 
 

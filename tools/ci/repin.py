@@ -349,8 +349,7 @@ def populate(lane):
             macos_digests[package] = digest(
                 macos_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
     for package, target, _ in lane.ADDITIONAL_TESTS:
-        crate = {'gitvane-daemon': 'daemon'}.get(package, package)
-        names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')
+        names = source_tests(additional_source(package, target))
         if not names:
             raise ValueError(f'{package}/{target}: empty population')
         if len(set(names)) != len(names):
@@ -426,6 +425,16 @@ def replace_assignment(source, name, value):
     for start, end, replacement in reversed(replacements):
         source = source[:start] + replacement + source[end:]
     return source
+
+
+def set_assignment(source, name, value):
+    matches = [node for node in ast.parse(source).body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
+    if len(matches) != 1:
+        raise ValueError(f'{name}: expected one assignment')
+    lines = source.splitlines(keepends=True)
+    entries = ''.join(f'    {key!r}: {entry!r},\n' for key, entry in value.items())
+    lines[matches[0].lineno - 1:matches[0].end_lineno] = [f'{name} = {{\n{entries}}}\n']
+    return ''.join(lines)
 
 
 def normalize_pin_assignments(source):
@@ -529,21 +538,53 @@ def aarch64_names(source, features):
     return names
 
 
-def aarch64_populations(lane):
-    populations = {}
+def additional_source(package, target):
+    crate = {'gitvane-daemon': 'daemon'}.get(package, package)
+    return ROOT / 'crates' / crate / 'tests' / f'{target}.rs'
+
+
+def aarch64_runs(lane):
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
         source, features = consolidated_inputs(package, target)
+        yield (package, target, None, None), source, features
+    for package, target, _ in lane.ADDITIONAL_TESTS:
+        yield (package, target, None, None), additional_source(package, target), None
+    package, target, feature, _ = lane.FEATURE_TESTS
+    crate = ROOT / 'crates' / package
+    yield (package, target, feature, None), crate / 'tests/workspace-runtime/main.rs', dev_features(crate) | {feature}
+
+
+def aarch64_agent_key(lane):
+    return (AARCH64_AGENT_PACKAGE, lane.CONSOLIDATED_TESTS[AARCH64_AGENT_PACKAGE][0], None, None)
+
+
+def aarch64_populations(lane):
+    populations = {}
+    for key, source, features in aarch64_runs(lane):
         names = aarch64_names(source, features)
-        if package == AARCH64_AGENT_PACKAGE or sorted(names) != sorted(source_tests(source, features)):
-            populations[package] = names
+        if key == aarch64_agent_key(lane) or sorted(names) != sorted(source_tests(source, features)):
+            populations[key] = names
+    for package, (skip, _) in lane.FILTERED_TESTS.items():
+        key = (package, lane.CONSOLIDATED_TESTS[package][0], None, None)
+        if key in populations:
+            populations[(*key[:3], skip)] = [name for name in populations[key] if skip not in name]
     return populations
 
 
+def run_inventory(lane, package, target):
+    return package if lane.CONSOLIDATED_TESTS.get(package, (None,))[0] == target else f'{package}/{target}'
+
+
 def aarch64_lane_pins(source, lane, populations):
-    counts = {(package, lane.CONSOLIDATED_TESTS[package][0]): len(names) for package, names in populations.items()}
-    digests = {package: digest(names, package, lane.ADDED_TEST_NAMES.get(package, ())) for package, names in populations.items()}
-    source = replace_assignment(source, AARCH64_LANE_COUNT_PIN, counts)
-    return replace_assignment(source, AARCH64_LANE_DIGEST_PIN, digests)
+    counts = {key: len(names) for key, names in populations.items()}
+    digests = {}
+    for (package, target, features, skip), names in populations.items():
+        if skip is None:
+            inventory = run_inventory(lane, package, target)
+            added = lane.ADDED_TEST_NAMES.get(package, ()) if inventory == package else ()
+            digests[inventory if features is None else f'{inventory}+{features}'] = digest(names, package, added)
+    source = set_assignment(source, AARCH64_LANE_COUNT_PIN, counts)
+    return set_assignment(source, AARCH64_LANE_DIGEST_PIN, digests)
 
 
 def aarch64_agent_pins(source, names):
@@ -563,7 +604,7 @@ def updated_files(lane):
     return {
         LANE_PATH: source,
         CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),
-        LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text(), populations[AARCH64_AGENT_PACKAGE]),
+        LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text(), populations[aarch64_agent_key(lane)]),
     }
 
 

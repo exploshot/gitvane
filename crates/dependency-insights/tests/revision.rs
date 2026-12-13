@@ -583,3 +583,21 @@ fn unparseable_manifest_is_a_notice_not_a_failure_for_the_revision() {
     ));
     assert!(revision::reject_notices((rows, notices)).is_err());
 }
+
+#[test]
+fn unparseable_workspace_root_is_the_manifest_named_by_the_notice() {
+    let documents = BTreeMap::from([
+        ("Cargo.toml".to_owned(), b"[workspace\nmembers = [".to_vec()),
+        (
+            "member/Cargo.toml".to_owned(),
+            b"[package]\nname = \"member\"\nversion = \"0.1.0\"\n".to_vec(),
+        ),
+    ]);
+    let (_, notices) =
+        revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("revision analysis");
+    assert!(!notices.is_empty());
+    assert!(notices.iter().all(|notice| matches!(
+        notice,
+        DependencyNotice::UnreadableManifest { manifest, .. } if manifest == "Cargo.toml"
+    )));
+}

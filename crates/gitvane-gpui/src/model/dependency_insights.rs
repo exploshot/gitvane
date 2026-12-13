@@ -19,10 +19,10 @@ use shared_types::{
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit,
-    DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope,
-    ReleaseAvailability, ReleaseState, waiver_cap,
+    DependencyInventoryRead, DependencyNode, DependencyNotice, DependencyOrigin,
+    DependencyOriginOutcome, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState,
+    DependencyReadLimit, DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup,
+    PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -389,23 +389,40 @@ fn file_state(file: &DependencyFileSummary) -> (DependencyStatus, String) {
     (state, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
 }
 
-fn row_view(
-    file: &DependencyFileSummary,
-    unavailable: Option<DependencyUnavailable>,
-) -> DependencyRowView {
-    let (status, summary) = match unavailable {
-        Some(reason) => (
-            short_status(
-                copy::DEPENDENCY_STATUS_REVISION_MISSING,
-                copy::DEPENDENCY_LABEL_REVISION_MISSING,
-                BadgeTone::Neutral,
-                IconName::GitBranch,
-            ),
-            unavailable_line(reason).to_owned(),
-        ),
-        None => file_state(file),
+fn unavailable_status(reason: DependencyUnavailable) -> DependencyStatus {
+    let label = match reason {
+        DependencyUnavailable::Revision => copy::DEPENDENCY_LABEL_REVISION_MISSING,
+        DependencyUnavailable::Path | DependencyUnavailable::Repository => {
+            copy::DEPENDENCY_LABEL_ABSENT
+        }
     };
-    DependencyRowView { path: file.path.clone(), status, summary }
+    short_status(unavailable_line(reason), label, BadgeTone::Neutral, IconName::GitBranch)
+}
+
+fn unreadable_manifest<'a>(
+    summary: &'a DependencyDiffSummary,
+    path: &str,
+) -> Option<&'a DependencyNotice> {
+    summary.notices.iter().find(|notice| {
+        matches!(notice, DependencyNotice::UnreadableManifest { manifest, .. } if manifest == path)
+    })
+}
+
+fn row_view(file: &DependencyFileSummary, summary: &DependencyDiffSummary) -> DependencyRowView {
+    let (status, line) = match (summary.unavailable, unreadable_manifest(summary, &file.path)) {
+        (Some(reason), _) => (unavailable_status(reason), unavailable_line(reason).to_owned()),
+        (None, Some(notice)) => (
+            short_status(
+                copy::DEPENDENCY_STATUS_MANIFEST_UNREADABLE,
+                copy::DEPENDENCY_LABEL_MANIFEST_UNREADABLE,
+                BadgeTone::Neutral,
+                IconName::FileMinus,
+            ),
+            copy::dependency_notice_line(notice),
+        ),
+        (None, None) => file_state(file),
+    };
+    DependencyRowView { path: file.path.clone(), status, summary: line }
 }
 
 fn release_text(releases: &ReleaseAvailability) -> String {
@@ -825,8 +842,19 @@ impl DependencyInsightsModel {
     }
 
     pub fn take_failure_report(&mut self) -> Option<Vec<String>> {
-        let lines = failure_lines(&self.summary.as_ref()?.insights)
-            .filter(|_| !self.summary_failure_reported)?;
+        let summary = self.summary.as_ref()?;
+        if self.summary_failure_reported {
+            return None;
+        }
+        let notices = summary.notices.iter().map(copy::dependency_notice_line);
+        let lines = match failure_lines(&summary.insights) {
+            Some(mut lines) => {
+                lines.extend(notices);
+                lines
+            }
+            None if summary.notices.is_empty() => return None,
+            None => notices.collect(),
+        };
         self.summary_failure_reported = true;
         Some(lines)
     }
@@ -834,9 +862,7 @@ impl DependencyInsightsModel {
     pub fn changed_rows(&self) -> Vec<DependencyRowView> {
         self.summary
             .iter()
-            .flat_map(|summary| {
-                summary.files.iter().map(|file| row_view(file, summary.unavailable))
-            })
+            .flat_map(|summary| summary.files.iter().map(|file| row_view(file, summary)))
             .collect()
     }
 

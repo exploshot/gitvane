@@ -96,7 +96,8 @@ pub const DEPENDENCY_INVENTORY_NONE_DETAIL: &str =
 pub const DEPENDENCY_UNAVAILABLE_PATH: &str = "The repository path is missing or cannot be opened.";
 pub const DEPENDENCY_UNAVAILABLE_REPOSITORY: &str =
     "Dependencies are unavailable for this repository.";
-pub const DEPENDENCY_UNAVAILABLE_REVISION: &str = "This revision does not exist in the repository.";
+pub const DEPENDENCY_UNAVAILABLE_REVISION: &str =
+    "This revision is not available in the local repository.";
 pub const DEPENDENCY_UNAVAILABLE_DETAIL: &str = "Check the repository path and the ref names.";
 pub const DEPENDENCY_ORIGIN_TITLE: &str = "Introduced in";
 pub const DEPENDENCY_ORIGIN_TRUNCATED: &str = "Older than the searched history window";
@@ -246,6 +247,7 @@ pub const DEPENDENCY_LABEL_UNSUPPORTED: &str = "Unsupported";
 pub const DEPENDENCY_LABEL_STALE: &str = "Stale";
 pub const DEPENDENCY_LABEL_OFFLINE: &str = "Offline";
 pub const DEPENDENCY_LABEL_REVISION_MISSING: &str = "Not fetched";
+pub const DEPENDENCY_LABEL_MANIFEST_UNREADABLE: &str = "Unreadable";
 pub const DEPENDENCY_LABEL_ABSENT: &str = "Unavailable";
 pub const DEPENDENCY_LABEL_INVALID: &str = "Invalid";
 pub const DEPENDENCY_LABEL_FAILED: &str = "Failed";

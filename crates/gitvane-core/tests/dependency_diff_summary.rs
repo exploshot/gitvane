@@ -35,7 +35,6 @@ async fn missing_head_revision_is_an_unavailable_summary_not_an_error() {
         &read,
         Path::new("."),
         HEAD,
-        None,
         std::slice::from_ref(&manifest),
         Path::new("."),
         &DependencyInsightSettings::default(),

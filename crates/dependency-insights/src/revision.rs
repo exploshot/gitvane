@@ -127,20 +127,13 @@ pub(crate) fn collect(
         let mut rows = match analysed {
             Ok(Some(rows)) => rows,
             Ok(None) => continue,
-            Err(
-                error @ Error::DependencyInsights {
-                    reason:
-                        DependencyInsightsRejection::ManifestParseFailed { .. }
-                        | DependencyInsightsRejection::WorkspaceRootNotResolvable { .. },
-                },
-            ) => {
-                notices.push(DependencyNotice::UnreadableManifest {
-                    manifest: path.clone(),
-                    detail: error.to_string(),
-                });
+            Err(error) => {
+                let notice = unreadable_manifest(error)?;
+                if !notices.contains(&notice) {
+                    notices.push(notice);
+                }
                 continue;
             }
-            Err(error) => return Err(error),
         };
         if rows.len() > MAX_DEPENDENCY_INSIGHTS.saturating_sub(result.len()) {
             return Err(invalid_at(path, INPUT_INVALID));
@@ -148,6 +141,24 @@ pub(crate) fn collect(
         result.append(&mut rows);
     }
     Ok((result, notices))
+}
+
+fn unreadable_manifest(error: Error) -> Result<DependencyNotice> {
+    match &error {
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ManifestParseFailed { manifest, detail },
+        } => Ok(DependencyNotice::UnreadableManifest {
+            manifest: manifest.clone(),
+            detail: detail.clone(),
+        }),
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::WorkspaceRootNotResolvable { manifest },
+        } => Ok(DependencyNotice::UnreadableManifest {
+            manifest: manifest.clone(),
+            detail: error.to_string(),
+        }),
+        _ => Err(error),
+    }
 }
 
 fn manifest_rows(

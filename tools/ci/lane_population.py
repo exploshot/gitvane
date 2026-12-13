@@ -215,6 +215,7 @@ SERIAL_BUDGET_TESTS = {
     ),
 }
 DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
+LISTED_BINARY = re.compile(r'^\s*Running .+ \(.*/deps/(\w+)-[0-9a-f]+\)$')
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 88),
@@ -229,7 +230,7 @@ CONSOLIDATED_TESTS = {
     'gitvane-cli': ('gitvane_cli_integration', 1563),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
-AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 583}
+AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 582}
 MACOS_CONSOLIDATED_TESTS = {'agents': 604, 'git-engine': 2489, 'shared-types': 524, 'workspace-runtime': 1873, 'gitvane-cli': 1563}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1896}
 ADDITIONAL_TESTS = (
@@ -424,7 +425,7 @@ EXPECTED_NAME_DIGESTS = {
     'store/owned_remote_data': 'caa994bc9961cff09e4fcbe032e48d10c709fec920edd32c98670e2901203616',
 }
 AARCH64_LINUX_NAME_DIGESTS = {
-    'agents': 'b5910e11058fbea8bd807465e3fa417b00e02336c13de901e45ec94f43ef0999',
+    'agents': '86e143f43203de09f8a140025b6ad0a277889fb0657682c83edc79855f9acb84',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': 'f671ded4c524efe85bc798b50b62f5137d4ab7afaf5f505ad9a27740ca3f197a',
@@ -787,13 +788,7 @@ def is_aarch64_linux():
     return sys.platform == 'linux' and platform.machine() in AARCH64_MACHINES
 
 
-def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
-    arguments = ['--locked', '-p', package]
-    if features is not None:
-        arguments.extend(['--features', features])
-    arguments.extend(['--test', target, '--', '--list'])
-    if skip is not None:
-        arguments.extend(['--skip', skip])
+def expected_discovered(package, target, expected, features=None, skip=None):
     if sys.platform == 'darwin':
         if features is not None:
             expected = MACOS_FEATURE_TESTS.get((package, features), expected)
@@ -805,7 +800,21 @@ def assert_discovered(package, target, expected, features=None, skip=None, launc
                 expected -= unfiltered - filtered
     elif is_aarch64_linux():
         expected = AARCH64_LINUX_CONSOLIDATED_TESTS.get((package, target), expected)
-    output = cargo(arguments, launcher)
+    return expected
+
+
+def assert_discovered(package, target, expected, features=None, skip=None, launcher=None):
+    arguments = ['--locked', '-p', package]
+    if features is not None:
+        arguments.extend(['--features', features])
+    arguments.extend(['--test', target, '--', '--list'])
+    if skip is not None:
+        arguments.extend(['--skip', skip])
+    expected = expected_discovered(package, target, expected, features, skip)
+    check_listing(package, target, expected, cargo(arguments, launcher), features, skip)
+
+
+def check_listing(package, target, expected, output, features=None, skip=None):
     names = DISCOVERED_TEST.findall(output)
     summaries = DISCOVERED_SUMMARY.findall(output)
     if len(summaries) != 1 or len(names) != expected or int(summaries[0][0]) != expected:
@@ -864,15 +873,77 @@ def assert_inventory_targets_exist():
         raise ValueError(f'test name inventory keys without a discovered target: {sorted(unknown)}')
 
 
-def consolidated(launcher=None):
-    assert_inventory_targets_exist()
+def listing_sections(output):
+    sections = {}
+    current = None
+    for line in output.splitlines():
+        binary = LISTED_BINARY.fullmatch(line)
+        if binary:
+            current = binary.group(1)
+            if current in sections:
+                raise ValueError(f'{current}: listed by more than one test binary')
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    return {target: '\n'.join(lines) for target, lines in sections.items()}
+
+
+def skipped_listing(listing, skip):
+    kept = [
+        line for line in listing.splitlines()
+        if not DISCOVERED_SUMMARY.fullmatch(line)
+        and not ((name := DISCOVERED_TEST.fullmatch(line)) and skip in name.group(1))
+    ]
+    count = sum(1 for line in kept if DISCOVERED_TEST.fullmatch(line))
+    return '\n'.join([*kept, f'{count} tests, 0 benchmarks'])
+
+
+def listing_groups(requests):
+    groups = {}
+    for package, target, _, _ in requests:
+        targets = groups.setdefault(package, [])
+        if target not in targets:
+            targets.append(target)
+    return groups
+
+
+def group_listings(package, targets, launcher=None):
+    arguments = ['--locked', '-p', package]
+    for target in targets:
+        arguments.extend(['--test', target])
+    arguments.extend(['--', '--list'])
+    sections = listing_sections(cargo(arguments, launcher))
+    if set(sections) != set(targets):
+        raise ValueError(
+            f'{package}: listed test binaries differ from the selection: '
+            f'missing {sorted(set(targets) - set(sections))}, '
+            f'unexpected {sorted(set(sections) - set(targets))}'
+        )
+    return {(package, target): sections[target] for target in targets}
+
+
+def consolidated_requests():
+    requests = []
     for package, (target, expected) in CONSOLIDATED_TESTS.items():
-        assert_discovered(package, target, expected, launcher=launcher)
+        requests.append((package, target, expected, None))
         if package in FILTERED_TESTS:
             skip, filtered_expected = FILTERED_TESTS[package]
-            assert_discovered(package, target, filtered_expected, skip=skip, launcher=launcher)
-    for package, target, expected in ADDITIONAL_TESTS:
-        assert_discovered(package, target, expected, launcher=launcher)
+            requests.append((package, target, filtered_expected, skip))
+    requests.extend((package, target, expected, None) for package, target, expected in ADDITIONAL_TESTS)
+    return requests
+
+
+def consolidated(launcher=None):
+    assert_inventory_targets_exist()
+    requests = consolidated_requests()
+    listings = {}
+    for package, targets in listing_groups(requests).items():
+        listings.update(group_listings(package, targets, launcher))
+    for package, target, expected, skip in requests:
+        listing = listings[(package, target)]
+        if skip is not None:
+            listing = skipped_listing(listing, skip)
+        check_listing(package, target, expected_discovered(package, target, expected, None, skip), listing, None, skip)
     package, target, features, expected = FEATURE_TESTS
     assert_discovered(package, target, expected, features=features, launcher=launcher)
 

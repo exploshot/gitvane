@@ -3,14 +3,17 @@ use rustix::fs::{
     AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, fstat, mkdirat, open,
     openat, renameat_with, statat, unlinkat,
 };
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, CredentialSettlementCause, Error, Result};
 use shared_types::account_registry::{AccountToolKind, LoginEmail};
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::File;
 use std::io::{Read, Write};
+use std::marker::PhantomData;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -136,7 +139,7 @@ fn validate_credential(bytes: &[u8]) -> Result<()> {
     }
     require_json_object(bytes)?;
     let text = std::str::from_utf8(bytes).map_err(|_| unavailable())?;
-    serde_json::from_str::<IgnoredAny>(text).map_err(|_| unavailable())?;
+    serde_json::from_str::<serde_json::Value>(text).map_err(|_| unavailable())?;
     Ok(())
 }
 
@@ -869,9 +872,31 @@ pub struct VendorSignIn {
     pub email: LoginEmail,
 }
 
+struct ObjectOnly<T>(T);
+
+struct ObjectVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+    type Value = ObjectOnly<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<Self::Value, A::Error> {
+        T::deserialize(MapAccessDeserializer::new(map)).map(ObjectOnly)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for ObjectOnly<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        deserializer.deserialize_map(ObjectVisitor(PhantomData))
+    }
+}
+
 #[derive(Deserialize)]
 struct CodexAuth {
-    tokens: Option<CodexTokens>,
+    tokens: Option<ObjectOnly<CodexTokens>>,
 }
 
 #[derive(Deserialize)]
@@ -887,7 +912,7 @@ struct IdTokenClaims {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ClaudeAccountFile {
-    oauth_account: Option<ClaudeOAuthAccount>,
+    oauth_account: Option<ObjectOnly<ClaudeOAuthAccount>>,
 }
 
 #[derive(Deserialize)]
@@ -920,7 +945,7 @@ fn classify(found: Result<Option<String>>) -> LoginEmail {
 
 fn codex_email(credential: &[u8]) -> Result<Option<String>> {
     let auth: CodexAuth = serde_json::from_slice(credential).map_err(|_| unavailable())?;
-    let Some(token) = non_empty(auth.tokens.and_then(|tokens| tokens.id_token)) else {
+    let Some(token) = non_empty(auth.tokens.and_then(|tokens| tokens.0.id_token)) else {
         return Ok(None);
     };
     let payload = token.split('.').nth(1).ok_or_else(unavailable)?.trim_end_matches('=');
@@ -936,7 +961,7 @@ fn claude_email(directory: &File) -> Result<Option<String>> {
     };
     require_json_object(&bytes)?;
     let account: ClaudeAccountFile = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
-    Ok(non_empty(account.oauth_account.and_then(|account| account.email_address)))
+    Ok(non_empty(account.oauth_account.and_then(|account| account.0.email_address)))
 }
 
 pub fn vendor_sign_in(

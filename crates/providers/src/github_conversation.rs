@@ -71,7 +71,7 @@ impl GithubAdapter {
         since: Option<&Timestamp>,
     ) -> Result<GithubConversationChange> {
         let probe = self.conversation_probe(repository, number).await?;
-        if since.is_some_and(|since| probe.updated_at.epoch_seconds() <= since.epoch_seconds()) {
+        if since.is_some_and(|since| probe.updated_at.is_unchanged_since(since)) {
             return Ok(GithubConversationChange::Unchanged { server_at: probe.server_at });
         }
         let conversation = self.conversation(repository, number).await?;

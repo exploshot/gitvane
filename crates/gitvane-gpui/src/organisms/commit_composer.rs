@@ -63,7 +63,7 @@ fn message_box(summary: TextInput, description: TextInput, counter: Div) -> Div 
                 .border_1()
                 .border_color(rgb(palette.control_border))
                 .bg(rgb(palette.surface))
-                .child(div().flex_1().min_w_0().child(summary.embedded()))
+                .child(div().flex_1().min_w_0().child(summary))
                 .child(counter),
         )
         .child(description)

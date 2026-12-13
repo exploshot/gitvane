@@ -156,7 +156,7 @@ fn a_stale_diff_never_overwrites_a_newer_one() {
     let second = model.begin("second");
     assert_eq!(model.apply(first, Ok(vec![file(Vec::new())])), DiffEffect::Stale);
     assert_eq!(model.status(), DiffStatus::Loading);
-    assert_eq!(model.apply(first, Err(failure())), DiffEffect::Stale);
+    assert_eq!(model.apply(first, Err::<Vec<DiffFile>, _>(failure())), DiffEffect::Stale);
     assert_eq!(model.apply(second, Ok(vec![file(Vec::new())])), DiffEffect::Applied);
     assert_eq!(model.subject(), Some("second"));
 }
@@ -191,7 +191,7 @@ fn a_stale_image_never_lands_on_a_newer_diff() {
 fn load_errors_map_to_failed_effects_with_the_detail() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
-    let effect = model.apply(generation, Err(failure()));
+    let effect = model.apply(generation, Err::<Vec<DiffFile>, _>(failure()));
     assert_eq!(effect, DiffEffect::Failed(failure().to_string()));
     assert_eq!(model.status(), DiffStatus::Failed);
     assert!(model.is_empty());

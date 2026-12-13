@@ -922,23 +922,17 @@ impl DiffModel {
         self.gate.begin()
     }
 
-    pub fn apply(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
-        self.apply_shared(
-            generation,
-            outcome.map(|files| files.into_iter().map(Arc::new).collect()),
-        )
-    }
-
-    pub fn apply_shared(
+    pub fn apply(
         &mut self,
         generation: u64,
-        outcome: Result<Vec<Arc<DiffFile>>>,
+        outcome: Result<Vec<impl Into<Arc<DiffFile>>>>,
     ) -> DiffEffect {
         if !self.gate.admits(generation) {
             return DiffEffect::Stale;
         }
         match outcome {
             Ok(files) => {
+                let files: Vec<Arc<DiffFile>> = files.into_iter().map(Into::into).collect();
                 self.images = files
                     .iter()
                     .flat_map(|file| blob_oids(file))

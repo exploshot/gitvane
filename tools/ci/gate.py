@@ -58,6 +58,7 @@ GREEN = 'GATE GREEN'
 ROOT = Path(__file__).resolve().parents[2]
 GATE_SUMMARY = ROOT / 'tools/ci/gate_summary.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
+OCTOKIT_SCHEMA = Path('crates/providers/graphql/octokit/schema.graphql')
 EXECUTABLE_GIT_MODE = '100755'
 GITLINK_MODE = b'160000'
 GATE_MODULE = 'ci'
@@ -431,9 +432,20 @@ def hook_index_check(root=ROOT):
     return None
 
 
+def schema_check(root=ROOT):
+    schema = root / OCTOKIT_SCHEMA
+    try:
+        size = schema.stat().st_size
+    except OSError as error:
+        return f'GitHub GraphQL schema unreadable at {schema} ({error}); recover: git submodule update --init'
+    if not size:
+        return f'GitHub GraphQL schema at {schema} is empty; recover: git submodule update --init'
+    return None
+
+
 def preflight(args):
     try:
-        failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host)
+        failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host) or schema_check()
     except (OSError, subprocess.SubprocessError, ValueError, GateSilenceTimeout) as error:
         failure = f'Gate preflight failed ({error}); recover: check the Nix daemon and Dagger engine'
     if failure:

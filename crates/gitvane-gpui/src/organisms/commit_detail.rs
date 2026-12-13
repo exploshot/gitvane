@@ -3,8 +3,8 @@ use std::rc::Rc;
 use gitvane_core::issue_references::ReferenceBinding;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
-    Stateful, div, px, rgb,
+    AnyElement, App, Div, ElementId, FontWeight, MouseButton, MouseDownEvent, ScrollHandle,
+    SharedString, Stateful, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -217,7 +217,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
             props.scroll,
             v_flex()
                 .min_w_0()
-                .id((DETAIL_SCROLL_ID, SCROLL_FRAME_SUFFIX))
+                .id((ElementId::from(DETAIL_SCROLL_ID), SCROLL_FRAME_SUFFIX))
                 .children(props.model.header().map(|header| {
                     commit_header(&CommitHeaderProps {
                         header,

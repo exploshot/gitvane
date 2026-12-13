@@ -666,6 +666,17 @@ impl ParsedFiles {
         }
     }
 
+    pub fn admit_first(&mut self, path: String, file: DiffFile) {
+        if self.held.len() >= theme::REVIEW_PARSED_FILES_CAPACITY && !self.held.contains_key(&path)
+        {
+            let evicted = self.held.keys().next().cloned();
+            if let Some(evicted) = evicted {
+                self.held.remove(&evicted);
+            }
+        }
+        self.held.insert(path, file);
+    }
+
     pub fn get(&self, path: &str) -> Option<DiffFile> {
         self.held.get(path).cloned()
     }

@@ -1491,7 +1491,9 @@ impl ProviderReviewModel {
         self.selected = Some(index);
         let cached = match self.parsed.get(&file.path) {
             Some(parsed) => Ok(parsed),
-            None => diff_file(file),
+            None => diff_file(file).inspect(|parsed| {
+                self.parsed.admit_first(file.path.clone(), parsed.clone());
+            }),
         };
         let converted = match cached {
             Ok(converted) => converted,
@@ -2024,6 +2026,7 @@ fn review_rows(
     hotspots: &HashMap<String, u32>,
     unresolved: &HashMap<String, usize>,
 ) -> Result<Vec<ReviewRow>> {
+    let reviewed_directories = reviewed_by_directory(files, marks);
     tree.rows(collapsed)
         .into_iter()
         .map(|row| match row {
@@ -2038,27 +2041,24 @@ fn review_rows(
                 Ok(ReviewRow::File { index, depth, label, entry, reviewed, hotspot, unresolved })
             }
             DetailRow::Directory { path, label, depth, files: total, collapsed } => {
-                let reviewed = reviewed_in_directory(files, marks, &path);
+                let reviewed = reviewed_directories.get(path.as_str()).map_or(0, |count| *count);
                 Ok(ReviewRow::Directory { path, label, depth, files: total, reviewed, collapsed })
             }
         })
         .collect()
 }
 
-fn reviewed_in_directory(
-    files: &[ProviderChangedFile],
+fn reviewed_by_directory<'a>(
+    files: &'a [ProviderChangedFile],
     marks: &ReviewMarks,
-    directory: &str,
-) -> usize {
-    files
-        .iter()
-        .filter(|file| {
-            file.path
-                .strip_prefix(directory)
-                .is_some_and(|rest| rest.starts_with(DIRECTORY_SEPARATOR))
-                && marks.is_reviewed(&file.path)
-        })
-        .count()
+) -> HashMap<&'a str, usize> {
+    let mut counts = HashMap::new();
+    for file in files.iter().filter(|file| marks.is_reviewed(&file.path)) {
+        for (at, _) in file.path.match_indices(DIRECTORY_SEPARATOR) {
+            *counts.entry(&file.path[..at]).or_insert(0) += 1;
+        }
+    }
+    counts
 }
 
 pub(super) fn state_label(state: ProviderRequestState) -> &'static str {

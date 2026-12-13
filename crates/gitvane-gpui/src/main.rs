@@ -21,6 +21,7 @@ use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
+use gitvane_gpui::startup_identity::startup_identity_failure;
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
@@ -146,12 +147,9 @@ fn main() {
         }
     });
     let (identity_report, identity_inbox) = tokio::sync::oneshot::channel::<Option<String>>();
-    let identity_store = Arc::clone(&store);
     handle.spawn_blocking(move || {
         let vault = gitvane_core::team_document_endpoint::local_key_vault();
-        let failure = workspace_runtime::team_identity::device_identity(&identity_store, &vault)
-            .err()
-            .map(|error| error.to_string());
+        let failure = startup_identity_failure(&vault);
         if identity_report.send(failure).is_err() {
             tracing::warn!("device identity result could not be reported");
         }

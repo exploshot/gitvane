@@ -3209,6 +3209,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "team-docs",
  "tempfile",
  "tokio",
  "tracing",

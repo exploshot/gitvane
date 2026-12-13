@@ -85,6 +85,11 @@ pub fn device_identity(store: &SqlStore, vault: &dyn KeyVault) -> Result<DeviceI
     Ok(DeviceIdentity { device_id: read_local_key(store, vault)?.device_id().to_hex() })
 }
 
+pub fn existing_device_identity(vault: &dyn KeyVault) -> Result<Option<DeviceIdentity>> {
+    Ok(DeviceKey::load_existing(vault)?
+        .map(|key| DeviceIdentity { device_id: key.device_id().to_hex() }))
+}
+
 pub fn trusted_devices(store: &SqlStore, vault: &dyn KeyVault) -> Result<TrustedDevices> {
     let local = device_identity(store, vault)?.device_id;
     Ok(TrustedDevices { local, trusted: store::list_trusted_devices(store)? })

@@ -323,9 +323,9 @@ impl FeedbackForm {
         let remembered_email = std::mem::take(&mut self.remembered_email);
         let anonymous = self.anonymous;
         *self = Self::default();
-        self.anonymous = anonymous;
         self.kinds = kinds;
         self.kind = kind;
         self.remembered_email = remembered_email;
+        self.set_anonymous(anonymous);
     }
 }

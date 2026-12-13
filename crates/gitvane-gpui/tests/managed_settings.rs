@@ -1309,8 +1309,8 @@ fn the_feedback_email_survives_a_store_restart() {
     form.remember_email(settings.feedback.last_email).expect("remembered");
     assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
     form.clear_draft();
-    assert!(form.anonymous());
-    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
+    assert!(!form.anonymous());
+    assert_eq!(form.text(FeedbackField::Email), REMEMBERED_EMAIL);
 }
 
 #[test]

@@ -3084,7 +3084,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+    fn enter_working_side(&mut self, side: WorkingGroup) {
         self.working_side = Some(side);
         self.pending_discard = None;
         self.source.close_unless_dirty();
@@ -3096,6 +3096,10 @@ impl RepositoryView {
                 self.dependencies_mut(DiffSlot::History).clear()
             }
         }
+    }
+
+    fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+        self.enter_working_side(side);
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
@@ -3156,9 +3160,9 @@ impl RepositoryView {
     ) {
         let WorkingMutation { job, failure, operations, follow } = plan;
         if let Some((group, _)) = &follow
-            && self.working_side.is_some()
+            && self.working_side.is_some_and(|current| current != *group)
         {
-            self.working_side = Some(*group);
+            self.enter_working_side(*group);
         }
         let target = self.working_target();
         let path = self.shown_path();

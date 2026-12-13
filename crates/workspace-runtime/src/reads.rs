@@ -719,7 +719,7 @@ impl ReadOperation {
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
             Self::IsAncestor { .. } => GitOperationKind::Read,
             Self::Status { .. } => GitOperationKind::Read,
-            Self::RefreshedStatus { .. } => GitOperationKind::Read,
+            Self::RefreshedStatus { .. } => GitOperationKind::ExclusiveRead,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
             Self::Diff { target } => match target {

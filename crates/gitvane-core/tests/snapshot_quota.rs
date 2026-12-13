@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, HashSet};
 
-use gitvane_core::snapshot_quota::{SnapshotFootprint, enforce_with_budget, plan_eviction};
+use gitvane_core::snapshot_quota::{
+    SnapshotFootprint, apply_eviction, enforce_with_budget, plan_eviction,
+};
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
 use store::{
@@ -21,6 +23,8 @@ const PINNED_NUMBER: u64 = 1;
 const OPEN_NUMBER: u64 = 2;
 const OLDEST_NUMBER: u64 = 3;
 const NEWER_NUMBER: u64 = 4;
+const SANDBOX_ROOT: &str = "review-sandboxes-v1";
+const SANDBOX_MODE: u32 = 0o700;
 
 fn key(number: u64) -> PullRequestSnapshotKey {
     PullRequestSnapshotKey { provider_repository_id: REPOSITORY.to_owned(), number }
@@ -207,4 +211,81 @@ async fn eviction_skips_a_snapshot_pinned_after_planning_and_tolerates_a_removed
     assert_eq!(repeated, store::SnapshotEvictionOutcome::AlreadyEvicted);
     assert!(cached(&sql, &repository, PINNED_NUMBER).await);
     assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
+}
+
+fn create_sandbox(app_data_dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+    let sandbox = app_data_dir.join(SANDBOX_ROOT).join(HOST).join(REMOTE_ID);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(SANDBOX_MODE)
+        .create(&sandbox)
+        .expect("sandbox directory");
+    sandbox
+}
+
+async fn footprints_of(sql: &store::SqlStore) -> Vec<SnapshotFootprint> {
+    sql.list_all_pull_request_snapshots()
+        .await
+        .expect("manifests")
+        .into_iter()
+        .map(|manifest| SnapshotFootprint {
+            body_bytes: SNAPSHOT_BYTES,
+            repository: git_engine::ManagedReviewKey::parse(HOST, REMOTE_ID).expect("key"),
+            pinned: manifest.pinned,
+            opened_at: manifest.opened_at,
+            key: manifest.key,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn sandbox_survives_a_snapshot_pinned_after_planning_and_goes_with_an_evicted_one() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let repository = seed_snapshots(
+        &sql,
+        [
+            (PINNED_NUMBER, false, 1),
+            (OPEN_NUMBER, false, 2),
+            (OLDEST_NUMBER, false, 3),
+            (NEWER_NUMBER, false, 4),
+        ],
+    )
+    .await;
+    let sandbox = create_sandbox(directory.path());
+    let footprints = footprints_of(&sql).await;
+    assert_eq!(footprints.len(), 4);
+    let sandboxes = BTreeMap::from([(footprints[0].repository.clone(), SNAPSHOT_BYTES)]);
+    let planned = plan_eviction(&footprints, &sandboxes, &HashSet::new(), 0).expect("plan");
+    assert_eq!(planned.snapshots.len(), 4);
+    assert_eq!(planned.repositories.len(), 1);
+
+    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, NEWER_NUMBER), true)
+        .await
+        .expect("pin after planning");
+    let applied =
+        apply_eviction(&sql, directory.path(), &footprints, &sandboxes, planned, SNAPSHOT_BYTES)
+            .await
+            .expect("apply");
+
+    assert!(sandbox.is_dir());
+    assert!(applied.repositories.is_empty());
+    assert_eq!(applied.snapshots.len(), 3);
+    assert!(cached(&sql, &repository, NEWER_NUMBER).await);
+
+    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, NEWER_NUMBER), false)
+        .await
+        .expect("unpin");
+    let remaining = footprints_of(&sql).await;
+    assert_eq!(remaining.len(), 1);
+    let planned = plan_eviction(&remaining, &sandboxes, &HashSet::new(), 0).expect("plan");
+    let applied =
+        apply_eviction(&sql, directory.path(), &remaining, &sandboxes, planned, SNAPSHOT_BYTES)
+            .await
+            .expect("apply");
+
+    assert!(!sandbox.exists());
+    assert_eq!(applied.repositories.len(), 1);
+    assert!(!cached(&sql, &repository, NEWER_NUMBER).await);
 }

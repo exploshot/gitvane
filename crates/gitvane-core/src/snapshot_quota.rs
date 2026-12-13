@@ -215,23 +215,9 @@ pub async fn enforce_with_budget(
             opened_at: manifest.opened_at,
         });
     }
-    let opened_at: HashMap<PullRequestSnapshotKey, i64> =
-        footprints.iter().map(|footprint| (footprint.key.clone(), footprint.opened_at)).collect();
-    let eviction = plan_eviction(&footprints, &sandboxes, open, budget_bytes)?;
-    for repository in &eviction.repositories {
-        let repository = repository.clone();
-        with_review_root(app_data_dir.to_path_buf(), move |root| {
-            git_engine::remove_managed_review_repository(root, &repository)
-        })
-        .await?;
-    }
-    for key in &eviction.snapshots {
-        let planned_opened_at = opened_at
-            .get(key)
-            .copied()
-            .ok_or_else(|| Error::Validation { reason: PLANNED_SNAPSHOT_MISSING.to_owned() })?;
-        store.evict_pull_request_snapshot(key.clone(), planned_opened_at).await?;
-    }
+    let planned = plan_eviction(&footprints, &sandboxes, open, budget_bytes)?;
+    let eviction =
+        apply_eviction(store, app_data_dir, &footprints, &sandboxes, planned, budget_bytes).await?;
     if eviction.remaining_bytes > budget_bytes {
         return Err(over_budget(eviction.remaining_bytes, budget_bytes));
     }
@@ -239,6 +225,50 @@ pub async fn enforce_with_budget(
         Some(error) => Err(error),
         None => Ok(eviction),
     }
+}
+
+pub async fn apply_eviction(
+    store: &store::SqlStore,
+    app_data_dir: &std::path::Path,
+    footprints: &[SnapshotFootprint],
+    sandboxes: &BTreeMap<git_engine::ManagedReviewKey, u64>,
+    planned: SnapshotEviction,
+    budget_bytes: u64,
+) -> Result<SnapshotEviction, Error> {
+    let by_key: HashMap<&PullRequestSnapshotKey, &SnapshotFootprint> =
+        footprints.iter().map(|footprint| (&footprint.key, footprint)).collect();
+    let mut applied =
+        SnapshotEviction { remaining_bytes: planned.remaining_bytes, ..Default::default() };
+    let mut retained = BTreeSet::new();
+    for key in planned.snapshots {
+        let footprint = by_key
+            .get(&key)
+            .ok_or_else(|| Error::Validation { reason: PLANNED_SNAPSHOT_MISSING.to_owned() })?;
+        match store.evict_pull_request_snapshot(key.clone(), footprint.opened_at).await? {
+            store::SnapshotEvictionOutcome::Protected => {
+                applied.remaining_bytes =
+                    charge(applied.remaining_bytes, footprint.body_bytes, budget_bytes)?;
+                retained.insert(footprint.repository.clone());
+            }
+            store::SnapshotEvictionOutcome::Evicted
+            | store::SnapshotEvictionOutcome::AlreadyEvicted => applied.snapshots.push(key),
+        }
+    }
+    for repository in planned.repositories {
+        if retained.contains(&repository) {
+            if let Some(bytes) = sandboxes.get(&repository) {
+                applied.remaining_bytes = charge(applied.remaining_bytes, *bytes, budget_bytes)?;
+            }
+            continue;
+        }
+        let removed = repository.clone();
+        with_review_root(app_data_dir.to_path_buf(), move |root| {
+            git_engine::remove_managed_review_repository(root, &removed)
+        })
+        .await?;
+        applied.repositories.push(repository);
+    }
+    Ok(applied)
 }
 
 pub struct StoreSnapshotBudgetEnforcer {

@@ -22,6 +22,10 @@ impl<V> BoundedFifoMap<V> {
         self.entries.get(key)
     }
 
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.entries.values()
+    }
+
     pub fn insert(&mut self, key: &str, value: V) {
         if self.entries.insert(key.to_owned(), value).is_none() {
             self.order.push_back(key.to_owned());

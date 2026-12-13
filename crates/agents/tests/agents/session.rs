@@ -1020,7 +1020,6 @@ const LARGE_EGRESS_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES
 const LARGE_EGRESS_URL: &str = "https://allowed.example.test/large";
 const TEST_EGRESS_MAILBOX_CREDITS: u32 = 64;
 const SLOW_SCAN_OVERDUE: Duration = Duration::from_millis(300);
-const SLOW_SCAN_RELEASE_DEADLINE: Duration = Duration::from_secs(5);
 const WORKTREE_MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(2);
 const WORKTREE_SCAN_STOP_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const WORKTREE_SCAN_STOP_OVERDUE: Duration = Duration::from_millis(1200);
@@ -8214,21 +8213,26 @@ async fn fake_vsock_egress_request_emits_denial_on_run_stream() {
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
+fn scan_release_gate() -> (std::sync::mpsc::Sender<()>, Arc<Mutex<std::sync::mpsc::Receiver<()>>>) {
+    let (release, gate) = std::sync::mpsc::channel();
+    (release, Arc::new(Mutex::new(gate)))
+}
+
+fn await_scan_release(gate: &Mutex<std::sync::mpsc::Receiver<()>>) {
+    let waiting = gate.lock().expect("scan gate");
+    assert!(waiting.recv().is_err(), "scan gate carries no message");
+}
+
 #[tokio::test]
 async fn slow_worktree_scan_drains_guest_frames_and_answers_egress() {
     let fixture = Fixture::new(None);
     let scan_started = Arc::new(Notify::new());
-    let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (scan_release, scan_gate) = scan_release_gate();
     let started = Arc::clone(&scan_started);
     let gate = Arc::clone(&scan_gate);
     let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
         started.notify_one();
-        let (lock, changed) = &*gate;
-        let released = lock.lock().expect("scan gate");
-        let (released, _) = changed
-            .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
-            .expect("scan gate wait");
-        assert!(*released, "scan gate was not released");
+        await_scan_release(&gate);
         share.revalidate()
     }));
     let frames = Arc::clone(&fixture.frames);
@@ -8291,9 +8295,7 @@ async fn slow_worktree_scan_drains_guest_frames_and_answers_egress() {
     let reply_count = egress_replies.lock().expect("egress replies").len();
     assert!(reply_count > 0);
     assert_eq!(reply_count, EXPECTED_SCAN_EGRESS_REPLIES);
-    let (lock, changed) = &*scan_gate;
-    *lock.lock().expect("scan gate") = true;
-    changed.notify_one();
+    drop(scan_release);
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -8301,7 +8303,7 @@ async fn slow_worktree_scan_drains_guest_frames_and_answers_egress() {
 async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
     let fixture = Fixture::new(None);
     let scan_started = Arc::new(Notify::new());
-    let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (scan_release, scan_gate) = scan_release_gate();
     let checks = Arc::new(AtomicUsize::new(0));
     let scan_completed = Arc::new(AtomicBool::new(false));
     let started = Arc::clone(&scan_started);
@@ -8311,12 +8313,7 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
     let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
         checked.fetch_add(1, Ordering::AcqRel);
         started.notify_one();
-        let (lock, changed) = &*gate;
-        let released = lock.lock().expect("scan gate");
-        let (released, _) = changed
-            .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
-            .expect("scan gate wait");
-        assert!(*released, "scan gate was not released");
+        await_scan_release(&gate);
         let result = share.revalidate();
         completed.store(true, Ordering::Release);
         result
@@ -8332,9 +8329,7 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
     let stop = handle.stop_micro_vm();
     tokio::pin!(stop);
     assert!(tokio::time::timeout(SLOW_SCAN_OVERDUE, stop.as_mut()).await.is_err());
-    let (lock, changed) = &*scan_gate;
-    *lock.lock().expect("scan gate") = true;
-    changed.notify_one();
+    drop(scan_release);
     let report = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, stop.as_mut())
         .await
         .expect("stop deadline")
@@ -8350,19 +8345,14 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
 
     let fixture = Fixture::new(None);
     let scan_started = Arc::new(Notify::new());
-    let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (scan_release, scan_gate) = scan_release_gate();
     let scan_completed = Arc::new(AtomicBool::new(false));
     let started = Arc::clone(&scan_started);
     let gate = Arc::clone(&scan_gate);
     let completed = Arc::clone(&scan_completed);
     let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
         started.notify_one();
-        let (lock, changed) = &*gate;
-        let released = lock.lock().expect("scan gate");
-        let (released, _) = changed
-            .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
-            .expect("scan gate wait");
-        assert!(*released, "scan gate was not released");
+        await_scan_release(&gate);
         let result = share.revalidate();
         completed.store(true, Ordering::Release);
         result
@@ -8378,9 +8368,7 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
     tokio::pin!(stop);
     assert!(tokio::time::timeout(WORKTREE_SCAN_STOP_OVERDUE, stop.as_mut()).await.is_err());
     assert!(!scan_completed.load(Ordering::Acquire));
-    let (lock, changed) = &*scan_gate;
-    *lock.lock().expect("scan gate") = true;
-    changed.notify_one();
+    drop(scan_release);
     let report = tokio::time::timeout(WORKTREE_SCAN_STOP_TEST_DEADLINE, stop.as_mut())
         .await
         .expect("stop deadline")
@@ -8400,19 +8388,14 @@ async fn worktree_revalidation_refusal_stops_session() {
     let fixture = Fixture::new_with_output_limit(None, 0, REVALIDATION_OUTPUT_BYTES);
     let checks = Arc::new(AtomicUsize::new(0));
     let scan_started = Arc::new(Notify::new());
-    let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (scan_release, scan_gate) = scan_release_gate();
     let checked = Arc::clone(&checks);
     let started = Arc::clone(&scan_started);
     let gate = Arc::clone(&scan_gate);
     let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |_| {
         checked.fetch_add(1, Ordering::AcqRel);
         started.notify_one();
-        let (lock, changed) = &*gate;
-        let released = lock.lock().expect("scan gate");
-        let (released, _) = changed
-            .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
-            .expect("scan gate wait");
-        assert!(*released, "scan gate was not released");
+        await_scan_release(&gate);
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::ShareRevalidation,
             reason: MicroVmRefusal::UnsafeWorktree,
@@ -8440,9 +8423,7 @@ async fn worktree_revalidation_refusal_stops_session() {
     ready.expect("ready transport");
     assert!(tokio::time::timeout(SLOW_SCAN_OVERDUE, events.recv()).await.is_err());
     assert!(ready_sequence.load(Ordering::Acquire) < REVALIDATION_OUTPUT_BYTES);
-    let (lock, changed) = &*scan_gate;
-    *lock.lock().expect("scan gate") = true;
-    changed.notify_one();
+    drop(scan_release);
     let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv()).await;
     ready_empty_frames.store(false, Ordering::Release);
     let terminal = terminal.expect("terminal deadline").expect("terminal event");

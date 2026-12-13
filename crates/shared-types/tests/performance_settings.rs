@@ -1,3 +1,4 @@
+use shared_types::durable::MIN_OFFLINE_QUOTA_BYTES;
 use shared_types::{KeyboardSettings, PerformanceSettings};
 
 #[test]
@@ -13,9 +14,15 @@ fn performance_settings_validate_every_range() {
     invalid = defaults.clone();
     invalid.refresh_interval_ms = 0;
     assert!(invalid.validate().is_err());
-    invalid = defaults;
+    invalid = defaults.clone();
     invalid.reconciliation_interval_ms = u32::MAX;
     assert!(invalid.validate().is_err());
+    invalid = defaults;
+    invalid.offline_quota_bytes = MIN_OFFLINE_QUOTA_BYTES - 1;
+    assert!(invalid.validate().is_err());
+    invalid.offline_quota_bytes = MIN_OFFLINE_QUOTA_BYTES;
+    assert!(invalid.validate().is_ok());
+    assert_eq!(PerformanceSettings::default().offline_quota_bytes, MIN_OFFLINE_QUOTA_BYTES);
 }
 
 #[test]

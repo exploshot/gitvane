@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use shared_errors::{Error, Result};
+use shared_types::pr_query::repository_matches_pattern;
 use shared_types::{PR_QUERY_EMPTY_GROUP, PrQuery};
 
 use crate::engine::Snapshot;
@@ -113,7 +114,7 @@ impl<'a> QueryEvaluator<'a> {
                 ))
             }
             PrQuery::RepoPattern(text) => {
-                Ok(polarity(repository.display_name.contains(text.as_str()), positive))
+                Ok(polarity(repository_matches_pattern(&repository.display_name, text), positive))
             }
             PrQuery::RepoIdEquals(text) => {
                 Ok(polarity(repository.id.as_str() == text.as_str(), positive))

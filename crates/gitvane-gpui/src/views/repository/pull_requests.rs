@@ -286,8 +286,14 @@ impl RepositoryView {
                 for error in &report.failed {
                     view.report_operation_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
                 }
+                for error in &report.budget_failed {
+                    view.report_operation_error(copy::OFFLINE_BUDGET_ENFORCEMENT_FAILED, error, cx);
+                }
                 for error in &report.mirror_failed {
                     view.report_operation_error(copy::OFFLINE_THREAD_MIRROR_FAILED, error, cx);
+                }
+                for error in &report.fallback {
+                    view.report_operation_error(copy::OFFLINE_SYNC_FELL_BACK, error, cx);
                 }
                 view.refresh_offline_marks(cx);
             }
@@ -452,11 +458,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(loaded) => {
-                if let Some(skipped) = self.repository_pull_requests.apply_account_views(loaded) {
-                    push_note(&self.messages, copy::pr_views_not_shown(&skipped), None, cx);
-                }
-            }
+            Ok(loaded) => self.repository_pull_requests.apply_account_views(loaded),
             Err(error) => self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
         }
     }

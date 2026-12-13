@@ -75,9 +75,6 @@ mod multiplan_goal_migration;
 mod multiplan_revisions;
 #[path = "../outbox.rs"]
 mod outbox;
-#[cfg(unix)]
-#[path = "../owned_remote_data.rs"]
-mod owned_remote_data;
 #[path = "../ownership_gaps_cache.rs"]
 mod ownership_gaps_cache;
 #[path = "../pinned_range_allocation.rs"]
@@ -102,6 +99,10 @@ mod pull_request_issue_links;
 mod pull_request_snapshot;
 #[path = "../pull_request_snapshot_bodies.rs"]
 mod pull_request_snapshot_bodies;
+#[path = "../pull_request_snapshot_delta.rs"]
+mod pull_request_snapshot_delta;
+#[path = "../pull_request_snapshot_manifest_migration.rs"]
+mod pull_request_snapshot_manifest_migration;
 #[path = "../recovery_retention.rs"]
 mod recovery_retention;
 #[path = "../remote_deployment_consent.rs"]

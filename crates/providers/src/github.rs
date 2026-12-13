@@ -733,21 +733,6 @@ impl GithubAdapter {
         )
     }
 
-    pub async fn changed_files_if_changed(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<Page<ChangedFile>>> {
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
-        self.client
-            .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
-            .await?
-            .try_map(|page| map_page(page, parse_changed_file))
-    }
-
     pub async fn reviews(
         &self,
         repository: &RepositoryIdentity,
@@ -784,6 +769,58 @@ impl GithubAdapter {
         cursor: PageCursor,
         all_attempts: bool,
     ) -> Result<GithubCheckRunPage> {
+        let (repository_path, path) = self.check_runs_path(repository, head_oid).await?;
+        let mut query = page_query();
+        if all_attempts {
+            query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
+        }
+        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
+        self.enriched_check_runs(&repository_path, head_oid, page).await
+    }
+
+    pub async fn check_runs_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<GithubCheckRunPage>> {
+        let (repository_path, path) = self.check_runs_path(repository, head_oid).await?;
+        match self
+            .client
+            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .await?
+        {
+            ConditionalFetch::NotModified { server_at } => {
+                Ok(ConditionalFetch::NotModified { server_at })
+            }
+            ConditionalFetch::Fresh { value, validator, server_at } => {
+                Ok(ConditionalFetch::Fresh {
+                    value: self.enriched_check_runs(&repository_path, head_oid, value).await?,
+                    validator,
+                    server_at,
+                })
+            }
+        }
+    }
+
+    pub async fn commit_statuses_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<CheckRun>>> {
+        let path = self.commit_statuses_path(repository, head_oid).await?;
+        self.client
+            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .await?
+            .try_map(|page| map_page(page, |value| parse_status(value, head_oid)))
+    }
+
+    async fn check_runs_path(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+    ) -> Result<(Vec<String>, Vec<String>)> {
         let repository_path = self.repository_path(repository).await?;
         let mut path = repository_path.clone();
         path.extend([
@@ -791,11 +828,25 @@ impl GithubAdapter {
             wire::commit_oid(head_oid, "head_oid")?,
             "check-runs".into(),
         ]);
-        let mut query = page_query();
-        if all_attempts {
-            query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
-        }
-        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
+        Ok((repository_path, path))
+    }
+
+    async fn commit_statuses_path(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+    ) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["commits".into(), wire::commit_oid(head_oid, "head_oid")?, "statuses".into()]);
+        Ok(path)
+    }
+
+    async fn enriched_check_runs(
+        &self,
+        repository_path: &[String],
+        head_oid: &str,
+        page: Page<Value>,
+    ) -> Result<GithubCheckRunPage> {
         let mut checks = Page {
             items: page
                 .items
@@ -815,7 +866,7 @@ impl GithubAdapter {
                 continue;
             };
             if !runs.contains_key(&run_id) {
-                let mut run_path = repository_path.clone();
+                let mut run_path = repository_path.to_vec();
                 run_path.extend(["actions".into(), "runs".into(), run_id.clone()]);
                 let run = match self.client.get(&borrow_path(&run_path)).await {
                     Ok(resource) => {
@@ -841,7 +892,7 @@ impl GithubAdapter {
                 Some(run_attempt) => {
                     if !run_jobs.contains_key(&run_id) {
                         let jobs = match self
-                            .run_job_attempts(&repository_path, &run_id, run_attempt)
+                            .run_job_attempts(repository_path, &run_id, run_attempt)
                             .await
                         {
                             Ok(jobs) => jobs,
@@ -919,8 +970,7 @@ impl GithubAdapter {
         head_oid: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["commits".into(), wire::commit_oid(head_oid, "head_oid")?, "statuses".into()]);
+        let path = self.commit_statuses_path(repository, head_oid).await?;
         map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
             parse_status(value, head_oid)
         })

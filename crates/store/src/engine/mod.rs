@@ -14,6 +14,7 @@ mod peer_metrics;
 mod published;
 mod pull_request_conflict_attempts_migration;
 mod pull_request_refresh_facts_migration;
+mod pull_request_snapshot_manifest_migration;
 mod registry;
 mod repository_settings_migration;
 mod retention;

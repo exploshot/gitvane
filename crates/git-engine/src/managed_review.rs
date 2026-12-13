@@ -49,7 +49,7 @@ pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TREE_ENTRIES: usize = 100_000;
 pub const MAX_TREE_DEPTH: usize = 64;
 pub const MAX_REPOSITORY_BYTES: u64 = 512 * 1024 * 1024;
-pub const MAX_SANDBOX_BYTES: u64 = shared_types::durable::DEFAULT_OFFLINE_QUOTA_BYTES;
+pub const MAX_SANDBOX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_SANDBOX_REPOSITORIES: usize = 32;
 pub const MAX_ACTIVE_PREPARATIONS: usize = 2;
 pub const FETCH_DEADLINE: Duration = Duration::from_secs(120);
@@ -528,6 +528,12 @@ fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
 #[cfg(debug_assertions)]
 pub fn managed_review_full_scan_count() -> usize {
     FULL_SCAN_COUNT.with(Cell::get)
+}
+pub fn remove_managed_review_repository(
+    root: &ManagedReviewRoot,
+    key: &ManagedReviewKey,
+) -> Result<bool> {
+    storage::remove(root, key)
 }
 pub fn managed_review_repository_bytes(
     root: &ManagedReviewRoot,

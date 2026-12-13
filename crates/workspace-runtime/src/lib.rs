@@ -69,6 +69,7 @@ pub mod multiplan_patch;
 pub mod multiplan_questions;
 pub mod multiplan_selectors;
 pub mod mutations;
+pub mod open_reviews;
 pub mod operational_repository;
 pub mod operational_settings;
 pub mod overlap;

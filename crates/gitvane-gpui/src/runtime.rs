@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::instrumentation::{
@@ -163,13 +163,11 @@ use workspace_runtime::jobs::{JobLane, MutationInterruption};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
-use workspace_runtime::pull_request_snapshot::SnapshotFuture;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
-use workspace_runtime::pull_request_sync_coordinator::{
-    PullRequestSyncCoordinator, SnapshotBudgetEnforcer, SyncEvent,
-};
+use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch_hub::{HubSubscription, RepositoryWatchHub};
 use workspace_runtime::review_inventory::LocalReviewFile;
@@ -220,9 +218,6 @@ const CORPUS_EVENTS_CLOSED: &str = "the dependency corpus event receiver closed"
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
-const OPEN_REVIEWS_POISONED: &str = "open review registry is poisoned";
-const OPEN_REVIEWS_TABLE: &str = "open_reviews";
-const REVIEW_NOT_OPEN: &str = "review stream was never opened";
 const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 const REVIEW_ANALYSIS_PAGE_ABSENT: &str = "a stored review analysis page is absent";
 
@@ -945,54 +940,6 @@ struct RepositoryProviders {
 impl RepositoryProviders {
     fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
         self.open_reviews.keys()
-    }
-}
-
-#[derive(Default)]
-struct OpenReviews(Mutex<HashMap<PullRequestSnapshotKey, usize>>);
-
-impl OpenReviews {
-    fn keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {
-        Ok(self.locked()?.keys().cloned().collect())
-    }
-
-    fn register(&self, key: PullRequestSnapshotKey) -> Result<()> {
-        *self.locked()?.entry(key).or_default() += 1;
-        Ok(())
-    }
-
-    fn release(&self, key: &PullRequestSnapshotKey) -> Result<bool> {
-        let mut open = self.locked()?;
-        let Some(count) = open.get_mut(key) else {
-            return Err(Error::RecordNotFound {
-                table: OPEN_REVIEWS_TABLE,
-                detail: REVIEW_NOT_OPEN.to_owned(),
-            });
-        };
-        *count -= 1;
-        let last = *count == 0;
-        if last {
-            open.remove(key);
-        }
-        Ok(last)
-    }
-
-    fn locked(&self) -> Result<std::sync::MutexGuard<'_, HashMap<PullRequestSnapshotKey, usize>>> {
-        self.0.lock().map_err(|_| Error::Validation { reason: OPEN_REVIEWS_POISONED.to_owned() })
-    }
-}
-
-struct OpenReviewEnforcer {
-    inner: StoreSnapshotBudgetEnforcer,
-    open_reviews: Arc<OpenReviews>,
-}
-
-impl SnapshotBudgetEnforcer for OpenReviewEnforcer {
-    fn enforce(&self, mut open: HashSet<PullRequestSnapshotKey>) -> SnapshotFuture<'_, ()> {
-        Box::pin(async move {
-            open.extend(self.open_reviews.keys()?);
-            self.inner.enforce(open).await
-        })
     }
 }
 

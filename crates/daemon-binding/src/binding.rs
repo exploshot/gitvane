@@ -56,7 +56,7 @@ use watch_binding::DaemonWatchHub;
 use workspace_runtime::remote_watch::RemoteWatchOwner;
 use workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -942,6 +942,7 @@ pub struct DaemonReadBinding {
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
     data_dir: workspace_runtime::app_data::DataDirectory,
+    open_reviews: Arc<workspace_runtime::open_reviews::OpenReviews>,
 }
 
 struct JobOwner {
@@ -1125,7 +1126,12 @@ impl DaemonReadBinding {
             agent_run_host: None,
             preview_mapping_store: None,
             data_dir,
+            open_reviews: Arc::default(),
         }
+    }
+
+    pub fn open_reviews(&self) -> Arc<workspace_runtime::open_reviews::OpenReviews> {
+        Arc::clone(&self.open_reviews)
     }
 
     pub fn with_transport_credentials(
@@ -1977,7 +1983,7 @@ impl DaemonReadBinding {
             scheduler: self.scheduler.clone(),
             app_data_dir: self.data_dir.path()?.to_path_buf(),
             store,
-            open_reviews: HashSet::new(),
+            open_reviews: self.open_reviews.keys()?,
         };
         execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
             .await

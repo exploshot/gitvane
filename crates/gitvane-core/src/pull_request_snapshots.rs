@@ -276,6 +276,11 @@ pub async fn sync_snapshots(
             .collect(),
     };
     let connection: Arc<dyn SubmissionConnection> = Arc::new(linked.connect(token, caller)?);
+    let mut open = target.open_reviews.clone();
+    open.extend(numbers.iter().map(|&number| PullRequestSnapshotKey {
+        provider_repository_id: repository_id.clone(),
+        number,
+    }));
     let mut report = SnapshotSyncReport::default();
     for number in numbers {
         let synced = sync_pull_request_impl(
@@ -284,7 +289,7 @@ pub async fn sync_snapshots(
             &target.store,
             Arc::clone(&connection),
             PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
-            &target.open_reviews,
+            &open,
         )
         .await;
         match synced {

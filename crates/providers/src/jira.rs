@@ -1097,18 +1097,21 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
                     Some("code") if !text.contains('`') => format!("`{text}`"),
                     Some("code") => rendered,
                     Some("link") => {
-                        let href = mark
-                            .get("attrs")
-                            .and_then(|attrs| attrs.get("href"))
+                        match mark
+                            .pointer("/attrs/href")
                             .and_then(Value::as_str)
-                            .ok_or_else(|| wire::rejected("ADF.link"))?;
-                        let url =
-                            reqwest::Url::parse(href).map_err(|_| wire::rejected("ADF.link"))?;
-                        if url.scheme() != "https" {
-                            return Err(wire::rejected("ADF.link"));
+                            .map(reqwest::Url::parse)
+                        {
+                            Some(Ok(url)) if url.scheme() == "https" => {
+                                let safe_url = url.as_str().replace('(', "%28").replace(')', "%29");
+                                format!("[{rendered}]({safe_url})")
+                            }
+                            Some(Ok(_)) => rendered,
+                            Some(Err(_)) | None => {
+                                tracing::debug!("Rendering malformed Jira link as text");
+                                rendered
+                            }
                         }
-                        let safe_url = url.as_str().replace('(', "%28").replace(')', "%29");
-                        format!("[{rendered}]({safe_url})")
                     }
                     _ => rendered,
                 };

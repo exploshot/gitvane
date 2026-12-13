@@ -703,12 +703,43 @@ fn cloud_v3_search_rejects_mismatched_issue_identity() {
 }
 
 #[test]
-fn adf_rejects_non_https_links() {
-    let unsafe_link = json!({"type": "doc", "version": 1, "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": "click",
-            "marks": [{"type": "link", "attrs": {"href": "javascript:alert(1)"}}]}]}
-    ]});
-    assert!(adf_to_markdown(&unsafe_link).is_err());
+fn adf_keeps_labels_without_activating_invalid_or_non_https_targets() {
+    for href in [
+        json!("javascript:alert(1)"),
+        json!("mailto:a@example.com"),
+        json!("http://example.org"),
+        json!("/relative"),
+        json!("https://["),
+        Value::Null,
+    ] {
+        let doc = json!({"type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "[click]", "marks": [{"type":"strong"}, {"type": "link", "attrs": {"href": href}}]},
+                {"type": "text", "text": "safe", "marks": [{"type":"link","attrs":{"href":"https://example.org/"}}]}
+            ]}
+        ]});
+        assert_eq!(
+            adf_to_markdown(&doc).expect("markdown"),
+            r"**\[click\]**[safe](https://example.org/)"
+        );
+    }
+}
+
+#[test]
+fn search_keeps_issues_with_broken_links_in_descriptions_and_comments() {
+    let mut value: Value =
+        serde_json::from_str(include_str!("fixtures/jira/cloud_v3_search.json")).expect("fixture");
+    let doc = json!({"type":"doc","version":1,"content":[{"type":"paragraph","content":[
+        {"type":"text","text":"reference","marks":[{"type":"link"}]}
+    ]}]});
+    let fields = &mut value["issues"][0]["fields"];
+    fields["description"] = doc.clone();
+    fields["comment"] =
+        json!({"total":1,"comments":[{"created":"2025-01-02T03:04:05.000+0000","body":doc}]});
+    let issues = parse_search_results(&connection(), &value, 20).expect("search");
+    let details = issues[0].details.as_ref().expect("issue details");
+    assert_eq!(details.description.as_deref(), Some("reference"));
+    assert_eq!(details.comments.as_ref().expect("comments")[0].body, "reference");
 }
 
 #[test]

@@ -838,15 +838,6 @@ fn local_callback(url: &url::Url, path: &str) -> bool {
     redirect == format!("{LOCAL_CALLBACK_ORIGIN}{port}{path}")
 }
 
-pub fn printed_login_url(output: &str) -> Option<String> {
-    output.split_whitespace().find_map(|word| {
-        let raw = word.trim_matches(|character: char| {
-            matches!(character, '"' | '\'' | '<' | '>' | '(' | ')' | ',' | ';')
-        });
-        allowed_login_url(raw).then(|| raw.to_owned())
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginOutput {
     Open(String),

@@ -1,7 +1,6 @@
 use gitvane_core::model_providers::{
     LoginOutput, allowed_login_url, automatic_login_url, classify_login_output, cli_search_paths,
     cli_search_paths_without_shell, login_environment, login_path_from_discovery,
-    printed_login_url,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use shared_types::account_registry::AccountToolKind;
@@ -26,7 +25,7 @@ fn sign_in_url_allowlist_rejects_other_origins_and_credentials() {
 fn claude_printed_manual_url_is_recognized_but_not_opened() {
     let url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback";
     let output = format!("If the browser didn't open, visit: {url}\nPaste code here if prompted >");
-    assert_eq!(printed_login_url(&output).as_deref(), Some(url));
+    assert_eq!(classify_login_output(AccountToolKind::ClaudeCode, &output), LoginOutput::Untrusted);
     assert!(!automatic_login_url(AccountToolKind::ClaudeCode, url));
 }
 

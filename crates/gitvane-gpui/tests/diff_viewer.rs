@@ -4,7 +4,7 @@ use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
     Anchoring, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, HunkAction,
     ImageNotice, ImagePreview, LineAnchor, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitSide, WorkingMutation, flatten, image_preview,
+    SplitSide, TokenCache, WorkingMutation, flatten, image_preview,
 };
 use gitvane_gpui::{copy, theme};
 use shared_errors::Error;
@@ -91,6 +91,11 @@ fn mixed_hunk() -> DiffHunk {
     ])
 }
 
+fn flattened(files: &[Arc<DiffFile>], layout: DiffLayout) -> Vec<DiffRow> {
+    let mut tokens = TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY);
+    flatten(files, &[], layout, Anchoring::Staging, &mut tokens)
+}
+
 fn failure() -> Error {
     Error::Validation { reason: "broken".to_owned() }
 }
@@ -98,8 +103,8 @@ fn failure() -> Error {
 #[test]
 fn unified_and_split_rows_map_the_same_hunk_differently() {
     let files = vec![Arc::new(file(vec![mixed_hunk()]))];
-    let unified = flatten(&files, &[], DiffLayout::Unified, Anchoring::Staging);
-    let split = flatten(&files, &[], DiffLayout::Split, Anchoring::Staging);
+    let unified = flattened(&files, DiffLayout::Unified);
+    let split = flattened(&files, DiffLayout::Split);
     assert_eq!(unified.len(), 7, "file + hunk + 5 lines");
     assert_eq!(split.len(), 6, "file + hunk + context + 2 pairs + context");
     assert!(matches!(&unified[2], DiffRow::Unified(view) if view.text == "line 1"));
@@ -130,7 +135,7 @@ fn a_huge_diff_mounts_a_bounded_window() {
     let bound =
         (VIEWPORT_PX / theme::ROW_H_DENSE_PX).ceil() as usize + 2 * theme::COMMIT_OVERSCAN_ROWS + 1;
     let lines = (0..HUGE_DIFF_LINES as u32).map(|n| line(DiffLineOrigin::Addition, n)).collect();
-    let rows = flatten(&[file(vec![hunk(lines)])], &[], DiffLayout::Unified, Anchoring::Staging);
+    let rows = flattened(&[Arc::new(file(vec![hunk(lines)]))], DiffLayout::Unified);
     assert_eq!(rows.len(), HUGE_DIFF_LINES + 2);
     let mut checked = 0;
     let mut offset = 0.0;
@@ -336,11 +341,11 @@ fn anchors_of(rows: &[DiffRow]) -> Vec<LineAnchor> {
 
 #[test]
 fn only_changed_lines_of_selectable_hunks_carry_an_anchor() {
-    let files = vec![file(vec![selectable_hunk(), mixed_hunk()])];
-    let unified = anchors_of(&flatten(&files, &[], DiffLayout::Unified, Anchoring::Staging));
+    let files = vec![Arc::new(file(vec![selectable_hunk(), mixed_hunk()]))];
+    let unified = anchors_of(&flattened(&files, DiffLayout::Unified));
     assert_eq!(unified.len(), 3, "three changed lines in the one selectable hunk");
     assert!(unified.iter().all(|anchor| anchor.hunk == 0));
-    let split = anchors_of(&flatten(&files, &[], DiffLayout::Split, Anchoring::Staging));
+    let split = anchors_of(&flattened(&files, DiffLayout::Split));
     assert_eq!(split.len(), unified.len());
 }
 

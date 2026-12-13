@@ -1,7 +1,6 @@
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -515,25 +514,11 @@ fn emphases(file: &DiffFile, body: &DiffHunk) -> Vec<Emphasis> {
     let language = language(file);
     word_emphasis(body)
         .into_iter()
-        .zip(&body.lines)
-        .map(|(changed, line)| Emphasis::highlighted(language, changed))
+        .map(|changed| Emphasis::highlighted(language, changed))
         .collect()
 }
 
-pub type TokenCache = RecencyCache<(String, u64), Arc<[Vec<Emphasis>]>>;
-
-fn token_key(file: &DiffFile) -> (String, u64) {
-    let mut hasher = DefaultHasher::new();
-    for hunk in &file.hunks {
-        hunk.header.hash(&mut hasher);
-        for line in &hunk.lines {
-            line.content.hash(&mut hasher);
-            line.old_lineno.hash(&mut hasher);
-            line.new_lineno.hash(&mut hasher);
-        }
-    }
-    (current_path(&file.old_path, &file.new_path), hasher.finish())
-}
+pub type TokenCache = RecencyCache<Arc<DiffFile>, Arc<[Vec<Emphasis>]>>;
 
 fn push_split(
     rows: &mut Vec<DiffRow>,
@@ -613,28 +598,19 @@ pub fn flatten(
     contexts: &[Option<Vec<ContextGap>>],
     layout: DiffLayout,
     anchoring: Anchoring,
-) -> Vec<DiffRow> {
-    flatten_cached(
-        files,
-        contexts,
-        layout,
-        anchoring,
-        &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
-    )
-}
-
-fn flatten_cached(
-    files: &[Arc<DiffFile>],
-    contexts: &[Option<Vec<ContextGap>>],
-    layout: DiffLayout,
-    anchoring: Anchoring,
     tokens: &mut TokenCache,
 ) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (file, entry) in files.iter().enumerate() {
-        let file_emphases = tokens.get_or_admit(token_key(entry), || {
-            entry.hunks.iter().map(|body| emphases(entry, body)).collect()
-        });
+        let file_emphases = match tokens.get(entry) {
+            Some(held) => held,
+            None => {
+                let built: Arc<[Vec<Emphasis>]> =
+                    entry.hunks.iter().map(|body| emphases(entry, body)).collect();
+                tokens.admit(Arc::clone(entry), Arc::clone(&built));
+                built
+            }
+        };
         rows.push(DiffRow::File(FileHeader {
             title: SharedString::from(file_title(entry)),
             status: StatusCode::from(entry.status).label(),
@@ -715,7 +691,7 @@ pub struct DiffModel {
     flow: TextFlow,
     gutter_px: Cell<f32>,
     range: LineRange,
-    tokens: RefCell<TokenCache>,
+    tokens: TokenCache,
 }
 
 impl Default for DiffModel {
@@ -744,7 +720,7 @@ impl Default for DiffModel {
             flow: TextFlow::default(),
             gutter_px: Cell::new(0.0),
             range: LineRange::default(),
-            tokens: RefCell::new(TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY)),
+            tokens: TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
         }
     }
 }
@@ -1111,14 +1087,8 @@ impl DiffModel {
         self.flow.max_scroll(theme::TYPE_ROW_SECONDARY_PX, self.text_width_px(list_px))
     }
 
-    fn laid_out(&self, files: &[Arc<DiffFile>]) -> Vec<DiffRow> {
-        let rows = flatten_cached(
-            files,
-            &self.contexts,
-            self.layout,
-            self.anchoring,
-            &mut self.tokens.borrow_mut(),
-        );
+    fn laid_out(&mut self, files: &[Arc<DiffFile>]) -> Vec<DiffRow> {
+        let rows = flatten(files, &self.contexts, self.layout, self.anchoring, &mut self.tokens);
         weave_threads(rows, files, &self.threads, &self.thread_ui, self.composer.as_ref())
     }
 
@@ -1186,7 +1156,8 @@ impl DiffModel {
     }
 
     fn reflow(&mut self) {
-        let rows = self.laid_out(&self.files);
+        let files = self.files.clone();
+        let rows = self.laid_out(&files);
         self.set_rows(rows);
         self.refresh_marked();
     }

@@ -315,20 +315,20 @@ impl ReviewView {
         }
     }
 
-    fn protect_visible_files(&mut self) {
+    fn visible_files(&self) -> Vec<String> {
         let window = scrolled_rows(&self.tree_scroll, self.model.rows().len(), theme::ROW_H_PX);
-        self.model.protect_visible(window);
+        self.model.visible_paths(window)
     }
 
     fn absorb_files(&mut self, from: usize, cx: &mut Context<Self>) {
         let generation = self.model.generation();
         let files = self.model.files_from(from);
-        let reading = cx.background_spawn(async move { read_files(&files) });
+        let visible = self.visible_files();
+        let reading = cx.background_spawn(async move { read_files(&files, &visible) });
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let readability = reading.await;
             let Some(view) = this.upgrade() else { return };
             view.update(cx, |view, cx| {
-                view.protect_visible_files();
                 if let Some((drawable, errors)) =
                     view.model.settle_readability(generation, readability)
                 {
@@ -888,9 +888,11 @@ impl ReviewView {
     ) -> shared_errors::Result<bool> {
         let files = runtime.review_snapshot_files(key.clone()).await?;
         let Some(view) = this.upgrade() else { return Ok(false) };
-        let known: HashSet<String> =
-            view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
-        let prepared = cx.background_spawn(async move { prepare_files(known, files) }).await;
+        let (known, visible): (HashSet<String>, Vec<String>) = view.read_with(cx, |view, _| {
+            (view.model.file_paths().into_iter().collect(), view.visible_files())
+        });
+        let prepared =
+            cx.background_spawn(async move { prepare_files(known, files, &visible) }).await;
         view.update(cx, |view, cx| {
             let outcome =
                 prepared.and_then(|prepared| view.model.append_files(generation, prepared))?;
@@ -1802,7 +1804,6 @@ impl ReviewView {
         }
         self.discard_draft_composer(cx);
         self.scroll.set_offset(point(px(0.0), px(0.0)));
-        self.protect_visible_files();
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -2991,6 +2992,8 @@ impl ReviewView {
 impl Render for ReviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_escape_watch(cx);
+        let visible = self.visible_files();
+        self.model.protect_files(visible);
         let check_log_find = self.check_log_find.get_or_insert_with(|| {
             SearchInput::with_enter(
                 copy::REVIEW_CHECK_LOG_FIND_PLACEHOLDER,

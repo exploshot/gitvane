@@ -254,8 +254,8 @@ pub use detail::{
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths, GapRow,
-    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, flatten, image_change_line,
-    image_preview, is_image_path,
+    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache, flatten,
+    image_change_line, image_preview, is_image_path,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;

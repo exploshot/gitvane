@@ -1443,16 +1443,19 @@ impl ProviderReviewModel {
         self.rebuild_rows()
     }
 
-    pub fn protect_visible(&mut self, window: Range<usize>) {
+    pub fn visible_paths(&self, window: Range<usize>) -> Vec<String> {
         let visible = self.rows.get(window).into_iter().flatten();
-        let paths = visible
+        visible
             .filter_map(|row| match row {
                 ReviewRow::File { index, .. } => {
                     self.files.get(*index).map(|file| file.path.clone())
                 }
                 ReviewRow::Directory { .. } => None,
             })
-            .collect();
+            .collect()
+    }
+
+    pub fn protect_files(&mut self, paths: Vec<String>) {
         self.parsed.protect(paths);
     }
 
@@ -1638,14 +1641,16 @@ pub fn files_failure_reportable(error: &Error, loaded_files: usize) -> bool {
     loaded_files == 0 || !matches!(error, Error::Transport { .. } | Error::RateLimited { .. })
 }
 
-pub fn read_files(files: &[ProviderChangedFile]) -> Readability {
+pub fn read_files(files: &[ProviderChangedFile], visible: &[String]) -> Readability {
     let mut readability =
         Readability { drawable: HashSet::new(), errors: Vec::new(), parsed: Vec::new() };
     for file in files {
         match diff_file(file) {
             Ok(converted) if !converted.hunks.is_empty() => {
                 readability.drawable.insert(file.path.clone());
-                if readability.parsed.len() < theme::REVIEW_PARSED_FILES_CAPACITY {
+                if visible.contains(&file.path)
+                    || readability.parsed.len() < theme::REVIEW_PARSED_FILES_CAPACITY
+                {
                     readability.parsed.push((file.path.clone(), Arc::new(converted)));
                 }
             }
@@ -1659,13 +1664,14 @@ pub fn read_files(files: &[ProviderChangedFile]) -> Readability {
 pub fn prepare_files(
     mut known: HashSet<String>,
     files: Vec<ProviderChangedFile>,
+    visible: &[String],
 ) -> Result<PreparedFiles> {
     let files: Vec<ProviderChangedFile> =
         files.into_iter().filter(|file| known.insert(file.path.clone())).collect();
     Ok(PreparedFiles {
         entries: build_entries(&files)?,
         paths: tree_paths(&files)?,
-        readability: read_files(&files),
+        readability: read_files(&files, visible),
         files,
     })
 }

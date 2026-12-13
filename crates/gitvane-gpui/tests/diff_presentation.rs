@@ -9,7 +9,7 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::model::{
     Anchoring, DiffLayout, DiffModel, DiffRow, Emphasis, LineAnchor, SyntaxKind, SyntaxLanguage,
-    TextRun, changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs,
+    TextRun, TokenCache, changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs,
     word_emphasis,
 };
 use gitvane_gpui::molecules::GapAction;
@@ -232,14 +232,20 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
     ];
     let files = vec![Arc::new(file("a.rs", vec![hunk(false, lines)]))];
     for layout in [DiffLayout::Unified, DiffLayout::Split] {
-        let views: Vec<_> = flatten(&files, &[], layout, Anchoring::Staging)
-            .into_iter()
-            .flat_map(|row| match row {
-                DiffRow::Unified(view) => vec![view],
-                DiffRow::Split { old, new } => old.into_iter().chain(new).collect(),
-                _ => Vec::new(),
-            })
-            .collect();
+        let views: Vec<_> = flatten(
+            &files,
+            &[],
+            layout,
+            Anchoring::Staging,
+            &mut TokenCache::new(theme::REVIEW_PARSED_FILES_CAPACITY),
+        )
+        .into_iter()
+        .flat_map(|row| match row {
+            DiffRow::Unified(view) => vec![view],
+            DiffRow::Split { old, new } => old.into_iter().chain(new).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
         assert_eq!(views.len(), 2);
         for view in views {
             assert!(!view.emphasis.syntax("let b = 1;").is_empty());

@@ -40,15 +40,6 @@ impl<K: PartialEq, V: Clone> RecencyCache<K, V> {
         }
     }
 
-    pub fn get_or_admit(&mut self, key: K, build: impl FnOnce() -> V) -> V {
-        if let Some(value) = self.get(&key) {
-            return value;
-        }
-        let value = build();
-        self.admit(key, value.clone());
-        value
-    }
-
     pub fn clear(&mut self) {
         self.entries.clear();
     }

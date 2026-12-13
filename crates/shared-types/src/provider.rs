@@ -326,6 +326,7 @@ pub struct ProviderChangedFile {
     pub deletions: Option<u64>,
     pub binary: Option<bool>,
     pub patch: Option<String>,
+    pub blob_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

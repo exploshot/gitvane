@@ -108,6 +108,7 @@ pub struct ChangedFile {
     pub binary: Option<bool>,
     pub patch: Option<String>,
     pub supplied_patch: Option<String>,
+    pub blob_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -47,7 +47,7 @@ pub use process::{
 mod vendor_auth_probe;
 pub use model_lanes::checked_profile_directory;
 pub use vendor_auth_probe::{
-    CredentialPublication, LoginEmail, VendorSignIn, read_selected_cli_credential,
+    CredentialPublication, VendorSignIn, read_selected_cli_credential,
     replace_selected_cli_credential_if_unchanged, vendor_sign_in,
 };
 #[cfg(feature = "test-support")]

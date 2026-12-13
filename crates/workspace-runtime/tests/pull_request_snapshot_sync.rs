@@ -249,7 +249,7 @@ fn record_id() -> RecordId {
     RecordId::generate().expect("record id")
 }
 
-async fn seed(store: &SqlStore) -> PullRequestSnapshotKey {
+pub(crate) async fn seed(store: &SqlStore) -> PullRequestSnapshotKey {
     let account = record_id();
     store
         .upsert_provider_account(ProviderAccountRecord {

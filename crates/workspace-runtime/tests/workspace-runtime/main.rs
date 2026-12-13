@@ -184,6 +184,8 @@ mod preview;
 mod preview_configuration;
 #[path = "../profile_writer.rs"]
 mod profile_writer;
+#[path = "../pull_request_first_screen_budget.rs"]
+mod pull_request_first_screen_budget;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
 #[path = "../pull_request_snapshot_sync.rs"]

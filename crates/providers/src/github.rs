@@ -1915,6 +1915,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         binary: None,
         patch,
         supplied_patch: None,
+        blob_oid: wire::optional_commit_oid(value, "sha")?,
     })
 }
 

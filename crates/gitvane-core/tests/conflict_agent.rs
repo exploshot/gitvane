@@ -94,7 +94,7 @@ fn account(id: &str, family: &str) -> ModelProviderAccount {
         cooling: None,
         availability: ModelProviderAvailability::Ready,
         login_command: None,
-        login_email: gitvane_core::model_providers::LoginEmail::Absent,
+        login_email: shared_types::account_registry::LoginEmail::Absent,
     }
 }
 

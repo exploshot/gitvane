@@ -78,7 +78,7 @@ pub fn snapshot_delta<T: SnapshotBody>(
             .into_iter()
             .map(|body| SnapshotUpsert {
                 id: body.stable_id().to_owned(),
-                provider_version: None,
+                provider_version: body.provider_version(),
                 body,
             })
             .collect(),

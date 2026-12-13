@@ -30,19 +30,17 @@ use crate::instrumentation::{
     CONSTELLATION_FIRST_CARD_EVENT, CONSTELLATION_LOAD_STARTED_EVENT, StartupClock,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, settle, track, tracked_view};
-use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task, escape_control,
-};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::{
-    BranchSide, CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard,
-    ComposerSurface, ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect,
-    DiffLayout, DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange,
-    OwnershipEffect, OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel,
-    PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
-    ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
-    SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
-    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, sync_outcome, thread_slot,
+    CanvasBounds, CheckLog, CiInsightsBody, CommentRef, CommentTarget, CommitCard, ComposerSurface,
+    ConstellationSession, DependencyInsightsModel, DependencySettled, DiffEffect, DiffLayout,
+    DraftComposer, DraftRecoveryAction, LineAnchor, LineRange, MarkChange, OwnershipEffect,
+    OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestCommand, RangeGesture,
+    RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode, ReviewSideTab,
+    ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide, SubmitRoute,
+    ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre, failure_detail,
+    is_browsable, node_file, ownership_window_start, patch_download_name, prepare_files,
+    read_files, refused, replay_held, sync_outcome, thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -54,8 +52,8 @@ use crate::organisms::{
     DependencyLens, DiffViewer, FocusAction, HunkAction, HunkStepAction, LayoutAction, NodeCanvas,
     PendingEdit, RerunUi, ReviewAction, ReviewGutters, ReviewHandler, ReviewMarkControl,
     ReviewSide, ReviewSubmitDialog, ReviewWorkspace, VerdictControl, check_log_modal, diff_viewer,
-    discard_confirmation, node_canvas, revert_hunk_action, review_submit_dialog, review_workspace,
-    scrim_modal, stack_modal, step_hunk,
+    discard_confirmation, node_canvas, pull_request_detail_loading, revert_hunk_action,
+    review_submit_dialog, review_workspace, scrim_modal, stack_modal, step_hunk,
 };
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
@@ -968,31 +966,6 @@ impl ReviewView {
             }
             Err(error) => self.report(copy::REVIEW_CHECK_LOG_COPY_FAILED, &error, cx),
         }
-    }
-
-    fn copy_branch(&mut self, side: BranchSide, cx: &mut Context<Self>) {
-        let name = match self.model.branch_name(side) {
-            Ok(name) => name.to_owned(),
-            Err(error) => {
-                self.report(copy::REVIEW_BRANCH_COPY_FAILED, &error, cx);
-                return;
-            }
-        };
-        let announcement = copy::review_branch_copied(&escape_control(&name));
-        self.copy_to_clipboard(name, announcement, cx);
-        let generation = self.model.mark_branch_copied(side);
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(theme::REVIEW_BRANCH_COPIED_DURATION).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| {
-                    if view.model.clear_branch_copied(generation) {
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
-        cx.notify();
     }
 
     fn retry_ownership_gaps(&mut self, generation: u64, path: PathBuf, cx: &mut Context<Self>) {
@@ -2596,7 +2569,6 @@ impl ReviewView {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.head_oid.clone()));
                 }
             }
-            ReviewAction::CopyBranch(side) => self.copy_branch(side, cx),
             ReviewAction::CopyLink => {
                 if let Some(request) = self.model.request() {
                     cx.write_to_clipboard(ClipboardItem::new_string(request.web_url.clone()));
@@ -2646,10 +2618,6 @@ impl ReviewView {
                 if !self.refuse_open_edit(copy::REVIEW_SUBMIT_FAILED, cx) {
                     self.submit(cx);
                 }
-            }
-            ReviewAction::ToggleDescription => self.model.toggle_description(),
-            ReviewAction::DescriptionOverflow(overflows) => {
-                self.model.set_description_overflow(overflows)
             }
             ReviewAction::CancelSubmit => self.model.form_mut().close(),
             ReviewAction::TypeBody(body) => self.type_body(body),
@@ -3065,11 +3033,14 @@ impl Render for ReviewView {
                 &on_action,
             )
         });
-        let comparison =
+        let detail =
             self.repository.as_ref().and_then(WeakEntity::upgrade).and_then(|repository| {
-                let view = repository.read(cx).review_comparison(self.model.target().number)?;
-                Some((view, RepositoryView::comparison_handler(&repository)))
+                repository.read(cx).review_detail(self.model.target().number, &repository)
             });
+        let overview = match detail {
+            Some(detail) => detail,
+            None => pull_request_detail_loading(),
+        };
         let pending_rows = self.drafts.rows();
         let pending_controls = self.drafts.controls(self.current_head().as_deref());
         let canvas_size = self.canvas_bounds.get();
@@ -3168,7 +3139,6 @@ impl Render for ReviewView {
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),
-                totals: self.model.line_totals(),
                 rows: self.model.rows(),
                 file_count: self.model.file_count(),
                 changed_total: self.model.changed_file_total(),
@@ -3224,12 +3194,12 @@ impl Render for ReviewView {
                     selected_file: self.model.selected(),
                     analysis_state: self.constellation.state(),
                     ownership: self.ownership.rows(),
-                    comparison: comparison.as_ref().map(|(view, handler)| (view, handler)),
                 },
             },
             diff,
             ReviewGutters { tree: tree_handle, side: side_handle },
             canvas,
+            overview,
             &on_action,
         )
         .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)))

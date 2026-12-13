@@ -37,8 +37,6 @@ pub const REVIEW_EVENTS_UNAVAILABLE: &str =
     "The pull request timeline is unavailable on this provider";
 pub const REVIEW_CI_FINISHED_FAILED: &str = "Could not read the CI finished time";
 pub const REVIEW_EVENT_TIME_INVALID: &str = "The pull request timeline has an unreadable time";
-pub const REVIEW_SIDE_TIMELINE: &str = "Timeline";
-pub const REVIEW_DETAIL_COMMITS: &str = "Commits";
 pub fn review_event_line(actor: &str, summary: &str) -> String {
     format!("{actor} {summary}")
 }
@@ -65,16 +63,6 @@ pub const REVIEW_MORE: &str = "More actions";
 pub const REVIEW_BUTTON: &str = "Review";
 pub const REVIEW_LOADING: &str = "Loading review";
 pub const REVIEW_SIDE_OVERVIEW: &str = "Overview";
-pub const REVIEW_SIDE_DESCRIPTION: &str = "Description";
-pub const REVIEW_SIDE_DETAILS: &str = "Details";
-pub const REVIEW_SIDE_FETCHED: &str = "Fetched";
-pub const REVIEW_DETAIL_BRANCHES: &str = "Branches";
-pub const REVIEW_DETAIL_BASE: &str = "Base";
-pub const REVIEW_DETAIL_FILES: &str = "Files";
-pub const REVIEW_DETAIL_MERGEABILITY: &str = "Mergeability";
-pub const REVIEW_DESCRIPTION_SHOW_MORE: &str = "Show more";
-pub const REVIEW_DESCRIPTION_SHOW_LESS: &str = "Show less";
-pub const REVIEW_NO_DESCRIPTION: &str = "No description";
 pub const REVIEW_TAB_FILES: &str = "Files";
 pub const REVIEW_FILES_EMPTY: &str = "This pull request changes no files";
 pub const REVIEW_SELECT_FILE: &str = "Select a file to see its changes";
@@ -106,10 +94,6 @@ pub fn review_footer_label(full_path: &str, number: u64) -> String {
     format!("{full_path} \u{b7} #{number}")
 }
 
-pub fn review_base_commit(short: &str) -> String {
-    format!("@ {short}")
-}
-
 pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     match missing {
         Some(missing) => {
@@ -123,24 +107,12 @@ pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     }
 }
 
-pub fn review_opened(ago: &str) -> String {
-    format!("opened {ago}")
-}
-
 pub fn review_merge_blocker_checks(failed: i64) -> String {
     if failed == 1 { "1 failing check".to_owned() } else { format!("{failed} failing checks") }
 }
 
-pub fn review_branch_copied(branch: &str) -> String {
-    format!("Copied branch {branch}")
-}
-
 pub const REVIEW_MERGE_BLOCKER: &str = "Blocked by";
 pub const REVIEW_MERGE_BLOCKER_DRAFT: &str = "Draft pull request";
-pub const REVIEW_COPY_SOURCE_BRANCH: &str = "Copy source branch name";
-pub const REVIEW_COPY_TARGET_BRANCH: &str = "Copy target branch name";
-pub const REVIEW_BRANCH_COPY_FAILED: &str = "Could not copy the branch name";
-pub const REVIEW_BRANCH_UNAVAILABLE: &str = "The branch name is not available yet";
 
 pub const JOB_SUBMITTING_REVIEW: &str = "Submitting pull request review";
 pub const REVIEW_SUBMIT_FAILED: &str = "Could not submit the review";

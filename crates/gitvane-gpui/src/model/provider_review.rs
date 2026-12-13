@@ -508,23 +508,7 @@ pub struct ProviderReviewModel {
     check_runs: Vec<CheckRun>,
     rerunning_jobs: HashSet<String>,
     confirming_rerun: Option<String>,
-    copied_branch: Option<CopiedBranch>,
-    branch_copies: u64,
-    description_expanded: bool,
-    description_overflows: bool,
     fetched_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BranchSide {
-    Source,
-    Target,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CopiedBranch {
-    side: BranchSide,
-    generation: u64,
 }
 
 impl ProviderReviewModel {
@@ -570,36 +554,8 @@ impl ProviderReviewModel {
             check_runs: Vec::new(),
             rerunning_jobs: HashSet::new(),
             confirming_rerun: None,
-            copied_branch: None,
-            branch_copies: 0,
-            description_expanded: false,
-            description_overflows: false,
             fetched_at: Utc::now(),
         }
-    }
-
-    pub fn branch_name(&self, side: BranchSide) -> Result<&str> {
-        let request = self.request.as_ref().ok_or_else(|| Error::Validation {
-            reason: copy::REVIEW_BRANCH_UNAVAILABLE.to_owned(),
-        })?;
-        Ok(match side {
-            BranchSide::Source => &request.source_branch,
-            BranchSide::Target => &request.target_branch,
-        })
-    }
-
-    pub fn mark_branch_copied(&mut self, side: BranchSide) -> u64 {
-        self.branch_copies += 1;
-        self.copied_branch = Some(CopiedBranch { side, generation: self.branch_copies });
-        self.branch_copies
-    }
-
-    pub fn clear_branch_copied(&mut self, generation: u64) -> bool {
-        let expired = self.copied_branch.is_some_and(|copied| copied.generation == generation);
-        if expired {
-            self.copied_branch = None;
-        }
-        expired
     }
 
     pub fn side_tab(&self) -> ReviewSideTab {
@@ -608,14 +564,6 @@ impl ProviderReviewModel {
 
     pub fn set_side_tab(&mut self, tab: ReviewSideTab) {
         self.side_tab = tab;
-    }
-
-    pub fn set_description_overflow(&mut self, overflows: bool) {
-        self.description_overflows = overflows;
-    }
-
-    pub fn toggle_description(&mut self) {
-        self.description_expanded = !self.description_expanded;
     }
 
     fn thread_at(&self, index: usize) -> Result<&Arc<ReviewThread>> {
@@ -1219,18 +1167,6 @@ impl ProviderReviewModel {
         Ok(true)
     }
 
-    pub fn line_totals(&self) -> LineCounts {
-        self.entries.iter().fold(LineCounts { additions: 0, deletions: 0 }, |total, entry| {
-            match entry.stats {
-                FileStats::Ready(counts) => LineCounts {
-                    additions: total.additions.saturating_add(counts.additions),
-                    deletions: total.deletions.saturating_add(counts.deletions),
-                },
-                _ => total,
-            }
-        })
-    }
-
     pub fn diff(&self) -> &DiffModel {
         &self.diff
     }
@@ -1618,11 +1554,8 @@ impl ProviderReviewModel {
             ),
             base_short: request.base_oid.as_deref().map(short_oid),
             fetched: relative_short(self.fetched_at.timestamp(), epoch_seconds(SystemTime::now())),
-            description_overflows: self.description_overflows,
             fetched_absolute: local_label(self.fetched_at),
             files_complete: self.files_complete(),
-            description_expanded: self.description_expanded,
-            copied_branch: self.copied_branch.map(|copied| copied.side),
             summary: self.target.summary.clone(),
         })
     }
@@ -1646,11 +1579,8 @@ pub struct ReviewHeader {
     pub timeline: Vec<TimelineRow>,
     pub base_short: Option<String>,
     pub fetched: String,
-    pub description_overflows: bool,
     pub fetched_absolute: String,
     pub files_complete: bool,
-    pub description_expanded: bool,
-    pub copied_branch: Option<BranchSide>,
     pub summary: Option<Arc<ReviewSummary>>,
 }
 

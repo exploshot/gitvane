@@ -31,8 +31,6 @@ const NOW_SECONDS: i64 = 1_700_000_000;
 const ETAG: &str = "\"discussions-v1\"";
 const IF_NONE_MATCH: &str = "if-none-match";
 const MERGE_REQUEST_NUMBER: u64 = 7;
-const SINCE: &str = "2026-12-05T00:00:00Z";
-const ONE_COMMENT_SINCE: &str = "2026-12-09T00:00:00Z";
 const CHANGED_ETAG: &str = "\"discussions-v2\"";
 const FULL: &str = include_str!("fixtures/gitlab/discussions_full.json");
 const MALFORMED: &str = include_str!("fixtures/gitlab/discussions_malformed.json");
@@ -52,10 +50,6 @@ impl ScriptedTransport {
             .headers()
             .get(name)
             .map(|value| value.to_str().unwrap().to_owned())
-    }
-
-    fn request_query(&self, index: usize) -> String {
-        self.requests.lock().unwrap()[index].url().query().unwrap_or_default().to_owned()
     }
 }
 
@@ -140,17 +134,6 @@ fn reply(status: StatusCode, body: &str, headers: &[(&str, &str)]) -> TransportR
     Ok(HttpResponse { status, headers: map, body: body.as_bytes().to_vec() })
 }
 
-fn thread_ids(
-    fetched: ConditionalFetch<
-        providers::transport::pagination::Page<providers::contract::dto::ReviewThread>,
-    >,
-) -> Vec<String> {
-    let ConditionalFetch::Fresh { value, .. } = fetched else {
-        panic!("expected a fresh page");
-    };
-    value.items.into_iter().map(|thread| thread.id).collect()
-}
-
 #[tokio::test]
 async fn a_second_fetch_with_the_validator_is_not_modified() {
     let scope = scope();
@@ -162,7 +145,7 @@ async fn a_second_fetch_with_the_validator_is_not_modified() {
     let repository = repository(&scope);
 
     let first = adapter
-        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None, None)
+        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None)
         .await
         .unwrap();
     let ConditionalFetch::Fresh { value, validator, .. } = first else {
@@ -176,7 +159,6 @@ async fn a_second_fetch_with_the_validator_is_not_modified() {
             &repository,
             MERGE_REQUEST_NUMBER,
             PageCursor::First,
-            None,
             validator.as_deref(),
         )
         .await
@@ -188,41 +170,13 @@ async fn a_second_fetch_with_the_validator_is_not_modified() {
 }
 
 #[tokio::test]
-async fn a_since_filter_keeps_edited_resolved_and_new_threads_client_side() {
-    let scope = scope();
-    let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, FULL, &[])]);
-    let adapter = adapter(&scope, transport.clone());
-    let since = Timestamp::parse(SINCE, "since").unwrap();
-
-    let fetched = adapter
-        .discussions_if_changed(
-            &repository(&scope),
-            MERGE_REQUEST_NUMBER,
-            PageCursor::First,
-            Some(&since),
-            None,
-        )
-        .await
-        .unwrap();
-
-    assert!(!transport.request_query(0).contains("updated_after"));
-    assert_eq!(thread_ids(fetched), vec!["bbbb2222".to_owned(), "cccc3333".to_owned()]);
-}
-
-#[tokio::test]
 async fn a_malformed_thread_body_fails_typed() {
     let scope = scope();
     let transport = ScriptedTransport::new(vec![reply(StatusCode::OK, MALFORMED, &[])]);
     let adapter = adapter(&scope, transport);
 
     let error = adapter
-        .discussions_if_changed(
-            &repository(&scope),
-            MERGE_REQUEST_NUMBER,
-            PageCursor::First,
-            None,
-            None,
-        )
+        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, PageCursor::First, None)
         .await
         .unwrap_err();
 
@@ -240,7 +194,6 @@ async fn a_malformed_caller_validator_is_refused_before_any_request() {
             &repository(&scope),
             MERGE_REQUEST_NUMBER,
             PageCursor::First,
-            None,
             Some("not an etag"),
         )
         .await
@@ -261,7 +214,7 @@ async fn a_validator_on_a_continued_page_is_refused_before_any_request() {
     );
 
     let error = adapter
-        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, next, None, Some(ETAG))
+        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, next, Some(ETAG))
         .await
         .unwrap_err();
 
@@ -277,13 +230,7 @@ async fn a_malformed_response_etag_is_ignored_on_an_unconditional_fetch() {
     let adapter = adapter(&scope, transport);
 
     let fetched = adapter
-        .discussions_if_changed(
-            &repository(&scope),
-            MERGE_REQUEST_NUMBER,
-            PageCursor::First,
-            None,
-            None,
-        )
+        .discussions_if_changed(&repository(&scope), MERGE_REQUEST_NUMBER, PageCursor::First, None)
         .await
         .unwrap();
 
@@ -303,7 +250,7 @@ fn the_recorded_fixtures_are_populated_json_lists() {
 }
 
 #[tokio::test]
-async fn unchanged_pr_is_304s_then_one_comment_is_one_delta_page() {
+async fn unchanged_pr_is_304s_then_an_edit_is_one_fresh_page() {
     let scope = scope();
     let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests/7/discussions?per_page=100&page=2>; rel=\"next\"";
     let transport = ScriptedTransport::new(vec![
@@ -314,10 +261,9 @@ async fn unchanged_pr_is_304s_then_one_comment_is_one_delta_page() {
     ]);
     let adapter = adapter(&scope, transport.clone());
     let repository = repository(&scope);
-    let since = Timestamp::parse(ONE_COMMENT_SINCE, "since").unwrap();
 
     let first = adapter
-        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None, None)
+        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None)
         .await
         .unwrap();
     let ConditionalFetch::Fresh { validator, .. } = first else {
@@ -330,7 +276,6 @@ async fn unchanged_pr_is_304s_then_one_comment_is_one_delta_page() {
             &repository,
             MERGE_REQUEST_NUMBER,
             PageCursor::First,
-            Some(&since),
             validator.as_deref(),
         )
         .await
@@ -338,24 +283,17 @@ async fn unchanged_pr_is_304s_then_one_comment_is_one_delta_page() {
     assert!(matches!(unchanged, ConditionalFetch::NotModified { .. }));
 
     let edited = adapter
-        .discussions_if_changed(
-            &repository,
-            MERGE_REQUEST_NUMBER,
-            PageCursor::First,
-            Some(&since),
-            Some(ETAG),
-        )
+        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, Some(ETAG))
         .await
         .unwrap();
     let ConditionalFetch::Fresh { value, validator, .. } = edited else {
         panic!("expected a fresh page");
     };
     assert_eq!(validator.as_deref(), Some(CHANGED_ETAG));
-    assert_eq!(value.items.len(), 1);
-    assert_eq!(value.items[0].id, "bbbb2222");
+    assert_eq!(value.items.len(), 3);
 
     let continued = adapter
-        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None, None)
+        .discussions_if_changed(&repository, MERGE_REQUEST_NUMBER, PageCursor::First, None)
         .await
         .unwrap();
     let ConditionalFetch::Fresh { value, validator, .. } = continued else {

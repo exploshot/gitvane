@@ -637,7 +637,7 @@ impl Adapter {
                 github_comment_delta(adapter, repository, number, cursor, since.as_ref()).await
             }
             Self::GitLab(adapter) => adapter
-                .discussions_if_changed(repository, number, cursor, None, validator)
+                .discussions_if_changed(repository, number, cursor, validator)
                 .await?
                 .try_map(gitlab_comment_page),
         }

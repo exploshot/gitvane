@@ -27,6 +27,7 @@ use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::shortcuts::{
     OpenShortcuts, Platform, ShortcutRegistry, ZoomIn, capture_component_bindings,
 };
+use gitvane_gpui::views::AppShell;
 use gpui::{
     Context, IntoElement, KeyContext, Keystroke, Render, ScrollDelta, ScrollEvent, ScrollHandle,
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
@@ -42,6 +43,7 @@ use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxPage, PrInboxRow,
 };
 use shared_types::pull_request_ipc::{PrCacheFreshness, PrPageResponse};
+use shared_types::settings_schema::SettingScope;
 use store::{
     CommitOid, CredentialReference, DiffSide, DraftCommentRecord, HeadReconciliation,
     PULL_REQUEST_LIST_LIMIT, ProviderAccountRecord, ProviderHost, ProviderRepositoryRecord,
@@ -53,6 +55,7 @@ use tokio::runtime::Runtime;
 use tokio::task::JoinSet;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::operational_settings::app_settings;
+use workspace_runtime::settings_watch::SettingsEvent;
 
 mod idle_support;
 mod pull_request_support;
@@ -106,6 +109,13 @@ const LOCKED_DETAIL: &str = "locked";
 const LOCKED_ERROR_CODE: &str = "credential_store_unavailable";
 const ONLY_ROW: usize = 1;
 const LOCAL_REPOSITORY_ID_SEED: &str = "e5";
+const GITLAB_CONNECTION: &str = "gitlab-connection";
+const GITLAB_HOST: &str = "gitlab.example.test";
+const GITLAB_WEB: &str = "https://gitlab.example.test:8443/gitlab";
+const GITLAB_API: &str = "https://gitlab.example.test:8443/gitlab/api/v4";
+const GITLAB_REPOSITORY: &str = "group/subgroup/project";
+const GITLAB_MERGE_REQUEST_URL: &str =
+    "https://gitlab.example.test:8443/gitlab/group/subgroup/project/-/merge_requests/7";
 
 fn input_backspace_is_bound(window: &mut VisualTestContext) -> bool {
     window.update(|_, cx| {
@@ -145,15 +155,16 @@ fn repository_parts(
     shell_support::RepositoryParts { runtime, store, backend }
 }
 
-#[test]
-fn interface_zoom_through_the_app_shell_keeps_the_text_field_key_bindings() {
+fn assert_text_field_bindings_survive(
+    trigger: impl FnOnce(&gpui::Entity<AppShell>, &mut VisualTestContext, &SqlStore),
+) {
     let tokio = Runtime::new().expect("tokio runtime");
     let data = tempfile::tempdir().expect("data directory");
     let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
     let parts = repository_parts(&tokio, Arc::clone(&store), data.path());
     let mut cx = TestAppContext::single();
     cx.executor().allow_parking();
-    let shell_support::ShellParts { shell: _shell, dashboard: _dashboard, messages, cx: window } =
+    let shell_support::ShellParts { shell, dashboard: _dashboard, messages, cx: window } =
         shell_support::mount_shell(
             &mut cx,
             idle_support::idle_runtime(&tokio),
@@ -162,13 +173,33 @@ fn interface_zoom_through_the_app_shell_keeps_the_text_field_key_bindings() {
         );
     window.update(|_, cx| capture_component_bindings(cx));
     assert!(input_backspace_is_bound(window));
-    let before = app_settings(&store).expect("settings").appearance.scale_percent;
-    window.dispatch_action(ZoomIn);
+    trigger(&shell, window, &store);
     support::redraw(window);
-    let after = app_settings(&store).expect("settings").appearance.scale_percent;
-    assert!(after > before);
     assert!(window.update(|_, cx| messages.read(cx).entries().is_empty()));
     assert!(input_backspace_is_bound(window));
+}
+
+#[test]
+fn interface_zoom_through_the_app_shell_keeps_the_text_field_key_bindings() {
+    assert_text_field_bindings_survive(|_, window, store| {
+        let before = app_settings(store).expect("settings").appearance.scale_percent;
+        window.dispatch_action(ZoomIn);
+        support::redraw(window);
+        let after = app_settings(store).expect("settings").appearance.scale_percent;
+        assert!(after > before);
+    });
+}
+
+#[test]
+fn applied_settings_through_the_app_shell_keep_the_text_field_key_bindings() {
+    assert_text_field_bindings_survive(|shell, window, _| {
+        let settings = shell
+            .read_with(&*window, |shell, _| shell.settings_view().cloned())
+            .expect("settings view");
+        settings.update(window, |view, cx| {
+            view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
+        });
+    });
 }
 
 fn is_inside(
@@ -535,6 +566,17 @@ fn sibling_account() -> ProviderAccountView {
     }
 }
 
+fn gitlab_sibling_account() -> ProviderAccountView {
+    ProviderAccountView {
+        connection_id: GITLAB_CONNECTION.to_owned(),
+        kind: ProviderKind::GitLab,
+        deployment: ProviderDeployment::SelfHosted,
+        api_origin: GITLAB_API.to_owned(),
+        web_origin: GITLAB_WEB.to_owned(),
+        ..sibling_account()
+    }
+}
+
 fn locked_account() -> ProviderAccountUnavailable {
     ProviderAccountUnavailable {
         connection_id: UNAVAILABLE_CONNECTION.to_owned(),
@@ -588,10 +630,10 @@ fn inbox_page(bucket: PrInboxBucket, items: Vec<PrInboxRow>) -> PrInboxPage {
     }
 }
 
-fn locked_row_web_urls(accounts: Vec<ProviderAccountView>) -> Vec<Option<String>> {
+fn locked_row_web_urls(accounts: Vec<ProviderAccountView>, row: PrInboxRow) -> Vec<Option<String>> {
     let listing = ProviderAccountListing { accounts, unavailable: vec![locked_account()] };
     let source = DashboardPullRequests::build(
-        inbox_page(PrInboxBucket::ReviewRequested, vec![locked_inbox_row()]),
+        inbox_page(PrInboxBucket::ReviewRequested, vec![row]),
         inbox_page(PrInboxBucket::Authored, Vec::new()),
         HiddenByFilter::NotFiltered,
         &listing,
@@ -610,11 +652,24 @@ fn locked_row_web_urls(accounts: Vec<ProviderAccountView>) -> Vec<Option<String>
 
 #[test]
 fn open_in_provider_for_a_pull_request_of_a_locked_account_uses_the_sibling_account_origin() {
-    let urls = locked_row_web_urls(vec![sibling_account()]);
+    let urls = locked_row_web_urls(vec![sibling_account()], locked_inbox_row());
     assert_eq!(urls, vec![Some(GITHUB_PULL_REQUEST_URL.to_owned())]);
 }
 
 #[test]
 fn open_in_provider_for_a_pull_request_of_a_locked_account_without_a_sibling_has_no_url() {
-    assert_eq!(locked_row_web_urls(Vec::new()), vec![None]);
+    assert_eq!(locked_row_web_urls(Vec::new(), locked_inbox_row()), vec![None]);
+}
+
+#[test]
+fn open_in_provider_for_a_pull_request_of_a_locked_account_uses_the_self_hosted_gitlab_port_and_base_path()
+ {
+    let row = PrInboxRow {
+        provider_kind: ProviderKind::GitLab,
+        provider_host: GITLAB_HOST.to_owned(),
+        repository_full_path: GITLAB_REPOSITORY.to_owned(),
+        ..locked_inbox_row()
+    };
+    let urls = locked_row_web_urls(vec![sibling_account(), gitlab_sibling_account()], row);
+    assert_eq!(urls, vec![Some(GITLAB_MERGE_REQUEST_URL.to_owned())]);
 }

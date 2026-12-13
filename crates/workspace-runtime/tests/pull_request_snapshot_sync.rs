@@ -43,6 +43,7 @@ struct FixtureSource {
     fail_after: Option<usize>,
     versioned: bool,
     paged: bool,
+    fail_on: Option<&'static str>,
 }
 
 impl FixtureSource {
@@ -53,11 +54,16 @@ impl FixtureSource {
             fail_after,
             versioned: false,
             paged: false,
+            fail_on: None,
         }
     }
 
     fn paged() -> Self {
         Self { paged: true, ..Self::new(None) }
+    }
+
+    fn paged_failing_on(call: &'static str) -> Self {
+        Self { fail_on: Some(call), ..Self::paged() }
     }
 
     fn versioned() -> Self {
@@ -74,7 +80,9 @@ impl FixtureSource {
 
     fn record(&self, call: String) -> Result<(), Error> {
         let mut calls = self.calls.lock().expect("calls lock");
-        if self.fail_after.is_some_and(|limit| calls.len() >= limit) {
+        if self.fail_after.is_some_and(|limit| calls.len() >= limit)
+            || self.fail_on == Some(call.as_str())
+        {
             return Err(Error::Validation { reason: "primary is down".to_owned() });
         }
         calls.push(call);
@@ -504,7 +512,7 @@ async fn sync_fetches_selected_file_page_before_threads_and_the_rest_after() {
         .await
         .expect("open");
     let source = FixtureSource::paged();
-    let priority = SnapshotPriority { selected: Some(PAGED_FILES[1].to_owned()), visible: vec![] };
+    let priority = SnapshotPriority { selected: Some(PAGED_FILES[1].to_owned()), group: vec![] };
 
     sync_pull_request_snapshot_reporting(
         &store,
@@ -512,7 +520,7 @@ async fn sync_fetches_selected_file_page_before_threads_and_the_rest_after() {
         &key,
         SYNCED_AT,
         |_| Ok(()),
-        &priority,
+        || Ok(priority.clone()),
         None,
     )
     .await
@@ -526,4 +534,45 @@ async fn sync_fetches_selected_file_page_before_threads_and_the_rest_after() {
     let files: Vec<ProviderChangedFile> =
         store.read_pull_request_snapshot_bodies(key).await.expect("files");
     assert_eq!(files.len(), PAGED_FILES.len());
+}
+
+#[tokio::test]
+async fn resumed_sync_with_selected_file_stored_fetches_threads_before_remaining_pages() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let key = seed(&store).await;
+    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("open");
+    let priority = SnapshotPriority { selected: Some(PAGED_FILES[0].to_owned()), group: vec![] };
+    let interrupted = FixtureSource::paged_failing_on("files:1");
+    sync_pull_request_snapshot_reporting(
+        &store,
+        &interrupted,
+        &key,
+        SYNCED_AT,
+        |_| Ok(()),
+        || Ok(priority.clone()),
+        None,
+    )
+    .await
+    .expect_err("interrupted");
+    let source = FixtureSource::paged();
+
+    sync_pull_request_snapshot_reporting(
+        &store,
+        &source,
+        &key,
+        SYNCED_AT,
+        |_| Ok(()),
+        || Ok(priority.clone()),
+        None,
+    )
+    .await
+    .expect("resume");
+
+    let calls = source.calls();
+    let position = |call: &str| calls.iter().position(|recorded| recorded == call).expect(call);
+    assert!(!calls.iter().any(|call| call == "files:0"));
+    assert!(position("threads:false") < position("files:2"));
 }

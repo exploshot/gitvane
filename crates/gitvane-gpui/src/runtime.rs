@@ -1493,6 +1493,14 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn update_review_priority(
+        &self,
+        key: &PullRequestSnapshotKey,
+        priority: SnapshotPriority,
+    ) -> Result<()> {
+        self.providers()?.sync.update_hint(key, priority)
+    }
+
     pub fn close_review_stream(&self, key: &PullRequestSnapshotKey) -> Result<()> {
         let providers = self.providers()?;
         if providers.open_reviews.release(key)? {

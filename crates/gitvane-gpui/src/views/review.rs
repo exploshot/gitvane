@@ -751,17 +751,11 @@ impl ReviewView {
             self.load_dependencies(cx);
             return;
         };
-        let priority = SnapshotPriority {
-            selected: self.model.selected_file().map(|file| file.path.clone()),
-            visible: self
-                .analysis
-                .iter()
-                .flat_map(|analysis| analysis.selected_paths())
-                .map(str::to_owned)
-                .collect(),
-        };
-        let opening =
-            self.runtime.open_review_stream(repository, self.model.target().number, priority);
+        let opening = self.runtime.open_review_stream(
+            repository,
+            self.model.target().number,
+            self.snapshot_priority(),
+        );
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -1783,6 +1777,18 @@ impl ReviewView {
         }
     }
 
+    fn snapshot_priority(&self) -> SnapshotPriority {
+        SnapshotPriority {
+            selected: self.model.selected_file().map(|file| file.path.clone()),
+            group: self
+                .analysis
+                .iter()
+                .flat_map(|analysis| analysis.selected_paths())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
     fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.model.selected() == Some(index) {
             return;
@@ -1792,6 +1798,11 @@ impl ReviewView {
         match self.model.select(index) {
             Ok(_) => self.load_local_diff(cx),
             Err(error) => self.report(copy::REVIEW_DIFF_FAILED, &error, cx),
+        }
+        if let Some(key) = &self.snapshot_key
+            && let Err(error) = self.runtime.update_review_priority(key, self.snapshot_priority())
+        {
+            self.report(copy::REVIEW_DIFF_FAILED, &error, cx);
         }
         self.dependency_card.dismiss();
         self.focus_dependency_tokens();

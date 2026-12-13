@@ -43,12 +43,12 @@ pub struct SnapshotMetadata {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SnapshotPriority {
     pub selected: Option<String>,
-    pub visible: Vec<String>,
+    pub group: Vec<String>,
 }
 
 impl SnapshotPriority {
     fn covered_by(&self, seen: &HashSet<String>) -> bool {
-        self.selected.iter().chain(&self.visible).all(|path| seen.contains(path))
+        self.selected.iter().chain(&self.group).all(|path| seen.contains(path))
     }
 }
 
@@ -557,10 +557,10 @@ async fn fetch_files_until(
     mut manifest: PullRequestSnapshotManifest,
     mut next: Option<String>,
     walk: &mut FilesWalk,
-    priority: Option<&SnapshotPriority>,
+    covered: impl Fn(&HashSet<String>) -> Result<bool, Error>,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<(PullRequestSnapshotManifest, Option<String>), Error> {
-    while priority.is_none_or(|wanted| !wanted.covered_by(&walk.seen)) {
+    while !covered(&walk.seen)? {
         let Some(cursor) = next.take() else { break };
         if !walk.visited.insert(cursor.clone()) {
             return Err(Error::Validation { reason: SNAPSHOT_PAGE_CURSOR_REPEATED.to_owned() });
@@ -617,7 +617,7 @@ pub async fn sync_pull_request_snapshot(
         key,
         now,
         |step| job.report(step, Some(SYNC_STEPS)),
-        &SnapshotPriority::default(),
+        || Ok(SnapshotPriority::default()),
         sink,
     )
     .await
@@ -629,7 +629,7 @@ pub async fn sync_pull_request_snapshot_reporting(
     key: &PullRequestSnapshotKey,
     now: i64,
     report: impl Fn(u32) -> Result<(), Error>,
-    priority: &SnapshotPriority,
+    priority: impl Fn() -> Result<SnapshotPriority, Error>,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<PullRequestSnapshotStatus, Error> {
     let stored = store.read_pull_request_snapshot(key.clone()).await?.ok_or_else(not_cached)?;
@@ -645,22 +645,36 @@ pub async fn sync_pull_request_snapshot_reporting(
 
     let files = resource_state(&manifest, SnapshotResource::FilesAndDiff)?;
     let mut walk = FilesWalk::default();
-    let (manifest, files_next) = match first_files_page(&files, &head_oid) {
+    let first_page = first_files_page(&files, &head_oid);
+    if matches!(first_page, Some(Some(_))) {
+        let stored: Vec<ProviderChangedFile> =
+            store.read_pull_request_snapshot_bodies(key.clone()).await?;
+        walk.seen.extend(stored.into_iter().map(|file| file.path));
+    }
+    let (manifest, files_next) = match first_page {
         Some(page) => {
             fetch_files_page(store, source, &manifest, page, &mut walk.seen, sink).await?
         }
         None => (manifest, None),
     };
-    let (manifest, files_next) =
-        fetch_files_until(store, source, manifest, files_next, &mut walk, Some(priority), sink)
-            .await?;
+    let (manifest, files_next) = fetch_files_until(
+        store,
+        source,
+        manifest,
+        files_next,
+        &mut walk,
+        |seen| Ok(priority()?.covered_by(seen)),
+        sink,
+    )
+    .await?;
     report(2)?;
 
     let manifest = refresh_threads(store, source, manifest, now, sink).await?;
     report(3)?;
 
     let (manifest, _) =
-        fetch_files_until(store, source, manifest, files_next, &mut walk, None, sink).await?;
+        fetch_files_until(store, source, manifest, files_next, &mut walk, |_| Ok(false), sink)
+            .await?;
     report(4)?;
 
     let checks = resource_state(&manifest, SnapshotResource::CiChecks)?;

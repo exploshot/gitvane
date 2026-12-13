@@ -231,6 +231,18 @@ impl PullRequestSyncCoordinator {
         self.pump()
     }
 
+    pub fn update_hint(
+        &self,
+        key: &PullRequestSnapshotKey,
+        hint: SnapshotPriority,
+    ) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        if state.visible.as_ref() == Some(key) {
+            state.hint = hint;
+        }
+        Ok(())
+    }
+
     pub fn cancel(&self, key: &PullRequestSnapshotKey) -> Result<(), Error> {
         let mut state = self.locked()?;
         state.queued.remove(key);
@@ -368,14 +380,13 @@ impl PullRequestSyncCoordinator {
         let lock = self.store.provider_refresh_lock();
         let _lease = run_blocking(LEASE_OPERATION, move || lock.acquire(&lease_name)).await?;
         let source = self.sources.source_for(key.clone()).await?;
-        let priority = self.hint_for(key)?;
         sync_pull_request_snapshot_reporting(
             &self.store,
             source.as_ref(),
             key,
             jiff::Timestamp::now().as_second(),
             |_| Ok(()),
-            &priority,
+            || self.hint_for(key),
             None,
         )
         .await?;

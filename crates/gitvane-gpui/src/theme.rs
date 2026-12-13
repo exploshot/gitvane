@@ -727,6 +727,7 @@ pub const REF_ROW_INDENT_PX: f32 = 14.0;
 pub const REF_ROW_INSET_PX: f32 = 4.0;
 pub const REF_ROW_HEAD_BAR_PX: f32 = 2.0;
 pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
+pub const DETAIL_LIST_CHILD_INDEX: usize = 2;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;

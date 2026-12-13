@@ -250,7 +250,7 @@ pub use dependency_policy_form::{
 pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
-    StatCells, StatsTruncation, StatusCode, Unavailable, initials,
+    StatCells, StatsTruncation, StatusCode, Unavailable, initials, reflow_message,
 };
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,

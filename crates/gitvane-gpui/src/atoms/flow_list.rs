@@ -29,6 +29,17 @@ pub fn flow_top(handle: &ScrollHandle, heights: &RowHeights) -> usize {
     heights.index_at(-f32::from(handle.offset().y).min(0.0))
 }
 
+pub fn flow_window_after(
+    handle: &ScrollHandle,
+    heights: &RowHeights,
+    leading_px: f32,
+) -> Range<usize> {
+    let viewport =
+        flow_viewport_px(handle, theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * heights.row_px());
+    let offset = (-f32::from(handle.offset().y) - leading_px).max(0.0);
+    heights.window(offset, viewport, theme::COMMIT_OVERSCAN_ROWS)
+}
+
 pub fn flow_window(handle: &ScrollHandle, heights: &RowHeights) -> Range<usize> {
     let viewport =
         flow_viewport_px(handle, theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * heights.row_px());
@@ -39,7 +50,13 @@ pub fn flow_window(handle: &ScrollHandle, heights: &RowHeights) -> Range<usize> 
             handle.set_offset(point(offset.x, px(-deepest)));
         }
     }
-    heights.window(-f32::from(handle.offset().y), viewport, theme::COMMIT_OVERSCAN_ROWS)
+    flow_window_after(handle, heights, 0.0)
+}
+
+pub fn flow_leading_px(handle: &ScrollHandle, child: usize) -> f32 {
+    handle
+        .bounds_for_item(child)
+        .map_or(0.0, |list| f32::from(list.origin.y - handle.bounds().origin.y - handle.offset().y))
 }
 
 pub fn jump_to_row(handle: &ScrollHandle, heights: &RowHeights, index: usize) {
@@ -87,6 +104,20 @@ fn spacer(height_px: f32) -> Div {
     div().flex_none().h(px(height_px))
 }
 
+pub fn flow_rows(heights: &RowHeights, window: Range<usize>, rows: Vec<AnyElement>) -> Div {
+    let before = heights.offset_of(window.start);
+    let after = heights.total_px() - heights.offset_of(window.end);
+    let first = window.start;
+    div()
+        .flex()
+        .flex_col()
+        .child(spacer(before))
+        .children(rows.into_iter().enumerate().map(|(position, row)| {
+            div().flex_none().h(px(heights.height_of(first + position))).child(row)
+        }))
+        .child(spacer(after))
+}
+
 pub fn flow_list(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,
@@ -95,20 +126,9 @@ pub fn flow_list(
     rows: Vec<AnyElement>,
     hscroll: Option<HScroll>,
 ) -> Stateful<Div> {
-    let before = heights.offset_of(window.start);
-    let after = heights.total_px() - heights.offset_of(window.end);
-    let first = window.start;
     let id = id.into();
     let frame_id = (id.clone(), SCROLL_FRAME_SUFFIX);
-    let list = div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .child(spacer(before))
-        .children(rows.into_iter().enumerate().map(|(position, row)| {
-            div().flex_none().h(px(heights.height_of(first + position))).child(row)
-        }))
-        .child(spacer(after));
+    let list = flow_rows(heights, window, rows).id(id);
     let list = match hscroll {
         Some(HScroll { offset, max_px }) => {
             let offset = offset.clone();

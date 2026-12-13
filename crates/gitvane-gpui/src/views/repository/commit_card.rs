@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::{App, ClipboardItem, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
 use super::RepositoryView;
-use crate::atoms::reveal_row;
+use crate::atoms::{flow_leading_px, reveal_row, reveal_row_after};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     BranchCardView, CardKey, CardMove, CommitCard, CommitCardView, DetailRow, GraphRowKey,
@@ -225,6 +225,11 @@ impl RepositoryView {
             }
             None => return,
         }
-        reveal_row(&self.detail_scroll, target, theme::COMMIT_ROW_HEIGHT_PX);
+        reveal_row_after(
+            &self.detail_scroll,
+            target,
+            theme::COMMIT_ROW_HEIGHT_PX,
+            flow_leading_px(&self.detail_scroll, theme::DETAIL_LIST_CHILD_INDEX),
+        );
     }
 }

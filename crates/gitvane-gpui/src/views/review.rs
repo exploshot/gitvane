@@ -15,6 +15,8 @@ use gpui::{
 };
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
+use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
     ButtonKind, RangeAction, SearchInput, action_click, button, flow_width_px, jump_to_row,
@@ -41,8 +43,9 @@ use crate::model::{
     PullRequestCommand, RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent,
     ReviewMode, ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout,
     SplitSide, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey, canvas_centre,
-    failure_detail, is_browsable, node_file, ownership_window_start, patch_download_name,
-    prepare_files, read_files, refused, replay_held, sync_outcome, thread_slot,
+    failure_detail, files_failure_reportable, is_browsable, node_file, ownership_window_start,
+    patch_download_name, prepare_files, read_files, refused, replay_held, sync_outcome,
+    thread_slot,
 };
 use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
 use crate::molecules::{
@@ -60,7 +63,7 @@ use crate::organisms::{
 use crate::picker::picked_save_path;
 use crate::pull_requests::ProviderRequestMode;
 use crate::runtime::review_hotspots::LinkedRepository;
-use crate::runtime::{RepositoryRuntime, RuntimeFuture};
+use crate::runtime::{RepositoryRuntime, ReviewStream, RuntimeFuture};
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
 use crate::views::{
@@ -77,7 +80,7 @@ use shared_types::{
     DiffLine, DiffSide, DiffTarget, PrSyncSummary, ReviewAnalysisScope, ReviewNodeId,
     ReviewRepositoryProgress,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 const REVIEW_DIAGNOSTICS_GROUP: &str = "review-diagnostics:";
 const LOCAL_REVIEW_FILES_FALLBACK: &str =
@@ -178,6 +181,7 @@ pub struct ReviewView {
     dependencies: DependencyInsightsModel,
     dependency_card: CommitCard,
     files_settled: bool,
+    snapshot_key: Option<PullRequestSnapshotKey>,
 }
 
 impl EventEmitter<ReviewEvent> for ReviewView {}
@@ -253,11 +257,26 @@ impl ReviewView {
             dependencies: DependencyInsightsModel::default(),
             dependency_card: CommitCard::default(),
             files_settled: false,
+            snapshot_key: None,
         };
+        cx.on_release(|view, cx| {
+            if let Some(key) = view.snapshot_key.take() {
+                view.close_snapshot_stream(&key, cx);
+            }
+        })
+        .detach();
         view.load(cx);
         view.load_constellation(cx);
         view.probe_preview_runtime(cx);
         view
+    }
+
+    fn close_snapshot_stream(&self, key: &PullRequestSnapshotKey, cx: &mut App) {
+        if let Err(error) = self.runtime.close_review_stream(key) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_error(copy::REVIEW_FILES_FAILED, &error, cx)
+            });
+        }
     }
 
     fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
@@ -670,83 +689,53 @@ impl ReviewView {
             self.load_dependencies(cx);
             return;
         }
-        self.page_provider_files(generation, cx);
+        self.stream_snapshot_files(generation, cx);
     }
 
-    fn page_provider_files(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let (Some(cursor), Some(head)) = (self.model.pending_files_cursor(), self.current_head())
-        else {
-            return;
-        };
+    fn stream_snapshot_files(&mut self, generation: u64, cx: &mut Context<Self>) {
         let Some(repository) = self.repository(copy::REVIEW_LOAD_FAILED, cx) else {
             self.files_settled = true;
             self.load_dependencies(cx);
             return;
         };
-        let (pages, mut arrivals) = mpsc::unbounded_channel();
-        let loading = self.runtime.provider_review_remaining_files(
-            repository,
-            self.model.target().number,
-            head,
-            cursor,
-            self.model.file_count(),
-            pages,
-        );
+        let opening = self.runtime.open_review_stream(repository, self.model.target().number);
+        let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_REVIEW_FILES, cx));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let mut append_failed = false;
-            while let Some(mut batch) = arrivals.recv().await {
-                while let Ok(page) = arrivals.try_recv() {
-                    batch.extend(page);
-                }
-                let Some(view) = this.upgrade() else { break };
-                let known: HashSet<String> =
-                    view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
-                let prepared =
-                    cx.background_spawn(async move { prepare_files(known, batch) }).await;
-                let (current, failed) = view.update(cx, |view, cx| {
-                    let outcome =
-                        prepared.and_then(|prepared| view.model.append_files(generation, prepared));
-                    let (current, failed) = match outcome {
-                        Ok(Some((drawable, errors))) => {
-                            view.show_readability(drawable, errors, cx);
-                            view.report_files_progress(job, view.model.files_progress(), cx);
-                            (true, false)
-                        }
-                        Ok(None) => (false, false),
-                        Err(error) => {
-                            let live = view.model.admits(generation);
-                            if live {
-                                view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+            let outcome = match opening.await {
+                Ok(stream) => match this.upgrade() {
+                    Some(view) => {
+                        view.update(cx, |view, cx| {
+                            if let Some(previous) = view.snapshot_key.replace(stream.key.clone()) {
+                                view.close_snapshot_stream(&previous, cx);
                             }
-                            (false, live)
+                        });
+                        Self::follow_snapshot(&this, &runtime, stream, generation, job, cx).await
+                    }
+                    None => {
+                        if let Err(error) = runtime.close_review_stream(&stream.key) {
+                            messages.update(cx, |messages, cx| {
+                                messages.push_error(copy::REVIEW_FILES_FAILED, &error, cx)
+                            });
                         }
-                    };
-                    cx.notify();
-                    (current, failed)
-                });
-                if !current {
-                    append_failed = failed;
-                    break;
-                }
-            }
-            drop(arrivals);
-            let outcome = loading.await;
-            let finished = match &outcome {
-                Ok(_) if !append_failed => JobOutcome::Finished,
-                _ => JobOutcome::Failed,
+                        Ok(())
+                    }
+                },
+                Err(error) => Err(error),
             };
+            let finished = if outcome.is_ok() { JobOutcome::Finished } else { JobOutcome::Failed };
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     if view.model.admits(generation) {
-                        if !append_failed {
-                            match outcome {
-                                Ok(true) => view.report_files_capped(job, cx),
-                                Ok(false) => {}
-                                Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
-                            }
+                        if let Err(error) = outcome
+                            && files_failure_reportable(&error, view.model.file_count())
+                        {
+                            view.report(copy::REVIEW_FILES_FAILED, &error, cx);
+                        }
+                        if finished == JobOutcome::Finished {
+                            view.complete_streamed_files(cx);
                         }
                         view.files_settled = true;
                         view.load_dependencies(cx);
@@ -757,6 +746,59 @@ impl ReviewView {
             settle(&jobs, &messages, job, finished, cx);
         })
         .detach();
+    }
+
+    async fn follow_snapshot(
+        this: &WeakEntity<Self>,
+        runtime: &RepositoryRuntime,
+        stream: ReviewStream,
+        generation: u64,
+        job: u64,
+        cx: &mut AsyncApp,
+    ) -> shared_errors::Result<()> {
+        let ReviewStream { key, mut events } = stream;
+        let mut settled = false;
+        loop {
+            let files = runtime.review_snapshot_files(key.clone()).await?;
+            let Some(view) = this.upgrade() else { return Ok(()) };
+            let known: HashSet<String> =
+                view.read_with(cx, |view, _| view.model.file_paths().into_iter().collect());
+            let prepared = cx.background_spawn(async move { prepare_files(known, files) }).await;
+            let admitted = view.update(cx, |view, cx| {
+                let outcome =
+                    prepared.and_then(|prepared| view.model.append_files(generation, prepared))?;
+                let admitted = outcome.is_some();
+                if let Some((drawable, errors)) = outcome {
+                    view.show_readability(drawable, errors, cx);
+                    view.report_files_progress(job, view.model.files_progress(), cx);
+                    cx.notify();
+                }
+                Ok::<_, Error>(admitted)
+            })?;
+            if settled || !admitted {
+                return Ok(());
+            }
+            settled = Self::await_sync_change(&mut events, &key).await?;
+        }
+    }
+
+    async fn await_sync_change(
+        events: &mut broadcast::Receiver<SyncEvent>,
+        key: &PullRequestSnapshotKey,
+    ) -> shared_errors::Result<bool> {
+        loop {
+            match events.recv().await {
+                Ok(SyncEvent::Synced(synced)) if &synced == key => return Ok(true),
+                Ok(SyncEvent::StoreChanged) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    return Ok(false);
+                }
+                Ok(SyncEvent::Failed { key: failed, error }) if &failed == key => {
+                    return Err(Error::clone(&error));
+                }
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Closed) => return Ok(true),
+            }
+        }
     }
 
     fn report_files_progress(
@@ -773,13 +815,6 @@ impl ReviewView {
         }
     }
 
-    fn report_files_capped(&mut self, job: u64, cx: &mut Context<Self>) {
-        let capped = self.model.files_progress().map(|(loaded, _)| (loaded, Some(loaded)));
-        self.report_files_progress(job, capped, cx);
-        self.model.mark_files_capped();
-        self.complete_capped_files(cx);
-    }
-
     fn repository_unlinked(&self) -> bool {
         self.linked.is_none() && self.stack == ReviewStackNav::Unlinked
     }
@@ -787,6 +822,14 @@ impl ReviewView {
     fn notice_once(&mut self, notice: ReviewNotice, line: String, cx: &mut Context<Self>) {
         if self.noticed.insert(notice) {
             self.report_diagnostics(copy::REVIEW_DIAGNOSTICS, &[line], cx);
+        }
+    }
+
+    fn complete_streamed_files(&mut self, cx: &mut Context<Self>) {
+        let loaded = self.model.file_count() as u64;
+        if self.model.changed_file_total().is_some_and(|total| total > loaded) {
+            self.model.mark_files_capped();
+            self.complete_capped_files(cx);
         }
     }
 
@@ -840,7 +883,7 @@ impl ReviewView {
                             && view.model.pending_files_cursor().is_some() =>
                     {
                         tracing::warn!(%error, "{LOCAL_REVIEW_FILES_FALLBACK}");
-                        view.page_provider_files(generation, cx)
+                        view.stream_snapshot_files(generation, cx)
                     }
                     Err(error) => view.report(copy::REVIEW_FILES_FAILED, &error, cx),
                 }

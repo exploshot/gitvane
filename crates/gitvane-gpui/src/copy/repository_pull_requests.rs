@@ -273,13 +273,7 @@ pub const REPO_PR_SCOPE_CUSTOM: &str = "Custom";
 pub const PR_VIEW_REMOVE: &str = "\u{d7}";
 pub const PR_VIEW_REFUSED_PREFIX: &str = "A saved view cannot hold this qualifier: ";
 pub const PR_VIEW_EMPTY_QUERY: &str = "Enter a filter before saving a view.";
-pub const PR_VIEW_NOT_SHOWN_PREFIX: &str = "Saved views not shown in this list: ";
-pub const PR_VIEW_NOT_SHOWN_SEPARATOR: &str = ", ";
 
 pub fn pr_view_refused(qualifier: &str) -> String {
     format!("{PR_VIEW_REFUSED_PREFIX}{qualifier}")
-}
-
-pub fn pr_views_not_shown(names: &[String]) -> String {
-    format!("{PR_VIEW_NOT_SHOWN_PREFIX}{}", names.join(PR_VIEW_NOT_SHOWN_SEPARATOR))
 }

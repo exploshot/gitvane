@@ -59,7 +59,7 @@ use store::{PullRequestObservation, PullRequestPage, PullRequestState, PullReque
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
 const REMOTE_REF: &str = "refs/remotes/origin/topic";
-const REMOTE_URL: &str = "https://github.com/owner/repo.git";
+pub(crate) const REMOTE_URL: &str = "https://github.com/owner/repo.git";
 const EXPECTED_STATES: usize = 4;
 const START_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const START_URL: &str = "https://github.com/owner/repo/compare/main...topic";
@@ -404,7 +404,7 @@ fn start_request(expected_oid: &str) -> ResolveRemoteBranchReviewRequest {
     }
 }
 
-fn json_command(data_dir: &Path, args: &[&str]) -> (i32, Value) {
+pub(crate) fn json_command(data_dir: &Path, args: &[&str]) -> (i32, Value) {
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(args)
         .arg("--json")
@@ -658,7 +658,7 @@ fn controlled_json_command(data_dir: &Path, args: &[&str], launcher_dir: &Path) 
     )
 }
 
-fn profile() -> ProviderProfile {
+pub(crate) fn profile() -> ProviderProfile {
     ProviderProfile {
         account: ProviderAccount {
             connection_id: CONNECTION_ID.to_owned(),

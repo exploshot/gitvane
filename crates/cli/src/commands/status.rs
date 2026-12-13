@@ -28,7 +28,7 @@ struct StatusReport<'a> {
 }
 
 pub async fn run(target: &Target, short: bool) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::Status {}).await?;
+    let result = target.read(ReadOperation::RefreshedStatus {}).await?;
     expect_read!(&result, Status(status), COMMAND);
     let profile_writer = derive_profile_writer_state(target.daemon_runtime()).await;
     let engine_metrics = engine_metrics()?;

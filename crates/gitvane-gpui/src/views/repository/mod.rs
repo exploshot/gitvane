@@ -120,7 +120,7 @@ use crate::organisms::{
     source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::pull_requests::now_seconds;
-use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture};
+use crate::runtime::{DeferredListings, RepositoryRuntime, RuntimeFuture, StatusRequest};
 use crate::shortcuts::{
     REPOSITORY_CONTEXT, ShortcutRegistry, TAB_OWNER_CONTEXT, TEXT_FIELD_CONTEXT,
 };
@@ -322,6 +322,7 @@ pub struct RepositoryView {
     commit_prefix: Option<String>,
     working_scrolls: [ScrollHandle; SECTION_COUNT],
     working_side: Option<WorkingGroup>,
+    status_request: StatusRequest,
     pending_file: Option<SharedString>,
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
@@ -524,6 +525,7 @@ impl RepositoryView {
             commit_prefix: None,
             working_scrolls: std::array::from_fn(|_| ScrollHandle::new()),
             working_side: None,
+            status_request: StatusRequest::Passive,
             pending_file: None,
             pending_discard: None,
             composer,
@@ -2520,25 +2522,28 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match self.slot_diff_mut(slot).apply(generation, outcome) {
-            DiffEffect::Applied => {
-                if slot == DiffSlot::History {
-                    self.show_untracked_when_tracked_empty(cx);
-                    self.scroll_to_pending_file(cx);
-                }
-                if !self.detail_sources_dependencies(slot) {
-                    self.load_dependencies(slot, cx);
-                }
-                self.load_images(generation, slot, cx);
-                if slot != DiffSlot::History {
-                    self.refresh_review_coupling(cx);
-                }
-            }
+            DiffEffect::Applied => self.after_diff_applied(slot, cx),
             DiffEffect::Failed(detail) => {
                 push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
             }
-            DiffEffect::Stale | DiffEffect::TooLarge => {}
+            DiffEffect::Stale | DiffEffect::Unchanged | DiffEffect::TooLarge => {}
         }
         cx.notify();
+    }
+
+    fn after_diff_applied(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        if slot == DiffSlot::History {
+            self.show_untracked_when_tracked_empty(cx);
+            self.scroll_to_pending_file(cx);
+        }
+        if !self.detail_sources_dependencies(slot) {
+            self.load_dependencies(slot, cx);
+        }
+        let generation = self.slot_diff(slot).generation();
+        self.load_images(generation, slot, cx);
+        if slot != DiffSlot::History {
+            self.refresh_review_coupling(cx);
+        }
     }
 
     fn context_intent(
@@ -2636,7 +2641,8 @@ impl RepositoryView {
                 (self.inspected_working.begin(), self.shown_path(), JobLane::Background)
             }
         };
-        let loading = self.runtime.status(path, lane);
+        let request = std::mem::replace(&mut self.status_request, StatusRequest::Passive);
+        let loading = self.runtime.status(path, lane, request);
         self.spawn_single_flight(
             LoadKind::Working,
             copy::JOB_LOADING_WORKING,
@@ -3078,7 +3084,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+    fn enter_working_side(&mut self, side: WorkingGroup) {
         self.working_side = Some(side);
         self.pending_discard = None;
         self.source.close_unless_dirty();
@@ -3090,6 +3096,10 @@ impl RepositoryView {
                 self.dependencies_mut(DiffSlot::History).clear()
             }
         }
+    }
+
+    fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+        self.enter_working_side(side);
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
@@ -3150,9 +3160,9 @@ impl RepositoryView {
     ) {
         let WorkingMutation { job, failure, operations, follow } = plan;
         if let Some((group, _)) = &follow
-            && self.working_side.is_some()
+            && self.working_side.is_some_and(|current| current != *group)
         {
-            self.working_side = Some(*group);
+            self.enter_working_side(*group);
         }
         let target = self.working_target();
         let path = self.shown_path();
@@ -3218,6 +3228,7 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => {
+                self.status_request = StatusRequest::Explicit;
                 self.refresh(cx);
                 self.reload_tracker_bindings(cx);
             }
@@ -3638,8 +3649,43 @@ impl RepositoryView {
         if let Some(side) = self.working_side
             && !self.coalesced(LoadKind::Diff { review: false })
         {
+            self.refresh_working_diff(side, cx);
+        }
+    }
+
+    fn refresh_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+        if self.diff.reloads_in_place() {
+            self.reload_working_diff(side, cx);
+        } else {
             self.load_working_diff(side, cx);
         }
+    }
+
+    fn reload_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+        let generation = self.diff.generation();
+        let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
+        self.spawn_single_flight(
+            LoadKind::Diff { review: false },
+            copy::JOB_LOADING_WORKING_DIFF,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                let width = flow_width_px(&view.diff_scroll);
+                let before = view.diff.row_heights(width);
+                match view.diff.refresh(generation, outcome) {
+                    DiffEffect::Applied => {
+                        let after = view.diff.row_heights(width);
+                        keep_top(&view.diff_scroll, &before, &after);
+                        view.after_diff_applied(DiffSlot::History, cx);
+                    }
+                    DiffEffect::Failed(detail) => {
+                        push_note(&view.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
+                    }
+                    DiffEffect::Stale | DiffEffect::Unchanged | DiffEffect::TooLarge => {}
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn fail_mutation(
@@ -4599,8 +4645,9 @@ impl RepositoryView {
                 push_note(&self.messages, copy::SOURCE_SAVE_FAILED, Some(detail), cx)
             }
             SourceEffect::Saved => {
+                self.source.close_unless_dirty();
                 if let Some(side) = self.working_side {
-                    self.load_working_diff(side, cx);
+                    self.refresh_working_diff(side, cx);
                 }
             }
             SourceEffect::Opened | SourceEffect::Refused(_) | SourceEffect::Stale => {}

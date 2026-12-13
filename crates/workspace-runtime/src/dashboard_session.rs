@@ -264,13 +264,28 @@ impl DashboardSession {
         let session = Arc::clone(self);
         let key = path.clone();
         self.statuses
-            .join(path, move || async move { session.read_status_in_lane(key, lane).await })
+            .join(path, move || async move {
+                session.read_status_in_lane(key, lane, ReadOperation::Status {}).await
+            })
             .await
     }
 
-    async fn read_status_in_lane(&self, path: PathBuf, lane: JobLane) -> Result<RepositoryStatus> {
+    pub async fn read_refreshing_status(
+        &self,
+        path: PathBuf,
+        lane: JobLane,
+    ) -> Result<RepositoryStatus> {
+        self.read_status_in_lane(path, lane, ReadOperation::RefreshedStatus {}).await
+    }
+
+    async fn read_status_in_lane(
+        &self,
+        path: PathBuf,
+        lane: JobLane,
+        operation: ReadOperation,
+    ) -> Result<RepositoryStatus> {
         if let Some(endpoint) = remote_endpoint(&path) {
-            return self.reopen.read(endpoint, ReadOperation::Status {}, lane).await?.into_status();
+            return self.reopen.read(endpoint, operation, lane).await?.into_status();
         }
         execute_read_in_lane(
             Arc::clone(&self.scope),
@@ -278,7 +293,7 @@ impl DashboardSession {
             self.services.clone(),
             path,
             LaneReadRequest {
-                operation: ReadOperation::Status {},
+                operation,
                 job: None,
                 environment: GitEnvironmentPolicy::ScrubInherited,
                 lane,

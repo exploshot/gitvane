@@ -304,6 +304,8 @@ mod staging_selection;
 mod staging_snapshot;
 #[path = "../stashes.rs"]
 mod stashes;
+#[path = "../status_read_leaves_index.rs"]
+mod status_read_leaves_index;
 #[path = "../structural_helper.rs"]
 mod structural_helper;
 #[path = "../structural_helper_sidecar.rs"]

@@ -190,6 +190,7 @@ pub enum DiffRow {
 pub enum DiffEffect {
     Stale,
     Applied,
+    Unchanged,
     TooLarge,
     Failed(String),
 }
@@ -937,6 +938,23 @@ impl DiffModel {
                 DiffEffect::Failed(error.to_string())
             }
         }
+    }
+
+    pub fn refresh(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
+        if !self.gate.admits(generation) {
+            return DiffEffect::Stale;
+        }
+        if self.status == DiffStatus::Ready
+            && outcome.as_ref().is_ok_and(|files| *files == self.files)
+        {
+            return DiffEffect::Unchanged;
+        }
+        let generation = self.gate.begin();
+        self.apply(generation, outcome)
+    }
+
+    pub fn reloads_in_place(&self) -> bool {
+        self.subject.as_deref() == Some(copy::WORKING_DIFF_SUBJECT)
     }
 
     pub fn apply_image(

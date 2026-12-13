@@ -315,6 +315,7 @@ pub enum ReadOperation {
         descendant_sha: String,
     },
     Status {},
+    RefreshedStatus {},
     StatusSnapshot {
         paths: Vec<String>,
     },
@@ -615,6 +616,7 @@ impl ReadOperation {
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
             Self::IsAncestor { .. } => "is_ancestor",
             Self::Status { .. } => "get_repository_status",
+            Self::RefreshedStatus { .. } => "get_refreshing_repository_status",
             Self::StatusSnapshot { .. } => "get_status_snapshot",
             Self::ChangeToken { .. } => "get_repository_change_token",
             Self::Diff { .. } => "get_diff",
@@ -719,6 +721,7 @@ impl ReadOperation {
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
             Self::IsAncestor { .. } => GitOperationKind::Read,
             Self::Status { .. } => GitOperationKind::Read,
+            Self::RefreshedStatus { .. } => GitOperationKind::ExclusiveRead,
             Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
             Self::Diff { target } => match target {
@@ -959,6 +962,7 @@ impl ReadResult {
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
                 | (Self::IsAncestor(_), ReadOperation::IsAncestor { .. })
                 | (Self::Status(_), ReadOperation::Status { .. })
+                | (Self::Status(_), ReadOperation::RefreshedStatus { .. })
                 | (Self::StatusSnapshot(_), ReadOperation::StatusSnapshot { .. })
                 | (Self::ChangeToken(_), ReadOperation::ChangeToken { .. })
                 | (Self::Diff(_), ReadOperation::Diff { .. })
@@ -1138,6 +1142,7 @@ async fn execute_read_in_lane_with_hook(
         ReadOperation::Branches {}
             | ReadOperation::BranchRefs {}
             | ReadOperation::Status {}
+            | ReadOperation::RefreshedStatus {}
             | ReadOperation::Worktrees {}
             | ReadOperation::WorktreeState { .. }
             | ReadOperation::WorktreeStates { .. }
@@ -1881,6 +1886,9 @@ fn dispatch_read(
         ReadOperation::Status {} => Ok(ReadResult::Status(
             git_engine::get_repository_status_with_checkpoint(path, checkpoint)?,
         )),
+        ReadOperation::RefreshedStatus {} => {
+            Ok(ReadResult::Status(git_engine::get_refreshing_repository_status(path)?))
+        }
         ReadOperation::StatusSnapshot { paths } => Ok(ReadResult::StatusSnapshot(
             git_engine::get_status_snapshot_with_checkpoint(path, &paths, checkpoint)?,
         )),

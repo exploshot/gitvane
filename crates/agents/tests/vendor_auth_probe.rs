@@ -1,8 +1,7 @@
 use agents::{
-    CredentialPublication, CredentialPublicationHooks, read_selected_cli_credential,
+    CredentialPublication, CredentialPublicationHooks, LoginEmail, read_selected_cli_credential,
     replace_selected_cli_credential_with_hooks_for_test,
-    replace_selected_cli_credential_with_interleaving_for_test, vendor_account_email,
-    vendor_auth_probe,
+    replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe, vendor_sign_in,
 };
 use shared_errors::{CredentialSettlementCause, Error};
 use shared_types::account_registry::AccountToolKind;
@@ -1058,23 +1057,64 @@ fn rustix_constants_match_the_platform_libc() {
     );
 }
 
+fn sign_in_email(tool: AccountToolKind, root: &Path, profile: &Path) -> LoginEmail {
+    let sign_in = vendor_sign_in(tool, root, profile).expect("sign in");
+    assert!(sign_in.signed_in);
+    sign_in.email
+}
+
+fn encode_claims(claims: serde_json::Value) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, claims.to_string())
+}
+
+fn codex_credential(claims: &str) -> String {
+    serde_json::json!({ "tokens": { "id_token": format!("header.{claims}.signature") } })
+        .to_string()
+}
+
 #[test]
-fn signed_in_account_email_is_read_from_codex_token_and_claude_profile() {
+fn signed_in_account_email_is_typed_and_never_changes_sign_in() {
     const LOGIN_EMAIL: &str = "person@example.com";
+    const OVERSIZED_EMAIL_BYTES: usize = 300;
+    const ESCAPE_EMAIL: &str = "person@exam\u{1b}[31mple.com";
     let (_directory, root, profile) = profile();
-    let claims = base64::Engine::encode(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-        serde_json::json!({ "email": LOGIN_EMAIL }).to_string(),
-    );
-    let codex =
-        serde_json::json!({ "tokens": { "id_token": format!("header.{claims}.signature") } });
-    std::fs::write(profile.join(CODEX_CREDENTIAL_FILE), codex.to_string()).expect("codex");
-    let claude = serde_json::json!({ "oauthAccount": { "emailAddress": LOGIN_EMAIL } });
-    std::fs::write(profile.join(".claude.json"), claude.to_string()).expect("claude");
+    let codex_file = profile.join(CODEX_CREDENTIAL_FILE);
+    let claude_file = profile.join(".claude.json");
+    std::fs::write(
+        &codex_file,
+        codex_credential(&encode_claims(serde_json::json!({ "email": LOGIN_EMAIL }))),
+    )
+    .expect("codex");
+    std::fs::write(
+        &claude_file,
+        serde_json::json!({ "oauthAccount": { "emailAddress": LOGIN_EMAIL } }).to_string(),
+    )
+    .expect("claude");
+    std::fs::write(profile.join(CLAUDE_CREDENTIAL_FILE), VALID_CREDENTIAL_BYTES).expect("session");
     for tool in [AccountToolKind::Codex, AccountToolKind::ClaudeCode] {
-        assert_eq!(
-            vendor_account_email(tool, &root, &profile).expect("email").as_deref(),
-            Some(LOGIN_EMAIL)
-        );
+        assert_eq!(sign_in_email(tool, &root, &profile), LoginEmail::Known(LOGIN_EMAIL.to_owned()));
     }
+    let oversized = format!("{}@example.com", "a".repeat(OVERSIZED_EMAIL_BYTES));
+    for rejected in [oversized.as_str(), ESCAPE_EMAIL, "no-at-sign", "two@@example.com"] {
+        std::fs::write(
+            &codex_file,
+            codex_credential(&encode_claims(serde_json::json!({ "email": rejected }))),
+        )
+        .expect("codex");
+        std::fs::write(
+            &claude_file,
+            serde_json::json!({ "oauthAccount": { "emailAddress": rejected } }).to_string(),
+        )
+        .expect("claude");
+        for tool in [AccountToolKind::Codex, AccountToolKind::ClaudeCode] {
+            assert_eq!(sign_in_email(tool, &root, &profile), LoginEmail::Unreadable);
+        }
+    }
+    std::fs::write(&codex_file, codex_credential("not-base64!")).expect("codex");
+    std::fs::write(&claude_file, vec![b' '; OVERSIZED_CREDENTIAL_BYTES]).expect("claude");
+    for tool in [AccountToolKind::Codex, AccountToolKind::ClaudeCode] {
+        assert_eq!(sign_in_email(tool, &root, &profile), LoginEmail::Unreadable);
+    }
+    std::fs::remove_file(&claude_file).expect("remove");
+    assert_eq!(sign_in_email(AccountToolKind::ClaudeCode, &root, &profile), LoginEmail::Absent);
 }

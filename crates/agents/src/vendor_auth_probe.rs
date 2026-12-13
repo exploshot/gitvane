@@ -23,6 +23,7 @@ const CLAUDE_EMAIL_KEY: &str = "emailAddress";
 const CODEX_TOKENS_KEY: &str = "tokens";
 const CODEX_ID_TOKEN_KEY: &str = "id_token";
 const CODEX_EMAIL_KEY: &str = "email";
+const MAX_LOGIN_EMAIL_BYTES: usize = 254;
 const CREDENTIAL_BYTE_CAP: u64 = 1_048_576;
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
@@ -873,49 +874,80 @@ pub fn read_selected_cli_credential(
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoginEmail {
+    Known(String),
+    Absent,
+    Unreadable,
+}
+
+pub struct VendorSignIn {
+    pub signed_in: bool,
+    pub email: LoginEmail,
+}
+
 fn text_at<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(serde_json::Value::as_str).filter(|text| !text.is_empty())
 }
 
-fn json_object(bytes: &[u8]) -> Result<serde_json::Value> {
-    validate_credential(bytes)?;
-    serde_json::from_slice(bytes).map_err(|_| unavailable())
+fn plausible_email(email: &str) -> bool {
+    email.len() <= MAX_LOGIN_EMAIL_BYTES
+        && !email.chars().any(|character| character.is_control() || character.is_whitespace())
+        && email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
+}
+
+fn classify(found: Result<Option<String>>) -> LoginEmail {
+    match found {
+        Ok(None) => LoginEmail::Absent,
+        Ok(Some(email)) if plausible_email(&email) => LoginEmail::Known(email),
+        Ok(Some(_)) | Err(_) => LoginEmail::Unreadable,
+    }
 }
 
 fn codex_email(credential: &[u8]) -> Result<Option<String>> {
-    let credential = json_object(credential)?;
+    let credential: serde_json::Value =
+        serde_json::from_slice(credential).map_err(|_| unavailable())?;
     let Some(token) =
         credential.get(CODEX_TOKENS_KEY).and_then(|tokens| text_at(tokens, CODEX_ID_TOKEN_KEY))
     else {
         return Ok(None);
     };
-    let payload = token.split('.').nth(1).ok_or_else(unavailable)?;
+    let payload = token.split('.').nth(1).ok_or_else(unavailable)?.trim_end_matches('=');
     let claims = URL_SAFE_NO_PAD.decode(payload).map_err(|_| unavailable())?;
-    Ok(text_at(&json_object(&claims)?, CODEX_EMAIL_KEY).map(str::to_owned))
+    let claims: serde_json::Value = serde_json::from_slice(&claims).map_err(|_| unavailable())?;
+    Ok(text_at(&claims, CODEX_EMAIL_KEY).map(str::to_owned))
 }
 
-pub fn vendor_account_email(
+fn claude_email(profile_root: &Path, profile: &Path) -> Result<Option<String>> {
+    if profile.parent() != Some(profile_root) {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    let Some((_, bytes)) = read_credential_snapshot(&directory, OsStr::new(CLAUDE_ACCOUNT_FILE))?
+    else {
+        return Ok(None);
+    };
+    let account: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    Ok(account
+        .get(CLAUDE_ACCOUNT_KEY)
+        .and_then(|account| text_at(account, CLAUDE_EMAIL_KEY))
+        .map(str::to_owned))
+}
+
+pub fn vendor_sign_in(
     tool: AccountToolKind,
     profile_root: &Path,
     profile: &Path,
-) -> Result<Option<String>> {
-    match tool {
-        AccountToolKind::Codex => read_credential(tool, profile_root, profile)?
-            .map_or(Ok(None), |credential| codex_email(&credential)),
-        AccountToolKind::ClaudeCode => {
-            if profile.parent() != Some(profile_root) {
-                return Err(unavailable());
-            }
-            let directory = open_directory(profile)?;
-            let Some((_, bytes)) =
-                read_credential_snapshot(&directory, OsStr::new(CLAUDE_ACCOUNT_FILE))?
-            else {
-                return Ok(None);
-            };
-            Ok(json_object(&bytes)?
-                .get(CLAUDE_ACCOUNT_KEY)
-                .and_then(|account| text_at(account, CLAUDE_EMAIL_KEY))
-                .map(str::to_owned))
-        }
-    }
+) -> Result<VendorSignIn> {
+    let Some(credential) = read_credential(tool, profile_root, profile)? else {
+        return Ok(VendorSignIn { signed_in: false, email: LoginEmail::Absent });
+    };
+    let email = classify(match tool {
+        AccountToolKind::Codex => codex_email(&credential),
+        AccountToolKind::ClaudeCode => claude_email(profile_root, profile),
+    });
+    Ok(VendorSignIn { signed_in: true, email })
 }

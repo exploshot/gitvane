@@ -368,7 +368,7 @@ impl SettingsView {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
                     });
-                    for (row, failure) in
+                    for (row, (summary, detail)) in
                         rows.iter().filter_map(|row| Some((row, row.failure.as_ref()?)))
                     {
                         report_to(
@@ -376,8 +376,8 @@ impl SettingsView {
                             copy::MANAGED_LOAD_GROUP,
                             MessageKind::SettingsFailed,
                             Some(row.id.clone()),
-                            copy::REPO_SETTINGS_GRANT_TIMESTAMP_INVALID,
-                            failure.clone(),
+                            summary,
+                            detail.clone(),
                             cx,
                         );
                     }

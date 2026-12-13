@@ -3,7 +3,8 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use gitvane_core::model_providers::{
-    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
+    LoginEmail, ModelProviderAccount, ModelProviderAvailability, ModelProviderLane,
+    ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
@@ -269,7 +270,7 @@ pub struct ManagedRow {
     pub provider: Option<ProviderKind>,
     pub menu: bool,
     pub tracker: bool,
-    pub failure: Option<String>,
+    pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
 }
@@ -643,7 +644,14 @@ fn account_row(
         model_status(snapshot, account, login.is_some())?,
         copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
-    fields.extend(account.login_email.clone());
+    let mut failure = None;
+    match &account.login_email {
+        LoginEmail::Known(email) => fields.push(email.clone()),
+        LoginEmail::Unreadable => {
+            failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
+        }
+        LoginEmail::Absent => {}
+    }
     if let (Some(login), Some(command)) = (login, &account.login_command)
         && login.terminal_fallback
     {
@@ -651,6 +659,7 @@ fn account_row(
     }
     Ok(ManagedRow {
         menu: login.is_none(),
+        failure,
         ..row(
             &account.id,
             &account.label,

@@ -218,13 +218,16 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 .accounts
                 .iter()
                 .map(|account| {
-                    let email = account.login_email.iter().map(|email| format!("  {email}"));
+                    let email = match &account.login_email {
+                        gitvane_core::model_providers::LoginEmail::Known(email) => {
+                            format!("  {email}")
+                        }
+                        gitvane_core::model_providers::LoginEmail::Absent
+                        | gitvane_core::model_providers::LoginEmail::Unreadable => String::new(),
+                    };
                     format!(
                         "{}  {}  {:?}{}\n",
-                        account.id,
-                        account.label,
-                        account.availability,
-                        email.collect::<String>()
+                        account.id, account.label, account.availability, email
                     )
                 })
                 .collect::<String>();

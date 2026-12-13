@@ -610,10 +610,9 @@ impl RepositoryView {
         view.restore_pane_layout(cx);
         view.restore_graph_view(cx);
         view.restore_sidebar_layout(cx);
-        view.reload(cx);
-        view.restart_history(cx);
         view.load_recoverable(cx);
         if remote {
+            view.open_loads(cx);
             return view;
         }
         view.resolve_picture_origin(cx);
@@ -633,6 +632,11 @@ impl RepositoryView {
     pub(super) fn shows_path(&self) -> bool {
         self.remote_host.is_none()
             && !self.path.to_str().is_some_and(shared_types::endpoint::is_remote_endpoint)
+    }
+
+    fn open_loads(&mut self, cx: &mut Context<Self>) {
+        self.reload(cx);
+        self.restart_history(cx);
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -703,6 +707,7 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(mut data) => {
+                let opening = !matches!(self.state, RepositoryState::Ready(_));
                 let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
                 self.messages.update(cx, |messages, cx| messages.dismiss_group(&group, cx));
                 if let RepositoryState::Ready(previous) = &self.state {
@@ -748,6 +753,9 @@ impl RepositoryView {
                 }
                 self.reorder_due = !self.open_deferred;
                 self.open_probe.mark(REPOSITORY_REFS_LOADED_EVENT);
+                if opening {
+                    cx.emit(RepositoryEvent::WorkingTreeChanged);
+                }
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -5671,8 +5679,12 @@ async fn follow(
                 deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
             }
             if let Some(entity) = view.upgrade() {
-                entity
-                    .update(cx, |view, cx| view.apply_watch_start_failure(generation, &effect, cx));
+                entity.update(cx, |view, cx| {
+                    view.apply_watch_start_failure(generation, &effect, cx);
+                    if effect.unavailable.is_none() {
+                        view.open_loads(cx);
+                    }
+                });
             }
             return;
         }
@@ -5680,7 +5692,7 @@ async fn follow(
     let Some(entity) = view.upgrade() else {
         return;
     };
-    entity.update(cx, |view, cx| view.schedule_watch_refresh(cx));
+    entity.update(cx, |view, cx| view.open_loads(cx));
     while let Some(event) = watch.events.recv().await {
         let Some(entity) = view.upgrade() else {
             break;

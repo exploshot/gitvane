@@ -164,6 +164,19 @@ impl FallbackSource {
     }
 }
 
+impl FallbackSource {
+    fn delta<T, F>(&self, call: F) -> SnapshotFuture<'_, SnapshotDelta<T>>
+    where
+        T: Send + 'static,
+        F: for<'a> Fn(&'a dyn DeltaSource) -> SnapshotFuture<'a, SnapshotDelta<T>> + Send + 'static,
+    {
+        Box::pin(async move {
+            let delta = self.route(call).await?;
+            Ok(self.deduplicated(delta).await)
+        })
+    }
+}
+
 impl DeltaSource for FallbackSource {
     fn health(&self) -> SnapshotFuture<'_, ()> {
         Box::pin(self.route(|source| source.health()))
@@ -174,11 +187,7 @@ impl DeltaSource for FallbackSource {
         head_oid: String,
         mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<SnapshotMetadata>> {
-        Box::pin(async move {
-            let delta =
-                self.route(|source| source.metadata(head_oid.clone(), mark.clone())).await?;
-            Ok(self.deduplicated(delta).await)
-        })
+        self.delta(move |source| source.metadata(head_oid.clone(), mark.clone()))
     }
 
     fn files_page(
@@ -188,18 +197,8 @@ impl DeltaSource for FallbackSource {
         mark: Option<SnapshotMark>,
         page: Option<String>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderChangedFile>> {
-        Box::pin(async move {
-            let delta = self
-                .route(|source| {
-                    source.files_page(
-                        head_oid.clone(),
-                        base_oid.clone(),
-                        mark.clone(),
-                        page.clone(),
-                    )
-                })
-                .await?;
-            Ok(self.deduplicated(delta).await)
+        self.delta(move |source| {
+            source.files_page(head_oid.clone(), base_oid.clone(), mark.clone(), page.clone())
         })
     }
 
@@ -207,10 +206,7 @@ impl DeltaSource for FallbackSource {
         &self,
         mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
-        Box::pin(async move {
-            let delta = self.route(|source| source.threads_since(mark.clone())).await?;
-            Ok(self.deduplicated(delta).await)
-        })
+        self.delta(move |source| source.threads_since(mark.clone()))
     }
 
     fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
@@ -222,10 +218,7 @@ impl DeltaSource for FallbackSource {
         head_oid: String,
         mark: Option<SnapshotMark>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderCheck>> {
-        Box::pin(async move {
-            let delta = self.route(|source| source.checks(head_oid.clone(), mark.clone())).await?;
-            Ok(self.deduplicated(delta).await)
-        })
+        self.delta(move |source| source.checks(head_oid.clone(), mark.clone()))
     }
 
     fn commits_since(
@@ -234,13 +227,8 @@ impl DeltaSource for FallbackSource {
         head_oid: String,
         base_oid: String,
     ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
-        Box::pin(async move {
-            let delta = self
-                .route(|source| {
-                    source.commits_since(from.clone(), head_oid.clone(), base_oid.clone())
-                })
-                .await?;
-            Ok(self.deduplicated(delta).await)
+        self.delta(move |source| {
+            source.commits_since(from.clone(), head_oid.clone(), base_oid.clone())
         })
     }
 }
@@ -293,18 +281,20 @@ pub async fn open_pull_request_snapshot(
         table: store::PULL_REQUEST_TABLE,
         detail: PULL_REQUEST_NOT_FOUND.to_owned(),
     })?;
-    store
-        .cache_pull_request_snapshot(PullRequestSnapshotManifest {
-            key: key.clone(),
-            provider_account_id,
-            head_oid: record.head_oid.as_str().to_owned(),
-            base_oid: record.base_oid.map(|oid| oid.as_str().to_owned()),
-            pinned_at: now,
-            resources: initial_resources(record.fetched_at),
-            pinned: false,
-            opened_at: now,
-        })
-        .await?;
+    if store.read_pull_request_snapshot(key.clone()).await?.is_none() {
+        store
+            .cache_pull_request_snapshot(PullRequestSnapshotManifest {
+                key: key.clone(),
+                provider_account_id,
+                head_oid: record.head_oid.as_str().to_owned(),
+                base_oid: record.base_oid.map(|oid| oid.as_str().to_owned()),
+                pinned_at: now,
+                resources: initial_resources(record.fetched_at),
+                pinned: false,
+                opened_at: now,
+            })
+            .await?;
+    }
     let manifest = store.touch_pull_request_snapshot(key, now).await?;
     status_of(store, manifest).await
 }
@@ -428,9 +418,10 @@ async fn commit_delta<T: SnapshotBody + Send + 'static>(
     store: &store::SqlStore,
     key: &PullRequestSnapshotKey,
     delta: SnapshotDelta<T>,
+    swept_at: Option<i64>,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<PullRequestSnapshotManifest, Error> {
-    let manifest = store.commit_snapshot_delta(key.clone(), delta).await?;
+    let manifest = store.commit_snapshot_delta(key.clone(), delta, swept_at).await?;
     emit(sink, &manifest).await?;
     Ok(manifest)
 }
@@ -537,7 +528,7 @@ async fn fetch_files_page(
         )
         .await?;
     let next = delta.mark.cursor.clone();
-    Ok((commit_delta(store, &manifest.key, delta, sink).await?, next))
+    Ok((commit_delta(store, &manifest.key, delta, None, sink).await?, next))
 }
 
 async fn fetch_remaining_files(
@@ -586,16 +577,7 @@ async fn refresh_threads(
                 .filter(|id| !listed.contains(id) && !upserted.contains(id.as_str())),
         );
     }
-    let committed = commit_delta(store, &manifest.key, delta, sink).await?;
-    let swept_at = if sweep_due { Some(now) } else { state.swept_at };
-    let mut committed_state = resource_state(&committed, SnapshotResource::Threads)?;
-    if committed_state.swept_at == swept_at {
-        return Ok(committed);
-    }
-    committed_state.swept_at = swept_at;
-    let recorded = record_state(store, &manifest.key, &committed.head_oid, committed_state).await?;
-    emit(sink, &recorded).await?;
-    Ok(recorded)
+    commit_delta(store, &manifest.key, delta, sweep_due.then_some(now), sink).await
 }
 
 pub async fn sync_pull_request_snapshot(
@@ -632,7 +614,7 @@ pub async fn sync_pull_request_snapshot(
 
     let checks = resource_state(&manifest, SnapshotResource::CiChecks)?;
     let delta = source.checks(head_oid.clone(), head_bound_mark(&checks, &head_oid)).await?;
-    let manifest = commit_delta(store, key, delta, sink).await?;
+    let manifest = commit_delta(store, key, delta, None, sink).await?;
     job.report(5, Some(SYNC_STEPS))?;
 
     let commits = resource_state(&manifest, SnapshotResource::Commits)?;
@@ -640,7 +622,7 @@ pub async fn sync_pull_request_snapshot(
         let base_oid = manifest.base_oid.clone().ok_or_else(missing_base)?;
         let from = if manifest.base_oid == base_before { commits_from } else { None };
         let delta = source.commits_since(from, head_oid.clone(), base_oid).await?;
-        commit_delta(store, key, delta, sink).await?;
+        commit_delta(store, key, delta, None, sink).await?;
     }
     let contents = completed(SnapshotResource::FileContents, now);
     let recorded = record_state(store, key, &head_oid, contents).await?;

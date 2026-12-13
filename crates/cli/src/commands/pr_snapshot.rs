@@ -114,7 +114,14 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
             crate::views::sanitize(&failure.reason)
         )
     });
-    synced.chain(failed).chain(mirror_failed).collect()
+    let fallback = report.fallback.iter().map(|failure| {
+        format!(
+            "#{} fell back to direct {}\n",
+            failure.number,
+            crate::views::sanitize(&failure.reason)
+        )
+    });
+    synced.chain(failed).chain(mirror_failed).chain(fallback).collect()
 }
 
 fn pin_output(result: PullRequestSnapshotResult) -> Result<Output, Failure> {

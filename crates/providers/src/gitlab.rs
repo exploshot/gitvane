@@ -1043,20 +1043,6 @@ impl GitlabAdapter {
         map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, parse_changed_file)
     }
 
-    pub async fn changed_files_if_changed(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<Page<ChangedFile>>> {
-        let (path, query) = self.changed_files_request(repository, number)?;
-        self.client
-            .conditional_page(&borrow_path(&path), &query, cursor, validator)
-            .await?
-            .try_map(|page| map_page(page, parse_changed_file))
-    }
-
     fn changed_files_request(
         &self,
         repository: &RepositoryIdentity,

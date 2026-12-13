@@ -733,21 +733,6 @@ impl GithubAdapter {
         )
     }
 
-    pub async fn changed_files_if_changed(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<Page<ChangedFile>>> {
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
-        self.client
-            .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
-            .await?
-            .try_map(|page| map_page(page, parse_changed_file))
-    }
-
     pub async fn reviews(
         &self,
         repository: &RepositoryIdentity,

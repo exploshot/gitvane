@@ -19,8 +19,8 @@ use store::{
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
     DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
-    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
-    snapshot_delta,
+    open_pull_request_snapshot, pin_pull_request_snapshot, read_pull_request_snapshot,
+    run_pull_request_snapshot_sync, snapshot_delta,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -39,11 +39,16 @@ struct FixtureSource {
     head: Mutex<String>,
     calls: Mutex<Vec<String>>,
     fail_after: Option<usize>,
+    versioned: bool,
 }
 
 impl FixtureSource {
     fn new(fail_after: Option<usize>) -> Self {
         Self { head: Mutex::new(FIRST_HEAD.to_owned()), calls: Mutex::new(Vec::new()), fail_after }
+    }
+
+    fn versioned() -> Self {
+        Self { versioned: true, ..Self::new(None) }
     }
 
     fn move_head(&self, head: &str) {
@@ -150,7 +155,14 @@ impl DeltaSource for FixtureSource {
         Box::pin(async move {
             self.record(format!("files:{head_oid}"))?;
             let files = vec![file("src/a.rs"), file("src/b.rs")];
-            Ok(snapshot_delta(&head_oid, files, mark(), page.is_none()))
+            let mut delta =
+                snapshot_delta(&head_oid, files, mark(), page.is_none() && !self.versioned);
+            if self.versioned {
+                for upsert in &mut delta.upserts {
+                    upsert.provider_version = Some("v1".to_owned());
+                }
+            }
+            Ok(delta)
         })
     }
 
@@ -364,6 +376,11 @@ async fn fast_forward_head_fetches_only_new_commits_checks_files() {
     let calls_before = source.calls().len();
 
     source.move_head(MOVED_HEAD);
+    let repository = RecordId::parse(&key.provider_repository_id).expect("repository id");
+    cache_head(&store, &repository, MOVED_HEAD).await;
+    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), SYNCED_AT)
+        .await
+        .expect("open after the head moved");
     let (sink, mut events) = tokio::sync::mpsc::channel(STREAM_CAPACITY);
     run_pull_request_snapshot_sync(
         &scheduler,
@@ -439,4 +456,16 @@ async fn saas_failure_mid_sync_falls_back_to_direct() {
     assert_eq!(direct_calls[0], "threads:false");
     assert!(fallback.take_fallback_reason().await.is_some());
     assert!(fallback.take_fallback_reason().await.is_none());
+}
+
+#[tokio::test]
+async fn fallback_drops_upserts_already_seen_at_the_same_provider_version() {
+    let fallback = FallbackSource::new(None, Arc::new(FixtureSource::versioned()));
+
+    let first = fallback.files_page(FIRST_HEAD.to_owned(), None, None, None).await.expect("first");
+    let second =
+        fallback.files_page(FIRST_HEAD.to_owned(), None, None, None).await.expect("second");
+
+    assert_eq!(first.upserts.len(), 2);
+    assert!(second.upserts.is_empty());
 }

@@ -80,6 +80,8 @@ pub struct SnapshotSyncReport {
     pub synced: Vec<PullRequestSnapshotStatus>,
     pub failed: Vec<SnapshotSyncFailure>,
     pub mirror_failed: Vec<SnapshotSyncFailure>,
+    #[serde(default)]
+    pub fallback: Vec<SnapshotSyncFailure>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

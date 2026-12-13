@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde::{Serialize, de::DeserializeOwned};
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -15,7 +13,7 @@ use crate::SqlStore;
 use crate::engine::{
     Keyspace, PULL_REQUEST_SNAPSHOT_CHECKS, PULL_REQUEST_SNAPSHOT_COMMENTS,
     PULL_REQUEST_SNAPSHOT_COMMITS, PULL_REQUEST_SNAPSHOT_FILES, PULL_REQUEST_SNAPSHOT_MANIFESTS,
-    RecordKey, Snapshot, WriteSet,
+    RecordKey, WriteSet,
 };
 use crate::error::store_err;
 use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_repository};
@@ -23,7 +21,6 @@ use crate::pull_request_snapshot::{manifest_key, pinned_manifest, require_reposi
 const BODY_BYTES_OVERFLOW: &str = "snapshot body bytes overflow";
 const DELTA_RESOURCE_MISMATCH: &str = "snapshot delta resource does not match its body type";
 const DELTA_ID_MISMATCH: &str = "snapshot delta upsert id does not match its body stable id";
-const INVALID_BODY_KEY: &str = "snapshot body key is shorter than its manifest prefix";
 
 pub trait SnapshotBody: Serialize + DeserializeOwned {
     const KEYSPACE: Keyspace<String>;
@@ -72,29 +69,6 @@ fn body_key(key: &PullRequestSnapshotKey, stable_id: &str) -> RecordKey {
     manifest_key(key).text(stable_id)
 }
 
-fn stable_id_of(record_key: &RecordKey, prefix: &RecordKey) -> Result<String> {
-    let suffix = record_key
-        .as_bytes()
-        .get(prefix.as_bytes().len()..)
-        .ok_or_else(|| Error::Validation { reason: INVALID_BODY_KEY.to_owned() })?;
-    RecordKey::from_encoded(suffix).single_text()
-}
-
-fn fence(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    key: &PullRequestSnapshotKey,
-    expected_head: &str,
-) -> Result<()> {
-    let manifest = pinned_manifest(snapshot, key, expected_head)?;
-    writes.put_if(
-        &PULL_REQUEST_SNAPSHOT_MANIFESTS,
-        &manifest_key(key),
-        manifest.version,
-        &manifest.value,
-    )
-}
-
 fn encode_body<T: SnapshotBody>(body: &T) -> Result<String> {
     serde_json::to_string(body).map_err(store_err("encode", T::KEYSPACE.name()))
 }
@@ -104,31 +78,11 @@ fn decode_body<T: SnapshotBody>(encoded: &str) -> Result<T> {
 }
 
 impl SqlStore {
-    pub async fn upsert_pull_request_snapshot_bodies<T: SnapshotBody>(
-        &self,
-        key: PullRequestSnapshotKey,
-        expected_head: String,
-        bodies: Vec<T>,
-    ) -> Result<()> {
-        require_repository(&key.provider_repository_id)?;
-        let encoded = bodies
-            .iter()
-            .map(|body| Ok((body_key(&key, body.stable_id()), encode_body(body)?)))
-            .collect::<Result<Vec<_>>>()?;
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            fence(snapshot, &mut writes, &key, &expected_head)?;
-            for (record_key, value) in &encoded {
-                writes.put(&T::KEYSPACE, record_key, value)?;
-            }
-            Ok((writes, ()))
-        })
-    }
-
     pub async fn commit_snapshot_delta<T: SnapshotBody>(
         &self,
         key: PullRequestSnapshotKey,
         delta: SnapshotDelta<T>,
+        swept_at: Option<i64>,
     ) -> Result<PullRequestSnapshotManifest> {
         require_repository(&key.provider_repository_id)?;
         if delta.resource != T::RESOURCE {
@@ -158,6 +112,11 @@ impl SqlStore {
                 writes.put(&T::KEYSPACE, body_record_key, value)?;
             }
             let mut manifest = existing.value;
+            let kept_sweep = manifest
+                .resources
+                .iter()
+                .find(|state| state.resource == delta.resource)
+                .and_then(|state| state.swept_at);
             manifest.resources.retain(|state| state.resource != delta.resource);
             manifest.resources.push(SnapshotResourceState {
                 resource: delta.resource,
@@ -167,7 +126,7 @@ impl SqlStore {
                 fetched_at: Some(delta.mark.server_at),
                 synced_head: Some(delta.synced_head.clone()),
                 server_cursor_at: Some(delta.mark.server_at),
-                swept_at: None,
+                swept_at: swept_at.or(kept_sweep),
             });
             writes.put_if(
                 &PULL_REQUEST_SNAPSHOT_MANIFESTS,
@@ -176,28 +135,6 @@ impl SqlStore {
                 &manifest,
             )?;
             Ok((writes, manifest))
-        })
-    }
-
-    pub async fn prune_pull_request_snapshot_bodies<T: SnapshotBody>(
-        &self,
-        key: PullRequestSnapshotKey,
-        expected_head: String,
-        listed_ids: HashSet<String>,
-    ) -> Result<usize> {
-        require_repository(&key.provider_repository_id)?;
-        self.durable().commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            fence(snapshot, &mut writes, &key, &expected_head)?;
-            let prefix = manifest_key(&key);
-            let mut pruned = 0;
-            for (record_key, _) in snapshot.scan_prefix(&T::KEYSPACE, &prefix)? {
-                if !listed_ids.contains(&stable_id_of(&record_key, &prefix)?) {
-                    writes.delete(&T::KEYSPACE, &record_key)?;
-                    pruned += 1;
-                }
-            }
-            Ok((writes, pruned))
         })
     }
 

@@ -67,6 +67,7 @@ pub async fn snapshot_key(
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
     pub mirror_failure: Option<Error>,
+    pub fallback_reason: Option<Error>,
 }
 
 fn not_cached(table: &'static str) -> Error {
@@ -257,6 +258,9 @@ pub async fn sync_snapshots(
                         .mirror_failed
                         .push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
+                if let Some(error) = synced.fallback_reason {
+                    report.fallback.push(SnapshotSyncFailure { number, reason: error.to_string() });
+                }
                 report.synced.push(synced.status);
             }
             Err(error) if explicit => return Err(error),
@@ -355,7 +359,8 @@ async fn sync_pull_request_impl(
     };
     Ok(SyncedSnapshot {
         status,
-        mirror_failure: mirror_failure.or(source.take_fallback_reason().await),
+        mirror_failure,
+        fallback_reason: source.take_fallback_reason().await,
     })
 }
 
@@ -403,7 +408,11 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
             )
             .await?;
-            Ok(OfflineSync { status: synced.status, mirror_failure: synced.mirror_failure })
+            Ok(OfflineSync {
+                status: synced.status,
+                mirror_failure: synced.mirror_failure,
+                fallback_reason: synced.fallback_reason,
+            })
         })
     }
 }

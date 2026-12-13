@@ -135,7 +135,8 @@ fn validate_credential(bytes: &[u8]) -> Result<()> {
         return Err(unavailable());
     }
     require_json_object(bytes)?;
-    serde_json::from_slice::<IgnoredAny>(bytes).map_err(|_| unavailable())?;
+    let text = std::str::from_utf8(bytes).map_err(|_| unavailable())?;
+    serde_json::from_str::<IgnoredAny>(text).map_err(|_| unavailable())?;
     Ok(())
 }
 
@@ -918,13 +919,13 @@ fn classify(found: Result<Option<String>>) -> LoginEmail {
 }
 
 fn codex_email(credential: &[u8]) -> Result<Option<String>> {
-    require_json_object(credential)?;
     let auth: CodexAuth = serde_json::from_slice(credential).map_err(|_| unavailable())?;
     let Some(token) = non_empty(auth.tokens.and_then(|tokens| tokens.id_token)) else {
         return Ok(None);
     };
     let payload = token.split('.').nth(1).ok_or_else(unavailable)?.trim_end_matches('=');
     let claims = URL_SAFE_NO_PAD.decode(payload).map_err(|_| unavailable())?;
+    require_json_object(&claims)?;
     let claims: IdTokenClaims = serde_json::from_slice(&claims).map_err(|_| unavailable())?;
     Ok(non_empty(claims.email))
 }

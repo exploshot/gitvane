@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,7 +11,6 @@ use store::{
     PullRequestRecord, PullRequestState, RecordId, SqlStore, StoredDeployment, StoredProviderKind,
     open_app_sql_store,
 };
-use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
     DeltaSource, SnapshotFuture, SnapshotMetadata, open_pull_request_snapshot,
 };
@@ -173,9 +173,8 @@ async fn list_update_queues_delta_only_for_cached_pr() {
         Arc::clone(&store),
         Arc::new(UnusedSource),
         Arc::new(SaturatedBudget),
-        Arc::new(GitScheduler::new(Default::default()).expect("scheduler")),
-        directory.path().to_owned(),
-        CONCURRENCY,
+        tokio::runtime::Handle::current(),
+        NonZeroUsize::new(CONCURRENCY).expect("concurrency"),
     );
     let mut events = coordinator.subscribe();
 

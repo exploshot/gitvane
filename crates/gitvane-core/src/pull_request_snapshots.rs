@@ -20,7 +20,6 @@ use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotDelta, SnapshotMark,
     SnapshotResource, SnapshotResourceState, SnapshotUpsert,
 };
-use team_docs::ProviderThread;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
 use workspace_runtime::pull_request_snapshot::{
@@ -69,7 +68,6 @@ pub async fn snapshot_key(
 
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
-    pub mirror_failure: Option<Error>,
     pub fallback_reason: Option<Error>,
 }
 
@@ -256,11 +254,6 @@ pub async fn sync_snapshots(
         .await;
         match synced {
             Ok(synced) => {
-                if let Some(error) = synced.mirror_failure {
-                    report
-                        .mirror_failed
-                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
-                }
                 if let Some(error) = synced.fallback_reason {
                     report.fallback.push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
@@ -347,7 +340,7 @@ fn adapter_source(
         app_data_dir: app_data_dir.to_path_buf(),
         number: key.number,
         provider_account_id: account.id.as_str().to_owned(),
-        fetched_threads: tokio::sync::Mutex::new(None),
+        key: key.clone(),
     })
 }
 
@@ -402,42 +395,7 @@ async fn sync_pull_request_impl(
         None,
     )
     .await?;
-    let fetched = direct.fetched_threads.lock().await.take();
-    let mirror_failure = match fetched {
-        Some(threads) => match mirror_pull_request_threads(store, &key, &threads).await {
-            Ok(()) => None,
-            Err(failure) => {
-                forget_threads_validator(store, &status).await?;
-                Some(failure)
-            }
-        },
-        None => None,
-    };
-    Ok(SyncedSnapshot {
-        status,
-        mirror_failure,
-        fallback_reason: source.take_fallback_reason().await,
-    })
-}
-
-async fn forget_threads_validator(
-    store: &store::SqlStore,
-    status: &PullRequestSnapshotStatus,
-) -> Result<(), Error> {
-    let manifest = &status.manifest;
-    let threads = manifest
-        .resources
-        .iter()
-        .find(|state| state.resource == SnapshotResource::Threads)
-        .ok_or_else(|| Error::Validation { reason: SNAPSHOT_THREADS_STATE_MISSING.to_owned() })?;
-    store
-        .record_pull_request_snapshot_resource(
-            manifest.key.clone(),
-            SnapshotResourceState { validator: None, ..threads.clone() },
-            manifest.head_oid.clone(),
-        )
-        .await?;
-    Ok(())
+    Ok(SyncedSnapshot { status, fallback_reason: source.take_fallback_reason().await })
 }
 
 pub struct ProviderOfflineSyncer {
@@ -464,11 +422,7 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 key,
             )
             .await?;
-            Ok(OfflineSync {
-                status: synced.status,
-                mirror_failure: synced.mirror_failure,
-                fallback_reason: synced.fallback_reason,
-            })
+            Ok(OfflineSync { status: synced.status, fallback_reason: synced.fallback_reason })
         })
     }
 }
@@ -482,7 +436,7 @@ struct AdapterSnapshotSource {
     app_data_dir: PathBuf,
     number: u64,
     provider_account_id: String,
-    fetched_threads: tokio::sync::Mutex<Option<Vec<ProviderThread>>>,
+    key: PullRequestSnapshotKey,
 }
 
 fn observed_mark(validator: Option<String>, cursor: Option<String>) -> Result<SnapshotMark, Error> {
@@ -709,8 +663,8 @@ impl DeltaSource for AdapterSnapshotSource {
                             Ok((page.items, page.next_cursor))
                         })
                         .await?;
-                    *self.fetched_threads.lock().await =
-                        Some(provider_threads(&self.provider_account_id, &comments)?);
+                    let threads = provider_threads(&self.provider_account_id, &comments)?;
+                    mirror_pull_request_threads(&self.store, &self.key, &threads).await?;
                     Ok(snapshot_delta("", comments, observed_mark(validator, None)?, true))
                 }
             }

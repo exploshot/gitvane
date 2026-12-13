@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use shared_errors::{Error, Result};
 use shared_types::pull_request_issue_links::{MAX_PULL_REQUEST_ISSUE_LINKS, PullRequestIssueScope};
 
@@ -5,9 +7,14 @@ use crate::SqlStore;
 use crate::engine::{PULL_REQUEST_ISSUE_LINKS, RecordKey, RecordVersion, Snapshot, WriteSet};
 
 const LINK_LIMIT: &str = "pull request issue link limit reached";
+const INVALID_NUMBER: &str = "invalid pull request number in issue link";
+
+fn repository_prefix(account: &str, remote: &str) -> RecordKey {
+    RecordKey::new().text(account).text(remote)
+}
 
 fn scope_key(scope: &PullRequestIssueScope) -> RecordKey {
-    RecordKey::new().text(&scope.provider_account_id).text(&scope.remote_id).u64(scope.number)
+    repository_prefix(&scope.provider_account_id, &scope.remote_id).u64(scope.number)
 }
 
 fn linked(
@@ -44,6 +51,37 @@ impl SqlStore {
             }
             Ok((writes, keys))
         })
+    }
+
+    pub async fn repository_issue_links(
+        &self,
+        provider_account_id: String,
+        remote_id: String,
+    ) -> Result<BTreeMap<String, Vec<u64>>> {
+        let durable = self.durable_handle();
+        self.read(move || {
+            let prefix = repository_prefix(&provider_account_id, &remote_id);
+            let mut links = BTreeMap::<String, Vec<u64>>::new();
+            for (key, record) in
+                durable.snapshot()?.scan_prefix(&PULL_REQUEST_ISSUE_LINKS, &prefix)?
+            {
+                let number = key
+                    .trailing_u64()
+                    .filter(|_| key.as_bytes().len() == prefix.as_bytes().len() + size_of::<u64>())
+                    .ok_or_else(|| {
+                        crate::error::store_failure(
+                            "decode",
+                            PULL_REQUEST_ISSUE_LINKS.name(),
+                            INVALID_NUMBER,
+                        )
+                    })?;
+                for issue in record.value {
+                    links.entry(issue).or_default().push(number);
+                }
+            }
+            Ok(links)
+        })
+        .await
     }
 
     pub async fn list_pull_request_issues(

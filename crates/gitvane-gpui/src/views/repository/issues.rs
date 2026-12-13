@@ -58,6 +58,7 @@ impl RepositoryView {
                 }
             }
             IssuesAction::SetSort(sort) => self.issues.set_sort(sort),
+            IssuesAction::SetSource(Some(crate::model::IssueOrigin::Jira)) => self.open_jira(cx),
             IssuesAction::SetSource(source) if source != self.issues.source() => {
                 self.issues.set_source(source);
                 if let Some((generation, cursor)) = self.issues.begin_provider() {
@@ -177,6 +178,9 @@ impl RepositoryView {
     }
 
     pub(super) fn load_more_issues_when_scrolled(&mut self, cx: &mut Context<Self>) {
+        if self.triage.open {
+            return;
+        }
         let total = self.issues.visible_count();
         let window = scrolled_rows(&self.issues_scroll, total, theme::ROW_H_PX);
         let viewport = viewport_rows(&self.issues_scroll, theme::ROW_H_PX);
@@ -456,7 +460,11 @@ impl RepositoryView {
         );
     }
 
-    fn start_issue_work(&mut self, operation: MutationOperation, cx: &mut Context<Self>) {
+    pub(super) fn start_issue_work(
+        &mut self,
+        operation: MutationOperation,
+        cx: &mut Context<Self>,
+    ) {
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
         self.spawn_issue_write(
             copy::JOB_STARTING_ISSUE_WORK,
@@ -521,19 +529,7 @@ impl RepositoryView {
         let on_context: IssueContext = Rc::new(move |index, position, cx| {
             entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
         });
-        gpui_base::v_flex()
-            .size_full()
-            .gap_1()
-            .child(crate::atoms::secondary_button(
-                "open-triage",
-                copy::TRIAGE,
-                cx.listener(|this, _, window, cx| this.open_triage(window, cx)),
-            ))
-            .child(
-                issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
-                    .flex_1()
-                    .min_h_0(),
-            )
+        issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
     }
 
     fn issues_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -552,10 +548,10 @@ impl RepositoryView {
                 MouseButton::Left,
                 cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
             )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "t" && event.keystroke.modifiers == Default::default() {
                     cx.stop_propagation();
-                    this.open_triage(window, cx);
+                    this.open_jira(cx);
                 } else {
                     this.issues_key(event, cx);
                 }

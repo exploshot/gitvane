@@ -18,6 +18,7 @@ pub enum TriageAction {
     Load,
     Sync(String),
     Mark { jql: String, key: String, observed_update: Option<i64>, selected: Option<String> },
+    Comment { key: String, body: String },
     Priority { key: String, name: String },
     Assign { key: String, account_id: String },
     Transition { key: String, id: String },
@@ -88,6 +89,9 @@ impl TrackerService {
                 let cached = previous.as_ref().map_or(&[][..], |view| view.issues.as_slice());
                 let issues = client.triage_sync(&jql, cached).await?;
                 return Ok(vec![jira_triage::sync(store, connection, jql, issues, version).await?]);
+            }
+            TriageAction::Comment { key, body } => {
+                self.triage_client(&connection).await?.comment(&key, &body).await?;
             }
             TriageAction::Priority { key, name } => {
                 self.triage_client(&connection).await?.set_priority(&key, &name).await?;

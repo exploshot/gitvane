@@ -4018,3 +4018,40 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move { intake?.triage_transitions(connection, key).await })
     }
 }
+
+impl RepositoryRuntime {
+    pub fn triage_links(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        only_tracker: bool,
+    ) -> RuntimeFuture<Option<gitvane_core::repository_pull_requests::TriageLinks>> {
+        let providers = self.providers.clone();
+        let session = self.session.clone();
+        let intake = self.issue_intake();
+        run_on(&self.handle, async move {
+            let Some(providers) = providers else { return Ok(None) };
+            let intake = intake?;
+            let bindings = tracker_bindings(&session, &intake, &path).await?;
+            let Some(mut links) =
+                gitvane_core::repository_pull_requests::triage_links(&providers.environment, path)
+                    .await?
+            else {
+                return Ok(None);
+            };
+            links.links.retain(|key, _| {
+                let Some((prefix, _)) = key.split_once('-') else { return false };
+                let mut candidates = bindings.iter().filter(|binding| {
+                    binding.prefixes.iter().any(|value| value.eq_ignore_ascii_case(prefix))
+                });
+                match candidates.next() {
+                    Some(binding) => {
+                        binding.connection_id == connection_id && candidates.next().is_none()
+                    }
+                    None => only_tracker,
+                }
+            });
+            Ok(Some(links))
+        })
+    }
+}

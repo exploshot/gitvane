@@ -133,7 +133,8 @@ fn fixture_tls() -> &'static FixtureTls {
 
 struct Reply {
     status: u16,
-    body: Value,
+    content_type: &'static str,
+    body: Vec<u8>,
 }
 
 struct Server {
@@ -191,10 +192,11 @@ impl Server {
                     .expect("captured requests")
                     .push(String::from_utf8(request).expect("UTF-8 request"));
                 let reply = replies.pop_front().expect("unexpected Jira request");
-                let body = serde_json::to_vec(&reply.body).expect("response JSON");
+                let body = reply.body;
                 let response = format!(
-                    "HTTP/1.1 {} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {} Fixture\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     reply.status,
+                    reply.content_type,
                     body.len()
                 );
                 stream.write_all(response.as_bytes()).expect("response headers");
@@ -245,7 +247,11 @@ impl Drop for Server {
 }
 
 fn reply(status: u16, body: Value) -> Reply {
-    Reply { status, body }
+    Reply {
+        status,
+        content_type: "application/json",
+        body: serde_json::to_vec(&body).expect("response JSON"),
+    }
 }
 
 fn fixture_issue() -> Value {
@@ -904,4 +910,124 @@ async fn triage_sync_batches_a_hundred_issues_and_skips_unchanged_details() {
     assert_eq!(refreshed, initial);
     let requests = server.captured(11);
     assert!(requests.iter().all(|request| request.starts_with("POST /rest/api/3/search/jql ")));
+}
+
+#[tokio::test]
+async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
+    let mut issue = fixture_issue();
+    let previous = parse_issue_preview(&connection(), "PROJ-123", &issue).expect("old preview");
+    let mut png = std::io::Cursor::new(Vec::new());
+    let mut screenshot = image::RgbaImage::new(2, 1);
+    screenshot.put_pixel(0, 0, image::Rgba([22, 33, 49, 255]));
+    screenshot.put_pixel(1, 0, image::Rgba([115, 170, 235, 255]));
+    image::DynamicImage::ImageRgba8(screenshot.clone())
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("encode screenshot");
+    let bytes = png.into_inner();
+    issue["fields"]["customfield_28041"] = json!(2.5);
+    issue["fields"]["parent"] = json!({"key":"PROJ-9","fields":{"summary":"Rollout"}});
+    issue["fields"]["components"] = json!([{"name":"Cloud"},{"name":"Backend"}]);
+    issue["fields"]["fixVersions"] = json!([{"name":"2.1"}]);
+    issue["fields"]["customfield_28042"] = json!([{"name":"Sprint 42"}]);
+    issue["fields"]["customfield_39084"] = json!({"value":"Yes"});
+    issue["fields"]["timetracking"] = json!({
+        "originalEstimate":"3h","timeSpent":"1h","remainingEstimate":"2h"
+    });
+    issue["fields"]["attachment"] = json!([
+        {"id":"321","filename":"screen.png","mimeType":"image/png","size":bytes.len(),
+         "thumbnail":"https://untrusted.invalid/thumbnail","content":"https://untrusted.invalid/content"},
+        {"id":"322","filename":"trace.txt","mimeType":"text/plain","size":70}
+    ]);
+    issue["fields"]["comment"]["comments"][0]["body"]["content"]
+        .as_array_mut()
+        .expect("ADF content")
+        .push(json!({
+            "type":"mediaSingle","content":[{"type":"media","attrs":{"alt":"screenshot"}}]
+        }));
+    let index =
+        json!({"issues":[{"key":"PROJ-123","fields":{"updated":issue["fields"]["updated"]}}]});
+    let server = Server::new(vec![
+        reply(200, index.clone()),
+        reply(
+            200,
+            json!({"names":{
+            "customfield_28041":"Story point estimate",
+            "customfield_28042":"Sprint",
+            "customfield_39084":"PDM feedback required?"
+        },"issues":[issue]}),
+        ),
+        Reply { status: 200, content_type: "image/png", body: bytes },
+        reply(200, index),
+    ]);
+    let client = server.client();
+    let jql = "project = PROJ";
+    let rows = client.triage_sync(jql, &[previous]).await.expect("upgrade");
+    assert_eq!(rows.len(), 1);
+    let details = rows[0].details.as_ref().expect("details");
+    let comments = details.comments.as_ref().expect("comments");
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].body, "Reviewed\nscreenshot");
+    let jira = details.jira.as_ref().expect("Jira fields");
+    assert_eq!(jira.story_points.as_deref(), Some("2.5"));
+    let fields: Vec<_> =
+        jira.more_fields.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+    assert_eq!(
+        fields,
+        [
+            ("Parent", "PROJ-9 · Rollout"),
+            ("Components", "Cloud, Backend"),
+            ("Fix versions", "2.1"),
+            ("Sprint", "Sprint 42"),
+            ("Original estimate", "3h"),
+            ("Time tracking", "1h logged · 2h remaining"),
+            ("PDM Feedback required?", "Yes"),
+        ]
+    );
+    assert_eq!(jira.attachments.len(), 2);
+    assert_eq!(jira.attachments[0].filename, "screen.png");
+    let png = jira.attachments[0].thumbnail_png.as_ref().expect("thumbnail");
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png).expect("PNG");
+    assert_eq!(image.to_rgba8(), screenshot);
+    let cached: Vec<shared_types::TrackerIssuePreview> =
+        serde_json::from_slice(&serde_json::to_vec(&rows).unwrap()).unwrap();
+    assert_eq!(cached, rows);
+    assert_eq!(
+        providers::jira::attachment_url(&connection(), &jira.attachments[0].id).unwrap(),
+        "https://fixture.atlassian.net/rest/api/3/attachment/content/321"
+    );
+    assert!(providers::jira::attachment_url(&connection(), "../other").is_err());
+    assert_eq!(jira.attachments[1].size, 70);
+    assert!(jira.attachments[1].thumbnail_png.is_none());
+    assert_eq!(client.triage_sync(jql, &rows).await.expect("cached"), rows);
+    let requests = server.captured(4);
+    assert!(requests[1].contains(r#""expand":"names""#));
+    assert!(requests[2].starts_with("GET /rest/api/3/attachment/thumbnail/321?redirect=false&"));
+    assert!(requests[2].to_ascii_lowercase().contains("authorization: basic "));
+}
+
+#[tokio::test]
+async fn triage_keeps_attachment_metadata_when_thumbnail_is_invalid() {
+    let mut issue = fixture_issue();
+    issue["fields"]["attachment"] = json!([
+        {"id":"412","filename":"broken.png","size":4,"mimeType":"image/png"}
+    ]);
+    issue["fields"]["customfield_181"] = json!(8);
+    let server = Server::new(vec![
+        reply(
+            200,
+            json!({"issues":[{"key":"PROJ-123","fields":{"updated":issue["fields"]["updated"]}}]}),
+        ),
+        reply(200, json!({"names":{"customfield_181":"Story Points"},"issues":[issue]})),
+        Reply { status: 200, content_type: "image/png", body: vec![0; 4] },
+    ]);
+    let rows = server.client().triage_sync("project = PROJ", &[]).await.expect("sync");
+    assert_eq!(rows.len(), 1);
+    let details = rows[0].details.as_ref().expect("details");
+    assert!(details.partial);
+    let jira = details.jira.as_ref().expect("Jira fields");
+    assert_eq!(jira.story_points.as_deref(), Some("8"));
+    assert_eq!(jira.attachments.len(), 1);
+    assert_eq!(jira.attachments[0].filename, "broken.png");
+    assert!(jira.attachments[0].thumbnail_png.is_none());
+    server.captured(3);
 }

@@ -171,11 +171,10 @@ pub fn provider_card_link(id: &str, title: &str) -> String {
 }
 pub const JIRA_APPLY_TRANSITION: &str = "Transition";
 
-pub const TRIAGE: &str = "Jira · Triage";
 pub const TRIAGE_VIEW: &str = "Next view";
 pub const TRIAGE_SYNC: &str = "Save & sync";
 pub const TRIAGE_LOADING: &str = "Syncing Jira…";
-pub const TRIAGE_FAILED: &str = "Jira triage failed";
+pub const TRIAGE_FAILED: &str = "Jira operation failed";
 pub const TRIAGE_STALE: &str = "Sync failed · showing local data";
 pub const TRIAGE_JQL: &str = "JQL · project = PROJ ORDER BY updated DESC";
 pub const TRIAGE_SEARCH: &str = "Search local tickets";
@@ -186,12 +185,49 @@ pub const TRIAGE_APPLY: &str = "Apply";
 pub const TRIAGE_CANCEL: &str = "Cancel";
 pub const TRIAGE_EMPTY: &str = "Enter JQL to save your first view.";
 pub const TRIAGE_NO_STATUS: &str = "No transitions available";
-pub const TRIAGE_KEYS: &str = "J/K Navigate   Space Review   U Unreview   / Search   H Hide reviewed   A Assign   P Priority   S Status   Q JQL   T Account   V View   R Sync   Esc Back";
+pub const TRIAGE_KEYS: &str = "J/K Navigate   Space Triage   U Unmark   / Search   F Filters   H Hide triaged   C Comment   A Assign   P Priority   S Status   Q JQL   T Account   V View   R Sync   Esc Back";
 pub const TRIAGE_PARTIAL: &str = "Partial details";
-pub const TRIAGE_ALL: &str = "Show reviewed";
-pub const TRIAGE_HIDE: &str = "Hide reviewed";
+pub const TRIAGE_ALL: &str = "Show triaged";
+pub const TRIAGE_HIDE: &str = "Hide triaged";
 pub fn triage_progress(reviewed: usize, total: usize, age: String) -> String {
-    format!("{reviewed}/{total} reviewed  ·  Synced {age}")
+    format!("{reviewed}/{total} triaged  ·  Synced {age}")
 }
 pub const TRIAGE_JQL_LABEL: &str = "Edit JQL";
-pub const TRIAGE_REFRESH: &str = "Sync";
+pub const TRIAGE_REFRESH: &str = "Refresh · R";
+
+pub const TRIAGE_FILTERS: &str = "Build filter";
+pub const TRIAGE_ME: &str = "Assigned to me";
+pub const TRIAGE_ACTIVE: &str = "Active sprints";
+pub const TRIAGE_NEXT: &str = "Future sprints";
+pub const TRIAGE_NO_SPRINT: &str = "No sprint";
+pub const TRIAGE_NO_LABELS: &str = "No labels";
+pub const TRIAGE_CLEAR: &str = "Clear";
+pub const TRIAGE_FILTER_NAMES: [&str; 7] =
+    ["Project", "Type", "Status", "Assignee", "Priority", "Label", "Sprint"];
+pub const TRIAGE_DESCRIPTION: &str = "Description";
+pub const TRIAGE_FILES: &str = "Attachments";
+pub const TRIAGE_COMMENTS: &str = "Comments";
+pub const TRIAGE_LINKS: &str = "Linked issues";
+pub const TRIAGE_MARK: &str = "Triage · Space";
+pub const TRIAGE_UNMARK: &str = "Unmark · U";
+pub const TRIAGE_CHANGED: &str = "Updated since triage";
+pub const TRIAGE_DONE: &str = "Triaged locally";
+
+pub const TRIAGE_POINTS: &str = "Points";
+
+pub const TRIAGE_READY: &str = "Choose filters or enter JQL";
+pub const TRIAGE_PROJECT: &str = "Project key";
+pub const TRIAGE_ADD: &str = "Add project";
+pub fn attachment_label(name: &str, size: u64) -> String {
+    format!("{name}  ·  {size} B")
+}
+
+pub const TRIAGE_MORE: &str = "More fields";
+pub const TRIAGE_DETAILS: &str = "Details";
+pub const TRIAGE_SUBTASKS: &str = "Subtasks";
+pub const TRIAGE_PR_ERROR: &str = "Could not read local pull request links";
+pub fn triage_pr(number: u64, title: &str) -> String {
+    format!("#{number}  {title}")
+}
+
+pub const JIRA_DEVELOPMENT: &str = "Development";

@@ -278,7 +278,7 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Di
 }
 
 fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler) -> Div {
-    let IssuesPanel { states, state, sort, source, scope, show_source, .. } = *props;
+    let IssuesPanel { states, state, sort, source, scope, .. } = *props;
     h_flex()
         .gap_2()
         .flex_wrap()
@@ -301,7 +301,7 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
             IssuesAction::SetScope,
             on_action,
         ))
-        .children(show_source.then(|| {
+        .child({
             h_flex().gap_2().items_center().child(muted_text(copy::ISSUES_SOURCE_HEADING)).child(
                 choice_segments(
                     IssueOrigin::CHOICES,
@@ -312,7 +312,7 @@ fn toolbar(props: &IssuesPanel, count: Option<usize>, on_action: &IssuesHandler)
                     on_action,
                 ),
             )
-        }))
+        })
         .child(muted_text(copy::ISSUES_SORT_HEADING))
         .child(choice_segments(
             IssueSort::CHOICES,

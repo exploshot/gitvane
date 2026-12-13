@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use providers::contract::time::SystemClock;
 use shared_errors::{Error, InsightUnavailability, LocalReviewRefusal, Result};
 use shared_types::pr_query::PrQueryState;
-use shared_types::provider::ProviderRepository;
+use shared_types::provider::{ProviderKind, ProviderRepository};
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::{
     CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkResolution,
@@ -11,6 +12,7 @@ use shared_types::{
 };
 use workspace_runtime::blocking::run_blocking;
 
+use crate::pr_fact_refresh::read_only_repository;
 use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter_with_progress};
 use crate::provider_commands::{
     LinkedRepositoryRequest, map_linked_provider_repository_impl,
@@ -27,6 +29,7 @@ const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
 const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];
 const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
+const INVALID_PR_NUMBER: &str = "cached pull request number is invalid";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotLinkedReason {
@@ -299,13 +302,66 @@ struct Discovery {
     unchecked_candidates: bool,
 }
 
-async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
-    let discovered = path.to_path_buf();
-    let discovery = run_blocking(LINK_DISCOVERY_OPERATION, move || {
-        let identity = git_engine::repository_identity(utf8(&discovered)?)?;
-        repository_provider_links::repository_link_discovery(&discovered, &identity)
+async fn local_discovery(
+    path: PathBuf,
+) -> Result<repository_provider_links::RepositoryLinkDiscovery> {
+    run_blocking(LINK_DISCOVERY_OPERATION, move || {
+        let identity = git_engine::repository_identity(utf8(&path)?)?;
+        repository_provider_links::repository_link_discovery(&path, &identity)
     })
-    .await?;
+    .await
+}
+
+#[derive(Debug, Clone)]
+pub struct TriageLinks {
+    pub repository: ProviderRepository,
+    pub kind: ProviderKind,
+    pub links: BTreeMap<String, Vec<u64>>,
+    pub titles: BTreeMap<u64, String>,
+}
+
+pub async fn triage_links(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<Option<TriageLinks>> {
+    let store = environment.store();
+    let discovery = local_discovery(path).await?;
+    let ForwardRepositoryLinkResolution::Resolved { repository: linked } =
+        resolve_forward_link(store, discovery).await?.resolution
+    else {
+        return Ok(None);
+    };
+    let accounts = environment.provider().accounts().await?;
+    let Some(account) = accounts
+        .accounts
+        .iter()
+        .find(|view| view.provider_account_id == linked.provider_account_id)
+    else {
+        return Ok(None);
+    };
+    let id = store::RecordId::parse(&linked.provider_account_id)?;
+    let Some(cached) = store.find_provider_repository_by_full_path(id, linked.full_path).await?
+    else {
+        return Ok(None);
+    };
+    let connection =
+        environment.provider().review_capture_connection(&account.connection_id).await?;
+    let repository =
+        read_only_repository(&connection.account, cached.remote_repository_id, cached.full_path);
+    let links = store
+        .repository_issue_links(linked.provider_account_id, repository.remote_id.clone())
+        .await?;
+    let mut titles = BTreeMap::new();
+    for request in store.list_pull_requests(cached.id).await? {
+        let number = u64::try_from(request.number)
+            .map_err(|_| Error::Validation { reason: INVALID_PR_NUMBER.to_owned() })?;
+        titles.insert(number, request.title);
+    }
+    Ok(Some(TriageLinks { repository, kind: account.kind, links, titles }))
+}
+
+async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
+    let discovery = local_discovery(path.to_path_buf()).await?;
     let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
     let mut newly_cached = false;
     let mut unchecked_candidates = false;

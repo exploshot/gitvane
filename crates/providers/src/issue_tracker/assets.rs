@@ -401,7 +401,7 @@ fn asset_url(connection: &ValidatedTrackerConnection, raw: &str) -> Result<Optio
     }
     Ok(Some(url))
 }
-fn normalize(input: &[u8], format: ImageFormat) -> Result<Vec<u8>> {
+pub(crate) fn normalize(input: &[u8], format: ImageFormat) -> Result<Vec<u8>> {
     if input.len() > MAX_INPUT_BYTES
         || image::guess_format(input).map_err(|_| failure("tracker asset signature invalid"))?
             != format

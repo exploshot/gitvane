@@ -870,6 +870,7 @@ fn bulk_found(connection_id: &str, issue_id: &str) -> TrackerIssueOutcome {
             issue.summary = "Bulk fixture".into();
             issue.description_excerpt = Some("Rich preview".into());
             issue.details = Some(IssueDetails {
+                jira: None,
                 description: Some("Rich preview".into()),
                 comments: Some(vec![]),
                 linked_issues: Some(vec![]),

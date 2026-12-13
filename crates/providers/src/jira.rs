@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, RateLimitKind, Result};
 use shared_types::{
-    IssueComment, IssueDetails, IssueRelation, IssueSource, JiraTransition, TrackerAssignee,
-    TrackerConnection, TrackerField, TrackerIssueOutcome, TrackerIssuePreview, TrackerLinkedIssue,
-    TrackerProject, TrackerSource, TrackerStateCategory, TrackerSubtaskProgress,
-    TrackerUnavailableReason,
+    IssueComment, IssueDetails, IssueRelation, IssueSource, JiraAttachment, JiraDetails,
+    JiraTransition, TrackerAssignee, TrackerConnection, TrackerField, TrackerIssueOutcome,
+    TrackerIssuePreview, TrackerLinkedIssue, TrackerProject, TrackerSource, TrackerStateCategory,
+    TrackerSubtaskProgress, TrackerUnavailableReason,
 };
 
 use crate::contract::auth::ApiToken;
@@ -35,7 +35,25 @@ const MAX_RESPONSE_BYTES: usize = 262_144;
 const MAX_JQL_BYTES: usize = 512;
 const MAX_SEARCH_RESULTS: u32 = 50;
 const TRIAGE_LIMIT: usize = 1_000;
+const MAX_FIELD_CHARS: usize = 256;
+const MAX_FIELD_OPTIONS: usize = 16;
+const PARENT: &str = "Parent";
+const COMPONENTS: &str = "Components";
+const FIX_VERSIONS: &str = "Fix versions";
+const SPRINT: &str = "Sprint";
+const ORIGINAL_ESTIMATE: &str = "Original estimate";
+const TIME_TRACKING: &str = "Time tracking";
+const PDM_FEEDBACK: &str = "PDM Feedback required?";
 const TRIAGE_INDEX: &str = "key,updated";
+const TRIAGE_FIELDS: &str = "*all";
+const ATTACHMENT_LIMIT: usize = 64;
+const THUMBNAIL_REQUEST_LIMIT: usize = 32;
+const THUMBNAIL_VIEW_BYTES: usize = 4 * 1024 * 1024;
+const THUMBNAIL_BYTES: usize = 256 * 1024;
+const THUMBNAIL_PATH: &str = "rest/api/3/attachment/thumbnail/";
+const THUMBNAIL_QUERY: &str = "redirect=false&fallbackToDefault=false&width=320&height=240";
+const THUMBNAIL_ACCEPT: &str = "image/png,image/jpeg";
+const MEDIA_PLACEHOLDER: &str = "[attachment]";
 const MYSELF_ENDPOINT: &str = "rest/api/3/myself";
 const PROJECT_PAGE_SIZE: usize = 1_000;
 const PROJECT_TOTAL_CAP: usize = 10_000;
@@ -359,7 +377,10 @@ impl JiraClient {
             .client
             .request(method, url)
             .header(AUTHORIZATION, self.credential.authorization()?)
-            .header(reqwest::header::ACCEPT, JSON_ACCEPT);
+            .header(
+                reqwest::header::ACCEPT,
+                if endpoint.starts_with(THUMBNAIL_PATH) { THUMBNAIL_ACCEPT } else { JSON_ACCEPT },
+            );
         if let Some(body) = body {
             let body = serde_json::to_vec(&body).map_err(|_| failure("invalid Jira request"))?;
             request = request.header(CONTENT_TYPE, JSON_ACCEPT).body(body);
@@ -579,6 +600,9 @@ impl JiraClient {
         let mut body = json!({
             "jql": jql, "maxResults": top, "fields": fields.split(',').collect::<Vec<_>>()
         });
+        if fields == TRIAGE_FIELDS {
+            body["expand"] = json!("names");
+        }
         if let Some(token) = token {
             body["nextPageToken"] = json!(token);
         }
@@ -595,7 +619,7 @@ impl JiraClient {
         jql: &str,
         fields: &str,
         limit: usize,
-        parse: impl Fn(&Value) -> Result<T>,
+        parse: impl Fn(&Value, &Value) -> Result<T>,
     ) -> Result<Vec<T>> {
         let mut rows = Vec::new();
         let mut tokens = HashSet::new();
@@ -611,7 +635,7 @@ impl JiraClient {
                 return Err(failure("Jira triage result exceeds its limit"));
             }
             for row in found {
-                rows.push(parse(row)?);
+                rows.push(parse(row, &page)?);
             }
             match next {
                 Some(token) if !found.is_empty() && tokens.insert(token.clone()) => {
@@ -644,7 +668,7 @@ impl JiraClient {
         let mut issues = HashMap::new();
         let mut seen = HashSet::new();
         let index = self
-            .triage_rows(jql, TRIAGE_INDEX, TRIAGE_LIMIT, |row| {
+            .triage_rows(jql, TRIAGE_INDEX, TRIAGE_LIMIT, |row, _| {
                 let key = wire::text(row, "key")?;
                 validate_issue_id(&key)?;
                 let updated =
@@ -658,7 +682,8 @@ impl JiraClient {
             }
             match cached.get(key.as_str()).copied() {
                 Some(issue)
-                    if issue.updated_at_millis == Some(updated) && issue.details.is_some() =>
+                    if issue.updated_at_millis == Some(updated)
+                        && issue.details.as_ref().is_some_and(|details| details.jira.is_some()) =>
                 {
                     issues.insert(key.clone(), issue.clone());
                 }
@@ -666,20 +691,38 @@ impl JiraClient {
             }
             ordered.push(key);
         }
+        let retained: usize = issues
+            .values()
+            .filter_map(|issue| issue.details.as_ref()?.jira.as_ref())
+            .flat_map(|jira| &jira.attachments)
+            .filter_map(|attachment| attachment.thumbnail_png.as_ref())
+            .map(Vec::len)
+            .sum();
+        let mut budget = ThumbnailBudget {
+            bytes: THUMBNAIL_VIEW_BYTES.saturating_sub(retained),
+            requests: THUMBNAIL_REQUEST_LIMIT,
+        };
         for batch in changed.chunks(crate::issue_tracker::PREVIEW_BATCH_CAPACITY) {
             let query = format!("key in ({})", batch.join(", "));
-            for mut row in
-                self.triage_rows(&query, ISSUE_FIELDS, batch.len(), |row| Ok(row.clone())).await?
-            {
+            let rows = self
+                .triage_rows(&query, TRIAGE_FIELDS, batch.len(), |row, page| {
+                    Ok((row.clone(), triage_metadata(row, page)?))
+                })
+                .await?;
+            for (mut row, mut jira) in rows {
                 let key = wire::text(&row, "key")?;
                 if !batch.contains(&key) || issues.contains_key(&key) {
                     return Err(wire::rejected("unexpected Jira issue"));
                 }
                 self.complete_comments(&key, &mut row).await?;
-                let issue = parse_issue_preview(connection, &key, &row)?;
+                let mut issue = parse_issue_preview(connection, &key, &row)?;
                 if issue.updated_at_millis.is_none() {
                     return Err(wire::rejected("fields.updated"));
                 }
+                let details = issue.details.as_mut().ok_or_else(|| wire::rejected("details"))?;
+                jira.attachments =
+                    self.attachments(&row, &mut budget, &mut details.partial).await?;
+                details.jira = Some(jira);
                 issues.insert(key, issue);
             }
         }
@@ -687,6 +730,63 @@ impl JiraClient {
             .into_iter()
             .map(|key| issues.remove(&key).ok_or_else(|| wire::rejected("missing Jira issue")))
             .collect()
+    }
+
+    async fn attachments(
+        &self,
+        row: &Value,
+        budget: &mut ThumbnailBudget,
+        partial: &mut bool,
+    ) -> Result<Vec<JiraAttachment>> {
+        let fields = wire::object(row, "fields")?;
+        if fields.get("attachment").is_none_or(Value::is_null) {
+            return Ok(Vec::new());
+        }
+        let rows = wire::list(fields, "attachment")?;
+        *partial |= rows.len() > ATTACHMENT_LIMIT;
+        let mut attachments = Vec::new();
+        for file in rows.iter().take(ATTACHMENT_LIMIT) {
+            let id = wire::text(file, "id")?;
+            validate_attachment_id(&id)?;
+            let filename = wire::text(file, "filename")?;
+            let size = wire::count(file, "size")?;
+            let mut thumbnail_png = None;
+            if wire::optional_text(file, "mimeType")?.is_some_and(|mime| mime.starts_with("image/"))
+            {
+                if budget.requests > 0 && budget.bytes > 0 {
+                    budget.requests -= 1;
+                    match self.thumbnail(&id).await {
+                        Ok(bytes) if bytes.len() <= budget.bytes => {
+                            budget.bytes -= bytes.len();
+                            thumbnail_png = Some(bytes);
+                        }
+                        Ok(_) | Err(_) => *partial = true,
+                    }
+                } else {
+                    *partial = true;
+                }
+            }
+            attachments.push(JiraAttachment { id, filename, size, thumbnail_png });
+        }
+        Ok(attachments)
+    }
+
+    async fn thumbnail(&self, id: &str) -> Result<Vec<u8>> {
+        let endpoint = format!("{THUMBNAIL_PATH}{id}?{THUMBNAIL_QUERY}");
+        let response = self.request(Method::GET, &endpoint, None).await?;
+        let image = crate::image_download::download_image(
+            response,
+            THUMBNAIL_BYTES,
+            "Jira thumbnail",
+            failure,
+        )
+        .await
+        .map_err(crate::image_download::DownloadError::into_error)?;
+        tokio::task::spawn_blocking(move || {
+            crate::issue_tracker::normalize_tracker_image(&image.bytes, image.format)
+        })
+        .await
+        .map_err(|_| failure("Jira thumbnail worker failed"))?
     }
 
     pub async fn set_priority(&self, key: &str, name: &str) -> Result<()> {
@@ -817,6 +917,113 @@ impl JiraClient {
     }
 }
 
+fn validate_attachment_id(id: &str) -> Result<()> {
+    if !id.bytes().all(|byte| byte.is_ascii_digit()) || id.parse::<u64>().is_err() {
+        return Err(wire::rejected("attachment.id"));
+    }
+    Ok(())
+}
+
+pub fn attachment_url(connection: &TrackerConnection, id: &str) -> Result<String> {
+    validate_attachment_id(id)?;
+    if connection.source != shared_types::TrackerSource::Jira {
+        return Err(wire::invalid("Jira connection required"));
+    }
+    Ok(ValidatedTrackerConnection::new(connection)?
+        .endpoint(&format!("rest/api/3/attachment/content/{id}"))?
+        .to_string())
+}
+
+struct ThumbnailBudget {
+    requests: usize,
+    bytes: usize,
+}
+
+fn display_field(value: &Value) -> Option<String> {
+    let option = |item: &Value| {
+        let option =
+            if item.is_object() { item.get("name").or_else(|| item.get("value"))? } else { item };
+        match option {
+            Value::String(raw) => Some(
+                raw.chars()
+                    .take(MAX_FIELD_CHARS)
+                    .filter(|c| !c.is_control())
+                    .collect::<String>()
+                    .trim()
+                    .to_owned(),
+            ),
+            Value::Number(_) | Value::Bool(_) => Some(option.to_string()),
+            _ => None,
+        }
+    };
+    let values = value.as_array().map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+    let text = values
+        .iter()
+        .take(MAX_FIELD_OPTIONS)
+        .filter_map(option)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!text.is_empty()).then(|| text.chars().take(MAX_FIELD_CHARS).collect())
+}
+
+fn triage_metadata(row: &Value, page: &Value) -> Result<JiraDetails> {
+    let fields = wire::object(row, "fields")?;
+    let names = wire::optional_object(row, "names")?.or(wire::optional_object(page, "names")?);
+    let custom = |label: &str| {
+        names.and_then(Value::as_object)?.iter().find_map(|(id, name)| {
+            if id.starts_with("customfield_") && name.as_str()?.trim().eq_ignore_ascii_case(label) {
+                fields.get(id).and_then(display_field)
+            } else {
+                None
+            }
+        })
+    };
+    let story_points = custom("Story Points").or_else(|| custom("Story point estimate"));
+    let mut more_fields = Vec::new();
+    let mut add = |name: &str, value: Option<String>| {
+        if let Some(value) = value {
+            more_fields.push((name.to_owned(), value.chars().take(MAX_FIELD_CHARS).collect()));
+        }
+    };
+    if let Some(parent) = wire::optional_object(fields, "parent")? {
+        let key = wire::text(parent, "key")?;
+        validate_issue_id(&key)?;
+        let summary = parent.pointer("/fields/summary").and_then(display_field);
+        add(
+            PARENT,
+            Some(match summary {
+                Some(summary) => format!("{key} · {summary}"),
+                None => key,
+            }),
+        );
+    }
+    add(COMPONENTS, fields.get("components").and_then(display_field));
+    add(FIX_VERSIONS, fields.get("fixVersions").and_then(display_field));
+    add(SPRINT, custom(SPRINT));
+    let duration = |text: &str, seconds: &str| {
+        fields.get("timetracking").and_then(|time| time.get(text)).and_then(display_field).or_else(
+            || fields.get(seconds).and_then(Value::as_u64).map(|seconds| format!("{seconds}s")),
+        )
+    };
+    add(ORIGINAL_ESTIMATE, duration("originalEstimate", "timeoriginalestimate"));
+    let spent = duration("timeSpent", "timespent");
+    let remaining = duration("remainingEstimate", "timeestimate");
+    add(
+        TIME_TRACKING,
+        match (spent, remaining) {
+            (Some(spent), Some(remaining)) => {
+                Some(format!("{spent} logged · {remaining} remaining"))
+            }
+            (Some(spent), None) => Some(format!("{spent} logged")),
+            (None, Some(remaining)) => Some(format!("{remaining} remaining")),
+            (None, None) => None,
+        },
+    );
+    add(PDM_FEEDBACK, custom(PDM_FEEDBACK).or_else(|| custom("PDM Feedback required")));
+    Ok(JiraDetails { story_points, more_fields, attachments: Vec::new() })
+}
+
 pub fn adf_text(text: &str) -> Value {
     json!({"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]})
 }
@@ -871,6 +1078,12 @@ pub fn adf_to_markdown(value: &Value) -> Result<String> {
             output.push_str(&rendered);
         }
         match node.get("type").and_then(Value::as_str) {
+            Some("media" | "mediaInline") => {
+                match node.get("attrs").and_then(|attrs| attrs.get("alt")).and_then(Value::as_str) {
+                    Some(alt) if !alt.trim().is_empty() => output.push_str(&escape_markdown(alt)),
+                    _ => output.push_str(MEDIA_PLACEHOLDER),
+                }
+            }
             Some("hardBreak") => output.push('\n'),
             Some("paragraph" | "heading") => {
                 if !output.is_empty()
@@ -1109,6 +1322,7 @@ pub fn parse_issue_preview(
         comment_count: comment_total.or_else(|| comments.as_ref().map(|rows| rows.len() as u64)),
         latest_comment: None,
         details: Some(IssueDetails {
+            jira: None,
             description,
             comments,
             linked_issues: Some(issue_relations),

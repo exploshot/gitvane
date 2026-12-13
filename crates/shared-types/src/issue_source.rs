@@ -29,7 +29,27 @@ pub struct IssueRelation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JiraAttachment {
+    pub id: String,
+    pub filename: String,
+    pub size: u64,
+    pub thumbnail_png: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct JiraDetails {
+    #[serde(default)]
+    pub more_fields: Vec<(String, String)>,
+    pub story_points: Option<String>,
+    pub attachments: Vec<JiraAttachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IssueDetails {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jira: Option<JiraDetails>,
     pub description: Option<String>,
     pub comments: Option<Vec<IssueComment>>,
     pub linked_issues: Option<Vec<IssueRelation>>,

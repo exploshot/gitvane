@@ -35,6 +35,9 @@ fn searchable(issue: &TrackerIssuePreview) -> String {
     parts.extend(issue.assignees.iter().map(assignee_label));
     parts.extend(issue.description_excerpt.as_deref());
     if let Some(details) = &issue.details {
+        if let Some(jira) = &details.jira {
+            parts.extend(jira.attachments.iter().map(|file| file.filename.as_str()));
+        }
         parts.extend(details.description.as_deref());
         parts.extend(details.comments.iter().flatten().map(|comment| comment.body.as_str()));
     }
@@ -78,4 +81,151 @@ impl Inbox {
     pub fn select(&mut self, index: usize) {
         self.cursor = index.min(self.rows.len().saturating_sub(1));
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Facet {
+    Project,
+    Type,
+    Status,
+    Assignee,
+    Priority,
+    Label,
+    Sprint,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Criterion {
+    pub label: String,
+    clause: String,
+}
+
+impl Facet {
+    pub const ALL: [Self; 7] = [
+        Self::Project,
+        Self::Type,
+        Self::Status,
+        Self::Assignee,
+        Self::Priority,
+        Self::Label,
+        Self::Sprint,
+    ];
+
+    pub fn choices(self, views: &[Snapshot]) -> Vec<Criterion> {
+        let mut choices = std::collections::BTreeMap::new();
+        let mut add = |label: &str, value: &str| {
+            if !value.trim().is_empty() && !value.chars().any(char::is_control) {
+                let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+                choices.insert(format!("{} = \"{escaped}\"", self.key()), label.to_owned());
+            }
+        };
+        let defaults: &[&str] = match self {
+            Self::Type => &["Task", "Story", "Bug", "Epic", "Sub-task"],
+            Self::Status => &["To Do", "In Progress", "Done"],
+            Self::Priority => &["Highest", "High", "Medium", "Low", "Lowest"],
+            _ => &[],
+        };
+        for value in defaults {
+            add(value, value);
+        }
+        for issue in views.iter().flat_map(|v| &v.issues) {
+            match self {
+                Self::Project => add(&issue.project.key, &issue.project.key),
+                Self::Type => add(field(&issue.issue_type), field(&issue.issue_type)),
+                Self::Status => add(field(&issue.state), field(&issue.state)),
+                Self::Priority => add(field(&issue.priority), field(&issue.priority)),
+                Self::Label => {
+                    for label in &issue.labels {
+                        add(label, label);
+                    }
+                }
+                Self::Assignee => {
+                    for person in &issue.assignees {
+                        add(assignee_label(person), &person.login);
+                    }
+                }
+                Self::Sprint => {}
+            }
+        }
+        let special: &[(&str, &str)] = match self {
+            Self::Assignee => &[
+                (crate::copy::TRIAGE_ME, "assignee = currentUser()"),
+                (crate::copy::ISSUE_UNASSIGNED, "assignee IS EMPTY"),
+            ],
+            Self::Sprint => &[
+                (crate::copy::TRIAGE_ACTIVE, "sprint in openSprints()"),
+                (crate::copy::TRIAGE_NEXT, "sprint in futureSprints()"),
+                (crate::copy::TRIAGE_NO_SPRINT, "sprint IS EMPTY"),
+            ],
+            Self::Label => &[(crate::copy::TRIAGE_NO_LABELS, "labels IS EMPTY")],
+            _ => &[],
+        };
+        choices
+            .extend(special.iter().map(|(label, clause)| (clause.to_string(), label.to_string())));
+        let mut items: Vec<_> =
+            choices.into_iter().map(|(clause, label)| Criterion { label, clause }).collect();
+        items.sort_by(|a, b| a.label.cmp(&b.label));
+        items
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Type => "issuetype",
+            Self::Status => "status",
+            Self::Priority => "priority",
+            Self::Assignee => "assignee",
+            Self::Label => "labels",
+            Self::Sprint => "sprint",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Filters {
+    pub open: Option<Facet>,
+    pub selected: std::collections::BTreeMap<Facet, Criterion>,
+}
+
+impl Filters {
+    pub fn set_project(&mut self, value: &str) -> bool {
+        let key = value.trim();
+        if key.is_empty() || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+            return false;
+        }
+        self.selected.insert(
+            Facet::Project,
+            Criterion { label: key.to_owned(), clause: format!("project = \"{key}\"") },
+        );
+        true
+    }
+
+    pub fn query(&self) -> String {
+        self.selected.values().map(|value| value.clause.as_str()).collect::<Vec<_>>().join(" AND ")
+    }
+}
+
+pub fn story_points(issue: &TrackerIssuePreview) -> &str {
+    issue
+        .details
+        .as_ref()
+        .and_then(|details| details.jira.as_ref())
+        .and_then(|jira| jira.story_points.as_deref())
+        .map_or("–", |value| value)
+}
+
+pub fn resume_after_refresh(inbox: &Inbox, next: &Snapshot) -> Option<String> {
+    let previous = inbox.views.first()?;
+    if previous.jql != next.jql {
+        return None;
+    }
+    let keys: std::collections::HashSet<_> =
+        next.issues.iter().map(|issue| &issue.issue_id).collect();
+    let (before, after) = inbox.rows.split_at(inbox.cursor.min(inbox.rows.len()));
+    after
+        .iter()
+        .chain(before.iter().rev())
+        .map(|&i| &previous.issues[i].issue_id)
+        .find(|key| keys.contains(*key))
+        .cloned()
 }

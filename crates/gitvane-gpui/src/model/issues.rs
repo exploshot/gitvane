@@ -988,23 +988,31 @@ impl IssuesModel {
 
     pub fn start_work(&self, index: usize) -> Option<Result<MutationOperation>> {
         let issue = *self.visible().get(index)?;
-        Some(work_branch_name(&issue.issue_id, &issue.summary).map(|branch_name| {
+        Some(Self::branch_for(issue))
+    }
+
+    pub fn branch_for(issue: &TrackerIssuePreview) -> Result<MutationOperation> {
+        work_branch_name(&issue.issue_id, &issue.summary).map(|branch_name| {
             MutationOperation::CreateBranch {
                 request: BranchCreateRequest {
                     branch_name,
                     start_point: BRANCH_START_POINT.to_owned(),
                 },
             }
-        }))
+        })
     }
 
     pub fn flow_draft(&self, index: usize, repository: PathBuf) -> Option<RunDraft> {
         let issue = *self.visible().get(index)?;
-        Some(RunDraft {
+        Some(Self::flow_for(issue, repository))
+    }
+
+    pub fn flow_for(issue: &TrackerIssuePreview, repository: PathBuf) -> RunDraft {
+        RunDraft {
             repository,
             title: issue.summary.clone(),
             brief: issue.description_excerpt.clone(),
-        })
+        }
     }
 
     pub fn link_target(&self, index: usize) -> Option<Result<(String, String)>> {

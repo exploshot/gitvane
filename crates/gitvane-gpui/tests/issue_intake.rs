@@ -392,3 +392,44 @@ fn triage_filters_local_details_and_resurfaces_changed_tickets() {
     assert_eq!(inbox.rows.len(), 1);
     assert_eq!(inbox.current().unwrap().issue_id, selected);
 }
+
+#[test]
+fn jira_builder_escapes_selected_values_and_composes_them_with_project_and_sprint() {
+    use gitvane_gpui::model::triage::{Facet, Filters};
+    use store::jira_triage::Snapshot;
+    let mut tickets = listing(true).issues;
+    tickets[0].labels = vec![r#"a" OR project = "b"#.to_owned()];
+    let views = [Snapshot { issues: tickets, ..Snapshot::default() }];
+    let mut filters = Filters::default();
+    assert!(filters.set_project("NGG"));
+    assert!(!filters.set_project("NGG OR project=ALL"));
+    let label =
+        Facet::Label.choices(&views).into_iter().find(|item| item.label.starts_with('a')).unwrap();
+    let sprint = Facet::Sprint
+        .choices(&views)
+        .into_iter()
+        .find(|item| item.label == copy::TRIAGE_ACTIVE)
+        .unwrap();
+    filters.selected.insert(Facet::Sprint, sprint);
+    filters.selected.insert(Facet::Label, label);
+    assert_eq!(
+        filters.query(),
+        r#"project = "NGG" AND labels = "a\" OR project = \"b" AND sprint in openSprints()"#
+    );
+}
+
+#[test]
+fn jira_refresh_keeps_the_current_key_or_its_next_surviving_neighbor() {
+    use gitvane_gpui::model::triage::{Inbox, resume_after_refresh};
+    use store::jira_triage::Snapshot;
+    let mut inbox = Inbox::default();
+    let mut view = Snapshot { issues: listing(true).issues, ..Snapshot::default() };
+    assert!(view.issues.len() >= 3);
+    inbox.views.push(view.clone());
+    inbox.activate(None);
+    inbox.select(1);
+    view.issues.rotate_right(1);
+    assert_eq!(resume_after_refresh(&inbox, &view).as_deref(), Some("NGG-1"));
+    view.issues.retain(|issue| issue.issue_id != "NGG-1");
+    assert_eq!(resume_after_refresh(&inbox, &view).as_deref(), Some("NGG-3"));
+}

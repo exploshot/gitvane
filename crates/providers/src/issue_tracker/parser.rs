@@ -183,6 +183,7 @@ fn issue_details(value: &Value, preview: &TrackerIssuePreview) -> Result<IssueDe
             .collect()
     });
     Ok(IssueDetails {
+        jira: None,
         description,
         partial: comments.is_none()
             && (preview.comment_count.is_some_and(|count| count > 0)

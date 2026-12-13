@@ -49,6 +49,7 @@ pub fn attach_details(
     linked_pull_requests: Vec<IssueRelation>,
 ) {
     issue.details = Some(IssueDetails {
+        jira: None,
         description: issue.description.clone(),
         comments: complete_comments(issue.comment_count, comments),
         linked_issues: Some(linked_issues),

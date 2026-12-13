@@ -5,6 +5,7 @@ mod credentials;
 mod parser;
 
 pub use assets::TrackerAssets;
+pub(crate) use assets::normalize as normalize_tracker_image;
 
 pub use cache::{
     PREVIEW_BATCH_CAPACITY, PREVIEW_CACHE_CAPACITY, PREVIEW_CACHE_TTL, PREVIEW_CONNECTION_CAPACITY,

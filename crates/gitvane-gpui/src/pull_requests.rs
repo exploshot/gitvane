@@ -42,6 +42,8 @@ use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
+use shared_types::pull_request_ipc::NormalizedPullRequest;
+use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
 };
@@ -65,9 +67,11 @@ use workspace_runtime::pull_request_offline::{
     find_offline_repository, release_offline, repository_offline_selections, take_offline,
 };
 use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
+use workspace_runtime::pull_request_snapshot::open_pull_request_snapshot;
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
+use workspace_runtime::pull_request_sync_coordinator::PullRequestListObservation;
 
 use crate::copy;
 use crate::model::{
@@ -688,6 +692,37 @@ pub async fn load_outbox_entries(
         .into_iter()
         .filter_map(|(entry_number, entry)| (entry_number == number).then_some(entry))
         .collect())
+}
+
+pub fn list_observations(
+    items: &[NormalizedPullRequest],
+) -> Result<Vec<PullRequestListObservation>> {
+    items
+        .iter()
+        .filter_map(|item| {
+            item.provider_updated_at.map(|updated_at| {
+                Ok(PullRequestListObservation {
+                    number: pull_request_number(item.number)?,
+                    updated_at,
+                    head_oid: item.head_oid.clone(),
+                })
+            })
+        })
+        .collect()
+}
+
+pub async fn open_review_snapshot(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+    number: u64,
+) -> Result<PullRequestSnapshotKey> {
+    let account = connected_account(environment, &repository.connection_id).await?;
+    let store = environment.store();
+    let record = find_offline_repository(store, &account, &repository.remote_id).await?;
+    let key =
+        PullRequestSnapshotKey { provider_repository_id: record.id.as_str().to_owned(), number };
+    open_pull_request_snapshot(store, key.clone(), account, SystemClock.unix_seconds()?).await?;
+    Ok(key)
 }
 
 pub async fn resolve_outbox_operation(

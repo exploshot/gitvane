@@ -1100,3 +1100,6 @@ pub trait ThemeStyle: Styled + Sized {
 }
 
 impl<T: Styled + Sized> ThemeStyle for T {}
+
+pub const PULL_REQUEST_SYNC_CONCURRENCY: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::MIN.saturating_add(3);

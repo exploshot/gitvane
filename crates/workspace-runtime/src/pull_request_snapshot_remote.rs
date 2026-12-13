@@ -19,6 +19,12 @@ pub enum PullRequestSnapshotOperation {
         number: u64,
     },
     List,
+    Evict {
+        number: Option<u64>,
+    },
+    Usage {
+        number: Option<u64>,
+    },
     OutboxList,
     OutboxFlush,
     OutboxRetry {
@@ -49,10 +55,13 @@ pub enum PullRequestSnapshotOperation {
 impl RpcOperation for PullRequestSnapshotOperation {
     fn method(&self) -> RpcMethod {
         match self {
-            Self::Read { .. } | Self::List | Self::OutboxList => RpcMethod::RepositoryRead,
+            Self::Read { .. } | Self::List | Self::Usage { .. } | Self::OutboxList => {
+                RpcMethod::RepositoryRead
+            }
             Self::Sync { .. }
             | Self::Pin { .. }
             | Self::Unpin { .. }
+            | Self::Evict { .. }
             | Self::OutboxFlush
             | Self::OutboxRetry { .. }
             | Self::OutboxDiscard { .. }
@@ -79,7 +88,23 @@ pub struct SnapshotSyncFailure {
 pub struct SnapshotSyncReport {
     pub synced: Vec<PullRequestSnapshotStatus>,
     pub failed: Vec<SnapshotSyncFailure>,
+    pub budget_failed: Vec<SnapshotSyncFailure>,
     pub mirror_failed: Vec<SnapshotSyncFailure>,
+    pub fallback: Vec<SnapshotSyncFailure>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotEvictionReport {
+    pub numbers: Vec<u64>,
+    pub repositories: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullRequestSnapshotUsage {
+    pub store_bytes: u64,
+    pub sandbox_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +114,8 @@ pub enum PullRequestSnapshotResult {
     Unpinned(bool),
     Snapshot(Option<PullRequestSnapshotStatus>),
     List(Vec<PullRequestSnapshotStatus>),
+    Evicted(SnapshotEvictionReport),
+    Usage(PullRequestSnapshotUsage),
     OutboxList(Vec<OutboxEntry>),
     OutboxFlushed(ReplayReport),
     OutboxTransitioned(OutboxEntry),
@@ -113,6 +140,8 @@ impl PullRequestSnapshotResult {
                         | PullRequestSnapshotOperation::OutboxResolve { .. }
                 )
                 | (Self::List(_), PullRequestSnapshotOperation::List)
+                | (Self::Evicted(_), PullRequestSnapshotOperation::Evict { .. })
+                | (Self::Usage(_), PullRequestSnapshotOperation::Usage { .. })
                 | (Self::OutboxList(_), PullRequestSnapshotOperation::OutboxList)
                 | (Self::OutboxFlushed(_), PullRequestSnapshotOperation::OutboxFlush)
                 | (Self::ThreadOpened(_), PullRequestSnapshotOperation::ThreadOpen { .. })

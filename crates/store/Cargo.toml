@@ -57,6 +57,10 @@ harness = false
 name = "store_integration"
 path = "tests/store/main.rs"
 
+[[test]]
+name = "owned_remote_data"
+path = "tests/owned_remote_data.rs"
+
 [[bin]]
 name = "multiwriter_soak_worker"
 path = "tests/multiwriter_soak/worker.rs"

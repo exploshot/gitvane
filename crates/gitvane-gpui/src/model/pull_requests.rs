@@ -364,6 +364,7 @@ pub struct ViewerSignals {
     pub authored: bool,
     pub reviewed: bool,
     pub assigned: bool,
+    pub stacked_on: bool,
 }
 
 impl ViewerSignals {
@@ -404,6 +405,7 @@ impl ViewerSignals {
                 .iter()
                 .flatten()
                 .any(|assignee| is_viewer(&assignee.login)),
+            stacked_on: false,
         }
     }
 }

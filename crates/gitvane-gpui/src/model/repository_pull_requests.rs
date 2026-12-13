@@ -28,7 +28,7 @@ use super::pr_list_query::{
     FacetKey, FacetOption, FacetRefusal, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey,
     splice_token, suggestions,
 };
-use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView, ViewScope};
+use super::pr_saved_views::{AccountViews, OpenRepository, PrSavedViews, ViewChipView, ViewScope};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -119,6 +119,32 @@ fn team_scope<'a>(
     repository: &ProviderRepository,
 ) -> TeamScope<'a> {
     TeamScope::of(stored.get(&repository.connection_id), &repository.full_path)
+}
+
+fn stacked_on_parents(
+    mut row: PullRequestRowView,
+    pull_request: &NormalizedPullRequest,
+    siblings: &[NormalizedPullRequest],
+    viewer: Option<&str>,
+) -> PullRequestRowView {
+    let parents: Vec<String> = pull_request
+        .display
+        .base_branch
+        .as_deref()
+        .into_iter()
+        .flat_map(|base| {
+            siblings.iter().filter(move |parent| {
+                parent.id != pull_request.id
+                    && parent.state == PrQueryState::Open
+                    && parent.display.head_branch.as_deref() == Some(base)
+            })
+        })
+        .filter_map(|parent| parent.author.as_deref())
+        .map(str::to_lowercase)
+        .collect();
+    row.viewer.stacked_on = viewer.is_some_and(|viewer| parents.contains(&viewer.to_lowercase()));
+    row.facts.stacked_on = parents;
+    row
 }
 
 fn linked_row(
@@ -774,10 +800,19 @@ impl RepositoryPullRequestsModel {
         Some((self.gate.current(), repository.connection_id.clone()))
     }
 
-    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Option<Vec<String>> {
-        let skipped = self.views.apply(loaded);
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) {
+        let repository_id = match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                view.rows.first().map(|row| row.facts.repository_id.as_str())
+            }
+            _ => None,
+        };
+        let open = self
+            .repository
+            .as_ref()
+            .map(|repository| OpenRepository { full_path: &repository.full_path, repository_id });
+        self.views.apply(loaded, open.as_ref());
         self.refresh_counts();
-        skipped
     }
 
     pub fn generation(&self) -> u64 {
@@ -970,7 +1005,10 @@ impl RepositoryPullRequestsModel {
         let rows = page
             .items
             .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
+            .map(|item| {
+                linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
+                    .map(|row| stacked_on_parents(row, item, &page.items, viewer))
+            })
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         let mut fresh = Vec::new();
@@ -1071,7 +1109,7 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = None;
             self.state_views.clear();
             self.clear_preview();
-            self.views.apply(None);
+            self.views.apply(None, None);
         }
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
@@ -1177,6 +1215,7 @@ impl RepositoryPullRequestsModel {
             .iter()
             .map(|item| {
                 linked_row(item, &linked.repository, viewer, &scope, &origin, kind, now_seconds)
+                    .map(|row| stacked_on_parents(row, item, &linked.page.items, viewer))
             })
             .collect::<Result<Vec<_>>>()?;
         Ok(LinkedView {
@@ -1325,7 +1364,10 @@ impl RepositoryPullRequestsModel {
         let kind = self.provider_kinds.get(&repository.connection_id).copied();
         let rows = fresh
             .iter()
-            .map(|item| linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds))
+            .map(|item| {
+                linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
+                    .map(|row| stacked_on_parents(row, item, &page.items, viewer))
+            })
             .collect::<Result<Vec<_>>>()?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);

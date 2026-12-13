@@ -150,7 +150,7 @@ fn main() {
         .with_bus(bus)
         .with_remote(Arc::clone(&remote))
         .with_issues(Arc::clone(&store))
-        .with_providers(Arc::clone(&environment), Arc::clone(&cache))
+        .with_providers(Arc::clone(&environment), Arc::clone(&cache), data_dir.clone())
         .with_dependency_insights(Arc::clone(&store), data_dir.clone())
         .with_preview(Arc::clone(&store), data_dir.clone());
     let managed_backend = match ManagedBackend::new(

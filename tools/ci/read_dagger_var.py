@@ -89,7 +89,7 @@ def read_variable(name, files):
                 candidate = candidate[1:-1]
             if not candidate or any(character.isspace() for character in candidate):
                 return INVALID
-            if name in {'GATE_CARGO_JOBS', 'GATE_LANES'} and re.fullmatch(r'[1-9][0-9]*', candidate) is None:
+            if name in {'GATE_CARGO_JOBS', 'GATE_LANES', 'GATE_VERIFY_MINUTES'} and re.fullmatch(r'[1-9][0-9]*', candidate) is None:
                 return INVALID
             value = candidate
     return value

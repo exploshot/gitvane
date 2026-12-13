@@ -241,6 +241,10 @@ pub(crate) fn ledger_for(source: CredentialSource) -> Result<Arc<RateLimitLedger
     }
 }
 
+pub fn process_ledger() -> Result<Arc<RateLimitLedger>> {
+    ledger_for(CredentialSource::Stored)
+}
+
 fn ledger_key(scope: &AccountScope, resource: &str) -> String {
     format!("{}|{resource}", scope.id())
 }
@@ -443,6 +447,17 @@ impl RateLimitLedger {
             .get(&ledger_key(scope, resource))
             .and_then(|state| state.reserve_until)
             .filter(|reset| *reset > now.epoch_seconds()))
+    }
+
+    pub fn longest_retry_in_seconds(&self, now: &Timestamp) -> Result<Option<u64>> {
+        let accounts = self.locked()?;
+        Ok(accounts
+            .values()
+            .filter_map(|state| state.limited_until.as_ref())
+            .map(|until| until.seconds_since_epoch().saturating_sub(now.seconds_since_epoch()))
+            .filter(|seconds| *seconds > 0)
+            .map(|seconds| seconds.min(MAX_RETRY_AFTER_SECONDS))
+            .max())
     }
 
     pub fn verdict_key(&self, key: &str, now: &Timestamp) -> Result<RateLimitVerdict> {

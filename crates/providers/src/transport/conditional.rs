@@ -194,16 +194,16 @@ pub enum ConditionalOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConditionalFetch<T> {
-    NotModified,
-    Fresh { value: T, validator: Option<String> },
+    NotModified { server_at: Option<i64> },
+    Fresh { value: T, validator: Option<String>, server_at: Option<i64> },
 }
 
 impl<T> ConditionalFetch<T> {
     pub fn try_map<U>(self, convert: impl FnOnce(T) -> Result<U>) -> Result<ConditionalFetch<U>> {
         match self {
-            Self::NotModified => Ok(ConditionalFetch::NotModified),
-            Self::Fresh { value, validator } => {
-                Ok(ConditionalFetch::Fresh { value: convert(value)?, validator })
+            Self::NotModified { server_at } => Ok(ConditionalFetch::NotModified { server_at }),
+            Self::Fresh { value, validator, server_at } => {
+                Ok(ConditionalFetch::Fresh { value: convert(value)?, validator, server_at })
             }
         }
     }

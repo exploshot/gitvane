@@ -225,7 +225,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('? VERIFY_LANE_NAMES', verify)
         self.assertIn('CARGO_LANE_NAMES', verify)
         for name in ['muslClippy', 'muslDaemonTests', 'repositoryLeaseTests']:
-            self.assertIn('cargoJobs: number = -1', self.method(source, name))
+            self.assertIn('cargoJobs: number = 0', self.method(source, name))
 
     def test_make_and_docs_expose_positive_shared_engine_overrides(self):
         make = MAKEFILE.read_text()
@@ -245,7 +245,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         rust_source = re.search(r'^const RUST_SOURCE = \[(.*?)\]$', source, re.MULTILINE)
         self.assertIsNotNone(rust_source)
         mounted = set(re.findall(r"'([^']+)'", rust_source.group(1)))
-        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
+        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', 'ci/src/verify-lanes.ts', 'Makefile',
                   'tools/ci/tests/test_resource_sizing_wiring.py']
         checked = 0
         for path in inputs:
@@ -295,7 +295,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         precompile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])"
         lease_compile = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])"
         discovery = ".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST"
-        execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs)'
+        execution = 'this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs, timeoutMs)'
         self.assertEqual(verify.count(precompile), 1)
         self.assertEqual(verify.count(lease_compile), 1)
         self.assertLess(verify.index(precompile), verify.index(lease_compile))

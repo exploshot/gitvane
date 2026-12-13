@@ -242,7 +242,9 @@ pub const JOB_TAKING_OFFLINE: &str = "Taking pull requests offline";
 pub const JOB_RELEASING_OFFLINE: &str = "Releasing offline copies";
 pub const TAKE_OFFLINE_FAILED: &str = "Could not take pull requests offline";
 pub const OFFLINE_PULL_REQUEST_FAILED: &str = "Could not take a pull request offline";
+pub const OFFLINE_BUDGET_ENFORCEMENT_FAILED: &str = "Could not enforce the offline snapshot budget";
 pub const OFFLINE_THREAD_MIRROR_FAILED: &str = "Could not mirror pull request threads";
+pub const OFFLINE_SYNC_FELL_BACK: &str = "Pull request sync fell back to the direct provider";
 pub const RELEASE_OFFLINE_FAILED: &str = "Could not release offline copies";
 pub const MULTIPLAN_CREATE_FAILED: &str = "Could not create the multiplan";
 

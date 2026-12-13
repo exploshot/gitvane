@@ -65,7 +65,7 @@ impl DashboardWatches {
 }
 
 impl Inner {
-    fn desired(&self, held: &BTreeMap<String, Held>) -> BTreeSet<String> {
+    fn desired(&self, state: &State) -> BTreeSet<String> {
         if !*self.shown.borrow() {
             return BTreeSet::new();
         }
@@ -75,7 +75,9 @@ impl Inner {
                 .iter()
                 .filter(|row| match row.state.phase() {
                     RowPhase::Ready | RowPhase::Stale => true,
-                    RowPhase::Loading => held.contains_key(row.path()),
+                    RowPhase::Loading => {
+                        state.held.contains_key(row.path()) || state.failed.contains_key(row.path())
+                    }
                     _ => false,
                 })
                 .take(DASHBOARD_WATCH_LIMIT)
@@ -86,7 +88,7 @@ impl Inner {
 
     async fn reconcile(&self) {
         let mut state = self.state.lock().await;
-        let desired = self.desired(&state.held);
+        let desired = self.desired(&state);
         let generation = self.service.with_snapshot(|snapshot| snapshot.generation);
         let released: Vec<String> =
             state.held.keys().filter(|path| !desired.contains(*path)).cloned().collect();

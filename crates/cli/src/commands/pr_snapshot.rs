@@ -1,7 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gitvane_core::cli_provider::LinkedAccount;
 use gitvane_core::pull_request_snapshots::{SnapshotServiceTarget, execute_snapshot_operation};
 use providers::transport::SpendCaller;
 use shared_errors::Error;
@@ -23,7 +22,7 @@ const UNPIN_COMMAND: &str = "pr.cache.unpin";
 const SNAPSHOT_COMMAND: &str = "pr.cache.ls";
 const USAGE_COMMAND: &str = "pr.cache.usage";
 const EVICT_COMMAND: &str = "pr.cache.evict";
-const SNAPSHOT_SYNC_COMMAND: &str = "pr.sync";
+const SNAPSHOT_SYNC_COMMAND: &str = "pr.cache.sync";
 const OUTBOX_LIST_COMMAND: &str = "pr.outbox-list";
 const THREAD_OPEN_COMMAND: &str = "pr.thread-open";
 const THREAD_POST_BACK_COMMAND: &str = "pr.thread-post-back";
@@ -39,6 +38,8 @@ const OFFLINE_PARTIAL: &str = "partial";
 const PINNED_LABEL: &str = "pinned";
 const CACHED_LABEL: &str = "cached";
 const MISSING_VALUE: &str = "-";
+const EVICTED_SUFFIX: &str = "evicted";
+const SANDBOXES_REMOVED_LABEL: &str = "review sandboxes removed";
 
 fn manifest_text(status: &PullRequestSnapshotStatus) -> String {
     let manifest = &status.manifest;
@@ -132,8 +133,8 @@ fn sync_text(report: &SnapshotSyncReport) -> String {
 
 fn eviction_text(report: &SnapshotEvictionReport) -> String {
     let mut text: String =
-        report.numbers.iter().map(|number| format!("#{number} evicted\n")).collect();
-    text.push_str(&format!("review sandboxes removed {}\n", report.repositories));
+        report.numbers.iter().map(|number| format!("#{number} {EVICTED_SUFFIX}\n")).collect();
+    text.push_str(&format!("{SANDBOXES_REMOVED_LABEL} {}\n", report.repositories));
     text
 }
 

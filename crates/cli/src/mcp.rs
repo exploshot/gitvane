@@ -154,6 +154,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.cache.pin",
     "pr.cache.unpin",
     "pr.cache.evict",
+    "pr.cache.sync",
     "pr.outbox-flush",
     "pr.outbox-retry",
     "pr.outbox-discard",

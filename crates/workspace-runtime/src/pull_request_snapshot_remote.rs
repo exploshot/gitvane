@@ -101,7 +101,7 @@ pub struct SnapshotEvictionReport {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct PullRequestSnapshotUsage {
     pub store_bytes: u64,
     pub sandbox_bytes: Option<u64>,

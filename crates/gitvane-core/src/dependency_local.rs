@@ -393,11 +393,7 @@ where
 {
     let typed = DependencyRevision::try_new(revision.to_owned())?;
     match fetch_dependency_inventory(read, typed, ecosystems.to_vec()).await? {
-        DependencyInventoryOutcome::Ready(read) => match read.incomplete {
-            Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
-            Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
-            None => Ok(read),
-        },
+        DependencyInventoryOutcome::Ready(read) => Ok(read),
         DependencyInventoryOutcome::Unavailable { reason } => {
             Err(unavailable(reason, repository, revision))
         }

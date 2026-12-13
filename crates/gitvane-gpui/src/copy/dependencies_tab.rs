@@ -284,5 +284,8 @@ pub fn dependency_notice_line(notice: &shared_types::DependencyNotice) -> String
         shared_types::DependencyNotice::UnreadableLockfile { manifest, lockfile, detail } => {
             format!("{manifest} was read without {lockfile}, which could not be parsed: {detail}")
         }
+        shared_types::DependencyNotice::UnreadableManifest { manifest, detail } => {
+            format!("{manifest} was skipped: {detail}")
+        }
     }
 }

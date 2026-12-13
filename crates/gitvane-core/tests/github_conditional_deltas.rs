@@ -32,6 +32,7 @@ const GRAPHQL_DATE: &str = "Fri, 11 Dec 2026 12:00:00 GMT";
 const GRAPHQL_DATE_SECONDS: i64 = 1_796_990_400;
 const SERVER_DATE: &str = "Thu, 01 Jan 1970 00:01:40 GMT";
 const SERVER_DATE_SECONDS: i64 = 100;
+const MALFORMED_DATE: &str = "not a date";
 const RUNS_AND_STATUSES_VALIDATORS: &str = "\"runs-v1\"\n\"statuses-v1\"";
 
 struct RoutedTransport {

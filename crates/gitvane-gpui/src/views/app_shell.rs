@@ -426,11 +426,8 @@ impl AppShell {
         if let Some(remote) = runtime.remote() {
             self.watch_remote_health(remote.subscribe_repository_events(), cx);
         }
-        match runtime.subscribe_sync_events() {
-            Ok(events) => self.watch_sync_faults(events, cx),
-            Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push_error(copy::SYNC_FAULT_WATCH_FAILED, &error, cx)
-            }),
+        if let Some(events) = runtime.subscribe_sync_events() {
+            self.watch_sync_faults(events, cx);
         }
         self.repository_runtime = Some(runtime);
         self

@@ -1533,8 +1533,8 @@ impl RepositoryRuntime {
         Ok(())
     }
 
-    pub fn subscribe_sync_events(&self) -> Result<broadcast::Receiver<SyncEvent>> {
-        Ok(self.providers()?.sync.subscribe())
+    pub fn subscribe_sync_events(&self) -> Option<broadcast::Receiver<SyncEvent>> {
+        self.providers.as_ref().map(|providers| providers.sync.subscribe())
     }
 
     pub fn open_review_keys(&self) -> Result<HashSet<PullRequestSnapshotKey>> {

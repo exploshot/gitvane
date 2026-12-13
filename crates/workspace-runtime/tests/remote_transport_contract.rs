@@ -527,6 +527,7 @@ fn pull_request_snapshot_operations_round_trip_with_repository_permissions() {
             PullRequestSnapshotResult::Synced(SnapshotSyncReport {
                 synced: Vec::new(),
                 failed: vec![SnapshotSyncFailure { number: 7, reason: "closed".to_owned() }],
+                budget_failed: Vec::new(),
                 mirror_failed: Vec::new(),
                 fallback: Vec::new(),
             }),

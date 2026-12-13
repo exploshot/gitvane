@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,7 +46,7 @@ use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
-use crate::snapshot_quota::{offline_quota_bytes, pinned_review_keys};
+use crate::snapshot_quota::{enforce_snapshot_budget, offline_quota_bytes, pinned_review_keys};
 use crate::stack_submission::SubmissionConnection;
 use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 
@@ -69,6 +70,7 @@ pub async fn snapshot_key(
 
 pub struct SyncedSnapshot {
     pub status: PullRequestSnapshotStatus,
+    pub budget_failure: Option<Error>,
     pub fallback_reason: Option<Error>,
     pub mirror_failure: Option<Error>,
 }
@@ -81,6 +83,7 @@ pub struct SnapshotServiceTarget {
     pub scheduler: GitScheduler,
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
+    pub open_reviews: HashSet<PullRequestSnapshotKey>,
 }
 
 pub async fn execute_snapshot_operation(
@@ -252,10 +255,16 @@ pub async fn sync_snapshots(
             &target.store,
             Arc::clone(&connection),
             PullRequestSnapshotKey { provider_repository_id: repository_id.clone(), number },
+            &target.open_reviews,
         )
         .await;
         match synced {
             Ok(synced) => {
+                if let Some(error) = synced.budget_failure {
+                    report
+                        .budget_failed
+                        .push(SnapshotSyncFailure { number, reason: error.to_string() });
+                }
                 if let Some(error) = synced.fallback_reason {
                     report.fallback.push(SnapshotSyncFailure { number, reason: error.to_string() });
                 }
@@ -397,6 +406,7 @@ async fn sync_pull_request_impl(
     store: &Arc<store::SqlStore>,
     connection: Arc<dyn SubmissionConnection>,
     key: PullRequestSnapshotKey,
+    open_reviews: &HashSet<PullRequestSnapshotKey>,
 ) -> Result<SyncedSnapshot, Error> {
     let resolved = resolve_key(store, &key).await?;
     let now = SystemClock.unix_seconds()?;
@@ -414,10 +424,15 @@ async fn sync_pull_request_impl(
         None,
     )
     .await?;
+    let mirror_failure = direct.take_mirror_failure().await;
+    let mut open = open_reviews.clone();
+    open.insert(key);
+    let budget_failure = enforce_snapshot_budget(store, app_data_dir, &open).await.err();
     Ok(SyncedSnapshot {
         status,
+        budget_failure,
         fallback_reason: source.take_fallback_reason().await,
-        mirror_failure: direct.take_mirror_failure().await,
+        mirror_failure,
     })
 }
 
@@ -426,6 +441,7 @@ pub struct ProviderOfflineSyncer {
     pub app_data_dir: PathBuf,
     pub store: Arc<store::SqlStore>,
     pub provider: Arc<ProviderService>,
+    pub open_reviews: HashSet<PullRequestSnapshotKey>,
 }
 
 impl OfflineSyncer for ProviderOfflineSyncer {
@@ -443,10 +459,12 @@ impl OfflineSyncer for ProviderOfflineSyncer {
                 &self.store,
                 connection,
                 key,
+                &self.open_reviews,
             )
             .await?;
             Ok(OfflineSync {
                 status: synced.status,
+                budget_failure: synced.budget_failure,
                 fallback_reason: synced.fallback_reason,
                 mirror_failure: synced.mirror_failure,
             })
@@ -587,7 +605,7 @@ impl AdapterSnapshotSource {
             let root = git_engine::ManagedReviewRoot::open(&app_data_dir)?;
             let control = git_engine::ManagedReviewControl::new()
                 .with_protected(protected)
-                .with_sandbox_quota(quota_bytes);
+                .with_sandbox_quota(quota_bytes.max(git_engine::managed_review::MAX_SANDBOX_BYTES));
             let lease = git_engine::ensure_managed_review_repository(
                 &root,
                 &request,

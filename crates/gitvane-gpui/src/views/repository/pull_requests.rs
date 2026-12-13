@@ -286,6 +286,9 @@ impl RepositoryView {
                 for error in &report.failed {
                     view.report_operation_error(copy::OFFLINE_PULL_REQUEST_FAILED, error, cx);
                 }
+                for error in &report.budget_failed {
+                    view.report_operation_error(copy::OFFLINE_BUDGET_ENFORCEMENT_FAILED, error, cx);
+                }
                 for error in &report.mirror_failed {
                     view.report_operation_error(copy::OFFLINE_THREAD_MIRROR_FAILED, error, cx);
                 }

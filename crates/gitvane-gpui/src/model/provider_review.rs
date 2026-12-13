@@ -863,7 +863,6 @@ impl ProviderReviewModel {
             .iter_mut()
             .filter(|check| check.job_id.as_deref() == Some(job_id))
             .for_each(|check| check.state = ReviewCheckState::Running);
-        self.row = self.build_pull_request_row();
     }
 
     pub fn end_rerun(&mut self, job_id: &str, delivered: bool) {

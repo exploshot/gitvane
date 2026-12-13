@@ -643,6 +643,9 @@ pub enum Error {
     #[error("pull request snapshots use {used_bytes} bytes, over the {budget_bytes} byte budget")]
     SnapshotBudgetExceeded { used_bytes: u64, budget_bytes: u64 },
 
+    #[error("pull request #{number} is pinned and cannot be evicted; unpin it first")]
+    SnapshotPinned { number: u64 },
+
     #[error("outbox idempotency key already enqueued: {idempotency_key}")]
     OutboxDuplicateIdempotencyKey { idempotency_key: String },
 

@@ -46,7 +46,10 @@ use crate::provider_commands::repository_identity_from_parts;
 use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
-use crate::snapshot_quota::{enforce_snapshot_budget, offline_quota_bytes, pinned_review_keys};
+use crate::snapshot_quota::{
+    enforce_snapshot_budget, evict_snapshot, eviction_report, offline_quota_bytes,
+    pinned_review_keys, pull_request_snapshot_usage, total_snapshot_usage,
+};
 use crate::stack_submission::SubmissionConnection;
 use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 
@@ -123,6 +126,32 @@ pub async fn execute_snapshot_operation(
             read_pull_request_snapshot(&target.store, key)
                 .await
                 .map(PullRequestSnapshotResult::Snapshot)
+        }
+        PullRequestSnapshotOperation::Evict { number: Some(number) } => {
+            let key = snapshot_key(linked, &target.store, number).await?;
+            evict_snapshot(&target.store, &target.app_data_dir, key)
+                .await
+                .map(PullRequestSnapshotResult::Evicted)
+        }
+        PullRequestSnapshotOperation::Evict { number: None } => {
+            enforce_snapshot_budget(&target.store, &target.app_data_dir, &target.open_reviews)
+                .await
+                .map(|eviction| PullRequestSnapshotResult::Evicted(eviction_report(&eviction)))
+        }
+        PullRequestSnapshotOperation::Usage { number: Some(number) } => {
+            let key = snapshot_key(linked, &target.store, number).await?;
+            pull_request_snapshot_usage(&target.store, target.app_data_dir.clone(), key)
+                .await?
+                .map(PullRequestSnapshotResult::Usage)
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+                    detail: SNAPSHOT_RECORD_NOT_CACHED.to_owned(),
+                })
+        }
+        PullRequestSnapshotOperation::Usage { number: None } => {
+            total_snapshot_usage(&target.store, &target.app_data_dir)
+                .await
+                .map(PullRequestSnapshotResult::Usage)
         }
         PullRequestSnapshotOperation::OutboxRetry { pull_request_id, idempotency_key } => {
             transition_repository_outbox(

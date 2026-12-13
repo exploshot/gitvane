@@ -3,6 +3,9 @@ use std::path::PathBuf;
 
 use shared_errors::Error;
 use shared_types::pull_request_snapshot::{PullRequestSnapshotKey, PullRequestSnapshotManifest};
+use workspace_runtime::pull_request_snapshot_remote::{
+    PullRequestSnapshotUsage, SnapshotEvictionReport,
+};
 
 const ACCOUNT_NOT_CACHED: &str = "Pinned snapshot provider account is not present in the cache";
 const REPOSITORY_NOT_CACHED: &str =
@@ -10,13 +13,8 @@ const REPOSITORY_NOT_CACHED: &str =
 const ACCOUNT_TABLE: &str = "provider_account";
 const REPOSITORY_TABLE: &str = "provider_repository";
 const SHARING_MISSING: &str = "snapshot repository is missing from the sharing count";
+const SNAPSHOT_NOT_CACHED: &str = "pull request snapshot is not cached";
 const PLANNED_SNAPSHOT_MISSING: &str = "planned eviction is missing from the footprints";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub struct PullRequestSnapshotUsage {
-    pub store_bytes: u64,
-    pub sandbox_bytes: Option<u64>,
-}
 
 async fn managed_key(
     store: &store::SqlStore,
@@ -184,12 +182,16 @@ pub async fn enforce_snapshot_budget(
     enforce_with_budget(store, app_data_dir, open, offline_quota_bytes(store)?).await
 }
 
-pub async fn enforce_with_budget(
+struct CollectedFootprints {
+    footprints: Vec<SnapshotFootprint>,
+    sandboxes: BTreeMap<git_engine::ManagedReviewKey, u64>,
+    unresolved: Option<Error>,
+}
+
+async fn collect_footprints(
     store: &store::SqlStore,
     app_data_dir: &std::path::Path,
-    open: &HashSet<PullRequestSnapshotKey>,
-    budget_bytes: u64,
-) -> Result<SnapshotEviction, Error> {
+) -> Result<CollectedFootprints, Error> {
     let mut footprints = Vec::new();
     let mut sandboxes = BTreeMap::new();
     let mut unresolved: Option<Error> = None;
@@ -215,6 +217,17 @@ pub async fn enforce_with_budget(
             opened_at: manifest.opened_at,
         });
     }
+    Ok(CollectedFootprints { footprints, sandboxes, unresolved })
+}
+
+pub async fn enforce_with_budget(
+    store: &store::SqlStore,
+    app_data_dir: &std::path::Path,
+    open: &HashSet<PullRequestSnapshotKey>,
+    budget_bytes: u64,
+) -> Result<SnapshotEviction, Error> {
+    let CollectedFootprints { footprints, sandboxes, unresolved } =
+        collect_footprints(store, app_data_dir).await?;
     let planned = plan_eviction(&footprints, &sandboxes, open, budget_bytes)?;
     let eviction =
         apply_eviction(store, app_data_dir, &footprints, &sandboxes, planned, budget_bytes).await?;
@@ -225,6 +238,65 @@ pub async fn enforce_with_budget(
         Some(error) => Err(error),
         None => Ok(eviction),
     }
+}
+
+pub async fn evict_snapshot(
+    store: &store::SqlStore,
+    app_data_dir: &std::path::Path,
+    key: PullRequestSnapshotKey,
+) -> Result<SnapshotEvictionReport, Error> {
+    let CollectedFootprints { footprints, sandboxes, .. } =
+        collect_footprints(store, app_data_dir).await?;
+    let target = footprints.iter().find(|footprint| footprint.key == key).ok_or_else(|| {
+        Error::RecordNotFound {
+            table: store::PULL_REQUEST_SNAPSHOT_TABLE,
+            detail: SNAPSHOT_NOT_CACHED.to_owned(),
+        }
+    })?;
+    if target.pinned {
+        return Err(Error::SnapshotPinned { number: key.number });
+    }
+    let shared = footprints
+        .iter()
+        .any(|footprint| footprint.key != key && footprint.repository == target.repository);
+    let planned = SnapshotEviction {
+        snapshots: vec![key],
+        repositories: if shared { Vec::new() } else { vec![target.repository.clone()] },
+        remaining_bytes: 0,
+    };
+    let applied =
+        apply_eviction(store, app_data_dir, &footprints, &sandboxes, planned, u64::MAX).await?;
+    Ok(eviction_report(&applied))
+}
+
+pub fn eviction_report(eviction: &SnapshotEviction) -> SnapshotEvictionReport {
+    SnapshotEvictionReport {
+        numbers: eviction.snapshots.iter().map(|key| key.number).collect(),
+        repositories: eviction.repositories.len(),
+    }
+}
+
+pub async fn total_snapshot_usage(
+    store: &store::SqlStore,
+    app_data_dir: &std::path::Path,
+) -> Result<PullRequestSnapshotUsage, Error> {
+    let CollectedFootprints { footprints, sandboxes, unresolved } =
+        collect_footprints(store, app_data_dir).await?;
+    if let Some(error) = unresolved {
+        return Err(error);
+    }
+    let mut store_bytes = 0u64;
+    for footprint in &footprints {
+        store_bytes = charge(store_bytes, footprint.body_bytes, u64::MAX)?;
+    }
+    let mut sandbox_total = 0u64;
+    for bytes in sandboxes.values() {
+        sandbox_total = charge(sandbox_total, *bytes, u64::MAX)?;
+    }
+    Ok(PullRequestSnapshotUsage {
+        store_bytes,
+        sandbox_bytes: (!sandboxes.is_empty()).then_some(sandbox_total),
+    })
 }
 
 pub async fn apply_eviction(

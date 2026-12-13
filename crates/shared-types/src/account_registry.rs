@@ -118,6 +118,14 @@ pub enum AccountToolKind {
     Codex,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoginEmail {
+    Known(String),
+    Absent,
+    Unreadable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "lane", rename_all = "snake_case")]
 pub enum AccountCredentialReference {

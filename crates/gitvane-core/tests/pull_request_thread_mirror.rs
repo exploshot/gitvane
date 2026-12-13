@@ -126,7 +126,7 @@ async fn seeded_store(
         full_path: FULL_PATH.to_owned(),
     };
     let key = PullRequestSnapshotKey {
-        provider_repository_id: format!("{:?}", repository.id),
+        provider_repository_id: repository.id.as_str().to_owned(),
         number: NUMBER,
     };
     sql.upsert_provider_repository(repository).await.unwrap();

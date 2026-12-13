@@ -102,6 +102,7 @@ pub fn shortcuts_modal(
                         }),
                     )
                 }))
-                .children(fixed),
+                .children(fixed)
+                .children(hints),
         )
 }

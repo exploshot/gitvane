@@ -48,7 +48,7 @@ use crate::model::{
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, sync_outcome, thread_slot,
 };
-use crate::model::{ReviewAvailability, CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
+use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability};
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
     hovercard_host, keyed_hover, preview_runtime_hovercard,

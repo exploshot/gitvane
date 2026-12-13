@@ -55,8 +55,9 @@ use crate::shortcuts::{
     ReviewPreviousCheckError, ReviewPreviousFile, ReviewPreviousStack, ReviewPreviousThread,
     ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
     ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ShortcutRegistry, ShowAgents,
-    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame,
-    UnstageSelected, ZoomIn, ZoomOut, ZoomReset, rebind_keys,
+    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    rebind_keys,
 };
 use crate::theme;
 use crate::views::{

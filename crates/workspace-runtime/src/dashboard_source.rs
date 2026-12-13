@@ -90,7 +90,11 @@ impl StatusMemo {
 
     fn retain(&self, paths: &HashSet<&str>) -> Result<()> {
         let mut state = self.locked()?;
+        let tracked = state.generations.len();
         state.generations.retain(|path, _| paths.contains(path.as_str()));
+        if state.generations.len() != tracked {
+            state.epoch += 1;
+        }
         state.entries.retain(|path, _| paths.contains(path.as_str()));
         Ok(())
     }

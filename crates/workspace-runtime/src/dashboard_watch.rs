@@ -93,8 +93,12 @@ impl Inner {
         for path in released {
             state.held.remove(&path);
         }
-        state.failed.retain(|path, _| desired.contains(path));
-        let mut new_failure = None;
+        let abandoned: Vec<String> =
+            state.failed.keys().filter(|path| !desired.contains(*path)).cloned().collect();
+        for path in abandoned {
+            state.failed.remove(&path);
+            self.service.clear_watch_failure(&path);
+        }
         for path in desired {
             let retried = state.failed.get(&path).is_some_and(|(failed, _)| *failed == generation);
             if state.held.contains_key(&path) || retried {
@@ -103,20 +107,20 @@ impl Inner {
             match self.acquire(path.clone()).await {
                 Ok(watch) => {
                     state.failed.remove(&path);
+                    self.service.clear_watch_failure(&path);
                     state.held.insert(path, watch);
                 }
                 Err(_) if !Path::new(&path).exists() => {
                     state.held.remove(&path);
+                    state.failed.remove(&path);
+                    self.service.clear_watch_failure(&path);
                 }
                 Err(error) => {
                     let failure = watch_failure(&path, &error);
-                    new_failure.get_or_insert_with(|| failure.clone());
+                    self.service.set_watch_failure(path.clone(), failure.clone());
                     state.failed.insert(path, (generation, failure));
                 }
             }
-        }
-        if let Some(failure) = new_failure.filter(|_| *self.shown.borrow()) {
-            self.service.set_watch_failure(failure);
         }
     }
 

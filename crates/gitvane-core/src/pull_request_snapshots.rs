@@ -47,9 +47,8 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::ProviderService;
 use crate::review_analysis::{managed_review_identity, managed_review_request};
 use crate::snapshot_quota::{
-    SnapshotEviction, enforce_snapshot_budget, enforce_with_budget, evict_snapshot,
-    eviction_report, offline_quota_bytes, pinned_review_keys, pull_request_snapshot_usage,
-    total_snapshot_usage,
+    enforce_snapshot_budget, enforce_with_budget, evict_snapshot, eviction_report,
+    offline_quota_bytes, pinned_review_keys, pull_request_snapshot_usage, total_snapshot_usage,
 };
 use crate::stack_submission::SubmissionConnection;
 use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};

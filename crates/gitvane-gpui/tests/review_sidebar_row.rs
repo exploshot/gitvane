@@ -4,12 +4,13 @@ use gitvane_core::repository_pull_requests::{
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ProviderReviewModel, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewTarget, control_block,
+    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewTarget, StatusEffect,
+    control_block,
 };
 use pull_request_support::{NOW, pull_request, repository};
 use shared_types::provider::{
     ProviderChangeRequest, ProviderCheck, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
-    ProviderRequestState, ProviderReviewDetail,
+    ProviderRequestState, ProviderReviewDetail, ProviderReviewStatus,
 };
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
@@ -20,6 +21,7 @@ mod pull_request_support;
 const NUMBER: i32 = 7;
 const FAILED_CHECKS: i64 = 2;
 const ASSIGNEE: &str = "assignee";
+const HEAD: &str = "head";
 const NEXT_CURSOR: &str = "next-checks-page";
 
 fn listed_row() -> PullRequestRowView {
@@ -63,7 +65,7 @@ fn failed_check(index: i64) -> ProviderCheck {
         job_id: Some(format!("job-{index}")),
         status: "completed".to_owned(),
         conclusion: Some("failure".to_owned()),
-        head_oid: "head".to_owned(),
+        head_oid: HEAD.to_owned(),
         web_url: None,
         started_at: None,
         completed_at: None,
@@ -86,7 +88,7 @@ fn review_detail(row: &PullRequestRowView) -> ProviderReviewDetail {
             author: "octo".to_owned(),
             source_branch: "feature".to_owned(),
             target_branch: "main".to_owned(),
-            head_oid: "head".to_owned(),
+            head_oid: HEAD.to_owned(),
             base_oid: None,
             changed_files: None,
             commit_count: None,
@@ -100,19 +102,37 @@ fn review_detail(row: &PullRequestRowView) -> ProviderReviewDetail {
             pending_review: None,
             next_cursor: None,
         },
-        checks: ProviderCheckPage {
-            items: (0..FAILED_CHECKS).map(failed_check).collect(),
-            next_cursor: None,
-            diagnostics: Vec::new(),
-        },
-        statuses: ProviderCheckPage {
-            items: Vec::new(),
-            next_cursor: None,
-            diagnostics: Vec::new(),
-        },
+        checks: check_page(Vec::new(), None),
+        statuses: check_page(Vec::new(), None),
         actions: Vec::new(),
         diagnostics: Vec::new(),
     }
+}
+
+fn check_page(items: Vec<ProviderCheck>, next_cursor: Option<String>) -> ProviderCheckPage {
+    ProviderCheckPage { items, next_cursor, diagnostics: Vec::new() }
+}
+
+fn status(checks: ProviderCheckPage) -> ProviderReviewStatus {
+    ProviderReviewStatus {
+        head_oid: HEAD.to_owned(),
+        checks,
+        statuses: check_page(Vec::new(), None),
+        actions: Vec::new(),
+        diagnostics: Vec::new(),
+    }
+}
+
+fn opened(
+    target: ReviewTarget,
+    listed: &PullRequestRowView,
+    checks: ProviderCheckPage,
+) -> ProviderReviewModel {
+    let mut review = ProviderReviewModel::new(target);
+    let generation = review.begin();
+    review.apply(generation, review_detail(listed)).expect("review applies");
+    assert_eq!(review.apply_status(generation, status(checks)), StatusEffect::Applied);
+    review
 }
 
 #[test]
@@ -121,9 +141,8 @@ fn open_review_sidebar_row_matches_the_listed_row() {
     let unlisted = ReviewTarget { source: None, ..ReviewTarget::from_row(&listed) };
     let bar = PullRequestBarView::default();
     for (target, listed_facts) in [(ReviewTarget::from_row(&listed), true), (unlisted, false)] {
-        let mut review = ProviderReviewModel::new(target);
-        let generation = review.begin();
-        review.apply(generation, review_detail(&listed)).expect("review applies");
+        let failed = check_page((0..FAILED_CHECKS).map(failed_check).collect(), None);
+        let review = opened(target, &listed, failed);
         let sidebar = review.pull_request_row().expect("sidebar row");
         assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
         assert!(sidebar.detail.checks.is_some());
@@ -139,17 +158,15 @@ fn open_review_sidebar_row_matches_the_listed_row() {
             assert_eq!(sidebar.facts, listed.facts);
         }
     }
-    let mut partial = ProviderReviewModel::new(ReviewTarget::from_row(&listed));
-    let generation = partial.begin();
-    let mut detail = review_detail(&listed);
-    detail.checks = ProviderCheckPage {
-        items: Vec::new(),
-        next_cursor: Some(NEXT_CURSOR.to_owned()),
-        diagnostics: Vec::new(),
-    };
-    partial.apply(generation, detail).expect("review applies");
+    let partial = opened(
+        ReviewTarget::from_row(&listed),
+        &listed,
+        check_page(Vec::new(), Some(NEXT_CURSOR.to_owned())),
+    );
     let sidebar = partial.pull_request_row().expect("sidebar row");
-    assert_eq!(sidebar.detail.failed_checks, listed.detail.failed_checks);
+    assert_eq!(sidebar.detail.failed_checks, Some(FAILED_CHECKS));
+    assert_eq!(sidebar.detail.checks, listed.detail.checks);
+    assert_eq!(sidebar.detail.ci, listed.detail.ci);
     assert_eq!(
         control_block(PullRequestControl::Merge, &sidebar, &bar),
         Some(copy::PR_ACTION_CHECKS_FAILING)

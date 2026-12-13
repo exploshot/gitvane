@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -52,10 +52,70 @@ impl SnapshotPriority {
     }
 }
 
-#[derive(Default)]
+struct CommitsLookup {
+    from: Option<String>,
+    head_oid: String,
+    base_oid: Option<String>,
+    fetched: Option<SnapshotDelta<CommitNode>>,
+}
+
+impl CommitsLookup {
+    async fn request(&self, source: &dyn DeltaSource) -> Result<SnapshotDelta<CommitNode>, Error> {
+        let base_oid = self.base_oid.clone().ok_or_else(missing_base)?;
+        source.commits_since(self.from.clone(), self.head_oid.clone(), base_oid).await
+    }
+
+    async fn descends(&mut self, source: &dyn DeltaSource) -> Result<bool, Error> {
+        let delta = match self.fetched.take() {
+            Some(delta) => delta,
+            None => self.request(source).await?,
+        };
+        let descends = !delta.replace;
+        self.fetched = Some(delta);
+        Ok(descends)
+    }
+
+    async fn take(&mut self, source: &dyn DeltaSource) -> Result<SnapshotDelta<CommitNode>, Error> {
+        match self.fetched.take() {
+            Some(delta) => Ok(delta),
+            None => self.request(source).await,
+        }
+    }
+}
+
 struct FilesWalk {
     visited: HashSet<String>,
     seen: HashSet<String>,
+    stored: HashMap<String, Option<String>>,
+    commits: CommitsLookup,
+}
+
+impl FilesWalk {
+    fn new(commits: CommitsLookup) -> Self {
+        Self { visited: HashSet::new(), seen: HashSet::new(), stored: HashMap::new(), commits }
+    }
+
+    fn remember_stored(&mut self, files: Vec<ProviderChangedFile>) {
+        if files.iter().any(|file| file.blob_oid.is_some()) {
+            self.stored = files.into_iter().map(|file| (file.path, file.blob_oid)).collect();
+        }
+    }
+
+    fn unchanged(&self, upsert: &SnapshotUpsert<ProviderChangedFile>) -> bool {
+        upsert.provider_version.as_ref().is_some_and(|version| {
+            self.stored.get(&upsert.id).and_then(Option::as_ref) == Some(version)
+        })
+    }
+
+    fn skip_unchanged(&mut self, delta: &mut SnapshotDelta<ProviderChangedFile>) {
+        delta.replace = false;
+        delta.upserts.retain(|upsert| !self.unchanged(upsert));
+        if delta.mark.cursor.is_none() {
+            delta
+                .deletes
+                .extend(self.stored.keys().filter(|path| !self.seen.contains(*path)).cloned());
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -534,11 +594,12 @@ async fn fetch_files_page(
     source: &dyn DeltaSource,
     manifest: &PullRequestSnapshotManifest,
     page: Option<String>,
-    seen: &mut HashSet<String>,
+    walk: &mut FilesWalk,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<(PullRequestSnapshotManifest, Option<String>), Error> {
     let state = resource_state(manifest, SnapshotResource::FilesAndDiff)?;
-    let delta = source
+    let first = page.is_none();
+    let mut delta = source
         .files_page(
             manifest.head_oid.clone(),
             manifest.base_oid.clone(),
@@ -547,7 +608,13 @@ async fn fetch_files_page(
         )
         .await?;
     let next = delta.mark.cursor.clone();
-    seen.extend(delta.upserts.iter().map(|upsert| upsert.id.clone()));
+    walk.seen.extend(delta.upserts.iter().map(|upsert| upsert.id.clone()));
+    if first && !walk.stored.is_empty() && !walk.commits.descends(source).await? {
+        walk.stored.clear();
+    }
+    if !walk.stored.is_empty() {
+        walk.skip_unchanged(&mut delta);
+    }
     Ok((commit_delta(store, &manifest.key, delta, None, sink).await?, next))
 }
 
@@ -569,7 +636,7 @@ async fn fetch_files_until(
             return Err(Error::Validation { reason: SNAPSHOT_PAGE_LIMIT.to_owned() });
         }
         (manifest, next) =
-            fetch_files_page(store, source, &manifest, Some(cursor), &mut walk.seen, sink).await?;
+            fetch_files_page(store, source, &manifest, Some(cursor), walk, sink).await?;
     }
     Ok((manifest, next))
 }
@@ -644,17 +711,28 @@ pub async fn sync_pull_request_snapshot_reporting(
     report(1)?;
 
     let files = resource_state(&manifest, SnapshotResource::FilesAndDiff)?;
-    let mut walk = FilesWalk::default();
+    let mut walk = FilesWalk::new(CommitsLookup {
+        from: if manifest.base_oid == base_before { commits_from } else { None },
+        head_oid: head_oid.clone(),
+        base_oid: manifest.base_oid.clone(),
+        fetched: None,
+    });
     let first_page = first_files_page(&files, &head_oid);
-    if matches!(first_page, Some(Some(_))) {
-        let stored: Vec<ProviderChangedFile> =
-            store.read_pull_request_snapshot_bodies(key.clone()).await?;
-        walk.seen.extend(stored.into_iter().map(|file| file.path));
+    match &first_page {
+        Some(Some(_)) => {
+            let stored: Vec<ProviderChangedFile> =
+                store.read_pull_request_snapshot_bodies(key.clone()).await?;
+            walk.seen.extend(stored.into_iter().map(|file| file.path));
+        }
+        Some(None) if walk.commits.from.is_some() && walk.commits.base_oid.is_some() => {
+            let stored: Vec<ProviderChangedFile> =
+                store.read_pull_request_snapshot_bodies(key.clone()).await?;
+            walk.remember_stored(stored);
+        }
+        _ => {}
     }
     let (manifest, files_next) = match first_page {
-        Some(page) => {
-            fetch_files_page(store, source, &manifest, page, &mut walk.seen, sink).await?
-        }
+        Some(page) => fetch_files_page(store, source, &manifest, page, &mut walk, sink).await?,
         None => (manifest, None),
     };
     let (manifest, files_next) = fetch_files_until(
@@ -684,9 +762,7 @@ pub async fn sync_pull_request_snapshot_reporting(
 
     let commits = resource_state(&manifest, SnapshotResource::Commits)?;
     if !is_current(&commits, &head_oid) {
-        let base_oid = manifest.base_oid.clone().ok_or_else(missing_base)?;
-        let from = if manifest.base_oid == base_before { commits_from } else { None };
-        let delta = source.commits_since(from, head_oid.clone(), base_oid).await?;
+        let delta = walk.commits.take(source).await?;
         commit_delta(store, key, delta, None, sink).await?;
     }
     let contents = completed(SnapshotResource::FileContents, now);

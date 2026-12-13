@@ -18,10 +18,6 @@ name = "gitvane-gpui"
 path = "src/main.rs"
 
 [[test]]
-name = "startup_identity"
-path = "tests/startup_identity.rs"
-
-[[test]]
 name = "commit_graph"
 path = "tests/commit_graph.rs"
 
@@ -179,7 +175,6 @@ serde_json = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
-team-docs = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt"] }
 tracing = { workspace = true }
 unicode-segmentation = { workspace = true }

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    DESCRIPTOR_LIMIT_RAISE_FAILED, DEVICE_IDENTITY_UNAVAILABLE, LEGACY_STATE_DISCARDED,
-    LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+    DESCRIPTOR_LIMIT_RAISE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
+    WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -21,7 +21,6 @@ use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry, capture_component_bindings};
-use gitvane_gpui::startup_identity::startup_identity_failure;
 use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
@@ -146,14 +145,6 @@ fn main() {
             sweep_report(&error);
         }
     });
-    let (identity_report, identity_inbox) = tokio::sync::oneshot::channel::<Option<String>>();
-    handle.spawn_blocking(move || {
-        let vault = gitvane_core::team_document_endpoint::local_key_vault();
-        let failure = startup_identity_failure(&vault);
-        if identity_report.send(failure).is_err() {
-            tracing::warn!("device identity result could not be reported");
-        }
-    });
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
         .with_bus(bus)
@@ -238,22 +229,6 @@ fn main() {
             })
             .detach();
             WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
-            let identity_messages = messages.clone();
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                let failure = match identity_inbox.await {
-                    Ok(failure) => failure,
-                    Err(lost) => Some(lost.to_string()),
-                };
-                if let Some(detail) = failure {
-                    deliver_from_task(
-                        &identity_messages,
-                        DEVICE_IDENTITY_UNAVAILABLE,
-                        Some(detail),
-                        cx,
-                    );
-                }
-            })
-            .detach();
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());
                 messages.update(cx, |messages, cx| {

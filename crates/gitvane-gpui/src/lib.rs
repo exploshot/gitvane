@@ -20,7 +20,6 @@ pub mod quit;
 pub mod remote;
 pub mod runtime;
 pub mod shortcuts;
-pub mod startup_identity;
 pub mod theme;
 mod theme_bridge;
 pub mod views;

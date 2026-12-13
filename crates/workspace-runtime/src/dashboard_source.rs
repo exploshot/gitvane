@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,49 +37,41 @@ pub fn dashboard_status_reads_for_test() -> usize {
     STATUS_READS.load(std::sync::atomic::Ordering::Acquire)
 }
 
+type MemoEntries = HashMap<String, (u64, Instant, RepositoryStatus)>;
+
 #[derive(Default)]
 pub struct StatusMemo {
-    entries: Mutex<HashMap<String, (Instant, RepositoryStatus)>>,
+    generation: AtomicU64,
+    entries: Mutex<MemoEntries>,
 }
 
 impl StatusMemo {
-    fn fresh(&self, path: &str) -> Result<Option<RepositoryStatus>> {
-        let entries =
-            self.entries.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))?;
-        Ok(entries
-            .get(path)
-            .filter(|(read_at, _)| read_at.elapsed() < STATUS_MEMO_TTL)
-            .map(|(_, status)| status.clone()))
+    fn locked(&self) -> Result<std::sync::MutexGuard<'_, MemoEntries>> {
+        self.entries.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))
     }
 
-    fn remember(&self, path: &str, status: &RepositoryStatus) -> Result<()> {
-        let mut entries =
-            self.entries.lock().map_err(|_| dashboard_error(None, STATUS_MEMO_POISONED))?;
-        entries.insert(path.to_owned(), (Instant::now(), status.clone()));
+    fn fresh(&self, path: &str) -> Result<Option<RepositoryStatus>> {
+        let generation = self.generation.load(Ordering::Acquire);
+        let mut entries = self.locked()?;
+        entries.retain(|_, (_, read_at, _)| read_at.elapsed() < STATUS_MEMO_TTL);
+        Ok(entries
+            .get(path)
+            .filter(|(entry_generation, _, _)| *entry_generation == generation)
+            .map(|(_, _, status)| status.clone()))
+    }
+
+    fn remember(&self, generation: u64, path: &str, status: &RepositoryStatus) -> Result<()> {
+        self.locked()?.insert(path.to_owned(), (generation, Instant::now(), status.clone()));
         Ok(())
     }
 
-    fn clear(&self) {
-        if let Ok(mut entries) = self.entries.lock() {
-            entries.clear();
-        }
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
     }
-}
 
-pub type RemoteSessionsProvider =
-    Arc<dyn Fn() -> Result<(RemoteSessions, LiveLocations)> + Send + Sync>;
-
-pub struct RuntimeDashboardSource {
-    pub store: Arc<store::SqlStore>,
-    pub scope: Arc<RepositoryScope>,
-    pub scheduler: Arc<GitScheduler>,
-    pub services: ReadServices,
-    pub environment: GitEnvironmentPolicy,
-    pub profile: RecentRepositoryProfile,
-    pub grantee: store::DurableGrantee,
-    pub sessions: RemoteSessionsProvider,
-    pub restoration: watch::Receiver<GrantRestoration>,
-    pub statuses: StatusMemo,
+    fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 fn dashboard_error(path: Option<PathBuf>, detail: &str) -> Error {
@@ -152,7 +145,7 @@ impl DashboardSource for RuntimeDashboardSource {
     }
 
     fn invalidate_reads(&self) {
-        self.statuses.clear();
+        self.statuses.invalidate();
         self.scheduler.invalidate_reads();
     }
 
@@ -165,11 +158,12 @@ impl DashboardSource for RuntimeDashboardSource {
             if let Some(status) = self.statuses.fresh(&path)? {
                 return Ok(status);
             }
+            let generation = self.statuses.generation();
             match self.read_background(&path, ReadOperation::Status {}).await? {
                 ReadResult::Status(status) => {
                     #[cfg(feature = "test-support")]
                     STATUS_READS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-                    self.statuses.remember(&path, &status)?;
+                    self.statuses.remember(generation, &path, &status)?;
                     Ok(status)
                 }
                 _ => Err(dashboard_error(Some(PathBuf::from(path)), UNEXPECTED_READ_RESULT)),

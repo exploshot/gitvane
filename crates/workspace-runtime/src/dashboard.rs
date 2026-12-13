@@ -695,6 +695,7 @@ struct ServiceInner {
 
 impl ServiceInner {
     fn begin(&self, control: &mut Control) -> u64 {
+        self.source.invalidate_reads();
         control.generation += 1;
         let generation = control.generation;
         let active = control.active;
@@ -907,6 +908,10 @@ impl DashboardService {
         let restoration = source.restoration();
         let state = evaluate_local(source, retry, &entry, &grants, &restoration, previous).await;
         self.inner.apply_row(generation, stamp, path, state)
+    }
+
+    pub fn invalidate_reads(&self) {
+        self.inner.source.invalidate_reads();
     }
 
     pub fn with_snapshot<R>(&self, read: impl FnOnce(&DashboardSnapshot) -> R) -> R {

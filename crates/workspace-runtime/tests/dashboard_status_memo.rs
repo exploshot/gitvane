@@ -10,7 +10,7 @@ const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const REFRESHES: usize = 3;
 
 #[tokio::test(flavor = "multi_thread")]
-async fn repeated_dashboard_refreshes_read_each_repository_status_once() {
+async fn explicit_dashboard_refreshes_always_re_read_the_repository_status() {
     let root = tempfile::tempdir().expect("root");
     let repository = root.path().join("repository");
     git2::Repository::init(&repository).expect("repository");
@@ -36,5 +36,5 @@ async fn repeated_dashboard_refreshes_read_each_repository_status_once() {
             .expect("snapshot channel open");
     }
 
-    assert_eq!(dashboard_status_reads_for_test(), 1);
+    assert_eq!(dashboard_status_reads_for_test(), REFRESHES + 1);
 }

@@ -525,7 +525,7 @@ impl DashboardSession {
     }
 
     pub fn invalidate_reads(&self) {
-        self.scheduler.invalidate_reads();
+        self.service.invalidate_reads();
     }
 
     pub async fn read(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {

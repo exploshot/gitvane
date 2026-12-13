@@ -30,6 +30,7 @@ pub fn review_tree_progress(loaded: usize, total: Option<u64>) -> String {
 
 pub const JOB_LOADING_REVIEW_FILES: &str = "Loading remaining changed files";
 pub const JOB_LOADING_REVIEW_DIFF: &str = "Loading file diff";
+pub const REVIEW_ACTION_UNHANDLED: &str = "This action is not available in the review sidebar";
 pub const REVIEW_FILES_FAILED: &str = "Could not load every changed file";
 pub fn review_list_item_sync_failed(number: u64) -> String {
     format!("Could not check pull request #{number} for updates")
@@ -39,26 +40,11 @@ pub const REVIEW_DIAGNOSTICS: &str = "The provider reported problems loading the
 pub const REVIEW_STATUS_HEAD_MOVED: &str =
     "The pull request changed while its checks were loading. Reload the review to see them.";
 pub const REVIEW_LOAD_FAILED: &str = "Could not load the pull request review";
-pub const REVIEW_EVENTS_FAILED: &str = "Could not load the pull request timeline";
-pub const REVIEW_EVENTS_UNAVAILABLE: &str =
-    "The pull request timeline is unavailable on this provider";
-pub const REVIEW_CI_FINISHED_FAILED: &str = "Could not read the CI finished time";
-pub const REVIEW_EVENT_TIME_INVALID: &str = "The pull request timeline has an unreadable time";
-pub const REVIEW_SIDE_TIMELINE: &str = "Timeline";
-pub const REVIEW_DETAIL_COMMITS: &str = "Commits";
-pub fn review_event_line(actor: &str, summary: &str) -> String {
-    format!("{actor} {summary}")
-}
-pub const REVIEW_EVENT_OPENED: &str = "opened this pull request";
-pub const REVIEW_EVENT_COMMITS_PUSHED: &str = "pushed commits";
-pub const REVIEW_EVENT_REVIEW_REQUESTED: &str = "requested a review";
-pub const REVIEW_EVENT_REVIEWED: &str = "reviewed";
-pub const REVIEW_EVENT_LABELED: &str = "added a label";
-pub const REVIEW_EVENT_CI_FINISHED: &str = "CI finished";
 pub const REVIEW_COMMENTS_FAILED: &str = "Could not load the pull request comments";
 pub const REVIEW_DIFF_FAILED: &str = "Could not show the file diff";
 pub const REVIEW_REPOSITORY_UNRESOLVED: &str =
     "The provider repository of this pull request could not be resolved";
+pub const REVIEW_PULL_REQUEST_UNAVAILABLE: &str = "The pull request is not loaded yet";
 pub const REVIEW_RUNTIME_UNAVAILABLE: &str = "The review runtime is not available";
 pub const REVIEW_OPEN_FAILED: &str = "Could not open the pull request in the browser";
 pub const REVIEW_OPEN_URL_MISSING: &str = "The pull request has no browsable web address";
@@ -72,16 +58,6 @@ pub const REVIEW_MORE: &str = "More actions";
 pub const REVIEW_BUTTON: &str = "Review";
 pub const REVIEW_LOADING: &str = "Loading review";
 pub const REVIEW_SIDE_OVERVIEW: &str = "Overview";
-pub const REVIEW_SIDE_DESCRIPTION: &str = "Description";
-pub const REVIEW_SIDE_DETAILS: &str = "Details";
-pub const REVIEW_SIDE_FETCHED: &str = "Fetched";
-pub const REVIEW_DETAIL_BRANCHES: &str = "Branches";
-pub const REVIEW_DETAIL_BASE: &str = "Base";
-pub const REVIEW_DETAIL_FILES: &str = "Files";
-pub const REVIEW_DETAIL_MERGEABILITY: &str = "Mergeability";
-pub const REVIEW_DESCRIPTION_SHOW_MORE: &str = "Show more";
-pub const REVIEW_DESCRIPTION_SHOW_LESS: &str = "Show less";
-pub const REVIEW_NO_DESCRIPTION: &str = "No description";
 pub const REVIEW_TAB_FILES: &str = "Files";
 pub const REVIEW_FILES_EMPTY: &str = "This pull request changes no files";
 pub const REVIEW_SELECT_FILE: &str = "Select a file to see its changes";
@@ -113,10 +89,6 @@ pub fn review_footer_label(full_path: &str, number: u64) -> String {
     format!("{full_path} \u{b7} #{number}")
 }
 
-pub fn review_base_commit(short: &str) -> String {
-    format!("@ {short}")
-}
-
 pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     match missing {
         Some(missing) => {
@@ -130,24 +102,12 @@ pub fn review_files_capped(missing: Option<u64>, limit: usize) -> String {
     }
 }
 
-pub fn review_opened(ago: &str) -> String {
-    format!("opened {ago}")
-}
-
 pub fn review_merge_blocker_checks(failed: i64) -> String {
     if failed == 1 { "1 failing check".to_owned() } else { format!("{failed} failing checks") }
 }
 
-pub fn review_branch_copied(branch: &str) -> String {
-    format!("Copied branch {branch}")
-}
-
 pub const REVIEW_MERGE_BLOCKER: &str = "Blocked by";
 pub const REVIEW_MERGE_BLOCKER_DRAFT: &str = "Draft pull request";
-pub const REVIEW_COPY_SOURCE_BRANCH: &str = "Copy source branch name";
-pub const REVIEW_COPY_TARGET_BRANCH: &str = "Copy target branch name";
-pub const REVIEW_BRANCH_COPY_FAILED: &str = "Could not copy the branch name";
-pub const REVIEW_BRANCH_UNAVAILABLE: &str = "The branch name is not available yet";
 
 pub const JOB_SUBMITTING_REVIEW: &str = "Submitting pull request review";
 pub const REVIEW_SUBMIT_FAILED: &str = "Could not submit the review";

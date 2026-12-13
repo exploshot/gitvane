@@ -41,9 +41,8 @@ use gitvane_core::provider_adapter::ProviderCommentWrite;
 use gitvane_core::provider_commands::{
     change_request_browser_url_impl, get_provider_issue_impl, get_provider_job_log_impl,
     get_provider_reference_impl, get_provider_review_files_impl, get_provider_review_status_impl,
-    list_provider_issues_impl, load_provider_review_comments_impl,
-    load_provider_review_events_impl, provider_issue_browser_url_impl, repository_identity,
-    run_provider_pull_request_action_impl, write_provider_review_comment_impl,
+    list_provider_issues_impl, load_provider_review_comments_impl, provider_issue_browser_url_impl,
+    repository_identity, run_provider_pull_request_action_impl, write_provider_review_comment_impl,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::{Connection, ProviderService};
@@ -76,7 +75,6 @@ use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportReadout, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::advisory::FirstRequestAnnouncer;
-use providers::contract::capability::CapabilityOutcome;
 use providers::contract::time::SystemClock;
 use providers::git_config_credentials::GitConfigCredentials;
 use providers::github_account_emails::EmailLoginsOutcome;
@@ -96,9 +94,8 @@ use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnava
 use shared_types::provider::{
     ProviderAccount, ProviderChangedFile, ProviderCommentPage, ProviderIssue, ProviderIssuePage,
     ProviderIssueState, ProviderJobLog, ProviderJobLogRequest, ProviderKind,
-    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
-    ProviderPullRequestTimeline, ProviderRepository, ProviderReviewDetail, ProviderReviewReceipt,
-    ProviderReviewStatus, ProviderReviewSubmit,
+    ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest, ProviderRepository,
+    ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewStatus, ProviderReviewSubmit,
 };
 use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
 use shared_types::pull_request_issue_links::PullRequestIssueScope;
@@ -1424,22 +1421,6 @@ impl RepositoryRuntime {
         let providers = self.providers();
         run_on(&self.handle, async move {
             load_provider_review_comments_impl(
-                providers?.environment.provider().as_ref(),
-                repository,
-                number,
-            )
-            .await
-        })
-    }
-
-    pub fn provider_review_events(
-        &self,
-        repository: ProviderRepository,
-        number: u64,
-    ) -> RuntimeFuture<CapabilityOutcome<ProviderPullRequestTimeline>> {
-        let providers = self.providers();
-        run_on(&self.handle, async move {
-            load_provider_review_events_impl(
                 providers?.environment.provider().as_ref(),
                 repository,
                 number,

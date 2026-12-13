@@ -16,6 +16,7 @@ use gpui::{
 use gpui_base::v_flex;
 use shared_errors::{CredentialStoreUnavailableReason, Error, ReviewCaptureRejection};
 use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
+use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_sync_coordinator::SyncEvent;
 
 use crate::atoms::{
@@ -750,7 +751,17 @@ impl ReviewView {
             self.load_dependencies(cx);
             return;
         };
-        let opening = self.runtime.open_review_stream(repository, self.model.target().number);
+        let priority = SnapshotPriority {
+            selected: self.model.selected_file().map(|file| file.path.clone()),
+            visible: self
+                .analysis
+                .iter()
+                .flat_map(|analysis| analysis.selected_paths())
+                .map(str::to_owned)
+                .collect(),
+        };
+        let opening =
+            self.runtime.open_review_stream(repository, self.model.target().number, priority);
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

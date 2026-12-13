@@ -169,6 +169,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::open_reviews::{OpenReviewEnforcer, OpenReviews};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::{PreviewReview, PreviewService};
+use workspace_runtime::pull_request_snapshot::SnapshotPriority;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 use workspace_runtime::pull_request_sync_coordinator::{PullRequestSyncCoordinator, SyncEvent};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -1479,6 +1480,7 @@ impl RepositoryRuntime {
         &self,
         repository: ProviderRepository,
         number: u64,
+        priority: SnapshotPriority,
     ) -> RuntimeFuture<ReviewStream> {
         let providers = self.providers();
         run_on(&self.handle, async move {
@@ -1486,7 +1488,7 @@ impl RepositoryRuntime {
             let events = providers.sync.subscribe();
             let key = open_review_snapshot(&providers.environment, &repository, number).await?;
             providers.open_reviews.register(key.clone())?;
-            providers.sync.prioritize(key.clone())?;
+            providers.sync.prioritize(key.clone(), priority)?;
             Ok(ReviewStream { key, events })
         })
     }

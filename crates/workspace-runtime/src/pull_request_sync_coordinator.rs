@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 
 use crate::blocking::run_blocking;
 use crate::pull_request_snapshot::{
-    DeltaSource, SnapshotFuture, sync_pull_request_snapshot_reporting,
+    DeltaSource, SnapshotFuture, SnapshotPriority, sync_pull_request_snapshot_reporting,
 };
 
 const EVENT_CAPACITY: usize = 256;
@@ -112,6 +112,7 @@ struct CoordinatorState {
     next_generation: u64,
     budget_sleeping: bool,
     visible: Option<PullRequestSnapshotKey>,
+    hint: SnapshotPriority,
     sequence: u64,
     provider: ProviderState,
     saas: SaasState,
@@ -152,6 +153,7 @@ impl PullRequestSyncCoordinator {
                 next_generation: 0,
                 budget_sleeping: false,
                 visible: None,
+                hint: SnapshotPriority::default(),
                 sequence: 0,
                 provider: ProviderState::Ok,
                 saas: SaasState::Ok,
@@ -216,8 +218,15 @@ impl PullRequestSyncCoordinator {
         Ok([SyncEvent::ProviderState(state.provider), SyncEvent::SaasState(state.saas)])
     }
 
-    pub fn prioritize(self: &Arc<Self>, key: PullRequestSnapshotKey) -> Result<(), Error> {
-        self.locked()?.visible = Some(key.clone());
+    pub fn prioritize(
+        self: &Arc<Self>,
+        key: PullRequestSnapshotKey,
+        hint: SnapshotPriority,
+    ) -> Result<(), Error> {
+        let mut state = self.locked()?;
+        state.visible = Some(key.clone());
+        state.hint = hint;
+        drop(state);
         self.enqueue(key)?;
         self.pump()
     }
@@ -227,6 +236,7 @@ impl PullRequestSyncCoordinator {
         state.queued.remove(key);
         if state.visible.as_ref() == Some(key) {
             state.visible = None;
+            state.hint = SnapshotPriority::default();
         }
         if let Some(running) = state.running.remove(key) {
             running.handle.abort();
@@ -358,12 +368,14 @@ impl PullRequestSyncCoordinator {
         let lock = self.store.provider_refresh_lock();
         let _lease = run_blocking(LEASE_OPERATION, move || lock.acquire(&lease_name)).await?;
         let source = self.sources.source_for(key.clone()).await?;
+        let priority = self.hint_for(key)?;
         sync_pull_request_snapshot_reporting(
             &self.store,
             source.as_ref(),
             key,
             jiff::Timestamp::now().as_second(),
             |_| Ok(()),
+            &priority,
             None,
         )
         .await?;
@@ -372,6 +384,15 @@ impl PullRequestSyncCoordinator {
             self.emit_fault(error);
         }
         Ok(())
+    }
+
+    fn hint_for(&self, key: &PullRequestSnapshotKey) -> Result<SnapshotPriority, Error> {
+        let state = self.locked()?;
+        Ok(if state.visible.as_ref() == Some(key) {
+            state.hint.clone()
+        } else {
+            SnapshotPriority::default()
+        })
     }
 
     fn open_reviews(

@@ -40,6 +40,24 @@ pub struct SnapshotMetadata {
     pub base_oid: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SnapshotPriority {
+    pub selected: Option<String>,
+    pub visible: Vec<String>,
+}
+
+impl SnapshotPriority {
+    fn covered_by(&self, seen: &HashSet<String>) -> bool {
+        self.selected.iter().chain(&self.visible).all(|path| seen.contains(path))
+    }
+}
+
+#[derive(Default)]
+struct FilesWalk {
+    visited: HashSet<String>,
+    seen: HashSet<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SnapshotStreamEvent {
     pub wire_version: u32,
@@ -516,6 +534,7 @@ async fn fetch_files_page(
     source: &dyn DeltaSource,
     manifest: &PullRequestSnapshotManifest,
     page: Option<String>,
+    seen: &mut HashSet<String>,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<(PullRequestSnapshotManifest, Option<String>), Error> {
     let state = resource_state(manifest, SnapshotResource::FilesAndDiff)?;
@@ -528,27 +547,31 @@ async fn fetch_files_page(
         )
         .await?;
     let next = delta.mark.cursor.clone();
+    seen.extend(delta.upserts.iter().map(|upsert| upsert.id.clone()));
     Ok((commit_delta(store, &manifest.key, delta, None, sink).await?, next))
 }
 
-async fn fetch_remaining_files(
+async fn fetch_files_until(
     store: &store::SqlStore,
     source: &dyn DeltaSource,
     mut manifest: PullRequestSnapshotManifest,
     mut next: Option<String>,
+    walk: &mut FilesWalk,
+    priority: Option<&SnapshotPriority>,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
-) -> Result<PullRequestSnapshotManifest, Error> {
-    let mut visited = HashSet::new();
-    while let Some(cursor) = next {
-        if !visited.insert(cursor.clone()) {
+) -> Result<(PullRequestSnapshotManifest, Option<String>), Error> {
+    while priority.is_none_or(|wanted| !wanted.covered_by(&walk.seen)) {
+        let Some(cursor) = next.take() else { break };
+        if !walk.visited.insert(cursor.clone()) {
             return Err(Error::Validation { reason: SNAPSHOT_PAGE_CURSOR_REPEATED.to_owned() });
         }
-        if visited.len() > MAX_SNAPSHOT_PAGES {
+        if walk.visited.len() > MAX_SNAPSHOT_PAGES {
             return Err(Error::Validation { reason: SNAPSHOT_PAGE_LIMIT.to_owned() });
         }
-        (manifest, next) = fetch_files_page(store, source, &manifest, Some(cursor), sink).await?;
+        (manifest, next) =
+            fetch_files_page(store, source, &manifest, Some(cursor), &mut walk.seen, sink).await?;
     }
-    Ok(manifest)
+    Ok((manifest, next))
 }
 
 async fn refresh_threads(
@@ -594,6 +617,7 @@ pub async fn sync_pull_request_snapshot(
         key,
         now,
         |step| job.report(step, Some(SYNC_STEPS)),
+        &SnapshotPriority::default(),
         sink,
     )
     .await
@@ -605,6 +629,7 @@ pub async fn sync_pull_request_snapshot_reporting(
     key: &PullRequestSnapshotKey,
     now: i64,
     report: impl Fn(u32) -> Result<(), Error>,
+    priority: &SnapshotPriority,
     sink: Option<&mpsc::Sender<SnapshotStreamEvent>>,
 ) -> Result<PullRequestSnapshotStatus, Error> {
     let stored = store.read_pull_request_snapshot(key.clone()).await?.ok_or_else(not_cached)?;
@@ -619,16 +644,23 @@ pub async fn sync_pull_request_snapshot_reporting(
     report(1)?;
 
     let files = resource_state(&manifest, SnapshotResource::FilesAndDiff)?;
+    let mut walk = FilesWalk::default();
     let (manifest, files_next) = match first_files_page(&files, &head_oid) {
-        Some(page) => fetch_files_page(store, source, &manifest, page, sink).await?,
+        Some(page) => {
+            fetch_files_page(store, source, &manifest, page, &mut walk.seen, sink).await?
+        }
         None => (manifest, None),
     };
+    let (manifest, files_next) =
+        fetch_files_until(store, source, manifest, files_next, &mut walk, Some(priority), sink)
+            .await?;
     report(2)?;
 
     let manifest = refresh_threads(store, source, manifest, now, sink).await?;
     report(3)?;
 
-    let manifest = fetch_remaining_files(store, source, manifest, files_next, sink).await?;
+    let (manifest, _) =
+        fetch_files_until(store, source, manifest, files_next, &mut walk, None, sink).await?;
     report(4)?;
 
     let checks = resource_state(&manifest, SnapshotResource::CiChecks)?;

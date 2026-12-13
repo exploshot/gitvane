@@ -19,8 +19,9 @@ use store::{
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
     DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
-    open_pull_request_snapshot, pin_pull_request_snapshot, read_pull_request_snapshot,
-    run_pull_request_snapshot_sync, snapshot_delta,
+    SnapshotPriority, open_pull_request_snapshot, pin_pull_request_snapshot,
+    read_pull_request_snapshot, run_pull_request_snapshot_sync, snapshot_delta,
+    sync_pull_request_snapshot_reporting,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -34,12 +35,14 @@ const MIN_COMMITS: usize = 3;
 const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const STREAM_CAPACITY: usize = 64;
 const PRIMARY_CALLS_BEFORE_FAILURE: usize = 3;
+const PAGED_FILES: [&str; 3] = ["src/a.rs", "src/b.rs", "src/c.rs"];
 
 struct FixtureSource {
     head: Mutex<String>,
     calls: Mutex<Vec<String>>,
     fail_after: Option<usize>,
     versioned: bool,
+    paged: bool,
 }
 
 impl FixtureSource {
@@ -49,7 +52,12 @@ impl FixtureSource {
             calls: Mutex::new(Vec::new()),
             fail_after,
             versioned: false,
+            paged: false,
         }
+    }
+
+    fn paged() -> Self {
+        Self { paged: true, ..Self::new(None) }
     }
 
     fn versioned() -> Self {
@@ -158,6 +166,18 @@ impl DeltaSource for FixtureSource {
         page: Option<String>,
     ) -> SnapshotFuture<'_, SnapshotDelta<ProviderChangedFile>> {
         Box::pin(async move {
+            if self.paged {
+                let index = page.as_deref().map_or(0, |cursor| cursor.len());
+                self.record(format!("files:{index}"))?;
+                let next = (index < PAGED_FILES.len() - 1).then(|| "n".repeat(index + 1));
+                let paged_mark = SnapshotMark { cursor: next, ..mark() };
+                return Ok(snapshot_delta(
+                    &head_oid,
+                    vec![file(PAGED_FILES[index])],
+                    paged_mark,
+                    index == 0,
+                ));
+            }
             self.record(format!("files:{head_oid}"))?;
             let files = vec![file("src/a.rs"), file("src/b.rs")];
             let mut delta =
@@ -473,4 +493,37 @@ async fn fallback_drops_upserts_already_seen_at_the_same_provider_version() {
 
     assert_eq!(first.upserts.len(), 2);
     assert!(second.upserts.is_empty());
+}
+
+#[tokio::test]
+async fn sync_fetches_selected_file_page_before_threads_and_the_rest_after() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let key = seed(&store).await;
+    open_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("open");
+    let source = FixtureSource::paged();
+    let priority = SnapshotPriority { selected: Some(PAGED_FILES[1].to_owned()), visible: vec![] };
+
+    sync_pull_request_snapshot_reporting(
+        &store,
+        &source,
+        &key,
+        SYNCED_AT,
+        |_| Ok(()),
+        &priority,
+        None,
+    )
+    .await
+    .expect("sync");
+
+    let calls = source.calls();
+    let position = |call: &str| calls.iter().position(|recorded| recorded == call).expect(call);
+    assert_eq!(calls.iter().filter(|call| call.starts_with("files:")).count(), PAGED_FILES.len());
+    assert!(position("files:1") < position("threads:false"));
+    assert!(position("threads:false") < position("files:2"));
+    let files: Vec<ProviderChangedFile> =
+        store.read_pull_request_snapshot_bodies(key).await.expect("files");
+    assert_eq!(files.len(), PAGED_FILES.len());
 }

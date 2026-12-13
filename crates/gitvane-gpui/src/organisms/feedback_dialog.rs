@@ -10,8 +10,8 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     FEEDBACK_ANONYMOUS_ID, FEEDBACK_CLOSE_ID, FEEDBACK_DESCRIPTION_ID, FEEDBACK_DIALOG_SELECTOR,
-    FEEDBACK_EMAIL_ID, FEEDBACK_IMAGES_ID, FEEDBACK_LOG_LIST_ID, FEEDBACK_LOGS_ID,
-    FEEDBACK_RELOAD_ID, FEEDBACK_SEND_ID, FEEDBACK_SUMMARY_ID, feedback_kind_id,
+    FEEDBACK_EMAIL_ID, FEEDBACK_FORGET_EMAIL_ID, FEEDBACK_IMAGES_ID, FEEDBACK_LOG_LIST_ID,
+    FEEDBACK_LOGS_ID, FEEDBACK_RELOAD_ID, FEEDBACK_SEND_ID, FEEDBACK_SUMMARY_ID, feedback_kind_id,
     feedback_remove_id,
 };
 use crate::model::{FeedbackAction, FeedbackField, FeedbackForm, FeedbackPending};
@@ -226,7 +226,18 @@ pub fn feedback_dialog(props: FeedbackDialogProps, cx: &App) -> Div {
     let identity = if form.anonymous() {
         muted_text(copy::FEEDBACK_ANONYMOUS_HINT)
     } else {
-        feedback_field_row(form, FeedbackField::Email, &props)
+        v_flex().gap_1().child(feedback_field_row(form, FeedbackField::Email, &props)).children(
+            form.has_remembered_email().then(|| {
+                div().flex().justify_end().child(text_action(
+                    FEEDBACK_FORGET_EMAIL_ID,
+                    copy::FEEDBACK_FORGET_EMAIL,
+                    press_if(
+                        !form.locked(),
+                        action_click(props.on_action, FeedbackAction::ForgetEmail),
+                    ),
+                ))
+            }),
+        )
     };
     dialog_panel(palette.border)
         .debug_selector(|| FEEDBACK_DIALOG_SELECTOR.to_owned())

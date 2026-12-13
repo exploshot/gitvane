@@ -55,6 +55,7 @@ pub enum FeedbackAction {
     Submit,
     Reload,
     ToggleAnonymous,
+    ForgetEmail,
     Edit(FeedbackField, String),
     SelectKind(usize),
     AddImages,
@@ -144,10 +145,21 @@ impl FeedbackForm {
         }
     }
 
-    pub fn remember_email(&mut self, email: String) {
-        if email.len() <= FeedbackField::Email.limit() {
-            self.remembered_email = email;
+    pub fn remember_email(&mut self, email: String) -> Result<()> {
+        if email.len() > FeedbackField::Email.limit() {
+            return Err(Error::Validation { reason: copy::FEEDBACK_EMAIL_TOO_LONG.to_owned() });
         }
+        self.remembered_email = email;
+        Ok(())
+    }
+
+    pub fn forget_email(&mut self) {
+        self.remembered_email.clear();
+        self.email.clear();
+    }
+
+    pub fn has_remembered_email(&self) -> bool {
+        !self.remembered_email.is_empty()
     }
 
     pub fn sent_email(&self) -> Option<&str> {

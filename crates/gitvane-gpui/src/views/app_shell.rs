@@ -623,7 +623,7 @@ impl AppShell {
         let rebound = registry.and_then(|registry| {
             let mut bindings = registry.bindings(cx)?;
             bindings.push(quit::binding(quit::quit_keystroke(), cx)?);
-            rebind_keys(bindings, cx);
+            rebind_keys(bindings, cx)?;
             Ok(registry)
         });
         match rebound {

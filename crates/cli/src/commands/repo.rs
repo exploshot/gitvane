@@ -880,7 +880,7 @@ impl SettingsKey {
                 settings.app.worktrees.prune_stale_on_open = value.parse().map_err(|_| invalid())?
             }
             Self::FeedbackLastEmail => {
-                if !providers::feedback::valid_reporter_email(value) {
+                if !value.is_empty() && !providers::feedback::valid_reporter_email(value) {
                     return Err(invalid());
                 }
                 settings.app.feedback.last_email = value.to_owned()

@@ -242,11 +242,11 @@ fn released_shared_root_lock_is_free_while_a_forked_descriptor_survives() {
 }
 
 #[test]
-fn repository_above_its_share_is_refused_on_every_preparation() {
+fn repository_above_its_share_is_refused_then_evicted_once_idle() {
     let fixture = Fixture::new();
     File::create(fixture.path.join("grown"))
         .unwrap()
-        .set_len(TEST_BUDGET_BYTES / MAX_ACTIVE_PREPARATIONS as u64 + 1)
+        .set_len(storage::preparation_share(TEST_BUDGET_BYTES) + 1)
         .unwrap();
     let control = ManagedReviewControl::new().with_sandbox_quota(TEST_BUDGET_BYTES);
     for _ in 0..2 {
@@ -257,4 +257,7 @@ fn repository_above_its_share_is_refused_on_every_preparation() {
             })
         ));
     }
+    let other = ManagedReviewKey::parse("github.com", "456").unwrap();
+    storage::reserve(&fixture.root, &other, &BTreeSet::new(), TEST_BUDGET_BYTES).unwrap();
+    assert!(!fixture.path.exists());
 }

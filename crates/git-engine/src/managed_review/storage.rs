@@ -143,13 +143,17 @@ pub(super) fn remove(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result
     Ok(true)
 }
 
+pub(super) fn preparation_share(quota_bytes: u64) -> u64 {
+    quota_bytes / (MAX_ACTIVE_PREPARATIONS as u64 + 1)
+}
+
 pub(super) fn reserve(
     root: &ManagedReviewRoot,
     target: &ManagedReviewKey,
     protected: &BTreeSet<ManagedReviewKey>,
     quota_bytes: u64,
 ) -> Result<()> {
-    let share = quota_bytes / MAX_ACTIVE_PREPARATIONS as u64;
+    let share = preparation_share(quota_bytes);
     let mut charged = share;
     let mut repositories = 1;
     let mut preparations = 1;
@@ -239,7 +243,7 @@ pub(super) fn reserve(
     for candidate in candidates {
         if charged <= quota_bytes
             && repositories <= MAX_SANDBOX_REPOSITORIES
-            && candidate.bytes <= quota_bytes
+            && candidate.bytes <= share
         {
             continue;
         }

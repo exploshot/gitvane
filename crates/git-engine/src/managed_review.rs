@@ -803,11 +803,17 @@ fn prepare(
     usage_cache::invalidate(&path)?;
     let repo = open_or_init(&directory, &path, request)?;
     let _activity = storage::activity_lease(&directory)?;
-    let share = control.sandbox_bytes / MAX_ACTIVE_PREPARATIONS as u64;
-    let repository_bytes = usage_cache::measure(root, &path, &directory, share)?.bytes();
-    let growth = control.clone().with_sandbox_quota(
-        share.checked_sub(repository_bytes).ok_or_else(|| budget(Budget::DiskBytes))?,
-    );
+    let share = storage::preparation_share(control.sandbox_bytes);
+    let growth = match growth_control(root, &path, &directory, control, share) {
+        Ok(growth) => growth,
+        Err(error) => {
+            let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
+            let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
+            drop(cleanup_lock);
+            cleanup?;
+            return Err(error);
+        }
+    };
     if pinned(&repo, request)? && range_complete(&repo, request, control)? {
         pin(&repo, request, control)?;
         usage_cache::measure(root, &path, &directory, share)?;
@@ -866,6 +872,19 @@ fn prepare(
     control.check()?;
     lease(root, path, directory)
 }
+fn growth_control(
+    root: &ManagedReviewRoot,
+    path: &Path,
+    directory: &OwnedFd,
+    control: &ManagedReviewControl,
+    share: u64,
+) -> Result<ManagedReviewControl> {
+    let repository_bytes = usage_cache::measure(root, path, directory, share)?.bytes();
+    let growth_bytes =
+        share.checked_sub(repository_bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
+    Ok(control.clone().with_sandbox_quota(growth_bytes))
+}
+
 fn lease(
     root: &ManagedReviewRoot,
     path: PathBuf,

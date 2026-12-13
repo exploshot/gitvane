@@ -3221,7 +3221,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<shared_types::repository_insights::OwnershipGaps> {
         let session = Arc::clone(&self.session);
         let source = self.dependencies.clone();
-        run_on(&self.handle, async move {
+        run_read_on(&self.handle, async move {
             let remotes = session
                 .load(path.clone(), ReadOperation::ResolveRepositoryProviderLink {})
                 .await?

@@ -544,7 +544,7 @@ fn cli_status_entries(
         && index_changed_since_refresh(repo, &current)?
         && marker_writable(repo)?
     {
-        let refreshed = cli_status_entries(repo, untracked_mode, true, checkpoint)?;
+        let refreshed = cli_status_entries(repo, untracked_mode, true, &|| Ok(()))?;
         record_refreshed_index(repo)?;
         return Ok(refreshed);
     }

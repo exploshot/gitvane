@@ -356,8 +356,10 @@ fn wait_until_cancelled(
             return Ok(status);
         }
         if let Err(cancelled) = checkpoint() {
-            child.kill().map_err(git_error)?;
-            child.wait().map_err(git_error)?;
+            let killed = child.kill();
+            let reaped = child.wait();
+            killed.map_err(git_error)?;
+            reaped.map_err(git_error)?;
             return Err(cancelled);
         }
         thread::sleep(CHILD_POLL_INTERVAL);

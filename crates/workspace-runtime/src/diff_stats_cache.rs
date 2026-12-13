@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 pub const DIFF_STATS_CACHE_CAPACITY: usize = 64;
+const DIFF_STATS_CACHE_ENTRY_LOST: &str = "diff stats cache entry vanished under lock";
 const DIFF_STATS_CACHE_POISONED: &str = "diff stats cache lock is poisoned";
 
 #[derive(Clone, PartialEq, Eq)]
@@ -47,6 +48,9 @@ impl DiffStatsCache {
             return Ok(hit);
         }
         let computed = compute()?;
+        if !computed.iter().all(|stats| matches!(stats, DiffFileStats::Ready { .. })) {
+            return Ok(computed);
+        }
         let mut entries = self.lock()?;
         if entries.len() == DIFF_STATS_CACHE_CAPACITY {
             entries.pop_back();
@@ -60,9 +64,9 @@ impl DiffStatsCache {
         let Some(position) = entries.iter().position(|(cached, _)| cached == key) else {
             return Ok(None);
         };
-        let Some(entry) = entries.remove(position) else {
-            return Ok(None);
-        };
+        let entry = entries
+            .remove(position)
+            .ok_or_else(|| Error::Ipc { detail: DIFF_STATS_CACHE_ENTRY_LOST.to_owned() })?;
         let stats = entry.1.clone();
         entries.push_front(entry);
         Ok(Some(stats))

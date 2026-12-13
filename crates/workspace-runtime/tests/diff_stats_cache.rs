@@ -59,6 +59,26 @@ fn working_tree_targets_are_never_cached() {
 }
 
 #[test]
+fn results_with_unavailable_rows_are_never_cached() {
+    let cache = DiffStatsCache::default();
+    let computations = Cell::new(0_usize);
+    let target = tree_to_tree(NEW_SHA);
+    for _ in 0..2 {
+        cache
+            .get_or_compute(REPOSITORY, &target, &[], || {
+                computations.set(computations.get() + 1);
+                Ok(vec![DiffFileStats::Unavailable {
+                    path: STATS_PATH.to_owned(),
+                    reason: "commit missing".to_owned(),
+                }])
+            })
+            .expect("read");
+    }
+
+    assert_eq!(computations.get(), 2);
+}
+
+#[test]
 fn least_recently_used_entry_is_evicted_at_capacity() {
     let cache = DiffStatsCache::default();
     let computations = Cell::new(0_usize);

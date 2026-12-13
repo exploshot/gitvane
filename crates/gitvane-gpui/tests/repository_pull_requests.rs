@@ -50,6 +50,9 @@ const FLAKE_PERCENT: u32 = 25;
 const EXPECTED_ROWS: usize = 2;
 const FIRST_KEY: u64 = 7;
 const NEXT_PAGE_BASE: i32 = 100;
+const PARENT_NUMBER: i32 = 500;
+const PARENT_BRANCH: &str = "parent-branch";
+const PARENT_AUTHOR: &str = "parent-author";
 const REJECTED_NUMBERS: [i32; 2] = [0, -3];
 
 fn next_not_linked(reason: NotLinkedReason) -> Option<NotLinkedReason> {
@@ -113,6 +116,7 @@ fn linked(truncated: bool, stale: bool) -> RepositoryPullRequests {
             provider_account_id: "account".to_owned(),
             needs_fact_refresh: false,
         },
+        open_pull_requests: Vec::new(),
         local: LocalListing::Listed(Vec::new()),
     }))
 }
@@ -525,4 +529,23 @@ fn saved_views_resolve_the_repo_term_against_the_open_repository_without_message
             .iter()
             .all(|chip| ![OTHER_VIEW, MIXED_VIEW, OTHER_ID_VIEW].contains(&chip.name.as_str()))
     );
+}
+
+#[test]
+fn stacked_on_resolves_a_parent_that_is_not_on_the_loaded_page() {
+    let RepositoryPullRequests::Linked(mut listing) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    let mut parent = pull_request(PARENT_NUMBER, false);
+    parent.display.head_branch = Some(PARENT_BRANCH.to_owned());
+    parent.author = Some(PARENT_AUTHOR.to_owned());
+    listing.open_pull_requests = vec![parent];
+    listing.page.items[0].display.base_branch = Some(PARENT_BRANCH.to_owned());
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Linked(listing));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body");
+    };
+    let row = view.row(FIRST_KEY).expect("stacked row");
+    assert_eq!(row.facts.stacked_on, vec![PARENT_AUTHOR.to_owned()]);
 }

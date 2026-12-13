@@ -1382,7 +1382,7 @@ impl RepositoryView {
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason, cx: &mut Context<Self>) {
         let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group_except(&group, unavailable_line(reason), cx)
+            messages.dismiss_group_except(&group, &[unavailable_line(reason)], cx)
         });
         self.selection_checks.cancel();
         self.cancel_flights(cx);
@@ -2381,7 +2381,7 @@ impl RepositoryView {
         };
         let repository = Some(self.repository_label.clone());
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group_except(&group, code, cx);
+            messages.dismiss_group_except(&group, &[code], cx);
             messages.push_keyed_in(
                 key,
                 MessageSeverity::Error,

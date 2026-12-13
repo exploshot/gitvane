@@ -18,8 +18,12 @@ use providers::github_account_emails::EmailLoginsOutcome;
 use providers::github_conversation::{
     GithubConversation, GithubConversationChange, GithubConversationDelta,
 };
-use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
-use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
+use providers::github_mutations::{
+    MinimizeClassifier, MutatedNode, ReactionContent, ReviewThreadDraft,
+};
+use providers::github_review_comment::{
+    GithubCommentDetail, GithubReviewThread, GithubThreadDetail,
+};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
@@ -47,7 +51,7 @@ use shared_types::provider::{
     ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
     ProviderRepository, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
     ProviderReviewReceipt, ProviderStartPendingRequest, ProviderSubmitPendingRequest,
-    ProviderTokenKind,
+    ProviderThreadAnchor, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -1152,6 +1156,75 @@ pub struct ReviewSubmission {
     pub comments: Vec<domain::DraftComment>,
 }
 
+fn pending_review_holds(
+    threads: &[GithubReviewThread],
+    review_id: &str,
+    draft: &domain::DraftComment,
+) -> bool {
+    threads.iter().flat_map(|thread| &thread.comments).any(|held| {
+        held.detail.review_id.as_deref() == Some(review_id)
+            && held.comment.body == draft.body
+            && held.detail.start_line == draft.start_line
+            && held.comment.anchor.as_ref().is_some_and(|anchor| {
+                anchor.path == draft.path
+                    && anchor.side == draft.side
+                    && anchor.line == Some(draft.line)
+            })
+    })
+}
+
+async fn submit_viewer_pending_review(
+    adapter: &GithubAdapter,
+    repository: &identity::RepositoryIdentity,
+    submission: ReviewSubmission,
+    pending: ProviderPendingReview,
+    threads: &[GithubReviewThread],
+) -> Result<ProviderReviewReceipt, Error> {
+    let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
+    if pending.commit_oid != expected_head {
+        return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
+    }
+    for comment in &comments {
+        if pending_review_holds(threads, &pending.review_id, comment) {
+            continue;
+        }
+        let side = diff_side_dto(comment.side);
+        let anchor = ProviderThreadAnchor::Line {
+            side,
+            line: comment.line,
+            start_line: comment.start_line,
+            start_side: comment.start_line.map(|_| side),
+        };
+        let outcome = adapter
+            .create_review_thread(
+                repository,
+                number,
+                &expected_head,
+                ReviewThreadDraft { path: &comment.path, anchor: &anchor, body: &comment.body },
+                Some(&pending.review_id),
+            )
+            .await?;
+        if matches!(outcome, domain::WriteOutcome::Uncertain { .. }) {
+            return Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id));
+        }
+    }
+    let body = Some(body.as_str()).filter(|body| !body.trim().is_empty());
+    Ok(receipt(
+        adapter
+            .submit_pending_review(
+                repository,
+                number,
+                &expected_head,
+                &pending.review_id,
+                verdict,
+                body,
+            )
+            .await?,
+        CONFIRMED_REVIEW_DETAIL,
+        |node| node.id,
+    ))
+}
+
 pub async fn submit_review(
     adapter: &Adapter,
     can_review: bool,
@@ -1165,23 +1238,46 @@ pub async fn submit_review(
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
-        Adapter::GitHub(adapter) => Ok(receipt(
-            adapter
-                .submit_review(
-                    &repository,
-                    number,
-                    &expected_head,
-                    domain::ReviewDraft {
-                        body,
-                        verdict,
-                        commit_oid: Some(expected_head.clone()),
-                        comments,
-                    },
-                )
-                .await?,
-            CONFIRMED_REVIEW_DETAIL,
-            |review| review.id,
-        )),
+        Adapter::GitHub(adapter) => {
+            let GithubConversation { threads, pending_review, .. } =
+                adapter.conversation(&repository, number).await?;
+            match pending_review {
+                Some(pending) => {
+                    submit_viewer_pending_review(
+                        adapter,
+                        &repository,
+                        ReviewSubmission {
+                            number,
+                            expected_head,
+                            expected_base,
+                            verdict,
+                            body,
+                            comments,
+                        },
+                        pending_review_dto(pending)?,
+                        &threads,
+                    )
+                    .await
+                }
+                None => Ok(receipt(
+                    adapter
+                        .submit_review(
+                            &repository,
+                            number,
+                            &expected_head,
+                            domain::ReviewDraft {
+                                body,
+                                verdict,
+                                commit_oid: Some(expected_head.clone()),
+                                comments,
+                            },
+                        )
+                        .await?,
+                    CONFIRMED_REVIEW_DETAIL,
+                    |review| review.id,
+                )),
+            }
+        }
         Adapter::GitLab(adapter) => {
             match verdict {
                 domain::ReviewVerdict::Commented => {}
@@ -1466,9 +1562,12 @@ pub async fn write_review_comment(
                     &repository,
                     request.number,
                     &request.expected_head,
-                    &request.path,
-                    &request.anchor,
-                    &request.body,
+                    ReviewThreadDraft {
+                        path: &request.path,
+                        anchor: &request.anchor,
+                        body: &request.body,
+                    },
+                    None,
                 )
                 .await?
         }

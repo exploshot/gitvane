@@ -452,11 +452,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match outcome {
-            Ok(loaded) => {
-                for error in self.repository_pull_requests.apply_account_views(loaded) {
-                    self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx);
-                }
-            }
+            Ok(loaded) => self.repository_pull_requests.apply_account_views(loaded),
             Err(error) => self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
         }
     }

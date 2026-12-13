@@ -28,7 +28,7 @@ use super::pr_list_query::{
     FacetKey, FacetOption, FacetRefusal, PrFacet, PrListQuery, RowFacts, Suggestion, TermKey,
     splice_token, suggestions,
 };
-use super::pr_saved_views::{AccountViews, PrSavedViews, ViewChipView, ViewScope};
+use super::pr_saved_views::{AccountViews, OpenRepository, PrSavedViews, ViewChipView, ViewScope};
 use super::preview_comparison::{ComparisonAction, ComparisonView, PreviewComparison};
 use super::provider_review::{ReviewLookup, ReviewTarget};
 use super::pull_request_actions::PullRequestBarState;
@@ -800,10 +800,19 @@ impl RepositoryPullRequestsModel {
         Some((self.gate.current(), repository.connection_id.clone()))
     }
 
-    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) -> Vec<Error> {
-        let unparseable = self.views.apply(loaded, self.repository.as_ref());
+    pub fn apply_account_views(&mut self, loaded: Option<AccountViews>) {
+        let repository_id = match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => {
+                view.rows.first().map(|row| row.facts.repository_id.as_str())
+            }
+            _ => None,
+        };
+        let open = self
+            .repository
+            .as_ref()
+            .map(|repository| OpenRepository { full_path: &repository.full_path, repository_id });
+        self.views.apply(loaded, open.as_ref());
         self.refresh_counts();
-        unparseable
     }
 
     pub fn generation(&self) -> u64 {

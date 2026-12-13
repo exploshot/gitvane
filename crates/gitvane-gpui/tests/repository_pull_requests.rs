@@ -40,6 +40,7 @@ const OWN_VIEW: &str = "mine here";
 const OTHER_VIEW: &str = "mine elsewhere";
 const OTHER_REPOSITORY: &str = "someone/else";
 const MIXED_VIEW: &str = "mixed fields";
+const OTHER_ID_VIEW: &str = "other id";
 const CHECK_NAME: &str = "unit";
 const JOB_NAME: &str = "build";
 const JOB_SECONDS: u64 = 95;
@@ -503,18 +504,25 @@ fn mixed_fields_view() -> SavedPrViewDto {
 fn saved_views_resolve_the_repo_term_against_the_open_repository_without_messages() {
     let mut model = RepositoryPullRequestsModel::default();
     load(&mut model, &linked(false, false));
-    let errors = model.apply_account_views(Some(AccountViews {
+    model.apply_account_views(Some(AccountViews {
         account_id: "account".to_owned(),
         views: vec![
             repository_view(OWN_VIEW, &FULL_PATH.to_uppercase()),
             repository_view(OTHER_VIEW, OTHER_REPOSITORY),
             mixed_fields_view(),
+            SavedPrViewDto {
+                filter: PrQuery::RepoIdEquals(OTHER_REPOSITORY.to_owned()),
+                ..repository_view(OTHER_ID_VIEW, FULL_PATH)
+            },
         ],
         last_sort_order: Some(0),
     }));
-    assert!(errors.is_empty());
     let chips = model.view_chips();
     let own = chips.iter().find(|chip| chip.name == OWN_VIEW).expect("own view chip");
     assert_eq!(own.query, format!("author:{VIEW_AUTHOR}"));
-    assert!(chips.iter().all(|chip| chip.name != OTHER_VIEW && chip.name != MIXED_VIEW));
+    assert!(
+        chips
+            .iter()
+            .all(|chip| ![OTHER_VIEW, MIXED_VIEW, OTHER_ID_VIEW].contains(&chip.name.as_str()))
+    );
 }

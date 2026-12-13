@@ -1,6 +1,5 @@
 use shared_errors::{Error, Result};
 use shared_types::pr_query::{PrQuery, repository_matches_pattern};
-use shared_types::provider::ProviderRepository;
 use shared_types::saved_pr_view_ipc::{SavedPrViewDto, SavedPrViewInput};
 
 use super::invalid;
@@ -112,7 +111,6 @@ pub struct PrSavedViews {
     custom: Vec<CustomView>,
     last_sort_order: Option<i32>,
     counts: Vec<Option<String>>,
-    reported: Vec<String>,
     naming: Option<String>,
 }
 
@@ -158,38 +156,21 @@ impl PrSavedViews {
         Ok((account_id, SavedPrViewInput { id: None, name, filter, sort_order }))
     }
 
-    pub fn apply(
-        &mut self,
-        loaded: Option<AccountViews>,
-        repository: Option<&ProviderRepository>,
-    ) -> Vec<Error> {
-        let mut custom = Vec::new();
-        let mut unparseable = Vec::new();
+    pub fn apply(&mut self, loaded: Option<AccountViews>, open: Option<&OpenRepository>) {
         let (account_id, views, last_sort_order) = match loaded {
             Some(account) => (Some(account.account_id), account.views, account.last_sort_order),
             None => (None, Vec::new(), None),
         };
         self.last_sort_order = last_sort_order;
-        for view in views {
-            match repository.map(|repository| render_in(&view.filter, repository)) {
-                Some(Rendered::Shown(query)) => {
-                    custom.push(CustomView { id: view.id, name: view.name, query })
-                }
-                Some(Rendered::Unparseable) => unparseable.push(bounded_name(&view.name)),
-                Some(Rendered::Hidden) | None => {}
-            }
-        }
+        self.custom = views
+            .into_iter()
+            .filter_map(|view| {
+                let query = render_in(&view.filter, open?)?;
+                Some(CustomView { id: view.id, name: view.name, query })
+            })
+            .collect();
         self.account_id = account_id;
-        self.custom = custom;
         self.counts.clear();
-        let announce = unparseable != self.reported;
-        self.reported = unparseable.clone();
-        match announce {
-            true => {
-                unparseable.iter().map(|name| invalid(&copy::saved_view_rejected(name))).collect()
-            }
-            false => Vec::new(),
-        }
     }
 
     pub fn chips(
@@ -370,55 +351,43 @@ fn value_text(value: &str) -> Option<String> {
     if needs_quotes { quoted(value) } else { Some(value.to_owned()) }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Gap {
-    NotApplicable,
-    Malformed,
+fn atom_parts(atom: &PrQuery) -> Option<(&'static str, String, bool)> {
+    let (field, value) = ClauseField::of(atom)?;
+    field.text_parts(&value)
 }
 
-fn atom_parts(atom: &PrQuery) -> std::result::Result<(&'static str, String, bool), Gap> {
-    let Some((field, value)) = ClauseField::of(atom) else {
-        return Err(match atom {
-            PrQuery::Not(inner) if ClauseField::of(inner).is_some() => Gap::NotApplicable,
-            _ => Gap::Malformed,
-        });
-    };
-    field.text_parts(&value).ok_or(Gap::Malformed)
-}
-
-fn group_token(atoms: &[&PrQuery], negated: bool) -> std::result::Result<String, Gap> {
+fn group_token(atoms: &[&PrQuery], negated: bool) -> Option<String> {
     let mut shape: Option<(&'static str, bool)> = None;
     let mut values = Vec::new();
     for atom in atoms {
         let (key, value, flipped) = atom_parts(atom)?;
         if shape.is_some_and(|current| current != (key, flipped)) {
-            return Err(Gap::NotApplicable);
+            return None;
         }
         shape = Some((key, flipped));
         values.push(value);
     }
-    let (key, flipped) = shape.ok_or(Gap::Malformed)?;
+    let (key, flipped) = shape?;
     if flipped && atoms.len() > 1 {
-        return Err(Gap::NotApplicable);
+        return None;
     }
     let negated = negated != flipped;
     if key == TEXT_KEY {
         return match (values.as_slice(), negated) {
-            ([text], false) => quoted(text).ok_or(Gap::Malformed),
-            _ => Err(Gap::NotApplicable),
+            ([text], false) => quoted(text),
+            _ => None,
         };
     }
     let rendered = values
         .iter()
         .map(|value| value_text(value))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Gap::Malformed)?
+        .collect::<Option<Vec<_>>>()?
         .join(&VALUE_SEPARATOR.to_string());
     let sign = if negated { NEGATION_PREFIX.to_string() } else { String::new() };
-    Ok(format!("{sign}{key}{KEY_SEPARATOR}{rendered}"))
+    Some(format!("{sign}{key}{KEY_SEPARATOR}{rendered}"))
 }
 
-fn item_token(item: &PrQuery) -> std::result::Result<String, Gap> {
+fn item_token(item: &PrQuery) -> Option<String> {
     let (inner, negated) = match item {
         PrQuery::Not(inner) => (inner.as_ref(), true),
         other => (other, false),
@@ -429,13 +398,13 @@ fn item_token(item: &PrQuery) -> std::result::Result<String, Gap> {
     }
 }
 
-fn render(query: &PrQuery) -> std::result::Result<String, Gap> {
+fn render(query: &PrQuery) -> Option<String> {
     let items: &[PrQuery] = match query {
         PrQuery::And(items) => items,
         single => std::slice::from_ref(single),
     };
-    let tokens = items.iter().map(item_token).collect::<std::result::Result<Vec<_>, Gap>>()?;
-    Ok(tokens.join(TEXT_SEPARATOR))
+    let tokens = items.iter().map(item_token).collect::<Option<Vec<_>>>()?;
+    Some(tokens.join(TEXT_SEPARATOR))
 }
 
 enum Presence {
@@ -448,12 +417,21 @@ fn presence(matched: bool) -> Presence {
     if matched { Presence::Always } else { Presence::Never }
 }
 
-fn resolve(query: &PrQuery, repository: &ProviderRepository) -> Presence {
+pub struct OpenRepository<'a> {
+    pub full_path: &'a str,
+    pub repository_id: Option<&'a str>,
+}
+
+fn resolve(query: &PrQuery, open: &OpenRepository) -> Presence {
     match query {
         PrQuery::RepoPattern(pattern) => {
-            presence(repository_matches_pattern(&repository.full_path, pattern))
+            presence(repository_matches_pattern(open.full_path, pattern))
         }
-        PrQuery::Not(inner) => match resolve(inner, repository) {
+        PrQuery::RepoIdEquals(id) => match open.repository_id {
+            Some(known) => presence(known.eq_ignore_ascii_case(id)),
+            None => Presence::Query(query.clone()),
+        },
+        PrQuery::Not(inner) => match resolve(inner, open) {
             Presence::Always => Presence::Never,
             Presence::Never => Presence::Always,
             Presence::Query(kept) => Presence::Query(PrQuery::Not(Box::new(kept))),
@@ -461,7 +439,7 @@ fn resolve(query: &PrQuery, repository: &ProviderRepository) -> Presence {
         PrQuery::And(items) => {
             let mut kept = Vec::new();
             for item in items {
-                match resolve(item, repository) {
+                match resolve(item, open) {
                     Presence::Never => return Presence::Never,
                     Presence::Always => {}
                     Presence::Query(item) => kept.push(item),
@@ -472,7 +450,7 @@ fn resolve(query: &PrQuery, repository: &ProviderRepository) -> Presence {
         PrQuery::Or(items) => {
             let mut kept = Vec::new();
             for item in items {
-                match resolve(item, repository) {
+                match resolve(item, open) {
                     Presence::Always => return Presence::Always,
                     Presence::Never => {}
                     Presence::Query(item) => kept.push(item),
@@ -484,20 +462,10 @@ fn resolve(query: &PrQuery, repository: &ProviderRepository) -> Presence {
     }
 }
 
-enum Rendered {
-    Shown(String),
-    Hidden,
-    Unparseable,
-}
-
-fn render_in(query: &PrQuery, repository: &ProviderRepository) -> Rendered {
-    match resolve(query, repository) {
-        Presence::Never => Rendered::Hidden,
-        Presence::Always => Rendered::Shown(String::new()),
-        Presence::Query(resolved) => match render(&resolved) {
-            Ok(text) => Rendered::Shown(text),
-            Err(Gap::NotApplicable) => Rendered::Hidden,
-            Err(Gap::Malformed) => Rendered::Unparseable,
-        },
+fn render_in(query: &PrQuery, open: &OpenRepository) -> Option<String> {
+    match resolve(query, open) {
+        Presence::Never => None,
+        Presence::Always => Some(String::new()),
+        Presence::Query(resolved) => render(&resolved),
     }
 }

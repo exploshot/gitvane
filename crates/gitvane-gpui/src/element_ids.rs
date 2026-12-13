@@ -2195,6 +2195,9 @@ pub const REVIEW_SIDE_TAB_ANALYSIS_ID: &str = "review-side-tab-analysis";
 pub const REVIEW_ANALYSIS_EMPTY_SELECTOR: &str = "review-analysis-empty";
 pub const REVIEW_STACK_CLOSE_ID: &str = "review-stack-close";
 pub const REVIEW_STACK_LINK_ID: &str = "review-stack-link";
+pub const REVIEW_LIST_PREVIOUS_ID: &str = "review-list-previous";
+pub const REVIEW_LIST_NEXT_ID: &str = "review-list-next";
+pub const REVIEW_LIST_POSITION_ID: &str = "review-list-position";
 pub const REVIEW_VERDICT_MENU_ID: &str = "review-verdict-menu";
 pub const REVIEW_GROUPS_TOGGLE_ID: &str = "review-groups-toggle";
 const REVIEW_STACK_LAYER_PREFIX: &str = "review-stack-layer-";
@@ -2369,6 +2372,7 @@ pub fn review_check_id(index: usize) -> SharedString {
 
 pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
 pub const REVIEW_CONVERSATION_COMMENT_ID: &str = "review-conversation-comment";
+pub const REVIEW_THREADS_COMPOSE_ID: &str = "review-threads-compose";
 pub const REVIEW_PROVIDER_PENDING_ID: &str = "review-provider-pending";
 pub const REVIEW_PROVIDER_PENDING_EDIT_ID: &str = "review-provider-pending-edit";
 pub const REVIEW_PROVIDER_PENDING_DELETE_ID: &str = "review-provider-pending-delete";

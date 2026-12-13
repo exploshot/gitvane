@@ -120,6 +120,7 @@ pub enum ReviewEvent {
     Closed,
     OpenRepository,
     OpenReview(ReviewTarget),
+    StepReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
     PullRequestsResynced(ProviderRepository),
     OfflineStateChanged,
@@ -163,6 +164,7 @@ pub struct ReviewView {
     noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
+    submitted: bool,
     verdict_menu_open: bool,
     issue_read: u64,
     issue_writes_pending: usize,
@@ -240,6 +242,7 @@ impl ReviewView {
             noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
+            submitted: false,
             verdict_menu_open: false,
             issue_read: 0,
             issue_writes_pending: 0,
@@ -1719,6 +1722,7 @@ impl ReviewView {
                 view.drafts.finish_operation();
                 match outcome {
                     Ok(()) => {
+                        view.submitted = true;
                         view.resync_pull_requests(repository, cx);
                         view.load(cx);
                     }
@@ -3013,6 +3017,14 @@ impl ReviewView {
                     }
                 }
             }
+            ReviewAction::ListNeighbour(delta) => match self.model.target().list_neighbour(delta) {
+                Some(target) => cx.emit(ReviewEvent::StepReview(target)),
+                None => {
+                    let error =
+                        Error::Validation { reason: copy::REVIEW_LIST_NO_NEIGHBOUR.to_owned() };
+                    self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
+                }
+            },
             ReviewAction::ToggleGroups => {
                 if let Some(analysis) = self.analysis.as_mut() {
                     analysis.toggle_groups();
@@ -3497,6 +3509,8 @@ impl Render for ReviewView {
                 verdict_menu_open: self.verdict_menu_open,
                 stack: self.stack.layers(),
                 stack_designation: target.stack_designation.as_deref(),
+                list: target.list_position(),
+                next_emphasised: self.submitted,
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),

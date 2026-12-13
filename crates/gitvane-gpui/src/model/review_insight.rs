@@ -160,6 +160,7 @@ impl ReviewStackNav {
             summary: None,
             stack_designation: None,
             source: None,
+            list: None,
             ..target.clone()
         })
     }

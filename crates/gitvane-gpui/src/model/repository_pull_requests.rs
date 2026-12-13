@@ -954,7 +954,11 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn selected_review_target(&self) -> Option<ReviewTarget> {
-        self.selected_row().map(ReviewTarget::from_row)
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        let target = ReviewTarget::from_row(view.row(self.selected?)?);
+        Some(target.in_list(view.visible(&self.filter)))
     }
 
     pub fn syncing(&self) -> bool {

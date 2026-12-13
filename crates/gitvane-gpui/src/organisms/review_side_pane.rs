@@ -24,11 +24,11 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR, SCROLL_FRAME_SUFFIX, review_check_bar_id,
-    review_check_browser_id, review_check_id, review_group_file_id, review_group_id,
-    review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
-    review_pending_save_id, review_stack_layer_id, review_thread_id,
+    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
+    SCROLL_FRAME_SUFFIX, review_check_bar_id, review_check_browser_id, review_check_id,
+    review_group_file_id, review_group_id, review_pending_body_id, review_pending_cancel_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
+    review_pending_recovery_id, review_pending_save_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
     AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
@@ -305,7 +305,21 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
             on_action,
         )
     });
-    pending.into_iter().chain(thread_list_rows(props, on_action)).collect()
+    pending
+        .into_iter()
+        .chain(thread_list_rows(props, on_action))
+        .chain(std::iter::once(conversation_composer(on_action)))
+        .collect()
+}
+
+fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
+    button(
+        ButtonKind::Secondary,
+        REVIEW_THREADS_COMPOSE_ID,
+        copy::REVIEW_CONVERSATION_COMMENT,
+        press(action_click(on_action, ReviewAction::OpenConversationComment)),
+    )
+    .into_any_element()
 }
 
 fn thread_list_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {

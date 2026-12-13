@@ -4,8 +4,8 @@ import { guestImage } from './guest_image.js'
 import { nixPackage } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
-import { verifyLanes } from './verify-lanes.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
@@ -1343,11 +1343,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = ''): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lanePackage: string = '', laneTests: string = '', verifyMinutes: number = DEFAULT_VERIFY_MINUTES): Promise<string> {
+    const timeoutMs = verifyTimeoutMs(verifyMinutes)
     const lane = this.laneGate(tests, lanePackage, laneTests)
     const gate = async (): Promise<string> => {
       await this.fetchCargoRegistry(source)
-      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, lane)
+      return this.verifyBody(source, tests, runId, cargoJobs, laneConcurrency, reportAll, macosSdk, lane, timeoutMs)
     }
     return lane === undefined ? gate() : this.withinLaneBudget(gate())
   }
@@ -1385,7 +1386,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return steps
   }
 
-  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate): Promise<string> {
+  private async verifyBody(source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false, macosSdk?: Directory, lane?: LaneGate, timeoutMs: number = VERIFY_TIMEOUT_MS): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
@@ -1495,7 +1496,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     } }))
 
     try {
-      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency, reportAll })}${skippedMacosClippy}`
+      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency, reportAll, timeoutMs, unboundedNames: LIGHT_LANE_NAMES })}${skippedMacosClippy}`
     } catch (error) {
       if (error instanceof Error) {
         error.message = `${sizingReport}\n${error.message}${skippedMacosClippy}`

@@ -1201,6 +1201,43 @@ fn a_running_sign_in_offers_cancel_and_hides_connect() {
     );
 }
 
+#[test]
+fn terminal_fallback_offers_the_active_profile_command_and_cancel_while_busy() {
+    let mut snapshot = model_snapshot(true, true);
+    let account = MODEL_ACCOUNT_IDS[0].to_owned();
+    let command = "CODEX_HOME='/path with spaces' codex login";
+    snapshot.accounts[0].login_command = Some(command.to_owned());
+    let tool = AccountToolKind::Codex;
+    let login = gitvane_gpui::model::ModelLogin {
+        account_id: account.clone(),
+        tool,
+        connecting: true,
+        terminal_fallback: true,
+    };
+    let mut busy = ModelBusy::default();
+    let sign_in = ManagedCommand::SignInModel { account: account.clone(), tool };
+    busy.begin(&sign_in);
+    busy.begin(&ManagedCommand::ConnectModel(tool));
+    assert!(busy.blocks(&sign_in));
+    let rows = model_provider_rows(&snapshot, &[login]).expect("rows");
+    let tile = &rows[1];
+    let profile = &rows[MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS];
+    assert!(
+        matches!(&tile.detail, ManagedDetail::Text(text) if text.contains(copy::MODEL_TERMINAL_WAITING))
+    );
+    assert!(matches!(&profile.detail, ManagedDetail::Text(text) if text.contains(command)));
+    for row in [tile, profile] {
+        assert!(!row.menu);
+        assert_eq!(labels(row), vec![copy::MODEL_ACTION_COPY_LOGIN, copy::MODEL_ACTION_CANCEL]);
+        assert_eq!(row.actions[0].command, ManagedCommand::CopyText(command.to_owned()));
+        assert_eq!(row.actions[1].command, ManagedCommand::CancelModelLogin(account.clone()));
+        for action in &row.actions {
+            assert!(action.unavailable.is_none());
+            assert!(!busy.blocks(&action.command));
+        }
+    }
+}
+
 #[gpui::test]
 fn rejected_model_rename_reaches_the_message_centre(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);

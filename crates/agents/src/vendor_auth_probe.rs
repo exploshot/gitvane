@@ -841,6 +841,22 @@ fn replace_selected_cli_credential_with_hooks(
     }
 }
 
+#[derive(PartialEq, Eq)]
+pub struct CodexLoginStamp([u8; 32]);
+
+pub fn codex_login_stamp(profile: &Path) -> Result<Option<CodexLoginStamp>> {
+    let root = profile.parent().ok_or_else(unavailable)?;
+    let Some(bytes) = read_credential(AccountToolKind::Codex, root, profile)? else {
+        return Ok(None);
+    };
+    let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    Ok(data
+        .pointer("/tokens/access_token")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| CodexLoginStamp(Sha256::digest(value.as_bytes()).into())))
+}
+
 pub fn vendor_auth_probe(
     tool: AccountToolKind,
     profile_root: &Path,

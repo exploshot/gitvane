@@ -1,4 +1,5 @@
 use providers::contract::time::{Clock, SystemClock};
+use providers::github::REVIEW_HEAD_CHANGED;
 use shared_errors::Error;
 use shared_types::WorkspaceReview;
 use shared_types::outbox::{OutboxEnqueue, OutboxEntry, OutboxOperation, ReplayReport};
@@ -230,10 +231,12 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
                 Err(Error::Dispatch { phase, source }) => match *source {
                     Error::ProviderRefused { .. } => Ok(SendOutcome::Invalid),
                     Error::ProviderPermissionDenied { .. } => Ok(SendOutcome::Rejected),
+                    other if review_head_changed(&other) => Ok(SendOutcome::HeadChanged),
                     other => Err(Error::Dispatch { phase, source: Box::new(other) }),
                 },
                 Err(Error::ProviderRefused { .. }) => Ok(SendOutcome::Invalid),
                 Err(Error::ProviderPermissionDenied { .. }) => Ok(SendOutcome::Rejected),
+                Err(error) if review_head_changed(&error) => Ok(SendOutcome::HeadChanged),
                 outcome => outcome,
             }
         })
@@ -253,6 +256,10 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
     ) -> ReviewProviderFuture<'a, AnchorFate> {
         Box::pin(self.anchor_fate(entry))
     }
+}
+
+fn review_head_changed(error: &Error) -> bool {
+    matches!(error, Error::Validation { reason } if reason.contains(REVIEW_HEAD_CHANGED))
 }
 
 const PROVIDER_REPOSITORY_ABSENT: &str = "outbox replay found no synced provider repository";
@@ -336,13 +343,6 @@ pub async fn queue_review_submission(
     };
     let (_, _, pull_request) =
         resolve_review_record(&review, store, environment.provider()).await?;
-    store
-        .advance_pull_request_head(
-            pull_request.id.clone(),
-            store::CommitOid::parse(&request.expected_head)?,
-            SystemClock.unix_seconds()?,
-        )
-        .await?;
     let pull_request_id = pull_request.id.as_str().to_owned();
     store
         .enqueue_outbox(

@@ -1513,7 +1513,7 @@ impl ReviewView {
         match self.drafts.begin_submit(&request, verdict) {
             SubmitRoute::Draft(plan) => {
                 let submitting = self.runtime.submit_review_draft(*plan);
-                self.track_submission(submitting, synced_repository, unsent, cx);
+                self.track_submission(submitting, synced_repository, Some(unsent), cx);
             }
             SubmitRoute::Plain => self.queue_review(request, synced_repository, unsent, cx),
             SubmitRoute::Refused(reason) => {
@@ -1542,7 +1542,7 @@ impl ReviewView {
                     runtime.replay_pull_request_outbox(repository.clone(), pull_request_id, number);
                 let confirmed =
                     Box::pin(async move { replaying.await.and_then(replay_held).map(|()| true) });
-                view.track_submission(confirmed, repository, unsent, cx);
+                view.track_submission(confirmed, repository, None, cx);
             }
             Err(error) => {
                 view.drafts.finish_operation();
@@ -1557,7 +1557,7 @@ impl ReviewView {
         &mut self,
         submitting: RuntimeFuture<bool>,
         repository: ProviderRepository,
-        unsent: UnsentReview,
+        unsent: Option<UnsentReview>,
         cx: &mut Context<Self>,
     ) {
         self.spawn_tracked(
@@ -1581,7 +1581,9 @@ impl ReviewView {
                         view.load(cx);
                     }
                     Err(error) => {
-                        view.restore_review(unsent);
+                        if let Some(unsent) = unsent {
+                            view.restore_review(unsent);
+                        }
                         view.report(copy::REVIEW_SUBMIT_FAILED, &error, cx);
                         view.reload_drafts_if_pending(cx);
                         cx.emit(ReviewEvent::OfflineStateChanged);

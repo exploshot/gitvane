@@ -38,7 +38,7 @@ use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
-pub(crate) const REVIEW_HEAD_CHANGED: &str = "review head changed";
+pub const REVIEW_HEAD_CHANGED: &str = "review head changed";
 const REVIEW_NODE_ID_FIELD: &str = "review node id";
 const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
 const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;

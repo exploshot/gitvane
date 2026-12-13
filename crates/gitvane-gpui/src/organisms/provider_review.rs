@@ -8,21 +8,22 @@ use gpui::{
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, TooltipExt, action_click,
-    back_action, badge, control_button, heading, icon, meta_text, muted_text, press, press_if,
-    scrolled_rows, skeleton_line, surface, text_action, virtual_list,
+    ActionHandler, BadgeTone, ButtonKind, IconName, IconSize, SurfaceVariant, TooltipExt,
+    action_click, back_action, badge, button, control_button, heading, icon, meta_text, muted_text,
+    press, press_if, scrolled_rows, skeleton_line, surface, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
     REVIEW_BACK_ID, REVIEW_CONVERSATION_COMMENT_ID, REVIEW_COPY_LINK_ID, REVIEW_COPY_OID_ID,
     REVIEW_COPY_OID_MENU_ID, REVIEW_DRAFTS_SAVED_ID, REVIEW_FILES_EMPTY_SELECTOR,
     REVIEW_HEADER_SELECTOR, REVIEW_ISSUE_ROW_PREFIX, REVIEW_LINK_REPOSITORY_ID,
-    REVIEW_LOADING_SELECTOR, REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID,
-    REVIEW_NEXT_FILE_ID, REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID,
-    REVIEW_PREVIEW_CARD_KEY, REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR,
-    REVIEW_REANALYZE_ID, REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR,
-    REVIEW_STACK_LINK_ID, REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR,
-    REVIEW_VERDICT_MENU_ID, REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
+    REVIEW_LIST_NEXT_ID, REVIEW_LIST_POSITION_ID, REVIEW_LIST_PREVIOUS_ID, REVIEW_LOADING_SELECTOR,
+    REVIEW_MODE_CONSTELLATION_ID, REVIEW_MODE_FILES_ID, REVIEW_MORE_ID, REVIEW_NEXT_FILE_ID,
+    REVIEW_NOTICE_SELECTOR, REVIEW_OPEN_PROVIDER_ID, REVIEW_PATCH_ID, REVIEW_PREVIEW_CARD_KEY,
+    REVIEW_PREVIEW_ID, REVIEW_PREVIOUS_FILE_ID, REVIEW_PROGRESS_SELECTOR, REVIEW_REANALYZE_ID,
+    REVIEW_REFRESH_ID, REVIEW_ROOT_SELECTOR, REVIEW_SELECT_FILE_SELECTOR, REVIEW_STACK_LINK_ID,
+    REVIEW_TREE_LIST_ID, REVIEW_TREE_SELECTOR, REVIEW_UNAVAILABLE_SELECTOR, REVIEW_VERDICT_MENU_ID,
+    REVIEW_VERDICT_PREFIX, review_directory_id, review_file_id, verdict_id,
 };
 use crate::model::{
     DraftPhase, DraftRecoveryAction, IssueMenuEntry, PillView, ReviewAvailability, ReviewHeader,
@@ -104,6 +105,7 @@ pub enum ReviewAction {
     Fit,
     MarkRead,
     StackNeighbour(isize),
+    ListNeighbour(isize),
     ToggleGroups,
     SelectGroup(usize),
     OpenStackLayer(usize),
@@ -153,6 +155,8 @@ pub struct ReviewWorkspace<'a> {
     pub verdict_menu_open: bool,
     pub stack: &'a [ReviewStackLayer],
     pub stack_designation: Option<&'a str>,
+    pub list: Option<(usize, usize)>,
+    pub next_emphasised: bool,
     pub issue_entries: &'a [IssueMenuEntry],
     pub link_available: bool,
     pub analysis_busy: bool,
@@ -362,11 +366,48 @@ fn step_labels(mode: ReviewMode) -> (&'static str, &'static str) {
     }
 }
 
+fn list_controls(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
+    let Some((position, total)) = props.list else {
+        return Vec::new();
+    };
+    let step = |id: &'static str, label: &'static str, hint: &'static str, kind, delta| {
+        button(kind, id, label, press(action_click(on_action, ReviewAction::ListNeighbour(delta))))
+            .hint(hint)
+            .debug_selector(|| id.to_owned())
+            .into_any_element()
+    };
+    let next_kind = if props.next_emphasised { ButtonKind::Primary } else { ButtonKind::Secondary };
+    (position > 1)
+        .then(|| {
+            step(
+                REVIEW_LIST_PREVIOUS_ID,
+                copy::REVIEW_LIST_PREVIOUS,
+                copy::REVIEW_LIST_PREVIOUS_HINT,
+                ButtonKind::Secondary,
+                -1,
+            )
+        })
+        .into_iter()
+        .chain([meta_text(copy::review_list_position(position, total))
+            .id(REVIEW_LIST_POSITION_ID)
+            .into_any_element()])
+        .chain((position < total).then(|| {
+            step(
+                REVIEW_LIST_NEXT_ID,
+                copy::REVIEW_LIST_NEXT,
+                copy::REVIEW_LIST_NEXT_HINT,
+                next_kind,
+                1,
+            )
+        }))
+        .collect()
+}
+
 fn actions(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {
-    action_group([
+    action_group(list_controls(props, on_action).into_iter().chain([
         verdict_menu(props, on_action).into_any_element(),
         overflow_menu(props, on_action).into_any_element(),
-    ])
+    ]))
 }
 
 fn mode_switch(props: &ReviewWorkspace<'_>, on_action: &ReviewHandler) -> Div {

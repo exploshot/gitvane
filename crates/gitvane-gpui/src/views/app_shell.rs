@@ -815,6 +815,7 @@ impl AppShell {
             }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            ReviewEvent::StepReview(target) => this.step_review(&key, target.clone(), cx),
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
             }
@@ -829,6 +830,16 @@ impl AppShell {
         }
         self.select_page(ShellPage::Workspace, cx);
         self.tab_changed(cx);
+    }
+
+    fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
+        let origin = self.review_origins.remove(from);
+        let next = TabKey::Review(target.key());
+        self.open_review(target, cx);
+        if let Some(origin) = origin {
+            self.review_origins.insert(next, origin);
+        }
+        self.close_tab_for(from, cx);
     }
 
     fn preview_review(

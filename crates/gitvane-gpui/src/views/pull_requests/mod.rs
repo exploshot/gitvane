@@ -628,7 +628,11 @@ impl PullRequestPanel {
     }
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
-        cx.emit(ReviewRequested(ReviewTarget::from_row(row)));
+        self.request_review(ReviewTarget::from_row(row), cx);
+    }
+
+    fn request_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        cx.emit(ReviewRequested(target.in_list(&self.rows())));
     }
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -704,7 +708,7 @@ impl PullRequestPanel {
         }
         match self.bar.apply(action, &row, false) {
             PullRequestBarEffect::None => {}
-            PullRequestBarEffect::OpenReview(target) => cx.emit(ReviewRequested(target)),
+            PullRequestBarEffect::OpenReview(target) => self.request_review(target, cx),
             PullRequestBarEffect::OpenInBrowser(_) => self.open_selected_in_browser(cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))

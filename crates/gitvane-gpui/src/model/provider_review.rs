@@ -363,7 +363,11 @@ pub struct ReviewTarget {
     pub summary: Option<Arc<ReviewSummary>>,
     pub stack_designation: Option<String>,
     pub source: Option<Arc<PullRequestRowView>>,
+    pub list: Option<Arc<ReviewList>>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewList(Vec<ReviewTarget>);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ReviewKey {
@@ -403,7 +407,30 @@ impl ReviewTarget {
             summary: row.detail.summary.clone(),
             stack_designation: row.detail.stack_designation.clone(),
             source: Some(Arc::new(row.clone())),
+            list: None,
         }
+    }
+
+    pub fn in_list<'a>(mut self, rows: impl IntoIterator<Item = &'a PullRequestRowView>) -> Self {
+        let targets: Vec<Self> = rows.into_iter().map(Self::from_row).collect();
+        self.list = (targets.len() > 1).then(|| Arc::new(ReviewList(targets)));
+        self
+    }
+
+    fn list_index(&self) -> Option<usize> {
+        let key = self.key();
+        self.list.as_ref()?.0.iter().position(|entry| entry.key() == key)
+    }
+
+    pub fn list_position(&self) -> Option<(usize, usize)> {
+        Some((self.list_index()? + 1, self.list.as_ref()?.0.len()))
+    }
+
+    pub fn list_neighbour(&self, step: isize) -> Option<Self> {
+        let index = self.list_index()?.checked_add_signed(step)?;
+        let mut next = self.list.as_ref()?.0.get(index)?.clone();
+        next.list.clone_from(&self.list);
+        Some(next)
     }
 
     pub fn repository(&self) -> Result<ProviderRepository> {

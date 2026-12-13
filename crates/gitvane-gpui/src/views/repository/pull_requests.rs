@@ -29,8 +29,8 @@ use crate::model::{
     AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity,
     PrFacet, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
     PullRequestCommand, PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
-    sync_outcome,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
+    escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -816,7 +816,7 @@ impl RepositoryView {
             }
             PullRequestKey::Open => {
                 if let Some(target) = self.repository_pull_requests.selected_review_target() {
-                    cx.emit(RepositoryEvent::OpenReview(target));
+                    self.open_listed_review(target, cx);
                 }
             }
             PullRequestKey::Move(movement) => {
@@ -969,6 +969,11 @@ impl RepositoryView {
         }))
     }
 
+    fn open_listed_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        let target = self.repository_pull_requests.review_target_in_list(target);
+        cx.emit(RepositoryEvent::OpenReview(target));
+    }
+
     fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else {
             return;
@@ -976,9 +981,7 @@ impl RepositoryView {
         let local_open = true;
         match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
             PullRequestBarEffect::None => {}
-            PullRequestBarEffect::OpenReview(target) => {
-                cx.emit(RepositoryEvent::OpenReview(target))
-            }
+            PullRequestBarEffect::OpenReview(target) => self.open_listed_review(target, cx),
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))

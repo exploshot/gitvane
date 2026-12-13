@@ -254,7 +254,7 @@ pub enum SettingsCommand {
     Set {
         #[arg(value_name = "KEY", value_parser = crate::parse_text, help = SETTINGS_KEY_HELP)]
         key: String,
-        #[arg(value_name = "VALUE", value_parser = crate::parse_text, help = SETTINGS_VALUE_HELP)]
+        #[arg(value_name = "VALUE", help = SETTINGS_VALUE_HELP)]
         value: String,
     },
 }
@@ -388,10 +388,11 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
         }
         SettingsCommand::Set { key, value } => {
             let key = SettingsKey::parse_app(&key)?;
+            let value = key.checked_value(&value)?;
             if key.signing_config_key().is_some() {
-                key.store_signing_value(&value)?;
+                key.store_signing_value(value)?;
             } else {
-                apply_key(&store, None, &mut settings, &key, &value)?;
+                apply_key(&store, None, &mut settings, &key, value)?;
             }
             SETTINGS_SET_COMMAND
         }
@@ -698,6 +699,13 @@ impl SettingsKey {
             .signing_config_key()
             .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
         git_engine::set_global_signing_value(config_key, value)
+    }
+
+    fn checked_value<'a>(&self, value: &'a str) -> Result<&'a str, Error> {
+        match self {
+            Self::FeedbackLastEmail => Ok(value),
+            _ => crate::parse_text(value).map(|_| value),
+        }
     }
 
     fn apply(&self, settings: &mut SettingsScopes, value: &str) -> Result<(), Error> {
@@ -1174,6 +1182,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 }
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
+                    let value = key.checked_value(&value)?;
                     match key {
                         repository if repository.is_repository() => {
                             apply_key(
@@ -1181,11 +1190,11 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                                 Some(metadata.common()),
                                 &mut settings,
                                 &repository,
-                                &value,
+                                value,
                             )?;
                         }
                         signing if signing.signing_config_key().is_some() => {
-                            signing.store_signing_value(&value)?;
+                            signing.store_signing_value(value)?;
                             settings.signing = git_engine::get_signing_settings(Some(
                                 local.path().to_str().ok_or_else(|| Error::Validation {
                                     reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
@@ -1193,7 +1202,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                             ))?;
                         }
                         app => {
-                            apply_key(&store, Some(metadata.common()), &mut settings, &app, &value)?
+                            apply_key(&store, Some(metadata.common()), &mut settings, &app, value)?
                         }
                     }
                     SETTINGS_SET_COMMAND

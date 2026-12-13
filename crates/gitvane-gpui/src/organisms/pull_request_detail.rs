@@ -99,7 +99,7 @@ fn header(row: &PullRequestRowView, on_action: &RepositoryPullRequestsHandler) -
                     IconButtonKind::Compact,
                     press(action_click(
                         on_action,
-                        RepositoryPullRequestsAction::Bar(PullRequestBarAction::OpenInBrowser(
+                        RepositoryPullRequestsAction::bar(PullRequestBarAction::OpenInBrowser(
                             ReviewTarget::from_row(row),
                         )),
                     )),
@@ -185,7 +185,7 @@ fn sections(
                     rerun,
                     ButtonKind::Ghost,
                     control_block(rerun, row, bar),
-                    RepositoryPullRequestsAction::Bar,
+                    RepositoryPullRequestsAction::bar,
                     on_action,
                 )
                 .into_any_element()
@@ -272,7 +272,7 @@ pub fn pull_request_detail(
     let row = detail.row;
     detail_frame(
         div().child(header(row, on_action)).children(person_row(row)).child(
-            pull_request_action_bar(row, &detail.bar, RepositoryPullRequestsAction::Bar, on_action),
+            pull_request_action_bar(row, &detail.bar, RepositoryPullRequestsAction::bar, on_action),
         ),
         div()
             .children(sections(row, &detail.bar, on_action))
@@ -304,10 +304,10 @@ fn action_confirmation(
         text.warning,
         text.confirm,
         Box::new(move |_, _, cx| {
-            confirm(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Confirm), cx)
+            confirm(RepositoryPullRequestsAction::bar(PullRequestBarAction::Confirm), cx)
         }),
         Box::new(move |_, _, cx| {
-            cancel(RepositoryPullRequestsAction::Bar(PullRequestBarAction::Cancel), cx)
+            cancel(RepositoryPullRequestsAction::bar(PullRequestBarAction::Cancel), cx)
         }),
     );
     scrim_modal(panel)

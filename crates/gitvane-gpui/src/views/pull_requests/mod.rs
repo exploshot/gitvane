@@ -1080,7 +1080,7 @@ impl Render for PullRequestPanel {
         });
         let on_bar: RepositoryPullRequestsHandler = forward(cx.entity(), |this, action, cx| {
             if let RepositoryPullRequestsAction::Bar(bar) = action {
-                this.bar_action(bar, cx)
+                this.bar_action(*bar, cx)
             }
         });
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =

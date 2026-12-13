@@ -149,7 +149,7 @@ impl RepositoryView {
             RepositoryPullRequestsAction::PickLocal(field, branch) => {
                 self.repository_pull_requests.local_form_mut().pick(field, branch);
             }
-            RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(action, cx),
+            RepositoryPullRequestsAction::Bar(action) => self.pull_request_bar_action(*action, cx),
             RepositoryPullRequestsAction::OpenLocal(id) => self.open_local_review(id, cx),
             RepositoryPullRequestsAction::PickSuggestion(label) => {
                 if self.repository_pull_requests.accept_suggestion(&label) {

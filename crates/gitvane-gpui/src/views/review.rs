@@ -3203,7 +3203,7 @@ impl Render for ReviewView {
             let comparison_handler = repository.as_ref().map(RepositoryView::comparison_handler);
             Rc::new(move |action, cx: &mut App| match (action, &comparison_handler) {
                 (RepositoryPullRequestsAction::Bar(bar), _) => {
-                    entity.update(cx, |view, cx| view.pull_request_bar_action(bar, cx))
+                    entity.update(cx, |view, cx| view.pull_request_bar_action(*bar, cx))
                 }
                 (comparison @ RepositoryPullRequestsAction::Comparison(_), Some(handler)) => {
                     handler(comparison, cx)

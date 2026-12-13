@@ -334,6 +334,9 @@ pub enum PullRequestBarAction {
     Checkout,
     RerunChecks,
     SetMergeMenu(bool),
+    EditReviewerDraft(String),
+    AddReviewer,
+    RemoveReviewer(String),
     Confirm,
     Cancel,
 }

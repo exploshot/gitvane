@@ -1605,6 +1605,14 @@ impl ApiClient {
         self.write(Method::DELETE, segments, None).await
     }
 
+    pub async fn delete_with_payload(
+        &self,
+        segments: &[&str],
+        payload: Value,
+    ) -> Result<WriteOutcome<Value>> {
+        self.write(Method::DELETE, segments, Some(payload)).await
+    }
+
     // see NGG-377: base retarget writes (GitHub PATCH pulls, GitLab PUT MRs).
     pub async fn patch(&self, segments: &[&str], payload: Value) -> Result<WriteOutcome<Value>> {
         self.write(Method::PATCH, segments, Some(payload)).await

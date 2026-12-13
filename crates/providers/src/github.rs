@@ -1107,6 +1107,11 @@ impl GithubAdapter {
                 let outcome = self.client.post(&borrow_path(&path), payload).await?;
                 map_write(outcome, |_| Ok(()))
             }
+            ProviderPullRequestAction::RemoveReviewers { .. } => {
+                path.extend(["pulls".into(), number_path, "requested_reviewers".into()]);
+                let outcome = self.client.delete_with_payload(&borrow_path(&path), payload).await?;
+                map_write(outcome, |_| Ok(()))
+            }
             ProviderPullRequestAction::SetLabels { .. } => {
                 path.extend(["issues".into(), number_path, "labels".into()]);
                 let outcome = self.client.put(&borrow_path(&path), payload).await?;
@@ -1489,7 +1494,8 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
         }
         ProviderPullRequestAction::Close => Ok(json!({ "state": MERGE_STATE_CLOSED })),
         ProviderPullRequestAction::Reopen => Ok(json!({ "state": MERGE_STATE_OPEN })),
-        ProviderPullRequestAction::RequestReviewers { reviewers } => {
+        ProviderPullRequestAction::RequestReviewers { reviewers }
+        | ProviderPullRequestAction::RemoveReviewers { reviewers } => {
             if reviewers.is_empty() || reviewers.len() > MAX_REQUESTED_REVIEWERS {
                 return Err(wire::rejected("reviewers"));
             }

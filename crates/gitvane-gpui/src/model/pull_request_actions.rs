@@ -18,6 +18,7 @@ pub enum PullRequestControl {
     MarkReady,
     Checkout,
     RerunChecks,
+    Reviewers,
 }
 
 impl PullRequestControl {
@@ -29,6 +30,7 @@ impl PullRequestControl {
             Self::MarkReady => copy::PR_ACTION_MARK_READY,
             Self::Checkout => copy::PR_ACTION_CHECKOUT,
             Self::RerunChecks => copy::PR_ACTION_RERUN_CHECKS,
+            Self::Reviewers => copy::PR_ACTION_ADD_REVIEWER,
         }
     }
 
@@ -40,6 +42,7 @@ impl PullRequestControl {
             Self::MarkReady => "mark-ready",
             Self::Checkout => "checkout",
             Self::RerunChecks => "rerun-checks",
+            Self::Reviewers => "add-reviewer",
         }
     }
 
@@ -51,12 +54,13 @@ impl PullRequestControl {
             Self::MarkReady => PullRequestBarAction::MarkReady,
             Self::Checkout => PullRequestBarAction::Checkout,
             Self::RerunChecks => PullRequestBarAction::RerunChecks,
+            Self::Reviewers => PullRequestBarAction::AddReviewer,
         }
     }
 
     pub fn applies_to(self, row: &PullRequestRowView) -> bool {
         match self {
-            Self::Merge | Self::Close => row.is_open(),
+            Self::Merge | Self::Close | Self::Reviewers => row.is_open(),
             Self::Reopen => row.detail.state == Some(PrQueryState::Closed),
             Self::MarkReady => row.is_open() && row.detail.draft,
             Self::Checkout => row.is_open(),
@@ -64,6 +68,8 @@ impl PullRequestControl {
         }
     }
 }
+
+const REVIEWER_DRAFT_MAX_CHARS: usize = 64;
 
 pub const MERGE_METHODS: [ProviderMergeMethod; 3] =
     [ProviderMergeMethod::Merge, ProviderMergeMethod::Squash, ProviderMergeMethod::Rebase];
@@ -90,8 +96,9 @@ pub enum PendingWrite {
     Close,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestBarView {
+    pub reviewer_draft: String,
     pub overflow_open: bool,
     pub merge_menu_open: bool,
     pub merge_method: ProviderMergeMethod,
@@ -125,6 +132,7 @@ impl PullRequestCommand {
                 ProviderPullRequestAction::RerunFailedChecks => copy::JOB_PR_RERUN_CHECKS,
                 ProviderPullRequestAction::RerunJob { .. } => copy::JOB_PR_RERUN_JOB,
                 ProviderPullRequestAction::RequestReviewers { .. } => copy::JOB_PR_REVIEWERS,
+                ProviderPullRequestAction::RemoveReviewers { .. } => copy::JOB_PR_REVIEWERS_REMOVE,
                 ProviderPullRequestAction::SetLabels { .. } => copy::JOB_PR_LABELS,
             },
             Self::Checkout(_) => copy::JOB_PR_CHECKOUT,
@@ -141,6 +149,9 @@ impl PullRequestCommand {
                 ProviderPullRequestAction::RerunFailedChecks => copy::PR_RERUN_CHECKS_FAILED,
                 ProviderPullRequestAction::RerunJob { .. } => copy::PR_RERUN_JOB_FAILED,
                 ProviderPullRequestAction::RequestReviewers { .. } => copy::PR_REVIEWERS_FAILED,
+                ProviderPullRequestAction::RemoveReviewers { .. } => {
+                    copy::PR_REVIEWERS_REMOVE_FAILED
+                }
                 ProviderPullRequestAction::SetLabels { .. } => copy::PR_LABELS_FAILED,
             },
             Self::Checkout(_) => copy::PR_CHECKOUT_FAILED,
@@ -228,6 +239,9 @@ pub fn control_block(
                 None
             }
         }),
+        PullRequestControl::Reviewers => {
+            write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
+        }
         PullRequestControl::RerunChecks => write_block(row, bar).or_else(|| {
             (!row.detail.failed_checks.is_some_and(|failed| failed > 0))
                 .then_some(copy::PR_ACTION_NO_FAILED_CHECKS)
@@ -270,12 +284,14 @@ pub struct PullRequestBarState {
     merge_menu_open: bool,
     merge_method: ProviderMergeMethod,
     pending: Option<PendingWrite>,
+    reviewer_draft: String,
     busy: bool,
 }
 
 impl PullRequestBarState {
     pub fn view(&self, local_repository_open: bool) -> PullRequestBarView {
         PullRequestBarView {
+            reviewer_draft: self.reviewer_draft.clone(),
             overflow_open: self.overflow_open,
             merge_menu_open: self.merge_menu_open,
             merge_method: self.merge_method,
@@ -355,6 +371,38 @@ impl PullRequestBarState {
             PullRequestBarAction::Close => {
                 self.stage(PullRequestControl::Close, PendingWrite::Close, row, &view)
             }
+            PullRequestBarAction::EditReviewerDraft(text) => {
+                self.reviewer_draft = text.chars().take(REVIEWER_DRAFT_MAX_CHARS).collect();
+                PullRequestBarEffect::None
+            }
+            PullRequestBarAction::AddReviewer => {
+                let login = self.reviewer_draft.trim().to_owned();
+                if login.is_empty() {
+                    return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
+                }
+                let effect = self.run(
+                    PullRequestControl::Reviewers,
+                    row,
+                    &view,
+                    action_request(
+                        row,
+                        ProviderPullRequestAction::RequestReviewers { reviewers: vec![login] },
+                    ),
+                );
+                if matches!(effect, PullRequestBarEffect::Run(_)) {
+                    self.reviewer_draft.clear();
+                }
+                effect
+            }
+            PullRequestBarAction::RemoveReviewer(login) => self.run(
+                PullRequestControl::Reviewers,
+                row,
+                &view,
+                action_request(
+                    row,
+                    ProviderPullRequestAction::RemoveReviewers { reviewers: vec![login] },
+                ),
+            ),
             PullRequestBarAction::Confirm => match self.pending.take() {
                 Some(pending) => self.run_pending(pending, row, &view),
                 None => PullRequestBarEffect::None,

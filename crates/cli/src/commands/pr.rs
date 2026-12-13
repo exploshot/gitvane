@@ -40,7 +40,8 @@ use workspace_runtime::repository_scope::{
 use crate::GlobalArgs;
 use crate::commands::pr_action::{
     self, CLOSE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestWriteArgs,
-    READY_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES, RERUN_JOB_NAMES,
+    READY_NAMES, REMOVE_REVIEWERS_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
+    RERUN_JOB_NAMES,
 };
 use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
@@ -240,6 +241,15 @@ pub enum PrCommand {
     },
     #[command(about = "Request reviewers after a preview and confirmation")]
     RequestReviewers {
+        #[arg(long = "reviewer", required = true, value_parser = crate::parse_text, help = "Reviewer login")]
+        reviewers: Vec<String>,
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
+    #[command(
+        about = "Remove requested reviewers, including yourself, after a preview and confirmation"
+    )]
+    RemoveReviewers {
         #[arg(long = "reviewer", required = true, value_parser = crate::parse_text, help = "Reviewer login")]
         reviewers: Vec<String>,
         #[command(flatten)]
@@ -1159,6 +1169,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::RequestReviewers { reviewers, write } => {
             let action = ProviderPullRequestAction::RequestReviewers { reviewers };
             pr_action::run_action(local, &sql, write, action, REQUEST_REVIEWERS_NAMES).await
+        }
+        PrCommand::RemoveReviewers { reviewers, write } => {
+            let action = ProviderPullRequestAction::RemoveReviewers { reviewers };
+            pr_action::run_action(local, &sql, write, action, REMOVE_REVIEWERS_NAMES).await
         }
         PrCommand::Labels { labels, write } => {
             let action = ProviderPullRequestAction::SetLabels { labels };

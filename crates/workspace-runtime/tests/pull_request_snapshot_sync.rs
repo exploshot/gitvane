@@ -2,8 +2,12 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use serde_json::json;
+use shared_errors::Error;
 use shared_types::CommitNode;
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
+use shared_types::pull_request_snapshot::{
+    DELTA_WIRE_VERSION, SnapshotDelta, SnapshotMark, SnapshotUpsert,
+};
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, SnapshotResource, SnapshotResourceState,
 };
@@ -14,8 +18,9 @@ use store::{
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_snapshot::{
-    SnapshotFetch, SnapshotFuture, SnapshotMetadata, SnapshotSource, pin_pull_request_snapshot,
-    read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    DeltaSource, FallbackSource, SNAPSHOT_METADATA_ID, SnapshotFuture, SnapshotMetadata,
+    pin_pull_request_snapshot, read_pull_request_snapshot, run_pull_request_snapshot_sync,
+    snapshot_delta,
 };
 
 const PULL_REQUEST_NUMBER: u64 = 7;
@@ -27,13 +32,20 @@ const FIRST_COMMIT: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const SECOND_COMMIT: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const MIN_COMMITS: usize = 3;
 const BASE: &str = "cccccccccccccccccccccccccccccccccccccccc";
-const FILES_VALIDATOR: &str = "\"files-etag\"";
+const STREAM_CAPACITY: usize = 64;
+const PRIMARY_CALLS_BEFORE_FAILURE: usize = 3;
 
 struct FixtureSource {
     head: Mutex<String>,
+    calls: Mutex<Vec<String>>,
+    fail_after: Option<usize>,
 }
 
 impl FixtureSource {
+    fn new(fail_after: Option<usize>) -> Self {
+        Self { head: Mutex::new(FIRST_HEAD.to_owned()), calls: Mutex::new(Vec::new()), fail_after }
+    }
+
     fn move_head(&self, head: &str) {
         *self.head.lock().expect("head lock") = head.to_owned();
     }
@@ -41,6 +53,23 @@ impl FixtureSource {
     fn head(&self) -> String {
         self.head.lock().expect("head lock").clone()
     }
+
+    fn record(&self, call: String) -> Result<(), Error> {
+        let mut calls = self.calls.lock().expect("calls lock");
+        if self.fail_after.is_some_and(|limit| calls.len() >= limit) {
+            return Err(Error::Validation { reason: "primary is down".to_owned() });
+        }
+        calls.push(call);
+        Ok(())
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().expect("calls lock").clone()
+    }
+}
+
+fn mark() -> SnapshotMark {
+    SnapshotMark { validator: None, cursor: None, server_at: SYNCED_AT }
 }
 
 fn comment(id: &str) -> ProviderReviewComment {
@@ -83,51 +112,91 @@ fn commit(sha: &str) -> CommitNode {
     .expect("commit")
 }
 
-impl SnapshotSource for FixtureSource {
+impl DeltaSource for FixtureSource {
+    fn health(&self) -> SnapshotFuture<'_, ()> {
+        Box::pin(async move { self.record("health".to_owned()) })
+    }
+
     fn metadata(
         &self,
-        _validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<SnapshotMetadata>> {
+        _head_oid: String,
+        _mark: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<SnapshotMetadata>> {
         Box::pin(async move {
-            Ok(SnapshotFetch::Fresh {
-                value: SnapshotMetadata { head_oid: self.head(), base_oid: Some(BASE.to_owned()) },
-                validator: None,
+            self.record("metadata".to_owned())?;
+            let head = self.head();
+            Ok(SnapshotDelta {
+                resource: SnapshotResource::Metadata,
+                synced_head: head.clone(),
+                mark: mark(),
+                upserts: vec![SnapshotUpsert {
+                    id: SNAPSHOT_METADATA_ID.to_owned(),
+                    provider_version: None,
+                    body: SnapshotMetadata { head_oid: head, base_oid: Some(BASE.to_owned()) },
+                }],
+                deletes: Vec::new(),
+                replace: false,
             })
         })
     }
 
-    fn files(
+    fn files_page(
         &self,
-        _head_oid: &str,
-        _validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderChangedFile>>> {
+        head_oid: String,
+        _base_oid: Option<String>,
+        _mark: Option<SnapshotMark>,
+        page: Option<String>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderChangedFile>> {
         Box::pin(async move {
-            Ok(SnapshotFetch::Fresh {
-                value: vec![file("src/a.rs"), file("src/b.rs")],
-                validator: Some(FILES_VALIDATOR.to_owned()),
-            })
+            self.record(format!("files:{head_oid}"))?;
+            let files = vec![file("src/a.rs"), file("src/b.rs")];
+            Ok(snapshot_delta(&head_oid, files, mark(), page.is_none()))
         })
     }
 
-    fn threads(
+    fn threads_since(
         &self,
-        _validator: Option<&str>,
-    ) -> SnapshotFuture<'_, SnapshotFetch<Vec<ProviderReviewComment>>> {
-        Box::pin(
-            async move { Ok(SnapshotFetch::Fresh { value: vec![comment("c1")], validator: None }) },
-        )
+        mark_since: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderReviewComment>> {
+        Box::pin(async move {
+            self.record(format!("threads:{}", mark_since.is_some()))?;
+            Ok(snapshot_delta("", vec![comment("c1")], mark(), mark_since.is_none()))
+        })
     }
 
-    fn checks(&self, head_oid: &str) -> SnapshotFuture<'_, Vec<ProviderCheck>> {
-        let head_oid = head_oid.to_owned();
-        Box::pin(async move { Ok(vec![check("k1", &head_oid)]) })
+    fn thread_ids(&self) -> SnapshotFuture<'_, Vec<String>> {
+        Box::pin(async move {
+            self.record("thread_ids".to_owned())?;
+            Ok(vec!["c1".to_owned()])
+        })
     }
 
-    fn commits(&self, head_oid: &str, _base_oid: &str) -> SnapshotFuture<'_, Vec<CommitNode>> {
-        let head_oid = head_oid.to_owned();
-        Box::pin(
-            async move { Ok(vec![commit(&head_oid), commit(FIRST_COMMIT), commit(SECOND_COMMIT)]) },
-        )
+    fn checks(
+        &self,
+        head_oid: String,
+        mark_since: Option<SnapshotMark>,
+    ) -> SnapshotFuture<'_, SnapshotDelta<ProviderCheck>> {
+        Box::pin(async move {
+            self.record(format!("checks:{head_oid}"))?;
+            let checks = vec![check("k1", &head_oid)];
+            Ok(snapshot_delta(&head_oid, checks, mark(), mark_since.is_none()))
+        })
+    }
+
+    fn commits_since(
+        &self,
+        from: Option<String>,
+        head_oid: String,
+        _base_oid: String,
+    ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
+        Box::pin(async move {
+            self.record(format!("commits:{}:{head_oid}", from.as_deref().unwrap_or("none")))?;
+            let commits = match from {
+                Some(_) => vec![commit(&head_oid)],
+                None => vec![commit(&head_oid), commit(FIRST_COMMIT), commit(SECOND_COMMIT)],
+            };
+            Ok(snapshot_delta(&head_oid, commits, mark(), from.is_none()))
+        })
     }
 }
 
@@ -198,7 +267,7 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
     let key = seed(&store).await;
     let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let source = Arc::new(FixtureSource { head: Mutex::new(FIRST_HEAD.to_owned()) });
+    let source = Arc::new(FixtureSource::new(None));
 
     let pinned = pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
         .await
@@ -212,6 +281,7 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
         source.clone(),
         key.clone(),
         SYNCED_AT,
+        None,
     )
     .await
     .expect("sync");
@@ -226,14 +296,18 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
         assert!(state.complete, "{resource:?} must be complete");
     }
     assert!(synced.available_offline);
-    let files_state = synced
-        .manifest
-        .resources
-        .iter()
-        .find(|state| state.resource == SnapshotResource::FilesAndDiff)
-        .expect("files state");
-    assert_eq!(files_state.validator.as_deref(), Some(FILES_VALIDATOR));
-    assert_eq!(files_state.fetched_at, Some(SYNCED_AT));
+    assert_eq!(
+        source.calls(),
+        [
+            "health".to_owned(),
+            "metadata".to_owned(),
+            format!("files:{FIRST_HEAD}"),
+            "threads:false".to_owned(),
+            "thread_ids".to_owned(),
+            format!("checks:{FIRST_HEAD}"),
+            format!("commits:none:{FIRST_HEAD}"),
+        ]
+    );
     let files: Vec<ProviderChangedFile> =
         store.read_pull_request_snapshot_bodies(key.clone()).await.expect("files");
     assert_eq!(files.len(), 2);
@@ -258,9 +332,111 @@ async fn sync_completes_every_resource_and_a_moved_head_flips_availability() {
         source,
         key,
         SYNCED_AT,
+        None,
     )
     .await
     .expect("resync");
     assert_eq!(resynced.manifest.head_oid, MOVED_HEAD);
     assert!(resynced.available_offline);
+}
+
+#[tokio::test]
+async fn fast_forward_head_fetches_only_new_commits_checks_files() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let key = seed(&store).await;
+    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
+    let source = Arc::new(FixtureSource::new(None));
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+    run_pull_request_snapshot_sync(
+        &scheduler,
+        directory.path(),
+        Arc::clone(&store),
+        source.clone(),
+        key.clone(),
+        SYNCED_AT,
+        None,
+    )
+    .await
+    .expect("first sync");
+    let calls_before = source.calls().len();
+
+    source.move_head(MOVED_HEAD);
+    let (sink, mut events) = tokio::sync::mpsc::channel(STREAM_CAPACITY);
+    run_pull_request_snapshot_sync(
+        &scheduler,
+        directory.path(),
+        Arc::clone(&store),
+        source.clone(),
+        key.clone(),
+        SYNCED_AT + 1,
+        Some(sink),
+    )
+    .await
+    .expect("second sync");
+
+    assert_eq!(
+        source.calls()[calls_before..],
+        [
+            "health".to_owned(),
+            "metadata".to_owned(),
+            format!("files:{MOVED_HEAD}"),
+            "threads:true".to_owned(),
+            format!("checks:{MOVED_HEAD}"),
+            format!("commits:{FIRST_HEAD}:{MOVED_HEAD}"),
+        ]
+    );
+    let commits: Vec<CommitNode> =
+        store.read_pull_request_snapshot_bodies(key.clone()).await.expect("commits");
+    assert_eq!(commits.len(), MIN_COMMITS + 1);
+    assert!(commits.iter().any(|commit| commit.sha == MOVED_HEAD));
+    let threads: Vec<ProviderReviewComment> =
+        store.read_pull_request_snapshot_bodies(key.clone()).await.expect("threads");
+    assert_eq!(threads.len(), 1);
+    let mut streamed = 0;
+    while let Ok(event) = events.try_recv() {
+        assert_eq!(event.wire_version, DELTA_WIRE_VERSION);
+        assert_eq!(event.manifest.head_oid, MOVED_HEAD);
+        streamed += 1;
+    }
+    assert!(streamed >= SnapshotResource::ALL.len() - 1);
+}
+
+#[tokio::test]
+async fn saas_failure_mid_sync_falls_back_to_direct() {
+    let directory = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
+    let key = seed(&store).await;
+    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
+    let primary = Arc::new(FixtureSource::new(Some(PRIMARY_CALLS_BEFORE_FAILURE)));
+    let direct = Arc::new(FixtureSource::new(None));
+    let fallback = Arc::new(FallbackSource::new(
+        Some(primary.clone() as Arc<dyn DeltaSource>),
+        direct.clone() as Arc<dyn DeltaSource>,
+    ));
+    pin_pull_request_snapshot(&store, key.clone(), "account".to_owned(), PINNED_AT)
+        .await
+        .expect("pin");
+
+    let synced = run_pull_request_snapshot_sync(
+        &scheduler,
+        directory.path(),
+        Arc::clone(&store),
+        fallback.clone(),
+        key,
+        SYNCED_AT,
+        None,
+    )
+    .await
+    .expect("sync");
+
+    assert!(synced.available_offline);
+    assert_eq!(primary.calls().len(), PRIMARY_CALLS_BEFORE_FAILURE);
+    let direct_calls = direct.calls();
+    assert!(!direct_calls.is_empty());
+    assert_eq!(direct_calls[0], "threads:false");
+    assert!(fallback.take_fallback_reason().await.is_some());
+    assert!(fallback.take_fallback_reason().await.is_none());
 }

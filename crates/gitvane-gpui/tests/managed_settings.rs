@@ -1206,6 +1206,24 @@ fn a_running_sign_in_offers_cancel_and_hides_connect() {
     );
 }
 
+const FALLBACK_LOGIN_COMMAND: &str = "codex login";
+
+#[test]
+fn a_terminal_fallback_sign_in_offers_the_command_to_copy() {
+    let login = gitvane_gpui::model::ModelLogin {
+        account_id: MODEL_ACCOUNT_IDS[0].to_owned(),
+        tool: AccountToolKind::Codex,
+        connecting: true,
+        terminal_fallback: true,
+    };
+    let mut snapshot = model_snapshot(true, true);
+    snapshot.accounts[0].login_command = Some(FALLBACK_LOGIN_COMMAND.to_owned());
+    let rows = model_provider_rows(&snapshot, &[login]).expect("rows");
+    let account = &rows[MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS];
+    assert!(labels(account).contains(&copy::MODEL_ACTION_COPY_LOGIN));
+    assert!(labels(account).contains(&copy::MODEL_ACTION_CANCEL));
+}
+
 #[gpui::test]
 fn rejected_model_rename_reaches_the_message_centre(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);

@@ -538,10 +538,15 @@ fn account_actions(
     login: Option<&ModelLogin>,
 ) -> Vec<ManagedAction> {
     if let Some(login) = login {
-        return vec![action(
+        let cancel = action(
             copy::MODEL_ACTION_CANCEL,
             ManagedCommand::CancelModelLogin(login.account_id.clone()),
-        )];
+        );
+        let copy_login =
+            account.login_command.as_ref().filter(|_| login.terminal_fallback).map(|command| {
+                action(copy::MODEL_ACTION_COPY_LOGIN, ManagedCommand::CopyText(command.clone()))
+            });
+        return std::iter::once(cancel).chain(copy_login).collect();
     }
     let revision = snapshot.revision.clone();
     let id = account.id.clone();

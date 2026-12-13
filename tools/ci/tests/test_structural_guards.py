@@ -15,10 +15,15 @@ STORE_WORKER = 'crates/store/src/sql/worker.rs'
 OUTBOX = 'crates/store/src/outbox.rs'
 REPLAY = 'crates/gitvane-core/src/outbox_replay.rs'
 VIEW = 'crates/gitvane-gpui/src/views/sample.rs'
+OTHER_VIEW = 'crates/gitvane-gpui/src/views/wrapped.rs'
 ATOM = guards.SCROLL_ATOM_PATH
 
 HELPER_SOURCE = 'pub fn rebind_keys(cx: &mut App) { cx.clear_key_bindings(); }'
-ATOM_SOURCE = 'pub fn scroll_column() {} pub fn scrollbar_frame() {}'
+ATOM_SOURCE = (
+    'pub fn scroll_column() {} pub fn scrollbar_frame() {} pub fn scrollbar_frame_x() {} '
+    'trait R { fn scroll_y(self) {} fn scroll_x(self) {} fn scroll_y_fit(self) {} }'
+)
+WRAPPED_VIEW = 'use ScrollRegion; fn v() { d.scroll_y(ID); }'
 CAPPED_SOURCE = (
     'pub fn list_pull_requests(s: &S) -> R { list_for_provider_repository(s) }'
     'fn list_for_provider_repository(s: &S) -> R { let n = PULL_REQUEST_LIST_LIMIT; n }'
@@ -137,54 +142,55 @@ class RawStringTests(unittest.TestCase):
 
 class ScrollAtomTests(unittest.TestCase):
     def files(self, view):
-        return {ATOM: ATOM_SOURCE, VIEW: view}
+        return {ATOM: ATOM_SOURCE, VIEW: view, OTHER_VIEW: WRAPPED_VIEW}
 
-    def test_new_bare_site_fails(self):
-        problems = guards.check_scroll_atoms(*fixture(self.files('fn v() { d.overflow_y_scroll(); }')), {})
+    def check(self, view):
+        return guards.check_scroll_atoms(*fixture(self.files(view)))
+
+    def test_bare_site_fails(self):
+        problems = self.check('fn v() { d.overflow_y_scroll(); }')
         self.assertEqual(len(problems), 1)
         self.assertIn(VIEW, problems[0])
 
-    def test_allowlisted_site_passes(self):
-        files = self.files('fn v() { d.overflow_y_scroll(); }')
-        self.assertEqual(guards.check_scroll_atoms(*fixture(files), {VIEW: 1}), [])
-
-    def test_extra_site_beyond_allowlist_fails(self):
-        files = self.files('fn v() { a.overflow_y_scroll(); b.overflow_y_scroll(); }')
-        self.assertEqual(len(guards.check_scroll_atoms(*fixture(files), {VIEW: 1})), 1)
-
-    def test_stale_allowlist_entry_fails(self):
-        files = self.files('fn v() {}')
-        self.assertEqual(len(guards.check_scroll_atoms(*fixture(files), {VIEW: 1})), 1)
+    def test_horizontal_scroll_is_a_bare_site(self):
+        self.assertEqual(len(self.check('fn v() { d.overflow_x_scroll(); }')), 1)
 
     def test_overflow_scroll_is_a_bare_site(self):
-        files = self.files('fn v() { d.overflow_scroll(); }')
-        self.assertEqual(len(guards.check_scroll_atoms(*fixture(files), {})), 1)
+        self.assertEqual(len(self.check('fn v() { d.overflow_scroll(); }')), 1)
+
+    def test_unframed_scroll_handle_is_a_bare_site(self):
+        self.assertEqual(len(self.check('fn v() { d.track_scroll(h); }')), 1)
+
+    def test_wrapped_site_passes(self):
+        self.assertEqual(self.check('use ScrollRegion; fn v() { d.scroll_x(ID); }'), [])
 
     def test_scrollbar_variant_and_comments_are_not_bare_sites(self):
-        files = self.files('fn v() { d.overflow_y_scrollbar(); // d.overflow_y_scroll()\n }')
-        self.assertEqual(guards.check_scroll_atoms(*fixture(files), {}), [])
+        self.assertEqual(self.check('fn v() { d.overflow_y_scrollbar(); // d.overflow_y_scroll()\n }'), [])
 
     def test_missing_atom_fails(self):
-        files = {VIEW: 'fn v() {}'}
-        self.assertTrue(guards.check_scroll_atoms(*fixture(files), {}))
+        files = {VIEW: 'fn v() {}', OTHER_VIEW: WRAPPED_VIEW}
+        self.assertTrue(guards.check_scroll_atoms(*fixture(files)))
 
     def test_atom_missing_a_function_fails(self):
-        files = {ATOM: 'pub fn scroll_column() {}', VIEW: 'fn v() {}'}
-        self.assertTrue(guards.check_scroll_atoms(*fixture(files), {}))
+        files = {ATOM: 'pub fn scroll_column() {}', VIEW: 'fn v() {}', OTHER_VIEW: WRAPPED_VIEW}
+        self.assertTrue(guards.check_scroll_atoms(*fixture(files)))
 
-    def test_allowlist_larger_than_scanned_population_fails(self):
-        files = {ATOM: ATOM_SOURCE}
-        self.assertTrue(any('fewer than' in p for p in
-                            guards.check_scroll_atoms(*fixture(files), {VIEW: 1})))
+    def test_empty_wrapped_population_fails(self):
+        files = {ATOM: ATOM_SOURCE, VIEW: 'fn v() {}'}
+        self.assertTrue(any('wrapped scroll sites' in p for p in guards.check_scroll_atoms(*fixture(files))))
 
-    def test_live_tree_matches_the_allowlist_exactly(self):
+    def test_reference_without_call_fails_the_floor(self):
+        files = {ATOM: ATOM_SOURCE, VIEW: 'use ScrollRegion; fn v() {}'}
+        self.assertTrue(any('wrapped scroll sites' in p for p in guards.check_scroll_atoms(*fixture(files))))
+
+    def test_live_tree_has_no_bare_sites_and_a_computed_floor(self):
         read, listing = guards.tree_reader(guards.ROOT)
-        allowlist = guards.load_allowlist()
-        counts, scanned = guards.bare_scroll_counts(read, listing)
-        self.assertGreater(len(allowlist), 0)
-        self.assertGreater(scanned, len(allowlist))
-        self.assertEqual(counts, allowlist)
-        self.assertEqual(guards.check_scroll_atoms(read, listing, allowlist), [])
+        bare, wrapped, referencing, scanned = guards.scroll_sites(read, listing)
+        self.assertEqual(bare, {})
+        self.assertGreater(referencing, 0)
+        self.assertGreaterEqual(wrapped, referencing)
+        self.assertGreater(scanned, referencing)
+        self.assertEqual(guards.check_scroll_atoms(read, listing), [])
 
 
 if __name__ == '__main__':

@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Entity, SharedString, Stateful, div, px};
+use gpui::{AnyElement, Div, Entity, SharedString, div, px};
 use gpui_component::input::InputState;
+use gpui_component::scroll::Scrollable;
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, TooltipExt, action_click,
-    button, chevron_action, icon_button, icon_sized, input_field, muted_text, press, press_if,
-    section_title, toggle,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, IconSize, ScrollRegion, TooltipExt,
+    action_click, button, chevron_action, icon_button, icon_sized, input_field, muted_text, press,
+    press_if, section_title, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -271,7 +272,7 @@ fn config_section(available: bool, on_action: &ActionHandler<DependencyAction>) 
 pub fn dependency_sidebar(
     props: DependencySidebar,
     on_action: &ActionHandler<DependencyAction>,
-) -> Stateful<Div> {
+) -> Scrollable<Div> {
     div()
         .debug_selector(|| DEPENDENCIES_SIDEBAR_SELECTOR.to_owned())
         .flex()
@@ -281,8 +282,7 @@ pub fn dependency_sidebar(
         .w(px(theme::DEPENDENCY_SIDEBAR_WIDTH_PX))
         .h_full()
         .p(px(theme::SPACE_12_PX))
-        .id(DEPENDENCIES_SIDEBAR_SELECTOR)
-        .overflow_y_scroll()
+        .scroll_y(DEPENDENCIES_SIDEBAR_SELECTOR)
         .child(view_section(&props, on_action))
         .children(
             props

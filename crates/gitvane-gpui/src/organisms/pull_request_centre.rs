@@ -4,8 +4,8 @@ use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, action_click, button, input_field, muted_text, press_if,
-    secondary_button,
+    ButtonKind, ClickHandler, ScrollRegion, action_click, button, input_field, muted_text,
+    press_if, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -314,14 +314,9 @@ pub fn pull_request_centre(
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
     Some(match multiplan_body {
-        Some(multiplan) => frame.child(
-            div()
-                .id(PR_MULTIPLAN_SCROLL_ID)
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(multiplan),
-        ),
+        Some(multiplan) => {
+            frame.child(div().flex_1().min_h_0().scroll_y(PR_MULTIPLAN_SCROLL_ID).child(multiplan))
+        }
         None => frame
             .child(header(
                 card,

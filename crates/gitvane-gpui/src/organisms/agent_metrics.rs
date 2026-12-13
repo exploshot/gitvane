@@ -1,8 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div, px};
+use gpui::{Div, div, px};
 use gpui_base::{h_flex, v_flex};
+use gpui_component::scroll::Scrollable;
 
-use crate::atoms::{meta_text, muted_text, progress_bar};
+use crate::atoms::{ScrollRegion, meta_text, muted_text, progress_bar};
 use crate::copy;
 use crate::element_ids::{
     AGENT_METRICS_COST_SELECTOR, AGENT_METRICS_KIND_SELECTOR, AGENT_METRICS_RUNS_SELECTOR,
@@ -114,7 +115,7 @@ fn sections(view: Option<&MetricsReady>) -> Vec<Div> {
     ]
 }
 
-pub fn agent_metrics(view: &MetricsView) -> Stateful<Div> {
+pub fn agent_metrics(view: &MetricsView) -> Scrollable<Div> {
     let sections = match view {
         MetricsView::Ready(ready) => sections(Some(ready)),
         MetricsView::Loading => sections(None),
@@ -126,11 +127,10 @@ pub fn agent_metrics(view: &MetricsView) -> Stateful<Div> {
         )],
     };
     v_flex()
-        .id(AGENT_METRICS_SELECTOR)
         .debug_selector(|| AGENT_METRICS_SELECTOR.to_owned())
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_y(AGENT_METRICS_SELECTOR)
         .p_3()
         .gap_3()
         .children(sections)

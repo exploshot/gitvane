@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, div, px, rgb};
 
-use crate::atoms::muted_text;
+use crate::atoms::{ScrollRegion, muted_text};
 use crate::element_ids::{
     CODE_SEARCH_HITS_ID, CODE_SEARCH_PANEL_SELECTOR, CODE_SEARCH_STATUS_SELECTOR,
 };
@@ -33,9 +33,8 @@ pub fn code_search_panel(model: &CodeSearchModel, reveal: &CodeSearchReveal) -> 
         }))
         .child(
             div()
-                .id(CODE_SEARCH_HITS_ID)
                 .max_h(px(theme::CODE_SEARCH_PANEL_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
+                .scroll_y_fit(CODE_SEARCH_HITS_ID)
                 .flex()
                 .flex_col()
                 .children(hits),

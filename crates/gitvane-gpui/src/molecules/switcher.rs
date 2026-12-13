@@ -5,9 +5,9 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, FocusWire, IconName, IconSize, TooltipExt, action_click,
-    control_chrome, count_badge, focus_ring, icon_sized, muted_text, named, press, pressable,
-    section_title, toolbar_tab,
+    ActionHandler, ClickHandler, FocusWire, IconName, IconSize, ScrollRegion, TooltipExt,
+    action_click, control_chrome, count_badge, focus_ring, icon_sized, muted_text, named, press,
+    pressable, section_title, toolbar_tab,
 };
 use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
@@ -224,11 +224,10 @@ pub fn switcher_panel(panel: SwitcherPanel) -> AnyElement {
         .children(search.map(|field| div().px_2().py_1().child(field)))
         .child(
             div()
-                .id(SWITCHER_ROWS_ID)
                 .flex()
                 .flex_col()
                 .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
+                .scroll_y_fit(SWITCHER_ROWS_ID)
                 .children(body),
         )
         .children((!footer.is_empty()).then(|| {

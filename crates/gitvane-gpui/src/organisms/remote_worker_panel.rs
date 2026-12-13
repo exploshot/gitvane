@@ -3,8 +3,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, action_click, button, edit_action, muted_text, press_if,
-    section_title, text_input,
+    ActionHandler, ButtonKind, ScrollRegion, action_click, button, edit_action, muted_text,
+    press_if, section_title, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,6 +15,7 @@ use crate::model::{WorkerRun, outcome_label};
 use crate::molecules::{LogLine, SelectState, empty_state, log_box, muted_row, select_row};
 use crate::theme;
 use gpui_base::v_flex;
+use gpui_component::scroll::Scrollable;
 
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
 const LOGS_MAX_HEIGHT_PX: f32 = 256.0;
@@ -42,7 +43,7 @@ pub struct WorkerPanel<'a> {
     pub run: Option<&'a WorkerRun>,
 }
 
-fn log_view(run: &WorkerRun) -> Stateful<Div> {
+fn log_view(run: &WorkerRun) -> Scrollable<Stateful<Div>> {
     log_box(
         WORKER_LOGS_ID,
         WORKER_LOGS_SELECTOR,
@@ -55,6 +56,7 @@ fn log_view(run: &WorkerRun) -> Stateful<Div> {
         }),
     )
     .max_h(px(LOGS_MAX_HEIGHT_PX))
+    .scroll_y_fit(WORKER_LOGS_ID)
 }
 
 fn run_view(run: &WorkerRun, blocked: bool) -> Div {

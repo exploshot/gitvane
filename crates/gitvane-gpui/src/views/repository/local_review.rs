@@ -374,9 +374,9 @@ impl RepositoryView {
             matches!(self.pull_requests_body(), Some(RepositoryPullRequestsBody::Linked(_)));
         let panel = self.pull_requests_panel(branches, cx);
         let panel = if linked {
-            Self::fixed_subview_body(self.subview, panel.flex_1().min_h_0())
+            Self::fixed_subview_body(self.subview, panel.flex_1().min_h_0()).into_any_element()
         } else {
-            Self::subview_body(self.subview, panel)
+            Self::subview_body(self.subview, panel).into_any_element()
         };
         let list = v_flex().flex_1().min_w_0().min_h_0().child(panel);
         let layout = div().flex().flex_1().min_h_0().child(list);

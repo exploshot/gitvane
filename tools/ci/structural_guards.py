@@ -15,10 +15,9 @@ STORE_SRC = 'crates/store/src/'
 LIST_LIMIT_CONSTANT = 'PULL_REQUEST_LIST_LIMIT'
 LIST_PREFIX = 'list_'
 SCROLL_ATOM_PATH = 'crates/gitvane-gpui/src/atoms/scroll_area.rs'
-SCROLL_ATOM_FUNCTIONS = ('scroll_column', 'scrollbar_frame')
-BARE_SCROLL_CALLS = ('overflow_y_scroll', 'overflow_scroll')
+SCROLL_ATOM_FUNCTIONS = ('scroll_column', 'scrollbar_frame', 'scrollbar_frame_x', 'scroll_y', 'scroll_x', 'scroll_y_fit')
+BARE_SCROLL_CALLS = ('overflow_y_scroll', 'overflow_x_scroll', 'overflow_scroll', 'track_scroll')
 CAPPED_ALLOWLIST_PATH = Path(__file__).resolve().parent / 'capped_list_call_allowlist_ngg3932_followup.json'
-ALLOWLIST_PATH = Path(__file__).resolve().parent / 'bare_scroll_allowlist_ngg3932_followup.json'
 RAW_OPEN = re.compile(r'(?:br|cr|r)(#*)"')
 
 
@@ -220,24 +219,30 @@ def ratchet(counts, allowlist, label):
     return problems
 
 
-def bare_scroll_counts(read, listing):
-    counts = {}
+def scroll_sites(read, listing):
+    bare = {}
+    wrapped = 0
+    referencing = 0
     scanned = 0
     for path in rust_files(listing, (GPUI_SRC + '/',)):
         if path == SCROLL_ATOM_PATH:
             continue
         scanned += 1
-        found = sum(1 for call in BARE_SCROLL_CALLS for _ in call_sites(mask(read(path)), call))
+        masked = mask(read(path))
+        found = sum(1 for call in BARE_SCROLL_CALLS for _ in call_sites(masked, call))
         if found:
-            counts[path] = found
-    return counts, scanned
+            bare[path] = found
+        sites = sum(1 for call in SCROLL_ATOM_FUNCTIONS for _ in call_sites(masked, call))
+        wrapped += sites
+        if any(re.search(r'(?<![A-Za-z0-9_])' + name + r'(?![A-Za-z0-9_])', masked)
+               for name in SCROLL_ATOM_FUNCTIONS + ('ScrollRegion',)):
+            referencing += 1
+    return bare, wrapped, referencing, scanned
 
 
-def check_scroll_atoms(read, listing, allowlist):
+def check_scroll_atoms(read, listing):
     problems = []
-    counts, scanned = bare_scroll_counts(read, listing)
-    if scanned < len(allowlist):
-        problems.append(f'scanned {scanned} gpui files, fewer than {len(allowlist)} allowlisted')
+    bare, wrapped, referencing, scanned = scroll_sites(read, listing)
     if SCROLL_ATOM_PATH not in listing:
         problems.append(f'{SCROLL_ATOM_PATH} is missing')
     else:
@@ -245,11 +250,14 @@ def check_scroll_atoms(read, listing, allowlist):
         for name in SCROLL_ATOM_FUNCTIONS:
             if defined.count(name) != 1:
                 problems.append(f'{SCROLL_ATOM_PATH}: {name} defined {defined.count(name)} times')
-    problems += ratchet(counts, allowlist, 'bare scroll')
+    for path, count in sorted(bare.items()):
+        problems.append(f'{path}: {count} bare scroll sites, route them through {SCROLL_ATOM_PATH}')
+    if referencing == 0 or wrapped < referencing:
+        problems.append(f'{wrapped} wrapped scroll sites in {referencing} files of {scanned} scanned, expected at least one per referencing file')
     return problems
 
 
-def load_allowlist(path=ALLOWLIST_PATH):
+def load_allowlist(path):
     return json.loads(path.read_text())
 
 
@@ -271,7 +279,7 @@ def rev_reader(root, rev):
 def run_all(read, listing):
     return (check_key_bindings(read, listing)
             + check_capped_lookups(read, listing, load_allowlist(CAPPED_ALLOWLIST_PATH))
-            + check_scroll_atoms(read, listing, load_allowlist()))
+            + check_scroll_atoms(read, listing))
 
 
 def main(argv):

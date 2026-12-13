@@ -9,9 +9,9 @@ use shared_types::{JiraTransition, TrackerIssuePreview};
 
 use super::commit_graph::CardHover;
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, action_click, button, icon_button,
-    markdown_text, muted_text, press, press_if, refresh_button, scrolled_rows, secondary_button,
-    section_title, text_action, virtual_list,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, action_click, button,
+    icon_button, markdown_text, muted_text, press, press_if, refresh_button, scrolled_rows,
+    secondary_button, section_title, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -34,6 +34,7 @@ use crate::molecules::{
 use crate::organisms::pull_request_states::skeleton_rows;
 use crate::theme::{self, ThemeStyle};
 use gpui_base::{h_flex, v_flex};
+use gpui_component::scroll::Scrollable;
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 pub type IssueContext = IssueMenu;
@@ -213,16 +214,16 @@ fn jira_section(
         ))
 }
 
-fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Stateful<Div> {
+fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Scrollable<Div> {
     let IssueDetail { index, view, issue, transitions, chosen_transition, jira } = detail;
     let palette = theme::palette();
     let card = CardView::tracker(view, issue);
     v_flex()
-        .id(ISSUE_DETAIL_SCROLL_ID)
         .debug_selector(|| ISSUE_DETAIL_SELECTOR.to_owned())
         .flex_none()
+        .h_auto()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_y(ISSUE_DETAIL_SCROLL_ID)
         .w(px(theme::PANE_ASIDE_DEFAULT_PX))
         .gap_2()
         .pl_2()

@@ -4,9 +4,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, SurfaceVariant, action_click, avatar,
-    badge, caps_title, icon_button, label_badge, markdown_text, meta_text, muted_text, press,
-    surface,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
+    action_click, avatar, badge, caps_title, icon_button, label_badge, markdown_text, meta_text,
+    muted_text, press, surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -255,14 +255,13 @@ pub fn detail_frame(header: Div, body: Div) -> Stateful<Div> {
                 .border_color(rgb(theme::palette().border)),
         )
         .child(
-            body.id(REPO_PR_DETAIL_SCROLL_ID)
-                .flex()
+            body.flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
                 .gap(px(theme::SPACE_12_PX))
-                .p(px(theme::SPACE_16_PX)),
+                .p(px(theme::SPACE_16_PX))
+                .scroll_y(REPO_PR_DETAIL_SCROLL_ID),
         )
 }
 

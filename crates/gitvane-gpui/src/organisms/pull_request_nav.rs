@@ -2,8 +2,9 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, Svg, div, px, rgb};
 
 use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, IconSize, SurfaceVariant, action_click, control_chrome,
-    count_badge, icon_button, icon_sized, press, press_if, pressable, selected_row, surface,
+    ClickHandler, IconButtonKind, IconName, IconSize, ScrollRegion, SurfaceVariant, action_click,
+    control_chrome, count_badge, icon_button, icon_sized, press, press_if, pressable, selected_row,
+    surface,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -241,13 +242,12 @@ pub fn pull_request_nav(view: PullRequestNavView<'_>, handlers: PullRequestNavHa
         .debug_selector(|| PR_NAV_SELECTOR.to_owned())
         .child(
             div()
-                .id(PR_SAVED_SCROLL_ID)
                 .flex()
                 .flex_col()
                 .gap_3()
                 .p_2()
                 .size_full()
-                .overflow_y_scroll()
+                .scroll_y(PR_SAVED_SCROLL_ID)
                 .child(local)
                 .children(programme_list)
                 .children(filters)

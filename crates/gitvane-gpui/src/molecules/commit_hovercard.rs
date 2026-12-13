@@ -3,7 +3,8 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    AvatarSource, BadgeTone, IconName, avatar, badge, icon, press, pressable, ref_chip,
+    AvatarSource, BadgeTone, IconName, ScrollRegion, avatar, badge, icon, press, pressable,
+    ref_chip,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -181,9 +182,8 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         );
     let body = card.body.as_ref().map(|body| {
         div()
-            .id(COMMIT_CARD_BODY_ID)
             .max_h(px(theme::COMMIT_CARD_BODY_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
+            .scroll_y_fit(COMMIT_CARD_BODY_ID)
             .text_size(px(theme::TYPE_CAPTION_PX))
             .text_color(rgb(palette.text_secondary))
             .child(body.clone())

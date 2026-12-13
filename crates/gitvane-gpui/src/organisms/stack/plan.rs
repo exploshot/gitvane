@@ -1,12 +1,13 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 use gpui_base::v_flex;
+use gpui_component::scroll::Scrollable;
 
 use super::common::kind_button;
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, TextInput, action_click, badge,
-    caps_title, compact_tab, edit_action, icon_button, meta_text, press, press_if, pressable,
-    secondary_button, text_input,
+    ActionHandler, BadgeTone, ButtonKind, IconButtonKind, IconName, ScrollRegion, TextInput,
+    action_click, badge, caps_title, compact_tab, edit_action, icon_button, meta_text, press,
+    press_if, pressable, secondary_button, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -50,11 +51,13 @@ fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
         ))
         .children(layer.picker_open.then(|| {
             div()
-                .id(SharedString::from(stack_plan_layer_id(layer.id, STACK_PLAN_PART_CHOICES)))
                 .flex()
                 .flex_col()
                 .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
+                .scroll_y_fit(SharedString::from(stack_plan_layer_id(
+                    layer.id,
+                    STACK_PLAN_PART_CHOICES,
+                )))
                 .children(layer.branch_choices.iter().map(|name| {
                     radio_row(
                         stack_plan_layer_id(layer.id, name).into(),
@@ -70,11 +73,13 @@ fn branch_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -
 fn commit_picker(layer: &PlanLayerView, index: usize, on_action: &PlanHandler) -> Div {
     v_flex().gap_1().child(meta_text(copy::STACK_PLAN_PICK_COMMITS)).child(
         div()
-            .id(SharedString::from(stack_plan_layer_id(layer.id, STACK_PLAN_PART_COMMITS)))
             .flex()
             .flex_col()
             .max_h(px(theme::STACK_PLAN_PICKER_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
+            .scroll_y_fit(SharedString::from(stack_plan_layer_id(
+                layer.id,
+                STACK_PLAN_PART_COMMITS,
+            )))
             .children(layer.commits.iter().map(|commit| {
                 radio_row(
                     stack_plan_layer_id(layer.id, &commit.oid).into(),
@@ -196,15 +201,14 @@ fn plan_header(view: &StackPlanView, on_action: &PlanHandler) -> Div {
         ))
 }
 
-pub fn stack_plan_surface(view: StackPlanView, on_action: &PlanHandler) -> Stateful<Div> {
+pub fn stack_plan_surface(view: StackPlanView, on_action: &PlanHandler) -> Scrollable<Div> {
     let header = plan_header(&view, on_action);
     let StackPlanView { name, name_issue, layers, confirming_discard, .. } = view;
     v_flex()
-        .id(STACK_PLAN_SELECTOR)
         .debug_selector(|| STACK_PLAN_SELECTOR.to_owned())
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_y(STACK_PLAN_SELECTOR)
         .min_w_0()
         .gap_2()
         .child(header)

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
-use crate::atoms::{heading, muted_text};
+use crate::atoms::{ScrollRegion, heading, muted_text};
 use crate::element_ids::{SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR};
 use crate::theme;
 use gpui_base::v_flex;
@@ -26,14 +26,13 @@ pub fn settings_page(header: Option<SettingsPageHeader>, body: impl IntoElement)
     });
     div()
         .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
-        .id(SETTINGS_PAGE_ID)
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
         .p_4()
-        .overflow_y_scroll()
+        .scroll_y(SETTINGS_PAGE_ID)
         .child(
             v_flex()
                 .gap_4()

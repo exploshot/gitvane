@@ -22,6 +22,7 @@ use crate::molecules::{
 use crate::organisms::dependency_chips;
 use crate::theme;
 use gpui_base::v_flex;
+use gpui_component::scroll::Scrollable;
 
 pub fn dependency_row(row: &DependencyRowView) -> Div {
     let selector = dependency_row_selector(&row.path);
@@ -40,8 +41,8 @@ pub struct DependencyInventoryPanel<'a> {
     pub scroll: &'a ScrollHandle,
     pub table: Stateful<Div>,
     pub search: Div,
-    pub sidebar: Option<Stateful<Div>>,
-    pub detail: Option<Stateful<Div>>,
+    pub sidebar: Option<Scrollable<Div>>,
+    pub detail: Option<Scrollable<Div>>,
 }
 
 fn bar(padding_y: f32) -> Div {

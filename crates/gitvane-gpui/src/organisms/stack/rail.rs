@@ -1,11 +1,12 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui_component::scroll::Scrollable;
 
 use super::StackHandler;
 use super::common::{entry_rows, stack_button};
 use crate::atoms::{
-    BadgeTone, IconButtonKind, IconName, IconSize, action_click, caps_title, count_badge,
-    icon_button, icon_sized, muted_text, press,
+    BadgeTone, IconButtonKind, IconName, IconSize, ScrollRegion, action_click, caps_title,
+    count_badge, icon_button, icon_sized, muted_text, press,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -54,14 +55,13 @@ fn draft_row(on_action: &StackHandler) -> Stateful<Div> {
     )
 }
 
-fn rail_list(sections: &StackSections, draft: bool, on_action: &StackHandler) -> Stateful<Div> {
+fn rail_list(sections: &StackSections, draft: bool, on_action: &StackHandler) -> Scrollable<Div> {
     div()
-        .id(STACK_RAIL_COLUMN_ID)
         .flex()
         .flex_col()
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_y(STACK_RAIL_COLUMN_ID)
         .children(draft.then(|| draft_row(on_action)))
         .children(
             sections

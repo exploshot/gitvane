@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, Entity, MouseButton, SharedString, px, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, IconSize, SurfaceVariant, action_click, icon_sized,
-    input_field, press_if, status_dot, surface, text_action,
+    ActionHandler, BadgeTone, IconName, IconSize, ScrollRegion, SurfaceVariant, action_click,
+    icon_sized, input_field, press_if, status_dot, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -155,10 +155,9 @@ pub fn flow_rail(
         )
         .child(
             v_flex()
-                .id(FLOW_LIST_ID)
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_y(FLOW_LIST_ID)
                 .border_t_1()
                 .border_color(rgb(palette.border))
                 .child(section(

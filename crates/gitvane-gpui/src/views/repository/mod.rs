@@ -32,10 +32,10 @@ use workspace_runtime::repository_watch_hub::HubSubscription;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
-    SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field, flow_width_px,
-    icon_button, icon_sized, jump_to_row, keep_top, muted_text, press, press_if, reveal_row,
-    scrolled_rows, scrolled_top, secondary_button, split_gutter, split_pane_handle, surface,
-    text_action, text_input, toolbar_divider, viewport_rows,
+    ScrollRegion, SearchInput, SurfaceVariant, TextInput, TooltipExt, adorned_input_field,
+    flow_width_px, icon_button, icon_sized, jump_to_row, keep_top, muted_text, press, press_if,
+    reveal_row, scrolled_rows, scrolled_top, secondary_button, split_gutter, split_pane_handle,
+    surface, text_action, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -45,14 +45,14 @@ use crate::element_ids::{
     COMPOSER_SUMMARY_ID, DEPENDENCIES_OPEN_ID, DEPENDENCIES_SEARCH_ID, DIFF_RESIZE_HANDLE_ID,
     DISCARD_CONFIRMATION, GRAPH_FIND_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
     HISTORY_COMPARE_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID, KEY_ENTER,
-    KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR,
-    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id, view_menu_item_id,
+    KEY_ESCAPE, KEY_SPACE, KEY_TAB, MANAGEMENT_OVERLAY_ID, MANAGEMENT_OVERLAY_SCROLL_ID,
+    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_PR_SEARCH_ID, REPOSITORY_CENTRE_SELECTOR,
+    REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
+    REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
+    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -185,6 +185,7 @@ mod write_queue;
 
 use self::write_queue::WriteQueue;
 use amend_notices::{MESSAGE_INSIGHTS_NOTICE_GROUP, NoticedComposer};
+use gpui_component::scroll::Scrollable;
 
 enum RepositoryState {
     Loading,
@@ -1197,7 +1198,7 @@ impl RepositoryView {
             || self.settings.tab().is_some()
     }
 
-    fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn overlay_stack(&self, cx: &mut Context<Self>) -> Option<Scrollable<Div>> {
         (self.operations.panel_open()
             || self.history_purge.is_open()
             || self.release.is_open()
@@ -1205,13 +1206,12 @@ impl RepositoryView {
             || self.settings.tab().is_some())
         .then(|| {
             div()
-                .id(REPOSITORY_OVERLAY_ID)
                 .debug_selector(|| REPOSITORY_OVERLAY_ID.to_owned())
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_y(REPOSITORY_OVERLAY_ID)
                 .children(self.operation_panels(cx).into_iter().map(fill_overlay))
                 .children(self.settings_panel(cx).map(fill_overlay))
                 .children(self.history_purge_panel(cx).map(fill_overlay))
@@ -1295,11 +1295,10 @@ impl RepositoryView {
                 .bottom_0()
                 .w(px(theme::MANAGEMENT_OVERLAY_WIDTH_PX))
                 .occlude()
-                .overflow_y_scroll()
                 .border_l_1()
                 .border_color(rgb(theme::palette().border))
                 .bg(rgb(theme::palette().surface_raised))
-                .child(panel),
+                .child(div().size_full().scroll_y(MANAGEMENT_OVERLAY_SCROLL_ID).child(panel)),
         )
     }
 
@@ -2189,13 +2188,13 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn diff_file_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn diff_file_list(&self, cx: &mut Context<Self>) -> Scrollable<Div> {
         let on_select: ActionHandler<usize> = Self::bind(&cx.entity(), Self::select_compare_file);
         let entries = match self.range_files() {
             Some(range) => range.entries(),
             None => self.diff.file_entries(),
         };
-        div().id(COMPARE_FILES_ID).overflow_y_scroll().child(file_selector(
+        div().scroll_y(COMPARE_FILES_ID).child(file_selector(
             entries,
             self.compare_file,
             compare_file_id,
@@ -4799,7 +4798,10 @@ impl RepositoryView {
                 let listed =
                     self.range_files().is_some() || self.diff.status() == DiffStatus::Ready;
                 let files = (history && self.comparing() && listed).then(|| {
-                    self.diff_file_list(cx).flex_none().max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
+                    self.diff_file_list(cx)
+                        .flex_none()
+                        .h_auto()
+                        .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
                 });
                 let detail_pane = self.dependency_detail_pane(cx);
                 if files.is_none() && detail_pane.is_none() {
@@ -5536,15 +5538,14 @@ impl RepositoryView {
         }
     }
 
-    fn subview_body(subview: RepositorySubview, panel: Div) -> Stateful<Div> {
+    fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {
         div()
-            .id((REPOSITORY_SUBVIEW_ID, subview as usize))
             .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scroll_y((REPOSITORY_SUBVIEW_ID, subview as usize))
             .child(panel.flex_1())
     }
 

@@ -30,7 +30,7 @@ use workspace_runtime::dashboard_actions::{RecentAction, recent_actions};
 use workspace_runtime::dashboard_filter::RecentFilter;
 use workspace_runtime::dashboard_reopen::ReopenOutcome;
 
-use crate::atoms::{FocusRing, SearchInput};
+use crate::atoms::{FocusRing, ScrollRegion, SearchInput};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_QUEUE_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
@@ -1169,7 +1169,6 @@ impl Render for DashboardView {
         }
         let queue_focused = self.queue_focus.is_focused(window);
         div()
-            .id(DASHBOARD_ROOT_ID)
             .track_focus(&self.queue_focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.queue_key(event, window, cx)
@@ -1187,7 +1186,7 @@ impl Render for DashboardView {
             .gap(px(theme::SPACE_16_PX))
             .p(px(theme::SPACE_16_PX))
             .size_full()
-            .overflow_y_scroll()
+            .scroll_y(DASHBOARD_ROOT_ID)
             .child(self.render_header(cx))
             .child(
                 div()

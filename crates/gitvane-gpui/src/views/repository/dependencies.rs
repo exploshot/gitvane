@@ -3,9 +3,10 @@ use std::time::SystemTime;
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, ClickEvent, Context, Deferred, Div, Entity,
-    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Stateful,
-    Styled, Window, deferred, px, rgb,
+    EventEmitter, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent, Styled,
+    Window, deferred, px, rgb,
 };
+use gpui_component::scroll::Scrollable;
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
@@ -162,7 +163,7 @@ impl RepositoryView {
         Self::bind(&cx.entity(), Self::dependency_action)
     }
 
-    pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    pub(super) fn dependency_detail_pane(&self, cx: &mut Context<Self>) -> Option<Scrollable<Div>> {
         let selected = self.dependency_path()?;
         let view = self.dependencies_in(self.shown_slot()).detail_view(selected)?;
         let palette = theme::palette();

@@ -6,14 +6,14 @@ use gpui::{App, ClickEvent, Div, ScrollHandle, SharedString, Stateful, Window, d
 
 use crate::atoms::{
     ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, mono_text,
-    muted_text, press, press_if, scrollbar_frame, scrolled_rows, section_title, status_dot,
-    text_action, text_input, virtual_list,
+    muted_text, press, press_if, scrolled_rows, section_title, status_dot, text_action, text_input,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    PR_BROWSER_ID, PR_BROWSER_LIST_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID,
-    REPO_PR_LOCAL_CANCEL_ID, REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR,
-    REPO_PR_LOCAL_HEAD_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
+    PR_BROWSER_LIST_ID, REPO_PR_CLEAR_FILTERS_ID, REPO_PR_LOCAL_BASE_ID, REPO_PR_LOCAL_CANCEL_ID,
+    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_HEAD_ID,
+    REPO_PR_LOCAL_SELECTOR, REPO_PR_LOCAL_TITLE_ID, REPO_PR_NOTICE_SELECTOR,
     REPO_PR_PANEL_SELECTOR, REPO_PR_SHOW_OPEN_ONLY_ID, REPO_PR_SYNC_ID, local_pull_request_row_id,
 };
 use crate::model::{
@@ -85,11 +85,7 @@ fn repository_list(
             .into_any_element()
         })
         .collect();
-    scrollbar_frame(
-        PR_BROWSER_ID,
-        scroll,
-        virtual_list(PR_BROWSER_LIST_ID, scroll, rows.len(), window, row_height_px, shown),
-    )
+    virtual_list(PR_BROWSER_LIST_ID, scroll, rows.len(), window, row_height_px, shown)
 }
 
 fn row_click(

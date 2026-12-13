@@ -4,9 +4,9 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, ButtonKind, ClickHandler, TooltipExt, action_click, badge, button,
-    edit_action, press, press_if, secondary_button, section_title, skeleton_block, text_action,
-    text_input, toggle,
+    ActionHandler, BadgeTone, ButtonKind, ClickHandler, ScrollRegion, TooltipExt, action_click,
+    badge, button, edit_action, press, press_if, secondary_button, section_title, skeleton_block,
+    text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -249,11 +249,10 @@ pub fn health_base_picker(
     .truncate();
     let panel = choices.map(|choices| {
         div()
-            .id(MANAGEMENT_HEALTH_BASE_ROWS_ID)
             .flex()
             .flex_col()
             .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
+            .scroll_y_fit(MANAGEMENT_HEALTH_BASE_ROWS_ID)
             .children(choices.iter().enumerate().map(|(index, (name, _))| {
                 menu_row(
                     management_health_base_item_id(index),

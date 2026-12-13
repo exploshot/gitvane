@@ -3,7 +3,8 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{
-    IconName, action_click, compact_tab, meta_text, press, pressable, refresh_button, text_action,
+    IconName, ScrollRegion, action_click, compact_tab, meta_text, press, pressable, refresh_button,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -470,10 +471,9 @@ pub fn insights_panel(props: InsightsDashboard, on_action: &InsightsHandler) -> 
         .child(dashboard_bar(preset, fields, updated, on_action))
         .child(
             div()
-                .id(INSIGHTS_SCROLL_ID)
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_y(INSIGHTS_SCROLL_ID)
                 .p(px(theme::SPACE_8_PX))
                 .flex()
                 .flex_col()

@@ -48,3 +48,11 @@ tempfile = { workspace = true }
 [[test]]
 name = "workspace_runtime_integration"
 path = "tests/workspace-runtime/main.rs"
+
+[[test]]
+name = "dashboard_status_memo"
+path = "tests/dashboard_status_memo.rs"
+
+[[test]]
+name = "hotspot_memo"
+path = "tests/hotspot_memo.rs"

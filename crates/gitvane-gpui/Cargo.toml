@@ -257,6 +257,10 @@ name = "diff_hunk_step"
 path = "tests/diff_hunk_step.rs"
 
 [[test]]
+name = "diff_reload_keeps_view"
+path = "tests/diff_reload_keeps_view.rs"
+
+[[test]]
 name = "diff_close"
 path = "tests/diff_close.rs"
 

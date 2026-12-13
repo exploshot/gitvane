@@ -2520,25 +2520,27 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match self.slot_diff_mut(slot).apply(generation, outcome) {
-            DiffEffect::Applied => {
-                if slot == DiffSlot::History {
-                    self.show_untracked_when_tracked_empty(cx);
-                    self.scroll_to_pending_file(cx);
-                }
-                if !self.detail_sources_dependencies(slot) {
-                    self.load_dependencies(slot, cx);
-                }
-                self.load_images(generation, slot, cx);
-                if slot != DiffSlot::History {
-                    self.refresh_review_coupling(cx);
-                }
-            }
+            DiffEffect::Applied => self.after_diff_applied(slot, cx),
             DiffEffect::Failed(detail) => {
                 push_note(&self.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
             }
-            DiffEffect::Stale | DiffEffect::TooLarge => {}
+            DiffEffect::Stale | DiffEffect::Unchanged | DiffEffect::TooLarge => {}
         }
         cx.notify();
+    }
+
+    fn after_diff_applied(&mut self, slot: DiffSlot, cx: &mut Context<Self>) {
+        if slot == DiffSlot::History {
+            self.show_untracked_when_tracked_empty(cx);
+            self.scroll_to_pending_file(cx);
+        }
+        if !self.detail_sources_dependencies(slot) {
+            self.load_dependencies(slot, cx);
+        }
+        self.load_images(self.slot_diff_mut(slot).generation(), slot, cx);
+        if slot != DiffSlot::History {
+            self.refresh_review_coupling(cx);
+        }
     }
 
     fn context_intent(
@@ -3638,8 +3640,35 @@ impl RepositoryView {
         if let Some(side) = self.working_side
             && !self.coalesced(LoadKind::Diff { review: false })
         {
-            self.load_working_diff(side, cx);
+            self.reload_working_diff(side, cx);
         }
+    }
+
+    fn reload_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
+        let generation = self.diff.generation();
+        let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
+        self.spawn_single_flight(
+            LoadKind::Diff { review: false },
+            copy::JOB_LOADING_WORKING_DIFF,
+            loading,
+            cx,
+            move |view, outcome, cx| {
+                let width = flow_width_px(&view.diff_scroll);
+                let before = view.diff.row_heights(width);
+                match view.diff.refresh(generation, outcome) {
+                    DiffEffect::Applied => {
+                        let after = view.diff.row_heights(width);
+                        keep_top(&view.diff_scroll, &before, &after);
+                        view.after_diff_applied(DiffSlot::History, cx);
+                    }
+                    DiffEffect::Failed(detail) => {
+                        push_note(&view.messages, copy::DIFF_LOAD_FAILED, Some(detail), cx)
+                    }
+                    DiffEffect::Stale | DiffEffect::Unchanged | DiffEffect::TooLarge => {}
+                }
+                cx.notify();
+            },
+        );
     }
 
     fn fail_mutation(

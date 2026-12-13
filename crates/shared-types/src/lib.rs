@@ -572,7 +572,7 @@ pub enum DiffLineOrigin {
     Deletion,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffLine {
     pub origin: DiffLineOrigin,
@@ -600,7 +600,7 @@ pub struct HunkSelection {
     pub lines: HunkLineSelection,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffHunk {
     pub selection: Option<HunkSelection>,
@@ -646,7 +646,7 @@ pub enum DiffFileStats {
     },
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffFile {
     pub context: Option<DiffContext>,
@@ -674,7 +674,7 @@ pub enum DiffEncoding {
     Unknown,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffBlob {
     pub oid: Option<String>,
@@ -699,7 +699,7 @@ pub enum ImageBlobRead {
     Unavailable,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiffContext {
     pub id: String,
@@ -719,7 +719,7 @@ pub struct DiffContextRequest {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum DiffTarget {
     WorkdirToIndex,

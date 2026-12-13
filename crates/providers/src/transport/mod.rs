@@ -1310,8 +1310,12 @@ impl ApiClient {
         self.get_with_query(segments, &[]).await
     }
 
-    pub async fn get_with_server_date(&self, segments: &[&str]) -> Result<(Value, Option<i64>)> {
-        let url = self.credential.origin().resolve(segments, &[])?;
+    pub async fn get_with_server_date(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<(Value, Option<i64>)> {
+        let url = self.credential.origin().resolve(segments, query)?;
         let response = self.request(Method::GET, url.clone(), None).await?;
         self.check_status(&url, &response)?;
         let server_seconds = headers::server_date_seconds(&response.headers)?;

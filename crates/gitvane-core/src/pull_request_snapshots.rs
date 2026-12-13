@@ -18,7 +18,7 @@ use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState, Repla
 use shared_types::provider::{ProviderChangedFile, ProviderCheck, ProviderReviewComment};
 use shared_types::pull_request_snapshot::{
     PullRequestSnapshotKey, PullRequestSnapshotStatus, SnapshotDelta, SnapshotMark,
-    SnapshotResource, SnapshotResourceState, SnapshotUpsert,
+    SnapshotResource, SnapshotUpsert,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::pull_request_offline::{OfflineSync, OfflineSyncer};
@@ -51,7 +51,6 @@ use crate::team_thread_post_back::{open_local_thread, post_back_local_thread};
 const MAX_SNAPSHOT_PAGES: usize = 100;
 const SNAPSHOT_PAGE_LIMIT: &str = "provider listing exceeds the snapshot page limit";
 const SNAPSHOT_PAGE_CURSOR_REPEATED: &str = "provider listing repeated a page cursor";
-const SNAPSHOT_THREADS_STATE_MISSING: &str = "snapshot threads resource state is missing";
 const SNAPSHOT_RECORD_NOT_CACHED: &str = "snapshot record is not in the local cache";
 const SNAPSHOT_HEAD_MOVED: &str = "pull request head moved while the snapshot was syncing";
 const OUTBOX_ENTRY_NOT_IN_REPOSITORY: &str = "outbox entry does not belong to this repository";

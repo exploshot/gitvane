@@ -171,25 +171,36 @@ impl SideSyntax {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct RunCache(OnceLock<(String, Vec<TextRun>)>);
+
+impl PartialEq for RunCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RunCache {}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Emphasis {
     side: Option<(Arc<SideSyntax>, usize)>,
     old_side: Option<(Arc<SideSyntax>, usize)>,
     pub changed: Option<Range<usize>>,
-    runs: OnceLock<Vec<TextRun>>,
+    runs: RunCache,
 }
 
 impl Emphasis {
     pub fn with_changed(self, changed: Option<Range<usize>>) -> Self {
-        Self { changed, runs: OnceLock::new(), ..self }
+        Self { changed, runs: RunCache::default(), ..self }
     }
 
     pub fn on_old_side(&self) -> Self {
         Self {
-            side: self.old_side.clone().or_else(|| self.side.clone()),
+            side: self.old_side.clone(),
             old_side: None,
             changed: self.changed.clone(),
-            runs: OnceLock::new(),
+            runs: RunCache::default(),
         }
     }
 
@@ -344,8 +355,10 @@ pub fn word_emphasis(hunk: &DiffHunk) -> Vec<Option<Range<usize>>> {
     emphasis
 }
 
-pub fn text_runs<'a>(text: &str, emphasis: &'a Emphasis) -> &'a [TextRun] {
-    emphasis.runs.get_or_init(|| compute_runs(text, emphasis))
+pub fn text_runs<'a>(text: &str, emphasis: &'a Emphasis) -> Cow<'a, [TextRun]> {
+    let (cached, runs) =
+        emphasis.runs.0.get_or_init(|| (text.to_owned(), compute_runs(text, emphasis)));
+    if cached == text { Cow::Borrowed(runs) } else { Cow::Owned(compute_runs(text, emphasis)) }
 }
 
 fn compute_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {

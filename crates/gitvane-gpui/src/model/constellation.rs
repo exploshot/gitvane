@@ -73,6 +73,7 @@ pub fn diff_text(content: &str) -> Cow<'_, str> {
 }
 
 pub struct CardHunk {
+    pub path: String,
     pub lines: Vec<DiffLine>,
     pub emphases: Vec<Emphasis>,
 }
@@ -81,7 +82,7 @@ impl CardHunk {
     pub fn new(path: &str, lines: Vec<DiffLine>) -> Self {
         let emphases =
             syntax_emphases(syntax_language(path), &lines, |line| diff_text(&line.content));
-        Self { lines, emphases }
+        Self { path: path.to_owned(), lines, emphases }
     }
 }
 

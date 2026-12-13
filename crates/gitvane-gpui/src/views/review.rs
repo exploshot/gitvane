@@ -3438,7 +3438,7 @@ impl Render for ReviewView {
                             first_note_row,
                         };
                         let hunk = match held.remove(&unit) {
-                            Some(hunk) if hunk.lines == lines => hunk,
+                            Some(hunk) if hunk.path == node.path && hunk.lines == lines => hunk,
                             _ => CardHunk::new(&node.path, lines),
                         };
                         Some(((unit, rows), (unit, hunk)))

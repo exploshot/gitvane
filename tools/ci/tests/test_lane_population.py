@@ -252,6 +252,22 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
             repin.assignment_value(updated, 'AARCH64_LINUX_CONSOLIDATED_TESTS'),
             module.AARCH64_LINUX_CONSOLIDATED_TESTS)
 
+    def test_repin_check_fails_on_a_stale_aarch64_lane_digest(self):
+        repin = repin_module()
+        source = MODULE_PATH.read_text()
+        stale = re.sub(r"(AARCH64_LINUX_NAME_DIGESTS = \{[^}]*?: ')[0-9a-f]+",
+                       r"\g<1>" + '0' * 64, source)
+        self.assertNotEqual(stale, source)
+        with tempfile.TemporaryDirectory() as directory:
+            lane_copy = Path(directory) / 'lane_population.py'
+            lane_copy.write_text(stale)
+            with mock.patch.object(repin, 'LANE_PATH', lane_copy):
+                updated = repin.updated_files(module)[lane_copy]
+        self.assertNotEqual(updated, stale)
+        self.assertEqual(
+            repin.assignment_value(updated, 'AARCH64_LINUX_NAME_DIGESTS'),
+            module.AARCH64_LINUX_NAME_DIGESTS)
+
     def test_workspace_runtime_pins_match_repin_population(self):
         repin_path = MODULE_PATH.with_name('repin.py')
         spec = importlib.util.spec_from_file_location('repin_for_workspace_runtime', repin_path)

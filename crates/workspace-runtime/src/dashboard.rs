@@ -502,6 +502,8 @@ pub struct RowFailure {
     pub failure: DashboardFailure,
 }
 
+pub const READS_FAILURE_SOURCE: &str = "reads";
+
 #[derive(Debug, Clone, Default)]
 pub struct DashboardSnapshot {
     pub generation: u64,
@@ -510,7 +512,7 @@ pub struct DashboardSnapshot {
     pub rows: Vec<DashboardRow>,
     pub recent_failure: Option<DashboardFailure>,
     pub row_failures: BTreeMap<String, RowFailure>,
-    pub watch_failure: Option<DashboardFailure>,
+    pub watch_failures: BTreeMap<String, DashboardFailure>,
 }
 
 impl DashboardSnapshot {
@@ -904,9 +906,10 @@ impl DashboardService {
         };
         if let Err(error) = source.invalidate_path(path) {
             self.report_row_failure(path, RowFailureSource::Open, &error);
-            self.set_watch_failure(Some(DashboardFailure::from(&error)));
+            self.set_watch_failure(path.to_owned(), DashboardFailure::from(&error));
             return false;
         }
+        self.clear_watch_failure(path);
         let stamp = self.inner.stamp();
         let Some(grants) = self.inner.grants.borrow().clone() else {
             return false;
@@ -928,12 +931,16 @@ impl DashboardService {
         read(&self.inner.snapshot.borrow())
     }
 
-    pub fn set_watch_failure(&self, failure: Option<DashboardFailure>) {
+    pub fn set_watch_failure(&self, source: String, failure: DashboardFailure) {
         self.inner.snapshot.send_if_modified(|snapshot| {
-            let changed = snapshot.watch_failure != failure;
-            snapshot.watch_failure = failure;
-            changed
+            snapshot.watch_failures.insert(source, failure.clone()).as_ref() != Some(&failure)
         });
+    }
+
+    pub fn clear_watch_failure(&self, source: &str) {
+        self.inner
+            .snapshot
+            .send_if_modified(|snapshot| snapshot.watch_failures.remove(source).is_some());
     }
 
     pub fn report_row_failure(&self, path: &str, source: RowFailureSource, error: &Error) {

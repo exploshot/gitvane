@@ -1819,6 +1819,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         binary: binary.then_some(true),
         patch,
         supplied_patch,
+        blob_oid: None,
     })
 }
 

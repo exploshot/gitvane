@@ -339,7 +339,7 @@ impl GithubCommentDetail {
             review_id: wire::optional_count(value, "pull_request_review_id")?
                 .map(|id| id.to_string()),
             review_state: None,
-            last_edited_at: None,
+            last_edited_at: wire::optional_text(value, "updated_at")?,
             diff_hunk: wire::optional_patch(value, "diff_hunk")?.filter(|hunk| !hunk.is_empty()),
             start_line: wire::optional_count(value, "start_line")?,
             original_line: wire::optional_count(value, "original_line")?,

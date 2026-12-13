@@ -855,6 +855,17 @@ impl DeltaSource for AdapterSnapshotSource {
         base_oid: String,
     ) -> SnapshotFuture<'_, SnapshotDelta<CommitNode>> {
         Box::pin(async move {
+            let from = match from {
+                Some(previous_head)
+                    if self
+                        .adapter()
+                        .force_pushed_over(&self.repository_identity, self.number, &previous_head)
+                        .await? =>
+                {
+                    None
+                }
+                other => other,
+            };
             let commits = self.pin_objects(from, &head_oid, &base_oid).await?;
             Ok(snapshot_delta(
                 &head_oid,

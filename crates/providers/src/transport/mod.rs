@@ -43,9 +43,9 @@ use crate::contract::{
 };
 use crate::github_graphql::{
     PullRequestInboxPage, PullRequestSyncPage, ReadQuery, pull_request_conversation_probe,
-    pull_request_hover_review, pull_request_inbox_page, pull_request_inbox_probe,
-    pull_request_review_threads, pull_request_sync_page, pull_request_sync_probe,
-    pull_request_timeline, review_thread_comments,
+    pull_request_force_pushes, pull_request_hover_review, pull_request_inbox_page,
+    pull_request_inbox_probe, pull_request_review_threads, pull_request_sync_page,
+    pull_request_sync_probe, pull_request_timeline, review_thread_comments,
 };
 use crate::wire::invalid;
 use backoff::{
@@ -372,6 +372,18 @@ pub struct GitHubPullRequestTimelineRequest {
 }
 
 impl GitHubPullRequestTimelineRequest {
+    pub(crate) fn force_push_variables(
+        &self,
+        limit: usize,
+    ) -> Result<pull_request_force_pushes::Variables> {
+        Ok(pull_request_force_pushes::Variables {
+            owner: self.repository.owner().to_owned(),
+            name: self.repository.name().to_owned(),
+            number: i64::from(self.number),
+            limit: to_graphql_int(limit)?,
+        })
+    }
+
     pub(crate) fn variables(&self, limit: usize) -> Result<pull_request_timeline::Variables> {
         Ok(pull_request_timeline::Variables {
             owner: self.repository.owner().to_owned(),

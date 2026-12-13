@@ -16,6 +16,7 @@ pub(crate) trait ReadQuery: GraphQLQuery {}
 
 impl ReadQuery for PullRequestHoverReview {}
 impl ReadQuery for PullRequestTimeline {}
+impl ReadQuery for PullRequestForcePushes {}
 impl ReadQuery for PullRequestConversationProbe {}
 impl ReadQuery for PullRequestSyncPage {}
 impl ReadQuery for PullRequestInboxPage {}
@@ -158,6 +159,13 @@ pub(crate) struct PullRequestHoverReview;
     query_path = "graphql/github/pull_request_timeline.graphql"
 )]
 pub(crate) struct PullRequestTimeline;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/pull_request_force_pushes.graphql"
+)]
+pub(crate) struct PullRequestForcePushes;
 
 #[derive(GraphQLQuery)]
 #[graphql(

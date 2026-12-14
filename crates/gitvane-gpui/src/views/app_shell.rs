@@ -50,14 +50,14 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewApprove, ReviewComment, ReviewFit,
-    ReviewMarkRead, ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
-    ReviewPreviousCheckError, ReviewPreviousFile, ReviewPreviousStack, ReviewPreviousThread,
-    ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
-    ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ShortcutRegistry, ShowAgents,
-    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
-    rebind_keys,
+    PullRepository, PushRepository, RefreshRepositories, ReviewApprove, ReviewAutoMerge,
+    ReviewComment, ReviewFit, ReviewMarkRead, ReviewMerge, ReviewNextCheckError, ReviewNextFile,
+    ReviewNextStack, ReviewNextThread, ReviewPreviousCheckError, ReviewPreviousFile,
+    ReviewPreviousStack, ReviewPreviousThread, ReviewRequestChanges, ReviewShortcutHelp,
+    ReviewShowConstellation, ReviewShowFiles, ReviewSubmit, ReviewToggleCheckWrap,
+    ReviewToggleNode, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
+    StageSelected, TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected,
+    ZoomIn, ZoomOut, ZoomReset, rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -2779,6 +2779,8 @@ impl Render for AppShell {
                 ReviewAction::SetVerdictMenu(true),
                 cx,
             ))
+            .on_action(Self::review_listener::<ReviewMerge>(ReviewAction::Merge, cx))
+            .on_action(Self::review_listener::<ReviewAutoMerge>(ReviewAction::AutoMerge, cx))
             .on_action(Self::review_listener::<ReviewNextCheckError>(
                 ReviewAction::NextCheckLogError,
                 cx,

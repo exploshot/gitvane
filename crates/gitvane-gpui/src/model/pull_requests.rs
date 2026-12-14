@@ -343,6 +343,8 @@ pub enum PullRequestBarAction {
     Copy(String),
     Merge(ProviderMergeMethod),
     AdminMerge(ProviderMergeMethod),
+    MergeShortcut,
+    AutoMergeShortcut,
     Close,
     Reopen,
     MarkReady,

@@ -1598,7 +1598,10 @@ impl ReviewView {
         };
         let loaded_only = matches!(
             action,
-            ReviewAction::OpenConversationComment | ReviewAction::SetVerdictMenu(true)
+            ReviewAction::OpenConversationComment
+                | ReviewAction::SetVerdictMenu(true)
+                | ReviewAction::Merge
+                | ReviewAction::AutoMerge
         );
         let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
         self.thread_compose.is_none()
@@ -2929,6 +2932,12 @@ impl ReviewView {
             ReviewAction::SetVerdictMenu(open) => {
                 self.verdict_menu_open = open;
                 self.overflow_open = false;
+            }
+            ReviewAction::Merge => {
+                self.pull_request_bar_action(PullRequestBarAction::MergeShortcut, cx)
+            }
+            ReviewAction::AutoMerge => {
+                self.pull_request_bar_action(PullRequestBarAction::AutoMergeShortcut, cx)
             }
             ReviewAction::SetStackModal(open) => self.stack_open = open,
             ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),

@@ -53,6 +53,8 @@ pub enum ReviewAction {
     CancelInstallPreviewRuntime,
     DownloadPatch,
     SetOverflow(bool),
+    Merge,
+    AutoMerge,
     SetVerdictMenu(bool),
     SetStackModal(bool),
     ToggleIssue { key: String, link: bool },

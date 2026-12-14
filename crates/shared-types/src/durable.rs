@@ -233,6 +233,8 @@ const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
     "review-toggle-node",
     "review-fit",
     "review-toggle-reviewed",
+    "review-merge",
+    "review-auto-merge",
     "issues-start-work",
     "issues-open-in-provider",
     "workspace-confirm-dialog",

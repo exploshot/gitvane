@@ -44,7 +44,7 @@ providers = { workspace = true }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 tempfile = { workspace = true }
-test-support = { workspace = true }
+git-fixtures = { package = "test-support", path = "../test-support" }
 
 [[test]]
 name = "workspace_runtime_integration"

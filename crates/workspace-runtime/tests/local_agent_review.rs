@@ -4,6 +4,7 @@ use git_engine::{
     LocalPullRequestId, OpenLocalPullRequestOutcome, create_local_pull_request,
     open_local_pull_request,
 };
+use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, AgentRunRequest, IsolationClass, RunKind};
@@ -19,7 +20,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
-use test_support::commit_blobs;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};

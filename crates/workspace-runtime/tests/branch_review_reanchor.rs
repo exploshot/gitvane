@@ -1,10 +1,10 @@
 use std::sync::{Arc, Mutex};
 
+use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
 use shared_errors::Result;
 use team_docs::KeyVault;
 use tempfile::TempDir;
-use test_support::commit_blobs;
 use workspace_runtime::branch_review::BranchReview;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,

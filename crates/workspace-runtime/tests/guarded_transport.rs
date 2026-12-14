@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use agents::{LeaseError, LeaseService, SystemLeaseClock};
 use git_engine::{CredentialRequest, CredentialSource, GitCredential, TransportCheckpointPhase};
+use git_fixtures::commit_blobs;
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, JobCancelRequest, JobCancellationReason, JobId, JobPhase, PullPolicy,
@@ -12,7 +13,6 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 use std::time::Duration;
-use test_support::commit_blobs;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{

@@ -3,6 +3,7 @@ use git_engine::{
     GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
     OpenLocalPullRequestOutcome,
 };
+use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
@@ -11,7 +12,6 @@ use shared_types::agent_runtime::{
 };
 use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
-use test_support::commit_blobs;
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishGit,
     AuthorPublishOutcome, AuthorPublishRefusal, MULTIPLAN_AUTHOR_PREFIX, author_artifact,

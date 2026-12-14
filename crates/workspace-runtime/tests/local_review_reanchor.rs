@@ -1,10 +1,10 @@
+use git_fixtures::commit_blobs;
 use git2::{Oid, Repository};
 use shared_types::{
     CreateLocalReviewThreadRequest, DiffSide, LocalPullRequestId as SharedLocalPullRequestId,
     LocalPullRequestRevisionOid, LocalReviewAnchorOutcome, LocalReviewAuthor, LocalReviewThread,
 };
 use tempfile::TempDir;
-use test_support::commit_blobs;
 use workspace_runtime::local_review_threads::ReviewThreads;
 
 const FILE: &str = "fixture.txt";

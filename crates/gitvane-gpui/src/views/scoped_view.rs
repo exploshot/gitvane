@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Empty, Entity, Render, WeakEntity, Window};
 use shared_errors::Error;
 
-use crate::copy::repository::HISTORY_SCOPE_DETACHED;
+use crate::copy::HISTORY_SCOPE_DETACHED;
 use crate::messages::MessageCentre;
 
 pub type ScopedBuild<P> = fn(&P, &Window, &mut Context<P>) -> Option<AnyElement>;
@@ -44,12 +44,15 @@ impl<P: 'static> Render for ScopedView<P> {
             None => {
                 if !self.reported {
                     self.reported = true;
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push_error(
-                            HISTORY_SCOPE_DETACHED,
-                            &Error::HistoryScopeDetached,
-                            cx,
-                        )
+                    let messages = self.messages.clone();
+                    cx.defer(move |cx| {
+                        messages.update(cx, |messages, cx| {
+                            messages.push_error(
+                                HISTORY_SCOPE_DETACHED,
+                                &Error::HistoryScopeDetached,
+                                cx,
+                            )
+                        })
                     });
                 }
                 Empty.into_any_element()

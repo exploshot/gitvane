@@ -205,6 +205,20 @@ pub async fn take_offline_set(
     Ok(report)
 }
 
+pub async fn release_offline_set(
+    environment: &ProviderEnvironment,
+    set: OfflineSet,
+) -> Result<OfflineRelease> {
+    let (selections, unresolved) = set.resolve(environment).await;
+    let mut release = if selections.is_empty() && !unresolved.is_empty() {
+        OfflineRelease { released: 0, failed: Vec::new() }
+    } else {
+        release_offline(environment.store(), selections).await?
+    };
+    release.failed.extend(unresolved);
+    Ok(release)
+}
+
 pub struct PullRequestRuntime {
     handle: Handle,
     environment: Arc<ProviderEnvironment>,
@@ -435,16 +449,7 @@ impl PullRequestRuntime {
 
     pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move {
-            let (selections, unresolved) = set.resolve(&environment).await;
-            let mut release = if selections.is_empty() && !unresolved.is_empty() {
-                OfflineRelease { released: 0, failed: Vec::new() }
-            } else {
-                release_offline(environment.store(), selections).await?
-            };
-            release.failed.extend(unresolved);
-            Ok(release)
-        })
+        run_on(&self.handle, async move { release_offline_set(&environment, set).await })
     }
 
     pub fn outbox_entries(

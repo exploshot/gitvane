@@ -3406,6 +3406,9 @@ impl Render for ReviewView {
                     | RepositoryPullRequestsAction::ToggleMark(_)
                     | RepositoryPullRequestsAction::TakeMarkedOffline
                     | RepositoryPullRequestsAction::TakeRepositoryOffline
+                    | RepositoryPullRequestsAction::AskReleaseRepositoryOffline
+                    | RepositoryPullRequestsAction::CancelReleaseRepositoryOffline
+                    | RepositoryPullRequestsAction::ReleaseRepositoryOffline
                     | RepositoryPullRequestsAction::RefreshCi
                     | RepositoryPullRequestsAction::EditLocal(..)
                     | RepositoryPullRequestsAction::SetStateFilter(_)

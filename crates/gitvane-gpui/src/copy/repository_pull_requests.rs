@@ -263,7 +263,15 @@ pub const PR_VIEW_ALL_NAME: &str = "All";
 pub const PR_VIEW_ALL_QUERY: &str = "";
 pub const PR_VIEW_SAVE: &str = "Save view";
 pub const PR_TAKE_MARKED_OFFLINE: &str = "Take selected offline";
-pub const PR_TAKE_REPOSITORY_OFFLINE: &str = "Take repository offline";
+pub const PR_TAKE_REPOSITORY_OFFLINE: &str = "Keep pull requests available offline";
+pub const PR_RELEASE_REPOSITORY_OFFLINE: &str = "Release offline copies";
+pub const PR_RELEASE_OFFLINE_WARNING: &str = "Every offline copy of this repository's pull requests is released, including ones kept individually from the queue, multiplan or selection.";
+pub fn pr_repository_offline_ready(ago: Option<&str>) -> String {
+    match ago {
+        Some(ago) => format!("Available offline · synced {ago}"),
+        None => "Available offline".to_owned(),
+    }
+}
 pub const PR_TAKE_REPOSITORY_NO_REPOSITORY: &str =
     "No repository is linked to this pull request list";
 pub fn pr_counted_label(label: &str, count: Option<&str>) -> String {

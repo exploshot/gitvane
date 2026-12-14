@@ -1780,6 +1780,16 @@ pub const STACK_PLAN_ENTRY_ID: &str = "stack-plan-entry";
 pub const PR_PLAN_STACK_ID: &str = "pull-request-plan-stack";
 pub const REPO_PR_PLAN_STACK_ID: &str = "repo-pull-request-plan-stack";
 pub const REPO_PR_TAKE_MARKED_OFFLINE_ID: &str = "repo-pull-request-take-marked-offline";
+pub const REPO_PR_RELEASE_REPOSITORY_OFFLINE_ID: &str =
+    "repo-pull-request-release-repository-offline";
+pub const REPO_PR_RELEASE_CONFIRM_ID: &str = "repo-pull-request-release-confirm";
+pub const REPO_PR_RELEASE_CANCEL_ID: &str = "repo-pull-request-release-cancel";
+pub const REPO_PR_RELEASE_CONFIRM_SELECTOR: &str = "repo-pull-request-release-confirmation";
+pub const REPO_PR_RELEASE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: REPO_PR_RELEASE_CONFIRM_ID,
+    cancel_id: REPO_PR_RELEASE_CANCEL_ID,
+    selector: REPO_PR_RELEASE_CONFIRM_SELECTOR,
+};
 pub const REPO_PR_TAKE_REPOSITORY_OFFLINE_ID: &str = "repo-pull-request-take-repository-offline";
 pub const STACK_PLAN_SELECTOR: &str = "stack-plan";
 pub const STACK_PLAN_DRAFT_ROW_ID: &str = "stack-plan-draft-row";

@@ -398,5 +398,9 @@ name = "review_sync_failure"
 path = "tests/review_sync_failure.rs"
 
 [[test]]
+name = "repository_offline_ready"
+path = "tests/repository_offline_ready.rs"
+
+[[test]]
 name = "blame_picture"
 path = "tests/blame_picture.rs"

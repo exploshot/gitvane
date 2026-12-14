@@ -82,6 +82,17 @@ fn row_mark<'a>(
         .and_then(|repository| repository.get(&row.number))
 }
 
+pub fn open_offline_synced_at(
+    marks: &OfflineMarks,
+    open_numbers: impl IntoIterator<Item = u64>,
+) -> Option<Option<i64>> {
+    let ready: Vec<&OfflineMark> = open_numbers
+        .into_iter()
+        .map(|number| marks.get(&number).filter(|mark| mark.ready))
+        .collect::<Option<_>>()?;
+    (!ready.is_empty()).then(|| ready.iter().filter_map(|mark| mark.synced_at).min())
+}
+
 pub fn row_has_conflicts(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
     row_mark(marks, row).is_some_and(|mark| mark.has_conflicts())
 }

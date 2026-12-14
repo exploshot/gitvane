@@ -144,6 +144,25 @@ impl RepositoryView {
                     ),
                 }
             }
+            RepositoryPullRequestsAction::AskReleaseRepositoryOffline => {
+                self.repository_pull_requests.set_release_confirming(true);
+            }
+            RepositoryPullRequestsAction::CancelReleaseRepositoryOffline => {
+                self.repository_pull_requests.set_release_confirming(false);
+            }
+            RepositoryPullRequestsAction::ReleaseRepositoryOffline => {
+                self.repository_pull_requests.set_release_confirming(false);
+                match self.repository_pull_requests.repository().cloned() {
+                    Some(repository) => self.release_repository_offline(repository, cx),
+                    None => self.report_operation_error(
+                        copy::RELEASE_OFFLINE_FAILED,
+                        &Error::Validation {
+                            reason: copy::PR_TAKE_REPOSITORY_NO_REPOSITORY.to_owned(),
+                        },
+                        cx,
+                    ),
+                }
+            }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
             RepositoryPullRequestsAction::CancelLocal => {
                 self.repository_pull_requests.local_form_mut().clear();
@@ -304,6 +323,28 @@ impl RepositoryView {
             }
             Err(error) => view.report_operation_error(copy::TAKE_OFFLINE_FAILED, &error, cx),
         });
+    }
+
+    fn release_repository_offline(
+        &mut self,
+        repository: ProviderRepository,
+        cx: &mut Context<Self>,
+    ) {
+        let work = self.runtime.release_offline(OfflineSet::Repository(repository));
+        self.spawn_tracked(
+            copy::JOB_RELEASING_OFFLINE,
+            work,
+            cx,
+            |view, outcome, cx| match outcome {
+                Ok(release) => {
+                    for error in &release.failed {
+                        view.report_operation_error(copy::RELEASE_OFFLINE_FAILED, error, cx);
+                    }
+                    view.refresh_offline_marks(cx);
+                }
+                Err(error) => view.report_operation_error(copy::RELEASE_OFFLINE_FAILED, &error, cx),
+            },
+        );
     }
 
     pub(crate) fn refresh_offline_marks(&mut self, cx: &mut Context<Self>) {

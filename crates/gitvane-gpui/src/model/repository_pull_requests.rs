@@ -39,8 +39,8 @@ use super::pull_request_preview::{
 };
 use super::pull_requests::{
     OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, RepositoryOfflineMarks,
-    TeamScope, ViewerSignals, author_picture, author_text, change_pill, row_detail, row_head,
-    updated_ago,
+    TeamScope, ViewerSignals, author_picture, author_text, change_pill, open_offline_synced_at,
+    row_detail, row_head, updated_ago,
 };
 use super::repository::LoadGate;
 use super::reviewer_suggestions::ReviewerPool;
@@ -418,6 +418,9 @@ pub enum RepositoryPullRequestsAction {
     ToggleMark(u64),
     TakeMarkedOffline,
     TakeRepositoryOffline,
+    AskReleaseRepositoryOffline,
+    CancelReleaseRepositoryOffline,
+    ReleaseRepositoryOffline,
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),
@@ -504,6 +507,7 @@ pub enum OpenCount {
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     offline: OfflineMarks,
+    release_confirming: bool,
     offline_owner: Option<(String, String)>,
     gate: LoadGate,
     loading: bool,
@@ -537,6 +541,7 @@ pub struct RepositoryPullRequestsModel {
     state_views: HashMap<PullRequestStateFilter, LinkedView>,
     open_backfill: bool,
     open_pull_requests: Vec<NormalizedPullRequest>,
+    complete_open_numbers: Vec<u64>,
     views: PrSavedViews,
     accounts: AccountMaps,
     viewer_teams_loaded: bool,
@@ -1166,6 +1171,7 @@ impl RepositoryPullRequestsModel {
         if !matches!(loaded, RepositoryPullRequests::Linked(_)) {
             self.repository = None;
             self.open_pull_requests.clear();
+            self.complete_open_numbers.clear();
             self.offline.clear();
             self.offline_owner = None;
             self.state_views.clear();
@@ -1261,6 +1267,19 @@ impl RepositoryPullRequestsModel {
             self.offline_owner = Some(owner);
         }
         self.repository = Some(linked.repository.clone());
+        self.complete_open_numbers = if linked.page.truncated {
+            Vec::new()
+        } else {
+            linked
+                .open_pull_requests
+                .iter()
+                .map(|pull_request| {
+                    u64::try_from(pull_request.number).map_err(|_| Error::Validation {
+                        reason: copy::REPO_PR_NUMBER_INVALID.to_owned(),
+                    })
+                })
+                .collect::<Result<_>>()?
+        };
         self.open_pull_requests.clone_from(&linked.open_pull_requests);
         self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(view))
@@ -1292,6 +1311,18 @@ impl RepositoryPullRequestsModel {
                 .flatten()
                 .collect();
         }
+    }
+
+    pub fn repository_offline_synced_at(&self) -> Option<Option<i64>> {
+        open_offline_synced_at(&self.offline, self.complete_open_numbers.iter().copied())
+    }
+
+    pub fn release_confirming(&self) -> bool {
+        self.release_confirming
+    }
+
+    pub fn set_release_confirming(&mut self, confirming: bool) {
+        self.release_confirming = confirming;
     }
 
     pub fn offline(&self) -> &OfflineMarks {

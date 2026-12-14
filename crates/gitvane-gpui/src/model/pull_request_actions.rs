@@ -691,7 +691,7 @@ impl PullRequestBarState {
             return PullRequestBarEffect::None;
         }
         match view.primary_action() {
-            PullRequestBarAction::Merge(method) => {
+            PullRequestBarAction::Merge(method) if view.accepts(method) => {
                 self.merge_menu_open = false;
                 self.merge_method = method;
                 self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)

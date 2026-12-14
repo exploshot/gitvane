@@ -553,7 +553,8 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     model.apply(generation, Ok(loaded));
     let visible = model.visible(0..3);
     assert_eq!(visible.len(), 3);
-    let parents: Vec<Vec<String>> = visible.into_iter().map(|(row, _)| row.parents).collect();
+    let parents: Vec<Vec<String>> =
+        visible.into_iter().map(|(row, _)| row.parents.clone()).collect();
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
 }
 

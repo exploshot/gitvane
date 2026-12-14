@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
@@ -451,14 +452,6 @@ impl ViewerSignals {
 }
 
 impl PullRequestRowView {
-    pub fn matches(&self, query: &str) -> bool {
-        let needle = query.to_lowercase();
-        [self.title.clone(), self.repository.clone(), self.reference.clone()]
-            .into_iter()
-            .chain(self.author.clone())
-            .any(|haystack| haystack.to_lowercase().contains(&needle))
-    }
-
     pub fn is_open(&self) -> bool {
         self.detail.state == Some(PrQueryState::Open)
     }
@@ -681,7 +674,7 @@ pub(super) fn row_view(
         reference_urls: reference_urls.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
-        facts: RowFacts::of(&inbox.pull_request),
+        facts: RowFacts::of(&inbox.pull_request, &inbox.repository_full_path),
         detail: PullRequestRowDetail {
             draft: inbox.is_draft,
             ..row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref())
@@ -844,9 +837,23 @@ pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullReque
         .map(|branch| PullRequestHead { branch, oid: pull_request.head_oid.clone() })
 }
 
+fn inbox_signals(
+    row: &DashboardPullRequestRow,
+    teams: &HashMap<String, ViewerTeams>,
+) -> ViewerSignals {
+    let inbox = &row.inbox_row;
+    let viewer = match &row.account {
+        DashboardPullRequestAccount::Connected { login, .. } => Some(login.as_str()),
+        DashboardPullRequestAccount::Unavailable { .. } => None,
+    };
+    let scope = TeamScope::of(teams.get(&inbox.connection_id), &inbox.repository_full_path);
+    ViewerSignals::of(&inbox.pull_request, viewer, &scope)
+}
+
 fn group_view(
     group: &DashboardPullRequestGroup,
     shows_account_login: bool,
+    teams: &HashMap<String, ViewerTeams>,
     now_seconds: i64,
 ) -> PullRequestGroupView {
     PullRequestGroupView {
@@ -855,7 +862,10 @@ fn group_view(
         rows: group
             .rows
             .iter()
-            .map(|row| row_view(row, shows_account_login, now_seconds))
+            .map(|row| PullRequestRowView {
+                viewer: inbox_signals(row, teams),
+                ..row_view(row, shows_account_login, now_seconds)
+            })
             .collect(),
         shows_empty_line: group.shows_empty_line(),
     }
@@ -869,6 +879,7 @@ impl PullRequestCardState {
     pub fn from_pull_requests(
         pull_requests: &DashboardPullRequests,
         filter: DashboardPullRequestFilter,
+        teams: &HashMap<String, ViewerTeams>,
         now_seconds: i64,
     ) -> Self {
         if !pull_requests.accounts_exist {
@@ -881,7 +892,9 @@ impl PullRequestCardState {
             counts: pull_requests.counts,
             groups: pull_requests
                 .groups_for(filter)
-                .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
+                .map(|group| {
+                    group_view(group, pull_requests.shows_account_login, teams, now_seconds)
+                })
                 .collect(),
             chips: Vec::new(),
             team_lines: collect_notices(pull_requests.groups_for(filter), true)

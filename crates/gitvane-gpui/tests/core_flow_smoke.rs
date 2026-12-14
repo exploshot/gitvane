@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -642,9 +642,12 @@ fn locked_row_web_urls(accounts: Vec<ProviderAccountView>, row: PrInboxRow) -> V
         &listing,
     )
     .expect("dashboard view");
-    let PullRequestCardState::Ready(card) =
-        PullRequestCardState::from_pull_requests(&source, DashboardPullRequestFilter::All, NOW)
-    else {
+    let PullRequestCardState::Ready(card) = PullRequestCardState::from_pull_requests(
+        &source,
+        DashboardPullRequestFilter::All,
+        &HashMap::new(),
+        NOW,
+    ) else {
         panic!("card must be ready when accounts exist");
     };
     let rows: Vec<_> = card.groups.iter().flat_map(|group| group.rows.iter()).collect();

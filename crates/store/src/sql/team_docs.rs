@@ -2,8 +2,8 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use std::collections::BTreeMap;
 
 use crate::engine::{
-    RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES,
-    WriteSet,
+    RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
+    TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
 };
 use crate::sql::worker::SqlStore;
 
@@ -92,6 +92,25 @@ pub fn team_peer_addresses(store: &SqlStore) -> Result<BTreeMap<String, Vec<Stri
     Ok(addresses)
 }
 
+fn stage_change(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    document: &str,
+    change_id: &str,
+    change: &[u8],
+    head: TeamLogHead,
+) -> Result<()> {
+    if head_in(snapshot, document)? != head {
+        return Err(Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved });
+    }
+    let key = RecordKey::new().text(document).text(change_id);
+    writes.put_if(&TEAM_CHANGE_LOG, &head_key(document), head.0, &change_id.as_bytes().to_vec())?;
+    if snapshot.get(&TEAM_CHANGE_LOG, &key)?.is_none() {
+        writes.put(&TEAM_CHANGE_LOG, &key, &change.to_vec())?;
+    }
+    Ok(())
+}
+
 pub fn append_team_change_after(
     store: &SqlStore,
     document: &str,
@@ -101,22 +120,40 @@ pub fn append_team_change_after(
 ) -> Result<()> {
     identifier(document)?;
     identifier(change_id)?;
-    let key = RecordKey::new().text(document).text(change_id);
-    let value = change.to_vec();
     store.durable().commit_optimistic(|snapshot| {
-        if head_in(snapshot, document)? != head {
-            return Err(Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved });
+        let mut writes = WriteSet::new();
+        stage_change(snapshot, &mut writes, document, change_id, change, head)?;
+        Ok((writes, ()))
+    })
+}
+
+pub fn create_team_document(
+    store: &SqlStore,
+    document: &str,
+    repository: &str,
+    change_id: &str,
+    change: &[u8],
+) -> Result<()> {
+    identifier(document)?;
+    identifier(repository)?;
+    identifier(change_id)?;
+    let binding = RecordKey::new().text(document);
+    store.durable().commit_optimistic(|snapshot| {
+        if snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)?.is_some()
+            || !changes_in(snapshot, document)?.is_empty()
+        {
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentExists });
         }
         let mut writes = WriteSet::new();
-        writes.put_if(
-            &TEAM_CHANGE_LOG,
-            &head_key(document),
-            head.0,
-            &change_id.as_bytes().to_vec(),
+        stage_change(
+            snapshot,
+            &mut writes,
+            document,
+            change_id,
+            change,
+            TeamLogHead(RecordVersion::ABSENT),
         )?;
-        if snapshot.get(&TEAM_CHANGE_LOG, &key)?.is_none() {
-            writes.put(&TEAM_CHANGE_LOG, &key, &value)?;
-        }
+        writes.put(&TEAM_DOCUMENT_BINDINGS, &binding, &repository.to_owned())?;
         Ok((writes, ()))
     })
 }
@@ -207,4 +244,13 @@ pub fn read_team_log(store: &SqlStore, document: &str) -> Result<TeamLogRead> {
         head: head_in(&snapshot, document)?,
         changes: changes_in(&snapshot, document)?,
     })
+}
+
+pub fn team_document_repository(store: &SqlStore, document: &str) -> Result<Option<String>> {
+    identifier(document)?;
+    Ok(store
+        .durable()
+        .snapshot()?
+        .get(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new().text(document))?
+        .map(|record| record.value))
 }

@@ -3224,6 +3224,7 @@ fn initialize_and_list_match_the_clap_tree() {
         "device.revert",
         "device.trust",
         "device.untrust",
+        "team-document.create",
         "feedback.submit",
         "store.compact",
         "store.export",

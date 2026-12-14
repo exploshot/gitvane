@@ -242,6 +242,9 @@ pub const TEAM_CHANGE_LOG: Keyspace<Vec<u8>> =
 pub const TEAM_PEER_ADDRESSES: Keyspace<()> =
     Keyspace::new("durable.team_peer_addresses", &[0x3E, 0x03], 1, DurabilityClass::Synced);
 
+pub const TEAM_DOCUMENT_BINDINGS: Keyspace<String> =
+    Keyspace::new("durable.team_document_bindings", &[0x3E, 0x04], 1, DurabilityClass::Synced);
+
 pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
     Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);
 
@@ -833,6 +836,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         TEAM_TRUSTED_DEVICES.descriptor(),
         TEAM_CHANGE_LOG.descriptor(),
         TEAM_PEER_ADDRESSES.descriptor(),
+        TEAM_DOCUMENT_BINDINGS.descriptor(),
         LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
         CONFLICT_AGENT_DRAFTS.descriptor(),
         CONFLICT_AGENT_DRAFT_BY_OPERATION.descriptor(),
@@ -1043,6 +1047,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     TEAM_TRUSTED_DEVICES.prefix(),
     TEAM_CHANGE_LOG.prefix(),
     TEAM_PEER_ADDRESSES.prefix(),
+    TEAM_DOCUMENT_BINDINGS.prefix(),
     LOCAL_TASK_LAUNCH_PROFILE.prefix(),
     CONFLICT_AGENT_DRAFTS.prefix(),
     CONFLICT_AGENT_DRAFT_BY_OPERATION.prefix(),

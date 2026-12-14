@@ -146,7 +146,8 @@ async fn jira_queue_retains_successive_edits_and_recovers_interrupted_comments_o
     let automatic = run(Action::Automatic(true, recovered.revision)).await.unwrap();
     assert_eq!(run(Action::Check).await.unwrap(), automatic);
     assert_eq!(run(Action::Publish(automatic.revision)).await.unwrap(), automatic);
-    let retried = run(Action::Retry(comment_id)).await.unwrap();
+    assert!(run(Action::Retry(comment_id)).await.is_err());
+    let retried = run(Action::ResendUnconfirmed(comment_id)).await.unwrap();
     assert_eq!(retried.entries[0].state, OutboxState::Queued);
     assert!(run(Action::Discard(comment_id)).await.unwrap().entries.is_empty());
 }

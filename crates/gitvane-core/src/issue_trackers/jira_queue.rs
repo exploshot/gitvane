@@ -82,7 +82,6 @@ fn discard(queue: &mut JiraQueue, id: u64) -> Result<()> {
     Ok(())
 }
 
-#[derive(Clone, Copy)]
 enum Requeue {
     Retry,
     KeepMine,

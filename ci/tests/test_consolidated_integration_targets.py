@@ -17,7 +17,7 @@ EXPECTED_MODULES = {
     'crates/store': ('store', 115),
     'crates/providers': ('providers', 62),
     'crates/shared-types': ('shared-types', 67),
-    'crates/workspace-runtime': ('workspace-runtime', 133),
+    'crates/workspace-runtime': ('workspace-runtime', 134),
     'crates/cli': ('cli', 101),
 }
 STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}

@@ -72,10 +72,11 @@ pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output
         TeamDocumentCommand::Create { document } => {
             let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
             let vault = gitvane_core::team_document_endpoint::local_key_vault();
+            let admission = target.local()?.admission()?;
             let created = workspace_runtime::team_identity::create_graph_document(
                 &store,
                 &vault,
-                &target.local()?.admission()?,
+                &*admission,
                 &document,
             )?;
             let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);

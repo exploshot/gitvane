@@ -250,10 +250,10 @@ mod source_registry;
 mod stack_mutation;
 #[path = "../support/stored_devices.rs"]
 mod stored_devices;
-#[path = "../team_document_scope.rs"]
-mod team_document_scope;
 #[path = "../team_document_replica_iroh.rs"]
 mod team_document_replica_iroh;
+#[path = "../team_document_scope.rs"]
+mod team_document_scope;
 #[path = "../transport.rs"]
 mod transport;
 #[path = "../unix_millis.rs"]

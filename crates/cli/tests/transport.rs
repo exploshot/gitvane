@@ -318,6 +318,8 @@ fn push_tag_with_set_upstream_publishes_the_tag_and_sets_no_upstream() {
     let fixture = common::repository();
     let bare_path = init_bare_remote(fixture.temp.path(), "upstream-tag-remote.git");
     add_remote(&fixture.repo, "origin", &bare_path);
+    let fork_path = init_bare_remote(fixture.temp.path(), "publish-fork.git");
+    add_remote(&fixture.repo, "fork", &fork_path);
     let commit = fixture.repo.find_commit(fixture.head).unwrap();
     fixture.repo.tag_lightweight("tag-upstream", commit.as_object(), false).unwrap();
 
@@ -385,6 +387,23 @@ fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream(
         let upstream = local.upstream().unwrap();
         assert_eq!(upstream.get().name().unwrap(), format!("refs/remotes/origin/{name}"));
     }
+    let name = "ci/3943";
+    let mut branch = fixture.repo.branch(name, &commit, false).unwrap();
+    branch.set_upstream(Some("origin/main")).unwrap();
+    fixture.repo.set_head(&format!("refs/heads/{name}")).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "fork", "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    let fork = git2::Repository::open_bare(&fork_path).unwrap();
+    let published = fork.find_reference(&format!("refs/heads/{name}")).unwrap();
+    assert_eq!(published.target(), Some(fixture.head));
+    let local = fixture.repo.find_branch(name, git2::BranchType::Local).unwrap();
+    let upstream = local.upstream().unwrap();
+    assert_eq!(upstream.get().name().unwrap(), format!("refs/remotes/fork/{name}"));
+
+    let (exit, reply) = json_in(&fixture.path, ["push", "fork"]);
+    assert_ne!(exit, 0, "{reply}");
 }
 
 #[test]

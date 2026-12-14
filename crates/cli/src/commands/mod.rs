@@ -655,7 +655,7 @@ pub enum Command {
     },
     #[command(about = PUSH_ABOUT)]
     Push {
-        #[arg(help = "Remote to push to; defaults to the current branch upstream", value_name = REMOTE_VALUE, value_parser = crate::parse_text, requires = "branch")]
+        #[arg(help = "Remote to push to; defaults to the current branch upstream", value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
         remote_name: Option<String>,
         #[arg(help = "Local branch/revision or SOURCE:DESTINATION; with --delete, remote branch; omit both to use the current branch upstream", value_name = "SOURCE[:DESTINATION]", value_parser = crate::parse_text)]
         branch: Option<String>,

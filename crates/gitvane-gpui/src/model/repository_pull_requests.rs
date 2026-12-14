@@ -987,6 +987,13 @@ impl RepositoryPullRequestsModel {
             })
     }
 
+    pub fn linked_rows(&self) -> &[PullRequestRowView] {
+        match &self.body {
+            Some(RepositoryPullRequestsBody::Linked(view)) => &view.rows,
+            _ => &[],
+        }
+    }
+
     pub fn selected_row(&self) -> Option<&PullRequestRowView> {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;

@@ -40,9 +40,10 @@ use crate::model::{
     PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
-    escape_step, filter_chips, has_review_targets, is_browsable, local_pull_request_count,
-    pull_request_notices, review_targets, row_has_conflicts, sync_failure_detail,
+    ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
+    cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
+    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
+    sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OutboxConflicts,
@@ -58,6 +59,7 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{
     pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+    spawn_reviewer_search,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -763,6 +765,21 @@ impl PullRequestPanel {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
             PullRequestBarEffect::Run(command) => self.run_command(command, cx),
+            PullRequestBarEffect::SearchReviewers(query) => {
+                let pool = ReviewerPool::of(self.row_refs(), &row);
+                let revision = self.bar.begin_reviewer_search(pool);
+                let work = self
+                    .runtime
+                    .repositories()
+                    .map(|runtime| runtime.reviewer_candidates(&row, query));
+                spawn_reviewer_search(
+                    revision,
+                    work,
+                    self.messages.clone(),
+                    |panel: &mut Self| &mut panel.bar,
+                    cx,
+                );
+            }
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }

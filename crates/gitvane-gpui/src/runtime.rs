@@ -1688,6 +1688,23 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn reviewer_candidates(
+        &self,
+        row: &crate::model::PullRequestRowView,
+        query: String,
+    ) -> RuntimeFuture<Vec<shared_types::provider::ProviderReviewerCandidate>> {
+        let providers = self.providers();
+        let repository = ReviewTarget::from_row(row).repository();
+        run_on(&self.handle, async move {
+            gitvane_core::provider_service::reviewer_candidates_on_provider(
+                providers?.environment.provider().as_ref(),
+                repository?,
+                &query,
+            )
+            .await
+        })
+    }
+
     pub fn pull_request_action(
         &self,
         request: ProviderPullRequestActionRequest,

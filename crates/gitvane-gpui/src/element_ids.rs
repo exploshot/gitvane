@@ -1401,6 +1401,7 @@ prefixed_id!(repo_pr_view_id, REPO_PR_VIEW_PREFIX, usize);
 prefixed_id!(repo_pr_view_teams_unknown_id, REPO_PR_VIEW_TEAMS_UNKNOWN_PREFIX, usize);
 prefixed_id!(repo_pr_view_remove_id, REPO_PR_VIEW_REMOVE_PREFIX, usize);
 prefixed_id!(repo_pr_query_suggestion_id, REPO_PR_QUERY_SUGGESTION_PREFIX, usize);
+prefixed_id!(repo_pr_reviewer_suggestion_id, REPO_PR_REVIEWER_SUGGESTION_PREFIX, usize);
 prefixed_id!(repo_pr_facet_id, REPO_PR_FACET_PREFIX, usize);
 
 pub fn repo_pr_facet_option_id(facet: usize, option: usize) -> SharedString {
@@ -2142,6 +2143,8 @@ pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_SEARCH_ID: &str = "repo-pr-search";
 pub const REPO_PR_QUERY_SUGGESTIONS_ID: &str = "repo-pr-query-suggestions";
+pub const REPO_PR_REVIEWER_SUGGESTIONS_ID: &str = "repo-pr-reviewer-suggestions";
+const REPO_PR_REVIEWER_SUGGESTION_PREFIX: &str = "repo-pr-reviewer-suggestion-";
 pub const REPO_PR_QUERY_FIX_ID: &str = "repo-pr-query-fix";
 pub const REPO_PR_CLEAR_FILTERS_ID: &str = "repo-pr-clear-filters";
 pub const REPO_PR_SHOW_OPEN_ONLY_ID: &str = "repo-pr-show-open-only";

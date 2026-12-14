@@ -340,6 +340,8 @@ pub enum PullRequestBarAction {
     SetMergeMenu(bool),
     EditReviewerDraft(String),
     AddReviewer,
+    PickReviewer(String),
+    DismissReviewerSuggestions,
     RemoveReviewer(String),
     SetVerdictMenu(bool),
     OpenVerdict(ReviewVerdict),

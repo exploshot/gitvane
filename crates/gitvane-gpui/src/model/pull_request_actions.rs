@@ -7,14 +7,15 @@ use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderKind, ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions,
     ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
-    ProviderRepository, ProviderReviewSubmit,
+    ProviderRepository, ProviderReviewSubmit, ProviderReviewerCandidate,
 };
 
 use super::review_actions::{approval_rejects_body, offered_verdicts};
 use crate::copy;
 use crate::model::{
-    ManagementConfirmation, PullRequestBarAction, PullRequestRowView, ReviewForm, ReviewTarget,
-    ReviewVerdict, verdict_block,
+    ManagementConfirmation, PullRequestBarAction, PullRequestRowView, REVIEWER_QUERY_MIN_CHARS,
+    ReviewForm, ReviewTarget, ReviewVerdict, ReviewerPool, ReviewerSuggestion, accepted_reviewer,
+    rank_reviewer_suggestions, verdict_block,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +139,7 @@ pub struct PullRequestBarView {
     pub admin_direct: bool,
     pub merge_gate: MergeGate,
     pub reviewer_draft: String,
+    pub reviewer_suggestions: Vec<ReviewerSuggestion>,
     pub overflow_open: bool,
     pub merge_menu_open: bool,
     pub merge_method: ProviderMergeMethod,
@@ -237,6 +239,7 @@ pub enum PullRequestBarEffect {
     OpenInBrowser(ReviewTarget),
     Copy(String),
     Run(PullRequestCommand),
+    SearchReviewers(String),
     Refused(&'static str),
     Failed(Error),
 }
@@ -376,6 +379,10 @@ pub struct PullRequestBarState {
     merge_method: ProviderMergeMethod,
     pending: Option<PendingWrite>,
     reviewer_draft: String,
+    reviewer_pool: ReviewerPool,
+    reviewer_provider: Vec<ProviderReviewerCandidate>,
+    reviewer_open: bool,
+    reviewer_revision: u64,
     adding_reviewer: bool,
     verdict_menu_open: bool,
     verdict: ReviewForm,
@@ -390,6 +397,11 @@ impl PullRequestBarState {
             admin_direct: false,
             merge_gate: MergeGate::Open,
             reviewer_draft: self.reviewer_draft.clone(),
+            reviewer_suggestions: if self.reviewer_open {
+                self.ranked_reviewers()
+            } else {
+                Vec::new()
+            },
             overflow_open: self.overflow_open,
             merge_menu_open: self.merge_menu_open,
             merge_method: self.merge_method,
@@ -412,6 +424,7 @@ impl PullRequestBarState {
         }
         if delivered && self.adding_reviewer {
             self.reviewer_draft.clear();
+            self.reviewer_provider.clear();
         }
         self.adding_reviewer = false;
     }
@@ -526,25 +539,25 @@ impl PullRequestBarState {
             }
             PullRequestBarAction::EditReviewerDraft(text) => {
                 self.reviewer_draft = text;
+                self.reviewer_open = true;
+                self.reviewer_provider.clear();
+                self.reviewer_revision = self.reviewer_revision.wrapping_add(1);
+                let query = self.reviewer_draft.trim();
+                if query.chars().count() < REVIEWER_QUERY_MIN_CHARS {
+                    PullRequestBarEffect::None
+                } else {
+                    PullRequestBarEffect::SearchReviewers(query.to_owned())
+                }
+            }
+            PullRequestBarAction::DismissReviewerSuggestions => {
+                self.reviewer_open = false;
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::AddReviewer => {
                 let login = self.reviewer_draft.trim().to_owned();
-                if login.is_empty() {
-                    return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
-                }
-                let effect = self.run(
-                    PullRequestControl::Reviewers,
-                    row,
-                    &view,
-                    action_request(
-                        row,
-                        ProviderPullRequestAction::RequestReviewers { reviewers: vec![login] },
-                    ),
-                );
-                self.adding_reviewer = matches!(effect, PullRequestBarEffect::Run(_));
-                effect
+                self.add_reviewer(login, row, &view)
             }
+            PullRequestBarAction::PickReviewer(login) => self.add_reviewer(login, row, &view),
             PullRequestBarAction::RemoveReviewer(login) => self.run(
                 PullRequestControl::Reviewers,
                 row,
@@ -635,6 +648,66 @@ impl PullRequestBarState {
                 self.run(PullRequestControl::Checkout, row, &view, checkout_command(row))
             }
         }
+    }
+
+    fn ranked_reviewers(&self) -> Vec<ReviewerSuggestion> {
+        rank_reviewer_suggestions(
+            &self.reviewer_draft,
+            &self.reviewer_pool,
+            &self.reviewer_provider,
+        )
+    }
+
+    pub fn begin_reviewer_search(&mut self, pool: ReviewerPool) -> u64 {
+        self.reviewer_pool = pool;
+        self.reviewer_revision
+    }
+
+    pub fn finish_reviewer_search(
+        &mut self,
+        revision: u64,
+        found: Result<Vec<ProviderReviewerCandidate>>,
+    ) -> Option<Error> {
+        if revision != self.reviewer_revision {
+            return None;
+        }
+        match found {
+            Ok(candidates) => {
+                self.reviewer_provider = candidates;
+                None
+            }
+            Err(error) => Some(error),
+        }
+    }
+
+    fn add_reviewer(
+        &mut self,
+        login: String,
+        row: &PullRequestRowView,
+        view: &PullRequestBarView,
+    ) -> PullRequestBarEffect {
+        if login.is_empty() {
+            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
+        }
+        let Some(accepted) = accepted_reviewer(&login, &self.ranked_reviewers()).map(str::to_owned)
+        else {
+            return PullRequestBarEffect::Refused(copy::PR_REVIEWER_UNKNOWN);
+        };
+        let effect = self.run(
+            PullRequestControl::Reviewers,
+            row,
+            view,
+            action_request(
+                row,
+                ProviderPullRequestAction::RequestReviewers { reviewers: vec![accepted.clone()] },
+            ),
+        );
+        self.adding_reviewer = matches!(effect, PullRequestBarEffect::Run(_));
+        if self.adding_reviewer {
+            self.reviewer_draft = accepted;
+            self.reviewer_open = false;
+        }
+        effect
     }
 
     fn stage(

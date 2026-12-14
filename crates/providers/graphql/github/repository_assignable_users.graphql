@@ -1,0 +1,8 @@
+query RepositoryAssignableUsers($owner: String!, $name: String!, $query: String!, $first: Int!) {
+  repository(owner: $owner, name: $name) {
+    assignableUsers(first: $first, query: $query) {
+      nodes { login name }
+    }
+  }
+  rateLimit { cost }
+}

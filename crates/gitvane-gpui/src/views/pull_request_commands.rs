@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderMergeOptions;
+use shared_types::provider::{ProviderMergeOptions, ProviderReviewerCandidate};
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
@@ -93,6 +93,29 @@ pub fn spawn_pull_request_command<V: 'static>(
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 settled(view, delivered, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+pub fn spawn_reviewer_search<V: 'static>(
+    revision: u64,
+    work: Result<RuntimeFuture<Vec<ProviderReviewerCandidate>>>,
+    messages: Entity<MessageCentre>,
+    bar: fn(&mut V) -> &mut PullRequestBarState,
+    cx: &mut Context<V>,
+) {
+    cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let found = async { work?.await }.await;
+        if let Some(view) = this.upgrade() {
+            view.update(cx, |view, cx| {
+                if let Some(error) = bar(view).finish_reviewer_search(revision, found) {
+                    messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::PR_REVIEWER_SEARCH_FAILED, &error, cx)
+                    });
+                }
                 cx.notify();
             });
         }

@@ -12,7 +12,8 @@ use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_OPEN_BROWSER_ID, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX, verdict_id,
+    REPO_PR_OPEN_BROWSER_ID, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX,
+    REPO_PR_REVIEWER_SUGGESTIONS_ID, repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxConflictView, PreviewPanelView,
@@ -20,7 +21,8 @@ use crate::model::{
     RepositoryPullRequestsAction, ReviewVerdict, ReviewerView, control_block, initials, state_pill,
 };
 use crate::molecules::{
-    assignee_stack, control_button, empty_state, outbox_conflict_row, pull_request_action_bar,
+    DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button, dropdown_host,
+    empty_state, outbox_conflict_row, pull_request_action_bar,
 };
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
@@ -162,6 +164,57 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
     )
 }
 
+fn reviewer_input(bar: &PullRequestBarView, on_action: &RepositoryPullRequestsHandler) -> Div {
+    let input = text_input(
+        REPO_PR_REVIEWER_INPUT_ID,
+        &bar.reviewer_draft,
+        copy::PR_REVIEWER_PLACEHOLDER,
+        edit_action(on_action, |text| {
+            RepositoryPullRequestsAction::bar(PullRequestBarAction::EditReviewerDraft(text))
+        }),
+    )
+    .on_enter_action(
+        on_action,
+        RepositoryPullRequestsAction::bar(PullRequestBarAction::AddReviewer),
+    );
+    let panel = (!bar.reviewer_suggestions.is_empty()).then(|| {
+        v_flex()
+            .children(bar.reviewer_suggestions.iter().enumerate().map(|(index, suggestion)| {
+                let login = SharedString::from(suggestion.login.clone());
+                choice_row(SwitcherChoice {
+                    id: repo_pr_reviewer_suggestion_id(index),
+                    leading: None,
+                    title: login.clone(),
+                    tooltip: login,
+                    detail: suggestion.detail.clone().map(SharedString::from),
+                    meta: None,
+                    highlighted: false,
+                    on_click: Box::new(action_click(
+                        on_action,
+                        RepositoryPullRequestsAction::bar(PullRequestBarAction::PickReviewer(
+                            suggestion.login.clone(),
+                        )),
+                    )),
+                })
+            }))
+            .into_any_element()
+    });
+    let handler = Rc::clone(on_action);
+    dropdown_host(
+        REPO_PR_REVIEWER_SUGGESTIONS_ID,
+        input,
+        panel,
+        theme::PR_REVIEWER_SUGGESTIONS_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| {
+            handler(
+                RepositoryPullRequestsAction::bar(PullRequestBarAction::DismissReviewerSuggestions),
+                cx,
+            )
+        },
+    )
+}
+
 fn reviewers_section(
     row: &PullRequestRowView,
     bar: &PullRequestBarView,
@@ -223,26 +276,7 @@ fn reviewers_section(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                text_input(
-                                    REPO_PR_REVIEWER_INPUT_ID,
-                                    &bar.reviewer_draft,
-                                    copy::PR_REVIEWER_PLACEHOLDER,
-                                    edit_action(on_action, |text| {
-                                        RepositoryPullRequestsAction::bar(
-                                            PullRequestBarAction::EditReviewerDraft(text),
-                                        )
-                                    }),
-                                )
-                                .on_enter_action(
-                                    on_action,
-                                    RepositoryPullRequestsAction::bar(
-                                        PullRequestBarAction::AddReviewer,
-                                    ),
-                                ),
-                            ),
-                        )
+                        .child(reviewer_input(bar, on_action).flex_1().min_w_0())
                         .child(control_button(
                             control,
                             ButtonKind::Ghost,

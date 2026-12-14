@@ -8,6 +8,7 @@ use shared_errors::{DispatchPhase, Error, PROVIDER_NOT_FOUND_STATUS, Result};
 use shared_types::provider::{
     ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment, ProviderIssue,
     ProviderIssueState, ProviderMergeMethod, ProviderModeChange, ProviderPullRequestAction,
+    ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT,
 };
 
 use crate::contract::{
@@ -126,6 +127,9 @@ const GITLAB_RETRY_SEGMENT: &str = "retry";
 const GITLAB_JOBS_SEGMENT: &str = "jobs";
 const GITLAB_USERS_SEGMENT: &str = "users";
 const GITLAB_USERNAME_QUERY_KEY: &str = "username";
+const GITLAB_MEMBERS_SEGMENT: &str = "members";
+const GITLAB_ALL_SEGMENT: &str = "all";
+const GITLAB_MEMBER_QUERY_KEY: &str = "query";
 const MAX_GITLAB_ACTION_REVIEWERS: usize = 100;
 const MAX_GITLAB_ACTION_LABELS: usize = 100;
 const MAX_GITLAB_LABEL_BYTES: usize = 255;
@@ -1601,6 +1605,34 @@ impl GitlabAdapter {
                 Err(wire::rejected("reviewers"))
             }
         }))
+    }
+
+    pub async fn assignable_reviewers(
+        &self,
+        repository: &RepositoryIdentity,
+        query: &str,
+    ) -> Result<Vec<ProviderReviewerCandidate>> {
+        let mut path = self.repository_path(repository)?;
+        path.extend([GITLAB_MEMBERS_SEGMENT.into(), GITLAB_ALL_SEGMENT.into()]);
+        let found = self
+            .client
+            .get_with_query(
+                &borrow_path(&path),
+                &[
+                    (GITLAB_MEMBER_QUERY_KEY, wire::bounded_text(query, "reviewer query")?),
+                    (GITLAB_PER_PAGE_KEY, REVIEWER_CANDIDATE_LIMIT.to_string()),
+                ],
+            )
+            .await?;
+        wire::root_list(&found, "members")?
+            .iter()
+            .map(|member| {
+                Ok(ProviderReviewerCandidate {
+                    login: wire::text(member, "username")?,
+                    name: wire::optional_text(member, "name")?,
+                })
+            })
+            .collect()
     }
 
     async fn resolve_reviewer_id(&self, username: &str) -> Result<u64> {

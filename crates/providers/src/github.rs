@@ -1107,12 +1107,9 @@ impl GithubAdapter {
                 let outcome = self.client.post(&borrow_path(&path), payload).await?;
                 map_write(outcome, |_| Ok(()))
             }
-            ProviderPullRequestAction::RemoveReviewers { .. } => {
+            ProviderPullRequestAction::RemoveReviewers { reviewers } => {
                 path.extend(["pulls".into(), number_path, "requested_reviewers".into()]);
                 let outcome = self.client.delete_with_payload(&borrow_path(&path), payload).await?;
-                let ProviderPullRequestAction::RemoveReviewers { reviewers } = action else {
-                    return Err(wire::rejected("reviewers"));
-                };
                 map_write(outcome, |value| parse_reviewers_removed(value, reviewers))
             }
             ProviderPullRequestAction::SetLabels { .. } => {

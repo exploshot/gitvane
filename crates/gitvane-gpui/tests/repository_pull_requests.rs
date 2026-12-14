@@ -579,6 +579,8 @@ mod github_merge {
         set_mode(&mut bar, &row, Mode::Blocked);
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Direct);
+        assert!(bar.begin_merge_options(&row).is_none());
+        bar.finish(true);
         let refreshing = bar.begin_merge_options(&row).unwrap();
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         bar.finish_merge_options(
@@ -593,6 +595,21 @@ mod github_merge {
         row.head.as_mut().unwrap().oid = "def".into();
         assert!(bar.confirmation(&row).is_none());
         assert!(matches!(bar.apply(Click::Confirm, &row, true), Effect::Refused(_)));
+    }
+
+    #[test]
+    fn merge_options_fetch_once_per_head_until_head_changes() {
+        let mut row = row();
+        let mut bar = PullRequestBarState::default();
+        let first = bar.begin_merge_options(&row).unwrap();
+        assert!(bar.begin_merge_options(&row).is_none());
+        bar.finish_merge_options(
+            first,
+            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
+        );
+        assert!(bar.begin_merge_options(&row).is_none());
+        row.head.as_mut().unwrap().oid = "def".into();
+        assert!(bar.begin_merge_options(&row).is_some());
     }
 
     #[test]

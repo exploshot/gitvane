@@ -347,6 +347,9 @@ impl PullRequestBarState {
 
     pub fn finish(&mut self, delivered: bool) {
         self.busy = false;
+        if delivered {
+            self.target = None;
+        }
         if delivered && self.adding_reviewer {
             self.reviewer_draft.clear();
         }
@@ -628,13 +631,17 @@ impl PullRequestBarView {
 
 impl PullRequestBarState {
     pub fn begin_merge_options(&mut self, row: &PullRequestRowView) -> Option<u64> {
-        self.revision = self.revision.wrapping_add(1);
         let eligible = row.provider_kind == Some(ProviderKind::GitHub)
             && row.is_open()
             && !row.detail.draft
             && !row.account_unavailable
             && row.head.is_some();
-        if !eligible || self.target.as_ref().is_none_or(|target| !target.matches(row)) {
+        let current = self.target.as_ref().is_some_and(|target| target.matches(row));
+        if eligible && current && (self.loading || self.options.is_some()) {
+            return None;
+        }
+        self.revision = self.revision.wrapping_add(1);
+        if !eligible || !current {
             self.options = None;
             self.target = None;
             self.loading = false;

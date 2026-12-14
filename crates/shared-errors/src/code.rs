@@ -472,6 +472,7 @@ define_error_codes! {
     Error::JiraQueueFull => "jira_queue_full", Refused,
     Error::JiraUnavailable => "jira_unavailable", Unavailable,
     Error::JiraSignInRequired => "jira_sign_in_required", Credential,
+    Error::JiraQueueReloadFailed { .. } => "jira_queue_reload_failed", Unavailable,
     Error::JiraIssueLimitInvalid => "jira_issue_limit_invalid", InvalidInput,
     Error::JiraAccountChanged => "jira_account_changed", Conflict,
     Error::JiraCommentUnconfirmed => "jira_comment_unconfirmed", Conflict,

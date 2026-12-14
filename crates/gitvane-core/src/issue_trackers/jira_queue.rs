@@ -258,11 +258,19 @@ impl TrackerService {
         if !queue.entries.iter().any(|entry| entry.state == OutboxState::Queued) {
             return Ok(queue.into());
         }
-        let interrupted = self.run_queue(&connection, &mut queue, publish).await.err();
-        if interrupted.is_some() {
-            queue = jira_triage::queue(Arc::clone(&self.store), connection).await?;
+        let Some(cause) = self.run_queue(&connection, &mut queue, publish).await.err() else {
+            return Ok(queue.into());
+        };
+        match jira_triage::queue(Arc::clone(&self.store), connection).await {
+            Ok(stored) => Ok(JiraQueueRun { queue: stored, interrupted: Some(cause) }),
+            Err(source) => Ok(JiraQueueRun {
+                queue,
+                interrupted: Some(Error::JiraQueueReloadFailed {
+                    interrupted: Box::new(cause),
+                    source: Box::new(source),
+                }),
+            }),
         }
-        Ok(JiraQueueRun { queue, interrupted })
     }
 
     async fn run_queue(
@@ -304,7 +312,7 @@ impl TrackerService {
                 continue;
             }
             if entry.state == OutboxState::Sending {
-                *queue = save(std::mem::take(queue)).await?;
+                *queue = save(queue.clone()).await?;
                 let entry = &mut queue.entries[index];
                 match send(client, &entry.edit, transition).await {
                     Ok(()) => entry.state = OutboxState::Sent,
@@ -317,7 +325,7 @@ impl TrackerService {
             } else {
                 index += 1;
             }
-            *queue = save(std::mem::take(queue)).await?;
+            *queue = save(queue.clone()).await?;
             if sent {
                 self.invalidate_connection(&connection.connection_id).await?;
             }

@@ -343,6 +343,12 @@ pub enum Error {
     JiraUnavailable,
     #[error("Sign in to Jira again; queued changes are kept")]
     JiraSignInRequired,
+    #[error("Jira queue could not be reloaded after it was interrupted ({interrupted}): {source}")]
+    JiraQueueReloadFailed {
+        interrupted: Box<Error>,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("Jira issue limit is outside the allowed range")]
     JiraIssueLimitInvalid,
     #[error("Jira account changed during synchronization")]

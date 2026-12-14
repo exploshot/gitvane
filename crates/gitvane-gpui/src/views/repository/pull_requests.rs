@@ -26,9 +26,9 @@ use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity,
-    PrFacet, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestCommand, PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
+    AccountViews, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
@@ -756,6 +756,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if self.pull_request_search_focused(window, cx) {
+            self.list_keys.reset();
             if self.suggestion_key(event.keystroke.key.as_str(), cx) {
                 cx.stop_propagation();
                 cx.notify();
@@ -773,7 +774,9 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        if !typing_in_field(window, cx) {
+        if typing_in_field(window, cx) {
+            self.list_keys.reset();
+        } else {
             self.list_key(event, cx);
         }
     }
@@ -796,7 +799,7 @@ impl RepositoryView {
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+        let Some(key) = self.list_keys.resolve(&event.keystroke) else {
             return;
         };
         match key {
@@ -815,14 +818,11 @@ impl RepositoryView {
                 }
             }
             PullRequestKey::Open => {
-                if let Some(target) = self.repository_pull_requests.selected_review_target() {
-                    cx.emit(RepositoryEvent::OpenReview(target));
-                }
+                self.open_selected_review(cx);
             }
             PullRequestKey::Move(movement) => {
-                let forward = movement == CardMove::Next;
                 if let Some((repository, number)) =
-                    self.repository_pull_requests.select_adjacent(forward)
+                    self.repository_pull_requests.select_cursor(movement)
                 {
                     self.load_ci_insights(repository, number, cx);
                 }
@@ -969,6 +969,12 @@ impl RepositoryView {
         }))
     }
 
+    fn open_selected_review(&mut self, cx: &mut Context<Self>) {
+        if let Some(target) = self.repository_pull_requests.selected_review_target() {
+            cx.emit(RepositoryEvent::OpenReview(target));
+        }
+    }
+
     fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else {
             return;
@@ -976,9 +982,7 @@ impl RepositoryView {
         let local_open = true;
         match self.repository_pull_requests.bar_mut().apply(action, &row, local_open) {
             PullRequestBarEffect::None => {}
-            PullRequestBarEffect::OpenReview(target) => {
-                cx.emit(RepositoryEvent::OpenReview(target))
-            }
+            PullRequestBarEffect::OpenReview(_) => self.open_selected_review(cx),
             PullRequestBarEffect::OpenInBrowser(target) => self.open_review_in_browser(target, cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
@@ -1002,7 +1006,7 @@ impl RepositoryView {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
-                    view.repository_pull_requests.bar_mut().finish();
+                    view.repository_pull_requests.bar_mut().finish(delivered);
                     if delivered {
                         view.load_repository_pull_requests(true, cx);
                     }
@@ -1010,7 +1014,7 @@ impl RepositoryView {
                 cx,
             ),
             Err(error) => {
-                self.repository_pull_requests.bar_mut().finish();
+                self.repository_pull_requests.bar_mut().finish(false);
                 push_failure(&self.messages, command.failure_summary(), &error, cx);
             }
         }

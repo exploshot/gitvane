@@ -3,14 +3,15 @@ use gitvane_core::repository_pull_requests::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ProviderReviewModel, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewTarget, StatusEffect,
-    control_block,
+    ProviderReviewModel, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestBarView, PullRequestCommand, PullRequestControl, PullRequestHead,
+    PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel, ReviewTarget,
+    StatusEffect, control_block,
 };
 use pull_request_support::{NOW, pull_request, repository};
 use shared_types::provider::{
     ProviderChangeRequest, ProviderCheck, ProviderCheckPage, ProviderCommentPage, ProviderFilePage,
-    ProviderRequestState, ProviderReviewDetail, ProviderReviewStatus,
+    ProviderPullRequestAction, ProviderRequestState, ProviderReviewDetail, ProviderReviewStatus,
 };
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PullRequestReviewerDisplay, PullRequestReviewerDisplayKind,
@@ -176,4 +177,20 @@ fn open_review_sidebar_row_matches_the_listed_row() {
         control_block(PullRequestControl::Merge, unknown.pull_request_row().expect("row"), &bar),
         Some(copy::PR_ACTION_CHECKS_UNKNOWN)
     );
+}
+
+#[test]
+fn removing_a_reviewer_runs_the_remove_reviewers_action() {
+    let mut row = listed_row();
+    row.head = Some(PullRequestHead { branch: "feature".to_owned(), oid: HEAD.to_owned() });
+    let mut bar = PullRequestBarState::default();
+    let effect = bar.apply(PullRequestBarAction::RemoveReviewer(ASSIGNEE.to_owned()), &row, true);
+    let PullRequestBarEffect::Run(PullRequestCommand::Action(request)) = effect else {
+        panic!("remove reviewer runs an action");
+    };
+    assert_eq!(
+        request.action,
+        ProviderPullRequestAction::RemoveReviewers { reviewers: vec![ASSIGNEE.to_owned()] }
+    );
+    assert_eq!(request.expected_head, HEAD);
 }

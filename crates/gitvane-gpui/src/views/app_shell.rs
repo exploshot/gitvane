@@ -31,10 +31,10 @@ use crate::model::{
     LocalPullRequestGroup, ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
-    RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
-    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
-    TabModel, TabRect, TabStatus, TaskBase, not_linked_line, palette_entries, repository_display,
-    shell_entries, unavailable_line, unavailable_reason,
+    ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory,
+    ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag,
+    TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, not_linked_line, palette_entries,
+    repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -50,13 +50,14 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewFit, ReviewMarkRead,
-    ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
+    PullRepository, PushRepository, RefreshRepositories, ReviewApprove, ReviewComment, ReviewFit,
+    ReviewMarkRead, ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
     ReviewPreviousCheckError, ReviewPreviousFile, ReviewPreviousStack, ReviewPreviousThread,
-    ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles, ReviewToggleCheckWrap,
-    ReviewToggleNode, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
-    StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut,
-    ZoomReset, rebind_keys,
+    ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
+    ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ShortcutRegistry, ShowAgents,
+    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -815,6 +816,7 @@ impl AppShell {
             }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            ReviewEvent::StepReview(target) => this.step_review(&key, target.clone(), cx),
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
             }
@@ -829,6 +831,19 @@ impl AppShell {
         }
         self.select_page(ShellPage::Workspace, cx);
         self.tab_changed(cx);
+    }
+
+    fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
+        let next = TabKey::Review(target.key());
+        self.open_review(target, cx);
+        if self.tabs.index_of(&next).is_none() {
+            self.review_origins.remove(&next);
+            return;
+        }
+        if let Some(origin) = self.review_origins.remove(from) {
+            self.review_origins.insert(next, origin);
+        }
+        self.close_tab_for(from, cx);
     }
 
     fn preview_review(
@@ -2547,6 +2562,7 @@ impl Render for AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .key_context(TEXT_FIELD_CONTEXT)
                     .track_focus(footer.shortcuts_focus())
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.footer.update(cx, |footer, cx| footer.shortcuts_key(event, window, cx))
@@ -2630,6 +2646,7 @@ impl Render for AppShell {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     this.cancel_tab_drag(cx);
+                    this.review_or(ReviewAction::SetVerdictMenu(false), cx, |_, _| {});
                     if this.close_chrome_menus() {
                         cx.notify();
                     }
@@ -2723,6 +2740,22 @@ impl Render for AppShell {
             .on_action(Self::review_listener::<ReviewToggleNode>(ReviewAction::ToggleNode, cx))
             .on_action(Self::review_listener::<ReviewFit>(ReviewAction::Fit, cx))
             .on_action(Self::review_listener::<ReviewMarkRead>(ReviewAction::MarkRead, cx))
+            .on_action(Self::review_listener::<ReviewApprove>(
+                ReviewAction::OpenSubmit(ReviewVerdict::Approve),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewRequestChanges>(
+                ReviewAction::OpenSubmit(ReviewVerdict::RequestChanges),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewComment>(
+                ReviewAction::OpenConversationComment,
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewSubmit>(
+                ReviewAction::SetVerdictMenu(true),
+                cx,
+            ))
             .on_action(Self::review_listener::<ReviewNextCheckError>(
                 ReviewAction::NextCheckLogError,
                 cx,

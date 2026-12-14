@@ -1,106 +1,60 @@
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
-use shared_types::{DiffHunk, DiffLineOrigin};
+use gpui::HighlightStyle;
+use gpui_base::input::{HighlightStyleResolver, Rope};
+use gpui_component::highlighter::SyntaxHighlighter;
+use shared_types::{DiffHunk, DiffLine, DiffLineOrigin};
+
+use crate::theme;
 
 const LINE_BYTES_LIMIT: usize = 4096;
-const WORD_TOKENS_LIMIT: usize = 256;
-const SYNTAX_TOKENS_LIMIT: usize = 256;
+const LINE_TOKENS_LIMIT: usize = 256;
 const REPLACEMENT_LINES_LIMIT: usize = 32;
-const LINE_COMMENT: &str = "//";
-const BLOCK_COMMENT_OPEN: &str = "/*";
-const BLOCK_COMMENT_CLOSE: &str = "*/";
-const CONFIG_COMMENT: char = '#';
-const BACKSLASH: char = '\\';
-const DOUBLE_QUOTE: char = '"';
-const SINGLE_QUOTE: char = '\'';
-const BACKTICK: char = '`';
-const SLASH: char = '/';
-const NUMBER_SUFFIX_LEADS: [char; 3] = ['u', 'i', 'f'];
-const NUMBER_SUFFIX_WIDTHS: [&str; 6] = ["8", "16", "32", "64", "128", "size"];
 
-const EXTENSIONS: [(&str, SyntaxLanguage); 11] = [
-    ("ts", SyntaxLanguage::JavaScript),
-    ("mts", SyntaxLanguage::JavaScript),
-    ("cts", SyntaxLanguage::JavaScript),
-    ("js", SyntaxLanguage::JavaScript),
-    ("mjs", SyntaxLanguage::JavaScript),
-    ("cjs", SyntaxLanguage::JavaScript),
-    ("rs", SyntaxLanguage::Rust),
-    ("json", SyntaxLanguage::Json),
-    ("toml", SyntaxLanguage::Config),
-    ("yaml", SyntaxLanguage::Config),
-    ("yml", SyntaxLanguage::Config),
+pub type SyntaxLanguage = &'static str;
+
+const EXTENSIONS: [(&str, SyntaxLanguage); 16] = [
+    ("ts", "typescript"),
+    ("mts", "typescript"),
+    ("cts", "typescript"),
+    ("tsx", "tsx"),
+    ("js", "javascript"),
+    ("jsx", "javascript"),
+    ("mjs", "javascript"),
+    ("cjs", "javascript"),
+    ("rs", "rust"),
+    ("json", "json"),
+    ("toml", "toml"),
+    ("yaml", "yaml"),
+    ("yml", "yaml"),
+    ("cs", "csharp"),
+    ("md", "markdown"),
+    ("markdown", "markdown"),
 ];
 
-const JAVASCRIPT_KEYWORDS: &[&str] = &[
-    "as",
-    "async",
-    "await",
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "debugger",
-    "default",
-    "delete",
-    "do",
-    "else",
-    "enum",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "from",
-    "function",
-    "if",
-    "implements",
-    "import",
-    "in",
-    "instanceof",
-    "interface",
-    "let",
-    "new",
-    "null",
-    "of",
-    "private",
-    "protected",
-    "public",
-    "readonly",
-    "return",
-    "satisfies",
-    "static",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "type",
-    "typeof",
-    "undefined",
-    "var",
-    "void",
-    "while",
-    "yield",
+const CAPTURE_KINDS: [(&str, SyntaxKind); 9] = [
+    ("keyword", SyntaxKind::Keyword),
+    ("boolean", SyntaxKind::Keyword),
+    ("constant.builtin", SyntaxKind::Keyword),
+    ("title", SyntaxKind::Keyword),
+    ("string", SyntaxKind::String),
+    ("text.literal", SyntaxKind::String),
+    ("link_uri", SyntaxKind::String),
+    ("number", SyntaxKind::Number),
+    ("comment", SyntaxKind::Comment),
 ];
-const RUST_KEYWORDS: &[&str] = &[
-    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
-    "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
-    "ref", "return", "self", "Self", "static", "struct", "super", "trait", "true", "type", "union",
-    "unsafe", "use", "where", "while",
-];
-const LITERAL_KEYWORDS: &[&str] = &["true", "false", "null"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SyntaxLanguage {
-    JavaScript,
-    Rust,
-    Json,
-    Config,
+const SYNTAX_KINDS: [SyntaxKind; 4] =
+    [SyntaxKind::Keyword, SyntaxKind::String, SyntaxKind::Number, SyntaxKind::Comment];
+
+thread_local! {
+    static HIGHLIGHTERS: RefCell<HashMap<SyntaxLanguage, SyntaxHighlighter>> =
+        RefCell::new(HashMap::new());
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +63,30 @@ pub enum SyntaxKind {
     String,
     Number,
     Comment,
+}
+
+impl SyntaxKind {
+    fn mark(self) -> HighlightStyle {
+        HighlightStyle { fade_out: Some(self as u8 as f32), ..HighlightStyle::default() }
+    }
+
+    fn of_mark(style: &HighlightStyle) -> Option<Self> {
+        SYNTAX_KINDS.into_iter().find(|kind| kind.mark() == *style)
+    }
+}
+
+struct KindResolver;
+
+impl HighlightStyleResolver for KindResolver {
+    fn style(&self, name: &str) -> Option<HighlightStyle> {
+        CAPTURE_KINDS
+            .iter()
+            .find(|(prefix, _)| {
+                name.strip_prefix(prefix)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            })
+            .map(|(_, kind)| kind.mark())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,38 +102,154 @@ pub struct TextRun {
     pub changed: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Emphasis {
-    language: Option<SyntaxLanguage>,
-    syntax: Arc<OnceLock<Vec<SyntaxRange>>>,
-    pub changed: Option<Range<usize>>,
+#[derive(Debug, PartialEq, Eq)]
+struct SideSyntax {
+    language: SyntaxLanguage,
+    text: String,
+    lines: Vec<Range<usize>>,
+    ranges: OnceLock<Vec<Vec<SyntaxRange>>>,
 }
 
-impl Emphasis {
-    pub fn highlighted(language: Option<SyntaxLanguage>, changed: Option<Range<usize>>) -> Self {
-        Self { language, syntax: Arc::default(), changed }
+impl SideSyntax {
+    fn new<'a>(language: SyntaxLanguage, lines: impl Iterator<Item = Cow<'a, str>>) -> Self {
+        let mut text = String::new();
+        let mut spans = Vec::new();
+        for line in lines {
+            let start = text.len();
+            text.push_str(&line);
+            spans.push(start..text.len());
+            text.push('\n');
+        }
+        Self { language, text, lines: spans, ranges: OnceLock::new() }
     }
 
-    pub fn syntax(&self, text: &str) -> &[SyntaxRange] {
-        self.syntax.get_or_init(|| match self.language {
-            Some(language) => syntax_ranges(text, language),
-            None => Vec::new(),
+    fn line(&self, index: usize) -> &[SyntaxRange] {
+        self.ranges.get_or_init(|| self.highlight())[index].as_slice()
+    }
+
+    fn highlight(&self) -> Vec<Vec<SyntaxRange>> {
+        let plain = || vec![Vec::new(); self.lines.len()];
+        if self.text.len() > theme::SYNTAX_SIDE_BYTES_LIMIT {
+            return plain();
+        }
+        let started = Instant::now();
+        HIGHLIGHTERS.with_borrow_mut(|cache| {
+            let highlighter =
+                cache.entry(self.language).or_insert_with(|| SyntaxHighlighter::new(self.language));
+            if !highlighter.update(
+                None,
+                &Rope::from_str(&self.text),
+                Some(theme::SYNTAX_PARSE_BUDGET),
+            ) {
+                cache.remove(self.language);
+                return plain();
+            }
+            self.lines
+                .iter()
+                .map(|line| {
+                    if line.len() > LINE_BYTES_LIMIT
+                        || started.elapsed() > theme::SYNTAX_PARSE_BUDGET
+                    {
+                        return Vec::new();
+                    }
+                    let mut ranges: Vec<SyntaxRange> = highlighter
+                        .styles(line, &KindResolver)
+                        .into_iter()
+                        .filter_map(|(range, style)| {
+                            Some(SyntaxRange {
+                                range: range.start - line.start..range.end - line.start,
+                                kind: SyntaxKind::of_mark(&style)?,
+                            })
+                        })
+                        .take(LINE_TOKENS_LIMIT)
+                        .collect();
+                    ranges.sort_by_key(|entry| entry.range.start);
+                    ranges
+                })
+                .collect()
         })
     }
 }
 
-impl SyntaxLanguage {
-    fn keywords(self) -> &'static [&'static str] {
-        match self {
-            Self::JavaScript => JAVASCRIPT_KEYWORDS,
-            Self::Rust => RUST_KEYWORDS,
-            Self::Json | Self::Config => LITERAL_KEYWORDS,
+#[derive(Debug, Clone, Default)]
+struct RunCache(OnceLock<(String, Vec<TextRun>)>);
+
+impl PartialEq for RunCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RunCache {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Emphasis {
+    side: Option<(Arc<SideSyntax>, usize)>,
+    old_side: Option<(Arc<SideSyntax>, usize)>,
+    pub changed: Option<Range<usize>>,
+    runs: RunCache,
+}
+
+impl Emphasis {
+    pub fn with_changed(self, changed: Option<Range<usize>>) -> Self {
+        Self { changed, runs: RunCache::default(), ..self }
+    }
+
+    pub fn on_old_side(&self) -> Self {
+        Self {
+            side: self.old_side.clone(),
+            old_side: None,
+            changed: self.changed.clone(),
+            runs: RunCache::default(),
         }
     }
 
-    fn is_code(self) -> bool {
-        matches!(self, Self::JavaScript | Self::Rust)
+    pub fn syntax(&self) -> &[SyntaxRange] {
+        match &self.side {
+            Some((side, index)) => side.line(*index),
+            None => &[],
+        }
     }
+}
+
+pub fn syntax_emphases(
+    language: Option<SyntaxLanguage>,
+    lines: &[DiffLine],
+    text: fn(&DiffLine) -> Cow<'_, str>,
+) -> Vec<Emphasis> {
+    let Some(language) = language else {
+        return vec![Emphasis::default(); lines.len()];
+    };
+    let removed = Arc::new(SideSyntax::new(
+        language,
+        lines.iter().filter(|line| line.origin != DiffLineOrigin::Addition).map(text),
+    ));
+    let added = Arc::new(SideSyntax::new(
+        language,
+        lines.iter().filter(|line| line.origin != DiffLineOrigin::Deletion).map(text),
+    ));
+    let (mut old, mut new) = (0, 0);
+    lines
+        .iter()
+        .map(|line| {
+            let (side, old_side) = match line.origin {
+                DiffLineOrigin::Deletion => {
+                    old += 1;
+                    (Some((Arc::clone(&removed), old - 1)), None)
+                }
+                DiffLineOrigin::Addition => {
+                    new += 1;
+                    (Some((Arc::clone(&added), new - 1)), None)
+                }
+                DiffLineOrigin::Context => {
+                    old += 1;
+                    new += 1;
+                    (Some((Arc::clone(&added), new - 1)), Some((Arc::clone(&removed), old - 1)))
+                }
+            };
+            Emphasis { side, old_side, ..Emphasis::default() }
+        })
+        .collect()
 }
 
 pub fn syntax_language(path: &str) -> Option<SyntaxLanguage> {
@@ -165,10 +259,6 @@ pub fn syntax_language(path: &str) -> Option<SyntaxLanguage> {
         .iter()
         .find(|(known, _)| known.eq_ignore_ascii_case(extension))
         .map(|(_, language)| *language)
-}
-
-fn is_word_start(character: char) -> bool {
-    character.is_alphabetic() || character == '_' || character == '$'
 }
 
 fn is_word_part(character: char) -> bool {
@@ -183,150 +273,6 @@ fn digits_end(text: &str, from: usize, accepts: fn(char) -> bool) -> usize {
     text[from..].find(|character| !accepts(character)).map_or(text.len(), |offset| from + offset)
 }
 
-fn is_decimal(character: char) -> bool {
-    character.is_ascii_digit() || character == '_'
-}
-
-fn radix_end(text: &str, start: usize) -> Option<usize> {
-    let accepts: fn(char) -> bool = match first_char(text, start + 1)? {
-        'x' | 'X' => |character| character.is_ascii_hexdigit() || character == '_',
-        'b' | 'B' => |character| matches!(character, '0' | '1' | '_'),
-        'o' | 'O' => |character| matches!(character, '0'..='7' | '_'),
-        _ => return None,
-    };
-    let end = digits_end(text, start + 2, accepts);
-    (end > start + 2).then_some(end)
-}
-
-fn fraction_end(text: &str, at: usize) -> usize {
-    let digit_follows = text.get(at + 1..).and_then(|rest| rest.chars().next());
-    match (first_char(text, at), digit_follows) {
-        (Some('.'), Some(next)) if next.is_ascii_digit() => digits_end(text, at + 1, is_decimal),
-        _ => at,
-    }
-}
-
-fn exponent_end(text: &str, at: usize) -> usize {
-    if !matches!(first_char(text, at), Some('e' | 'E')) {
-        return at;
-    }
-    let sign = usize::from(matches!(first_char(text, at + 1), Some('+' | '-')));
-    match first_char(text, at + 1 + sign) {
-        Some(digit) if digit.is_ascii_digit() => digits_end(text, at + 1 + sign, is_decimal),
-        _ => at,
-    }
-}
-
-fn at_boundary(text: &str, at: usize) -> bool {
-    !first_char(text, at).is_some_and(is_word_part)
-}
-
-fn suffix_len(text: &str, at: usize) -> usize {
-    let lead_len = 1;
-    let tail = at + lead_len;
-    let lead = first_char(text, at).filter(|lead| NUMBER_SUFFIX_LEADS.contains(lead));
-    lead.into_iter()
-        .flat_map(|_| NUMBER_SUFFIX_WIDTHS)
-        .filter(|width| {
-            text.get(tail..).is_some_and(|rest| rest.starts_with(width))
-                && at_boundary(text, tail + width.len())
-        })
-        .map(|width| lead_len + width.len())
-        .take(1)
-        .sum()
-}
-
-fn number_end(text: &str, start: usize) -> Option<usize> {
-    if !first_char(text, start)?.is_ascii_digit() {
-        return None;
-    }
-    let end = match radix_end(text, start) {
-        Some(end) => end,
-        None => {
-            let whole = digits_end(text, start, is_decimal);
-            exponent_end(text, fraction_end(text, whole))
-        }
-    };
-    let end = end + suffix_len(text, end);
-    at_boundary(text, end).then_some(end)
-}
-
-fn string_end(text: &str, start: usize, quote: char) -> Option<usize> {
-    let mut characters = text[start + quote.len_utf8()..].char_indices();
-    let base = start + quote.len_utf8();
-    while let Some((offset, character)) = characters.next() {
-        match character {
-            '\r' | '\n' => return None,
-            BACKSLASH => {
-                characters.next();
-            }
-            closing if closing == quote => return Some(base + offset + quote.len_utf8()),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn opens_string(language: SyntaxLanguage, character: char) -> bool {
-    match character {
-        DOUBLE_QUOTE => true,
-        SINGLE_QUOTE => language != SyntaxLanguage::Json,
-        BACKTICK => language == SyntaxLanguage::JavaScript,
-        _ => false,
-    }
-}
-
-fn starts_comment(text: &str, at: usize, language: SyntaxLanguage, character: char) -> bool {
-    if language.is_code() {
-        return text[at..].starts_with(LINE_COMMENT);
-    }
-    let after_space = at == 0 || text[..at].chars().next_back().is_some_and(char::is_whitespace);
-    language == SyntaxLanguage::Config && character == CONFIG_COMMENT && after_space
-}
-
-pub fn syntax_ranges(text: &str, language: SyntaxLanguage) -> Vec<SyntaxRange> {
-    if text.len() > LINE_BYTES_LIMIT {
-        return Vec::new();
-    }
-    let mut ranges = Vec::new();
-    let mut cursor = 0;
-    while let Some(character) = first_char(text, cursor) {
-        if ranges.len() == SYNTAX_TOKENS_LIMIT {
-            return Vec::new();
-        }
-        let start = cursor;
-        if starts_comment(text, cursor, language, character) {
-            ranges.push(SyntaxRange { range: start..text.len(), kind: SyntaxKind::Comment });
-            break;
-        }
-        let rest = &text[cursor..];
-        let blocked = language.is_code()
-            && (rest.starts_with(BLOCK_COMMENT_OPEN) || rest.starts_with(BLOCK_COMMENT_CLOSE));
-        if blocked || (language == SyntaxLanguage::JavaScript && character == SLASH) {
-            return Vec::new();
-        }
-        if opens_string(language, character) {
-            let Some(end) = string_end(text, cursor, character) else {
-                return Vec::new();
-            };
-            ranges.push(SyntaxRange { range: start..end, kind: SyntaxKind::String });
-            cursor = end;
-        } else if is_word_start(character) {
-            let end = digits_end(text, cursor, is_word_part);
-            if language.keywords().contains(&&text[start..end]) {
-                ranges.push(SyntaxRange { range: start..end, kind: SyntaxKind::Keyword });
-            }
-            cursor = end;
-        } else if let Some(end) = number_end(text, cursor) {
-            ranges.push(SyntaxRange { range: start..end, kind: SyntaxKind::Number });
-            cursor = end;
-        } else {
-            cursor += character.len_utf8();
-        }
-    }
-    ranges
-}
-
 fn word_tokens(text: &str) -> Option<Vec<Range<usize>>> {
     if text.len() > LINE_BYTES_LIMIT {
         return None;
@@ -334,7 +280,7 @@ fn word_tokens(text: &str) -> Option<Vec<Range<usize>>> {
     let mut tokens = Vec::new();
     let mut cursor = 0;
     while let Some(character) = first_char(text, cursor) {
-        if tokens.len() == WORD_TOKENS_LIMIT {
+        if tokens.len() == LINE_TOKENS_LIMIT {
             return None;
         }
         let same: fn(char) -> bool = if is_word_part(character) {
@@ -409,8 +355,14 @@ pub fn word_emphasis(hunk: &DiffHunk) -> Vec<Option<Range<usize>>> {
     emphasis
 }
 
-pub fn text_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
-    let syntax = emphasis.syntax(text);
+pub fn text_runs<'a>(text: &str, emphasis: &'a Emphasis) -> Cow<'a, [TextRun]> {
+    let (cached, runs) =
+        emphasis.runs.0.get_or_init(|| (text.to_owned(), compute_runs(text, emphasis)));
+    if cached == text { Cow::Borrowed(runs) } else { Cow::Owned(compute_runs(text, emphasis)) }
+}
+
+fn compute_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
+    let syntax = emphasis.syntax();
     let mut bounds = vec![0, text.len()];
     let ranges = syntax.iter().map(|entry| &entry.range).chain(emphasis.changed.as_ref());
     for range in ranges {
@@ -419,11 +371,14 @@ pub fn text_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
     }
     bounds.sort_unstable();
     bounds.dedup();
+    let mut from = 0;
     bounds
         .windows(2)
         .map(|pair| {
             let range = pair[0]..pair[1];
-            let token = syntax
+            from +=
+                syntax[from..].iter().take_while(|entry| entry.range.end <= range.start).count();
+            let token = syntax[from..]
                 .iter()
                 .find(|entry| entry.range.start <= range.start && entry.range.end >= range.end);
             let changed = emphasis

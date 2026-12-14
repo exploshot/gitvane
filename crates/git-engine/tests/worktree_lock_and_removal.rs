@@ -837,3 +837,113 @@ fn worktree_removal_refuses_when_neither_head_nor_a_remote_branch_contains_the_t
     assert_feature_survives(&fixture, &worktree_path, tip);
     assert!(Path::new(&lagging_path).exists());
 }
+
+const SUBMODULE_PATH: &str = "vendor/module";
+const SUBMODULE_ORIGIN: &str = "submodule-origin";
+const SECOND_WORKTREE: &str = "second-worktree";
+const SECOND_BRANCH: &str = "second-branch";
+const LOCAL_ONLY_BRANCH: &str = "local-only";
+const GIT_IDENTITY: [&str; 6] = [
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.test",
+    "-c",
+    "protocol.file.allow=always",
+];
+const DETACHED_WORKTREE: &str = "detached-worktree";
+const DETACHED_BRANCH: &str = "detached-branch";
+
+fn git(directory: &Path, arguments: &[&str]) {
+    let output = process::Command::new("git")
+        .args(GIT_IDENTITY)
+        .args(arguments)
+        .current_dir(directory)
+        .output()
+        .expect("git must run");
+    assert!(
+        output.status.success(),
+        "git {arguments:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn fixture_with_submodule(name: &str) -> (Fixture, ScratchDirectory) {
+    let fixture = build_fixture(name);
+    let origin = build_scratch_directory(&format!("{name}-{SUBMODULE_ORIGIN}"));
+    git(&origin.path, &["init", "-b", "main"]);
+    std::fs::write(origin.path.join(README_FILE), "module\n").expect("origin file must write");
+    git(&origin.path, &["add", README_FILE]);
+    git(&origin.path, &["commit", "-m", "module"]);
+    git(&fixture.path, &["submodule", "add", &path_string(&origin.path), SUBMODULE_PATH]);
+    git(&fixture.path, &["commit", "-m", "add module"]);
+    (fixture, origin)
+}
+
+fn add_worktree_with_absorbed_submodule(fixture: &Fixture, name: &str, branch: &str) -> String {
+    let path = git_engine::add_worktree(
+        repo_path(fixture),
+        name,
+        name,
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created")
+    .worktree
+    .path;
+    git(Path::new(&path), &["submodule", "update", "--init"]);
+    path
+}
+
+#[test]
+fn remove_worktree_allows_clean_pushed_absorbed_submodule_and_refuses_unpushed_one() {
+    let (fixture, _origin) = fixture_with_submodule("absorbed-submodule-removal");
+
+    let first =
+        add_worktree_with_absorbed_submodule(&fixture, FEATURE_WORKTREE_NAME, FEATURE_BRANCH);
+    let first_admin = fixture.path.join(".git/worktrees").join(FEATURE_WORKTREE_NAME);
+    assert!(first_admin.join("modules").is_dir(), "submodule gitdir must be absorbed");
+    git_engine::remove_worktree(repo_path(&fixture), &first, 0)
+        .expect("clean pushed absorbed submodule must not block removal");
+    assert!(!Path::new(&first).exists());
+    assert!(!first_admin.exists());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+
+    let second = add_worktree_with_absorbed_submodule(&fixture, SECOND_WORKTREE, SECOND_BRANCH);
+    let module = Path::new(&second).join(SUBMODULE_PATH);
+    git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
+    git(&module, &["branch", LOCAL_ONLY_BRANCH]);
+    git(&module, &["checkout", "--detach", "HEAD~1"]);
+    let error = git_engine::remove_worktree(repo_path(&fixture), &second, 0)
+        .expect_err("an unpushed submodule commit must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository")));
+    assert!(module.join(README_FILE).is_file());
+    assert!(fixture.repo.find_worktree(SECOND_WORKTREE).is_ok());
+}
+
+#[test]
+fn preview_reports_blocker_for_unpushed_detached_submodule_head() {
+    let (fixture, _origin) = fixture_with_submodule("absorbed-submodule-preview");
+    let path = add_worktree_with_absorbed_submodule(&fixture, DETACHED_WORKTREE, DETACHED_BRANCH);
+    let module = Path::new(&path).join(SUBMODULE_PATH);
+    git(&module, &["checkout", "--detach"]);
+    git(&module, &["commit", "--allow-empty", "-m", "unpushed"]);
+    git(Path::new(&path), &["add", SUBMODULE_PATH]);
+    git(Path::new(&path), &["commit", "-m", "bump module"]);
+    let request = WorktreeRemoveWithBranchRequest {
+        worktree_path: path.clone(),
+        branch_name: DETACHED_BRANCH.to_string(),
+    };
+
+    let preview = git_engine::preview_worktree_removal_with_branch(repo_path(&fixture), &request)
+        .expect("a refused submodule state must preview as a blocker");
+    assert!(
+        preview.blockers.iter().any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+    );
+    let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
+        .expect_err("an unpushed detached submodule head must prevent removal");
+    assert!(matches!(error, Error::Worktree { operation: "remove", detail }
+        if detail.contains("nested repository") && detail.contains(&path)));
+    assert!(module.join(README_FILE).is_file());
+}

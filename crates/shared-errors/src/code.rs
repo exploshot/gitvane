@@ -518,6 +518,7 @@ define_error_codes! {
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,
     Error::RemoteCleanupLockPoisoned => "remote_cleanup_lock_poisoned", Internal,
     Error::RemoteReopenGuardPoisoned => "remote_reopen_guard_poisoned", Internal,
+    Error::DashboardStatusMemoPoisoned => "dashboard_status_memo_poisoned", Internal,
     Error::RemoteGrantRevoked => "remote_grant_revoked", Refused,
     Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination } => "remote_clone_invalid_destination", Refused,
     Error::RemoteClone { .. } => "remote_clone", Transport,

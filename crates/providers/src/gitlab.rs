@@ -1467,6 +1467,9 @@ impl GitlabAdapter {
             ProviderPullRequestAction::RequestReviewers { reviewers } => {
                 self.request_reviewers_action(path, &current, reviewers).await
             }
+            ProviderPullRequestAction::RemoveReviewers { reviewers } => {
+                self.remove_reviewers_action(path, &current, reviewers).await
+            }
             ProviderPullRequestAction::SetLabels { labels } => set_labels_action(path, labels),
         }
     }
@@ -1545,6 +1548,46 @@ impl GitlabAdapter {
         Ok(put_action(path, json!({ "reviewer_ids": ids }), move |value| {
             let assigned = reviewer_ids(value)?;
             if requested.iter().all(|id| assigned.contains(id)) {
+                Ok(())
+            } else {
+                Err(wire::rejected("reviewers"))
+            }
+        }))
+    }
+
+    async fn remove_reviewers_action(
+        &self,
+        path: Vec<String>,
+        current: &Value,
+        reviewers: &[String],
+    ) -> Result<PreparedAction> {
+        if reviewers.is_empty() || reviewers.len() > MAX_GITLAB_ACTION_REVIEWERS {
+            return Err(Error::Validation { reason: GITLAB_REVIEWERS_INVALID.to_owned() });
+        }
+        let assigned_now = wire::list(current, "reviewers")?
+            .iter()
+            .map(|reviewer| {
+                Ok((
+                    wire::text(reviewer, "username")?,
+                    positive_id(wire::count(reviewer, "id")?, "reviewer id")?,
+                ))
+            })
+            .collect::<Result<Vec<(String, u64)>>>()?;
+        let mut removed = Vec::with_capacity(reviewers.len());
+        for username in reviewers {
+            let (_, id) = assigned_now
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(username))
+                .ok_or_else(|| Error::Validation {
+                    reason: GITLAB_REVIEWER_UNRESOLVED.to_owned(),
+                })?;
+            removed.push(*id);
+        }
+        let remaining: Vec<u64> =
+            reviewer_ids(current)?.into_iter().filter(|id| !removed.contains(id)).collect();
+        Ok(put_action(path, json!({ "reviewer_ids": remaining }), move |value| {
+            let assigned = reviewer_ids(value)?;
+            if removed.iter().all(|id| !assigned.contains(id)) {
                 Ok(())
             } else {
                 Err(wire::rejected("reviewers"))

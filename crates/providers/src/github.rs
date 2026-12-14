@@ -1107,6 +1107,11 @@ impl GithubAdapter {
                 let outcome = self.client.post(&borrow_path(&path), payload).await?;
                 map_write(outcome, |_| Ok(()))
             }
+            ProviderPullRequestAction::RemoveReviewers { reviewers } => {
+                path.extend(["pulls".into(), number_path, "requested_reviewers".into()]);
+                let outcome = self.client.delete_with_payload(&borrow_path(&path), payload).await?;
+                map_write(outcome, |value| parse_reviewers_removed(value, reviewers))
+            }
             ProviderPullRequestAction::SetLabels { .. } => {
                 path.extend(["issues".into(), number_path, "labels".into()]);
                 let outcome = self.client.put(&borrow_path(&path), payload).await?;
@@ -1489,7 +1494,8 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
         }
         ProviderPullRequestAction::Close => Ok(json!({ "state": MERGE_STATE_CLOSED })),
         ProviderPullRequestAction::Reopen => Ok(json!({ "state": MERGE_STATE_OPEN })),
-        ProviderPullRequestAction::RequestReviewers { reviewers } => {
+        ProviderPullRequestAction::RequestReviewers { reviewers }
+        | ProviderPullRequestAction::RemoveReviewers { reviewers } => {
             if reviewers.is_empty() || reviewers.len() > MAX_REQUESTED_REVIEWERS {
                 return Err(wire::rejected("reviewers"));
             }
@@ -1531,6 +1537,16 @@ fn parse_merge_receipt(value: &Value) -> Result<()> {
         return Err(wire::rejected("merged"));
     }
     wire::commit_oid_field(value, "sha")?;
+    Ok(())
+}
+
+fn parse_reviewers_removed(value: &Value, removed: &[String]) -> Result<()> {
+    for user in wire::list(value, "requested_reviewers")? {
+        let login = wire::text(user, "login")?;
+        if removed.iter().any(|candidate| candidate.eq_ignore_ascii_case(&login)) {
+            return Err(wire::rejected("requested_reviewers"));
+        }
+    }
     Ok(())
 }
 

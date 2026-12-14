@@ -141,8 +141,10 @@ mod working_tree;
 mod worktree_health;
 mod worktree_modal;
 
+use std::collections::BTreeMap;
 use std::fmt::Display;
 
+use crate::copy;
 use chrono::TimeZone;
 use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
@@ -211,7 +213,7 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
-    AnalysisState, CARD_GUTTERS, CardNote, CardRows, CardThread, Constellation,
+    AnalysisState, CARD_GUTTERS, CardHunk, CardNote, CardRows, CardThread, Constellation,
     ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress,
     ReviewMode, diff_text,
 };
@@ -261,8 +263,8 @@ pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps
 pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_syntax::{
-    Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
-    syntax_ranges, text_runs, word_emphasis,
+    Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_emphases,
+    syntax_language, text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
@@ -419,7 +421,7 @@ pub use pull_request_actions::{
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
     control_block, merge_button_label, merge_method_label,
 };
-pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
+pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
@@ -556,6 +558,14 @@ fn invalid(reason: &str) -> shared_errors::Error {
     shared_errors::Error::Validation { reason: reason.to_owned() }
 }
 
+fn watch_summary(failure: &DashboardFailure) -> &'static str {
+    if failure.code == shared_errors::Error::DashboardStatusMemoPoisoned.code() {
+        copy::STATUS_MEMO_FAILED
+    } else {
+        copy::WATCH_FAILED
+    }
+}
+
 fn failure_text(failure: &DashboardFailure) -> String {
     format!("{}: {}", failure.code, failure.detail)
 }
@@ -567,7 +577,7 @@ pub struct DashboardModel {
     pub refreshing: bool,
     pub checking: bool,
     pub recent_failure: Option<String>,
-    pub watch_failure: Option<String>,
+    pub watch_failures: BTreeMap<String, (&'static str, String)>,
     pub rows_loaded: bool,
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,
@@ -584,7 +594,7 @@ impl DashboardModel {
             refreshing: false,
             checking: false,
             recent_failure: None,
-            watch_failure: None,
+            watch_failures: BTreeMap::new(),
             rows_loaded: false,
             empty: Some(EmptyReason::Loading),
             total_rows: 0,
@@ -623,7 +633,13 @@ impl DashboardModel {
             refreshing: snapshot.refreshing,
             checking: snapshot.checking(),
             recent_failure: snapshot.recent_failure.as_ref().map(failure_text),
-            watch_failure: snapshot.watch_failure.as_ref().map(failure_text),
+            watch_failures: snapshot
+                .watch_failures
+                .iter()
+                .map(|(source, failure)| {
+                    (source.clone(), (watch_summary(failure), failure_text(failure)))
+                })
+                .collect(),
             rows_loaded: queue_settled && has_local_rows,
             empty: selection.empty,
             total_rows: selection.total,

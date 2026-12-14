@@ -5,6 +5,7 @@ pub const TOAST_DETAILS: &str = "Technical details";
 pub const REMOVED_FROM_RECENTS: &str = "Repository removed from recents.";
 pub const RECENT_FAILED: &str = "Could not load recent repositories";
 pub const WATCH_FAILED: &str = "Repository changes could not be watched";
+pub const STATUS_MEMO_FAILED: &str = "Repository status could not be refreshed";
 pub const OPERATION_READ_FAILED: &str = "Repository operation state could not be read";
 pub const RESTORE_REPORTED: &str = "Repository access could not be restored";
 pub const OPEN_FAILED: &str = "The repository could not be opened";

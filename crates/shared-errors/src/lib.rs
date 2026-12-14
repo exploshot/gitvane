@@ -489,6 +489,8 @@ pub enum Error {
     RemoteCleanupLockPoisoned,
     #[error("remote reopen guard mutex is poisoned")]
     RemoteReopenGuardPoisoned,
+    #[error("dashboard status memo mutex is poisoned")]
+    DashboardStatusMemoPoisoned,
     #[error("remote repository grant was revoked")]
     RemoteGrantRevoked,
     #[error("repository {operation} failed: {detail}")]

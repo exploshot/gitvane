@@ -18,7 +18,9 @@ use super::detail::{FileEntry, FileStats, LineCounts, StatusCode};
 use crate::copy;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_range::{LineRange, RangeGesture, RangeSource};
-use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
+use crate::model::diff_syntax::{
+    Emphasis, SyntaxLanguage, syntax_emphases, syntax_language, word_emphasis,
+};
 use crate::model::diff_threads::{LineKey, marked_lines, weave_threads};
 use crate::model::file_tree::PATH_SEPARATOR;
 use crate::model::recency_cache::RecencyCache;
@@ -460,6 +462,11 @@ fn line_view(
     }
 }
 
+fn split_context(view: DiffLineView) -> DiffRow {
+    let old = DiffLineView { emphasis: view.emphasis.on_old_side(), ..view.clone() };
+    DiffRow::Split { old: Some(old), new: Some(view) }
+}
+
 fn flush_pairs(
     rows: &mut Vec<DiffRow>,
     removed: &mut Vec<DiffLineView>,
@@ -511,10 +518,10 @@ fn language(file: &DiffFile) -> Option<SyntaxLanguage> {
 }
 
 fn emphases(file: &DiffFile, body: &DiffHunk) -> Vec<Emphasis> {
-    let language = language(file);
-    word_emphasis(body)
+    syntax_emphases(language(file), &body.lines, |line| Cow::Borrowed(line_text(line)))
         .into_iter()
-        .map(|changed| Emphasis::highlighted(language, changed))
+        .zip(word_emphasis(body))
+        .map(|(emphasis, changed)| emphasis.with_changed(changed))
         .collect()
 }
 
@@ -534,7 +541,7 @@ fn push_split(
         match entry.origin {
             DiffLineOrigin::Context => {
                 flush_pairs(rows, &mut removed, &mut added);
-                rows.push(DiffRow::Split { old: Some(view.clone()), new: Some(view) });
+                rows.push(split_context(view));
             }
             DiffLineOrigin::Deletion => removed.push(view),
             DiffLineOrigin::Addition => added.push(view),
@@ -550,13 +557,18 @@ fn push_context(
     language: Option<SyntaxLanguage>,
     layout: DiffLayout,
 ) {
-    rows.extend(lines.iter().map(|line| {
-        let view = line_view(file, line, None, &Emphasis::highlighted(language, None));
-        match layout {
-            DiffLayout::Unified => DiffRow::Unified(view),
-            DiffLayout::Split => DiffRow::Split { old: Some(view.clone()), new: Some(view) },
-        }
-    }));
+    rows.extend(
+        lines
+            .iter()
+            .zip(syntax_emphases(language, lines, |line| Cow::Borrowed(line_text(line))))
+            .map(|(line, emphasis)| {
+                let view = line_view(file, line, None, &emphasis);
+                match layout {
+                    DiffLayout::Unified => DiffRow::Unified(view),
+                    DiffLayout::Split => split_context(view),
+                }
+            }),
+    );
 }
 
 fn push_gap(
@@ -895,6 +907,7 @@ impl DiffModel {
     }
 
     pub fn reset(&mut self) {
+        self.tokens.clear();
         self.clear(DiffStatus::Idle);
     }
 
@@ -1150,8 +1163,9 @@ impl DiffModel {
     }
 
     fn reflow(&mut self) {
-        let files = self.files.clone();
+        let files = std::mem::take(&mut self.files);
         let rows = self.laid_out(&files);
+        self.files = files;
         self.set_rows(rows);
         self.refresh_marked();
     }

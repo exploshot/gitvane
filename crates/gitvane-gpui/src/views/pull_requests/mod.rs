@@ -34,7 +34,7 @@ use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
     MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
     PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestNotice,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
@@ -128,6 +128,7 @@ fn load_failure_key() -> MessageKey {
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
+    list_keys: PullRequestKeys,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     inbox_filter: PrInboxFilter,
@@ -205,6 +206,7 @@ impl PullRequestPanel {
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             review_open_generation: 0,
+            list_keys: PullRequestKeys::default(),
             query: String::new(),
             search: None,
             nearby_search: None,
@@ -618,17 +620,24 @@ impl PullRequestPanel {
         }
     }
 
+    fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
+        let card = match &self.state {
+            PullRequestCardState::Ready(card) => Some(card),
+            _ => None,
+        };
+        card.into_iter().flat_map(|card| card.groups.iter()).flat_map(|group| group.rows.iter())
+    }
+
     pub fn rows(&self) -> Vec<PullRequestRowView> {
-        match &self.state {
-            PullRequestCardState::Ready(card) => {
-                card.groups.iter().flat_map(|group| group.rows.iter().cloned()).collect()
-            }
-            _ => Vec::new(),
-        }
+        self.row_refs().cloned().collect()
     }
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
-        cx.emit(ReviewRequested(ReviewTarget::from_row(row)));
+        self.request_review(ReviewTarget::from_row(row), cx);
+    }
+
+    fn request_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        cx.emit(ReviewRequested(target.in_list(self.row_refs())));
     }
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -704,7 +713,7 @@ impl PullRequestPanel {
         }
         match self.bar.apply(action, &row, false) {
             PullRequestBarEffect::None => {}
-            PullRequestBarEffect::OpenReview(target) => cx.emit(ReviewRequested(target)),
+            PullRequestBarEffect::OpenReview(target) => self.request_review(target, cx),
             PullRequestBarEffect::OpenInBrowser(_) => self.open_selected_in_browser(cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
@@ -732,7 +741,7 @@ impl PullRequestPanel {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |panel: &mut Self, delivered, cx| {
-                    panel.bar.finish();
+                    panel.bar.finish(delivered);
                     if delivered {
                         panel.sweep(cx);
                     }
@@ -740,7 +749,7 @@ impl PullRequestPanel {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish();
+                self.bar.finish(false);
                 self.messages.update(cx, |messages, cx| {
                     messages.push_error(command.failure_summary(), &error, cx)
                 });
@@ -844,7 +853,7 @@ impl PullRequestPanel {
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+        let Some(key) = self.list_keys.resolve(&event.keystroke) else {
             return;
         };
         match key {
@@ -1142,16 +1151,15 @@ impl Render for PullRequestPanel {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.search_key(event, window, cx) {
-                    return;
-                }
-                if typing_in_field(window, cx) {
-                    return;
-                }
-                if this.multiplan_graph_key(event, cx) {
+                if this.search_key(event, window, cx)
+                    || typing_in_field(window, cx)
+                    || this.multiplan_graph_key(event, cx)
+                {
+                    this.list_keys.reset();
                     return;
                 }
                 if this.saved.focused().is_some() {
+                    this.list_keys.reset();
                     this.saved_key(event, cx)
                 } else {
                     this.list_key(event, window, cx)

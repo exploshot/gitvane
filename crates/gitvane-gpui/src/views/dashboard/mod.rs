@@ -5,7 +5,7 @@ mod queue;
 mod recents;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -46,8 +46,8 @@ use workspace_runtime::recent_repositories::{
 };
 
 use crate::model::{
-    DashboardModel, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow, SourceState,
-    cloned_remote_uri,
+    DashboardModel, PullRequestKeys, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow,
+    SourceState, cloned_remote_uri,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
@@ -84,10 +84,11 @@ pub struct DashboardView {
     pinned: HashSet<String>,
     agent_runs: SourceState<Vec<RunRow>>,
     queue_focus: FocusHandle,
+    list_keys: PullRequestKeys,
     queue_focus_taken: bool,
     reported_failure: Option<String>,
-    reported_watch_failure: Option<String>,
     reported_failures: HashSet<String>,
+    reported_watch_failures: BTreeMap<String, (&'static str, String)>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     row_focus: FocusRing,
     remote: Option<Arc<RemoteRuntime>>,
@@ -137,10 +138,11 @@ impl DashboardView {
             pinned: HashSet::new(),
             agent_runs: SourceState::Idle,
             queue_focus: cx.focus_handle(),
+            list_keys: PullRequestKeys::default(),
             queue_focus_taken: false,
             reported_failure: None,
-            reported_watch_failure: None,
             reported_failures: HashSet::new(),
+            reported_watch_failures: BTreeMap::new(),
             pull_requests: None,
             row_focus: FocusRing::default(),
             remote: None,
@@ -257,12 +259,12 @@ impl DashboardView {
             }
             self.reported_failure = model.recent_failure.clone();
         }
-        if model.watch_failure != self.reported_watch_failure {
-            if let Some(failure) = &model.watch_failure {
-                self.report(copy::WATCH_FAILED, Some(failure.clone()), cx);
+        for (source, reported) in &model.watch_failures {
+            if self.reported_watch_failures.get(source) != Some(reported) {
+                self.report(reported.0, Some(reported.1.clone()), cx);
             }
-            self.reported_watch_failure = model.watch_failure.clone();
         }
+        self.reported_watch_failures = model.watch_failures.clone();
         self.report_row_failures(cx);
         self.model = model;
         self.track_status_job(cx);

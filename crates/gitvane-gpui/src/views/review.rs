@@ -48,7 +48,9 @@ use crate::model::{
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, sync_outcome, thread_slot,
 };
-use crate::model::{CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
+use crate::model::{
+    CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
+};
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
     hovercard_host, keyed_hover, preview_runtime_hovercard,
@@ -120,6 +122,7 @@ pub enum ReviewEvent {
     Closed,
     OpenRepository,
     OpenReview(ReviewTarget),
+    StepReview(ReviewTarget),
     OpenPreview { common: PathBuf, number: u64 },
     PullRequestsResynced(ProviderRepository),
     OfflineStateChanged,
@@ -163,13 +166,14 @@ pub struct ReviewView {
     noticed: HashSet<ReviewNotice>,
     credential_pending: bool,
     overflow_open: bool,
+    submitted: bool,
     verdict_menu_open: bool,
     issue_read: u64,
     issue_writes_pending: usize,
     mode: ReviewMode,
     constellation: ConstellationSession,
     card_range: LineRange,
-    card_hunks: HashMap<usize, Vec<DiffLine>>,
+    card_hunks: HashMap<usize, CardHunk>,
     constellation_generation: u64,
     constellation_clock: Option<StartupClock>,
     constellation_head: Option<String>,
@@ -240,6 +244,7 @@ impl ReviewView {
             noticed: HashSet::new(),
             credential_pending: false,
             overflow_open: false,
+            submitted: false,
             verdict_menu_open: false,
             issue_read: 0,
             issue_writes_pending: 0,
@@ -1573,11 +1578,16 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
+        let loaded_only = matches!(
+            action,
+            ReviewAction::OpenConversationComment | ReviewAction::SetVerdictMenu(true)
+        );
         let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
         self.thread_compose.is_none()
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
             && self.model.form().verdict().is_none()
             && permitted
+            && (!loaded_only || self.model.availability() == ReviewAvailability::Ready)
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {
@@ -1719,6 +1729,7 @@ impl ReviewView {
                 view.drafts.finish_operation();
                 match outcome {
                     Ok(()) => {
+                        view.submitted = true;
                         view.resync_pull_requests(repository, cx);
                         view.load(cx);
                     }
@@ -2354,7 +2365,7 @@ impl ReviewView {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
-                    view.bar.finish();
+                    view.bar.finish(delivered);
                     if delivered {
                         view.refresh(cx);
                     }
@@ -2362,7 +2373,7 @@ impl ReviewView {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish();
+                self.bar.finish(false);
                 self.report(command.failure_summary(), &error, cx);
             }
         }
@@ -3013,6 +3024,14 @@ impl ReviewView {
                     }
                 }
             }
+            ReviewAction::ListNeighbour(delta) => match self.model.target().list_neighbour(delta) {
+                Some(target) => cx.emit(ReviewEvent::StepReview(target)),
+                None => {
+                    let error =
+                        Error::Validation { reason: copy::REVIEW_LIST_NO_NEIGHBOUR.to_owned() };
+                    self.report(copy::REVIEW_STACK_NAVIGATION_FAILED, &error, cx);
+                }
+            },
             ReviewAction::ToggleGroups => {
                 if let Some(analysis) = self.analysis.as_mut() {
                     analysis.toggle_groups();
@@ -3408,7 +3427,8 @@ impl Render for ReviewView {
             })
         };
         let (level, selected) = (self.constellation.level(), self.constellation.selected());
-        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, Vec<DiffLine>>) = self
+        let mut held = std::mem::take(&mut self.card_hunks);
+        let (card_rows, hunks): (HashMap<usize, CardRows>, HashMap<usize, CardHunk>) = self
             .constellation
             .constellation()
             .map(|constellation| {
@@ -3436,7 +3456,11 @@ impl Render for ReviewView {
                                 && self.model.marks().progress(&node.nodes).complete(),
                             first_note_row,
                         };
-                        Some(((unit, rows), (unit, lines)))
+                        let hunk = match held.remove(&unit) {
+                            Some(hunk) if hunk.path == node.path && hunk.lines == lines => hunk,
+                            _ => CardHunk::new(&node.path, lines),
+                        };
+                        Some(((unit, rows), (unit, hunk)))
                     })
                     .collect::<Vec<_>>()
             })
@@ -3451,7 +3475,7 @@ impl Render for ReviewView {
                     session: &self.constellation,
                     bounds: &self.canvas_bounds,
                     focus: &self.canvas_focus,
-                    hunks: &|unit: usize| self.card_hunks.get(&unit).map(Vec::as_slice),
+                    hunks: &|unit: usize| self.card_hunks.get(&unit),
                     review: &|unit: &WalkUnit| self.card_review(unit),
                     commenting: self.drafts.can_comment(),
                 },
@@ -3492,6 +3516,8 @@ impl Render for ReviewView {
                 verdict_menu_open: self.verdict_menu_open,
                 stack: self.stack.layers(),
                 stack_designation: target.stack_designation.as_deref(),
+                list: target.list_position(),
+                next_emphasised: self.submitted,
                 issue_entries: &issue_entries,
                 tree_width: self.tree.width(),
                 side_width: self.side.width(),
@@ -3578,14 +3604,14 @@ impl Render for ReviewView {
 
 struct CardLines<'a> {
     constellation: &'a ConstellationSession,
-    hunks: &'a HashMap<usize, Vec<DiffLine>>,
+    hunks: &'a HashMap<usize, CardHunk>,
 }
 
 impl RangeSource for CardLines<'_> {
     fn range_lines(&self, anchor: LineAnchor) -> Option<(&str, Cow<'_, [DiffLine]>)> {
         let node = self.constellation.constellation()?.nodes().get(anchor.file)?;
-        let lines = self.hunks.get(&anchor.file)?;
-        Some((node.path.as_str(), Cow::Borrowed(lines.as_slice())))
+        let hunk = self.hunks.get(&anchor.file)?;
+        Some((node.path.as_str(), Cow::Borrowed(hunk.lines.as_slice())))
     }
 }
 

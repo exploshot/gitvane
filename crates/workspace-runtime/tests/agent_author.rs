@@ -3,7 +3,7 @@ use git_engine::{
     GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
     OpenLocalPullRequestOutcome,
 };
-use git2::{Oid, Repository, Signature, Time};
+use git2::{Oid, Repository};
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
@@ -11,6 +11,7 @@ use shared_types::agent_runtime::{
 };
 use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
+use test_support::commit_blobs;
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishGit,
     AuthorPublishOutcome, AuthorPublishRefusal, MULTIPLAN_AUTHOR_PREFIX, author_artifact,
@@ -387,20 +388,7 @@ fn idle_author_with_delivery_exposes_new_and_revised_committed_heads() {
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
-    let blob = repository.blob(content.as_bytes()).expect("blob");
-    let mut builder = repository.treebuilder(None).expect("tree builder");
-    builder.insert("author.txt", blob, 0o100644).expect("tree entry");
-    let tree = repository.find_tree(builder.write().expect("tree")).expect("written tree");
-    let signature =
-        Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature");
-    let parents = parent
-        .map(|oid| repository.find_commit(oid).expect("parent"))
-        .into_iter()
-        .collect::<Vec<_>>();
-    let parent_refs = parents.iter().collect::<Vec<_>>();
-    repository
-        .commit(Some("refs/heads/main"), &signature, &signature, content, &tree, &parent_refs)
-        .expect("commit")
+    commit_blobs(repository, Some("refs/heads/main"), parent, &[("author.txt", content)], content)
 }
 
 #[tokio::test]

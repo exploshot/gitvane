@@ -1,13 +1,13 @@
 use std::{fs, path::Path, process::Command};
 
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{
     RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecoveryEntry,
     RebaseRecoveryPhase,
 };
 use tempfile::TempDir;
-use test_support::configure_identity;
+use test_support::{configure_identity, signature};
 
 const COMMITTER_NAME: &str = "Rebase fixture";
 const COMMITTER_EMAIL: &str = "rebase@example.test";
@@ -81,7 +81,7 @@ fn commit(repository: &Repository, message: &str, contents: &str) -> Oid {
     let mut index = repository.index().unwrap();
     let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
     let parents = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = Signature::now("Rebase fixture", "rebase@example.test").unwrap();
+    let signature = signature("Rebase fixture", "rebase@example.test");
     repository
         .commit(
             Some("HEAD"),

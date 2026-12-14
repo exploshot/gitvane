@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use git2::{Oid, Repository, Signature, Time};
+use git2::{Oid, Repository};
 use shared_types::{
     CreateLocalReviewThreadRequest, DiffSide, LocalCheckResult, LocalCheckRun, LocalCheckStatus,
     LocalCheckVerdict, LocalCommitOid, LocalMergeRefusal, LocalMergeStrategy,
@@ -9,10 +9,10 @@ use shared_types::{
     MergeLocalPullRequestRequest,
 };
 use tempfile::TempDir;
+use test_support::commit_blobs;
 use workspace_runtime::local_review_threads::ReviewThreads;
 
 const FILE: &str = "fixture.txt";
-const MODE: i32 = 0o100644;
 const ID: &str = "review-1";
 const TARGET: &str = "refs/heads/main";
 const THREAD_ID: &str = "late-thread";
@@ -28,16 +28,7 @@ struct Fixture {
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
-    let blob = repository.blob(content.as_bytes()).expect("blob");
-    let mut builder = repository.treebuilder(None).expect("builder");
-    builder.insert(FILE, blob, MODE).expect("entry");
-    let tree = repository.find_tree(builder.write().expect("tree id")).expect("tree");
-    let parents =
-        parent.map(|oid| vec![repository.find_commit(oid).expect("parent")]).unwrap_or_default();
-    let references = parents.iter().collect::<Vec<_>>();
-    let signature =
-        Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature");
-    repository.commit(None, &signature, &signature, "fixture", &tree, &references).expect("commit")
+    commit_blobs(repository, None, parent, &[(FILE, content)], "fixture")
 }
 
 async fn fixture() -> Fixture {

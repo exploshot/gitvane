@@ -4,7 +4,7 @@ use git_engine::{
     LocalPullRequestId, OpenLocalPullRequestOutcome, create_local_pull_request,
     open_local_pull_request,
 };
-use git2::{Oid, Repository, Signature, Time};
+use git2::{Oid, Repository};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, AgentRunRequest, IsolationClass, RunKind};
 use shared_types::local_agent_review::{
@@ -19,6 +19,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
+use test_support::commit_blobs;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
@@ -36,7 +37,6 @@ use workspace_runtime::repository_scope::{
 };
 
 const FILE: &str = "fixture.txt";
-const MODE: i32 = 0o100644;
 const ID: &str = "review-1";
 const RUN_ID: [u8; 16] = [7; 16];
 const RUN_CAPACITY: usize = 1;
@@ -79,16 +79,7 @@ impl LocalReviewer for FakeReviewer {
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
-    let blob = repository.blob(content.as_bytes()).expect("blob");
-    let mut builder = repository.treebuilder(None).expect("builder");
-    builder.insert(FILE, blob, MODE).expect("entry");
-    let tree = repository.find_tree(builder.write().expect("tree id")).expect("tree");
-    let parents =
-        parent.map(|oid| vec![repository.find_commit(oid).expect("parent")]).unwrap_or_default();
-    let references = parents.iter().collect::<Vec<_>>();
-    let signature =
-        Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature");
-    repository.commit(None, &signature, &signature, "fixture", &tree, &references).expect("commit")
+    commit_blobs(repository, None, parent, &[(FILE, content)], "fixture")
 }
 
 fn fixture() -> (TempDir, String, git_engine::LocalPullRequest) {

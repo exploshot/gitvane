@@ -12,12 +12,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use git2::{Oid, Repository, Signature};
-pub use test_support::write_file;
+use git2::Repository;
+pub use test_support::{commit_all, test_signature, write_file};
 
-const HEAD_REF: &str = "HEAD";
-const TEST_AUTHOR: &str = "Test Author";
-const TEST_EMAIL: &str = "author@example.test";
 const SCRATCH_PREFIX: &str = "ngg-git-engine-test";
 const INITIAL_SEQUENCE: u64 = 0;
 const SEQUENCE_INCREMENT: u64 = 1;
@@ -51,10 +48,6 @@ pub fn scratch_repo_path(name: &str) -> PathBuf {
     root.join(format!("{SCRATCH_PREFIX}-{name}-{}-{timestamp}-{sequence}", process::id()))
 }
 
-pub fn test_signature() -> Signature<'static> {
-    Signature::now(TEST_AUTHOR, TEST_EMAIL).unwrap()
-}
-
 pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
     let hooks = repo.path().join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
@@ -65,14 +58,4 @@ pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
     std::fs::write(&hook, script).unwrap();
     repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
     hook
-}
-
-pub fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {
-    let mut index = repo.index().unwrap();
-    let tree_oid = index.write_tree().unwrap();
-    let tree = repo.find_tree(tree_oid).unwrap();
-    let signature = test_signature();
-    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
-    let parent_refs: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
-    repo.commit(Some(HEAD_REF), &signature, &signature, message, &tree, &parent_refs).unwrap()
 }

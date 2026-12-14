@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Once;
 
-use git2::{ConfigLevel, Repository, Signature};
+use git2::{ConfigLevel, Oid, Repository, Signature, Time};
 
 const NO_CONFIG_SEARCH_PATH: &str = "";
 const USER_NAME_KEY: &str = "user.name";
@@ -10,8 +10,13 @@ const HEAD_REF: &str = "HEAD";
 const FIXTURE_AUTHOR_NAME: &str = "merge fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "merge@example.invalid";
 const FIXTURE_MESSAGE: &str = "fixture";
-pub const TEST_AUTHOR_NAME: &str = "Test Author";
-pub const TEST_AUTHOR_EMAIL: &str = "author@example.test";
+const BLOB_FILE_MODE: i32 = 0o100644;
+const TREE_FIXTURE_NAME: &str = "Fixture";
+const TREE_FIXTURE_EMAIL: &str = "fixture@example.test";
+const TREE_FIXTURE_SECONDS: i64 = 1;
+const TREE_FIXTURE_OFFSET_MINUTES: i32 = 0;
+const TEST_AUTHOR_NAME: &str = "Test Author";
+const TEST_AUTHOR_EMAIL: &str = "author@example.test";
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -64,4 +69,37 @@ pub fn commit_file_at(repo: &Repository, path: &str, content: &str) {
     let parent_refs = parents.iter().collect::<Vec<_>>();
     repo.commit(Some(HEAD_REF), &signature, &signature, FIXTURE_MESSAGE, &tree, &parent_refs)
         .unwrap();
+}
+
+pub fn test_signature() -> Signature<'static> {
+    signature(TEST_AUTHOR_NAME, TEST_AUTHOR_EMAIL)
+}
+
+pub fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {
+    let mut index = repo.index().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = test_signature();
+    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
+    let parent_refs: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
+    repo.commit(Some(HEAD_REF), &signature, &signature, message, &tree, &parent_refs).unwrap()
+}
+
+pub fn commit_blobs(
+    repo: &Repository,
+    reference: Option<&str>,
+    parent: Option<Oid>,
+    files: &[(&str, &str)],
+    message: &str,
+) -> Oid {
+    let mut builder = repo.treebuilder(None).unwrap();
+    for (name, content) in files {
+        let blob = repo.blob(content.as_bytes()).unwrap();
+        builder.insert(name, blob, BLOB_FILE_MODE).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let parent_commit = parent.map(|oid| repo.find_commit(oid).unwrap());
+    let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
+    let time = Time::new(TREE_FIXTURE_SECONDS, TREE_FIXTURE_OFFSET_MINUTES);
+    let signature = Signature::new(TREE_FIXTURE_NAME, TREE_FIXTURE_EMAIL, &time).unwrap();
+    repo.commit(reference, &signature, &signature, message, &tree, &parents).unwrap()
 }

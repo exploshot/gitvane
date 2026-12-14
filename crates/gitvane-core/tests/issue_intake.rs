@@ -111,12 +111,13 @@ async fn offline_listing_restores_pages_marks_and_only_matching_jira_details() {
         let version = store::tracker_preview_version(&db, &jira.connection_id).unwrap().unwrap();
         let mut stale_detail = second.clone();
         stale_detail.updated_at_millis = Some(1);
-        store::jira_triage::sync(
+        store::jira_triage::sync_window(
             db.clone(),
             jira.clone(),
             "project = NGG".into(),
             vec![first.clone(), stale_detail, issue("NGG-9")],
             version,
+            store::jira_triage::IssueWindow::default(),
         )
         .await
         .unwrap();

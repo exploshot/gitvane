@@ -109,7 +109,11 @@ impl RepositoryView {
                             .any(|entry| entry.id == id && attention(entry)),
                         _ => false,
                     };
-                    let failures = new_failures(&state.inbox.queue.entries, &queue.entries);
+                    let failures = if action == JiraQueueAction::Load {
+                        Vec::new()
+                    } else {
+                        new_failures(&state.inbox.queue.entries, &queue.entries)
+                    };
                     if state.inbox.queue != queue {
                         state.inbox.set_queue(queue);
                     }

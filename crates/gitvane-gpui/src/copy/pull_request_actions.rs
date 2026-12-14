@@ -10,6 +10,9 @@ pub const PR_REVIEWER_PLACEHOLDER: &str = "Reviewer login";
 pub const PR_REVIEWER_EMPTY: &str = "Enter a reviewer login first";
 pub const PR_REVIEWER_UNKNOWN: &str = "Pick a reviewer from the suggestions";
 pub const PR_REVIEWER_SEARCH_FAILED: &str = "Could not search reviewers";
+pub const PR_REVIEWER_QUEUE_DROPPED: &str =
+    "The reviewer you entered was not added because the search failed";
+pub const PR_REVIEWER_READ_ONLY: &str = "You need write access to request reviewers";
 pub const PR_ACTION_BUTTON_SQUASH: &str = "Squash and merge";
 pub const PR_ACTION_BUTTON_REBASE: &str = "Rebase and merge";
 pub const PR_ACTION_MERGE_METHODS: &str = "Merge method";

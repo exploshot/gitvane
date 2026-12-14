@@ -1089,9 +1089,12 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn is_linked_to(&self, repository: &ProviderRepository) -> bool {
+        self.is_linked_to_remote(&repository.connection_id, &repository.remote_id)
+    }
+
+    pub fn is_linked_to_remote(&self, connection_id: &str, remote_id: &str) -> bool {
         self.repository.as_ref().is_some_and(|linked| {
-            linked.connection_id == repository.connection_id
-                && linked.remote_id == repository.remote_id
+            linked.connection_id == connection_id && linked.remote_id == remote_id
         })
     }
 

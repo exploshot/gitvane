@@ -137,7 +137,7 @@ pub enum ReviewerSearchOutcome {
     Superseded,
     Settled,
     Resolved(String),
-    Failed(Error),
+    Failed { error: Option<Error>, queued_dropped: bool },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -309,9 +309,14 @@ pub fn control_block(
                 None
             }
         }),
-        PullRequestControl::Close | PullRequestControl::Reviewers => {
+        PullRequestControl::Close => {
             write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
         }
+        PullRequestControl::Reviewers => write_block(row, bar)
+            .or_else(|| {
+                (row.repository_can_write == Some(false)).then_some(copy::PR_REVIEWER_READ_ONLY)
+            })
+            .or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN)),
         PullRequestControl::Reopen => write_block(row, bar).or_else(|| {
             (row.detail.state != Some(PrQueryState::Closed)).then_some(copy::PR_ACTION_NOT_CLOSED)
         }),
@@ -393,6 +398,7 @@ pub struct PullRequestBarState {
     reviewer_revision: u64,
     reviewer_searching: bool,
     reviewer_queued: Option<String>,
+    reported_reviewer_failures: HashSet<Discriminant<Error>>,
     adding_reviewer: bool,
     verdict_menu_open: bool,
     verdict: ReviewForm,
@@ -558,8 +564,9 @@ impl PullRequestBarState {
                 self.reviewer_queued = None;
                 self.reviewer_revision = self.reviewer_revision.wrapping_add(1);
                 let query = self.reviewer_draft.trim();
-                self.reviewer_searching =
-                    query.chars().count() >= REVIEWER_QUERY_MIN_CHARS && !row.account_unavailable;
+                self.reviewer_searching = query.chars().count() >= REVIEWER_QUERY_MIN_CHARS
+                    && !row.account_unavailable
+                    && row.repository_can_write != Some(false);
                 if self.reviewer_searching {
                     PullRequestBarEffect::SearchReviewers(query.to_owned())
                 } else {
@@ -568,6 +575,7 @@ impl PullRequestBarState {
             }
             PullRequestBarAction::DismissReviewerSuggestions => {
                 self.reviewer_open = false;
+                self.reviewer_queued = None;
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::AddReviewer => {
@@ -698,7 +706,13 @@ impl PullRequestBarState {
                     None => ReviewerSearchOutcome::Settled,
                 }
             }
-            Err(error) => ReviewerSearchOutcome::Failed(error),
+            Err(error) => ReviewerSearchOutcome::Failed {
+                error: self
+                    .reported_reviewer_failures
+                    .insert(discriminant(&error))
+                    .then_some(error),
+                queued_dropped: queued.is_some(),
+            },
         }
     }
 
@@ -708,6 +722,7 @@ impl PullRequestBarState {
         row: &PullRequestRowView,
         view: &PullRequestBarView,
     ) -> PullRequestBarEffect {
+        self.reviewer_queued = None;
         if login.is_empty() {
             return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
         }

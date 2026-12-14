@@ -113,9 +113,14 @@ pub fn spawn_reviewer_search<V: 'static>(
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 match bar(view).finish_reviewer_search(revision, found) {
-                    ReviewerSearchOutcome::Failed(error) => {
+                    ReviewerSearchOutcome::Failed { error, queued_dropped } => {
                         messages.update(cx, |messages, cx| {
-                            messages.push_error(copy::PR_REVIEWER_SEARCH_FAILED, &error, cx)
+                            if let Some(error) = error {
+                                messages.push_error(copy::PR_REVIEWER_SEARCH_FAILED, &error, cx);
+                            }
+                            if queued_dropped {
+                                messages.push_warning(copy::PR_REVIEWER_QUEUE_DROPPED, cx);
+                            }
                         });
                     }
                     ReviewerSearchOutcome::Resolved(login) => {

@@ -29,8 +29,8 @@ use crate::model::{
     ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet, PreviewAction,
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
     PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewerPool,
-    escape_step, near_end, sync_outcome,
+    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
+    ReviewerPool, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -604,6 +604,10 @@ impl RepositoryView {
                 }
             }
         });
+    }
+
+    pub(crate) fn is_linked_to_target(&self, target: &ReviewTarget) -> bool {
+        self.repository_pull_requests.is_linked_to_remote(&target.connection_id, &target.remote_id)
     }
 
     pub(crate) fn reviewer_pool(&self, row: &PullRequestRowView) -> ReviewerPool {

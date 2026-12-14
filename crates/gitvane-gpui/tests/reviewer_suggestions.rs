@@ -87,8 +87,19 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
         .collect();
     assert_eq!(logins, [PAST_REVIEWER, COLLABORATOR]);
 
-    bar.apply(PullRequestBarAction::EditReviewerDraft(STRANGER.to_owned()), &current, true);
-    let refused = bar.apply(PullRequestBarAction::AddReviewer, &current, true);
+    let searching =
+        bar.apply(PullRequestBarAction::EditReviewerDraft(STRANGER.to_owned()), &current, true);
+    assert!(matches!(searching, PullRequestBarEffect::SearchReviewers(_)));
+    let revision = bar.begin_reviewer_search(ReviewerPool::of(&rows, &current));
+    let queued = bar.apply(PullRequestBarAction::AddReviewer, &current, true);
+    assert!(matches!(queued, PullRequestBarEffect::None));
+    let ReviewerSearchOutcome::Resolved(login) =
+        bar.finish_reviewer_search(revision, Ok(Vec::new()))
+    else {
+        panic!("queued login resolves after the search");
+    };
+    assert_eq!(login, STRANGER);
+    let refused = bar.apply(PullRequestBarAction::PickReviewer(login), &current, true);
     assert!(
         matches!(refused, PullRequestBarEffect::Refused(reason) if reason == copy::PR_REVIEWER_UNKNOWN)
     );
@@ -108,23 +119,15 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
         request.action,
         ProviderPullRequestAction::RequestReviewers { reviewers: vec![PAST_REVIEWER.to_owned()] }
     );
-}
 
-#[test]
-fn reviewer_search_started_for_a_previous_pull_request_is_superseded_after_reselection() {
-    let rows = listed_rows();
-    assert_eq!(rows.len(), LISTED_ROWS);
-    let current = rows.iter().find(|row| row.number == CURRENT as u64).expect("current");
-    let mut bar = PullRequestBarState::default();
-
-    bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), current, true);
-    let stale = bar.begin_reviewer_search(ReviewerPool::of(&rows, current));
+    bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), &current, true);
+    let stale = bar.begin_reviewer_search(ReviewerPool::of(&rows, &current));
     bar.reset();
-    bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), current, true);
-    bar.begin_reviewer_search(ReviewerPool::of(&rows, current));
-    let candidates = vec![ProviderReviewerCandidate { login: COLLABORATOR.to_owned(), name: None }];
+    bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), &current, true);
+    bar.begin_reviewer_search(ReviewerPool::of(&rows, &current));
+    let late = vec![ProviderReviewerCandidate { login: COLLABORATOR.to_owned(), name: None }];
     assert!(matches!(
-        bar.finish_reviewer_search(stale, Ok(candidates)),
+        bar.finish_reviewer_search(stale, Ok(late)),
         ReviewerSearchOutcome::Superseded
     ));
     assert_eq!(bar.view(true).reviewer_suggestions.len(), 0);

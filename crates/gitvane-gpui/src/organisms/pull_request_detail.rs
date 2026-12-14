@@ -5,19 +5,19 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    action_click, avatar, badge, caps_title, icon_button, label_badge, markdown_text, meta_text,
-    muted_text, press, surface,
+    action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, markdown_text,
+    meta_text, muted_text, press, press_if, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_OPEN_BROWSER_ID,
+    REPO_PR_OPEN_BROWSER_ID, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX, verdict_id,
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxConflictView, PreviewPanelView,
     PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsAction, control_block, initials, state_pill,
+    RepositoryPullRequestsAction, ReviewerView, control_block, initials, state_pill,
 };
 use crate::molecules::{
     assignee_stack, control_button, empty_state, outbox_conflict_row, pull_request_action_bar,
@@ -162,6 +162,99 @@ fn person_row(row: &PullRequestRowView) -> Option<Div> {
     )
 }
 
+fn reviewers_section(
+    row: &PullRequestRowView,
+    bar: &PullRequestBarView,
+    reviewers: &[&ReviewerView],
+    on_action: &RepositoryPullRequestsHandler,
+) -> Div {
+    let editable = row.is_open();
+    let control = PullRequestControl::Reviewers;
+    let blocked = control_block(control, row, bar);
+    section(
+        copy::REPO_PR_SECTION_REVIEWERS,
+        v_flex()
+            .gap_1()
+            .children(reviewers.iter().map(|reviewer| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(muted_text(reviewer.login.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(
+                                reviewer
+                                    .state
+                                    .as_ref()
+                                    .map(|pill| badge(pill.label.clone(), pill.tone)),
+                            )
+                            .when(editable && reviewer.removable, |actions| {
+                                actions.child(icon_button(
+                                    verdict_id(REPO_PR_REVIEWER_REMOVE_PREFIX, &reviewer.login),
+                                    IconName::Minus,
+                                    match blocked {
+                                        Some(reason) => reason,
+                                        None => copy::PR_ACTION_REMOVE_REVIEWER,
+                                    },
+                                    IconButtonKind::Compact,
+                                    press_if(
+                                        blocked.is_none(),
+                                        action_click(
+                                            on_action,
+                                            RepositoryPullRequestsAction::bar(
+                                                PullRequestBarAction::RemoveReviewer(
+                                                    reviewer.login.clone(),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ))
+                            }),
+                    )
+            }))
+            .when(editable, |list| {
+                list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                text_input(
+                                    REPO_PR_REVIEWER_INPUT_ID,
+                                    &bar.reviewer_draft,
+                                    copy::PR_REVIEWER_PLACEHOLDER,
+                                    edit_action(on_action, |text| {
+                                        RepositoryPullRequestsAction::bar(
+                                            PullRequestBarAction::EditReviewerDraft(text),
+                                        )
+                                    }),
+                                )
+                                .on_enter_action(
+                                    on_action,
+                                    RepositoryPullRequestsAction::bar(
+                                        PullRequestBarAction::AddReviewer,
+                                    ),
+                                ),
+                            ),
+                        )
+                        .child(control_button(
+                            control,
+                            ButtonKind::Ghost,
+                            blocked,
+                            RepositoryPullRequestsAction::bar,
+                            on_action,
+                        )),
+                )
+            }),
+    )
+}
+
 fn sections(
     row: &PullRequestRowView,
     bar: &PullRequestBarView,
@@ -169,7 +262,7 @@ fn sections(
 ) -> Vec<Div> {
     let detail = &row.detail;
     let labels = detail.labels.as_ref().filter(|labels| !labels.is_empty());
-    let reviewers = detail.reviewers.as_ref().filter(|reviewers| !reviewers.is_empty());
+    let reviewers: Vec<&ReviewerView> = detail.reviewers.iter().flatten().collect();
     let assignees = detail.assignees.as_ref().filter(|assignees| !assignees.is_empty());
     [
         detail
@@ -198,25 +291,8 @@ fn sections(
                 ),
             )
         }),
-        reviewers.map(|reviewers| {
-            section(
-                copy::REPO_PR_SECTION_REVIEWERS,
-                v_flex().gap_1().children(reviewers.iter().map(|reviewer| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(muted_text(reviewer.login.clone()))
-                        .children(
-                            reviewer
-                                .state
-                                .as_ref()
-                                .map(|pill| badge(pill.label.clone(), pill.tone)),
-                        )
-                })),
-            )
-        }),
+        (row.is_open() || !reviewers.is_empty())
+            .then(|| reviewers_section(row, bar, &reviewers, on_action)),
         assignees.map(|assignees| {
             section(copy::REPO_PR_SECTION_ASSIGNEES, assignee_stack(&row.key, assignees))
         }),

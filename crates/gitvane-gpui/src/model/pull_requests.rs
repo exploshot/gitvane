@@ -217,6 +217,7 @@ fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
 pub struct ReviewerView {
     pub login: String,
     pub team: bool,
+    pub removable: bool,
     pub avatar: Option<AvatarSource>,
     pub state: Option<PillView>,
 }
@@ -334,6 +335,9 @@ pub enum PullRequestBarAction {
     Checkout,
     RerunChecks,
     SetMergeMenu(bool),
+    EditReviewerDraft(String),
+    AddReviewer,
+    RemoveReviewer(String),
     Confirm,
     Cancel,
 }
@@ -804,6 +808,8 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay, origin: &AvatarOrigin) -
     ReviewerView {
         login: reviewer.login.clone(),
         team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
+        removable: reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+            && matches!(reviewer.state, None | Some(PullRequestReviewerDisplayState::Requested)),
         avatar: reviewer
             .avatar_url
             .as_ref()

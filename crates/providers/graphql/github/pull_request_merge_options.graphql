@@ -1,0 +1,39 @@
+query PullRequestMergeOptions($owner: String!, $name: String!, $number: Int!) {
+  viewer { databaseId }
+  repository(owner: $owner, name: $name) {
+    databaseId
+    viewerPermission
+    autoMergeAllowed
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    pullRequest(number: $number) {
+      id
+      number
+      headRefOid
+      state
+      isDraft
+      mergeStateStatus
+      mergeable
+      isInMergeQueue
+      isMergeQueueEnabled
+      viewerCanEnableAutoMerge
+      viewerCanDisableAutoMerge
+      autoMergeRequest { mergeMethod }
+      baseRef {
+        refUpdateRule { requiresLinearHistory }
+        rules(first: 100) {
+          pageInfo { hasNextPage }
+          nodes {
+            kind: type
+            parameters {
+              __typename
+              ... on PullRequestParameters { allowedMergeMethods }
+            }
+          }
+        }
+      }
+    }
+  }
+  rateLimit { cost }
+}

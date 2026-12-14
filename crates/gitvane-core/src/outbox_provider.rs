@@ -1,7 +1,11 @@
 use providers::contract::time::{Clock, SystemClock};
+use providers::github::REVIEW_HEAD_CHANGED;
 use shared_errors::Error;
-use shared_types::outbox::{OutboxEntry, OutboxOperation, ReplayReport};
-use shared_types::provider::{ProviderRepository, ProviderReviewComment, ProviderReviewReceipt};
+use shared_types::WorkspaceReview;
+use shared_types::outbox::{OutboxEnqueue, OutboxEntry, OutboxOperation, ReplayReport};
+use shared_types::provider::{
+    ProviderRepository, ProviderReviewComment, ProviderReviewReceipt, ProviderReviewSubmit,
+};
 use shared_types::review_draft_ipc::{ReviewDraftReconciliationStatus, SubmitReviewDraftRequest};
 
 use crate::outbox_replay::{
@@ -15,6 +19,7 @@ use crate::provider_environment::ProviderEnvironment;
 use crate::provider_service::{
     ProviderService, pull_request_action_on_provider, submit_review_to_provider,
 };
+use crate::review_analysis::resolve_review_record;
 use crate::review_drafts::{ReviewProviderFuture, reconcile_review_draft_submission_impl};
 
 const MARKER_OPEN: &str = "<!-- gitvane-outbox:";
@@ -226,10 +231,12 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
                 Err(Error::Dispatch { phase, source }) => match *source {
                     Error::ProviderRefused { .. } => Ok(SendOutcome::Invalid),
                     Error::ProviderPermissionDenied { .. } => Ok(SendOutcome::Rejected),
+                    other if review_head_changed(&other) => Ok(SendOutcome::HeadChanged),
                     other => Err(Error::Dispatch { phase, source: Box::new(other) }),
                 },
                 Err(Error::ProviderRefused { .. }) => Ok(SendOutcome::Invalid),
                 Err(Error::ProviderPermissionDenied { .. }) => Ok(SendOutcome::Rejected),
+                Err(error) if review_head_changed(&error) => Ok(SendOutcome::HeadChanged),
                 outcome => outcome,
             }
         })
@@ -249,6 +256,10 @@ impl OutboxProvider for ServiceOutboxProvider<'_> {
     ) -> ReviewProviderFuture<'a, AnchorFate> {
         Box::pin(self.anchor_fate(entry))
     }
+}
+
+fn review_head_changed(error: &Error) -> bool {
+    matches!(error, Error::Validation { reason } if reason.contains(REVIEW_HEAD_CHANGED))
 }
 
 const PROVIDER_REPOSITORY_ABSENT: &str = "outbox replay found no synced provider repository";
@@ -318,3 +329,31 @@ pub async fn replay_repository_outbox(
 
 const PULL_REQUEST_NUMBER_UNREPRESENTABLE: &str =
     "stored pull request number is not representable as an unsigned number";
+
+pub async fn queue_review_submission(
+    environment: &ProviderEnvironment,
+    request: ProviderReviewSubmit,
+) -> Result<String, Error> {
+    let store = environment.store();
+    let review = WorkspaceReview {
+        connection_id: request.repository.connection_id.clone(),
+        remote_id: request.repository.remote_id.clone(),
+        full_path: request.repository.full_path.clone(),
+        number: request.number,
+    };
+    let (_, _, pull_request) =
+        resolve_review_record(&review, store, environment.provider()).await?;
+    let pull_request_id = pull_request.id.as_str().to_owned();
+    store
+        .enqueue_outbox(
+            pull_request_id.clone(),
+            OutboxEnqueue {
+                idempotency_key: store::RecordId::generate()?.as_str().to_owned(),
+                expected_head: request.expected_head.clone(),
+                operation: OutboxOperation::Review(request),
+            },
+            SystemClock.unix_seconds()?,
+        )
+        .await?;
+    Ok(pull_request_id)
+}

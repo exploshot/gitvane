@@ -1,0 +1,5 @@
+mutation DisablePullRequestAutoMerge($pullRequestId: ID!) {
+  disablePullRequestAutoMerge(input: {pullRequestId: $pullRequestId}) {
+    pullRequest { id headRefOid viewerCanDisableAutoMerge autoMergeRequest { mergeMethod } }
+  }
+}

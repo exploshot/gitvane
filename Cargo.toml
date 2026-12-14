@@ -9,6 +9,7 @@ members = [
     "crates/review-analysis",
     "crates/dependency-insights",
     "crates/team-docs",
+    "crates/test-support",
     "crates/store",
     "crates/workspace-runtime",
     "crates/agents",
@@ -38,6 +39,7 @@ futures-util = "=0.3.34"
 base64 = "=0.22.1"
 subtle = "=2.6.1"
 url = "=2.5.8"
+percent-encoding = "=2.3.2"
 openssl = "=0.10.81"
 notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }
@@ -48,6 +50,7 @@ gitvane-core = { path = "crates/gitvane-core" }
 review-analysis = { path = "crates/review-analysis" }
 dependency-insights = { path = "crates/dependency-insights" }
 team-docs = { path = "crates/team-docs" }
+test-support = { path = "crates/test-support" }
 loro = "=1.20.0"
 iroh = { version = "=1.6.0", default-features = false, features = ["tls-ring"] }
 store = { path = "crates/store" }
@@ -61,7 +64,7 @@ git2 = { version = "=0.21.0", features = ["ssh", "https"] }
 gpui = { package = "gpui-pre", version = "=0.3.11", path = "vendor/gpui-pre" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.11", path = "vendor/gpui-pre-platform", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui-base = { version = "=0.9.0", path = "vendor/gpui-base" }
-gpui-component = { version = "=0.9.0", path = "vendor/gpui-component", features = ["tree-sitter-rust", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-toml", "tree-sitter-yaml", "tree-sitter-markdown", "tree-sitter-bash", "tree-sitter-css", "tree-sitter-html", "tree-sitter-go", "tree-sitter-c", "tree-sitter-cpp"] }
+gpui-component = { version = "=0.9.0", path = "vendor/gpui-component", features = ["tree-sitter-rust", "tree-sitter-typescript", "tree-sitter-tsx", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-toml", "tree-sitter-yaml", "tree-sitter-markdown", "tree-sitter-bash", "tree-sitter-css", "tree-sitter-html", "tree-sitter-go", "tree-sitter-c", "tree-sitter-cpp", "tree-sitter-csharp"] }
 gpui-kit-assets = "=0.9.0"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

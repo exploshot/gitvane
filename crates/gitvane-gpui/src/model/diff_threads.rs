@@ -75,13 +75,13 @@ pub fn card_thread_block(id: usize, thread: &Arc<ReviewThread>, ui: &ThreadUi) -
     block(id, thread, false, theme::INLINE_THREAD_CARD_WRAP_CHARS, ui)
 }
 
-fn file_of(files: &[DiffFile], anchor: &ThreadAnchor) -> Option<usize> {
+fn file_of(files: &[Arc<DiffFile>], anchor: &ThreadAnchor) -> Option<usize> {
     files.iter().position(|file| file_path(file) == Some(anchor.path.as_str()))
 }
 
 fn spot_of(
     index: &HashMap<LineKey, usize>,
-    files: &[DiffFile],
+    files: &[Arc<DiffFile>],
     anchor: &ThreadAnchor,
 ) -> Option<Spot> {
     let file = file_of(files, anchor)?;
@@ -100,7 +100,7 @@ fn spot_of(
 
 pub fn marked_lines<'a>(
     rows: &[DiffRow],
-    files: &[DiffFile],
+    files: &[Arc<DiffFile>],
     marks: impl Iterator<Item = &'a ThreadAnchor>,
 ) -> HashSet<LineKey> {
     let index = line_index(rows);
@@ -124,7 +124,7 @@ pub fn marked_lines<'a>(
 
 fn place_threads(
     rows: &[DiffRow],
-    files: &[DiffFile],
+    files: &[Arc<DiffFile>],
     threads: &[Arc<ReviewThread>],
     ui: &ThreadUi,
 ) -> Placement {
@@ -166,7 +166,7 @@ fn push_composer(rows: &mut Vec<DiffRow>) {
 
 pub fn weave_threads(
     rows: Vec<DiffRow>,
-    files: &[DiffFile],
+    files: &[Arc<DiffFile>],
     threads: &[Arc<ReviewThread>],
     ui: &ThreadUi,
     composer: Option<&ThreadAnchor>,

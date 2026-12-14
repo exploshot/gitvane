@@ -1,6 +1,6 @@
 use gitvane_core::model_providers::{
-    allowed_login_url, automatic_login_url, cli_search_paths, cli_search_paths_without_shell,
-    login_environment, login_path_from_discovery, printed_login_url,
+    LoginOutput, allowed_login_url, automatic_login_url, classify_login_output, cli_search_paths,
+    cli_search_paths_without_shell, login_environment, login_path_from_discovery,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use shared_types::account_registry::AccountToolKind;
@@ -25,7 +25,7 @@ fn sign_in_url_allowlist_rejects_other_origins_and_credentials() {
 fn claude_printed_manual_url_is_recognized_but_not_opened() {
     let url = "https://claude.com/cai/oauth/authorize?code=true&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback";
     let output = format!("If the browser didn't open, visit: {url}\nPaste code here if prompted >");
-    assert_eq!(printed_login_url(&output).as_deref(), Some(url));
+    assert_eq!(classify_login_output(AccountToolKind::ClaudeCode, &output), LoginOutput::Untrusted);
     assert!(!automatic_login_url(AccountToolKind::ClaudeCode, url));
 }
 
@@ -142,4 +142,156 @@ fn resolved_login_program_survives_shell_discovery_failure() {
         login_path_from_discovery(Path::new("/bin/sh"), Err(Error::ModelProviderLoginFailed)),
         Err(Error::ModelProviderLoginFailed)
     ));
+}
+
+#[test]
+fn codex_accepts_only_the_exact_ipv4_loopback_callback() {
+    let accepts = |target: &str| {
+        let mut url = url::Url::parse("https://auth.openai.com/oauth/authorize").expect("url");
+        url.query_pairs_mut().append_pair("redirect_uri", target);
+        automatic_login_url(AccountToolKind::Codex, url.as_str())
+    };
+    assert!(accepts("http://127.0.0.1:1455/auth/callback"));
+    for target in [
+        "http://127.0.0.1:0/auth/callback",
+        "http://127.0.0.1.example.org:1455/auth/callback",
+        "http://127.0.0.1:1455/auth/callback?other=1",
+        "http://127.0.0.1:1455/callback",
+        "http://127.0.0.2:1455/auth/callback",
+        "http://127.1:1455/auth/callback",
+    ] {
+        assert!(!accepts(target), "{target}");
+    }
+}
+
+#[test]
+fn terminal_login_survives_the_original_process() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    const CHILD: &str = "GITVANE_TEST_LOGIN_FIXTURE";
+    if let Some(bin) = std::env::var_os(CHILD) {
+        assert_eq!(
+            gitvane_core::model_providers::resolve_cli_in(
+                "codex",
+                &cli_search_paths_without_shell()
+            ),
+            Some(Path::new(&bin).join("codex"))
+        );
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(exercise_terminal_login());
+        return;
+    }
+    let bin = tempfile::tempdir().expect("fake CLI directory");
+    let cli = bin.path().join("codex");
+    std::fs::write(&cli, "#!/bin/sh\necho https://example.invalid/manual\nexec sleep 1800\n")
+        .expect("fake CLI");
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).expect("permissions");
+    let paths = std::env::var_os("PATH").expect("path");
+    let path = std::env::join_paths(
+        std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&paths)),
+    )
+    .expect("fixture path");
+    let result = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "terminal_login_survives_the_original_process"])
+        .env(CHILD, bin.path())
+        .env("PATH", path)
+        .status()
+        .expect("fixture");
+    assert!(result.success());
+}
+
+async fn exercise_terminal_login() {
+    use gitvane_core::model_providers::{
+        ModelProviderLoginPhase as Phase, begin_login, cancel_login, poll_login,
+    };
+    use std::sync::Arc;
+    use tokio::time::{Duration, sleep, timeout};
+    let root = tempfile::tempdir().expect("store root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let profiles = root.path().join("profiles");
+    for expected in [Phase::SignedIn, Phase::Cancelled, Phase::Failed] {
+        let status = begin_login(Arc::clone(&store), &profiles, AccountToolKind::Codex, None)
+            .await
+            .expect("begin");
+        let id = status.account_id.expect("account");
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let current = poll_login(&id).expect("poll");
+                assert_eq!(current.phase, Phase::Running);
+                if current.terminal_fallback {
+                    break;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("terminal fallback");
+        let file = profiles.join(format!("account-{id}")).join("auth.json");
+        let bytes = br#"{"tokens":{"access_token":"fixture"}}"#;
+        std::fs::write(&file, bytes).expect("terminal writes credentials");
+        if expected == Phase::Cancelled {
+            cancel_login(&id).expect("cancel");
+        }
+        if expected == Phase::Failed {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(901)).await;
+            tokio::time::resume();
+        }
+        let phase = timeout(Duration::from_secs(10), async {
+            loop {
+                let current = poll_login(&id).expect("poll");
+                if current.phase != Phase::Running {
+                    break current.phase;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("completion");
+        assert_eq!(phase, expected);
+        assert_eq!(std::fs::read(file).expect("preserved credentials"), bytes);
+        let (registry, _) = store.load_configured_account_registry_revision().expect("accounts");
+        assert!(registry.accounts().iter().any(|a| a.id.as_str() == id));
+    }
+}
+
+#[test]
+fn codex_loopback_login_server_line_does_not_force_terminal_fallback() {
+    let url = "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback";
+    let output = format!("Starting local login server on http://localhost:1455.\nOpen {url}\n");
+    assert_eq!(
+        classify_login_output(AccountToolKind::Codex, &output),
+        LoginOutput::Open(url.to_owned())
+    );
+    assert_eq!(
+        classify_login_output(
+            AccountToolKind::Codex,
+            "Starting local login server on http://localhost:1455.\n"
+        ),
+        LoginOutput::Pending
+    );
+    assert_eq!(
+        classify_login_output(AccountToolKind::Codex, "visit https://evil.example/x"),
+        LoginOutput::Untrusted
+    );
+}
+
+#[test]
+fn codex_login_stamp_rejects_unreadable_tokens_and_foreign_profiles() {
+    let root = tempfile::tempdir().expect("root");
+    let profile = root.path().join("account-1");
+    std::fs::create_dir(&profile).expect("profile");
+    let stamp = |profile: &Path| agents::codex_login_stamp(root.path(), profile);
+    assert!(stamp(&profile).expect("absent").is_none());
+    std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":7}}"#).expect("write");
+    assert!(stamp(&profile).is_err());
+    std::fs::write(profile.join("auth.json"), b"{").expect("write");
+    assert!(stamp(&profile).is_err());
+    std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":"t"}}"#)
+        .expect("write");
+    assert!(stamp(&profile).expect("stamp").is_some());
+    assert!(stamp(root.path()).is_err());
 }

@@ -24,6 +24,7 @@ fn card(slot: usize, node: &MapNode, selected: bool, rect: Rect, scale: f32) -> 
         state: node.state,
         scale,
         label_lines: theme::MULTIPLAN_LABEL_LINES,
+        compact: false,
     })
 }
 
@@ -51,7 +52,7 @@ pub fn agent_map(
                 cards,
                 &session.bounds,
                 on_canvas,
-                LayerFocus { fit_width: false, chain: None },
+                LayerFocus { fit_width: false, reset_zoom: false, chain: None },
             ),
             on_canvas,
         )

@@ -31,6 +31,7 @@ pub(super) struct InlineFlow {
     id: ElementId,
     items: Vec<InlineFlowItem>,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+    image_click: Option<Arc<super::text_view::ImageClickFn>>,
     /// The block editor leaf this flow renders (design D3): its fragments
     /// and atoms are reported to the editor sink as pieces.
     editor_key: Option<u64>,
@@ -68,7 +69,6 @@ pub(super) enum InlineFlowItem {
     Image {
         source: ImageSource,
         link: Option<LinkMark>,
-        title: String,
         width: Option<DefiniteLength>,
         height: Option<DefiniteLength>,
     },
@@ -278,11 +278,13 @@ impl InlineFlow {
         id: impl Into<ElementId>,
         items: Vec<InlineFlowItem>,
         link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+        image_click: Option<Arc<super::text_view::ImageClickFn>>,
     ) -> Self {
         Self {
             id: id.into(),
             items,
             link_click_handler,
+            image_click,
             editor_key: None,
         }
     }
@@ -295,48 +297,45 @@ impl InlineFlow {
         self
     }
 
-    fn image_element(
+    pub(super) fn image_element(
         ix: usize,
         source: &ImageSource,
         link: &Option<LinkMark>,
-        _title: &str,
-        size: Size<Pixels>,
         link_click_handler: Option<Arc<LinkClickHandlerFn>>,
-    ) -> AnyElement {
-        img(source.clone())
+        image_click: Option<Arc<super::text_view::ImageClickFn>>,
+    ) -> gpui::Stateful<gpui::Img> {
+        let mut element = img(source.clone())
             .id(ix)
             .object_fit(ObjectFit::Contain)
-            .max_w(relative(1.))
-            .w(size.width)
-            .h(size.height)
-            .when_some(link.clone(), |this, link| {
-                let aux_link = link.clone();
-                let aux_link_click_handler = link_click_handler.clone();
-                this.cursor_pointer()
-                    .on_click(move |event, window, cx| {
-                        crate::TextSelection::end(window, cx);
-                        cx.stop_propagation();
-                        handle_link_click(
-                            &link_click_handler,
-                            link.url.clone(),
-                            event.clone(),
-                            window,
-                            cx,
-                        );
-                    })
-                    .on_aux_click(move |event, window, cx| {
-                        crate::TextSelection::end(window, cx);
-                        cx.stop_propagation();
-                        handle_link_click(
-                            &aux_link_click_handler,
-                            aux_link.url.clone(),
-                            event.clone(),
-                            window,
-                            cx,
-                        );
-                    })
+            .max_w(relative(1.));
+        if let Some(handler) = image_click {
+            let source = source.clone();
+            element = element.cursor_pointer().on_click(move |_, window, cx| {
+                crate::TextSelection::end(window, cx);
+                cx.stop_propagation();
+                handler(source.clone(), window, cx);
+            });
+        } else if let Some(link) = link.clone() {
+            let handler = link_click_handler.clone();
+            element = element.cursor_pointer().on_click(move |event, window, cx| {
+                crate::TextSelection::end(window, cx);
+                cx.stop_propagation();
+                handle_link_click(&handler, link.url.clone(), event.clone(), window, cx);
+            });
+        }
+        element.when_some(link.clone(), |this, link| {
+            this.on_aux_click(move |event, window, cx| {
+                crate::TextSelection::end(window, cx);
+                cx.stop_propagation();
+                handle_link_click(
+                    &link_click_handler,
+                    link.url.clone(),
+                    event.clone(),
+                    window,
+                    cx,
+                );
             })
-            .into_any_element()
+        })
     }
 }
 
@@ -729,13 +728,7 @@ impl Element for InlineFlow {
                     origin,
                     size: fragment_size,
                 } => {
-                    let InlineFlowItem::Image {
-                        source,
-                        link,
-                        title,
-                        ..
-                    } = &self.items[*item_ix]
-                    else {
+                    let InlineFlowItem::Image { source, link, .. } = &self.items[*item_ix] else {
                         continue;
                     };
                     let (origin, fragment_size) = (*origin, *fragment_size);
@@ -745,10 +738,12 @@ impl Element for InlineFlow {
                         elements.len(),
                         source,
                         link,
-                        title.as_str(),
-                        fragment_size,
                         self.link_click_handler.clone(),
-                    );
+                        self.image_click.clone(),
+                    )
+                    .w(fragment_size.width)
+                    .h(fragment_size.height)
+                    .into_any_element();
                     element.prepaint_as_root(
                         bounds.origin + origin,
                         size(

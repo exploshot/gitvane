@@ -22,10 +22,19 @@ class WorkflowRunnerTests(unittest.TestCase):
 
     def test_macbook_engine_jobs_share_concurrency_group(self):
         path = WORKFLOWS / 'verify.yml'
+        for name, prefix in [('verify.yml', 'ngg-ci'), ('guest-image.yml', 'ngg-guest-image')]:
+            workflow = yaml.safe_load((WORKFLOWS / name).read_text())
+            self.assertEqual(workflow['concurrency'], {
+                'group': prefix + '-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}',
+                'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+            })
+        bundles = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
+        self.assertEqual(bundles['jobs']['bundle']['concurrency'], {
+            'group': '${{ matrix.engine_group }}', 'cancel-in-progress': False, 'queue': 'max'})
         jobs = yaml.safe_load(path.read_text())['jobs']
         self.assertEqual(list(jobs), ['verify'])
         self.assertEqual(jobs['verify']['concurrency'], {
-            'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False})
+            'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False, 'queue': 'max'})
         self.assertEqual(jobs['verify']['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
                          'tcp://internal-host.example:1235')
 

@@ -4,6 +4,7 @@ use serde_json::Value;
 use shared_errors::{Error, Result};
 
 use super::dto::{ChangeRequest, WriteOutcome};
+use crate::github::REVIEW_HEAD_CHANGED;
 use crate::wire;
 
 const DESCRIPTION_READBACK_MISMATCH: &str =
@@ -14,7 +15,6 @@ const DESCRIPTION_BODY_STALE: &str =
     "the description changed since it was last read: refresh before writing";
 const DESCRIPTION_BODY_FIELD: &str = "body";
 const EXPECTED_HEAD_FIELD: &str = "expected_head";
-const REVIEW_HEAD_CHANGED: &str = "review head changed";
 
 // see NGG-378: shared by GitLab's PUT-based description update.
 pub(crate) fn validate_outgoing_description(body: &str) -> Result<String> {

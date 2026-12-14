@@ -105,7 +105,7 @@ impl TrackerService {
                 let cached = previous.as_ref().map_or(&[][..], |view| view.issues.as_slice());
                 let limit = requested
                     .or_else(|| previous.as_ref().map(|view| view.window.limit))
-                    .map_or(DEFAULT_ISSUE_LIMIT, |limit| limit);
+                    .unwrap_or(DEFAULT_ISSUE_LIMIT);
                 let (issues, has_more) = client.triage_window(&jql, cached, limit).await?;
                 Ok(vec![
                     jira_triage::sync_window(

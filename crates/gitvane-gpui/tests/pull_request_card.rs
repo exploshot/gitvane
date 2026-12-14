@@ -6,12 +6,13 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests, HiddenByFilter,
     dashboard_default_filter,
 };
-use gitvane_gpui::atoms::BadgeTone;
+use gitvane_gpui::atoms::{BadgeTone, pull_request_state_visual};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestCardState, PullRequestRowView, SavedField, SavedPullRequests, filter_label,
     is_browsable, notice_text, pull_request_notices, updated_ago,
 };
+use gitvane_gpui::theme;
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxRow, PrInboxStateCounts};
@@ -109,9 +110,12 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
         needs_initial_sweep: false,
         hidden_by_filter: HiddenByFilter::NotFiltered,
     };
-    let PullRequestCardState::Ready(view) =
-        PullRequestCardState::from_pull_requests(&source, DashboardPullRequestFilter::All, NOW)
-    else {
+    let PullRequestCardState::Ready(view) = PullRequestCardState::from_pull_requests(
+        &source,
+        DashboardPullRequestFilter::All,
+        &HashMap::new(),
+        NOW,
+    ) else {
         panic!("card must be ready when accounts exist");
     };
     assert_eq!(view.groups.len(), 1);
@@ -181,6 +185,7 @@ fn card_is_hidden_without_provider_accounts() {
     let state = PullRequestCardState::from_pull_requests(
         &pull_requests(false),
         DashboardPullRequestFilter::All,
+        &HashMap::new(),
         NOW,
     );
     assert_eq!(state, PullRequestCardState::Hidden);
@@ -200,7 +205,7 @@ fn filters_select_the_matching_groups() {
     assert_eq!(cases.len(), DashboardPullRequestFilter::ORDERED.len());
     for (filter, buckets) in cases {
         let PullRequestCardState::Ready(view) =
-            PullRequestCardState::from_pull_requests(&source, filter, NOW)
+            PullRequestCardState::from_pull_requests(&source, filter, &HashMap::new(), NOW)
         else {
             panic!("card must be ready when accounts exist");
         };
@@ -290,6 +295,7 @@ fn group_views_carry_notices_and_empty_lines() {
     let PullRequestCardState::Ready(view) = PullRequestCardState::from_pull_requests(
         &pull_requests(true),
         DashboardPullRequestFilter::All,
+        &HashMap::new(),
         NOW,
     ) else {
         panic!("card must be ready when accounts exist");
@@ -325,4 +331,16 @@ fn saved_view_save_requires_a_preview_of_the_current_conditions() {
     saved.set_text(SavedField::ClauseValue(0), "other".to_owned()).unwrap();
     assert_eq!(saved.editor().unwrap().current_preview(), None);
     assert!(saved.view_input().is_err());
+}
+
+#[test]
+fn draft_dashboard_row_uses_the_muted_state_icon() {
+    let account = DashboardPullRequestAccount::Connected {
+        login: LOGIN.to_owned(),
+        web_url: WEB_URL.to_owned(),
+    };
+    let view = row_view_of(row(account, true, None, None), true);
+    let state = view.detail.state.as_ref().expect("state");
+    let (_, color) = pull_request_state_visual(state, view.detail.draft);
+    assert_eq!(color, theme::palette().text_muted);
 }

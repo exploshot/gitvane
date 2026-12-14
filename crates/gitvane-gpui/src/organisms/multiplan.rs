@@ -18,16 +18,17 @@ use crate::element_ids::{
     MULTIPLAN_DELETE_CONFIRMATION, MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR,
     MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
     MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX,
-    MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NODE_PREFIX,
-    MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID,
-    MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR,
-    MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID,
-    MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID,
-    MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX,
-    MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR,
-    MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID,
-    MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID,
-    MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
+    MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX,
+    MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID,
+    MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID,
+    MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR,
+    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
+    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID,
+    MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID,
+    MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID,
+    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID,
+    MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
@@ -253,17 +254,12 @@ fn graph_node(
 ) -> Div {
     let palette = theme::palette();
     let next = node.next && detail == DetailLevel::Mid;
-    let (label, meta) = match detail {
-        DetailLevel::Far => (String::new(), String::new()),
-        DetailLevel::Mid | DetailLevel::Near => {
-            (node.row.title.clone(), node.row.repository.name.clone())
-        }
-    };
+    let far = detail == DetailLevel::Far;
     flow_node_card(&FlowNodeCard {
         selector: prefixed_id(MULTIPLAN_NODE_PREFIX, &node.row.id),
         kind: &node.row.key,
-        label: &label,
-        meta,
+        label: &node.row.title,
+        meta: node.row.repository.name.clone(),
         accent: if node.on_path {
             palette.accent
         } else if next {
@@ -274,11 +270,16 @@ fn graph_node(
         bar: node.on_path || next,
         rect,
         selected: focused,
-        state: (detail == DetailLevel::Near)
+        state: (detail != DetailLevel::Mid)
             .then(|| node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())))
             .flatten(),
-        scale,
-        label_lines: theme::MULTIPLAN_LABEL_LINES,
+        scale: if far { scale.max(theme::MULTIPLAN_FAR_TEXT_SCALE) } else { scale },
+        label_lines: if far {
+            theme::MULTIPLAN_FAR_LABEL_LINES
+        } else {
+            theme::MULTIPLAN_LABEL_LINES
+        },
+        compact: far,
     })
     .opacity(opacity)
 }
@@ -344,7 +345,7 @@ fn dependencies(
         cards,
         bounds,
         on_canvas,
-        LayerFocus { fit_width: false, chain: chain.as_ref() },
+        LayerFocus { fit_width: false, reset_zoom: true, chain: chain.as_ref() },
     )
     .child(legend(view.path_line.as_deref()));
     div()
@@ -659,28 +660,34 @@ fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>
                     copy::MULTIPLAN_NO_MATCH
                 })
             }))
-            .children(rows.iter().map(|(pr, repository)| {
-                inline_row()
-                    .id(prefixed_id(MULTIPLAN_NEARBY_ROW_PREFIX, &pr.id))
-                    .child(toggle(
-                        prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
-                        tab.nearby_checked(&pr.id),
-                        press_if(
-                            !tab.busy(),
-                            tap(on, MultiplanAction::ToggleNearby(pr.id.clone())),
-                        ),
-                    ))
-                    .child(meta_text(pr.key.clone()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(SharedString::from(pr.title.clone())),
-                    )
-                    .child(meta_text(repository.name.clone()).flex_none())
-                    .when_some(repository.path.clone(), |row, path| row.hint(path))
-            }))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .max_h(px(theme::MULTIPLAN_NEARBY_MAX_HEIGHT_PX))
+                    .scroll_y(MULTIPLAN_NEARBY_LIST_ID)
+                    .children(rows.iter().map(|(pr, repository)| {
+                        inline_row()
+                            .id(prefixed_id(MULTIPLAN_NEARBY_ROW_PREFIX, &pr.id))
+                            .child(toggle(
+                                prefixed_id(MULTIPLAN_ADD_PREFIX, &pr.id),
+                                tab.nearby_checked(&pr.id),
+                                press_if(
+                                    !tab.busy(),
+                                    tap(on, MultiplanAction::ToggleNearby(pr.id.clone())),
+                                ),
+                            ))
+                            .child(meta_text(pr.key.clone()))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(SharedString::from(pr.title.clone())),
+                            )
+                            .child(meta_text(repository.name.clone()).flex_none())
+                            .when_some(repository.path.clone(), |row, path| row.hint(path))
+                    })),
+            )
             .child(button(
                 ButtonKind::Secondary,
                 MULTIPLAN_ADD_SELECTED_ID,

@@ -1065,6 +1065,7 @@ impl RepositoryView {
                     full_path: repo.full_path.clone(),
                     web_url: Some(repo.web_url.clone()),
                     can_write: Some(repo.can_write),
+                    provider_kind: Some(links.kind),
                     number,
                     title: title.to_owned(),
                     reference_urls: Some(Arc::new(
@@ -1080,6 +1081,8 @@ impl RepositoryView {
                     state: None,
                     summary: None,
                     stack_designation: None,
+                    source: None,
+                    list: None,
                 };
                 prs = prs.child(secondary_button(
                     ("triage-pr", number),

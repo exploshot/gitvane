@@ -48,6 +48,7 @@ use shared_types::{
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 use workspace_runtime::settings_document::{
     SettingChange, SettingDisplay, SettingEdit, SettingValue,
 };
@@ -163,6 +164,9 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     .with_cache(Arc::clone(&cache))
     .with_agent_status_loader(Arc::new(|_, _| {
         Box::pin(async { Ok(agent_status(Some(true), Some(false), true)) })
+    }))
+    .with_snapshot_usage_loader(Arc::new(|_, _| {
+        Box::pin(async { Ok(PullRequestSnapshotUsage { store_bytes: 0, sandbox_bytes: None }) })
     }));
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
@@ -1151,6 +1155,7 @@ fn model_account(id: &str, lane: ModelProviderLane, cap: usize) -> ModelProvider
         cooling: None,
         availability: ModelProviderAvailability::SignedOut,
         login_command: None,
+        login_email: shared_types::account_registry::LoginEmail::Absent,
     }
 }
 
@@ -1199,6 +1204,43 @@ fn a_running_sign_in_offers_cancel_and_hides_connect() {
     assert!(
         labels(&rows[MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS]).contains(&copy::MODEL_ACTION_CANCEL)
     );
+}
+
+#[test]
+fn terminal_fallback_offers_the_active_profile_command_and_cancel_while_busy() {
+    let mut snapshot = model_snapshot(true, true);
+    let account = MODEL_ACCOUNT_IDS[0].to_owned();
+    let command = "CODEX_HOME='/path with spaces' codex login";
+    snapshot.accounts[0].login_command = Some(command.to_owned());
+    let tool = AccountToolKind::Codex;
+    let login = gitvane_gpui::model::ModelLogin {
+        account_id: account.clone(),
+        tool,
+        connecting: true,
+        terminal_fallback: true,
+    };
+    let mut busy = ModelBusy::default();
+    let sign_in = ManagedCommand::SignInModel { account: account.clone(), tool };
+    busy.begin(&sign_in);
+    busy.begin(&ManagedCommand::ConnectModel(tool));
+    assert!(busy.blocks(&sign_in));
+    let rows = model_provider_rows(&snapshot, &[login]).expect("rows");
+    let tile = &rows[1];
+    let profile = &rows[MODEL_TILE_ROWS + MODEL_CAPACITY_ROWS];
+    assert!(
+        matches!(&tile.detail, ManagedDetail::Text(text) if text.contains(copy::MODEL_TERMINAL_WAITING))
+    );
+    assert!(matches!(&profile.detail, ManagedDetail::Text(text) if text.contains(command)));
+    for row in [tile, profile] {
+        assert!(!row.menu);
+        assert_eq!(labels(row), vec![copy::MODEL_ACTION_COPY_LOGIN, copy::MODEL_ACTION_CANCEL]);
+        assert_eq!(row.actions[0].command, ManagedCommand::CopyText(command.to_owned()));
+        assert_eq!(row.actions[1].command, ManagedCommand::CancelModelLogin(account.clone()));
+        for action in &row.actions {
+            assert!(action.unavailable.is_none());
+            assert!(!busy.blocks(&action.command));
+        }
+    }
 }
 
 #[gpui::test]
@@ -1309,8 +1351,8 @@ fn the_feedback_email_survives_a_store_restart() {
     form.remember_email(settings.feedback.last_email).expect("remembered");
     assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
     form.clear_draft();
-    assert!(form.anonymous());
-    assert_eq!(identified_text(&mut form), REMEMBERED_EMAIL);
+    assert!(!form.anonymous());
+    assert_eq!(form.text(FeedbackField::Email), REMEMBERED_EMAIL);
 }
 
 #[test]
@@ -1338,4 +1380,23 @@ fn an_oversized_remembered_feedback_email_is_refused_not_dropped() {
         form.remember_email("a".repeat(providers::feedback::FEEDBACK_MAX_EMAIL_BYTES + 1));
     assert!(refused.is_err());
     assert!(!form.has_remembered_email());
+}
+
+#[test]
+fn the_anonymous_choice_survives_a_restart_and_a_sent_draft() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("state");
+    {
+        let store = store::open_app_sql_store(&data_dir).expect("store");
+        workspace_runtime::operational_settings::remember_feedback_identified(&store, true)
+            .expect("saved");
+    }
+    let reopened = store::open_app_sql_store(&data_dir).expect("reopened store");
+    let settings =
+        workspace_runtime::operational_settings::app_settings(&reopened).expect("settings");
+    let mut form = FeedbackForm::default();
+    form.set_anonymous(!settings.feedback.identified);
+    assert!(!form.anonymous());
+    form.clear_draft();
+    assert!(!form.anonymous());
 }

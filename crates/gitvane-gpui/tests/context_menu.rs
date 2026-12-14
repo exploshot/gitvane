@@ -118,11 +118,14 @@ fn tipped_context() -> BranchContext {
             reference_urls: None,
             avatar_origin: AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
             can_write: None,
+            provider_kind: None,
             number: 7,
             title: "Feature".to_owned(),
             state: None,
             summary: None,
             stack_designation: None,
+            source: None,
+            list: None,
         })),
         ..context
     }

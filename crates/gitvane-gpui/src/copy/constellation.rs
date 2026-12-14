@@ -24,6 +24,7 @@ pub const CONSTELLATION_LOAD_FAILED: &str = "Could not load the review analysis"
 pub const REVIEW_MODE_FILES: &str = "Files";
 pub const REVIEW_MODE_CONSTELLATION: &str = "Constellation";
 pub const CONSTELLATION_FIT: &str = "Fit to content";
+pub const CANVAS_ZOOM_RESET: &str = "Reset zoom to 100%";
 pub const CONSTELLATION_FIT_WIDTH: &str = "Fit";
 pub const CONSTELLATION_FIT_WIDTH_HINT: &str = "Fit the open stack to the canvas width";
 pub const CONSTELLATION_PREVIOUS: &str = "Previous node";

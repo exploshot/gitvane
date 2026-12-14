@@ -9,8 +9,19 @@ pub(super) const PATH_SEPARATOR: &str = "/";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailRow {
-    File { index: usize, depth: usize, label: SharedString },
-    Directory { path: String, label: SharedString, depth: usize, files: usize, collapsed: bool },
+    File {
+        index: usize,
+        depth: usize,
+        label: SharedString,
+    },
+    Directory {
+        path: String,
+        label: SharedString,
+        depth: usize,
+        files: usize,
+        reviewed: usize,
+        collapsed: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,11 +78,17 @@ fn sole_directory(node: &Node) -> Option<(&String, &Node)> {
     }
 }
 
+fn reviewed_count(node: &Node, seen: &impl Fn(usize) -> bool) -> usize {
+    node.files.iter().filter(|(_, index)| seen(*index)).count()
+        + node.directories.values().map(|child| reviewed_count(child, seen)).sum::<usize>()
+}
+
 fn emit(
     node: &Node,
     prefix: &str,
     depth: usize,
-    collapsed: &HashSet<String>,
+    folded: &HashSet<String>,
+    seen: &impl Fn(usize) -> bool,
     rows: &mut Vec<DetailRow>,
 ) {
     for (name, child) in &node.directories {
@@ -83,16 +100,17 @@ fn emit(
             path = join(&path, next_name);
             current = next;
         }
-        let is_collapsed = collapsed.contains(&path);
+        let is_collapsed = folded.contains(&path);
         rows.push(DetailRow::Directory {
             path: path.clone(),
             label: SharedString::from(label),
             depth,
             files: current.count,
+            reviewed: reviewed_count(current, seen),
             collapsed: is_collapsed,
         });
         if !is_collapsed {
-            emit(current, &path, depth + 1, collapsed, rows);
+            emit(current, &path, depth + 1, folded, seen, rows);
         }
     }
     let mut files: Vec<&(String, usize)> = node.files.iter().collect();
@@ -104,13 +122,28 @@ fn emit(
     }));
 }
 
-pub fn tree_rows(paths: &[TreePath], collapsed: &HashSet<String>) -> Vec<DetailRow> {
-    let mut root = Node::default();
-    for (index, path) in paths.iter().enumerate() {
-        let segments: Vec<&str> = path.directories.iter().map(String::as_str).collect();
-        insert(&mut root, &segments, path.name.clone(), index);
+#[derive(Default)]
+pub struct FileTree {
+    root: Node,
+}
+
+impl FileTree {
+    pub fn extend(&mut self, paths: &[TreePath], first_index: usize) {
+        for (offset, path) in paths.iter().enumerate() {
+            let segments: Vec<&str> = path.directories.iter().map(String::as_str).collect();
+            insert(&mut self.root, &segments, path.name.clone(), first_index + offset);
+        }
     }
-    let mut rows = Vec::new();
-    emit(&root, "", 0, collapsed, &mut rows);
-    rows
+
+    pub fn rows(&self, folded: &HashSet<String>, seen: impl Fn(usize) -> bool) -> Vec<DetailRow> {
+        let mut rows = Vec::new();
+        emit(&self.root, "", 0, folded, &seen, &mut rows);
+        rows
+    }
+}
+
+pub fn tree_rows(paths: &[TreePath], folded: &HashSet<String>) -> Vec<DetailRow> {
+    let mut tree = FileTree::default();
+    tree.extend(paths, 0);
+    tree.rows(folded, |_| false)
 }

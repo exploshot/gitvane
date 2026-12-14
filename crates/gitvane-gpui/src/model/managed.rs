@@ -7,7 +7,7 @@ use gitvane_core::model_providers::{
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
+use shared_types::account_registry::{AccountCredentialReference, AccountToolKind, LoginEmail};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
@@ -17,6 +17,7 @@ use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
 };
 use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -269,7 +270,7 @@ pub struct ManagedRow {
     pub provider: Option<ProviderKind>,
     pub menu: bool,
     pub tracker: bool,
-    pub failure: Option<String>,
+    pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
 }
@@ -437,6 +438,31 @@ fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> boo
     }
 }
 
+fn copy_login_action(account: &ModelProviderAccount) -> Option<ManagedAction> {
+    if !matches!(account.lane, ModelProviderLane::Subscription) {
+        return None;
+    }
+    let command = account.login_command.as_ref()?;
+    Some(action(copy::MODEL_ACTION_COPY_LOGIN, ManagedCommand::CopyText(command.clone())))
+}
+
+fn login_actions(snapshot: &ModelProviderSnapshot, login: &ModelLogin) -> Vec<ManagedAction> {
+    let mut actions = Vec::new();
+    if login.terminal_fallback
+        && let Some(account) = snapshot
+            .accounts
+            .iter()
+            .find(|account| account.id == login.account_id && account.tool == login.tool)
+    {
+        actions.extend(copy_login_action(account));
+    }
+    actions.push(action(
+        copy::MODEL_ACTION_CANCEL,
+        ManagedCommand::CancelModelLogin(login.account_id.clone()),
+    ));
+    actions
+}
+
 fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile) -> ManagedRow {
     let name = copy::tool_name(tile.tool);
     let connecting = logins.iter().find(|login| login.connecting);
@@ -449,11 +475,13 @@ fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile
             )],
         ),
         (true, Some(login)) if login.tool == tile.tool => (
-            copy::MODEL_WAITING.to_owned(),
-            vec![action(
-                copy::MODEL_ACTION_CANCEL,
-                ManagedCommand::CancelModelLogin(login.account_id.clone()),
-            )],
+            if login.terminal_fallback {
+                copy::MODEL_TERMINAL_WAITING
+            } else {
+                copy::MODEL_WAITING
+            }
+            .to_owned(),
+            login_actions(snapshot, login),
         ),
         (true, Some(_)) => (copy::MODEL_CLI_FOUND.to_owned(), Vec::new()),
         (true, None) => (
@@ -537,10 +565,7 @@ fn account_actions(
     login: Option<&ModelLogin>,
 ) -> Vec<ManagedAction> {
     if let Some(login) = login {
-        return vec![action(
-            copy::MODEL_ACTION_CANCEL,
-            ManagedCommand::CancelModelLogin(login.account_id.clone()),
-        )];
+        return login_actions(snapshot, login);
     }
     let revision = snapshot.revision.clone();
     let id = account.id.clone();
@@ -569,10 +594,7 @@ fn account_actions(
         }
         actions.push(build(copy::MODEL_ACTION_SIGN_IN_AGAIN));
     }
-    if let (true, Some(command)) = (subscription, &account.login_command) {
-        actions
-            .push(action(copy::MODEL_ACTION_COPY_LOGIN, ManagedCommand::CopyText(command.clone())));
-    }
+    actions.extend(copy_login_action(account));
     actions.push(action(
         copy::MODEL_ACTION_RENAME,
         ManagedCommand::BeginRenameModel {
@@ -643,6 +665,14 @@ fn account_row(
         model_status(snapshot, account, login.is_some())?,
         copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
+    let mut failure = None;
+    match &account.login_email {
+        LoginEmail::Known(email) => fields.push(email.clone()),
+        LoginEmail::Unreadable => {
+            failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
+        }
+        LoginEmail::Absent => {}
+    }
     if let (Some(login), Some(command)) = (login, &account.login_command)
         && login.terminal_fallback
     {
@@ -650,6 +680,7 @@ fn account_row(
     }
     Ok(ManagedRow {
         menu: login.is_none(),
+        failure,
         ..row(
             &account.id,
             &account.label,
@@ -830,6 +861,15 @@ pub fn cli_gate(
         (None, _) => None,
     };
     CliGate { enabled: installed == Some(true), status: label }
+}
+
+pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> {
+    vec![row(
+        copy::SNAPSHOT_USAGE_ID,
+        copy::SNAPSHOT_USAGE_TITLE,
+        copy::snapshot_usage_detail(usage),
+        Vec::new(),
+    )]
 }
 
 pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {

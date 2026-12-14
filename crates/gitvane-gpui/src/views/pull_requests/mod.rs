@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,6 +8,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
+use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
@@ -15,6 +17,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
+use shared_types::ViewerTeams;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
@@ -33,8 +36,8 @@ use crate::messages::{
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
     MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
-    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestNotice,
+    PrListQuery, PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
     SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
@@ -53,7 +56,9 @@ use crate::organisms::{
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
-use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
+use crate::views::{
+    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+};
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
@@ -128,6 +133,7 @@ fn load_failure_key() -> MessageKey {
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
+    list_keys: PullRequestKeys,
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     inbox_filter: PrInboxFilter,
@@ -137,6 +143,7 @@ pub struct PullRequestPanel {
     state_filter: PullRequestStateFilter,
     focus: FocusHandle,
     pull_requests: Option<DashboardPullRequests>,
+    viewer_teams: HashMap<String, ViewerTeams>,
     now_seconds: i64,
     filter: DashboardPullRequestFilter,
     state: PullRequestCardState,
@@ -190,6 +197,7 @@ impl PullRequestPanel {
             state_filter: PullRequestStateFilter::default(),
             focus: cx.focus_handle(),
             pull_requests: None,
+            viewer_teams: HashMap::new(),
             now_seconds: 0,
             filter: DashboardPullRequestFilter::default(),
             state: PullRequestCardState::Loading,
@@ -205,6 +213,7 @@ impl PullRequestPanel {
             graph_focus: cx.focus_handle(),
             multiplan_generation: 0,
             review_open_generation: 0,
+            list_keys: PullRequestKeys::default(),
             query: String::new(),
             search: None,
             nearby_search: None,
@@ -312,6 +321,7 @@ impl PullRequestPanel {
             self.state = PullRequestCardState::from_pull_requests(
                 pull_requests,
                 self.filter,
+                &self.viewer_teams,
                 self.now_seconds,
             )
             .with_sort(self.sort)
@@ -325,6 +335,7 @@ impl PullRequestPanel {
         self.leave_multiplan();
         self.local_selected = false;
         self.rebuild();
+        self.refresh_merge_options(cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -364,24 +375,31 @@ impl PullRequestPanel {
         let key = MessageKey { group: refresh_group(&account, repository.as_deref()), kind, code };
         self.messages.update(cx, |messages, cx| {
             if let Some(code) = key.code.as_deref() {
-                messages.dismiss_group_except(&key.group, code, cx);
+                messages.dismiss_group_except(&key.group, &[code], cx);
             }
             messages.push_keyed(key, summary, Some(detail), cx)
         });
     }
 
     fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {
+        let Some(query_state) = self.state_filter.query_state() else {
+            let unsupported = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
+            self.report_error(copy::PR_LOAD_FAILED, &unsupported, cx);
+            return;
+        };
         self.generation += 1;
         self.sweep_pending |= sweep_when_needed;
         let generation = self.generation;
-        let loading = self.runtime.load(self.inbox_filter.clone(), self.state_filter.query_state());
+        let loading = self.runtime.load(self.inbox_filter.clone(), query_state);
+        let teams = self.runtime.viewer_teams();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
+            let teams = teams.await;
             let Some(panel) = this.upgrade() else {
                 return;
             };
             let needs_sweep =
-                panel.update(cx, |panel, cx| panel.finish_reload(generation, outcome, cx));
+                panel.update(cx, |panel, cx| panel.finish_reload(generation, outcome, teams, cx));
             if needs_sweep {
                 panel.update(cx, |panel, cx| panel.sweep(cx));
             }
@@ -393,10 +411,21 @@ impl PullRequestPanel {
         &mut self,
         generation: u64,
         outcome: Result<(DashboardPullRequests, i64)>,
+        teams: Result<Vec<ConnectionViewerTeams>>,
         cx: &mut Context<Self>,
     ) -> bool {
         if generation != self.generation {
             return false;
+        }
+        match teams {
+            Ok(stored) => {
+                self.viewer_teams =
+                    stored.into_iter().map(|record| (record.connection_id, record.teams)).collect();
+            }
+            Err(error) => {
+                self.viewer_teams.clear();
+                self.report_error(copy::REPO_PR_TEAMS_UNAVAILABLE, &error, cx);
+            }
         }
         let sweep_requested = std::mem::take(&mut self.sweep_pending);
         match outcome {
@@ -463,6 +492,7 @@ impl PullRequestPanel {
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();
+        self.refresh_merge_options(cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -618,25 +648,46 @@ impl PullRequestPanel {
         }
     }
 
+    fn row_refs(&self) -> impl Iterator<Item = &PullRequestRowView> {
+        let card = match &self.state {
+            PullRequestCardState::Ready(card) => Some(card),
+            _ => None,
+        };
+        card.into_iter().flat_map(|card| card.groups.iter()).flat_map(|group| group.rows.iter())
+    }
+
     pub fn rows(&self) -> Vec<PullRequestRowView> {
-        match &self.state {
-            PullRequestCardState::Ready(card) => {
-                card.groups.iter().flat_map(|group| group.rows.iter().cloned()).collect()
-            }
-            _ => Vec::new(),
-        }
+        self.row_refs().cloned().collect()
     }
 
     pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
-        cx.emit(ReviewRequested(ReviewTarget::from_row(row)));
+        self.request_review(ReviewTarget::from_row(row), cx);
+    }
+
+    fn request_review(&mut self, target: ReviewTarget, cx: &mut Context<Self>) {
+        cx.emit(ReviewRequested(target.in_list(self.row_refs())));
     }
 
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
+        self.refresh_merge_options(cx);
         self.load_outbox(cx);
         self.load_ci(cx);
         cx.notify();
+    }
+
+    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.selected_row() else { return };
+        let Some(revision) = self.bar.begin_merge_options(&row) else { return };
+        let work = self.runtime.repositories().map(|runtime| runtime.merge_options(&row));
+        spawn_merge_options(
+            revision,
+            work,
+            self.messages.clone(),
+            |panel: &mut Self| &mut panel.bar,
+            cx,
+        );
     }
 
     fn ci_loading(&self, row: &PullRequestRowView) -> Result<RuntimeFuture<CiInsights>> {
@@ -695,8 +746,8 @@ impl PullRequestPanel {
         let Some(row) = self.selected_row() else {
             return;
         };
-        if let PullRequestBarAction::TakeOffline(target) = &action {
-            let set = Ok(OfflineSet::ReviewTargets(vec![target.clone()]));
+        if action == PullRequestBarAction::TakeOffline {
+            let set = Ok(OfflineSet::ReviewTargets(vec![ReviewTarget::from_row(&row)]));
             self.bar.apply(PullRequestBarAction::SetOverflow(false), &row, false);
             self.take_offline(set, cx);
             cx.notify();
@@ -704,7 +755,7 @@ impl PullRequestPanel {
         }
         match self.bar.apply(action, &row, false) {
             PullRequestBarEffect::None => {}
-            PullRequestBarEffect::OpenReview(target) => cx.emit(ReviewRequested(target)),
+            PullRequestBarEffect::OpenReview(target) => self.request_review(target, cx),
             PullRequestBarEffect::OpenInBrowser(_) => self.open_selected_in_browser(cx),
             PullRequestBarEffect::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
@@ -732,7 +783,8 @@ impl PullRequestPanel {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |panel: &mut Self, delivered, cx| {
-                    panel.bar.finish();
+                    panel.bar.finish(delivered);
+                    panel.refresh_merge_options(cx);
                     if delivered {
                         panel.sweep(cx);
                     }
@@ -740,7 +792,7 @@ impl PullRequestPanel {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish();
+                self.bar.finish(false);
                 self.messages.update(cx, |messages, cx| {
                     messages.push_error(command.failure_summary(), &error, cx)
                 });
@@ -816,11 +868,12 @@ impl PullRequestPanel {
         let PullRequestCardState::Ready(view) = &self.state else {
             return Vec::new();
         };
+        let query = PrListQuery::parse(&self.query);
         view.groups
             .iter()
             .map(|group| BrowserGroup {
                 caption: Some(group.heading),
-                rows: group.rows.iter().filter(|row| row.matches(&self.query)).collect(),
+                rows: group.rows.iter().filter(|row| query.admits(row)).collect(),
             })
             .filter(|group| !group.rows.is_empty())
             .collect()
@@ -844,7 +897,7 @@ impl PullRequestPanel {
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+        let Some(key) = self.list_keys.resolve(&event.keystroke) else {
             return;
         };
         match key {
@@ -1080,7 +1133,7 @@ impl Render for PullRequestPanel {
         });
         let on_bar: RepositoryPullRequestsHandler = forward(cx.entity(), |this, action, cx| {
             if let RepositoryPullRequestsAction::Bar(bar) = action {
-                this.bar_action(bar, cx)
+                this.bar_action(*bar, cx)
             }
         });
         let on_outbox: ActionHandler<PullRequestSnapshotOperation> =
@@ -1094,9 +1147,12 @@ impl Render for PullRequestPanel {
                     ci: self.ci.as_ref(),
                     preview: None,
                     comparison: None,
-                    bar: self.bar.view(false),
+                    bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),
-                    outbox: OutboxConflicts { views: self.outbox.views(), on_action: &on_outbox },
+                    outbox: Some(OutboxConflicts {
+                        views: self.outbox.views(),
+                        on_action: &on_outbox,
+                    }),
                 },
                 &on_bar,
             ),
@@ -1139,16 +1195,15 @@ impl Render for PullRequestPanel {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.search_key(event, window, cx) {
-                    return;
-                }
-                if typing_in_field(window, cx) {
-                    return;
-                }
-                if this.multiplan_graph_key(event, cx) {
+                if this.search_key(event, window, cx)
+                    || typing_in_field(window, cx)
+                    || this.multiplan_graph_key(event, cx)
+                {
+                    this.list_keys.reset();
                     return;
                 }
                 if this.saved.focused().is_some() {
+                    this.list_keys.reset();
                     this.saved_key(event, cx)
                 } else {
                     this.list_key(event, window, cx)

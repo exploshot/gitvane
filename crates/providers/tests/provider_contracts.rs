@@ -4054,3 +4054,294 @@ fn gitlab_assess_refuses_only_a_release_below_the_minimum() {
     });
     assert!(matches!(below, Err(Error::ProviderVersionBelowMinimum { .. })));
 }
+
+mod github_merge_controls {
+    use super::*;
+    use shared_types::provider::{
+        ProviderMergeMethod as MergeMethod, ProviderMergeMode as Mode,
+        ProviderPullRequestAction as Action,
+    };
+
+    fn probe() -> Value {
+        json!({"data":{
+            "viewer":{"databaseId":1},
+            "repository":{
+                "databaseId":42,"viewerPermission":"WRITE","autoMergeAllowed":true,
+                "mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
+                "pullRequest":{
+                    "number":7,"id":"PR_test","headRefOid":HEAD,"state":"OPEN","isDraft":false,
+                    "mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","isInMergeQueue":false,
+                    "isMergeQueueEnabled":false,"viewerCanEnableAutoMerge":true,
+                    "viewerCanDisableAutoMerge":false,"autoMergeRequest":null,
+                    "baseRef":{"rules":{"pageInfo":{"hasNextPage":false},"nodes":[
+                        {"kind":"PULL_REQUEST","parameters":{"__typename":"PullRequestParameters",
+                            "allowedMergeMethods":["SQUASH","MERGE"]}}
+                    ]},"refUpdateRule":{"requiresLinearHistory":true}}
+                }
+            }
+        }})
+    }
+
+    fn adapter(replies: Vec<Value>) -> (GithubAdapter, RepositoryIdentity, Arc<ScriptedTransport>) {
+        let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(replies.into_iter().map(response).collect());
+        let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        (github, identity(&scope), transport)
+    }
+
+    #[tokio::test]
+    async fn queue_and_auto_merge_take_precedence_over_direct_merge() {
+        let mut current = probe();
+        let mut responses = vec![current.clone()];
+        current["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(true);
+        responses.push(current.clone());
+        current["data"]["repository"]["pullRequest"]["mergeStateStatus"] = json!("BLOCKED");
+        responses.push(current.clone());
+        current["data"]["repository"]["pullRequest"]["viewerCanEnableAutoMerge"] = json!(false);
+        responses.push(current.clone());
+        current["data"]["repository"]["pullRequest"]["autoMergeRequest"] =
+            json!({"mergeMethod":"SQUASH"});
+        responses.push(current.clone());
+        current["data"]["repository"]["pullRequest"]["viewerCanDisableAutoMerge"] = json!(true);
+        responses.push(current.clone());
+        current["data"]["repository"]["pullRequest"]["isInMergeQueue"] = json!(true);
+        responses.push(current.clone());
+        current["data"]["repository"]["viewerPermission"] = json!("READ");
+        responses.push(current);
+        let (github, repo, transport) = adapter(responses);
+        let expected = [
+            Mode::Direct,
+            Mode::Enqueue,
+            Mode::EnableAutoQueue,
+            Mode::Blocked,
+            Mode::Blocked,
+            Mode::DisableAuto,
+            Mode::Dequeue,
+            Mode::Blocked,
+        ];
+        for mode in expected {
+            let options = github.merge_options(&repo, 7, HEAD).await.unwrap();
+            assert_eq!(options.mode, mode);
+            if matches!(mode, Mode::Direct | Mode::EnableAuto) {
+                assert_eq!(options.methods, [MergeMethod::Squash]);
+            }
+        }
+        transport.assert_exhausted(expected.len());
+    }
+
+    #[tokio::test]
+    async fn incomplete_rules_never_offer_a_direct_merge() {
+        let mut missing = probe();
+        missing["data"]["repository"]["pullRequest"]["baseRef"]["rules"] = Value::Null;
+        let mut truncated = probe();
+        truncated["data"]["repository"]["pullRequest"]["baseRef"]["rules"]["pageInfo"]["hasNextPage"] =
+            json!(true);
+        let (github, repo, transport) = adapter(vec![missing, truncated]);
+        for _ in 0..2 {
+            assert!(github.merge_options(&repo, 7, HEAD).await.is_err());
+        }
+        transport.assert_exhausted(2);
+    }
+
+    #[tokio::test]
+    async fn github_merge_actions_recheck_the_authenticated_target_and_validate_receipts() {
+        let enable = Action::EnableAutoMerge { method: Some(MergeMethod::Squash) };
+        let mut blocked = probe();
+        blocked["data"]["repository"]["pullRequest"]["mergeStateStatus"] = json!("BLOCKED");
+        let mut enabled = blocked.clone();
+        enabled["data"]["repository"]["pullRequest"]["autoMergeRequest"] =
+            json!({"mergeMethod":"SQUASH"});
+        enabled["data"]["repository"]["pullRequest"]["viewerCanDisableAutoMerge"] = json!(true);
+        let mut ready = probe();
+        ready["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(true);
+        let mut queued = ready.clone();
+        queued["data"]["repository"]["pullRequest"]["isInMergeQueue"] = json!(true);
+        let mut waiting = blocked.clone();
+        waiting["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(true);
+        let cases = [
+            (
+                Action::EnableAutoMerge { method: None },
+                waiting,
+                "enablePullRequestAutoMerge",
+                json!({"pullRequest":{"id":"PR_test","headRefOid":HEAD,"autoMergeRequest":{"mergeMethod":"REBASE"}}}),
+            ),
+            (
+                enable,
+                blocked.clone(),
+                "enablePullRequestAutoMerge",
+                json!({"pullRequest":{
+                "id":"PR_test","headRefOid":HEAD,"autoMergeRequest":{"mergeMethod":"SQUASH"}}}),
+            ),
+            (
+                Action::DisableAutoMerge,
+                enabled,
+                "disablePullRequestAutoMerge",
+                json!({"pullRequest":{
+                "id":"PR_test","headRefOid":HEAD,"autoMergeRequest":null,"viewerCanDisableAutoMerge":false}}),
+            ),
+            (
+                Action::Enqueue,
+                ready,
+                "enqueuePullRequest",
+                json!({"mergeQueueEntry":{"pullRequest":{
+                "id":"PR_test","headRefOid":HEAD,"isInMergeQueue":true}}}),
+            ),
+            (
+                Action::Dequeue,
+                queued,
+                "dequeuePullRequest",
+                json!({"mergeQueueEntry":{"pullRequest":{
+                "id":"PR_test","headRefOid":HEAD,"isInMergeQueue":false}}}),
+            ),
+        ];
+        for (action, state, operation, receipt) in cases {
+            let (github, repo, transport) =
+                adapter(vec![state, json!({"data":{(operation):receipt}})]);
+            let outcome = github.pull_request_action(&repo, 7, HEAD, &action).await.unwrap();
+            assert!(matches!(outcome, WriteOutcome::Confirmed(())));
+            transport.assert_exhausted(2);
+            let requests = transport.requests.lock().unwrap();
+            assert!(requests.iter().all(|request| request.url().path() == "/graphql"));
+            let body: Value =
+                serde_json::from_slice(requests[1].body().unwrap().as_bytes().unwrap()).unwrap();
+            assert_eq!(body["variables"]["pullRequestId"], "PR_test");
+            if matches!(action, Action::EnableAutoMerge { .. } | Action::Enqueue) {
+                assert_eq!(body["variables"]["expectedHeadOid"], HEAD);
+            }
+            if let Action::EnableAutoMerge { method } = action {
+                assert_eq!(body["variables"]["mergeMethod"], json!(method.map(|_| "SQUASH")));
+            }
+        }
+        let (github, repo, transport) = adapter(vec![
+            blocked,
+            json!({"data":{"enablePullRequestAutoMerge":{"pullRequest":{
+            "id":"PR_other","headRefOid":HEAD,"autoMergeRequest":{"mergeMethod":"SQUASH"}}}}}),
+        ]);
+        let result = github
+            .pull_request_action(
+                &repo,
+                7,
+                HEAD,
+                &Action::EnableAutoMerge { method: Some(MergeMethod::Squash) },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(result, WriteOutcome::Uncertain { .. }));
+        transport.assert_exhausted(2);
+    }
+
+    #[tokio::test]
+    async fn stale_or_disallowed_actions_never_dispatch_a_mutation() {
+        let mut state = probe();
+        state["data"]["repository"]["pullRequest"]["mergeStateStatus"] = json!("BLOCKED");
+        let mut wrong_viewer = state.clone();
+        wrong_viewer["data"]["viewer"]["databaseId"] = json!(2);
+        let mut wrong_repo = state.clone();
+        wrong_repo["data"]["repository"]["databaseId"] = json!(43);
+        for (data, head, method) in [
+            (wrong_viewer, HEAD, MergeMethod::Squash),
+            (wrong_repo, HEAD, MergeMethod::Squash),
+            (state.clone(), BASE, MergeMethod::Squash),
+            (state, HEAD, MergeMethod::Merge),
+            (probe(), HEAD, MergeMethod::Squash),
+        ] {
+            let (github, repo, transport) = adapter(vec![data]);
+            let result = github
+                .pull_request_action(
+                    &repo,
+                    7,
+                    head,
+                    &Action::EnableAutoMerge { method: Some(method) },
+                )
+                .await;
+            assert!(matches!(result, Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })));
+            transport.assert_exhausted(1);
+        }
+        let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+        let transport = ScriptedTransport::new(Vec::new());
+        let gitlab = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+        assert!(
+            gitlab.pull_request_action(&identity(&scope), 7, HEAD, &Action::Enqueue).await.is_err()
+        );
+        assert_eq!(transport.requests.lock().unwrap().len(), 0);
+    }
+}
+
+#[tokio::test]
+async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credentials() {
+    use providers::github_blob::BlobImage;
+
+    let invalid = [
+        "https://github.com.invalid/group/project/blob/main/file.png",
+        "https://github.com@other.example/group/project/blob/main/file.png",
+        "https://github.com/group/project/blob/main/%2e%2e/secret.png",
+        "https://github.com/group/project/blob/main/a%2F..%2Fsecret.png",
+        "https://github.com/group/project/blob/main/%5cfile.png",
+        "https://github.com/group/project/tree/main/file.png",
+        "https://github.com/group/project/blob/main",
+        "http://github.com/group/project/blob/main/file.png",
+    ];
+    assert_eq!(invalid.len(), 8);
+    for url in invalid {
+        assert!(BlobImage::parse(url, None).is_none(), "{url}");
+    }
+    let scope = account_scope(ProviderKind::GitHub, Deployment::Cloud, "1");
+    let repository = identity(&scope);
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(3, 2).write_to(&mut buffer, image::ImageFormat::Png).unwrap();
+    let png = buffer.into_inner();
+    let image_response = || {
+        Ok(HttpResponse { status: StatusCode::OK, headers: HeaderMap::new(), body: png.clone() })
+    };
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        image_response(),
+        image_response(),
+        response_with(StatusCode::FOUND, &[("location", "https://external.example/file.png")]),
+        response(json!({"error":"not an image"})),
+    ]);
+    let github = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert_eq!(
+        BlobImage::parse("https://github.com/group/project/blob/release%2Fv1/p.png", Some("main"))
+            .expect("encoded slash in ref"),
+        BlobImage::parse(
+            "https://github.com/group/project/blob/release/v1/p.png",
+            Some("release/v1")
+        )
+        .expect("known head branch")
+    );
+    assert_ne!(
+        BlobImage::parse("https://github.com/group/project/blob/release%2Fv1/p.png", None),
+        BlobImage::parse("https://github.com/group/project/blob/release/v1/p.png", None)
+    );
+    let private = BlobImage::parse(
+        "https://github.com/Group/project/blob/feature/one/docs/my%20screen.png?raw=1#view",
+        Some("feature/one"),
+    )
+    .unwrap();
+    let public =
+        BlobImage::parse("https://github.com/other/assets/blob/main/logo.png?token=redacted", None)
+            .unwrap();
+    for source in [&private, &public] {
+        let bytes = github.description_image(&repository, source).await.unwrap();
+        let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();
+        assert_eq!((image.width(), image.height()), (3, 2));
+    }
+    assert!(github.description_image(&repository, &public).await.is_err());
+    assert!(github.description_image(&repository, &public).await.is_err());
+    transport.assert_exhausted(5);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(
+        requests[1].url().as_str(),
+        "https://api.github.com/repositories/42/contents/docs/my%20screen.png?ref=feature%2Fone"
+    );
+    assert_eq!(requests[1].headers()["accept"], "application/vnd.github.raw+json");
+    assert!(requests[1].headers().contains_key("authorization"));
+    for request in &requests[2..] {
+        assert_eq!(
+            request.url().as_str(),
+            "https://raw.githubusercontent.com/other/assets/main/logo.png"
+        );
+        assert!(!request.headers().contains_key("authorization"));
+    }
+}

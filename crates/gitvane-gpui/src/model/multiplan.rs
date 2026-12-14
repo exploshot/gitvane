@@ -1204,9 +1204,9 @@ impl MultiplanTab {
 
     pub fn repositories(&self) -> Vec<MultiplanRepositoryLabel> {
         let mut labels: Vec<MultiplanRepositoryLabel> = Vec::new();
-        for node in self.shown().into_iter().flat_map(|view| view.graph.nodes()) {
-            if !labels.iter().any(|label| label.name == node.row.repository.name) {
-                labels.push(node.row.repository.clone());
+        for label in self.snapshot.iter().flat_map(|snapshot| &snapshot.prs).map(repository_label) {
+            if !labels.iter().any(|known| known.name == label.name) {
+                labels.push(label);
             }
         }
         labels
@@ -1304,9 +1304,6 @@ impl MultiplanTab {
 
     pub fn set_nearby_query(&mut self, query: String) {
         self.nearby_query = query;
-        let visible: BTreeSet<String> =
-            self.nearby().into_iter().map(|(pr, _)| pr.id.clone()).collect();
-        self.nearby_selected.retain(|id| visible.contains(id));
     }
 
     pub fn set_nearby(&mut self, nearby: Vec<MultiplanPr>) {

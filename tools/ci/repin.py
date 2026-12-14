@@ -11,10 +11,12 @@ ROOT = Path(__file__).resolve().parents[2]
 LANE_PATH = ROOT / 'tools/ci/lane_population.py'
 CI_TARGETS_PATH = ROOT / 'ci/tests/test_consolidated_integration_targets.py'
 LANE_TEST_PATH = ROOT / 'tools/ci/tests/test_lane_population.py'
-AGENTS_MAIN_PATH = ROOT / 'crates/agents/tests/agents/main.rs'
+AARCH64_AGENT_PACKAGE = 'agents'
 AARCH64_LINUX_TRIPLE = 'aarch64-unknown-linux-gnu'
 AARCH64_AGENT_COUNT_PIN = 'AARCH64_LINUX_AGENT_TEST_COUNT'
 AARCH64_AGENT_DIGEST_PIN = 'AARCH64_LINUX_AGENT_NAME_DIGEST'
+AARCH64_LANE_COUNT_PIN = 'AARCH64_LINUX_CONSOLIDATED_TESTS'
+AARCH64_LANE_DIGEST_PIN = 'AARCH64_LINUX_NAME_DIGESTS'
 TOKEN = re.compile(r'\s+|//[^\n]*|/\*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
 RAW_STRING_START = re.compile(r'(?:br|rb|r)(#*)"')
 ATTRIBUTE_START = ('#', '[')
@@ -34,6 +36,7 @@ REQUIRED_ADDITIONAL_TARGETS = (
     ('gitvane-core', 'review_analysis'),
     ('review-analysis', 'ordering'),
     ('agents', 'conflict_delivery'),
+    ('store', 'owned_remote_data'),
     ('gitvane-gpui', 'pull_request_card'),
     ('gitvane-gpui', 'window_placement'),
     ('gitvane-gpui', 'no_inline_banners'),
@@ -309,7 +312,56 @@ def dev_features(crate):
     return set(dependency.get('features', ()))
 
 
-def populate(lane):
+def consolidated_inputs(package, target):
+    if package == 'gitvane-cli':
+        crate = ROOT / 'crates/cli'
+    else:
+        crate = ROOT / 'crates' / package
+    if package in ('gitvane-core', 'shared-errors'):
+        source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
+    else:
+        directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp'}.get(package, package)
+        source = crate / 'tests' / directory / 'main.rs'
+    return source, dev_features(crate)
+
+
+def checked_names(names, label):
+    if not names:
+        raise ValueError(f'{label}: empty population')
+    if len(set(names)) != len(names):
+        raise ValueError(f'{label}: duplicate test names')
+    return names
+
+
+def checked_macos_names(source, features, label):
+    names = target_tests(source, 'aarch64-apple-darwin', features)
+    if not names or len(set(names)) != len(names):
+        raise ValueError(f'{label}/macos: empty or duplicate test names')
+    return names
+
+
+def feature_inputs(lane):
+    package, target, feature, _ = lane.FEATURE_TESTS
+    source, features = consolidated_inputs(package, target)
+    return source, features | {feature}
+
+
+def test_runs(lane):
+    for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
+        source, features = consolidated_inputs(package, target)
+        yield (package, target, None, None), package, source, features
+    for package, target, _ in lane.ADDITIONAL_TESTS:
+        yield (package, target, None, None), f'{package}/{target}', additional_source(package, target), None
+    package, target, feature, _ = lane.FEATURE_TESTS
+    source, features = feature_inputs(lane)
+    yield (package, target, feature, None), f'{package}+{feature}', source, features
+
+
+def run_names(lane):
+    return {key: checked_names(source_tests(source, features), label) for key, label, source, features in test_runs(lane)}
+
+
+def populate(lane, names_by_key):
     consolidated = {}
     macos_consolidated = {}
     additional = []
@@ -317,58 +369,28 @@ def populate(lane):
     macos_digests = {}
     all_names = {}
     for package, (target, _) in lane.CONSOLIDATED_TESTS.items():
-        if package == 'gitvane-cli':
-            crate = ROOT / 'crates/cli'
-        else:
-            crate = ROOT / 'crates' / package
-        if package in ('gitvane-core', 'shared-errors'):
-            source = crate / 'tests' / (f'{target}.rs' if package == 'gitvane-core' else 'main.rs')
-        else:
-            directory = {'gitvane-cli': 'cli', 'agent-mcp': 'agent-mcp'}.get(package, package)
-            source = crate / 'tests' / directory / 'main.rs'
-        features = dev_features(crate)
-        names = source_tests(source, features)
-        if not names:
-            raise ValueError(f'{package}: empty population')
-        if len(set(names)) != len(names):
-            raise ValueError(f'{package}: duplicate test names')
+        source, features = consolidated_inputs(package, target)
+        names = names_by_key[(package, target, None, None)]
+        added = lane.ADDED_TEST_NAMES.get(package, ())
         consolidated[package] = (target, len(names))
-        digests[package] = digest(names, package, lane.ADDED_TEST_NAMES.get(package, ()))
+        digests[package] = digest(names, package, added)
         all_names[package] = names
-        macos_names = target_tests(source, 'aarch64-apple-darwin', features)
-        if not macos_names or len(set(macos_names)) != len(macos_names):
-            raise ValueError(f'{package}/macos: empty or duplicate test names')
+        macos_names = checked_macos_names(source, features, package)
         if sorted(macos_names) != sorted(names):
             macos_consolidated[package] = len(macos_names)
-            macos_digests[package] = digest(
-                macos_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
+            macos_digests[package] = digest(macos_names, package, added)
     for package, target, _ in lane.ADDITIONAL_TESTS:
-        crate = {'gitvane-daemon': 'daemon'}.get(package, package)
-        names = source_tests(ROOT / 'crates' / crate / 'tests' / f'{target}.rs')
-        if not names:
-            raise ValueError(f'{package}/{target}: empty population')
-        if len(set(names)) != len(names):
-            raise ValueError(f'{package}/{target}: duplicate test names')
+        names = names_by_key[(package, target, None, None)]
         additional.append((package, target, len(names)))
         digests[f'{package}/{target}'] = digest(names, package)
     package, target, feature, _ = lane.FEATURE_TESTS
-    feature_crate = ROOT / 'crates/workspace-runtime'
-    feature_names = source_tests(feature_crate / 'tests/workspace-runtime/main.rs', dev_features(feature_crate) | {feature})
-    if not feature_names:
-        raise ValueError(f'{package}+{feature}: empty population')
-    if len(set(feature_names)) != len(feature_names):
-        raise ValueError(f'{package}+{feature}: duplicate test names')
+    feature_names = names_by_key[(package, target, feature, None)]
+    added = lane.ADDED_TEST_NAMES.get(package, ())
     feature_tests = (package, target, feature, len(feature_names))
-    digests[f'{package}+{feature}'] = digest(
-        feature_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
-    macos_feature_names = target_tests(
-        feature_crate / 'tests/workspace-runtime/main.rs', 'aarch64-apple-darwin',
-        dev_features(feature_crate) | {feature})
-    if not macos_feature_names or len(set(macos_feature_names)) != len(macos_feature_names):
-        raise ValueError(f'{package}+{feature}/macos: empty or duplicate test names')
+    digests[f'{package}+{feature}'] = digest(feature_names, package, added)
+    macos_feature_names = checked_macos_names(*feature_inputs(lane), f'{package}+{feature}')
     macos_feature_tests = {(package, feature): len(macos_feature_names)}
-    macos_digests[f'{package}+{feature}'] = digest(
-        macos_feature_names, package, lane.ADDED_TEST_NAMES.get(package, ()))
+    macos_digests[f'{package}+{feature}'] = digest(macos_feature_names, package, added)
     filtered = {}
     for package, (skip, _) in lane.FILTERED_TESTS.items():
         names = [name for name in all_names[package] if skip not in name]
@@ -385,11 +407,15 @@ def populate(lane):
     return consolidated, macos_consolidated, tuple(additional), feature_tests, macos_feature_tests, digests, macos_digests, filtered, len(python_names), hashlib.sha256('\n'.join(python_names).encode()).hexdigest(), restored
 
 
-def replace_assignment(source, name, value):
-    tree = ast.parse(source)
-    matches = [node for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
+def named_assignment(source, name):
+    matches = [node for node in ast.parse(source).body if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == name]
     if len(matches) != 1:
         raise ValueError(f'{name}: expected one assignment')
+    return matches[0]
+
+
+def replace_assignment(source, name, value):
+    node = named_assignment(source, name)
     lines = source.splitlines(keepends=True)
     starts = [0]
     for line in lines:
@@ -416,10 +442,18 @@ def replace_assignment(source, name, value):
         else:
             raise ValueError(f'{name}: unsupported pin layout')
 
-    visit(matches[0].value, value)
+    visit(node.value, value)
     for start, end, replacement in reversed(replacements):
         source = source[:start] + replacement + source[end:]
     return source
+
+
+def set_assignment(source, name, value):
+    node = named_assignment(source, name)
+    lines = source.splitlines(keepends=True)
+    entries = ''.join(f'    {key!r}: {entry!r},\n' for key, entry in value.items())
+    lines[node.lineno - 1:node.end_lineno] = [f'{name} = {{\n{entries}}}\n']
+    return ''.join(lines)
 
 
 def normalize_pin_assignments(source):
@@ -514,27 +548,72 @@ def ci_target_pins(source):
     return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)
 
 
-def aarch64_agent_pins(source, main_path=None):
-    names = target_tests(main_path or AGENTS_MAIN_PATH, AARCH64_LINUX_TRIPLE)
+def aarch64_names(source, features):
+    names = target_tests(source, AARCH64_LINUX_TRIPLE, features)
     if not names:
-        raise ValueError('agents/aarch64-linux: empty population')
+        raise ValueError(f'{source}: empty aarch64 linux population')
     if len(set(names)) != len(names):
-        raise ValueError('agents/aarch64-linux: duplicate test names')
+        raise ValueError(f'{source}: duplicate aarch64 linux test names')
+    return names
+
+
+def additional_source(package, target):
+    crate = {'gitvane-daemon': 'daemon'}.get(package, package)
+    return ROOT / 'crates' / crate / 'tests' / f'{target}.rs'
+
+
+def aarch64_agent_key(lane):
+    return (AARCH64_AGENT_PACKAGE, lane.CONSOLIDATED_TESTS[AARCH64_AGENT_PACKAGE][0], None, None)
+
+
+def aarch64_populations(lane, names_by_key):
+    populations = {}
+    for key, _, source, features in test_runs(lane):
+        names = aarch64_names(source, features)
+        if key == aarch64_agent_key(lane) or sorted(names) != sorted(names_by_key[key]):
+            populations[key] = names
+    for package, (skip, _) in lane.FILTERED_TESTS.items():
+        key = (package, lane.CONSOLIDATED_TESTS[package][0], None, None)
+        if key in populations:
+            populations[(*key[:3], skip)] = [name for name in populations[key] if skip not in name]
+    return populations
+
+
+def run_inventory(lane, package, target):
+    return package if lane.CONSOLIDATED_TESTS.get(package, (None,))[0] == target else f'{package}/{target}'
+
+
+def aarch64_lane_pins(source, lane, populations):
+    counts = {key: len(names) for key, names in populations.items()}
+    digests = {}
+    for (package, target, features, skip), names in populations.items():
+        if skip is None:
+            inventory = run_inventory(lane, package, target)
+            added = lane.ADDED_TEST_NAMES.get(package, ()) if inventory == package else ()
+            digests[inventory if features is None else f'{inventory}+{features}'] = digest(names, package, added)
+    source = set_assignment(source, AARCH64_LANE_COUNT_PIN, counts)
+    return set_assignment(source, AARCH64_LANE_DIGEST_PIN, digests)
+
+
+def aarch64_agent_pins(source, names):
     source = replace_assignment(source, AARCH64_AGENT_COUNT_PIN, len(names))
-    return replace_assignment(source, AARCH64_AGENT_DIGEST_PIN, digest(names, 'agents'))
+    return replace_assignment(source, AARCH64_AGENT_DIGEST_PIN, digest(names, AARCH64_AGENT_PACKAGE))
 
 
 def updated_files(lane):
     source = normalize_pin_assignments(LANE_PATH.read_text())
     source = add_missing_additional_targets(source)
     lane.ADDITIONAL_TESTS = assignment_value(source, 'ADDITIONAL_TESTS')
-    values = populate(lane)
+    names_by_key = run_names(lane)
+    values = populate(lane, names_by_key)
     for name, value in zip(PIN_NAMES, values):
         source = replace_assignment(source, name, value)
+    populations = aarch64_populations(lane, names_by_key)
+    source = aarch64_lane_pins(source, lane, populations)
     return {
         LANE_PATH: source,
         CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),
-        LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text()),
+        LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text(), populations[aarch64_agent_key(lane)]),
     }
 
 

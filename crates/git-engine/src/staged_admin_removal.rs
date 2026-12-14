@@ -2,9 +2,10 @@ use std::path::Path;
 
 use shared_errors::Error;
 
-const MODULES_DIRECTORY: &str = "modules";
-pub(crate) const NESTED_REPOSITORY_BLOCKER: &str = "the worktree contains a nested repository";
 const REMOVE_OPERATION: &str = "remove";
+
+pub(crate) const MODULES_DIRECTORY: &str = "modules";
+pub(crate) const NESTED_REPOSITORY_BLOCKER: &str = "the worktree contains a nested repository";
 
 pub(crate) fn admin_modules_present(admin: &Path) -> Result<bool, Error> {
     match std::fs::symlink_metadata(admin.join(MODULES_DIRECTORY)) {
@@ -25,6 +26,14 @@ pub(crate) fn refuse_staged_admin_modules(admin: &Path, staged_admin: &Path) -> 
         },
         Err(error) => error,
     };
+    restore_staged_admin(admin, staged_admin, refusal)
+}
+
+pub(crate) fn restore_staged_admin(
+    admin: &Path,
+    staged_admin: &Path,
+    refusal: Error,
+) -> Result<(), Error> {
     if let Err(error) = std::fs::rename(staged_admin, admin) {
         return Err(Error::WorktreeRollbackFailed {
             original: Box::new(refusal),

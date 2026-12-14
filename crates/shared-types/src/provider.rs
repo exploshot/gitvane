@@ -315,7 +315,7 @@ pub struct ProviderModeChange {
     pub new: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderChangedFile {
     pub path: String,
@@ -326,6 +326,7 @@ pub struct ProviderChangedFile {
     pub deletions: Option<u64>,
     pub binary: Option<bool>,
     pub patch: Option<String>,
+    pub blob_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -763,6 +764,16 @@ pub struct ProviderReviewDetail {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderReviewStatus {
+    pub head_oid: String,
+    pub checks: ProviderCheckPage,
+    pub statuses: ProviderCheckPage,
+    pub actions: Vec<ProviderReviewAction>,
+    pub diagnostics: Vec<ProviderReviewDiagnostic>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderReviewDiagnostic {
     pub kind: ProviderReviewDiagnosticKind,
     pub message: String,
@@ -815,6 +826,24 @@ pub struct ProviderReviewReceipt {
     pub detail: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProviderMergeMode {
+    #[default]
+    Direct,
+    EnableAuto,
+    EnableAutoQueue,
+    DisableAuto,
+    Enqueue,
+    Dequeue,
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderMergeOptions {
+    pub mode: ProviderMergeMode,
+    pub methods: Vec<ProviderMergeMethod>,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderMergeMethod {
@@ -832,6 +861,12 @@ pub enum ProviderMergeMethod {
     deny_unknown_fields
 )]
 pub enum ProviderPullRequestAction {
+    EnableAutoMerge {
+        method: Option<ProviderMergeMethod>,
+    },
+    DisableAutoMerge,
+    Enqueue,
+    Dequeue,
     Merge {
         method: ProviderMergeMethod,
     },
@@ -846,9 +881,21 @@ pub enum ProviderPullRequestAction {
     RequestReviewers {
         reviewers: Vec<String>,
     },
+    RemoveReviewers {
+        reviewers: Vec<String>,
+    },
     SetLabels {
         labels: Vec<String>,
     },
+}
+
+impl ProviderPullRequestAction {
+    pub fn is_scheduled_merge(&self) -> bool {
+        matches!(
+            self,
+            Self::EnableAutoMerge { .. } | Self::DisableAutoMerge | Self::Enqueue | Self::Dequeue
+        )
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

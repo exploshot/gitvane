@@ -132,7 +132,7 @@ pub const PULL_REQUEST_ISSUE_LINKS: Keyspace<Vec<String>> =
 pub const PULL_REQUEST_SNAPSHOT_MANIFESTS: Keyspace<PullRequestSnapshotManifest> = Keyspace::new(
     "durable.pull_request_snapshot_manifests",
     &[0x34, 0x02],
-    1,
+    2,
     DurabilityClass::Synced,
 );
 
@@ -756,6 +756,13 @@ pub const TEAM_DOCUMENTS: Keyspace<Vec<u8>> =
 pub const BRANCH_REVIEW_ROOTS: Keyspace<String> =
     Keyspace::new("durable.branch_review_roots", &[0x70, 0x30], 1, DurabilityClass::Synced);
 
+pub const PULL_REQUEST_SNAPSHOT_BODY_BYTES: Keyspace<u64> = Keyspace::new(
+    "durable.pull_request_snapshot_body_bytes",
+    &[0x70, 0x31],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -797,6 +804,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PULL_REQUEST_SNAPSHOT_CHECKS.descriptor(),
         PULL_REQUEST_SNAPSHOT_FILES.descriptor(),
         PULL_REQUEST_SNAPSHOT_COMMITS.descriptor(),
+        PULL_REQUEST_SNAPSHOT_BODY_BYTES.descriptor(),
         STACK_RECORDED_RESOLUTIONS.descriptor(),
         PREVIEW_SETTINGS.descriptor(),
         PREVIEW_SESSIONS.descriptor(),
@@ -1008,6 +1016,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PULL_REQUEST_SNAPSHOT_CHECKS.prefix(),
     PULL_REQUEST_SNAPSHOT_FILES.prefix(),
     PULL_REQUEST_SNAPSHOT_COMMITS.prefix(),
+    PULL_REQUEST_SNAPSHOT_BODY_BYTES.prefix(),
     STACK_RECORDED_RESOLUTIONS.prefix(),
     PREVIEW_SETTINGS.prefix(),
     PREVIEW_SESSIONS.prefix(),

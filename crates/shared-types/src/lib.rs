@@ -1892,6 +1892,10 @@ pub enum ConsequenceBlocker {
         checked_ref: String,
     },
     DirtyWorktree,
+    NestedRepository {
+        path: String,
+        reason: shared_errors::NestedReason,
+    },
     CommitOutsideRewritableRange {
         #[serde(rename = "commitOid")]
         commit_oid: String,

@@ -8,21 +8,21 @@ use gpui::{
 };
 
 use crate::atoms::{
-    ActionHandler, EdgeTone, IconName, RangeAction, action_click, control_button, edge_layer,
-    meta_text, press, secondary_button, skeleton_line,
+    ActionHandler, EdgeTone, IconName, RangeAction, TooltipExt, action_click, control_button,
+    edge_layer, meta_text, press, pressable, secondary_button, skeleton_line,
 };
 use crate::copy;
 use crate::element_ids::{
     KEY_BACKSPACE, KEY_DELETE, KEY_EQUALS, KEY_LEFT, KEY_MINUS, KEY_PLUS, KEY_RIGHT, KEY_ZERO,
     NODE_CANVAS_ANALYSE_ID, NODE_CANVAS_FIT_ID, NODE_CANVAS_FIT_WIDTH_ID,
     NODE_CANVAS_MINIMAP_SELECTOR, NODE_CANVAS_SELECTOR, NODE_CANVAS_STATE_SELECTOR,
-    NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID,
+    NODE_CANVAS_ZOOM_IN_ID, NODE_CANVAS_ZOOM_OUT_ID, NODE_CANVAS_ZOOM_RESET_ID,
 };
 use crate::model::{
-    AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, ConstellationSession,
-    DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom, Point2,
-    RangeGesture, Rect, Scene, Viewport, arrow_bounds, canvas_centre, dashed, minimap_frame,
-    place_labels, rounded_polyline, route_bounds, visible_indices,
+    AnalysisState, CORNER_RADIUS_PX, CULL_MARGIN_PX, CanvasBounds, CardEdge, CardHunk,
+    ConstellationSession, DetailLevel, EdgeLabels, FRAME_HEADER_PX, HALF, MINIMAP_MIN_MARK_PX,
+    Minimap, PanZoom, Point2, RangeGesture, Rect, Scene, Viewport, arrow_bounds, canvas_centre,
+    dashed, minimap_frame, place_labels, rounded_polyline, route_bounds, visible_indices,
 };
 use crate::molecules::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, ThreadAction, ThreadIntent,
@@ -30,7 +30,6 @@ use crate::molecules::{
 };
 use crate::theme::{self, ThemeStyle};
 use review_analysis::WalkUnit;
-use shared_types::DiffLine;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanvasAction {
@@ -76,7 +75,7 @@ pub fn pan_zoom_action(canvas: &mut PanZoom, action: CanvasAction) -> Option<Can
     None
 }
 
-pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a [DiffLine]>;
+pub type HunkSource<'a> = &'a dyn Fn(usize) -> Option<&'a CardHunk>;
 
 pub type ReviewSource<'a> = &'a dyn Fn(&WalkUnit) -> CardReview;
 
@@ -248,7 +247,7 @@ fn minimap_layer(
 fn fit_control(
     viewport: &Viewport,
     bounds: &CanvasBounds,
-    fit_width: bool,
+    focus: LayerFocus<'_>,
     on_action: &CanvasHandler,
 ) -> Div {
     let at = canvas_centre(bounds);
@@ -257,13 +256,21 @@ fn fit_control(
         control_button(id, glyph, None, tooltip.into(), press(action_click(on_action, action)))
             .debug_selector(move || id.to_owned())
     };
-    let percent = div()
+    let reset = CanvasAction::Pinch { delta: viewport.scale.recip() - 1.0, at, phase: None };
+    let label = div()
         .min_w(px(theme::CANVAS_ZOOM_LABEL_WIDTH_PX))
         .flex()
         .items_center()
         .justify_center()
         .child(meta_text(copy::percent_label(viewport.zoom_percent())));
-    let width = fit_width.then(|| {
+    let percent = if focus.reset_zoom {
+        pressable(label, NODE_CANVAS_ZOOM_RESET_ID, press(action_click(on_action, reset)))
+            .hint(copy::CANVAS_ZOOM_RESET)
+            .into_any_element()
+    } else {
+        label.into_any_element()
+    };
+    let width = focus.fit_width.then(|| {
         control_button(
             NODE_CANVAS_FIT_WIDTH_ID,
             IconName::ScanSearch,
@@ -363,7 +370,7 @@ fn content(props: &NodeCanvas<'_>, scene: &Scene, on_action: &CanvasHandler) -> 
         cards,
         props.bounds,
         on_action,
-        LayerFocus { fit_width: true, chain: None },
+        LayerFocus { fit_width: true, reset_zoom: false, chain: None },
     )
 }
 
@@ -387,6 +394,7 @@ fn card_action(on_action: &CanvasHandler, action: CanvasAction) -> Rc<dyn Fn(&mu
 #[derive(Clone, Copy)]
 pub struct LayerFocus<'a> {
     pub fit_width: bool,
+    pub reset_zoom: bool,
     pub chain: Option<&'a BTreeSet<usize>>,
 }
 
@@ -399,7 +407,7 @@ pub fn canvas_layers(
     on_action: &CanvasHandler,
     focus: LayerFocus<'_>,
 ) -> Div {
-    let LayerFocus { fit_width, chain } = focus;
+    let chain = focus.chain;
     let window = viewport.visible_world(CULL_MARGIN_PX);
     let titles = scene
         .frames
@@ -485,7 +493,7 @@ pub fn canvas_layers(
         .children(cards)
         .children(pinned)
         .children(minimap_layer(viewport, scene, viewport.size, on_action, bounds))
-        .child(fit_control(viewport, bounds, fit_width, on_action))
+        .child(fit_control(viewport, bounds, focus, on_action))
 }
 
 pub fn wire_layer(wire: (Point2, Point2)) -> Div {

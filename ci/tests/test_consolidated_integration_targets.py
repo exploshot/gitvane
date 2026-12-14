@@ -14,11 +14,11 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 169),
-    'crates/store': ('store', 113),
+    'crates/store': ('store', 115),
     'crates/providers': ('providers', 61),
     'crates/shared-types': ('shared-types', 67),
-    'crates/workspace-runtime': ('workspace-runtime', 129),
-    'crates/cli': ('cli', 100),
+    'crates/workspace-runtime': ('workspace-runtime', 131),
+    'crates/cli': ('cli', 101),
 }
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
@@ -153,14 +153,20 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertRegex(manifest, r'(?m)^autotests = false$')
                 self.assertIn(f'path = "tests/{directory}/main.rs"', manifest)
                 ungated = [target for target in tomllib.loads(manifest).get('test', []) if 'required-features' not in target]
-                self.assertEqual(len(ungated), 1)
+                standalone = {'owned_remote_data'} if crate == 'crates/store' else set()
+                expected_paths = {f'tests/{directory}/main.rs'} | {f'tests/{name}.rs' for name in standalone}
+                self.assertCountEqual([target['path'] for target in ungated], expected_paths)
+                for target in ungated:
+                    if Path(target['path']).stem in standalone:
+                        self.assertEqual(target['name'], Path(target['path']).stem)
+                        self.assertIn((directory, target['name']), repin.REQUIRED_ADDITIONAL_TARGETS)
                 visited = set()
                 names = repin.source_tests(tests / directory / 'main.rs', visited=visited)
                 self.assertGreater(len(names), 0)
                 modules = [path.stem for path, _ in visited if path.parent == tests.resolve()]
-                self.assertEqual(len(modules) + len(gated), expected)
+                self.assertEqual(len(modules) + len(gated) + len(standalone), expected)
                 self.assertEqual(len(set(modules)), len(modules))
-                self.assertEqual(set(modules) | gated, sources)
+                self.assertEqual(set(modules) | gated | standalone, sources)
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         manifest = tomllib.loads((ROOT / 'crates/agents/Cargo.toml').read_text())

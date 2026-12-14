@@ -1369,6 +1369,23 @@ pub(crate) async fn submit_review_to_provider(
     submit_review(&connection.adapter, connection.can_review(), &repository, submission).await
 }
 
+pub async fn merge_options_on_provider(
+    state: &ProviderService,
+    repository: ProviderRepository,
+    number: u64,
+    expected_head: &str,
+) -> Result<ProviderMergeOptions, Error> {
+    let (_, current) = core::resolve_current_provider_repository(state, &repository).await?;
+    let connection = state.connection(&current.connection_id).await?;
+    let identity = core::repository_identity(connection.adapter.scope(), &current)?;
+    match &connection.adapter {
+        Adapter::GitHub(adapter) if connection.can_review() && current.can_write => {
+            adapter.merge_options(&identity, number, expected_head).await
+        }
+        _ => Ok(ProviderMergeOptions { mode: ProviderMergeMode::Blocked, methods: Vec::new() }),
+    }
+}
+
 pub async fn pull_request_action_on_provider(
     state: &ProviderService,
     repository: ProviderRepository,

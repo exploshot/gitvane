@@ -52,10 +52,7 @@ impl LocalPullRequestForm {
         match field {
             LocalPullRequestField::Base => self.base = text,
             LocalPullRequestField::Head => self.head = text,
-            LocalPullRequestField::Title if text.len() <= MAX_LOCAL_PULL_REQUEST_TITLE_BYTES => {
-                self.title = text;
-            }
-            LocalPullRequestField::Title => {}
+            LocalPullRequestField::Title => self.title = text,
         }
     }
 
@@ -85,6 +82,11 @@ impl LocalPullRequestForm {
         };
         if draft.title.is_empty() || draft.base.is_empty() || draft.head.is_empty() {
             return Err(Error::Validation { reason: copy::REPO_PR_LOCAL_INCOMPLETE.to_owned() });
+        }
+        if draft.title.len() > MAX_LOCAL_PULL_REQUEST_TITLE_BYTES {
+            return Err(Error::Validation {
+                reason: copy::REPO_PR_LOCAL_TITLE_TOO_LONG.to_owned(),
+            });
         }
         if draft.base == draft.head {
             return Err(Error::Validation { reason: copy::REPO_PR_LOCAL_SAME_BRANCH.to_owned() });

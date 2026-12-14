@@ -13,6 +13,7 @@ mod log_row;
 mod markdown_text;
 mod pressable;
 mod progress_bar;
+mod pull_request_state_icon;
 mod rail_item;
 mod ref_chip;
 mod reveal;
@@ -25,6 +26,7 @@ mod spark_bars;
 mod split_handle;
 mod status_code;
 mod status_dot;
+mod status_icon;
 mod stepper;
 mod surface;
 mod tab_pill;
@@ -67,6 +69,7 @@ pub use pressable::{
     action_click, control_chrome, focus_ring, named, press, press_if, pressable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
+pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};
 pub use rail_item::rail_item;
 pub use ref_chip::{ChipColors, ref_chip, ref_glyph, tone_colors};
 pub use reveal::{hover_reveal, reveal_spring};
@@ -81,6 +84,7 @@ pub use spark_bars::spark_bars;
 pub use split_handle::{split_gutter, split_handle, split_pane_handle};
 pub use status_code::status_code;
 pub use status_dot::{color_swatch, ring_dot, status_dot, status_square};
+pub use status_icon::{StatusKind, status_icon};
 pub use stepper::stepper;
 pub use surface::{
     SurfaceStyle, SurfaceVariant, dialog_actions, dialog_panel, inline_row, opaque_surface,

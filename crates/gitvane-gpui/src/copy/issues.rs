@@ -196,7 +196,7 @@ pub const TRIAGE_HIDE: &str = "Hide triaged";
 pub fn triage_progress(reviewed: usize, total: usize, age: String) -> String {
     format!("{reviewed}/{total} triaged  ·  Synced {age}")
 }
-pub const TRIAGE_STALE: &str = "Saved results need a refresh  ·  Refreshing";
+pub const TRIAGE_STALE: &str = "Saved results need a refresh";
 pub const TRIAGE_JQL_LABEL: &str = "Edit JQL";
 pub const TRIAGE_REFRESH: &str = "Refresh · R";
 

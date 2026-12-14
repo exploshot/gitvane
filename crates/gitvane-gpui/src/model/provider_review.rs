@@ -19,7 +19,7 @@ use shared_types::provider::{
     ProviderActorKind, ProviderAuthorAssociation, ProviderChangeRequest, ProviderChangedFile,
     ProviderCheck, ProviderCommentKind, ProviderCommentPage, ProviderCommentPermissions,
     ProviderDeleteCommentRequest, ProviderDismissReviewRequest, ProviderEditCommentRequest,
-    ProviderIssueCommentRequest, ProviderMinimizeChange, ProviderMinimizeRequest,
+    ProviderIssueCommentRequest, ProviderKind, ProviderMinimizeChange, ProviderMinimizeRequest,
     ProviderMinimizedReason, ProviderNewThreadRequest, ProviderPendingReview, ProviderReactRequest,
     ProviderReactionGroup, ProviderReplyRequest, ProviderRepository, ProviderRequestState,
     ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
@@ -357,6 +357,7 @@ pub struct ReviewTarget {
     pub reference_urls: Option<Arc<ReferenceUrls>>,
     pub avatar_origin: AvatarOrigin,
     pub can_write: Option<bool>,
+    pub provider_kind: Option<ProviderKind>,
     pub number: u64,
     pub title: String,
     pub state: Option<PillView>,
@@ -401,6 +402,7 @@ impl ReviewTarget {
             reference_urls: row.reference_urls.clone(),
             avatar_origin: row.avatar_origin.clone(),
             can_write: row.repository_can_write,
+            provider_kind: row.provider_kind,
             number: row.number,
             title: row.title.clone(),
             state: row.detail.state.as_ref().map(state_pill),
@@ -1601,6 +1603,7 @@ impl ProviderReviewModel {
         let target = &self.target;
         let summary = target.summary.as_deref();
         PullRequestRowView {
+            provider_kind: target.provider_kind,
             key: format!("{REPO_PR_ROW_PREFIX}{}", request.number),
             connection_id: target.connection_id.clone(),
             repository_remote_id: target.remote_id.clone(),

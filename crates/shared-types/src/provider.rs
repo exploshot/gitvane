@@ -889,6 +889,15 @@ pub enum ProviderPullRequestAction {
     },
 }
 
+impl ProviderPullRequestAction {
+    pub fn is_scheduled_merge(&self) -> bool {
+        matches!(
+            self,
+            Self::EnableAutoMerge { .. } | Self::DisableAutoMerge | Self::Enqueue | Self::Dequeue
+        )
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderPullRequestActionRequest {

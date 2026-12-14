@@ -1422,13 +1422,7 @@ impl GitlabAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<PreparedAction> {
-        if matches!(
-            action,
-            ProviderPullRequestAction::EnableAutoMerge { .. }
-                | ProviderPullRequestAction::DisableAutoMerge
-                | ProviderPullRequestAction::Enqueue
-                | ProviderPullRequestAction::Dequeue
-        ) {
+        if action.is_scheduled_merge() {
             return Err(wire::invalid(GITHUB_MERGE_ONLY));
         }
         if matches!(

@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::mem::{Discriminant, discriminant};
+
 use shared_errors::{Error, Result};
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
@@ -94,11 +97,27 @@ pub enum PendingWrite {
     Close,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MergeGate {
+    #[default]
+    Open,
+    Blocked(&'static str),
+}
+
+impl MergeGate {
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Open => None,
+            Self::Blocked(reason) => Some(reason),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PullRequestBarView {
     pub mode: ProviderMergeMode,
     pub allowed: [bool; 3],
-    pub merge_block: Option<&'static str>,
+    pub merge_gate: MergeGate,
     pub reviewer_draft: String,
     pub overflow_open: bool,
     pub merge_menu_open: bool,
@@ -225,11 +244,9 @@ pub fn control_block(
                 Some(copy::PR_ACTION_NOT_OPEN)
             } else if row.detail.draft {
                 Some(copy::PR_ACTION_DRAFT)
-            } else if bar.merge_block.is_some() {
-                bar.merge_block
-            } else if row.provider_kind == Some(ProviderKind::GitLab)
-                && row.detail.failed_checks.is_some_and(|failed| failed > 0)
-            {
+            } else if bar.merge_gate != MergeGate::Open {
+                bar.merge_gate.reason()
+            } else if row.detail.failed_checks.is_some_and(|failed| failed > 0) {
                 Some(copy::PR_ACTION_CHECKS_FAILING)
             } else if row.detail.checks_unknown {
                 Some(copy::PR_ACTION_CHECKS_UNKNOWN)
@@ -294,6 +311,7 @@ pub struct PullRequestBarState {
     target: Option<MergeTarget>,
     options: Option<ProviderMergeOptions>,
     loading: bool,
+    reported_failures: HashSet<Discriminant<Error>>,
     overflow_open: bool,
     merge_menu_open: bool,
     merge_method: ProviderMergeMethod,
@@ -308,7 +326,7 @@ impl PullRequestBarState {
         PullRequestBarView {
             mode: ProviderMergeMode::Direct,
             allowed: [true; 3],
-            merge_block: None,
+            merge_gate: MergeGate::Open,
             reviewer_draft: self.reviewer_draft.clone(),
             overflow_open: self.overflow_open,
             merge_menu_open: self.merge_menu_open,
@@ -408,9 +426,10 @@ impl PullRequestBarState {
             PullRequestBarAction::Merge(method) => {
                 self.merge_menu_open = false;
                 if !view.accepts(method) {
-                    return PullRequestBarEffect::Refused(
-                        view.merge_block.map_or(copy::PR_MERGE_BLOCKED, |reason| reason),
-                    );
+                    return PullRequestBarEffect::Refused(match view.merge_gate {
+                        MergeGate::Blocked(reason) => reason,
+                        MergeGate::Open => copy::PR_MERGE_BLOCKED,
+                    });
                 }
                 self.merge_method = method;
                 self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)
@@ -616,6 +635,7 @@ impl PullRequestBarState {
             self.target = None;
             self.loading = false;
             self.merge_menu_open = false;
+            self.reported_failures.clear();
             if matches!(self.pending, Some(PendingWrite::Merge(_))) {
                 self.pending = None;
             }
@@ -629,28 +649,38 @@ impl PullRequestBarState {
             number: row.number,
             head: row.head.as_ref()?.oid.clone(),
         });
-        self.loading = true;
+        self.loading = self.options.is_none();
         Some(self.revision)
     }
 
-    pub fn finish_merge_options(&mut self, revision: u64, options: Option<ProviderMergeOptions>) {
-        if revision != self.revision || !self.loading {
-            return;
+    pub fn finish_merge_options(
+        &mut self,
+        revision: u64,
+        loaded: Result<ProviderMergeOptions>,
+    ) -> Option<Error> {
+        if revision != self.revision {
+            return None;
         }
         self.loading = false;
-        if self.options != options {
-            self.merge_menu_open = false;
-            if matches!(self.pending, Some(PendingWrite::Merge(_))) {
-                self.pending = None;
+        match loaded {
+            Ok(options) => {
+                self.reported_failures.clear();
+                if self.options.as_ref() != Some(&options) {
+                    self.merge_menu_open = false;
+                    if matches!(self.pending, Some(PendingWrite::Merge(_))) {
+                        self.pending = None;
+                    }
+                }
+                if !options.methods.contains(&self.merge_method)
+                    && let Some(method) = options.methods.first()
+                {
+                    self.merge_method = *method;
+                }
+                self.options = Some(options);
+                None
             }
+            Err(error) => self.reported_failures.insert(discriminant(&error)).then_some(error),
         }
-        if let Some(options) = &options
-            && !options.methods.contains(&self.merge_method)
-            && let Some(method) = options.methods.first()
-        {
-            self.merge_method = *method;
-        }
-        self.options = options;
     }
 
     pub fn view_for(&self, row: &PullRequestRowView, local: bool) -> PullRequestBarView {
@@ -662,19 +692,19 @@ impl PullRequestBarState {
             || row.provider_kind != Some(ProviderKind::GitHub)
         {
             view.mode = ProviderMergeMode::Blocked;
-            view.merge_block = Some(copy::PR_MERGE_UNAVAILABLE);
+            view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_UNAVAILABLE);
         } else if self.loading {
             view.mode = ProviderMergeMode::Blocked;
-            view.merge_block = Some(copy::PR_MERGE_CHECKING);
+            view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_CHECKING);
         } else if let Some(options) = &self.options {
             view.mode = options.mode;
             view.allowed = MERGE_METHODS.map(|method| options.methods.contains(&method));
             if !view.accepts(view.merge_method) {
-                view.merge_block = Some(copy::PR_MERGE_BLOCKED);
+                view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_BLOCKED);
             }
         } else {
             view.mode = ProviderMergeMode::Blocked;
-            view.merge_block = Some(copy::PR_MERGE_UNAVAILABLE);
+            view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_UNAVAILABLE);
         }
         view
     }

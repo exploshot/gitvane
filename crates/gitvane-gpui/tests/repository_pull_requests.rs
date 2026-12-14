@@ -512,7 +512,7 @@ mod github_merge {
             Mode::Direct | Mode::EnableAuto => vec![Method::Squash],
             _ => vec![],
         };
-        bar.finish_merge_options(revision, Some(Options { mode, methods }));
+        bar.finish_merge_options(revision, Ok(Options { mode, methods }));
     }
 
     #[test]
@@ -567,17 +567,17 @@ mod github_merge {
         let current = bar.begin_merge_options(&row).unwrap();
         bar.finish_merge_options(
             old,
-            Some(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
+            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
         );
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
-        bar.finish_merge_options(current, None);
+        bar.finish_merge_options(current, Err(Error::Internal(String::new())));
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Blocked);
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Direct);
         let refreshing = bar.begin_merge_options(&row).unwrap();
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
-        bar.finish_merge_options(refreshing, None);
+        bar.finish_merge_options(refreshing, Err(Error::Internal(String::new())));
         set_mode(&mut bar, &row, Mode::EnableAuto);
         bar.apply(click.clone(), &row, true);
         set_mode(&mut bar, &row, Mode::Direct);

@@ -361,6 +361,7 @@ impl PullRequestRuntime {
                 ))),
                 web_url: Some(resolved.web_url),
                 can_write: None,
+                provider_kind: Some(resolved.kind),
                 number: resolved.number,
                 title: resolved.title,
                 state: None,

@@ -19,6 +19,7 @@ fn target() -> ReviewTarget {
         reference_urls: None,
         avatar_origin: AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
         can_write: None,
+        provider_kind: None,
         number: NUMBER,
         title: "Feature".to_owned(),
         state: None,

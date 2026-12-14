@@ -72,7 +72,7 @@ use crate::theme;
 use crate::views::diff_images::load_diff_images;
 use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
-    pull_request_command_work, spawn_ci_insights, spawn_pull_request_command,
+    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -304,6 +304,18 @@ impl ReviewView {
         }
     }
 
+    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.model.pull_request_row().cloned() else { return };
+        let Some(revision) = self.bar.begin_merge_options(&row) else { return };
+        spawn_merge_options(
+            revision,
+            Ok(self.runtime.merge_options(&row)),
+            self.messages.clone(),
+            |view: &mut Self| &mut view.bar,
+            cx,
+        );
+    }
+
     fn report(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
     }
@@ -453,6 +465,7 @@ impl ReviewView {
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
                             view.load_status(generation, 0, cx);
+                            view.refresh_merge_options(cx);
                         }
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -3408,7 +3421,7 @@ impl Render for ReviewView {
                     comparison: comparison.as_ref(),
                     bar: PullRequestBarView {
                         review_open: true,
-                        ..self.bar.view(self.linked.is_some())
+                        ..self.bar.view_for(row, self.linked.is_some())
                     },
                     outbox: None,
                 },

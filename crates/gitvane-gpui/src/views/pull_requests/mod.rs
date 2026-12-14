@@ -56,7 +56,9 @@ use crate::organisms::{
 use crate::pull_requests::{OfflineSet, PollHealth, PullRequestRuntime, now_seconds};
 use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
-use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
+use crate::views::{
+    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+};
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
@@ -678,25 +680,14 @@ impl PullRequestPanel {
     fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
         let Some(row) = self.selected_row() else { return };
         let Some(revision) = self.bar.begin_merge_options(&row) else { return };
-        let runtime = match self.runtime.repositories() {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                self.bar.finish_merge_options(revision, None);
-                self.report_error(copy::PR_MERGE_OPTIONS_FAILED, &error, cx);
-                return;
-            }
-        };
-        let work = runtime.merge_options(&row);
-        self.spawn_tracked(None, work, cx, move |panel, result, cx| {
-            match result {
-                Ok(options) => panel.bar.finish_merge_options(revision, Some(options)),
-                Err(error) => {
-                    panel.bar.finish_merge_options(revision, None);
-                    panel.report_error(copy::PR_MERGE_OPTIONS_FAILED, &error, cx);
-                }
-            }
-            cx.notify();
-        });
+        let work = self.runtime.repositories().map(|runtime| runtime.merge_options(&row));
+        spawn_merge_options(
+            revision,
+            work,
+            self.messages.clone(),
+            |panel: &mut Self| &mut panel.bar,
+            cx,
+        );
     }
 
     fn ci_loading(&self, row: &PullRequestRowView) -> Result<RuntimeFuture<CiInsights>> {

@@ -197,7 +197,8 @@ async fn replay_twice_sends_once() {
 async fn replay_requires_live_confirmation_for_merge_scheduling() {
     let directory = tempfile::tempdir().unwrap();
     let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
-    let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: false };
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
     let targets = [
         (
             "enable",

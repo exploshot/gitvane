@@ -1078,13 +1078,7 @@ impl GithubAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<WriteOutcome<()>> {
-        if matches!(
-            action,
-            ProviderPullRequestAction::EnableAutoMerge { .. }
-                | ProviderPullRequestAction::DisableAutoMerge
-                | ProviderPullRequestAction::Enqueue
-                | ProviderPullRequestAction::Dequeue
-        ) {
+        if action.is_scheduled_merge() {
             return self.merge_action(repository, number, expected_head, action).await;
         }
         let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
@@ -1136,7 +1130,7 @@ impl GithubAdapter {
             | ProviderPullRequestAction::DisableAutoMerge
             | ProviderPullRequestAction::Enqueue
             | ProviderPullRequestAction::Dequeue => {
-                pre_send(Err(wire::invalid("GraphQL merge action required")))
+                self.merge_action(repository, number, &expected_head, action).await
             }
             ProviderPullRequestAction::MarkReady => {
                 path.extend(["pulls".into(), number_path]);

@@ -25,6 +25,8 @@ use options::{
 const MERGE_UNAVAILABLE: &str = "the requested merge action is unavailable";
 const RECEIPT_MISMATCH: &str = "merge action receipt";
 const INCOMPLETE_RULES: &str = "incomplete branch rules";
+const MERGEABLE_CHECK_ATTEMPTS: u32 = 4;
+const MERGEABLE_CHECK_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct MergeTarget {
     id: String,
@@ -138,31 +140,42 @@ impl GithubAdapter {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let (owner, name) = repository.locator().require_flat()?;
         let number = i64::from(checked_pr_number(number)?);
-        let data = self
-            .client()
-            .execute_github_query::<PullRequestMergeOptions>(options::Variables {
-                owner: owner.to_owned(),
-                name: name.to_owned(),
-                number,
-            })
-            .await?;
-        let viewer = data.viewer.database_id.ok_or_else(|| wire::rejected("viewer.databaseId"))?;
-        if viewer <= 0 || viewer.to_string() != self.scope().account().as_str() {
-            return Err(wire::rejected("authenticated viewer"));
+        let mut attempt = 1;
+        loop {
+            let data = self
+                .client()
+                .execute_github_query::<PullRequestMergeOptions>(options::Variables {
+                    owner: owner.to_owned(),
+                    name: name.to_owned(),
+                    number,
+                })
+                .await?;
+            let viewer =
+                data.viewer.database_id.ok_or_else(|| wire::rejected("viewer.databaseId"))?;
+            if viewer <= 0 || viewer.to_string() != self.scope().account().as_str() {
+                return Err(wire::rejected("authenticated viewer"));
+            }
+            let repo = data.repository.ok_or_else(|| wire::rejected("repository"))?;
+            let database_id = repo.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
+            if database_id <= 0 || database_id.to_string() != repository.remote_id().as_str() {
+                return Err(wire::rejected("repository identity changed"));
+            }
+            let pull = repo.pull_request.as_ref().ok_or_else(|| wire::rejected("pullRequest"))?;
+            if pull.number != number || pull.head_ref_oid != expected_head {
+                return Err(wire::rejected(REVIEW_HEAD_CHANGED));
+            }
+            if matches!(pull.mergeable, MergeableState::UNKNOWN)
+                && attempt < MERGEABLE_CHECK_ATTEMPTS
+            {
+                attempt += 1;
+                tokio::time::sleep(MERGEABLE_CHECK_DELAY).await;
+                continue;
+            }
+            return Ok(MergeTarget {
+                id: node_id(&pull.id, "pullRequest.id")?,
+                options: merge_options(&repo, pull)?,
+            });
         }
-        let repo = data.repository.ok_or_else(|| wire::rejected("repository"))?;
-        let database_id = repo.database_id.ok_or_else(|| wire::rejected("databaseId"))?;
-        if database_id <= 0 || database_id.to_string() != repository.remote_id().as_str() {
-            return Err(wire::rejected("repository identity changed"));
-        }
-        let pull = repo.pull_request.as_ref().ok_or_else(|| wire::rejected("pullRequest"))?;
-        if pull.number != number || pull.head_ref_oid != expected_head {
-            return Err(wire::rejected(REVIEW_HEAD_CHANGED));
-        }
-        Ok(MergeTarget {
-            id: node_id(&pull.id, "pullRequest.id")?,
-            options: merge_options(&repo, pull)?,
-        })
     }
 
     pub async fn merge_options(

@@ -40,7 +40,9 @@ use crate::organisms::{
 use crate::pull_requests::now_seconds;
 use crate::pull_requests::{OfflineSet, ProviderRequestMode};
 use crate::theme;
-use crate::views::{pull_request_command_work, spawn_ci_insights, spawn_pull_request_command};
+use crate::views::{
+    pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+};
 use providers::avatar::AvatarOrigin;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
 
@@ -907,20 +909,13 @@ impl RepositoryView {
         else {
             return;
         };
-        let work = self.runtime.merge_options(&row);
-        self.spawn_tracked(None, work, cx, move |view, result, cx| {
-            match result {
-                Ok(options) => view
-                    .repository_pull_requests
-                    .bar_mut()
-                    .finish_merge_options(revision, Some(options)),
-                Err(error) => {
-                    view.repository_pull_requests.bar_mut().finish_merge_options(revision, None);
-                    view.report_operation_error(copy::PR_MERGE_OPTIONS_FAILED, &error, cx);
-                }
-            }
-            cx.notify();
-        });
+        spawn_merge_options(
+            revision,
+            Ok(self.runtime.merge_options(&row)),
+            self.messages.clone(),
+            |view: &mut Self| view.repository_pull_requests.bar_mut(),
+            cx,
+        );
     }
 
     fn load_ci_insights(

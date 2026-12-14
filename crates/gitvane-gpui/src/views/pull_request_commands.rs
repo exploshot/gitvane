@@ -2,11 +2,12 @@ use std::path::Path;
 
 use gpui::{AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderMergeOptions;
 
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
-use crate::model::{PullRequestCommand, PullRequestCommandOutcome};
+use crate::model::{PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
 pub fn pull_request_command_work(
@@ -56,6 +57,29 @@ pub fn spawn_pull_request_command<V: 'static>(
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 settled(view, delivered, cx);
+                cx.notify();
+            });
+        }
+    })
+    .detach();
+}
+
+pub fn spawn_merge_options<V: 'static>(
+    revision: u64,
+    work: Result<RuntimeFuture<ProviderMergeOptions>>,
+    messages: Entity<MessageCentre>,
+    bar: fn(&mut V) -> &mut PullRequestBarState,
+    cx: &mut Context<V>,
+) {
+    cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
+        let loaded = async { work?.await }.await;
+        if let Some(view) = this.upgrade() {
+            view.update(cx, |view, cx| {
+                if let Some(error) = bar(view).finish_merge_options(revision, loaded) {
+                    messages.update(cx, |messages, cx| {
+                        messages.push_error(copy::PR_MERGE_OPTIONS_FAILED, &error, cx)
+                    });
+                }
                 cx.notify();
             });
         }

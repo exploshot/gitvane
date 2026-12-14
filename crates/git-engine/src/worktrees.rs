@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
@@ -16,7 +16,7 @@ use git2::{
 };
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
-use shared_errors::{Error, StagedDeletionCause, WorktreePathState};
+use shared_errors::{Error, NestedReason, StagedDeletionCause, WorktreePathState};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
     OperationConsequence, WorkingTreeStatus, Worktree, WorktreeLockRequest,
@@ -40,9 +40,14 @@ use crate::{
         with_admitted_worktree,
     },
     staged_admin_removal::{
-        NESTED_REPOSITORY_BLOCKER, admin_modules_present, refuse_staged_admin_modules,
+        MODULES_DIRECTORY, NESTED_REPOSITORY_BLOCKER, admin_modules_present,
+        refuse_staged_admin_modules,
     },
     status::{get_repository_status, get_repository_status_with_checkpoint},
+    submodule_removal::{
+        NestedBlock, SubmoduleCheckout, classify_submodule, module_gitdirs,
+        refuse_staged_modules_unless_verified,
+    },
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
 };
 
@@ -57,8 +62,7 @@ const BRANCH_CHECKED_OUT: &str = "the branch is checked out in another worktree"
 const BRANCH_KIND: &str = "branch name";
 const CURRENT_WORKTREE_BLOCKER: &str = "the worktree is the current worktree";
 const LOCKED_WORKTREE_BLOCKER: &str = "the worktree is locked";
-const DIRTY_WORKTREE_BLOCKER: &str =
-    "the worktree has uncommitted changes or contains a nested repository";
+const DIRTY_WORKTREE_BLOCKER: &str = "the worktree has uncommitted changes";
 const BRANCH_OPERATION: &str = "branch";
 const COMMONDIR_FILE: &str = "commondir";
 const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
@@ -84,7 +88,7 @@ const PREVIEW_OPERATION: &str = "preview_worktree_removal_with_branch";
 const PRUNE_OPERATION: &str = "prune";
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_REFUSAL: &str = "staged tree reaches the maximum depth";
-const REMOVE_OPERATION: &str = "remove";
+pub(crate) const REMOVE_OPERATION: &str = "remove";
 const REMOVAL_STAGING_PREFIX: &str = "gitvane-worktree-removal-";
 const REMOVAL_ADMIN_STAGING_PREFIX: &str = "gitvane-worktree-admin-removal-";
 pub(crate) const REMOVAL_STAGING_DIRECTORY: &str = "gitvane-worktree-removal-staging";
@@ -107,7 +111,7 @@ const HEAD_FILE: &str = "HEAD";
 const OBJECTS_DIRECTORY: &str = "objects";
 const REFS_DIRECTORY: &str = "refs";
 const GITDIR_FILE: &str = "gitdir";
-const GITLINK_FILE: &str = ".git";
+pub(crate) const GITLINK_FILE: &str = ".git";
 const GITLINK_MODE: u32 = 0o160000;
 const GITDIR_PREFIX: &str = "gitdir: ";
 const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
@@ -1533,7 +1537,7 @@ pub(crate) fn remove_ignored_only_worktree(
         .map(|removed| removed.state)
 }
 
-fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
+pub(crate) fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => Ok(Some(metadata.file_type())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -1541,7 +1545,7 @@ fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
     }
 }
 
-fn nested_repository_at(path: &Path) -> Result<bool, Error> {
+pub(crate) fn nested_repository_at(path: &Path) -> Result<bool, Error> {
     if !removal_file_type(path)?.is_some_and(|file_type| file_type.is_dir()) {
         return Ok(false);
     }
@@ -1555,7 +1559,11 @@ fn nested_repository_at(path: &Path) -> Result<bool, Error> {
     Ok(head && objects && refs)
 }
 
-fn unignored_nested_repository(repo: &Repository, checkout: &Path) -> Result<bool, Error> {
+pub(crate) fn unignored_nested_repository(
+    repo: &Repository,
+    checkout: &Path,
+    absorbed: &HashSet<PathBuf>,
+) -> Result<Option<PathBuf>, Error> {
     let mut directories = vec![PathBuf::new()];
     while let Some(relative) = directories.pop() {
         let entries = std::fs::read_dir(checkout.join(&relative)).map_err(remove_error)?;
@@ -1565,6 +1573,9 @@ fn unignored_nested_repository(repo: &Repository, checkout: &Path) -> Result<boo
                 continue;
             }
             let child = relative.join(entry.file_name());
+            if absorbed.contains(&child) {
+                continue;
+            }
             if repo
                 .status_should_ignore(&child)
                 .map_err(|error| git_err(REMOVE_OPERATION, error))?
@@ -1572,12 +1583,12 @@ fn unignored_nested_repository(repo: &Repository, checkout: &Path) -> Result<boo
                 continue;
             }
             if nested_repository_at(&checkout.join(&child))? {
-                return Ok(true);
+                return Ok(Some(child));
             }
             directories.push(child);
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 #[cfg(unix)]
@@ -1593,11 +1604,8 @@ fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
 fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
-) -> Result<(bool, usize, usize), Error> {
-    let mut nested = admin_modules_present(repo.path())?;
-    if !nested {
-        nested = unignored_nested_repository(repo, checkout)?;
-    }
+) -> Result<(Option<NestedBlock>, usize, usize), Error> {
+    let mut nested = None;
     let mut modified = 0;
     let mut untracked = 0;
     for entry in crate::status::worktree_status_entries(repo)? {
@@ -1608,12 +1616,19 @@ fn worktree_removal_status(
             if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
                 return Err(invalid_worktree(REMOVE_OPERATION, WORKTREE_PATH_TRAVERSAL));
             }
-            nested |= nested_repository_at(&checkout.join(relative))?;
+            if nested_repository_at(&checkout.join(relative))? {
+                nested.get_or_insert_with(|| NestedBlock {
+                    path: relative.to_path_buf(),
+                    reason: NestedReason::UntrackedRepository,
+                });
+            }
         } else {
             modified += 1;
         }
     }
     let index = repo.index().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    let mut absorbed_paths = HashSet::new();
+    let mut absorbed_gitdirs = BTreeSet::new();
     for entry in index.iter() {
         let relative = worktree_removal_path(&entry.path)?;
         if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
@@ -1622,18 +1637,32 @@ fn worktree_removal_status(
         if entry.mode != GITLINK_MODE {
             continue;
         }
-        let path = checkout.join(relative);
-        match std::fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_dir() => {
-                let mut entries = std::fs::read_dir(&path).map_err(remove_error)?;
-                if entries.next().transpose().map_err(remove_error)?.is_some() {
-                    nested = true;
+        match classify_submodule(checkout, relative, entry.id)? {
+            SubmoduleCheckout::Uninitialised => {}
+            SubmoduleCheckout::Absorbed(gitdir) => {
+                if !absorbed_gitdirs.insert(gitdir) {
+                    nested.get_or_insert_with(|| NestedBlock {
+                        path: relative.to_path_buf(),
+                        reason: NestedReason::DuplicateGitdir,
+                    });
                 }
+                absorbed_paths.insert(relative.to_path_buf());
             }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+            SubmoduleCheckout::Blocked(reason) => {
+                nested.get_or_insert(NestedBlock { path: relative.to_path_buf(), reason });
+            }
         }
+    }
+    if module_gitdirs(repo.path())?.is_none_or(|found| found != absorbed_gitdirs) {
+        nested.get_or_insert_with(|| NestedBlock {
+            path: repo.path().join(MODULES_DIRECTORY),
+            reason: NestedReason::UnaccountedModules,
+        });
+    }
+    if nested.is_none()
+        && let Some(path) = unignored_nested_repository(repo, checkout, &absorbed_paths)?
+    {
+        nested = Some(NestedBlock { path, reason: NestedReason::UnignoredRepository });
     }
     Ok((nested, modified, untracked))
 }
@@ -1753,15 +1782,19 @@ fn remove_worktree_internal(
         return Err(Error::WorktreeRemoveLocked { worktree_path: worktree_path.to_string() });
     }
 
-    if force < FORCE_OVERRIDE_DIRTY && admin_modules_present(&admin)? {
+    let status_checked = checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY;
+    if force < FORCE_OVERRIDE_DIRTY && !status_checked && admin_modules_present(&admin)? {
         return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
     }
 
-    if checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY {
+    if status_checked {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
         let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
-        if nested {
-            return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
+        if let Some(block) = nested {
+            return Err(worktree_err(
+                REMOVE_OPERATION,
+                &format!("{NESTED_REPOSITORY_BLOCKER}: {}: {block}", checkout.display()),
+            ));
         }
         if modified + untracked > 0 {
             return Err(Error::WorktreeRemoveDirtyCounts {
@@ -1925,7 +1958,8 @@ fn remove_worktree_internal(
     }
     before_staged_deletion(&staged_admin);
     if force < FORCE_OVERRIDE_DIRTY
-        && let Err(error) = refuse_staged_admin_modules(&admin, &staged_admin)
+        && let Err(error) =
+            refuse_staged_modules_unless_verified(&admin, &staged_admin, status_checked)
     {
         if matches!(&error, Error::WorktreeRollbackFailed { .. }) {
             return Err(error);
@@ -2746,6 +2780,9 @@ fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
             format!("branch '{branch_name}' is not fully merged into {checked_ref}")
         }
         ConsequenceBlocker::DirtyWorktree => DIRTY_WORKTREE_BLOCKER.to_string(),
+        ConsequenceBlocker::NestedRepository { path, reason } => {
+            format!("{NESTED_REPOSITORY_BLOCKER}: {path}: {reason}")
+        }
         ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
             format!("commit {commit_oid} is outside the rewritable range")
         }
@@ -5381,7 +5418,12 @@ fn worktree_removal_blockers(
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
         let (nested, modified, untracked) =
             worktree_removal_status(&linked, Path::new(&state.worktree.path))?;
-        if nested || modified + untracked > 0 {
+        if let Some(block) = nested {
+            blockers.push(ConsequenceBlocker::NestedRepository {
+                path: block.path.display().to_string(),
+                reason: block.reason,
+            });
+        } else if modified + untracked > 0 {
             blockers.push(ConsequenceBlocker::DirtyWorktree);
         }
     }
@@ -5509,7 +5551,7 @@ fn prune_error(error: impl std::fmt::Display) -> Error {
     worktree_err(PRUNE_OPERATION, &error.to_string())
 }
 
-fn remove_error(error: impl std::fmt::Display) -> Error {
+pub(crate) fn remove_error(error: impl std::fmt::Display) -> Error {
     worktree_err(REMOVE_OPERATION, &error.to_string())
 }
 

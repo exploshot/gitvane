@@ -139,9 +139,9 @@ pub const DEFAULT_REFRESH_INTERVAL_MS: u32 = 15_000;
 pub const MIN_RECONCILIATION_INTERVAL_MS: u32 = 15_000;
 pub const MAX_RECONCILIATION_INTERVAL_MS: u32 = 300_000;
 pub const DEFAULT_RECONCILIATION_INTERVAL_MS: u32 = 60_000;
-pub const MIN_OFFLINE_QUOTA_BYTES: u64 = 3 * 1024 * 1024 * 1024;
+pub const MIN_OFFLINE_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_OFFLINE_QUOTA_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-pub const DEFAULT_OFFLINE_QUOTA_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub const DEFAULT_OFFLINE_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const INVALID_PERFORMANCE: &str = "performance setting is outside its allowed range";
 const INVALID_KEYBOARD_BINDING: &str = "invalid keyboard shortcut binding";
 const MIN_FUNCTION_KEY: u8 = 1;
@@ -506,6 +506,7 @@ pub struct WorktreeSettings {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct FeedbackSettings {
     pub last_email: String,
+    pub identified: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

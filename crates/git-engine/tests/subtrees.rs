@@ -2,11 +2,12 @@ use std::cell::Cell;
 use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::sync::{Arc, Barrier, Once};
+use std::sync::{Arc, Barrier};
 use std::thread;
 
-use git2::{ConfigLevel, FileMode, Oid, Repository, Signature};
+use git2::{FileMode, Oid, Repository};
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
+use test_support::{configure_identity, isolate_ambient_git_config, signature, write_file};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -14,7 +15,6 @@ const HEAD_REF: &str = "HEAD";
 const README_FILE: &str = "README.md";
 const README_BODY: &str = "root\n";
 const DISCOVERY_LIMIT: usize = 5_000;
-const NO_CONFIG_SEARCH_PATH: &str = "";
 const FETCH_REVOCATION_CHECKPOINT: usize = 4;
 const REVOCATION_FILE: &str = "lib.txt";
 const REVOCATION_PREFIX: &str = "vendor/lib";
@@ -32,28 +32,12 @@ const MINIMUM_LEAKED_COMMITS: usize = 2;
 const MINIMUM_FOREIGN_SUBTREES: usize = 1;
 const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
 
-static ISOLATE_CONFIG: Once = Once::new();
-
-fn isolate_ambient_git_config() {
-    ISOLATE_CONFIG.call_once(|| {
-        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
-            unsafe {
-                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
-            }
-        }
-    });
-}
-
-fn signature() -> Signature<'static> {
-    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
-}
-
 fn commit(repository: &Repository, message: &str) -> Oid {
     let mut index = repository.index().unwrap();
     index.read(true).unwrap();
     let tree_oid = index.write_tree().unwrap();
     let tree = repository.find_tree(tree_oid).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     let parents = match repository.head() {
         Ok(head) => vec![head.peel_to_commit().unwrap()],
         Err(_) => Vec::new(),
@@ -62,22 +46,8 @@ fn commit(repository: &Repository, message: &str) -> Oid {
     repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
 }
 
-fn write_file(root: &Path, relative: &str, body: &str) {
-    let target = root.join(relative);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(target, body).unwrap();
-}
-
 fn no_checkpoint() -> Result<(), Error> {
     Ok(())
-}
-
-fn configure_identity(repository: &Repository) {
-    let mut config = repository.config().unwrap();
-    config.set_str("user.name", AUTHOR_NAME).unwrap();
-    config.set_str("user.email", AUTHOR_EMAIL).unwrap();
 }
 
 #[test]
@@ -312,7 +282,7 @@ fn non_utf8_commit_message_is_skipped_not_fatal() {
     let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
     let tree = fixture.repository.find_tree(tree_oid).unwrap();
     let parent = fixture.repository.find_commit(add_a_oid).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     let buffer = fixture
         .repository
         .commit_create_buffer(&author, &author, "root commit\n", &tree, &[&parent])
@@ -346,7 +316,7 @@ fn latin1_body_with_valid_trailers_is_discovered() {
     let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
     let tree = fixture.repository.find_tree(tree_oid).unwrap();
     let parent = fixture.repository.find_commit(root_oid).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     let placeholder = "NOTE_PLACEHOLDER";
     let summary = format!(
         "Add 'vendor/lib-a/' from commit '{split_a}' {placeholder}\n\n\
@@ -419,7 +389,7 @@ fn add_subtree_non_squash_produces_trailers_and_is_discoverable() {
     let remote_tip = remote.commit_with_message("remote lib commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     let main_root = main.commit_with_message("main root commit");
 
     let entry = git_engine::add_subtree(
@@ -460,7 +430,7 @@ fn add_subtree_squash_produces_split_trailer_without_mainline() {
     let remote_tip = remote.commit_with_message("remote lib commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let entry = git_engine::add_subtree(
@@ -490,7 +460,7 @@ fn subtree_mutations_reject_unadmitted_network_url_with_configured_header() {
     remote.add_root_file("lib.txt", "lib v1\n");
     remote.commit_with_message("remote lib commit");
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     main.repository.remote("origin", &remote.path_argument()).unwrap();
     main.repository
@@ -531,7 +501,7 @@ fn pull_subtree_refuses_valid_older_split_after_newer_malformed_trailer() {
     remote.commit_with_message("remote lib commit v1");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     let added = git_engine::add_subtree(
         &main.path_argument(),
@@ -578,7 +548,7 @@ fn push_subtree_publishes_split_history_of_the_prefix_only() {
     remote.commit_with_message("remote lib commit v1");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     git_engine::add_subtree(
         &main.path_argument(),
@@ -628,7 +598,7 @@ fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
     remote.commit_with_message("remote lib commit v1");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     git_engine::add_subtree(
         &main.path_argument(),
@@ -678,7 +648,7 @@ fn vendored_lib_fixture(remote: &Fixture) -> Fixture {
     remote.add_root_file("lib.txt", "lib v1\n");
     remote.commit_with_message("remote lib commit v1");
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     git_engine::add_subtree(
         &main.path_argument(),
@@ -747,7 +717,14 @@ fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
     let forged_tree = main.repository.find_tree(forged_tree).unwrap();
     let forged_split = main
         .repository
-        .commit(None, &signature(), &signature(), "forged split", &forged_tree, &[&mainline_root])
+        .commit(
+            None,
+            &signature(AUTHOR_NAME, AUTHOR_EMAIL),
+            &signature(AUTHOR_NAME, AUTHOR_EMAIL),
+            "forged split",
+            &forged_tree,
+            &[&mainline_root],
+        )
         .unwrap();
     let mut walk = main.repository.revwalk().unwrap();
     walk.push(forged_split).unwrap();
@@ -817,20 +794,27 @@ fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
 
 fn assert_upstream_added_on_ref_is_protected(add_ref: &str) {
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     let head = main.commit_with_message("main root commit");
     let head = main.repository.find_commit(head).unwrap();
     let empty_tree = main.repository.treebuilder(None).unwrap().write().unwrap();
     let empty_tree = main.repository.find_tree(empty_tree).unwrap();
     let private_upstream = main
         .repository
-        .commit(None, &signature(), &signature(), "private upstream", &empty_tree, &[])
+        .commit(
+            None,
+            &signature(AUTHOR_NAME, AUTHOR_EMAIL),
+            &signature(AUTHOR_NAME, AUTHOR_EMAIL),
+            "private upstream",
+            &empty_tree,
+            &[],
+        )
         .unwrap();
     main.repository
         .commit(
             Some(add_ref),
-            &signature(),
-            &signature(),
+            &signature(AUTHOR_NAME, AUTHOR_EMAIL),
+            &signature(AUTHOR_NAME, AUTHOR_EMAIL),
             &format!(
                 "Add '{PRIVATE_PREFIX}/'\n\ngit-subtree-dir: {PRIVATE_PREFIX}\n\
                  git-subtree-split: {private_upstream}\n"
@@ -919,7 +903,7 @@ fn push_subtree_ignores_a_malformed_split_trailer_for_a_foreign_prefix() {
     remote.add_root_file("lib.txt", "lib v1\n");
     remote.commit_with_message("remote lib commit v1");
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     main.add_file_under("vendor/other", "other.txt", "other\n");
     main.commit_with_message(
@@ -962,7 +946,7 @@ fn push_subtree_succeeds_when_the_mainline_below_the_add_exceeds_the_walk_cap() 
     remote.add_root_file("lib.txt", "lib v1\n");
     remote.commit_with_message("remote lib commit v1");
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     for index in 0..LONG_MAINLINE_COMMITS {
         main.commit_with_message(&format!("mainline commit {index}"));
     }
@@ -1042,7 +1026,7 @@ fn push_subtree_history_walk_observes_the_checkpoint_before_publishing() {
     remote.commit_with_message("remote lib commit v1");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     git_engine::add_subtree(
         &main.path_argument(),
@@ -1088,7 +1072,7 @@ fn push_subtree_history_walk_observes_the_checkpoint_before_publishing() {
 #[test]
 fn push_subtree_without_the_prefix_is_refused() {
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     let destination_directory = tempfile::tempdir().unwrap();
     Repository::init_bare(destination_directory.path()).unwrap();
@@ -1120,7 +1104,7 @@ fn pull_subtree_advances_last_sync_commit() {
     remote.commit_with_message("remote lib commit v1");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let added = git_engine::add_subtree(
@@ -1159,7 +1143,7 @@ fn subtree_add_and_pull_observe_source_revocation_during_fetch() {
     let remote_path = remote.path_argument();
     for pull in [false, true] {
         let main = Fixture::new();
-        configure_identity(&main.repository);
+        configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
         main.commit_with_message("main root");
         if pull {
             git_engine::add_subtree(
@@ -1224,7 +1208,7 @@ fn subtree_add_and_pull_rollback_when_source_revoked_before_commit() {
     let remote_path = remote.path_argument();
     for pull in [false, true] {
         let main = Fixture::new();
-        configure_identity(&main.repository);
+        configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
         main.commit_with_message("main root");
         if pull {
             git_engine::add_subtree(
@@ -1293,7 +1277,7 @@ fn pull_subtree_conflict_is_refused_and_head_unchanged() {
     remote.commit_with_message("remote lib commit v1");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     git_engine::add_subtree(
@@ -1338,7 +1322,7 @@ fn pull_subtree_without_prior_add_is_refused() {
     remote.commit_with_message("remote lib commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.add_file_under("vendor/lib", "placeholder.txt", "placeholder\n");
     main.commit_with_message("main root commit with an untracked-by-trailers vendor/lib dir");
 
@@ -1366,7 +1350,7 @@ fn add_subtree_rejects_parent_traversal_prefix() {
     remote.commit_with_message("remote root commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let error = git_engine::add_subtree(
@@ -1393,7 +1377,7 @@ fn add_subtree_rejects_existing_prefix() {
     remote.commit_with_message("remote root commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.add_file_under("vendor", "existing.txt", "already here\n");
     main.commit_with_message("main root commit with existing vendor dir");
 
@@ -1421,7 +1405,7 @@ fn add_subtree_rejects_existing_prefix() {
 #[test]
 fn add_subtree_rejects_rejected_and_unsupported_remote_urls() {
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let rejected = git_engine::add_subtree(&main.path_argument(), "vendor/lib", "", "HEAD", false)
@@ -1460,7 +1444,7 @@ fn add_subtree_rejects_prefix_with_trailing_slash_or_pathspec_negation() {
     remote.commit_with_message("remote root commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let trailing_slash = git_engine::add_subtree(
@@ -1508,7 +1492,7 @@ fn add_subtree_rejects_ref_that_smuggles_a_refspec() {
     remote.commit_with_message("remote root commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
     let head_before = main.repository.head().unwrap().target().unwrap();
 
@@ -1543,7 +1527,7 @@ fn add_subtree_rejects_prefix_that_walks_through_a_symlink() {
     remote.commit_with_message("remote root commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let outside = tempfile::tempdir().unwrap();
@@ -1582,7 +1566,7 @@ fn add_subtree_omits_remote_hint_for_a_local_path_remote() {
     remote.commit_with_message("remote lib commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let entry = git_engine::add_subtree(
@@ -1613,7 +1597,7 @@ fn add_subtree_refuses_a_rewritten_local_source_path() {
     ungranted.add_root_file("lib.txt", "ungranted\n");
     ungranted.commit_with_message("ungranted source");
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     let head = main.commit_with_message("main root commit");
     main.repository
         .config()
@@ -1646,7 +1630,7 @@ fn add_subtree_resolves_a_bare_tag_ref_via_dwim() {
     remote.repository.tag_lightweight("v1", &target, false).unwrap();
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let entry = git_engine::add_subtree(
@@ -1724,7 +1708,7 @@ fn split_commit_lookup_error_is_a_typed_git_error() {
     let root_oid = fixture.commit_with_message("root commit");
     let tree_oid = fixture.repository.index().unwrap().write_tree().unwrap();
     let tree = fixture.repository.find_tree(tree_oid).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     let buffer = fixture
         .repository
         .commit_create_buffer(&author, &author, "detached split commit", &tree, &[])
@@ -1760,7 +1744,7 @@ fn add_subtree_rolls_back_the_prefix_when_commit_fails_after_checkout() {
     remote.commit_with_message("remote lib commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let head_name = main.repository.head().unwrap().name().unwrap().to_string();
@@ -1814,14 +1798,14 @@ fn concurrent_add_subtree_across_linked_worktrees_does_not_race_on_fetch_ref() {
     remote_b.commit_with_message("remote b commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     main.commit_with_message("main root commit");
 
     let worktree_dir = tempfile::tempdir().unwrap();
     let linked_path = worktree_dir.path().join("linked");
     let worktree = main.repository.worktree("concurrent-subtree-wt", &linked_path, None).unwrap();
     let worktree_repo = Repository::open_from_worktree(&worktree).unwrap();
-    configure_identity(&worktree_repo);
+    configure_identity(&worktree_repo, AUTHOR_NAME, AUTHOR_EMAIL);
 
     let main_path = main.path_argument();
     let worktree_path = linked_path.to_str().unwrap().to_string();
@@ -1868,7 +1852,7 @@ fn add_subtree_refuses_when_gitmodules_is_not_valid_utf8() {
     remote.commit_with_message("remote lib commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     let invalid_utf8: [u8; 6] = [0x2e, 0x67, 0x69, 0x74, 0xff, 0xfe];
     std::fs::write(main.directory.path().join(".gitmodules"), invalid_utf8).unwrap();
     let mut index = main.repository.index().unwrap();
@@ -1908,7 +1892,7 @@ fn add_subtree_refuses_when_gitmodules_is_a_symlink() {
     remote.commit_with_message("remote lib commit");
 
     let main = Fixture::new();
-    configure_identity(&main.repository);
+    configure_identity(&main.repository, AUTHOR_NAME, AUTHOR_EMAIL);
     let gitmodules_path = main.directory.path().join(".gitmodules");
     symlink("README.md", &gitmodules_path).unwrap();
     let original_tree = main.repository.index().unwrap().write_tree().unwrap();
@@ -1917,7 +1901,7 @@ fn add_subtree_refuses_when_gitmodules_is_a_symlink() {
     let mut tree = main.repository.treebuilder(Some(&original_tree)).unwrap();
     tree.insert(".gitmodules", link_blob, i32::from(FileMode::Link)).unwrap();
     let tree = main.repository.find_tree(tree.write().unwrap()).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     main.repository
         .commit(Some(HEAD_REF), &author, &author, "add symlinked gitmodules", &tree, &[])
         .unwrap();

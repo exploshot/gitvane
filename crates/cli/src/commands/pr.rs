@@ -40,7 +40,8 @@ use workspace_runtime::repository_scope::{
 use crate::GlobalArgs;
 use crate::commands::pr_action::{
     self, CLOSE_NAMES, LABELS_NAMES, MERGE_NAMES, PullRequestCheckoutArgs, PullRequestWriteArgs,
-    READY_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES, RERUN_JOB_NAMES,
+    READY_NAMES, REMOVE_REVIEWERS_NAMES, REOPEN_NAMES, REQUEST_REVIEWERS_NAMES, RERUN_CHECKS_NAMES,
+    RERUN_JOB_NAMES,
 };
 use crate::commands::pr_create::{self, PullRequestCreateArgs};
 use crate::commands::transport::TokenArgs;
@@ -115,6 +116,11 @@ pub enum PrCommand {
         #[command(flatten)]
         token: TokenArgs,
     },
+    #[command(about = "Inspect and manage the offline pull request snapshot cache")]
+    Cache {
+        #[command(subcommand)]
+        command: PrCacheCommand,
+    },
     #[command(about = "Inspect and refresh the pull request inbox")]
     Inbox {
         #[command(subcommand)]
@@ -141,30 +147,6 @@ pub enum PrCommand {
     Issue {
         #[command(subcommand)]
         command: crate::commands::pr_issue::PrIssueCommand,
-    },
-    #[command(about = "Pin a cached pull request for offline review")]
-    Pin {
-        #[arg(help = "Pull request number")]
-        number: u64,
-        #[command(flatten)]
-        token: TokenArgs,
-    },
-    #[command(about = "Unpin a pull request from offline review")]
-    Unpin {
-        #[arg(help = "Pull request number")]
-        number: u64,
-    },
-    #[command(about = "Show the offline snapshot manifest of one or every pinned pull request")]
-    Snapshot {
-        #[arg(help = "Pull request number; omit to list every pinned pull request")]
-        number: Option<u64>,
-    },
-    #[command(about = "Refresh the offline snapshot of one or every pinned pull request")]
-    SnapshotSync {
-        #[arg(help = "Pull request number; omit to refresh every pinned pull request")]
-        number: Option<u64>,
-        #[command(flatten)]
-        token: TokenArgs,
     },
     #[command(about = "List queued review outbox entries of the repository")]
     OutboxList,
@@ -210,11 +192,6 @@ pub enum PrCommand {
         number: u64,
         #[arg(help = "Local thread id")]
         local_id: String,
-    },
-    #[command(about = "Show the store and review sandbox bytes held by a pinned pull request")]
-    SnapshotUsage {
-        #[arg(help = "Pull request number")]
-        number: u64,
     },
     #[command(about = "Create a pull request after a preview and confirmation")]
     Create {
@@ -269,6 +246,15 @@ pub enum PrCommand {
         #[command(flatten)]
         write: PullRequestWriteArgs,
     },
+    #[command(
+        about = "Remove requested reviewers, including yourself, after a preview and confirmation"
+    )]
+    RemoveReviewers {
+        #[arg(long = "reviewer", required = true, value_parser = crate::parse_text, help = "Reviewer login")]
+        reviewers: Vec<String>,
+        #[command(flatten)]
+        write: PullRequestWriteArgs,
+    },
     #[command(about = "Replace pull request labels after a preview and confirmation")]
     Labels {
         #[arg(long = "label", value_parser = crate::parse_text, help = "Label name; none clears all labels")]
@@ -289,6 +275,44 @@ pub enum PrCommand {
         expected_oid: String,
         #[command(flatten)]
         token: TokenArgs,
+    },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum PrCacheCommand {
+    #[command(about = "Show the snapshot manifest of one or every cached pull request")]
+    Ls {
+        #[arg(help = "Pull request number; omit to list every cached pull request")]
+        number: Option<u64>,
+    },
+    #[command(about = "Pin a pull request snapshot for offline review")]
+    Pin {
+        #[arg(help = "Pull request number")]
+        number: u64,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = "Unpin a pull request snapshot so budget enforcement may evict it")]
+    Unpin {
+        #[arg(help = "Pull request number")]
+        number: u64,
+    },
+    #[command(about = "Evict one unpinned snapshot, or enforce the offline budget when omitted")]
+    Evict {
+        #[arg(help = "Pull request number; omit to enforce the offline budget")]
+        number: Option<u64>,
+    },
+    #[command(about = "Refresh one pull request snapshot, or every pinned snapshot when omitted")]
+    Sync {
+        #[arg(help = "Pull request number; omit to refresh every pinned snapshot")]
+        number: Option<u64>,
+        #[command(flatten)]
+        token: TokenArgs,
+    },
+    #[command(about = "Show the bytes held by one snapshot, or by every cached snapshot")]
+    Usage {
+        #[arg(help = "Pull request number; omit for the total")]
+        number: Option<u64>,
     },
 }
 
@@ -962,23 +986,35 @@ pub async fn linked_account(
     Ok(result.linked)
 }
 
+fn cache_operation(command: &PrCacheCommand) -> (PullRequestSnapshotOperation, TokenArgs) {
+    match command {
+        PrCacheCommand::Pin { number, token } => {
+            (PullRequestSnapshotOperation::Pin { number: *number }, token.clone())
+        }
+        PrCacheCommand::Unpin { number } => {
+            (PullRequestSnapshotOperation::Unpin { number: *number }, TokenArgs::default())
+        }
+        PrCacheCommand::Ls { number: Some(number) } => {
+            (PullRequestSnapshotOperation::Read { number: *number }, TokenArgs::default())
+        }
+        PrCacheCommand::Ls { number: None } => {
+            (PullRequestSnapshotOperation::List, TokenArgs::default())
+        }
+        PrCacheCommand::Sync { number, token } => {
+            (PullRequestSnapshotOperation::Sync { number: *number }, token.clone())
+        }
+        PrCacheCommand::Evict { number } => {
+            (PullRequestSnapshotOperation::Evict { number: *number }, TokenArgs::default())
+        }
+        PrCacheCommand::Usage { number } => {
+            (PullRequestSnapshotOperation::Usage { number: *number }, TokenArgs::default())
+        }
+    }
+}
+
 fn snapshot_operation(command: &PrCommand) -> Option<(PullRequestSnapshotOperation, TokenArgs)> {
     match command {
-        PrCommand::SnapshotSync { number, token } => {
-            Some((PullRequestSnapshotOperation::Sync { number: *number }, token.clone()))
-        }
-        PrCommand::Pin { number, token } => {
-            Some((PullRequestSnapshotOperation::Pin { number: *number }, token.clone()))
-        }
-        PrCommand::Unpin { number } => {
-            Some((PullRequestSnapshotOperation::Unpin { number: *number }, TokenArgs::default()))
-        }
-        PrCommand::Snapshot { number: Some(number) } => {
-            Some((PullRequestSnapshotOperation::Read { number: *number }, TokenArgs::default()))
-        }
-        PrCommand::Snapshot { number: None } => {
-            Some((PullRequestSnapshotOperation::List, TokenArgs::default()))
-        }
+        PrCommand::Cache { command } => Some(cache_operation(command)),
         PrCommand::OutboxRetry { pull_request_id, idempotency_key } => Some((
             PullRequestSnapshotOperation::OutboxRetry {
                 pull_request_id: pull_request_id.clone(),
@@ -1063,10 +1099,6 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
             let result = linked.show(&sql, id).await?;
             Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
         }
-        PrCommand::SnapshotUsage { number } => {
-            let linked = linked_account(&sql, local).await?;
-            crate::commands::pr_snapshot::usage(&sql, &linked, number).await
-        }
         PrCommand::Sync { token } => {
             let linked = linked_account(&sql, local).await?;
             let connection =
@@ -1137,6 +1169,10 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
         PrCommand::RequestReviewers { reviewers, write } => {
             let action = ProviderPullRequestAction::RequestReviewers { reviewers };
             pr_action::run_action(local, &sql, write, action, REQUEST_REVIEWERS_NAMES).await
+        }
+        PrCommand::RemoveReviewers { reviewers, write } => {
+            let action = ProviderPullRequestAction::RemoveReviewers { reviewers };
+            pr_action::run_action(local, &sql, write, action, REMOVE_REVIEWERS_NAMES).await
         }
         PrCommand::Labels { labels, write } => {
             let action = ProviderPullRequestAction::SetLabels { labels };

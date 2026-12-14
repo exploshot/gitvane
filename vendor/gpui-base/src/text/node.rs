@@ -8,10 +8,10 @@ use std::{
 use gpui::{
     AnyElement, App, Axis, Bounds, DefiniteLength, Div, Element, ElementId, FontStyle, FontWeight,
     GlobalElementId, HighlightStyle, Hsla, Image, ImageFormat, ImageSource, InspectorElementId,
-    InteractiveElement as _, IntoElement, IsZero as _, LayoutId, ObjectFit, Overflow,
-    ParentElement, Pixels, Point, Refineable as _, Rems, ScrollHandle, SharedString, SharedUri,
-    StatefulInteractiveElement, StyleRefinement, Styled, StyledImage as _, TextStyleRefinement,
-    WhiteSpace, Window, div, img, prelude::FluentBuilder as _, px, relative, rems,
+    InteractiveElement as _, IntoElement, IsZero as _, LayoutId, Overflow, ParentElement, Pixels,
+    Point, Refineable as _, Rems, ScrollHandle, SharedString, SharedUri,
+    StatefulInteractiveElement, StyleRefinement, Styled, TextStyleRefinement, WhiteSpace, Window,
+    div, img, prelude::FluentBuilder as _, px, relative, rems,
 };
 use markdown::mdast;
 
@@ -29,7 +29,6 @@ use crate::{
         inline_flow::{InlineFlow, InlineFlowItem, slice_ranges},
         range_highlight::{RangeHighlightFrame, RevealAt, RevealRequest},
         stream_fade::{StreamFadeFrame, TextLeafKey},
-        text_view::handle_link_click,
     },
     theme::ActiveTheme as _,
 };
@@ -2107,6 +2106,17 @@ pub struct TableData {
 }
 
 impl Table {
+    fn has_standalone_image(&self, column: usize) -> bool {
+        self.children
+            .iter()
+            .filter_map(|row| row.children.get(column))
+            .any(|cell| {
+                let paragraph = &cell.children;
+                paragraph.children.iter().any(|child| child.image.is_some())
+                    && !paragraph.should_render_inline_flow()
+            })
+    }
+
     /// A table of `rows` (one paragraph per cell) with the column alignments.
     pub fn new(rows: Vec<Vec<Paragraph>>, column_aligns: Vec<ColumnumnAlign>) -> Self {
         Self {
@@ -2676,6 +2686,7 @@ pub(crate) struct NodeContext {
     pub(crate) code_block_actions: Option<Arc<CodeBlockActionsFn>>,
     pub(crate) code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
     pub(crate) table_actions: Option<Arc<TableActionsFn>>,
+    pub(crate) image_click: Option<Arc<super::text_view::ImageClickFn>>,
     pub(crate) image_source: Option<Arc<super::text_view::ImageSourceFn>>,
     pub(crate) link_click_handler: Option<Arc<LinkClickHandlerFn>>,
     pub(crate) markdown_extensions: Arc<MarkdownExtensions>,
@@ -2863,6 +2874,7 @@ impl Paragraph {
                 leaf_element_id(fade_key),
                 self.inline_flow_items(fade_key, fades, backgrounds, node_cx, cx),
                 node_cx.link_click_handler.clone(),
+                node_cx.image_click.clone(),
             )
             .editor_key(self.leaf_key())
             .into_any_element();
@@ -2940,42 +2952,16 @@ impl Paragraph {
                         .into_any_element(),
                     );
                 }
-                let link_click_handler = node_cx.link_click_handler.clone();
                 child_nodes.push(
-                    img(node_cx.image_source(image))
-                        .id(ix)
-                        .object_fit(ObjectFit::Contain)
-                        .max_w(relative(1.))
-                        .when_some(image.width, |this, width| this.w(width))
-                        .when_some(image.link.clone(), |this, link| {
-                            let link_click_handler = link_click_handler.clone();
-                            let aux_link = link.clone();
-                            let aux_link_click_handler = link_click_handler.clone();
-                            this.cursor_pointer()
-                                .on_click(move |event, window, cx| {
-                                    crate::TextSelection::end(window, cx);
-                                    cx.stop_propagation();
-                                    handle_link_click(
-                                        &link_click_handler,
-                                        link.url.clone(),
-                                        event.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                })
-                                .on_aux_click(move |event, window, cx| {
-                                    crate::TextSelection::end(window, cx);
-                                    cx.stop_propagation();
-                                    handle_link_click(
-                                        &aux_link_click_handler,
-                                        aux_link.url.clone(),
-                                        event.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                })
-                        })
-                        .into_any_element(),
+                    InlineFlow::image_element(
+                        ix,
+                        &node_cx.image_source(image),
+                        &image.link,
+                        node_cx.link_click_handler.clone(),
+                        node_cx.image_click.clone(),
+                    )
+                    .when_some(image.width, |this, width| this.w(width))
+                    .into_any_element(),
                 );
 
                 consumed += text.len();
@@ -3166,7 +3152,6 @@ impl Paragraph {
                 items.push(InlineFlowItem::Image {
                     source: node_cx.image_source(image),
                     link: image.link.clone(),
-                    title: image.title(),
                     width: image.width,
                     height: image.height,
                 });
@@ -4005,7 +3990,11 @@ impl BlockNode {
                 } else {
                     0.
                 };
-                let max = device_ceil(w - divider);
+                let max = if table.has_standalone_image(ix) {
+                    device_ceil(w.max(f32::from(window.viewport_size().width)) - divider)
+                } else {
+                    device_ceil(w - divider)
+                };
                 TableColumn {
                     min: device_ceil(floor - divider).min(max),
                     max,
@@ -5888,6 +5877,34 @@ mod tests {
             panic!("expected an embedded image");
         };
         assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[test]
+    fn comparison_columns_expand_for_screenshots_only() {
+        let table = table_of(
+            vec![
+                vec![
+                    plain_cell("Before"),
+                    plain_cell("After"),
+                    plain_cell("Notes"),
+                ],
+                vec![
+                    TableCell {
+                        width: None,
+                        children: image_paragraph("before", "before.png"),
+                    },
+                    TableCell {
+                        width: None,
+                        children: image_paragraph("after", "after.png"),
+                    },
+                    plain_cell("ok"),
+                ],
+            ],
+            vec![],
+        );
+        assert!(table.has_standalone_image(0));
+        assert!(table.has_standalone_image(1));
+        assert!(!table.has_standalone_image(2));
     }
 
     fn image_paragraph(alt: &str, url: &str) -> Paragraph {

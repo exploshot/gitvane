@@ -2,6 +2,7 @@ use git_engine::{MergeStatus, continue_merge, get_merge_conflicts, start_merge};
 use git2::{Index, Repository, RepositoryState, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use test_support::commit_file_at;
 
 const PATH: &str = "sample.rs";
 const BRANCH: &str = "theirs";
@@ -42,22 +43,6 @@ fn refreshed_index(repo: &Repository) -> Index {
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     index
-}
-
-fn commit_file_at(repo: &Repository, path: &str, content: &str) {
-    let workdir = repo.workdir().unwrap();
-    std::fs::write(workdir.join(path), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("merge fixture", "merge@example.invalid").unwrap();
-    let parents = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parent_refs = parents.iter().collect::<Vec<_>>();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parent_refs).unwrap();
 }
 
 fn scenario(case: &str) -> (tempfile::TempDir, Repository) {

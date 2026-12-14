@@ -38,7 +38,7 @@ use crate::{transport::is_cloud_github_api, wire};
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const NEXT_UNVERIFIED_GHES_VERSION: [u32; 2] = [3, 22];
-pub(crate) const REVIEW_HEAD_CHANGED: &str = "review head changed";
+pub const REVIEW_HEAD_CHANGED: &str = "review head changed";
 const REVIEW_NODE_ID_FIELD: &str = "review node id";
 const NO_MIN_PROBE_INTERVAL_SECONDS: i64 = 0;
 const INBOX_MIN_PROBE_INTERVAL_SECONDS: i64 = 300;
@@ -733,21 +733,6 @@ impl GithubAdapter {
         )
     }
 
-    pub async fn changed_files_if_changed(
-        &self,
-        repository: &RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<Page<ChangedFile>>> {
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
-        self.client
-            .conditional_page(&borrow_path(&path), &page_query(), cursor, validator)
-            .await?
-            .try_map(|page| map_page(page, parse_changed_file))
-    }
-
     pub async fn reviews(
         &self,
         repository: &RepositoryIdentity,
@@ -784,6 +769,58 @@ impl GithubAdapter {
         cursor: PageCursor,
         all_attempts: bool,
     ) -> Result<GithubCheckRunPage> {
+        let (repository_path, path) = self.check_runs_path(repository, head_oid).await?;
+        let mut query = page_query();
+        if all_attempts {
+            query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
+        }
+        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
+        self.enriched_check_runs(&repository_path, head_oid, page).await
+    }
+
+    pub async fn check_runs_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<GithubCheckRunPage>> {
+        let (repository_path, path) = self.check_runs_path(repository, head_oid).await?;
+        match self
+            .client
+            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .await?
+        {
+            ConditionalFetch::NotModified { server_at } => {
+                Ok(ConditionalFetch::NotModified { server_at })
+            }
+            ConditionalFetch::Fresh { value, validator, server_at } => {
+                Ok(ConditionalFetch::Fresh {
+                    value: self.enriched_check_runs(&repository_path, head_oid, value).await?,
+                    validator,
+                    server_at,
+                })
+            }
+        }
+    }
+
+    pub async fn commit_statuses_if_changed(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<Page<CheckRun>>> {
+        let path = self.commit_statuses_path(repository, head_oid).await?;
+        self.client
+            .conditional_page(&borrow_path(&path), &page_query(), PageCursor::First, validator)
+            .await?
+            .try_map(|page| map_page(page, |value| parse_status(value, head_oid)))
+    }
+
+    async fn check_runs_path(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+    ) -> Result<(Vec<String>, Vec<String>)> {
         let repository_path = self.repository_path(repository).await?;
         let mut path = repository_path.clone();
         path.extend([
@@ -791,11 +828,25 @@ impl GithubAdapter {
             wire::commit_oid(head_oid, "head_oid")?,
             "check-runs".into(),
         ]);
-        let mut query = page_query();
-        if all_attempts {
-            query.push(("filter", GITHUB_CHECK_RUN_FILTER_ALL.to_owned()));
-        }
-        let page = self.client.page(&borrow_path(&path), &query, cursor).await?;
+        Ok((repository_path, path))
+    }
+
+    async fn commit_statuses_path(
+        &self,
+        repository: &RepositoryIdentity,
+        head_oid: &str,
+    ) -> Result<Vec<String>> {
+        let mut path = self.repository_path(repository).await?;
+        path.extend(["commits".into(), wire::commit_oid(head_oid, "head_oid")?, "statuses".into()]);
+        Ok(path)
+    }
+
+    async fn enriched_check_runs(
+        &self,
+        repository_path: &[String],
+        head_oid: &str,
+        page: Page<Value>,
+    ) -> Result<GithubCheckRunPage> {
         let mut checks = Page {
             items: page
                 .items
@@ -815,7 +866,7 @@ impl GithubAdapter {
                 continue;
             };
             if !runs.contains_key(&run_id) {
-                let mut run_path = repository_path.clone();
+                let mut run_path = repository_path.to_vec();
                 run_path.extend(["actions".into(), "runs".into(), run_id.clone()]);
                 let run = match self.client.get(&borrow_path(&run_path)).await {
                     Ok(resource) => {
@@ -841,7 +892,7 @@ impl GithubAdapter {
                 Some(run_attempt) => {
                     if !run_jobs.contains_key(&run_id) {
                         let jobs = match self
-                            .run_job_attempts(&repository_path, &run_id, run_attempt)
+                            .run_job_attempts(repository_path, &run_id, run_attempt)
                             .await
                         {
                             Ok(jobs) => jobs,
@@ -919,8 +970,7 @@ impl GithubAdapter {
         head_oid: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["commits".into(), wire::commit_oid(head_oid, "head_oid")?, "statuses".into()]);
+        let path = self.commit_statuses_path(repository, head_oid).await?;
         map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
             parse_status(value, head_oid)
         })
@@ -1056,6 +1106,11 @@ impl GithubAdapter {
                 path.extend(["pulls".into(), number_path, "requested_reviewers".into()]);
                 let outcome = self.client.post(&borrow_path(&path), payload).await?;
                 map_write(outcome, |_| Ok(()))
+            }
+            ProviderPullRequestAction::RemoveReviewers { reviewers } => {
+                path.extend(["pulls".into(), number_path, "requested_reviewers".into()]);
+                let outcome = self.client.delete_with_payload(&borrow_path(&path), payload).await?;
+                map_write(outcome, |value| parse_reviewers_removed(value, reviewers))
             }
             ProviderPullRequestAction::SetLabels { .. } => {
                 path.extend(["issues".into(), number_path, "labels".into()]);
@@ -1439,7 +1494,8 @@ fn action_payload(action: &ProviderPullRequestAction, expected_head: &str) -> Re
         }
         ProviderPullRequestAction::Close => Ok(json!({ "state": MERGE_STATE_CLOSED })),
         ProviderPullRequestAction::Reopen => Ok(json!({ "state": MERGE_STATE_OPEN })),
-        ProviderPullRequestAction::RequestReviewers { reviewers } => {
+        ProviderPullRequestAction::RequestReviewers { reviewers }
+        | ProviderPullRequestAction::RemoveReviewers { reviewers } => {
             if reviewers.is_empty() || reviewers.len() > MAX_REQUESTED_REVIEWERS {
                 return Err(wire::rejected("reviewers"));
             }
@@ -1481,6 +1537,16 @@ fn parse_merge_receipt(value: &Value) -> Result<()> {
         return Err(wire::rejected("merged"));
     }
     wire::commit_oid_field(value, "sha")?;
+    Ok(())
+}
+
+fn parse_reviewers_removed(value: &Value, removed: &[String]) -> Result<()> {
+    for user in wire::list(value, "requested_reviewers")? {
+        let login = wire::text(user, "login")?;
+        if removed.iter().any(|candidate| candidate.eq_ignore_ascii_case(&login)) {
+            return Err(wire::rejected("requested_reviewers"));
+        }
+    }
     Ok(())
 }
 
@@ -1865,6 +1931,7 @@ pub fn parse_changed_file(value: &Value) -> Result<ChangedFile> {
         binary: None,
         patch,
         supplied_patch: None,
+        blob_oid: wire::optional_commit_oid(value, "sha")?,
     })
 }
 

@@ -38,6 +38,7 @@ pub const MODEL_TERMINAL_COMMAND: &str = "Copy and run this command in a termina
 pub const MODEL_LANE_SUBSCRIPTION: &str = "Subscription";
 pub const MODEL_LANE_API_KEY: &str = "API key";
 pub const MODEL_LANE_LOCAL: &str = "Local";
+pub const MODEL_LOGIN_EMAIL_UNREADABLE: &str = "The signed-in account email could not be read";
 pub const MODEL_COOLING_INVALID: &str = "The cooling time is out of range";
 pub const JOB_MODEL_SIGNING_IN: &str = "Signing in to a model provider";
 pub const JOB_CANCELLING_MODEL_SIGN_IN: &str = "Cancelling model provider sign-in";

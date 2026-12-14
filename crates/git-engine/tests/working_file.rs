@@ -9,6 +9,7 @@ use shared_errors::Error;
 use shared_types::{
     WorkingFileRead, WorkingFileSaveRequest, WorkingFileUnavailable, WorkingFileVersion,
 };
+use test_support::stage;
 
 const SENTINEL_PATH: &str = "sentinel.txt";
 const SENTINEL_BYTES: &[u8] = b"sentinel\xff";
@@ -97,12 +98,6 @@ impl Fixture {
     fn bytes(&self, relative: &str) -> Vec<u8> {
         std::fs::read(self.repo_dir.join(relative)).unwrap()
     }
-}
-
-fn stage(repo: &Repository, relative: &str) {
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(relative)).unwrap();
-    index.write().unwrap();
 }
 
 fn index_entry(repo: &Repository, relative: &str) -> String {

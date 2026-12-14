@@ -52,7 +52,14 @@ pub fn shortcuts_modal(
             .map(|row| shortcut_row(&review_fixed_row_id(row.id), row.label, row.tokens()));
         section(copy::SHORTCUT_GROUP_REVIEW_FIXED, rows)
     });
-    let empty = (sections.is_empty() && fixed.is_none())
+    let hints = registry.list_key_hints(query);
+    let hints = (!hints.is_empty()).then(|| {
+        let rows = hints
+            .into_iter()
+            .map(|row| shortcut_row(&review_fixed_row_id(row.id), row.label, row.tokens()));
+        section(copy::SHORTCUT_GROUP_LIST_KEYS, rows)
+    });
+    let empty = (sections.is_empty() && fixed.is_none() && hints.is_none())
         .then(|| empty_state(copy::SHORTCUTS_NO_MATCHES, None, SHORTCUTS_EMPTY_SELECTOR));
     div()
         .debug_selector(|| SHORTCUTS_MODAL_SELECTOR.to_owned())
@@ -95,6 +102,7 @@ pub fn shortcuts_modal(
                         }),
                     )
                 }))
-                .children(fixed),
+                .children(fixed)
+                .children(hints),
         )
 }

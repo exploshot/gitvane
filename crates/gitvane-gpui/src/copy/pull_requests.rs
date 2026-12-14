@@ -3,6 +3,7 @@ pub const PR_NAV_PROGRAMMES: &str = "Programmes";
 pub const PR_NAV_FILTERS: &str = "Filters";
 pub const PR_NAV_VIEWS: &str = "Views";
 pub const PR_SYNCING: &str = "Syncing…";
+pub const PR_STATE_NOT_QUERYABLE: &str = "All states is not available for the dashboard inbox";
 pub const PR_LOAD_FAILED: &str = "Could not load pull requests";
 pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
 pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";
@@ -69,6 +70,7 @@ pub const PR_NOTICE_TEAM_UNAVAILABLE: &str = "Team review requests could not be 
 const PR_TEAM_SINGULAR: &str = "team";
 const PR_TEAM_PLURAL: &str = "teams";
 pub const OFFLINE_READY: &str = "offline-ready";
+pub const OFFLINE_REVIEW_SUBMITTING: &str = "review submitting";
 pub const OFFLINE_LOAD_FAILED: &str = "Could not read offline pull request state";
 
 pub fn offline_synced(ago: &str) -> String {

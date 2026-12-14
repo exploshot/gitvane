@@ -24,6 +24,7 @@ use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatch
 use gitvane_core::pull_request_snapshots::{
     ProviderOfflineSyncer, SnapshotServiceTarget, execute_snapshot_operation,
 };
+use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
@@ -38,10 +39,12 @@ use shared_types::multiplan::{
     MultiplanBuildWindow, MultiplanPr, MultiplanQuestionTransitionRequest, MultiplanQueuedBuild,
     ProviderPrIdentity,
 };
-use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxState};
+use shared_types::outbox::{OutboxConflictReason, OutboxEntry, OutboxOperation, OutboxState};
 use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
+use shared_types::pull_request_ipc::NormalizedPullRequest;
+use shared_types::pull_request_snapshot::PullRequestSnapshotKey;
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin,
 };
@@ -60,14 +63,17 @@ use workspace_runtime::multiplan_imports::{
     add_providers, create_from_stack, current_analysis, nearby,
 };
 use workspace_runtime::multiplan_questions::ask_question;
+use workspace_runtime::open_reviews::OpenReviews;
 use workspace_runtime::pull_request_offline::{
     OfflinePullRequestRef, OfflineRelease, OfflineReport, OfflineSelection,
     find_offline_repository, release_offline, repository_offline_selections, take_offline,
 };
 use workspace_runtime::pull_request_snapshot::list_pull_request_snapshots;
+use workspace_runtime::pull_request_snapshot::open_pull_request_snapshot;
 use workspace_runtime::pull_request_snapshot_remote::{
     PullRequestSnapshotOperation, PullRequestSnapshotResult,
 };
+use workspace_runtime::pull_request_sync_coordinator::PullRequestSyncCoordinator;
 
 use crate::copy;
 use crate::model::{
@@ -168,12 +174,14 @@ async fn repository_set(
 pub fn provider_offline_syncer(
     scheduler: GitScheduler,
     environment: &ProviderEnvironment,
+    open_reviews: Arc<OpenReviews>,
 ) -> Result<ProviderOfflineSyncer> {
     Ok(ProviderOfflineSyncer {
         scheduler,
         app_data_dir: workspace_runtime::app_data::app_data_dir()?,
         store: Arc::clone(environment.store()),
         provider: Arc::clone(environment.provider()),
+        open_reviews,
     })
 }
 
@@ -184,7 +192,12 @@ pub async fn take_offline_set(
 ) -> Result<OfflineReport> {
     let (selections, unresolved) = set.resolve(environment).await;
     let mut report = if selections.is_empty() && !unresolved.is_empty() {
-        OfflineReport { failed: Vec::new(), mirror_failed: Vec::new() }
+        OfflineReport {
+            failed: Vec::new(),
+            budget_failed: Vec::new(),
+            mirror_failed: Vec::new(),
+            fallback: Vec::new(),
+        }
     } else {
         take_offline(environment.store(), syncer, selections, now_seconds()?).await?
     };
@@ -223,6 +236,11 @@ impl PullRequestRuntime {
             repositories: None,
             team_documents,
         }
+    }
+
+    pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { load_stored_viewer_teams(&environment).await })
     }
 
     pub fn presence_tick(&self, programme: Option<String>) -> RuntimeFuture<PresenceTick> {
@@ -348,6 +366,8 @@ impl PullRequestRuntime {
                 state: None,
                 summary: None,
                 stack_designation: None,
+                source: None,
+                list: None,
             })
         })
     }
@@ -445,11 +465,15 @@ impl PullRequestRuntime {
         operation: PullRequestSnapshotOperation,
     ) -> RuntimeFuture<OutboxEntry> {
         let environment = Arc::clone(&self.environment);
-        let scheduler = self.repositories().map(|repositories| repositories.session.scheduler());
+        let repositories = self.repositories().and_then(|repositories| {
+            Ok((repositories.session.scheduler(), repositories.open_reviews()?))
+        });
         run_on(&self.handle, async move {
+            let (scheduler, open_reviews) = repositories?;
             resolve_outbox_operation(
                 &environment,
-                scheduler?,
+                scheduler,
+                open_reviews,
                 &connection_id,
                 &repository_remote_id,
                 operation,
@@ -459,7 +483,12 @@ impl PullRequestRuntime {
     }
 
     fn offline_syncer(&self) -> Result<ProviderOfflineSyncer> {
-        provider_offline_syncer(self.repositories()?.session.scheduler(), &self.environment)
+        let repositories = self.repositories()?;
+        provider_offline_syncer(
+            repositories.session.scheduler(),
+            &self.environment,
+            repositories.open_reviews()?,
+        )
     }
 
     pub fn recent_local_paths(&self) -> Result<Vec<String>> {
@@ -690,9 +719,31 @@ pub async fn load_outbox_entries(
         .collect())
 }
 
+pub async fn sync_listed_pull_requests(
+    sync: &Arc<PullRequestSyncCoordinator>,
+    items: &[NormalizedPullRequest],
+) -> Result<()> {
+    sync.on_listed_page(items).await.map(drop)
+}
+
+pub async fn open_review_snapshot(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+    number: u64,
+) -> Result<PullRequestSnapshotKey> {
+    let account = connected_account(environment, &repository.connection_id).await?;
+    let store = environment.store();
+    let record = find_offline_repository(store, &account, &repository.remote_id).await?;
+    let key =
+        PullRequestSnapshotKey { provider_repository_id: record.id.as_str().to_owned(), number };
+    open_pull_request_snapshot(store, key.clone(), account, SystemClock.unix_seconds()?).await?;
+    Ok(key)
+}
+
 pub async fn resolve_outbox_operation(
     environment: &ProviderEnvironment,
     scheduler: GitScheduler,
+    open_reviews: Arc<OpenReviews>,
     connection_id: &str,
     repository_remote_id: &str,
     operation: PullRequestSnapshotOperation,
@@ -701,6 +752,7 @@ pub async fn resolve_outbox_operation(
         scheduler,
         app_data_dir: workspace_runtime::app_data::app_data_dir()?,
         store: Arc::clone(environment.store()),
+        open_reviews,
     };
     let linked = linked_account(environment, connection_id, repository_remote_id).await?;
     match execute_snapshot_operation(target, &linked, None, SpendCaller::ManualRefresh, operation)
@@ -756,6 +808,19 @@ async fn repository_outbox(
         .collect()
 }
 
+fn review_in_flight(entry: &OutboxEntry) -> bool {
+    match entry.operation {
+        OutboxOperation::Review(_) => matches!(
+            entry.state,
+            OutboxState::Queued | OutboxState::Sending | OutboxState::Uncertain
+        ),
+        OutboxOperation::ReviewDraft { .. } => {
+            matches!(entry.state, OutboxState::Sending | OutboxState::Uncertain)
+        }
+        _ => false,
+    }
+}
+
 pub async fn load_offline_marks(
     environment: &ProviderEnvironment,
     repositories: Vec<(String, String)>,
@@ -780,12 +845,17 @@ pub async fn load_offline_marks(
                 status.manifest.resources.iter().filter_map(|state| state.fetched_at).min();
         }
         for (number, entry) in repository_outbox(store, &record).await? {
+            let reviewing = review_in_flight(&entry);
+            if reviewing {
+                marks.entry(number).or_default().reviewing = true;
+            }
             match entry.state {
-                OutboxState::Queued => marks.entry(number).or_default().queued += 1,
+                OutboxState::Queued if !reviewing => marks.entry(number).or_default().queued += 1,
                 OutboxState::Conflict(reason) if reason != OutboxConflictReason::Discarded => {
                     marks.entry(number).or_default().conflicts += 1;
                 }
-                OutboxState::Sending
+                OutboxState::Queued
+                | OutboxState::Sending
                 | OutboxState::Uncertain
                 | OutboxState::Conflict(_)
                 | OutboxState::Sent => {}

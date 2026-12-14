@@ -7,7 +7,7 @@ use gitvane_core::model_providers::{
 };
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
+use shared_types::account_registry::{AccountCredentialReference, AccountToolKind, LoginEmail};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{ProviderKind, ProviderTokenKind};
 use shared_types::settings_id::{SettingChoice, SettingId};
@@ -17,6 +17,7 @@ use shared_types::{
     AgentSettingsStatus, RepositoryTrackerBinding, StoreIdentity, TrackerConnection, TrackerSource,
 };
 use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotUsage;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -269,7 +270,7 @@ pub struct ManagedRow {
     pub provider: Option<ProviderKind>,
     pub menu: bool,
     pub tracker: bool,
-    pub failure: Option<String>,
+    pub failure: Option<(&'static str, String)>,
     pub badge: Option<(&'static str, BadgeTone)>,
     pub hint: Option<String>,
 }
@@ -664,6 +665,14 @@ fn account_row(
         model_status(snapshot, account, login.is_some())?,
         copy::model_count(account.concurrency_cap, copy::MODEL_PARALLEL),
     ];
+    let mut failure = None;
+    match &account.login_email {
+        LoginEmail::Known(email) => fields.push(email.clone()),
+        LoginEmail::Unreadable => {
+            failure = Some((copy::MODEL_LOGIN_EMAIL_UNREADABLE, account.label.clone()));
+        }
+        LoginEmail::Absent => {}
+    }
     if let (Some(login), Some(command)) = (login, &account.login_command)
         && login.terminal_fallback
     {
@@ -671,6 +680,7 @@ fn account_row(
     }
     Ok(ManagedRow {
         menu: login.is_none(),
+        failure,
         ..row(
             &account.id,
             &account.label,
@@ -851,6 +861,15 @@ pub fn cli_gate(
         (None, _) => None,
     };
     CliGate { enabled: installed == Some(true), status: label }
+}
+
+pub fn snapshot_usage_rows(usage: &PullRequestSnapshotUsage) -> Vec<ManagedRow> {
+    vec![row(
+        copy::SNAPSHOT_USAGE_ID,
+        copy::SNAPSHOT_USAGE_TITLE,
+        copy::snapshot_usage_detail(usage),
+        Vec::new(),
+    )]
 }
 
 pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {

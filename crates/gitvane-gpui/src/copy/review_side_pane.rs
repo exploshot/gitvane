@@ -82,6 +82,12 @@ pub const REVIEW_STACK_TITLE: &str = "Stack";
 pub const REVIEW_STACK_CURRENT: &str = "This review";
 pub const REVIEW_STACK_UNBOUND: &str = "No pull request";
 pub const REVIEW_STACK_CLOSE: &str = "Close";
+pub const REVIEW_LIST_NO_NEIGHBOUR: &str = "No further pull request in the list";
+pub const REVIEW_LIST_PREVIOUS_HINT: &str = "Previous pull request in the list";
+pub const REVIEW_LIST_NEXT_HINT: &str = "Next pull request in the list";
+pub fn review_list_position(position: usize, total: usize) -> String {
+    format!("{position} of {total}")
+}
 pub fn review_stack_link(position: usize, total: usize) -> String {
     format!("Part of a stack \u{b7} {position} of {total}")
 }
@@ -95,7 +101,6 @@ pub const REVIEW_LINK_REQUIRED: &str = "Link a local repository to see its stack
 pub const REVIEW_STACK_LOAD_FAILED: &str = "Could not read the stacks of the linked repository";
 pub const REVIEW_REPOSITORY_LOAD_FAILED: &str = "Could not find the linked local repository";
 pub const JOB_RESOLVING_PREVIEW_TAB: &str = "Finding the repository tab";
-pub const JOB_LOADING_REVIEW_TIMELINE: &str = "Loading pull request timeline";
 pub const JOB_LOADING_REVIEW_COMMENTS: &str = "Loading pull request comments";
 pub const JOB_LOADING_REVIEW_REPOSITORY: &str = "Finding the linked repository";
 pub const JOB_LOADING_REVIEW_STACK: &str = "Loading the review stack";

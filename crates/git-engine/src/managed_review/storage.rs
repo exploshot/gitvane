@@ -4,7 +4,6 @@ use std::time::SystemTime;
 const ACTIVITY_LEASE_FILE: &str = "gitvane-analysis-lease";
 const LAST_ANALYSIS_FILE: &str = "gitvane-last-analysis";
 const MAX_ROOT_ENTRIES: usize = MAX_SANDBOX_REPOSITORIES * MAX_LOCATOR_DEPTH;
-const _: () = assert!(STAGING_RESERVATION_BYTES <= MAX_SANDBOX_BYTES);
 
 struct Candidate {
     host: OwnedFd,
@@ -117,13 +116,45 @@ pub(super) fn mark_analysis(path: &Path, directory: &OwnedFd) -> Result<()> {
     File::from(fd).set_modified(SystemTime::now()).map_err(storage)
 }
 
+pub(super) fn remove(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result<bool> {
+    let _root_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
+    verify_binding(&root.path, &root.directory)?;
+    let host = match child_directory(&root.directory, key.host(), false) {
+        Ok(host) => host,
+        Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !exists(&host, key.remote_id())? {
+        return Ok(false);
+    }
+    let directory = child_directory(&host, key.remote_id(), false)?;
+    let path = root.path.join(key.host()).join(key.remote_id());
+    contained(root, &path, &directory)?;
+    let lock =
+        Lock::try_acquire(&directory)?.ok_or_else(|| refused(Rejection::StorageUnavailable))?;
+    let _activity =
+        eviction_lease(&directory)?.ok_or_else(|| refused(Rejection::StorageUnavailable))?;
+    verify_binding(&path, lock.descriptor())?;
+    cleanup_stage(root, &host, key.host(), &format!("{}{STAGING_SUFFIX}", key.remote_id()))?;
+    usage_cache::invalidate(&path)?;
+    let mut removed = DiskUsage { bytes: 0, entries: 0 };
+    scan(&directory, 0, &mut removed, true)?;
+    unlinkat(&host, key.remote_id(), AtFlags::REMOVEDIR).map_err(storage)?;
+    Ok(true)
+}
+
+pub(super) fn preparation_share(quota_bytes: u64) -> u64 {
+    quota_bytes / (MAX_ACTIVE_PREPARATIONS as u64 + 1)
+}
+
 pub(super) fn reserve(
     root: &ManagedReviewRoot,
     target: &ManagedReviewKey,
     protected: &BTreeSet<ManagedReviewKey>,
     quota_bytes: u64,
 ) -> Result<()> {
-    let mut charged = STAGING_RESERVATION_BYTES;
+    let share = preparation_share(quota_bytes);
+    let mut charged = share;
     let mut repositories = 1;
     let mut preparations = 1;
     let mut candidates = Vec::new();
@@ -166,16 +197,13 @@ pub(super) fn reserve(
                 return Err(budget(Budget::RepositoryCount));
             }
             let Some(lock) = Lock::try_acquire(&directory)? else {
-                let active = exists(&host, &format!("{name}{STAGING_SUFFIX}"))?;
-                if active {
+                let preparing = exists(&host, &format!("{name}{STAGING_SUFFIX}"))?;
+                if preparing {
                     preparations += 1;
                 }
-                let reservation =
-                    if active { STAGING_RESERVATION_BYTES } else { MAX_REPOSITORY_BYTES };
-                charged =
-                    charged.checked_add(reservation).ok_or_else(|| budget(Budget::DiskBytes))?;
+                charged = charged.checked_add(share).ok_or_else(|| budget(Budget::DiskBytes))?;
                 if !protected.contains(&key) {
-                    unpinned_fixed_bytes += reservation;
+                    unpinned_fixed_bytes += share;
                     unpinned_fixed_count += 1;
                 }
                 continue;
@@ -215,7 +243,7 @@ pub(super) fn reserve(
     for candidate in candidates {
         if charged <= quota_bytes
             && repositories <= MAX_SANDBOX_REPOSITORIES
-            && candidate.bytes <= MAX_REPOSITORY_BYTES
+            && candidate.bytes <= share
         {
             continue;
         }

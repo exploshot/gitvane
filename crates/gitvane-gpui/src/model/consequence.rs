@@ -79,6 +79,9 @@ fn blocker_sentence(blocker: &ConsequenceBlocker) -> String {
             copy::blocker_unmerged(branch_name, checked_ref)
         }
         ConsequenceBlocker::DirtyWorktree => copy::BLOCKER_DIRTY_WORKTREE.to_owned(),
+        ConsequenceBlocker::NestedRepository { path, reason } => {
+            copy::blocker_nested_repository(path, reason)
+        }
         ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
             copy::blocker_outside_rewritable_range(&short_oid(commit_oid))
         }

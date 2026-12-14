@@ -3,6 +3,7 @@ use std::io::Cursor;
 use image::{ImageFormat, ImageReader, Limits};
 use percent_encoding::percent_decode_str;
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderKind;
 
 use crate::contract::identity::{Deployment, RepositoryIdentity};
 use crate::github::{GithubAdapter, borrow_path};
@@ -16,7 +17,6 @@ const MAX_ALLOCATION: u64 = 64 * 1024 * 1024;
 const MAX_EDGE: u32 = 1_280;
 const INVALID_IMAGE: &str = "GitHub image is not a supported or decodable image";
 const UNSUPPORTED_SCOPE: &str = "GitHub image requests are limited to the GitHub cloud API origin";
-const IMAGE_PROVIDER: &str = "github";
 const IMAGE_TASK_FAILED: &str = "GitHub image decoding did not complete";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -102,7 +102,7 @@ impl GithubAdapter {
         };
         tokio::task::spawn_blocking(move || normalize(&bytes)).await.map_err(|error| {
             Error::Provider {
-                provider: IMAGE_PROVIDER.to_owned(),
+                provider: ProviderKind::GitHub.label().to_owned(),
                 detail: format!("{IMAGE_TASK_FAILED}: {error}"),
             }
         })?

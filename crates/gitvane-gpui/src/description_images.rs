@@ -27,32 +27,37 @@ use crate::{
 const MAX_DESCRIPTION_IMAGES: usize = 12;
 const MAX_CACHED_IMAGES: usize = 24;
 const CACHE_TTL: Duration = Duration::from_secs(300);
-const REPORTED_LIMIT: usize = 64;
+const REPORTED_SCOPE_LIMIT: usize = 64;
 const MESSAGE_GROUP: &str = "description-image:";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Failure {
+    Unsupported,
+    Fetch,
+    OverLimit,
+}
 
 #[derive(Default)]
 struct Reported {
     order: VecDeque<u64>,
-    members: HashMap<u64, HashSet<u64>>,
+    failures: HashMap<u64, HashSet<Failure>>,
 }
 
 impl Reported {
-    fn record(&mut self, group: u64, member: u64) -> bool {
-        let fresh = !self.members.contains_key(&group);
-        if fresh {
-            self.order.push_back(group);
-            if self.order.len() > REPORTED_LIMIT
-                && let Some(evicted) = self.order.pop_front()
-            {
-                self.members.remove(&evicted);
-            }
-        }
-        self.members.entry(group).or_default().insert(member);
-        fresh
+    fn contains(&self, scope: u64, failure: Failure) -> bool {
+        self.failures.get(&scope).is_some_and(|reported| reported.contains(&failure))
     }
 
-    fn count(&self, group: u64) -> usize {
-        self.members.get(&group).map_or(0, HashSet::len)
+    fn record(&mut self, scope: u64, failure: Failure) {
+        if !self.failures.contains_key(&scope) {
+            self.order.push_back(scope);
+            if self.order.len() > REPORTED_SCOPE_LIMIT
+                && let Some(evicted) = self.order.pop_front()
+            {
+                self.failures.remove(&evicted);
+            }
+        }
+        self.failures.entry(scope).or_default().insert(failure);
     }
 }
 
@@ -112,21 +117,26 @@ impl DescriptionImages {
         BlobImage::parse(uri, self.head.as_ref().map(|(branch, _)| branch.as_str()))
     }
 
-    fn report(&self, resource: &Resource, loaded: &Option<Loaded>, cx: &mut App) {
+    fn failure(&self, resource: &Resource) -> Failure {
+        if self.blob(resource).is_some() { Failure::Fetch } else { Failure::Unsupported }
+    }
+
+    fn report(&self, failure: Failure, loaded: &Option<Loaded>, cx: &mut App) {
         let Some(Err(error)) = loaded else { return };
-        let detail = error.to_string();
-        let group = digest(&(self, &detail));
-        let runtime = cx.global_mut::<ImageRuntime>();
-        if !runtime.reported.record(group, digest(resource)) {
+        let scope = digest(self);
+        if cx.global::<ImageRuntime>().reported.contains(scope, failure) {
             return;
         }
+        let runtime = cx.global_mut::<ImageRuntime>();
+        runtime.reported.record(scope, failure);
         let messages = runtime.messages.clone();
+        let group = digest(&(scope, failure));
         let key =
             MessageKey::bare(format!("{MESSAGE_GROUP}{group:x}"), MessageKind::ImageLoadFailed);
+        let detail = error.to_string();
         cx.defer(move |cx| {
-            let failed = cx.global::<ImageRuntime>().reported.count(group);
             messages.update(cx, |messages, cx| {
-                messages.push_keyed(key, copy::description_images_failed(failed), Some(detail), cx)
+                messages.push_keyed(key, copy::DESCRIPTION_IMAGES_FAILED, Some(detail), cx)
             });
         });
     }
@@ -150,7 +160,7 @@ impl DescriptionImages {
             }
             window.get_asset::<ImgResourceLoader>(&resource, cx)
         };
-        self.report(&resource, &loaded, cx);
+        self.report(self.failure(&resource), &loaded, cx);
         loaded?.ok().map(ImageSource::Render)
     }
 }
@@ -273,12 +283,20 @@ fn over_limit() -> ImageCacheError {
 impl ImageCache for Document {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
         let loaded = self.fetch(resource, window, cx);
-        self.scope.report(resource, &loaded, cx);
+        self.scope.report(self.failure(resource), &loaded, cx);
         loaded
     }
 }
 
 impl Document {
+    fn failure(&self, resource: &Resource) -> Failure {
+        match self.scope.blob(resource) {
+            None => Failure::Unsupported,
+            Some(image) if self.images.contains(&image) => Failure::Fetch,
+            Some(_) => Failure::OverLimit,
+        }
+    }
+
     fn fetch(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
         let Some(image) = self.scope.blob(resource) else {
             return window.use_asset::<ImgResourceLoader>(resource, cx);

@@ -547,18 +547,11 @@ impl PullRequestBarState {
                 self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)
             }
             PullRequestBarAction::MergeShortcut => {
-                self.merge_shortcut(row, local_repository_open, |mode| {
-                    mode == ProviderMergeMode::Direct
-                })
+                self.merge_shortcut(row, view, |mode| mode == ProviderMergeMode::Direct)
             }
-            PullRequestBarAction::AutoMergeShortcut => {
-                self.merge_shortcut(row, local_repository_open, |mode| {
-                    matches!(
-                        mode,
-                        ProviderMergeMode::EnableAuto | ProviderMergeMode::EnableAutoQueue
-                    )
-                })
-            }
+            PullRequestBarAction::AutoMergeShortcut => self.merge_shortcut(row, view, |mode| {
+                matches!(mode, ProviderMergeMode::EnableAuto | ProviderMergeMode::EnableAutoQueue)
+            }),
             PullRequestBarAction::AdminMerge(method) => {
                 self.merge_menu_open = false;
                 if !view.accepts_admin(method) {
@@ -691,14 +684,20 @@ impl PullRequestBarState {
     fn merge_shortcut(
         &mut self,
         row: &PullRequestRowView,
-        local_repository_open: bool,
+        view: PullRequestBarView,
         applies: fn(ProviderMergeMode) -> bool,
     ) -> PullRequestBarEffect {
-        let view = self.view_for(row, local_repository_open);
         if !applies(view.mode) || control_block(PullRequestControl::Merge, row, &view).is_some() {
             return PullRequestBarEffect::None;
         }
-        self.apply(view.primary_action(), row, local_repository_open)
+        match view.primary_action() {
+            PullRequestBarAction::Merge(method) => {
+                self.merge_menu_open = false;
+                self.merge_method = method;
+                self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)
+            }
+            _ => PullRequestBarEffect::None,
+        }
     }
 
     fn ranked_reviewers(&self) -> Vec<ReviewerSuggestion> {

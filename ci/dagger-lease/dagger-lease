@@ -86,14 +86,20 @@ def parse_proxy(value):
 
 
 def proxy_from_env(env):
+    """-> (proxy|None, ignored variable name|None). An invalid DAGGER_LEASE_PROXY raises ValueError (the operator
+    asked for it); an unusable socks5 ALL_PROXY was never meant for us: it is ignored and named in the second item."""
     v = env.get("DAGGER_LEASE_PROXY")
     if v:
-        return parse_proxy(v)
+        return parse_proxy(v), None
+    ignored = None
     for k in ("ALL_PROXY", "all_proxy"):  # only a socks5 ALL_PROXY: it is meant for every protocol
         v = env.get(k, "")
         if v.lower().startswith(("socks5://", "socks5h://")):
-            return parse_proxy(v)
-    return None
+            try:
+                return parse_proxy(v), None
+            except ValueError:
+                ignored = ignored or k
+    return None, ignored
 
 
 def _recv_exact(s, n):
@@ -107,7 +113,9 @@ def _recv_exact(s, n):
 
 
 def open_conn(host, port, proxy=None, timeout=10.0):
-    """Connected socket to host:port, directly or through the proxy (the proxy resolves host). OSError on failure."""
+    """Connected socket to host:port, directly or through the proxy (the proxy resolves host). OSError on failure.
+    The socket keeps `timeout` (B1): a stalled tunnel must not block a broker call or hide a signal. Only the
+    engine relay clears it, after the connect."""
     if not proxy:
         return socket.create_connection((host, port), timeout=timeout)
     kind, ph, pp = proxy
@@ -121,7 +129,7 @@ def open_conn(host, port, proxy=None, timeout=10.0):
                 ip = ipaddress.ip_address(host)
                 addr = (b"\x01" if ip.version == 4 else b"\x04") + ip.packed
             except ValueError:
-                name = host.encode("idna")
+                name = host.encode("idna")  # UnicodeError is a ValueError: callers catch it (N3)
                 if len(name) > 255:
                     raise ConnectionError("host name too long") from None
                 addr = b"\x03" + bytes([len(name)]) + name
@@ -143,10 +151,9 @@ def open_conn(host, port, proxy=None, timeout=10.0):
                 if len(buf) > 8192:
                     raise ConnectionError("proxy reply too long")
                 buf += _recv_exact(s, 1)
-            parts = buf.split(b" ", 2)
-            if len(parts) < 2 or parts[1] != b"200":
+            parts = buf.split(b"\r\n", 1)[0].split()  # N2: the reason phrase is optional
+            if len(parts) < 2 or not parts[0].startswith(b"HTTP/") or parts[1] != b"200":
                 raise ConnectionError("proxy refused CONNECT")
-        s.settimeout(None)
         return s
     except BaseException:
         s.close()
@@ -189,13 +196,20 @@ class Relay:
             return True
 
     def _accept(self):
+        warned = False
         while not self.closed.is_set():
             try:
                 c, addr = self.ls.accept()
             except socket.timeout:
                 continue
             except OSError:
-                return
+                if self.closed.is_set():
+                    return
+                if not warned:  # N5: e.g. EMFILE: say so once and keep trying
+                    warned = True
+                    log("relay accept failed; retrying")
+                self.closed.wait(0.2)
+                continue
             if not _loopback(addr) or not self._track(c):
                 c.close()
                 continue
@@ -205,6 +219,7 @@ class Relay:
         up = None
         try:
             up = open_conn(self.host, self.port, self.proxy)
+            up.settimeout(None)  # the relay stream is long-lived; select() and close() end it
             if not self._track(up):
                 return
             live = [c, up]
@@ -218,7 +233,7 @@ class Relay:
                     else:
                         live.remove(src)
                         dst.shutdown(socket.SHUT_WR)
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a host name the proxy protocol cannot carry (N3)
             pass
         finally:
             for s in (c, up):
@@ -294,7 +309,7 @@ def reachable(engine_url, timeout=5.0, tries=2, proxy=None):
         try:
             with open_conn(u.hostname, u.port, proxy, timeout):
                 return True
-        except OSError:
+        except (OSError, ValueError):  # N3: UnicodeError from an unencodable host name
             pass
     return False
 
@@ -440,11 +455,14 @@ def main(argv, env=os.environ):
         return 2
     fallback = env.get("DAGGER_FALLBACK_URL", "")
     try:
-        proxy = proxy_from_env(env)
-        bad_proxy = False
+        proxy, ignored = proxy_from_env(env)
     except ValueError:  # never echo the value
-        proxy, bad_proxy = None, True
-        log("DAGGER_LEASE_PROXY must be socks5://host:port or http://host:port (no credentials); no leased engine")
+        # N1: an explicitly set but invalid DAGGER_LEASE_PROXY is fatal: no lease, and no fallback either
+        # (the fallback would have to go through the same proxy)
+        log("DAGGER_LEASE_PROXY must be socks5://host:port or http://host:port (no credentials); not running")
+        return EX_TEMPFAIL
+    if ignored:  # S1: never the value, only the variable
+        log(f"{ignored} ignored (not a usable socks5://host:port); connecting directly")
 
     child_env = {k: v for k, v in env.items() if k not in ("DAGGER_BROKER_TOKEN", "DAGGER_BROKER_TOKEN_FILE")}
     child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
@@ -463,9 +481,7 @@ def main(argv, env=os.environ):
     old = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
         engine_url, note = None, ""
-        if bad_proxy:
-            lease, note = None, "invalid proxy setting"
-        elif broker_url and token and repo:
+        if broker_url and token and repo:
             try:
                 lease, engine_url, note = pick_engine(Broker(broker_url, token, proxy=proxy), repo, job_id, runner,
                                                       wait, trust, proxy)

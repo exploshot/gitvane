@@ -1256,6 +1256,7 @@ pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
 pub const MANAGEMENT_OVERLAY_ID: &str = "management-overlay";
 pub const MANAGEMENT_INPUT_ID: &str = "management-input";
 pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
+pub const MANAGEMENT_SECONDARY_ID: &str = "management-secondary";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
 pub const MANAGEMENT_REFRESH_ID: &str = "management-refresh";
 pub const MANAGEMENT_SUBTREE_FORM_ID: &str = "management-subtree-form";

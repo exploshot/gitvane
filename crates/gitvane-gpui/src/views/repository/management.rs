@@ -16,7 +16,8 @@ use crate::model::{
     BRANCH_INPUT, ConsequenceRead, ConsequenceRequest, DraftEdit, Listing, ManagementAction,
     ManagementBatch, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
     ManagementRefusal, ManagementTab, MenuAction, RepositorySubview, RequestPlan, SubtreeMode,
-    SubtreePushPlan, SubtreeSubmission, TeamDocumentSyncPlan, branch_busy_blocker,
+    SubtreePushPlan, SubtreeSubmission, TeamDocumentCreatePlan, TeamDocumentSyncPlan,
+    branch_busy_blocker,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, health_base_picker, management_form, management_panel,
@@ -52,6 +53,10 @@ impl RepositoryView {
             ManagementAction::AddRemote => self.spawn_or_refuse(self.management.add_remote(), cx),
             ManagementAction::SyncTeamDocument => match self.management.sync_team_document() {
                 Ok(plan) => self.spawn_team_document_sync(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::CreateTeamDocument => match self.management.create_team_document() {
+                Ok(plan) => self.spawn_team_document_create(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::RenameRemote(index) => {
@@ -410,6 +415,18 @@ impl RepositoryView {
             Ok(SubtreeSubmission::Push(plan)) => self.spawn_subtree_push(plan, cx),
             Err(refusal) => self.refuse_management(refusal.line(), cx),
         }
+    }
+
+    fn spawn_team_document_create(&mut self, plan: TeamDocumentCreatePlan, cx: &mut Context<Self>) {
+        let RequestPlan { request, job, failure } = plan;
+        let creating = self.runtime.create_team_document(self.path.clone(), request);
+        self.spawn_tracked(job, creating, cx, move |view, outcome, cx| match outcome {
+            Ok(()) => {
+                view.announce(copy::TEAM_DOCUMENT_CREATED, cx);
+                view.management.clear_drafts();
+            }
+            Err(error) => view.report_operation_error(failure, &error, cx),
+        });
     }
 
     fn spawn_team_document_sync(&mut self, plan: TeamDocumentSyncPlan, cx: &mut Context<Self>) {

@@ -12,10 +12,10 @@ use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_HEALTH_BASE_ID,
     MANAGEMENT_HEALTH_BASE_ROWS_ID, MANAGEMENT_HEALTH_HEADER_SELECTOR, MANAGEMENT_OPTION_ID,
-    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_SUBMIT_ID,
-    MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID, management_action_id,
-    management_field_id, management_health_base_item_id, management_notice_selector,
-    management_row_id, management_tab_id,
+    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_REFRESH_ID, MANAGEMENT_SECONDARY_ID,
+    MANAGEMENT_SUBMIT_ID, MANAGEMENT_SUBTREE_FORM_ID, MANAGEMENT_SUBTREES_INCOMPLETE_ID,
+    management_action_id, management_field_id, management_health_base_item_id,
+    management_notice_selector, management_row_id, management_tab_id,
 };
 use crate::model::{
     ConsequenceView, DraftEdit, HealthTableRow, ManagementAction, ManagementBody,
@@ -311,14 +311,26 @@ pub fn management_form(
             )
         }))
         .child(
-            div().flex().justify_end().child(
-                secondary_button(
-                    MANAGEMENT_SUBMIT_ID,
-                    spec.submit_label,
-                    action_click(on_action, spec.submit),
-                )
-                .flex_shrink_0(),
-            ),
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .children(spec.secondary.map(|(label, action)| {
+                    secondary_button(
+                        MANAGEMENT_SECONDARY_ID,
+                        label,
+                        action_click(on_action, action),
+                    )
+                    .flex_shrink_0()
+                }))
+                .child(
+                    secondary_button(
+                        MANAGEMENT_SUBMIT_ID,
+                        spec.submit_label,
+                        action_click(on_action, spec.submit),
+                    )
+                    .flex_shrink_0(),
+                ),
         )
 }
 

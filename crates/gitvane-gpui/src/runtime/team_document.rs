@@ -19,9 +19,9 @@ use workspace_runtime::presence::{
     PresenceContext, PresenceHost, PresenceState, programme_document,
 };
 use workspace_runtime::team_document_sync::{PeerDocumentReplica, peer_routes};
-use workspace_runtime::team_identity::local_device_key;
+use workspace_runtime::team_identity::{create_graph_document, local_device_key};
 
-use super::{RuntimeFuture, run_on};
+use super::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const TEAM_DOCUMENT_OPERATION: &str = "team_document";
 const PRESENCE_NAME_HEX_CHARS: usize = 8;
@@ -316,5 +316,19 @@ impl TeamDocumentRuntime {
             &self.handle,
             async move { runtime.synchronise(programme, repository, dashboard).await },
         )
+    }
+}
+
+impl RepositoryRuntime {
+    pub fn create_team_document(&self, path: PathBuf, document: String) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            run_blocking(TEAM_DOCUMENT_OPERATION, move || {
+                let admission = session.repository_scope().admit(&path)?;
+                create_graph_document(&session.store(), &local_key_vault(), &admission, &document)
+                    .map(drop)
+            })
+            .await
+        })
     }
 }

@@ -97,6 +97,18 @@ pub const STACK_CANDIDATE_MAX_ADOPT_OVERLAPS: usize = 1;
 pub const STACK_ACTION_CHECKOUT: &str = "Check out";
 pub const STACK_ACTION_CHECKOUT_REMOTE: &str = "Check out tip";
 pub const STACK_REMOTE_LOAD_FAILED: &str = "Remote stacks unavailable";
+pub const STACK_REMOTE_NOTICE_GROUP: &str = "stack-remote-notice";
+pub const STACK_REMOTE_CODE_UNLINKED: &str = "unlinked";
+pub const STACK_REMOTE_CODE_AMBIGUOUS: &str = "ambiguous-remotes";
+pub const STACK_REMOTE_CODE_NOT_SYNCED: &str = "cache-not-synced";
+pub const STACK_REMOTE_CODE_INCOMPLETE: &str = "cache-incomplete";
+pub const STACK_REMOTE_CODE_FAILED: &str = "failed";
+pub const STACK_REMOTE_AMBIGUOUS: &str =
+    "Several remotes point at different provider repositories, so remote stacks are not shown.";
+pub const STACK_REMOTE_NOT_SYNCED: &str =
+    "Pull requests of this repository have not been synced yet, so remote stacks are not shown.";
+pub const STACK_REMOTE_INCOMPLETE: &str =
+    "The synced pull request list is incomplete, so some remote stacks may be missing.";
 pub const STACK_ACTION_REVIEW_MERGE: &str = "Review upstream merge";
 pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
 pub const STACK_ACTION_OPEN_DIFF: &str = "Diff";
@@ -449,7 +461,10 @@ pub fn stack_membership_detail(keep: &str, existing: &str, imported: &str) -> St
 }
 
 pub fn stack_remote_detail(count: usize, authors: &str) -> String {
-    format!("Remote only: {count} open pull requests by {authors}")
+    match authors.is_empty() {
+        true => format!("Remote only: {count} open pull requests"),
+        false => format!("Remote only: {count} open pull requests by {authors}"),
+    }
 }
 
 pub fn stack_candidate_overlap(names: &str) -> String {

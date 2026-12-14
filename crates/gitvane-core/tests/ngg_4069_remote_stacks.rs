@@ -51,3 +51,22 @@ fn synced_chain_without_local_metadata_is_one_remote_stack() {
         stacks[0].branches.iter().map(|branch| branch.branch_name.as_str()).collect();
     assert_eq!(names, BRANCHES);
 }
+
+#[test]
+fn fork_pull_request_without_head_branch_never_chains() {
+    let mut fork = pull_request(9, "ignored", TRUNK);
+    fork.display.head_branch = None;
+    let open = vec![
+        pull_request(1, BRANCHES[0], TRUNK),
+        pull_request(2, BRANCHES[1], BRANCHES[0]),
+        fork,
+        pull_request(10, "other", TRUNK),
+    ];
+
+    let stacks = remote_only_stacks(&open, &StackListing::default()).expect("chain builds");
+
+    assert_eq!(stacks.len(), 1);
+    let names: Vec<&str> =
+        stacks[0].branches.iter().map(|branch| branch.branch_name.as_str()).collect();
+    assert_eq!(names, &BRANCHES[..2]);
+}

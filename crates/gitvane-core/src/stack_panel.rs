@@ -19,7 +19,7 @@ use workspace_runtime::jobs::MutationInterruption;
 use crate::conflict_agent;
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
-use crate::remote_stacks::RemoteStackReadout;
+use crate::remote_stacks::{RemoteStackReadout, read_remote_stacks};
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_plan;
@@ -169,6 +169,7 @@ pub async fn read_stack_panel(
         }
         StackDiscoveryState::RepositoryUnavailable => Vec::new(),
     };
+    let remote = read_remote_stacks(&store, path.clone(), &listing).await;
     let Some(selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
         let listing_store = std::sync::Arc::clone(&store);
         let restore_points = run_blocking(STACK_PANEL_READ, move || {
@@ -188,7 +189,7 @@ pub async fn read_stack_panel(
             summaries: Vec::new(),
             reconciliations: Vec::new(),
             restore_points,
-            remote: RemoteStackReadout::default(),
+            remote,
         });
     };
     let latest_operation =
@@ -223,7 +224,7 @@ pub async fn read_stack_panel(
         summaries,
         reconciliations,
         restore_points,
-        remote: RemoteStackReadout::default(),
+        remote,
     })
 }
 

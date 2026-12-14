@@ -344,6 +344,7 @@ fn make_pr_node(
         "headRefOid": OID_A,
         "baseRefOid": OID_B,
         "headRefName": "head",
+        "isCrossRepository": false,
         "baseRefName": "base",
         "author": author_val,
         "reviewDecision": decision,

@@ -273,6 +273,7 @@ pub(crate) struct PullRequestFields {
     pub head_oid: String,
     pub base_oid: String,
     pub head_ref_name: String,
+    pub is_cross_repository: bool,
     pub base_ref_name: String,
     pub author: Option<String>,
     pub assignees: Option<Page<Person>>,
@@ -521,6 +522,7 @@ fn sync_fields(node: SyncNode) -> Result<PullRequestFields> {
         head_oid: node.head_ref_oid,
         base_oid: node.base_ref_oid,
         head_ref_name: node.head_ref_name,
+        is_cross_repository: node.is_cross_repository,
         base_ref_name: node.base_ref_name,
         author: node.author.map(|author| author.login),
         assignees: Some(Page::new(
@@ -836,7 +838,7 @@ fn parse_record(
         updated_at,
         display: PullRequestDisplay {
             draft: Some(fields.is_draft),
-            head_branch: Some(head_branch),
+            head_branch: (!fields.is_cross_repository).then_some(head_branch),
             base_branch: Some(base_branch),
             ci_rollup: ci_status,
             ci_success_count,

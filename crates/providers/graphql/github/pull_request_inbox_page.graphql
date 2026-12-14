@@ -13,6 +13,7 @@ query PullRequestInboxPage($search: String!, $cursor: String, $pageSize: Int!,
         headRefOid
         baseRefOid
         headRefName
+        isCrossRepository
         baseRefName
         author { __typename login }
         assignees(first: $reviewerSize) {

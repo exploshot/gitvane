@@ -342,13 +342,19 @@ struct Discovery {
     unchecked_candidates: bool,
 }
 
-async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
+pub(crate) async fn link_discovery(
+    path: &Path,
+) -> Result<repository_provider_links::RepositoryLinkDiscovery> {
     let discovered = path.to_path_buf();
-    let discovery = run_blocking(LINK_DISCOVERY_OPERATION, move || {
+    run_blocking(LINK_DISCOVERY_OPERATION, move || {
         let identity = git_engine::repository_identity(utf8(&discovered)?)?;
         repository_provider_links::repository_link_discovery(&discovered, &identity)
     })
-    .await?;
+    .await
+}
+
+async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
+    let discovery = link_discovery(path).await?;
     let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
     let mut newly_cached = false;
     let mut unchecked_candidates = false;
@@ -409,36 +415,6 @@ pub async fn resolve_linked_repository(
     match resolve_or_unavailable(environment, path).await? {
         Resolved::Connected(mapped, _) => Ok(Some(mapped.repository)),
         Resolved::Settled(_) | Resolved::Local(_) => Ok(None),
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum OpenPullRequests {
-    Listed(Vec<NormalizedPullRequest>),
-    NotLinked(NotLinkedReason),
-}
-
-pub async fn load_open_pull_requests(
-    environment: &ProviderEnvironment,
-    path: PathBuf,
-) -> Result<OpenPullRequests> {
-    match resolve_or_unavailable(environment, path).await? {
-        Resolved::Settled(RepositoryPullRequests::NotLinked(reason)) => {
-            Ok(OpenPullRequests::NotLinked(reason))
-        }
-        Resolved::Settled(_) | Resolved::Local(_) => {
-            Ok(OpenPullRequests::NotLinked(NotLinkedReason::UnrecognizedRemotes))
-        }
-        Resolved::Connected(mapped, _) => {
-            let scope = linked_scope(environment, &mapped.repository).await?;
-            let open = environment
-                .store()
-                .read_pull_request_cache_filtered(scope, Some(store::PullRequestState::Open), None)
-                .await?;
-            Ok(OpenPullRequests::Listed(
-                open.items.into_iter().map(normalize_pull_request).collect(),
-            ))
-        }
     }
 }
 

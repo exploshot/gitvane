@@ -2,13 +2,21 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use shared_errors::{Error, Result};
-use shared_types::StackListing;
 use shared_types::pull_request_ipc::NormalizedPullRequest;
+use shared_types::{BranchCreateRequest, StackListing};
+use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::mutations::MutationOperation;
 
-use crate::provider_environment::ProviderEnvironment;
-use crate::repository_pull_requests::{NotLinkedReason, OpenPullRequests, load_open_pull_requests};
+use crate::pull_requests::normalize_pull_request;
+use crate::repository_provider_links::{RepositoryLinkDiscovery, resolve_forward_link};
+use crate::repository_pull_requests::{LinkPlan, NotLinkedReason, link_discovery, plan_link};
+use crate::stack_commands::{self, STACK_SERVICES};
 
 const REMOTE_STACK_BRANCH_MISSING: &str = "a stacked pull request has no head or base branch";
+const REMOTE_STACK_REMOTE_MISSING: &str =
+    "no remote of this repository matches the linked repository";
+const REMOTE_STACK_NOT_ADOPTABLE: &str =
+    "the remote stack's branches do not form a stack candidate locally";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteStackBranch {
@@ -24,10 +32,26 @@ pub struct RemoteStack {
     pub branches: Vec<RemoteStackBranch>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteStackGap {
+    Unlinked(NotLinkedReason),
+    AmbiguousRemotes,
+    CacheNotSynced,
+    CacheIncomplete,
+    Failed(String),
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemoteStackReadout {
+    pub remote_name: Option<String>,
     pub stacks: Vec<RemoteStack>,
-    pub unavailable: Option<NotLinkedReason>,
+    pub gap: Option<RemoteStackGap>,
+}
+
+impl RemoteStackReadout {
+    fn gap(gap: RemoteStackGap) -> Self {
+        Self { remote_name: None, stacks: Vec::new(), gap: Some(gap) }
+    }
 }
 
 pub fn pull_request_parents<'a>(
@@ -75,9 +99,15 @@ fn remote_stack(chain: &[&NormalizedPullRequest]) -> Result<RemoteStack> {
     Ok(RemoteStack { trunk_branch, branches })
 }
 
-pub fn chain_remote_stacks(
-    open_pull_requests: &[NormalizedPullRequest],
-) -> Result<Vec<RemoteStack>> {
+pub fn chain_remote_stacks(all_open: &[NormalizedPullRequest]) -> Result<Vec<RemoteStack>> {
+    let open_pull_requests: Vec<NormalizedPullRequest> = all_open
+        .iter()
+        .filter(|pull_request| {
+            pull_request.display.head_branch.is_some() && pull_request.display.base_branch.is_some()
+        })
+        .cloned()
+        .collect();
+    let open_pull_requests = open_pull_requests.as_slice();
     let parents: BTreeSet<&str> = open_pull_requests
         .iter()
         .flat_map(|pull_request| pull_request_parents(pull_request, open_pull_requests))
@@ -113,17 +143,128 @@ pub fn remote_only_stacks(
 }
 
 pub async fn read_remote_stacks(
-    environment: &ProviderEnvironment,
+    store: &store::SqlStore,
+    path: PathBuf,
+    listing: &StackListing,
+) -> RemoteStackReadout {
+    match read_cached_remote_stacks(store, path, listing).await {
+        Ok(readout) => readout,
+        Err(error) => RemoteStackReadout::gap(RemoteStackGap::Failed(error.to_string())),
+    }
+}
+
+fn linked_remote_name(
+    discovery: &RepositoryLinkDiscovery,
+    host: &str,
+    full_path: &str,
+) -> Result<String> {
+    discovery
+        .identities
+        .iter()
+        .find(|identity| {
+            identity.host.eq_ignore_ascii_case(host)
+                && identity.full_path.eq_ignore_ascii_case(full_path)
+        })
+        .map(|identity| identity.remote_name.clone())
+        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_REMOTE_MISSING.to_owned() })
+}
+
+async fn read_cached_remote_stacks(
+    store: &store::SqlStore,
     path: PathBuf,
     listing: &StackListing,
 ) -> Result<RemoteStackReadout> {
-    match load_open_pull_requests(environment, path).await? {
-        OpenPullRequests::Listed(open) => Ok(RemoteStackReadout {
-            stacks: remote_only_stacks(&open, listing)?,
-            unavailable: None,
-        }),
-        OpenPullRequests::NotLinked(reason) => {
-            Ok(RemoteStackReadout { stacks: Vec::new(), unavailable: Some(reason) })
+    let discovery = link_discovery(&path).await?;
+    let outcome = resolve_forward_link(store, discovery.clone()).await?;
+    let repository = match plan_link(outcome.resolution) {
+        LinkPlan::Local => return Ok(RemoteStackReadout::default()),
+        LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate) => {
+            return Ok(RemoteStackReadout::gap(RemoteStackGap::CacheNotSynced));
         }
+        LinkPlan::NotLinked(reason) => {
+            return Ok(RemoteStackReadout::gap(RemoteStackGap::Unlinked(reason)));
+        }
+        LinkPlan::Ambiguous(_) => {
+            return Ok(RemoteStackReadout::gap(RemoteStackGap::AmbiguousRemotes));
+        }
+        LinkPlan::Connect { repository, .. } => repository,
+    };
+    let remote_name = linked_remote_name(&discovery, &repository.host, &repository.full_path)?;
+    let account = store::RecordId::parse(&repository.provider_account_id)?;
+    let cached = store
+        .find_provider_repositories_by_accounts_and_full_path(
+            vec![account],
+            repository.full_path.clone(),
+        )
+        .await?;
+    let Some(record) = cached.into_iter().next() else {
+        return Ok(RemoteStackReadout::gap(RemoteStackGap::CacheNotSynced));
+    };
+    let snapshot = store
+        .read_pull_request_cache_filtered(
+            store::PullRequestSyncScope {
+                provider_account_id: record.provider_account_id,
+                provider_repository_id: record.id,
+            },
+            Some(store::PullRequestState::Open),
+            None,
+        )
+        .await?;
+    let gap = match &snapshot.state {
+        None => Some(RemoteStackGap::CacheNotSynced),
+        Some(state)
+            if snapshot.next_cursor.is_some()
+                || !matches!(state.status, store::PullRequestSyncStatus::Complete) =>
+        {
+            Some(RemoteStackGap::CacheIncomplete)
+        }
+        Some(_) => None,
+    };
+    let open: Vec<NormalizedPullRequest> =
+        snapshot.items.into_iter().map(normalize_pull_request).collect();
+    Ok(RemoteStackReadout {
+        remote_name: Some(remote_name),
+        stacks: remote_only_stacks(&open, listing)?,
+        gap,
+    })
+}
+
+pub async fn adopt_remote_stack(
+    session: &DashboardSession,
+    path: PathBuf,
+    remote_name: String,
+    branches: Vec<String>,
+) -> Result<shared_types::Stack> {
+    for branch in &branches {
+        session
+            .mutate(
+                path.clone(),
+                MutationOperation::CreateBranch {
+                    request: BranchCreateRequest {
+                        branch_name: branch.clone(),
+                        start_point: format!("{remote_name}/{branch}"),
+                    },
+                },
+            )
+            .await?;
     }
+    let store = session.store();
+    let listing = stack_commands::list_stacks_for_repository_impl(
+        &STACK_SERVICES,
+        &store,
+        session.stack_identity(&path)?,
+        stack_commands::path_to_utf8_owned(&path)?,
+    )
+    .await?;
+    let candidate = listing
+        .candidates
+        .iter()
+        .find(|candidate| {
+            let names: BTreeSet<&str> =
+                candidate.stack.nodes.iter().map(|node| node.branch_name.as_str()).collect();
+            branches.iter().all(|branch| names.contains(branch.as_str()))
+        })
+        .ok_or_else(|| Error::Validation { reason: REMOTE_STACK_NOT_ADOPTABLE.to_owned() })?;
+    crate::stack_panel::adopt_candidate(session, path, candidate.stack.id.as_str().to_owned(), None)
+        .await
 }

@@ -140,6 +140,7 @@ fn github_pull_request_with_base(mergeable: Value, base_oid: &str) -> Value {
         "body": "",
         "changedFiles": 0,
         "headRefName": "feature",
+        "isCrossRepository": false,
         "baseRefName": "main",
         "createdAt": "2026-09-12T11:00:00Z",
         "author": {"__typename": "User", "login": "author"},

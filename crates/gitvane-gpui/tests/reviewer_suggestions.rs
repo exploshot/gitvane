@@ -130,5 +130,11 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
         bar.finish_reviewer_search(stale, Ok(late)),
         ReviewerSearchOutcome::Superseded
     ));
-    assert_eq!(bar.view(true).reviewer_suggestions.len(), 0);
+    let remaining: Vec<String> = bar
+        .view(true)
+        .reviewer_suggestions
+        .into_iter()
+        .map(|suggestion| suggestion.login)
+        .collect();
+    assert_eq!(remaining, [PAST_REVIEWER]);
 }

@@ -726,6 +726,9 @@ impl PullRequestBarState {
         if login.is_empty() {
             return PullRequestBarEffect::Refused(copy::PR_REVIEWER_EMPTY);
         }
+        if let Some(reason) = control_block(PullRequestControl::Reviewers, row, view) {
+            return PullRequestBarEffect::Refused(reason);
+        }
         let Some(accepted) = accepted_reviewer(&login, &self.ranked_reviewers()).map(str::to_owned)
         else {
             if self.reviewer_searching {

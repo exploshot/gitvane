@@ -75,4 +75,5 @@ pub enum JiraQueueAction {
     Automatic(bool, u64),
     Publish(u64),
     Check,
+    ResendUnconfirmed(u64),
 }

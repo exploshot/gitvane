@@ -73,6 +73,9 @@ fn discard(queue: &mut JiraQueue, id: u64) -> Result<()> {
 fn requeue(queue: &mut JiraQueue, id: u64, keep_mine: bool) -> Result<()> {
     let index = position(queue, id)?;
     let entry = &mut queue.entries[index];
+    if entry.state == OutboxState::Uncertain && entry.edit.field == JiraField::Comment {
+        return Err(Error::JiraCommentUnconfirmed);
+    }
     match (entry.state, keep_mine) {
         (OutboxState::Conflict(Conflict::HeadMoved), true) => {
             entry.edit.base = entry.remote.take().ok_or_else(|| invalid(INVALID_EDIT))?;
@@ -89,13 +92,6 @@ fn requeue(queue: &mut JiraQueue, id: u64, keep_mine: bool) -> Result<()> {
     Ok(())
 }
 
-fn failed(entry: &mut JiraEntry, state: OutboxState, reason: JiraEntryError) {
-    entry.state = state;
-    entry.error = Some(reason);
-}
-
-async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) -> Result<()> {
-    let edit = &entry.edit;
 fn resend_unconfirmed(queue: &mut JiraQueue, id: u64) -> Result<()> {
     let index = position(queue, id)?;
     let entry = &mut queue.entries[index];
@@ -107,6 +103,13 @@ fn resend_unconfirmed(queue: &mut JiraQueue, id: u64) -> Result<()> {
     Ok(())
 }
 
+fn failed(entry: &mut JiraEntry, state: OutboxState, reason: JiraEntryError) {
+    entry.state = state;
+    entry.error = Some(reason);
+}
+
+async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) -> Result<()> {
+    let edit = &entry.edit;
     let issue = match client.issue_preview(&edit.key).await? {
         TrackerIssueOutcome::Found { issue } => issue,
         TrackerIssueOutcome::NotFound { .. }
@@ -218,6 +221,7 @@ impl TrackerService {
                 let publish = queue.automatic || matches!(action, JiraQueueAction::Publish(_));
                 return self.process_queue(connection, queue, publish).await;
             }
+            JiraQueueAction::ResendUnconfirmed(id) => resend_unconfirmed(&mut queue, id)?,
         }
         jira_triage::save_queue(Arc::clone(&self.store), connection, queue).await
     }

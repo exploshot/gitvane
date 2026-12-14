@@ -258,6 +258,7 @@ pub const JOB_LOADING_JIRA_LINKS: &str = "Loading Jira issue links";
 pub const JIRA_QUEUE_FAILED: &str = "Could not update the Jira outbox";
 pub const JIRA_QUEUE_UNCERTAIN: &str = "Delivery unknown. Check Jira before retrying.";
 pub const JIRA_QUEUE_RESEND: &str = "Queue again";
+pub const JIRA_QUEUE_RESEND_COMMENT: &str = "Post again, may duplicate";
 pub const JIRA_QUEUE_PENDING: &str = "Queued";
 pub const JIRA_QUEUE_CONFLICT: &str = "Conflict";
 pub const JIRA_QUEUE_REJECTED: &str = "Failed";

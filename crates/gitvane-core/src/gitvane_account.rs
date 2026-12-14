@@ -23,21 +23,31 @@ struct ConfiguredRelay {
     store: OsGitVaneAccountStore,
 }
 
+pub fn resolve_account_relay_url(
+    runtime: Option<String>,
+    baked: Option<&'static str>,
+) -> Option<String> {
+    match runtime {
+        Some(raw) => Some(raw).filter(|raw| !raw.is_empty()),
+        None => baked.filter(|raw| !raw.is_empty()).map(str::to_owned),
+    }
+}
+
 pub struct GitVaneAccountRelay {
     configured: Option<ConfiguredRelay>,
 }
 
 impl GitVaneAccountRelay {
     pub fn from_environment() -> Result<Self> {
-        let raw = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
-            Ok(raw) if !raw.is_empty() => raw,
-            Ok(_) | Err(VarError::NotPresent) => match BUILD_ACCOUNT_RELAY_URL {
-                Some(baked) if !baked.is_empty() => baked.to_owned(),
-                Some(_) | None => return Ok(Self { configured: None }),
-            },
+        let runtime = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
+            Ok(raw) => Some(raw),
+            Err(VarError::NotPresent) => None,
             Err(VarError::NotUnicode(_)) => {
                 return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
             }
+        };
+        let Some(raw) = resolve_account_relay_url(runtime, BUILD_ACCOUNT_RELAY_URL) else {
+            return Ok(Self { configured: None });
         };
         let origin = RelayOrigin::parse(&raw)?;
         let transport: Arc<dyn HttpTransport> =

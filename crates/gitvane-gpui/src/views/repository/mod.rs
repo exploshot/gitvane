@@ -13,7 +13,7 @@ use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
     FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
+    StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
 };
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
@@ -126,6 +126,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
+use crate::views::scoped_view::ScopedView;
 use gpui_base::{h_flex, v_flex};
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
@@ -225,7 +226,28 @@ struct ScrollAnchor {
     row: usize,
 }
 
+struct HistoryScopes {
+    rows: Entity<ScopedView<RepositoryView>>,
+    sidebar: Entity<ScopedView<RepositoryView>>,
+    detail: Entity<ScopedView<RepositoryView>>,
+}
+
+impl HistoryScopes {
+    fn new(
+        parent: &Entity<RepositoryView>,
+        messages: &Entity<MessageCentre>,
+        cx: &mut Context<RepositoryView>,
+    ) -> Self {
+        Self {
+            rows: ScopedView::new(parent, messages, RepositoryView::history_rows, cx),
+            sidebar: ScopedView::new(parent, messages, RepositoryView::history_sidebar, cx),
+            detail: ScopedView::new(parent, messages, RepositoryView::history_detail, cx),
+        }
+    }
+}
+
 pub struct RepositoryView {
+    history_scopes: HistoryScopes,
     scroll_anchor: Option<ScrollAnchor>,
     runtime: RepositoryRuntime,
     path: PathBuf,
@@ -433,6 +455,7 @@ impl RepositoryView {
             composer = draft;
         }
         let mut view = Self {
+            history_scopes: HistoryScopes::new(&cx.entity(), &messages, cx),
             runtime,
             path,
             messages,
@@ -5238,30 +5261,8 @@ impl RepositoryView {
             .child(self.toolbar_actions(compact, cx))
     }
 
-    fn history_columns(
-        &self,
-        data: &RepositoryData,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn history_columns(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let select_entity = entity.clone();
-        let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
-            select_entity.update(cx, |view, cx| view.select(id, cx));
-        });
-        let on_toggle: ToggleSidebar = Self::view_action(&entity, Self::toggle_sidebar);
-        let filter = div()
-            .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
-            .child(self.search_field(SIDEBAR_FILTER_ID))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == KEY_ESCAPE {
-                    if !this.filter.is_empty() {
-                        this.filter.clear();
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }
-            }));
         let found = self.graph.find_hits(self.find.query());
         let code_scoped = self.code_search.is_scoped();
         let find_counter: SharedString = if self.find.query().is_empty() || code_scoped {
@@ -5333,6 +5334,73 @@ impl RepositoryView {
                 },
             )
         };
+        let code_reveal: CodeSearchReveal = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, cx: &mut App| {
+                entity.update(cx, |view, cx| view.reveal_commit(sha, cx))
+            })
+        };
+        let code_panel = self
+            .code_search
+            .has_output()
+            .then(|| code_search_panel(&self.code_search, &code_reveal));
+        let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
+        let compare_panel = self.compare_form.is_open().then(|| {
+            compare_form_panel(
+                self.compare_input(CompareField::Old, cx),
+                self.compare_input(CompareField::New, cx),
+                self.compare_input(CompareField::Path, cx),
+                &self.compare_form,
+                &compare_run,
+            )
+        });
+        let body = v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .children(code_panel)
+            .children(compare_panel)
+            .child(self.history_scopes.rows.clone());
+        let bar = self.centre_bar(find_panel, cx);
+        let handle = (!self.sidebar.is_collapsed())
+            .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
+        let expanded = self.diff_pane.is_expanded();
+        let dock = if self.diff_pane.is_closed() || (!expanded && self.diff_pane_empty()) {
+            DiffDock::Closed
+        } else if expanded {
+            DiffDock::Focused
+        } else {
+            DiffDock::Docked(self.diff_height)
+        };
+        let inspector_handle = (!self.inspector.is_collapsed())
+            .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
+        let sidebar = self
+            .history_scopes
+            .sidebar
+            .clone()
+            .cached(Self::pane_style(self.sidebar.rendered_width()));
+        let detail = self
+            .history_scopes
+            .detail
+            .clone()
+            .cached(Self::pane_style(self.inspector.rendered_width()));
+        let layout = div().flex().flex_1().min_h_0().child(sidebar).child(split_gutter(handle));
+        match &self.shown_stash {
+            Some(preview) => layout.child(self.stash_centre(preview, cx)),
+            None => layout
+                .child(self.workbench(bar, body, dock, cx))
+                .child(split_gutter(inspector_handle))
+                .child(detail),
+        }
+    }
+
+    fn pane_style(width: f32) -> StyleRefinement {
+        StyleRefinement::default().flex_none().w(px(width)).h_full()
+    }
+
+    fn history_rows(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let entity = cx.entity();
+        let found = self.graph.find_hits(self.find.query());
         let on_commit: CommitSelect = {
             let entity = entity.clone();
             Rc::new(
@@ -5386,36 +5454,10 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.column_gesture(column, gesture, cx));
             })
         };
-        let code_reveal: CodeSearchReveal = {
-            let entity = entity.clone();
-            Rc::new(move |sha: &str, cx: &mut App| {
-                entity.update(cx, |view, cx| view.reveal_commit(sha, cx))
-            })
-        };
-        let code_panel = self
-            .code_search
-            .has_output()
-            .then(|| code_search_panel(&self.code_search, &code_reveal));
-        let compare_run: CompareRun = Self::view_action(&entity, Self::run_compare_form);
-        let compare_panel = self.compare_form.is_open().then(|| {
-            compare_form_panel(
-                self.compare_input(CompareField::Old, cx),
-                self.compare_input(CompareField::New, cx),
-                self.compare_input(CompareField::Path, cx),
-                &self.compare_form,
-                &compare_run,
-            )
-        });
         let on_commit_context: ContextRequest = {
             let entity = entity.clone();
             Rc::new(move |sha: &str, position: Point<Pixels>, cx: &mut App| {
                 entity.update(cx, |view, cx| view.open_commit_menu(sha, position, cx));
-            })
-        };
-        let on_ref_context: ContextRequest = {
-            let entity = entity.clone();
-            Rc::new(move |id: &str, position: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
             })
         };
         let card = self.commit_card_view();
@@ -5511,14 +5553,12 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        let body = v_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .children(code_panel)
-            .children(compare_panel)
-            .child(rows);
-        let bar = self.centre_bar(find_panel, cx);
+        Some(rows.into_any_element())
+    }
+
+    fn history_detail(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let entity = cx.entity();
+        let (_, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_file: FileAction = Self::bind(&entity, Self::select_file);
         let on_file_context: RowContext = {
             let entity = entity.clone();
@@ -5561,6 +5601,37 @@ impl RepositoryView {
                 .on_key_down(
                     cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_key(event, cx)),
                 )
+        };
+        Some(detail.into_any_element())
+    }
+
+    fn history_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let entity = cx.entity();
+        let select_entity = entity.clone();
+        let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
+            select_entity.update(cx, |view, cx| view.select(id, cx));
+        });
+        let on_toggle: ToggleSidebar = Self::view_action(&entity, Self::toggle_sidebar);
+        let filter = div()
+            .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
+            .child(self.search_field(SIDEBAR_FILTER_ID))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    if !this.filter.is_empty() {
+                        this.filter.clear();
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }
+            }));
+        let on_ref_context: ContextRequest = {
+            let entity = entity.clone();
+            Rc::new(move |id: &str, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
+            })
         };
         let sections = self.sidebar_sections(data);
         let handlers = self.sidebar_handlers(cx);
@@ -5613,26 +5684,7 @@ impl RepositoryView {
             },
             &actions,
         );
-        let handle = (!self.sidebar.is_collapsed())
-            .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
-        let expanded = self.diff_pane.is_expanded();
-        let dock = if self.diff_pane.is_closed() || (!expanded && self.diff_pane_empty()) {
-            DiffDock::Closed
-        } else if expanded {
-            DiffDock::Focused
-        } else {
-            DiffDock::Docked(self.diff_height)
-        };
-        let inspector_handle = (!self.inspector.is_collapsed())
-            .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
-        let layout = div().flex().flex_1().min_h_0().child(sidebar).child(split_gutter(handle));
-        match &self.shown_stash {
-            Some(preview) => layout.child(self.stash_centre(preview, cx)),
-            None => layout
-                .child(self.workbench(bar, body, dock, cx))
-                .child(split_gutter(inspector_handle))
-                .child(detail),
-        }
+        Some(sidebar.into_any_element())
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {
@@ -5661,9 +5713,7 @@ impl RepositoryView {
         let content = match self.overlay_stack(cx) {
             Some(overlay) => overlay.into_any_element(),
             None => match self.subview {
-                RepositorySubview::History => {
-                    self.history_columns(data, window, cx).into_any_element()
-                }
+                RepositorySubview::History => self.history_columns(cx).into_any_element(),
                 RepositorySubview::PullRequests => {
                     self.pull_requests_surface(&data.branches, cx).into_any_element()
                 }

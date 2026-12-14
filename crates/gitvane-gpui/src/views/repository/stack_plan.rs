@@ -22,8 +22,12 @@ pub(super) fn plan_context<'a>(
     let recent = graph.recent_commits(PLAN_COMMIT_CANDIDATES).into_iter().enumerate();
     let mut commits: Vec<PlanCommit> = recent
         .map(|(index, row)| PlanCommit {
-            oid: row.sha,
-            placed: Some(PlacedCommit { index, short: row.short, summary: row.summary }),
+            oid: row.sha.clone(),
+            placed: Some(PlacedCommit {
+                index,
+                short: row.short.clone(),
+                summary: row.summary.clone(),
+            }),
         })
         .collect();
     for oid in plan.picked_oids() {
@@ -37,7 +41,7 @@ pub(super) fn plan_context<'a>(
 fn picked_commit(graph: &GraphModel, oid: &str) -> PlanCommit {
     let placed = graph.index_of(oid).and_then(|index| {
         let (row, _) = graph.visible(index..index + 1).into_iter().next()?;
-        Some(PlacedCommit { index, short: row.short, summary: row.summary })
+        Some(PlacedCommit { index, short: row.short.clone(), summary: row.summary.clone() })
     });
     PlanCommit { oid: oid.to_owned(), placed }
 }

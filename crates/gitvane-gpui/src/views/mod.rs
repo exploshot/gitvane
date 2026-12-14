@@ -9,6 +9,7 @@ mod pull_request_commands;
 mod pull_requests;
 mod repository;
 mod review;
+mod scoped_view;
 mod settings;
 mod status_footer;
 

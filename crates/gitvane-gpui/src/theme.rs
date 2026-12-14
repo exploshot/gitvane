@@ -733,6 +733,7 @@ pub const REF_ROW_HEAD_BAR_PX: f32 = 2.0;
 pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
 pub const DETAIL_LIST_CHILD_INDEX: usize = 2;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
+pub const GRAPH_ROW_CACHE_LIMIT: usize = 2048;
 pub const REVIEW_PARSED_FILES_CAPACITY: usize = 64;
 pub const SYNTAX_SIDE_BYTES_LIMIT: usize = 262_144;
 pub const SYNTAX_PARSE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);

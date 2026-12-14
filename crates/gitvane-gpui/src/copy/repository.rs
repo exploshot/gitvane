@@ -1,3 +1,4 @@
+pub const HISTORY_SCOPE_DETACHED: &str = "History list is unavailable";
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
 pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
 pub const SIDEBAR_NEW_BRANCH: &str = "New branch";

@@ -160,7 +160,7 @@ fn branch_panel(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Option<D
 fn commit_item(
     props: &CommitGraph,
     handlers: &CommitGraphHandlers,
-    view: CommitRowView,
+    view: Rc<CommitRowView>,
     rail: RowRail,
     hover: Option<&GraphHover>,
 ) -> AnyElement {

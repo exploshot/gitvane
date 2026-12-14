@@ -258,25 +258,16 @@ impl TrackerService {
         if !queue.entries.iter().any(|entry| entry.state == OutboxState::Queued) {
             return Ok(queue.into());
         }
-        let Some(cause) = self.run_queue(&connection, &mut queue, publish).await.err() else {
-            return Ok(queue.into());
-        };
-        match jira_triage::queue(Arc::clone(&self.store), connection).await {
-            Ok(stored) => Ok(JiraQueueRun { queue: stored, interrupted: Some(cause) }),
-            Err(source) => Ok(JiraQueueRun {
-                queue,
-                interrupted: Some(Error::JiraQueueReloadFailed {
-                    interrupted: Box::new(cause),
-                    source: Box::new(source),
-                }),
-            }),
-        }
+        let mut saved = queue.clone();
+        let interrupted = self.run_queue(&connection, &mut queue, &mut saved, publish).await.err();
+        Ok(JiraQueueRun { queue: saved, interrupted })
     }
 
     async fn run_queue(
         &self,
         connection: &TrackerConnection,
         queue: &mut JiraQueue,
+        saved: &mut JiraQueue,
         publish: bool,
     ) -> Result<()> {
         let client = &self.triage_client(connection).await.map_err(|error| match error {
@@ -312,7 +303,8 @@ impl TrackerService {
                 continue;
             }
             if entry.state == OutboxState::Sending {
-                *queue = save(queue.clone()).await?;
+                *saved = save(queue.clone()).await?;
+                *queue = saved.clone();
                 let entry = &mut queue.entries[index];
                 match send(client, &entry.edit, transition).await {
                     Ok(()) => entry.state = OutboxState::Sent,
@@ -325,7 +317,8 @@ impl TrackerService {
             } else {
                 index += 1;
             }
-            *queue = save(queue.clone()).await?;
+            *saved = save(queue.clone()).await?;
+            *queue = saved.clone();
             if sent {
                 self.invalidate_connection(&connection.connection_id).await?;
             }

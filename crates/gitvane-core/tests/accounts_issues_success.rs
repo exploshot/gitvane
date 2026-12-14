@@ -3068,14 +3068,9 @@ async fn cut_short_jira_queue_run_returns_recorded_failure_with_the_sign_in_erro
     use shared_types::outbox::OutboxState;
 
     let fixture = TlsFixture::start_with_status(vec![JIRA_BASIC_AUTH_MARKER], |path, _| {
-        let key = path
-            .strip_prefix("/rest/api/3/issue/")
-            .and_then(|rest| rest.split('?').next())
-            .map(str::to_owned)
-            .into_iter()
-            .next()
-            .ok_or_else(|| path.to_owned());
-        let Ok(key) = key else {
+        let Some(key) =
+            path.strip_prefix("/rest/api/3/issue/").and_then(|rest| rest.split('?').next())
+        else {
             return (StatusCode::NOT_FOUND, "application/json", Vec::new());
         };
         if key == "PROJ-2" {

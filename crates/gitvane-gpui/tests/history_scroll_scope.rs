@@ -1,0 +1,64 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector};
+use gpui::{ScrollDelta, ScrollEvent, TestAppContext, point, px};
+use tokio::runtime::Runtime;
+
+mod git_fixture;
+mod repository_mount;
+mod support;
+
+const COMMITS: usize = 150;
+const WARMUP_DRAWS: usize = 5;
+const SCROLL_PIXELS: f32 = 100_000.0;
+const COMMIT_MESSAGE: &str = "commit";
+const FIXTURE_FILE: &str = "a.txt";
+
+#[test]
+fn scrolling_the_history_list_does_not_notify_the_repository_view() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = repository_mount::init_repository(root.path());
+    repository_mount::commit_files(
+        &repository,
+        &[(FIXTURE_FILE.to_owned(), "a\n".to_owned())],
+        COMMIT_MESSAGE,
+    );
+    for _ in 1..COMMITS {
+        git_fixture::git(
+            &repository,
+            &["commit", "--allow-empty", "--quiet", "-m", COMMIT_MESSAGE],
+        );
+    }
+    let oldest = git_fixture::git(&repository, &["rev-list", "--max-parents=0", "HEAD"]);
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (shell, _dashboard, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let view = shell
+        .read_with(&*window, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    for _ in 0..WARMUP_DRAWS {
+        support::redraw(window);
+    }
+    assert!(
+        support::bounds(window, commit_row_selector(&oldest)).is_none(),
+        "the oldest commit is already inside the first window"
+    );
+    let notifications = Rc::new(Cell::new(0usize));
+    let counter = Rc::clone(&notifications);
+    window.update(|_, cx| {
+        cx.observe(&view, move |_, _| counter.set(counter.get() + 1)).detach();
+    });
+    let list = support::bounds(window, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+    window.simulate_event(ScrollEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLL_PIXELS))),
+        ..ScrollEvent::default()
+    });
+    support::redraw(window);
+    assert!(
+        support::bounds(window, commit_row_selector(&oldest)).is_some(),
+        "the wheel did not move the history list"
+    );
+    assert_eq!(notifications.get(), 0, "a wheel tick notified the repository view");
+}

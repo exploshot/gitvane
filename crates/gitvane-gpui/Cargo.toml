@@ -302,6 +302,10 @@ name = "worktree_wip_graph"
 path = "tests/worktree_wip_graph.rs"
 
 [[test]]
+name = "history_scroll_scope"
+path = "tests/history_scroll_scope.rs"
+
+[[test]]
 name = "splitter_paint"
 path = "tests/splitter_paint.rs"
 

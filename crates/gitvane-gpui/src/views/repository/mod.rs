@@ -10,10 +10,10 @@ use shared_types::repository_insights::GraphHeatMetric;
 use git_engine::StagePathspecWarning;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Empty, Entity,
-    EventEmitter, FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString,
-    Stateful, StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
+    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
+    FocusHandle, KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    StyleRefinement, Subscription, Task, WeakEntity, Window, deferred, div, px, rgb,
 };
 use gpui_component::input::{MoveDown, MoveUp};
 use shared_errors::{Error, Result};
@@ -126,7 +126,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
-use crate::views::scoped_view::ScopedView;
+use crate::views::scoped_view::{ScopeUnavailable, ScopedView};
 use gpui_base::{h_flex, v_flex};
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
@@ -5394,7 +5394,11 @@ impl RepositoryView {
         StyleRefinement::default().flex_none().w(px(width)).h_full()
     }
 
-    fn history_rows(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn history_rows(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<AnyElement, ScopeUnavailable> {
         let entity = cx.entity();
         let found = self.graph.find_hits(self.find.query());
         let on_commit: CommitSelect = {
@@ -5549,10 +5553,14 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        rows.into_any_element()
+        Ok(rows.into_any_element())
     }
 
-    fn history_detail(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn history_detail(
+        &self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<AnyElement, ScopeUnavailable> {
         let entity = cx.entity();
         let (_, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_file: FileAction = Self::bind(&entity, Self::select_file);
@@ -5598,12 +5606,16 @@ impl RepositoryView {
                     cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_key(event, cx)),
                 )
         };
-        detail.into_any_element()
+        Ok(detail.into_any_element())
     }
 
-    fn history_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn history_sidebar(
+        &self,
+        _window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<AnyElement, ScopeUnavailable> {
         let RepositoryState::Ready(data) = &self.state else {
-            return Empty.into_any_element();
+            return Err(ScopeUnavailable);
         };
         let entity = cx.entity();
         let select_entity = entity.clone();
@@ -5680,7 +5692,7 @@ impl RepositoryView {
             },
             &actions,
         );
-        sidebar.into_any_element()
+        Ok(sidebar.into_any_element())
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {

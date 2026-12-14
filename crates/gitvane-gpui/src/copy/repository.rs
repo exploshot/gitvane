@@ -268,3 +268,4 @@ pub const GRAPH_HEAT_FILES_CHANGED: &str = "Files changed";
 pub const GRAPH_INSIGHTS_CLEAR: &str = "Clear";
 pub const GRAPH_INSIGHTS_NONE: &str = "No commits in this date range";
 pub const GRAPH_INSIGHTS_RANGE_INVALID: &str = "The selected date range is not valid";
+pub const HISTORY_SCOPE_UNAVAILABLE: &str = "This panel is unavailable";

@@ -1,7 +1,11 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Empty, Entity, Render, WeakEntity, Window};
+use gpui::{AnyElement, Context, Entity, Render, WeakEntity, Window, div};
 
-pub type ScopedBuild<P> = fn(&P, &Window, &mut Context<P>) -> AnyElement;
+use crate::copy;
+
+pub struct ScopeUnavailable;
+
+pub type ScopedBuild<P> = fn(&P, &Window, &mut Context<P>) -> Result<AnyElement, ScopeUnavailable>;
 
 pub struct ScopedView<P: 'static> {
     parent: WeakEntity<P>,
@@ -20,9 +24,16 @@ impl<P: 'static> ScopedView<P> {
 impl<P: 'static> Render for ScopedView<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let build = self.build;
-        match self.parent.update(cx, |parent, parent_cx| build(parent, window, parent_cx)) {
+        let built = self
+            .parent
+            .update(cx, |parent, parent_cx| build(parent, window, parent_cx))
+            .map_err(|_| ScopeUnavailable)
+            .and_then(|built| built);
+        match built {
             Ok(element) => element,
-            Err(_) => Empty.into_any_element(),
+            Err(ScopeUnavailable) => {
+                div().child(copy::HISTORY_SCOPE_UNAVAILABLE).into_any_element()
+            }
         }
     }
 }

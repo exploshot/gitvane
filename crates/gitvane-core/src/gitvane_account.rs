@@ -2,8 +2,8 @@ use std::env::VarError;
 use std::sync::Arc;
 
 use providers::gitvane_account::{
-    ACCOUNT_RELAY_URL_ENV, DeviceCredential, OsGitVaneAccountStore, RelayClient, RelayOrigin,
-    RelayPoll, StoredAccount,
+    ACCOUNT_RELAY_URL_ENV, BUILD_ACCOUNT_RELAY_URL, DeviceCredential, OsGitVaneAccountStore,
+    RelayClient, RelayOrigin, RelayPoll, StoredAccount,
 };
 use providers::oauth::secret::OAuthSecret;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
@@ -31,7 +31,10 @@ impl GitVaneAccountRelay {
     pub fn from_environment() -> Result<Self> {
         let raw = match std::env::var(ACCOUNT_RELAY_URL_ENV) {
             Ok(raw) if !raw.is_empty() => raw,
-            Ok(_) | Err(VarError::NotPresent) => return Ok(Self { configured: None }),
+            Ok(_) | Err(VarError::NotPresent) => match BUILD_ACCOUNT_RELAY_URL {
+                Some(baked) if !baked.is_empty() => baked.to_owned(),
+                Some(_) | None => return Ok(Self { configured: None }),
+            },
             Err(VarError::NotUnicode(_)) => {
                 return Err(Error::Validation { reason: RELAY_URL_NOT_UNICODE.to_owned() });
             }

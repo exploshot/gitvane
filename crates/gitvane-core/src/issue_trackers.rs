@@ -29,6 +29,7 @@ const CONNECTION_NOT_CONFIGURED: &str = "issue tracker connection is not configu
 const STORAGE_TASK_FAILED: &str = "issue tracker storage task failed";
 const INVALID_ISSUE_KEY: &str = "invalid issue key";
 const PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
+const TRACKER_CONNECTIONS_TABLE: &str = "issue tracker connections";
 const JIRA_TRACKER_NAME: &str = "Jira";
 const COMMENT_VERB: &str = "comments";
 const FIELDS_VERB: &str = "field updates";
@@ -2387,11 +2388,9 @@ pub async fn jira_read_impl(
     connection_id: &str,
     query: JiraIssueRead,
 ) -> Result<JiraIssueReadOutcome, Error> {
-    let connection =
-        service.connection_for_id(connection_id).await?.ok_or_else(|| Error::RecordNotFound {
-            table: "issue tracker connections",
-            detail: connection_id.to_owned(),
-        })?;
+    let connection = service.connection_for_id(connection_id).await?.ok_or_else(|| {
+        Error::RecordNotFound { table: TRACKER_CONNECTIONS_TABLE, detail: connection_id.to_owned() }
+    })?;
     if connection.source != TrackerSource::Jira {
         return Err(invalid(JIRA_CONNECTION_REQUIRED));
     }
@@ -2479,11 +2478,9 @@ pub async fn tracker_write_impl(
     connection_id: &str,
     write: TrackerWrite,
 ) -> Result<TrackerWriteOutcome, Error> {
-    let connection =
-        service.connection_for_id(connection_id).await?.ok_or_else(|| Error::RecordNotFound {
-            table: "issue tracker connections",
-            detail: connection_id.to_owned(),
-        })?;
+    let connection = service.connection_for_id(connection_id).await?.ok_or_else(|| {
+        Error::RecordNotFound { table: TRACKER_CONNECTIONS_TABLE, detail: connection_id.to_owned() }
+    })?;
     let outcome = match (connection.source, write) {
         (TrackerSource::Jira, write) => {
             return Err(Error::TrackerWriteUnsupported {

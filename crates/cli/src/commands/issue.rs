@@ -708,7 +708,11 @@ pub async fn run(command: IssueCommand, global: &GlobalArgs) -> Result<Output, F
 }
 
 fn issue_file(path: &std::path::Path) -> Result<String, Failure> {
-    read_text_file(path, providers::issue_tracker::MAX_DESCRIPTION_BYTES, ISSUE_FILE_UNREADABLE)
+    read_text_file(
+        path,
+        providers::issue_tracker::MAX_WRITE_DESCRIPTION_BYTES,
+        ISSUE_FILE_UNREADABLE,
+    )
 }
 
 async fn run_write(

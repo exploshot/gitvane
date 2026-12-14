@@ -39,7 +39,7 @@ use shared_types::{
 };
 
 const CONNECTION_ID: &str = "github|https://api.github.com:443|1";
-const EXPECTED_COMMAND_LEAVES: usize = 53;
+const EXPECTED_COMMAND_LEAVES: usize = 56;
 const OVERSIZED_INLINE_ASSET_BYTES: usize = 32 * 1024 + 1;
 #[cfg(unix)]
 const SOCKET_LOCK_PERMISSIONS: u32 = 0o600;
@@ -363,6 +363,9 @@ fn account_issue_feedback_command_tree_has_every_implemented_path() {
         "account.model.disable",
         "account.model.concurrency",
         "account.model.reorder",
+        "account.gitvane.connect",
+        "account.gitvane.status",
+        "account.gitvane.disconnect",
         "account.provider.list",
         "account.provider.connect",
         "account.provider.disconnect",

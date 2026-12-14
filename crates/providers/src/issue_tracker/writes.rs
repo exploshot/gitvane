@@ -11,11 +11,14 @@ use crate::issue_retry_after;
 use crate::wire::{self, invalid};
 
 pub const MAX_COMMENT_BYTES: usize = 4000;
-pub const MAX_DESCRIPTION_BYTES: usize = 65_536;
+pub const MAX_WRITE_DESCRIPTION_BYTES: usize = 65_536;
 const MAX_SUMMARY_BYTES: usize = 256;
 const MAX_FIELD_VALUE_BYTES: usize = 128;
 const MAX_DURATION_BYTES: usize = 64;
 const MAX_WORK_TEXT_BYTES: usize = 1024;
+const SUMMARY_NAME: &str = "summary";
+const DURATION_NAME: &str = "duration";
+const WORK_TEXT_NAME: &str = "work text";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const STATE_FIELD: &str = "State";
 const PRIORITY_FIELD: &str = "Priority";
@@ -103,7 +106,7 @@ fn update_fields(update: &TrackerFieldUpdate) -> Result<Vec<Value>> {
 
 fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
     validate_prefix(&issue.project_key)?;
-    let summary = single_line(&issue.summary, MAX_SUMMARY_BYTES, "summary")?;
+    let summary = single_line(&issue.summary, MAX_SUMMARY_BYTES, SUMMARY_NAME)?;
     let mut fields = Vec::new();
     if let Some(priority) = &issue.priority {
         fields.push(named_field(PRIORITY_FIELD, ENUM_KIND, priority)?);
@@ -120,7 +123,7 @@ fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
         "customFields": fields,
     });
     if let Some(description) = &issue.description {
-        if description.len() > MAX_DESCRIPTION_BYTES {
+        if description.len() > MAX_WRITE_DESCRIPTION_BYTES {
             return Err(invalid(DESCRIPTION_TOO_LARGE));
         }
         body["description"] = Value::String(description.clone());
@@ -158,12 +161,12 @@ impl TrackerClient {
 
     pub async fn log_work(&self, issue_id: &str, duration: &str, text: Option<&str>) -> Result<()> {
         validate_issue_id(issue_id)?;
-        let duration = single_line(duration, MAX_DURATION_BYTES, "duration")?;
+        let duration = single_line(duration, MAX_DURATION_BYTES, DURATION_NAME)?;
         validate_duration(duration)?;
         let mut body = json!({ "duration": { "presentation": duration } });
         if let Some(text) = text {
             body["text"] =
-                Value::String(single_line(text, MAX_WORK_TEXT_BYTES, "work text")?.to_owned());
+                Value::String(single_line(text, MAX_WORK_TEXT_BYTES, WORK_TEXT_NAME)?.to_owned());
         }
         self.post(
             &format!("api/issues/{issue_id}/timeTracking/workItems"),

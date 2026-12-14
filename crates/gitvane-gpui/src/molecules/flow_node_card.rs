@@ -33,6 +33,7 @@ pub struct FlowNodeCard<'a> {
     pub state: Option<(BadgeTone, &'a str)>,
     pub scale: f32,
     pub label_lines: usize,
+    pub compact: bool,
 }
 
 impl<'a> FlowNodeCard<'a> {
@@ -60,6 +61,7 @@ impl<'a> FlowNodeCard<'a> {
             state,
             scale,
             label_lines: theme::FLOW_NODE_LABEL_LINES,
+            compact: false,
         }
     }
 }
@@ -81,15 +83,22 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
         )
         .children(props.state.map(|(tone, label)| badge_scaled(label.to_owned(), tone, scale)));
     let label_row =
-        row(theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32, theme::TYPE_TITLE_PX).child(
-            div()
-                .w_full()
-                .when(props.label_lines > 1, |label| {
-                    label.line_clamp(props.label_lines).text_ellipsis()
-                })
-                .when(props.label_lines <= 1, |label| label.truncate())
-                .child(SharedString::from(props.label.to_owned())),
-        );
+        row(theme::FLOW_NODE_LABEL_ROW_PX * props.label_lines as f32, theme::TYPE_TITLE_PX)
+            .child(
+                div()
+                    .w_full()
+                    .when(props.label_lines > 1, |label| {
+                        label.line_clamp(props.label_lines).text_ellipsis()
+                    })
+                    .when(props.label_lines <= 1, |label| label.truncate())
+                    .child(SharedString::from(props.label.to_owned())),
+            )
+            .children(
+                props
+                    .state
+                    .filter(|_| props.compact)
+                    .map(|(tone, label)| badge_scaled(label.to_owned(), tone, scale)),
+            );
     let meta_row = (!props.meta.is_empty()).then(|| {
         row(theme::FLOW_NODE_META_ROW_PX, theme::TEXT_10_PX).child(
             div()
@@ -123,7 +132,7 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
                 .w(px(theme::FLOW_NODE_ACCENT_BAR_PX * scale))
                 .bg(rgb(props.accent))
         }))
-        .child(kind_row)
+        .children((!props.compact).then_some(kind_row))
         .child(label_row)
-        .children(meta_row)
+        .children(meta_row.filter(|_| !props.compact))
 }

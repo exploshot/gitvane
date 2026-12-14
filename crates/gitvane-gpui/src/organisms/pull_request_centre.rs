@@ -321,9 +321,15 @@ pub fn pull_request_centre(
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
     Some(match multiplan_body {
-        Some(multiplan) => {
-            frame.child(div().flex_1().min_h_0().scroll_y(PR_MULTIPLAN_SCROLL_ID).child(multiplan))
-        }
+        Some(multiplan) => frame.child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .scroll_y(PR_MULTIPLAN_SCROLL_ID)
+                .child(multiplan),
+        ),
         None => frame
             .child(header(
                 card,

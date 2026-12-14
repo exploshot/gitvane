@@ -102,11 +102,10 @@ jobs:
           MACOS_SDK: ${{ github.workspace }}/dist/macos-sdk
           GITVANE_ACCOUNT_RELAY_URL_BUILD: ${{ vars.GITVANE_ACCOUNT_RELAY_URL_BUILD }}
           DAGGER_BROKER_URL: ${{ vars.DAGGER_BROKER_URL }}
-          DAGGER_BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
-          DAGGER_TRUST: trusted
+          DAGGER_BROKER_TOKEN_FILE: ${{ vars.DAGGER_BROKER_TOKEN_FILE }}
         run: |
           set -euo pipefail
-          dagger-lease --repo exploshot/next-git-gui --job-id "${{ github.run_id }}-${{ github.job }}" --require -- make gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}" --require -- make gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}" DAGGER_RUN='dagger --mod ci call --progress plain'
           test "$(cat "dist/gpui-bundle-${{ matrix.target }}/source-revision.txt")" = "$GITHUB_SHA"
           (cd "dist/gpui-bundle-${{ matrix.target }}" && sha256sum -c SHA256SUMS)
 

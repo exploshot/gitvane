@@ -62,8 +62,7 @@ endif
 
 override DAGGER_PREFLIGHT :=
 override DAGGER_DEV_SHELL := nix develop --command
-override DAGGER_LEASE_PREFIX := $(if $(and $(filter 1,$(DAGGER_LEASE)),$(shell command -v dagger-lease)),dagger-lease --require -- )
-override DAGGER_CALL := $(DAGGER_LEASE_PREFIX)dagger call --progress plain
+override DAGGER_CALL := dagger call --progress plain
 override DAGGER_CACHE_SLOT_ARG = $(if $(DAGGER_CACHE_SLOT), --cache-slot=$(call shell-quote,$(DAGGER_CACHE_SLOT)),)
 override DAGGER_RUN := python3 $(GATE_SCRIPT) lane --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(DAGGER_CALL) -m ci$(DAGGER_CACHE_SLOT_ARG)
 override WATCH_DAGGER_CALL := python3 $(GATE_SCRIPT) lane --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(DAGGER_CALL)

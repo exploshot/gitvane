@@ -27,7 +27,6 @@ env:
 jobs:
   verify:
     name: Dagger verification
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [arc-next-git-gui]
     concurrency:
       group: ngg-macbook-dagger-engine
@@ -81,11 +80,10 @@ jobs:
       - name: Run verification gate
         env:
           DAGGER_BROKER_URL: ${{ vars.DAGGER_BROKER_URL }}
-          DAGGER_BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
-          DAGGER_TRUST: trusted
+          DAGGER_BROKER_TOKEN_FILE: ${{ vars.DAGGER_BROKER_TOKEN_FILE }}
         run: |
           set -euo pipefail
-          dagger-lease --repo exploshot/next-git-gui --job-id "${{ github.run_id }}-${{ github.job }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --progress plain
+          dagger-lease --repo "${{ github.repository }}" --job-id "${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}" --require -- dagger --mod ci call --cache-slot=b verify --source=. --progress plain
 
       - name: Leave tailnet
         if: always() && steps.tailnet_join.outcome == 'failure'

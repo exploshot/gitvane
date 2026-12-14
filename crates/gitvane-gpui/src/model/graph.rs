@@ -74,6 +74,11 @@ pub enum GraphRow {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct CachedWindow {
+    range: Range<usize>,
+    rows: Vec<(Rc<CommitRowView>, RowRail)>,
+}
+
 struct WipSlot {
     ordinal: usize,
     wip: usize,
@@ -189,7 +194,7 @@ pub struct GraphModel {
     match_count: RefCell<Option<MatchCount>>,
     matched: Cell<usize>,
     row_cache: RefCell<HashMap<String, Rc<CommitRowView>>>,
-    window_cache: RefCell<Option<(Range<usize>, Vec<(Rc<CommitRowView>, RowRail)>)>>,
+    window_cache: RefCell<Option<CachedWindow>>,
     rows: GraphRows,
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
@@ -862,10 +867,10 @@ impl GraphModel {
     }
 
     pub fn visible(&self, window: Range<usize>) -> Vec<(Rc<CommitRowView>, RowRail)> {
-        if let Some((cached, rows)) = &*self.window_cache.borrow()
-            && *cached == window
+        if let Some(cached) = &*self.window_cache.borrow()
+            && cached.range == window
         {
-            return rows.clone();
+            return cached.rows.clone();
         }
         let nodes = self.rows.nodes();
         let end = window.end.min(nodes.len());
@@ -875,7 +880,7 @@ impl GraphModel {
             .zip(self.rows.rails(shown))
             .map(|(index, rail)| (self.cached_row(index, &nodes[index]), rail))
             .collect();
-        *self.window_cache.borrow_mut() = Some((window, rows.clone()));
+        *self.window_cache.borrow_mut() = Some(CachedWindow { range: window, rows: rows.clone() });
         rows
     }
 

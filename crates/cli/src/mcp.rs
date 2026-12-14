@@ -96,6 +96,7 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "device.revert",
     "device.trust",
     "device.untrust",
+    "team-document.create",
     "pr.thread-open",
     "pr.thread-post-back",
     "preview.config.authorize",

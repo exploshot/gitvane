@@ -231,21 +231,14 @@ impl RepositoryView {
             if attention(entry) {
                 let unconfirmed_comment =
                     entry.state == OutboxState::Uncertain && edit.field == JiraField::Comment;
-                let label = if conflict {
-                    copy::JIRA_QUEUE_KEEP
+                let (label, action) = if conflict {
+                    (copy::JIRA_QUEUE_KEEP, JiraQueueAction::KeepMine(id))
                 } else if unconfirmed_comment {
-                    copy::JIRA_QUEUE_RESEND_COMMENT
+                    (copy::JIRA_QUEUE_RESEND_COMMENT, JiraQueueAction::ResendUnconfirmed(id))
                 } else if self.triage.inbox.queue.automatic {
-                    copy::JIRA_QUEUE_AUTO_SAVE
+                    (copy::JIRA_QUEUE_AUTO_SAVE, JiraQueueAction::Retry(id))
                 } else {
-                    copy::JIRA_QUEUE_RESEND
-                };
-                let action = if conflict {
-                    JiraQueueAction::KeepMine(id)
-                } else if unconfirmed_comment {
-                    JiraQueueAction::ResendUnconfirmed(id)
-                } else {
-                    JiraQueueAction::Retry(id)
+                    (copy::JIRA_QUEUE_RESEND, JiraQueueAction::Retry(id))
                 };
                 row = row.child(secondary_button(
                     ("jira-retry", id),

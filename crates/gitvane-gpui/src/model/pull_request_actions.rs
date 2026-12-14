@@ -91,9 +91,18 @@ pub fn merge_button_label(method: ProviderMergeMethod) -> &'static str {
     }
 }
 
+pub fn admin_merge_label(method: ProviderMergeMethod) -> &'static str {
+    match method {
+        ProviderMergeMethod::Merge => copy::PR_ADMIN_MERGE,
+        ProviderMergeMethod::Squash => copy::PR_ADMIN_MERGE_SQUASH,
+        ProviderMergeMethod::Rebase => copy::PR_ADMIN_MERGE_REBASE,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingWrite {
     Merge(ProviderMergeMethod),
+    AdminMerge(ProviderMergeMethod),
     Close,
 }
 
@@ -117,6 +126,7 @@ impl MergeGate {
 pub struct PullRequestBarView {
     pub mode: ProviderMergeMode,
     pub allowed: [bool; 3],
+    pub admin_direct: bool,
     pub merge_gate: MergeGate,
     pub reviewer_draft: String,
     pub overflow_open: bool,
@@ -330,6 +340,7 @@ impl PullRequestBarState {
         PullRequestBarView {
             mode: ProviderMergeMode::Direct,
             allowed: [true; 3],
+            admin_direct: false,
             merge_gate: MergeGate::Open,
             reviewer_draft: self.reviewer_draft.clone(),
             overflow_open: self.overflow_open,
@@ -383,6 +394,18 @@ impl PullRequestBarState {
                     },
                     warning,
                     confirm,
+                    subject,
+                }
+            }
+            PendingWrite::AdminMerge(method) => {
+                let view = self.view_for(row, false);
+                if !view.accepts_admin(method) {
+                    return None;
+                }
+                ManagementConfirmation {
+                    title: copy::PR_CONFIRM_ADMIN_MERGE_TITLE,
+                    warning: copy::PR_CONFIRM_ADMIN_MERGE_WARNING,
+                    confirm: admin_merge_label(method),
                     subject,
                 }
             }
@@ -440,6 +463,14 @@ impl PullRequestBarState {
                 }
                 self.merge_method = method;
                 self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)
+            }
+            PullRequestBarAction::AdminMerge(method) => {
+                self.merge_menu_open = false;
+                if !view.accepts_admin(method) {
+                    return PullRequestBarEffect::Refused(copy::PR_MERGE_BLOCKED);
+                }
+                self.merge_method = method;
+                self.stage(PullRequestControl::Merge, PendingWrite::AdminMerge(method), row, &view)
             }
             PullRequestBarAction::Close => {
                 self.stage(PullRequestControl::Close, PendingWrite::Close, row, &view)
@@ -547,6 +578,12 @@ impl PullRequestBarState {
                 };
                 (PullRequestControl::Merge, action)
             }
+            PendingWrite::AdminMerge(method) => {
+                if !view.accepts_admin(method) {
+                    return PullRequestBarEffect::Refused(copy::PR_MERGE_UNAVAILABLE);
+                }
+                (PullRequestControl::Merge, ProviderPullRequestAction::Merge { method })
+            }
             PendingWrite::Close => (PullRequestControl::Close, ProviderPullRequestAction::Close),
         };
         self.run(control, row, view, action_request(row, action))
@@ -609,6 +646,7 @@ impl PullRequestBarView {
             ProviderMergeMode::DisableAuto => copy::PR_DISABLE_AUTO,
             ProviderMergeMode::Enqueue => copy::PR_ENQUEUE,
             ProviderMergeMode::Dequeue => copy::PR_DEQUEUE,
+            ProviderMergeMode::Blocked if self.admin_direct => admin_merge_label(method),
             ProviderMergeMode::Blocked => copy::PR_ACTION_MERGE,
         }
     }
@@ -617,6 +655,18 @@ impl PullRequestBarView {
         match self.mode {
             ProviderMergeMode::Direct => merge_method_label(method),
             _ => self.merge_label(method),
+        }
+    }
+
+    pub fn accepts_admin(&self, method: ProviderMergeMethod) -> bool {
+        self.admin_direct && self.allows(method)
+    }
+
+    pub fn primary_action(&self) -> PullRequestBarAction {
+        if self.mode == ProviderMergeMode::Blocked {
+            PullRequestBarAction::AdminMerge(self.merge_method)
+        } else {
+            PullRequestBarAction::Merge(self.merge_method)
         }
     }
 
@@ -637,8 +687,9 @@ impl PullRequestBarState {
             && !row.account_unavailable
             && row.head.is_some();
         let current = self.target.as_ref().is_some_and(|target| target.matches(row));
-        let settled =
-            self.options.as_ref().is_some_and(|options| options.mode != ProviderMergeMode::Blocked);
+        let settled = self.options.as_ref().is_some_and(|options| {
+            options.mode != ProviderMergeMode::Blocked || options.admin_direct
+        });
         if eligible && current && !force && (self.loading || settled) {
             return None;
         }
@@ -649,7 +700,7 @@ impl PullRequestBarState {
             self.loading = false;
             self.merge_menu_open = false;
             self.reported_failures.clear();
-            if matches!(self.pending, Some(PendingWrite::Merge(_))) {
+            if matches!(self.pending, Some(PendingWrite::Merge(_) | PendingWrite::AdminMerge(_))) {
                 self.pending = None;
             }
         }
@@ -680,7 +731,10 @@ impl PullRequestBarState {
                 self.reported_failures.clear();
                 if self.options.as_ref() != Some(&options) {
                     self.merge_menu_open = false;
-                    if matches!(self.pending, Some(PendingWrite::Merge(_))) {
+                    if matches!(
+                        self.pending,
+                        Some(PendingWrite::Merge(_) | PendingWrite::AdminMerge(_))
+                    ) {
                         self.pending = None;
                     }
                 }
@@ -711,8 +765,9 @@ impl PullRequestBarState {
             view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_CHECKING);
         } else if let Some(options) = &self.options {
             view.mode = options.mode;
+            view.admin_direct = options.admin_direct;
             view.allowed = MERGE_METHODS.map(|method| options.methods.contains(&method));
-            if !view.accepts(view.merge_method) {
+            if !view.accepts(view.merge_method) && !view.accepts_admin(view.merge_method) {
                 view.merge_gate = MergeGate::Blocked(copy::PR_MERGE_BLOCKED);
             }
         } else {

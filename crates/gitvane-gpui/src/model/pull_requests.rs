@@ -330,6 +330,7 @@ pub enum PullRequestBarAction {
     SetOverflow(bool),
     Copy(String),
     Merge(ProviderMergeMethod),
+    AdminMerge(ProviderMergeMethod),
     Close,
     Reopen,
     MarkReady,

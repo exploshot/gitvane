@@ -11,6 +11,12 @@ pub const PR_REVIEWER_EMPTY: &str = "Enter a reviewer login first";
 pub const PR_ACTION_BUTTON_SQUASH: &str = "Squash and merge";
 pub const PR_ACTION_BUTTON_REBASE: &str = "Rebase and merge";
 pub const PR_ACTION_MERGE_METHODS: &str = "Merge method";
+pub const PR_ADMIN_MERGE: &str = "Merge as admin";
+pub const PR_ADMIN_MERGE_SQUASH: &str = "Squash and merge as admin";
+pub const PR_ADMIN_MERGE_REBASE: &str = "Rebase and merge as admin";
+pub const PR_CONFIRM_ADMIN_MERGE_TITLE: &str = "Merge pull request as admin";
+pub const PR_CONFIRM_ADMIN_MERGE_WARNING: &str =
+    "This bypasses the branch protections that block the merge.";
 pub const PR_ACTION_METHOD_MERGE: &str = "Merge commit";
 pub const PR_ACTION_METHOD_SQUASH: &str = "Squash and merge";
 pub const PR_ACTION_METHOD_REBASE: &str = "Rebase and merge";

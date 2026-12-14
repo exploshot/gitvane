@@ -19,6 +19,7 @@ query PullRequestMergeOptions($owner: String!, $name: String!, $number: Int!) {
       isMergeQueueEnabled
       viewerCanEnableAutoMerge
       viewerCanDisableAutoMerge
+      viewerCanMergeAsAdmin
       autoMergeRequest { mergeMethod }
       baseRef {
         refUpdateRule { requiresLinearHistory }

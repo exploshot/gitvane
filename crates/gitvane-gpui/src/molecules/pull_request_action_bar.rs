@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, control_block,
+    PullRequestRowView, admin_merge_label, control_block,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -97,6 +97,7 @@ fn merge_methods_panel<A: Clone + 'static>(
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> AnyElement {
+    let admin_offset = MERGE_METHODS.len();
     v_flex()
         .children(
             MERGE_METHODS.into_iter().enumerate().filter(|(_, method)| view.allows(*method)).map(
@@ -109,6 +110,23 @@ fn merge_methods_panel<A: Clone + 'static>(
                     )
                 },
             ),
+        )
+        .children(
+            MERGE_METHODS
+                .into_iter()
+                .enumerate()
+                .filter(|(_, method)| view.accepts_admin(*method))
+                .map(|(index, method)| {
+                    menu_row(
+                        choice_id(REPO_PR_MERGE_METHODS_ID, admin_offset + index),
+                        admin_merge_label(method),
+                        false,
+                        press(action_click(
+                            on_action,
+                            wrap(PullRequestBarAction::AdminMerge(method)),
+                        )),
+                    )
+                }),
         )
         .into_any_element()
 }
@@ -152,10 +170,10 @@ fn merge_split<A: Clone + 'static>(
             .text_color(rgb(palette.accent))
             .child(view.merge_label(view.merge_method)),
         id,
-        press(action_click(on_action, wrap(PullRequestBarAction::Merge(view.merge_method)))),
+        press(action_click(on_action, wrap(view.primary_action()))),
     )
     .debug_selector(move || selector.clone());
-    if view.allowed.into_iter().filter(|allowed| *allowed).count() <= 1
+    if (view.allowed.into_iter().filter(|allowed| *allowed).count() <= 1 && !view.admin_direct)
         || !matches!(
             view.mode,
             shared_types::provider::ProviderMergeMode::Direct

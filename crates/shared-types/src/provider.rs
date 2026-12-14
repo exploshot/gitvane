@@ -842,6 +842,7 @@ pub enum ProviderMergeMode {
 pub struct ProviderMergeOptions {
     pub mode: ProviderMergeMode,
     pub methods: Vec<ProviderMergeMethod>,
+    pub admin_direct: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

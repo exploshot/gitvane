@@ -4072,7 +4072,8 @@ mod github_merge_controls {
                     "number":7,"id":"PR_test","headRefOid":HEAD,"state":"OPEN","isDraft":false,
                     "mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","isInMergeQueue":false,
                     "isMergeQueueEnabled":false,"viewerCanEnableAutoMerge":true,
-                    "viewerCanDisableAutoMerge":false,"autoMergeRequest":null,
+                    "viewerCanDisableAutoMerge":false,"viewerCanMergeAsAdmin":false,
+                    "autoMergeRequest":null,
                     "baseRef":{"rules":{"pageInfo":{"hasNextPage":false},"nodes":[
                         {"kind":"PULL_REQUEST","parameters":{"__typename":"PullRequestParameters",
                             "allowedMergeMethods":["SQUASH","MERGE"]}}
@@ -4127,6 +4128,24 @@ mod github_merge_controls {
             }
         }
         transport.assert_exhausted(expected.len());
+    }
+
+    #[tokio::test]
+    async fn blocked_branch_offers_admin_direct_merge_only_to_viewers_who_can_merge_as_admin() {
+        let mut blocked = probe();
+        blocked["data"]["repository"]["pullRequest"]["mergeStateStatus"] = json!("BLOCKED");
+        blocked["data"]["repository"]["pullRequest"]["viewerCanEnableAutoMerge"] = json!(false);
+        let mut admin = blocked.clone();
+        admin["data"]["repository"]["pullRequest"]["viewerCanMergeAsAdmin"] = json!(true);
+        blocked["data"]["repository"]["pullRequest"]["viewerCanMergeAsAdmin"] = json!(false);
+        let (github, repo, transport) = adapter(vec![admin, blocked]);
+        let granted = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert!(granted.admin_direct);
+        assert_eq!(granted.methods, [MergeMethod::Squash]);
+        let denied = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert!(!denied.admin_direct);
+        assert_eq!(denied.mode, Mode::Blocked);
+        transport.assert_exhausted(2);
     }
 
     #[tokio::test]

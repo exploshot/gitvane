@@ -513,7 +513,7 @@ mod github_merge {
             Mode::Direct | Mode::EnableAuto => vec![Method::Squash],
             _ => vec![],
         };
-        bar.finish_merge_options(revision, Ok(Options { mode, methods }));
+        bar.finish_merge_options(revision, Ok(Options { mode, methods, admin_direct: false }));
     }
 
     #[test]
@@ -568,7 +568,7 @@ mod github_merge {
         let current = bar.begin_merge_options(&row, false).unwrap();
         bar.finish_merge_options(
             old,
-            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
+            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash], admin_direct: false }),
         );
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         bar.finish_merge_options(
@@ -605,7 +605,7 @@ mod github_merge {
         assert!(bar.begin_merge_options(&row, false).is_none());
         bar.finish_merge_options(
             first,
-            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
+            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash], admin_direct: false }),
         );
         assert!(bar.begin_merge_options(&row, false).is_none());
         row.head.as_mut().unwrap().oid = "def".into();

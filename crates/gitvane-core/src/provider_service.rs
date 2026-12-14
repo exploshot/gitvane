@@ -1382,7 +1382,11 @@ pub async fn merge_options_on_provider(
         Adapter::GitHub(adapter) if connection.can_review() && current.can_write => {
             adapter.merge_options(&identity, number, expected_head).await
         }
-        _ => Ok(ProviderMergeOptions { mode: ProviderMergeMode::Blocked, methods: Vec::new() }),
+        _ => Ok(ProviderMergeOptions {
+            mode: ProviderMergeMode::Blocked,
+            methods: Vec::new(),
+            admin_direct: false,
+        }),
     }
 }
 

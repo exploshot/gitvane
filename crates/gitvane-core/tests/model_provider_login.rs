@@ -278,3 +278,20 @@ fn codex_loopback_login_server_line_does_not_force_terminal_fallback() {
         LoginOutput::Untrusted
     );
 }
+
+#[test]
+fn codex_login_stamp_rejects_unreadable_tokens_and_foreign_profiles() {
+    let root = tempfile::tempdir().expect("root");
+    let profile = root.path().join("account-1");
+    std::fs::create_dir(&profile).expect("profile");
+    let stamp = |profile: &Path| agents::codex_login_stamp(root.path(), profile);
+    assert!(stamp(&profile).expect("absent").is_none());
+    std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":7}}"#).expect("write");
+    assert!(stamp(&profile).is_err());
+    std::fs::write(profile.join("auth.json"), b"{").expect("write");
+    assert!(stamp(&profile).is_err());
+    std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":"t"}}"#)
+        .expect("write");
+    assert!(stamp(&profile).expect("stamp").is_some());
+    assert!(stamp(root.path()).is_err());
+}

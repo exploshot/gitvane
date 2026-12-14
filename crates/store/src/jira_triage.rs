@@ -256,10 +256,7 @@ fn load_view(cache: &StoreHandle, keys: &ViewKeys, progress: Progress) -> Result
     };
     let manifest: Vec<String> = issue_cache_store::decode(&bytes)?;
     let ids: BTreeSet<_> = manifest.iter().collect();
-    if !IssueWindow::valid_limit(progress.window.limit)
-        || manifest.len() > progress.window.limit
-        || ids.len() != manifest.len()
-    {
+    if !IssueWindow::valid_limit(progress.window.limit) || ids.len() != manifest.len() {
         return Err(invalid());
     }
     let issue_keys: Vec<_> = manifest.iter().map(|id| keys.entry(&view, ISSUE_TAG, id)).collect();

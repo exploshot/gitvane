@@ -290,3 +290,40 @@ async fn removal_update_refuses_a_pending_queue_before_touching_the_fence_or_con
     assert_eq!(tracker_preview_version(&db, "work").unwrap(), fence);
     assert_eq!(store::get_tracker_connection(&db, "work").unwrap(), Some(connection()));
 }
+
+#[tokio::test]
+async fn a_manifest_longer_than_the_progress_window_loads_as_needs_resync() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Arc::new(open_with_cache(root.path()));
+    put_tracker_connection(&db, &connection()).unwrap();
+    let version = tracker_preview_version(&db, "work").unwrap().unwrap();
+    let second = TrackerIssuePreview { issue_id: "APP-2".into(), ..issue() };
+    let wide = IssueWindow { limit: 2, has_more: false };
+    sync_window(
+        db.clone(),
+        connection(),
+        "filter = 1".into(),
+        vec![issue(), second],
+        version,
+        wide,
+    )
+    .await
+    .unwrap();
+    db.close().await.unwrap();
+    drop(db);
+    let cache = root.path().join(ISSUE_CACHE_FILE);
+    let wide_cache = root.path().join("wide-cache.redb");
+    std::fs::copy(&cache, &wide_cache).unwrap();
+    let db = Arc::new(open_with_cache(root.path()));
+    let narrow = IssueWindow { limit: 1, has_more: false };
+    sync_window(db.clone(), connection(), "filter = 1".into(), vec![issue()], version, narrow)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    drop(db);
+    std::fs::copy(&wide_cache, &cache).unwrap();
+    let db = Arc::new(open_with_cache(root.path()));
+    let loaded = load(db, connection()).await.unwrap();
+    assert_eq!(loaded[0].freshness, store::jira_triage::Freshness::NeedsResync);
+    assert_eq!(loaded[0].window, narrow);
+}

@@ -10,7 +10,9 @@ use shared_types::outbox::{
     OutboxConflictReason, OutboxEnqueue, OutboxEntry, OutboxOperation, OutboxState,
 };
 use shared_types::provider::{
-    ProviderIssueCommentRequest, ProviderRepository, ProviderReviewAction, ProviderReviewSubmit,
+    ProviderIssueCommentRequest, ProviderMergeMethod, ProviderPullRequestAction,
+    ProviderPullRequestActionRequest, ProviderRepository, ProviderReviewAction,
+    ProviderReviewSubmit,
 };
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
@@ -36,13 +38,20 @@ impl Clock for FixedClock {
 struct FakeProvider {
     sent: Mutex<Vec<String>>,
     reject: bool,
+    stale_approvals: bool,
 }
 
 impl OutboxProvider for FakeProvider {
     fn send<'a>(&'a self, entry: &'a OutboxEntry) -> ReviewProviderFuture<'a, SendOutcome> {
         Box::pin(async move {
             self.sent.lock().expect("sent lock").push(entry.idempotency_key.clone());
-            Ok(if self.reject { SendOutcome::Rejected } else { SendOutcome::Confirmed })
+            Ok(if self.reject {
+                SendOutcome::Rejected
+            } else if self.stale_approvals && entry.operation.is_approval() {
+                SendOutcome::HeadChanged
+            } else {
+                SendOutcome::Confirmed
+            })
         })
     }
 
@@ -174,7 +183,8 @@ fn sent(provider: &FakeProvider) -> Vec<String> {
 async fn replay_twice_sends_once() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
-    let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: false };
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
     let first = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("first replay");
     let second = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("second replay");
     assert_eq!(first.sent, [COMMENT_KEY, APPROVE_KEY]);
@@ -184,12 +194,57 @@ async fn replay_twice_sends_once() {
 }
 
 #[tokio::test]
+async fn replay_requires_live_confirmation_for_merge_scheduling() {
+    let directory = tempfile::tempdir().unwrap();
+    let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
+    let targets = [
+        (
+            "enable",
+            ProviderPullRequestAction::EnableAutoMerge {
+                method: Some(ProviderMergeMethod::Squash),
+            },
+        ),
+        ("disable", ProviderPullRequestAction::DisableAutoMerge),
+        ("enqueue", ProviderPullRequestAction::Enqueue),
+        ("dequeue", ProviderPullRequestAction::Dequeue),
+    ];
+    let expected = targets.len();
+    for (name, action) in targets {
+        let operation = OutboxOperation::PullRequestAction(ProviderPullRequestActionRequest {
+            repository: repository(),
+            number: 7,
+            expected_head: HEAD.to_owned(),
+            action,
+        });
+        sql.enqueue_outbox(key.clone(), enqueue(name, operation), NOW).await.unwrap();
+    }
+    sql.transition_outbox(
+        key.clone(),
+        "enable".into(),
+        OutboxState::Queued,
+        OutboxState::Sending,
+        NOW,
+    )
+    .await
+    .unwrap();
+    let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.unwrap();
+    assert_eq!(sent(&provider), [COMMENT_KEY, APPROVE_KEY]);
+    assert_eq!(report.conflicts.len(), expected);
+    for (_, reason) in report.conflicts {
+        assert_eq!(reason, OutboxConflictReason::Validation);
+    }
+}
+
+#[tokio::test]
 async fn force_push_pauses_approve_but_sends_comment() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let (sql, key) = seeded(directory.path(), PullRequestState::Open, MOVED_HEAD).await;
-    let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: false };
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: true };
     let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
-    assert_eq!(sent(&provider), [COMMENT_KEY]);
+    assert_eq!(sent(&provider), [COMMENT_KEY, APPROVE_KEY]);
     assert_eq!(report.conflicts, [(APPROVE_KEY.to_owned(), OutboxConflictReason::ForcePushed)]);
     let remaining = sql.list_outbox(key).await.expect("outbox");
     assert_eq!(remaining.len(), 1);
@@ -200,7 +255,8 @@ async fn force_push_pauses_approve_but_sends_comment() {
 async fn closed_pull_request_drops_approve() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let (sql, key) = seeded(directory.path(), PullRequestState::Merged, HEAD).await;
-    let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: false };
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
     let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
     assert_eq!(sent(&provider), [COMMENT_KEY]);
     assert_eq!(report.conflicts, [(APPROVE_KEY.to_owned(), OutboxConflictReason::Closed)]);
@@ -210,7 +266,8 @@ async fn closed_pull_request_drops_approve() {
 async fn rejected_send_conflicts_and_continues() {
     let directory = tempfile::tempdir().expect("fixture directory");
     let (sql, key) = seeded(directory.path(), PullRequestState::Open, HEAD).await;
-    let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: true };
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: true, stale_approvals: false };
     let report = replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
     assert!(report.sent.is_empty());
     assert_eq!(report.conflicts.len(), ENQUEUED);
@@ -239,7 +296,8 @@ async fn queued_review_draft_is_never_sent() {
     )
     .await
     .expect("draft queued");
-    let provider = FakeProvider { sent: Mutex::new(Vec::new()), reject: false };
+    let provider =
+        FakeProvider { sent: Mutex::new(Vec::new()), reject: false, stale_approvals: false };
     replay_outbox(&sql, &provider, &FixedClock, &key).await.expect("replay");
     assert!(!sent(&provider).contains(&draft_id.as_str().to_owned()));
 }

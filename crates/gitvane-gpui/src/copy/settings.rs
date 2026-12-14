@@ -70,6 +70,7 @@ pub const SETTINGS_TARGET_GROUP: &str = "settings-target";
 pub const SETTINGS_GROUP: &str = "settings";
 pub const SETTINGS_BREADCRUMB_SEPARATOR: &str = " › ";
 pub const SETTINGS_GROUP_SIGNING: &str = "Commit signing";
+pub const SETTINGS_GROUP_OFFLINE_STORAGE: &str = "Offline storage";
 pub const SETTINGS_GROUP_AGENT_STATUS: &str = "Agent status";
 pub const SETTINGS_DANGER_ROW_LABEL: &str = "Repository overrides";
 pub const SETTINGS_GLOBAL_INVALID_GROUP: &str = "settings-invalid-global";

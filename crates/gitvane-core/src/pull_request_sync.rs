@@ -33,6 +33,8 @@ pub const UNCLASSIFIED_FAILURE_MESSAGE: &str =
 // longer counts as an active walk; the checkpoint is unaffected.
 pub const PARTIAL_SYNC_STALL_BOUND_SECONDS: i64 = 300;
 
+pub const COMPLETE_SYNC_TTL_SECONDS: i64 = 900;
+
 pub fn partial_sync_in_progress(last_attempt_at: i64, now: i64) -> bool {
     (0..=PARTIAL_SYNC_STALL_BOUND_SECONDS).contains(&now.saturating_sub(last_attempt_at))
 }

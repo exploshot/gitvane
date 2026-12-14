@@ -68,12 +68,19 @@ async fn file_change_in_one_repository_keeps_the_other_repository_memo() {
     .expect("session");
     session.open_repository(first.clone()).await.expect("open first");
     session.open_repository(second).await.expect("open second");
+    let start = dashboard_status_reads_for_test();
     session.service().activate().await;
     refresh_and_settle(&session).await;
     let before = dashboard_status_reads_for_test();
+    assert_eq!(before, start + 2);
 
     session.service().invalidate_path(&first.display().to_string()).expect("invalidate");
     refresh_and_settle(&session).await;
 
     assert_eq!(dashboard_status_reads_for_test(), before + 1);
+
+    session.invalidate_reads().expect("invalidate all");
+    refresh_and_settle(&session).await;
+
+    assert_eq!(dashboard_status_reads_for_test(), before + 3);
 }

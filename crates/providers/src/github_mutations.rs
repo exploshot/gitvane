@@ -214,8 +214,15 @@ fn reaction_receipt(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewThreadDraft<'a> {
+    pub path: &'a str,
+    pub anchor: &'a ProviderThreadAnchor,
+    pub body: &'a str,
+}
+
 impl GithubAdapter {
-    async fn write_mutation<Q: GraphQLQuery, T>(
+    pub(crate) async fn write_mutation<Q: GraphQLQuery, T>(
         &self,
         variables: Q::Variables,
         parse: impl FnOnce(&Q::ResponseData) -> Result<T>,
@@ -258,16 +265,15 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
-        path: &str,
-        anchor: &ProviderThreadAnchor,
-        body: &str,
+        draft: ReviewThreadDraft<'_>,
+        pending_review_id: Option<&str>,
     ) -> Result<WriteOutcome<MutatedNode>> {
         let expected_head = wire::commit_oid(expected_head, EXPECTED_HEAD_FIELD)
             .map_err(|_| invalid_input(EXPECTED_HEAD_FIELD))?;
-        let path = wire::repository_relative_path(path, THREAD_PATH_FIELD)
+        let path = wire::repository_relative_path(draft.path, THREAD_PATH_FIELD)
             .map_err(|_| invalid_input(THREAD_PATH_FIELD))?;
-        let body = comment_body(body, BODY_FIELD)?;
-        let (subject_type, line, side, start_line, start_side) = match *anchor {
+        let body = comment_body(draft.body, BODY_FIELD)?;
+        let (subject_type, line, side, start_line, start_side) = match *draft.anchor {
             ProviderThreadAnchor::File => (ThreadSubjectType::File, None, None, None, None),
             ProviderThreadAnchor::Line { side, line, start_line, start_side } => {
                 let end_line = thread_line(line)?;
@@ -294,8 +300,11 @@ impl GithubAdapter {
         };
         let pull_request_id =
             self.pinned_pull_request_node(repository, number, &expected_head).await?;
+        let pull_request_review_id =
+            pending_review_id.map(|id| node_id(id, REVIEW_ID_FIELD)).transpose()?;
         let variables = add_pull_request_review_thread::Variables {
-            pull_request_id,
+            pull_request_id: pull_request_review_id.is_none().then_some(pull_request_id),
+            pull_request_review_id,
             path,
             body,
             subject_type,

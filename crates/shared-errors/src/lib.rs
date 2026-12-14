@@ -1,5 +1,7 @@
 mod branch_integration;
+mod nested_reason;
 mod worktree_path;
+pub use nested_reason::NestedReason;
 pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;
@@ -489,6 +491,8 @@ pub enum Error {
     RemoteCleanupLockPoisoned,
     #[error("remote reopen guard mutex is poisoned")]
     RemoteReopenGuardPoisoned,
+    #[error("dashboard status memo mutex is poisoned")]
+    DashboardStatusMemoPoisoned,
     #[error("remote repository grant was revoked")]
     RemoteGrantRevoked,
     #[error("repository {operation} failed: {detail}")]
@@ -640,6 +644,15 @@ pub enum Error {
     #[error("pull request snapshot head changed: expected {expected}, found {found}")]
     SnapshotHeadMismatch { expected: String, found: String },
 
+    #[error("pull request snapshots use {used_bytes} bytes, over the {budget_bytes} byte budget")]
+    SnapshotBudgetExceeded { used_bytes: u64, budget_bytes: u64 },
+
+    #[error("pull request #{number} is pinned and cannot be evicted; unpin it first")]
+    SnapshotPinned { number: u64 },
+
+    #[error("pull request #{number} is open or syncing and cannot be evicted")]
+    SnapshotOpen { number: u64 },
+
     #[error("outbox idempotency key already enqueued: {idempotency_key}")]
     OutboxDuplicateIdempotencyKey { idempotency_key: String },
 
@@ -696,6 +709,11 @@ pub enum Error {
 
     #[error("provider conversation truncated: {subject} stopped after {retrieved} items")]
     ProviderConversationTruncated { subject: &'static str, retrieved: usize },
+
+    #[error(
+        "provider clock skew: response is {skew_seconds}s ahead of the server date, bound is {bound_seconds}s"
+    )]
+    ProviderClockSkew { skew_seconds: i64, bound_seconds: i64 },
 
     #[error("the provider cannot serve this job log")]
     ProviderJobLogUnavailable,

@@ -6,10 +6,9 @@ use gpui::{
     Window, div, px, relative, rgb, transparent_black,
 };
 
-use shared_types::pr_query::PrQueryState;
-
 use crate::atoms::{
-    AvatarSource, BadgeTone, IconName, TooltipExt, avatar, badge, icon, meta_text, status_dot,
+    AvatarSource, BadgeTone, TooltipExt, avatar, badge, meta_text, pull_request_state_icon,
+    status_icon,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -19,22 +18,17 @@ use crate::model::{PrDensity, PullRequestRowView, RowCi, TooltipCard, initials};
 use crate::molecules::{label_badges, reviewer_stack};
 use crate::theme::{self, ThemeStyle};
 
-fn state_icon(row: &PullRequestRowView) -> Option<impl IntoElement> {
-    let palette = theme::palette();
-    let (name, color) = match row.detail.state.as_ref()? {
-        PrQueryState::Open => (IconName::GitPullRequest, palette.success),
-        PrQueryState::Merged => (IconName::GitMerge, palette.accent),
-        PrQueryState::Closed | PrQueryState::Locked => (IconName::CircleX, palette.danger),
-    };
-    Some(icon(name, color))
-}
-
-pub fn ci_pill(key: &str, ci: &RowCi) -> Stateful<Div> {
+pub fn ci_status(key: &str, ci: &RowCi) -> Stateful<Div> {
+    let color = ci.tone.color();
     div()
         .id(pull_request_ci_id(key))
         .card_hint(ci.card.clone())
+        .flex()
         .flex_none()
-        .child(badge(ci.pill.label.clone(), ci.tone))
+        .items_center()
+        .gap_1()
+        .child(status_icon(ci.status, color))
+        .child(meta_text(ci.pill.label.clone()).text_color(rgb(color)))
 }
 
 fn change_stats(additions: i64, deletions: i64) -> Div {
@@ -54,6 +48,7 @@ pub struct PullRequestRowOptions {
     pub shows_updated: bool,
     pub title_marks: Vec<Range<usize>>,
     pub offline: Vec<String>,
+    pub review_pending: bool,
 }
 
 impl PullRequestRowOptions {
@@ -64,6 +59,7 @@ impl PullRequestRowOptions {
             shows_updated: true,
             title_marks: Vec::new(),
             offline: Vec::new(),
+            review_pending: false,
         }
     }
 }
@@ -101,7 +97,7 @@ fn meta_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> Vec<
         label_badges(row.detail.labels.as_deref(), theme::REPO_PR_ROW_LABELS_MAX)
             .map(IntoElement::into_any_element),
     );
-    items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
+    items.extend(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci).into_any_element()));
     items.extend(
         row.detail
             .change
@@ -125,7 +121,7 @@ fn compact_items(row: &PullRequestRowView, options: &PullRequestRowOptions) -> V
             .shows_repository
             .then(|| meta_text(row.repository.clone()).min_w_0().truncate().into_any_element()),
     );
-    items.extend(row.detail.ci.as_ref().map(|ci| ci_pill(&row.key, ci).into_any_element()));
+    items.extend(row.detail.ci.as_ref().map(|ci| ci_status(&row.key, ci).into_any_element()));
     items.extend(
         row.detail
             .change
@@ -149,8 +145,9 @@ pub fn pull_request_row(
         .flex()
         .items_center()
         .gap_2()
-        .children(row.detail.ci.as_ref().map(|ci| status_dot(ci.tone.color())))
-        .children(state_icon(row))
+        .children(
+            row.detail.state.as_ref().map(|state| pull_request_state_icon(state, row.detail.draft)),
+        )
         .child(
             div()
                 .flex_none()
@@ -167,6 +164,9 @@ pub fn pull_request_row(
                 row.pills
                     .iter()
                     .filter(|pill| !row.detail.is_inline_pill(pill))
+                    .filter(|pill| {
+                        !(options.review_pending && row.detail.decision.as_ref() == Some(pill))
+                    })
                     .map(|pill| badge(pill.label.clone(), pill.tone)),
             ),
         );

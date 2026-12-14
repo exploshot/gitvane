@@ -7,9 +7,8 @@ use shared_types::{
     RebaseRecoveryPhase,
 };
 use tempfile::TempDir;
+use test_support::configure_identity;
 
-const USER_NAME_KEY: &str = "user.name";
-const USER_EMAIL_KEY: &str = "user.email";
 const COMMITTER_NAME: &str = "Rebase fixture";
 const COMMITTER_EMAIL: &str = "rebase@example.test";
 struct Fixture {
@@ -22,7 +21,7 @@ impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
-        configure_committer(&repository);
+        configure_identity(&repository, COMMITTER_NAME, COMMITTER_EMAIL);
         let base = commit(&repository, "base", "base\n");
         for contents in ["one\n", "two\n", "three\n", "four\n"] {
             commit(&repository, contents, contents);
@@ -556,10 +555,4 @@ fn ref_publication_failure_after_checkout_retries_retained_result() {
     .unwrap();
     assert_eq!(completed.sequencer_head_oid, head);
     assert_complete(&fixture, &completed, "four\n");
-}
-
-fn configure_committer(repository: &Repository) {
-    let mut config = repository.config().unwrap();
-    config.set_str(USER_NAME_KEY, COMMITTER_NAME).unwrap();
-    config.set_str(USER_EMAIL_KEY, COMMITTER_EMAIL).unwrap();
 }

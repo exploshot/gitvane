@@ -4,6 +4,10 @@ pub const PR_ACTION_REOPEN: &str = "Reopen";
 pub const PR_ACTION_MARK_READY: &str = "Mark ready";
 pub const PR_ACTION_CHECKOUT: &str = "Check out";
 pub const PR_ACTION_RERUN_CHECKS: &str = "Re-run failed checks";
+pub const PR_ACTION_ADD_REVIEWER: &str = "Add reviewer";
+pub const PR_ACTION_REMOVE_REVIEWER: &str = "Remove reviewer";
+pub const PR_REVIEWER_PLACEHOLDER: &str = "Reviewer login";
+pub const PR_REVIEWER_EMPTY: &str = "Enter a reviewer login first";
 pub const PR_ACTION_BUTTON_SQUASH: &str = "Squash and merge";
 pub const PR_ACTION_BUTTON_REBASE: &str = "Rebase and merge";
 pub const PR_ACTION_MERGE_METHODS: &str = "Merge method";
@@ -18,6 +22,7 @@ pub const PR_ACTION_NOT_CLOSED: &str = "The pull request is not closed";
 pub const PR_ACTION_NOT_DRAFT: &str = "The pull request is not a draft";
 pub const PR_ACTION_DRAFT: &str = "Mark the draft ready before merging";
 pub const PR_ACTION_CHECKS_FAILING: &str = "Checks are failing";
+pub const PR_ACTION_CHECKS_UNKNOWN: &str = "Checks are not fully loaded yet";
 pub const PR_ACTION_NO_FAILED_CHECKS: &str = "No checks have failed";
 pub const PR_ACTION_NO_LOCAL_REPOSITORY: &str = "Open this repository locally to check it out";
 pub const PR_CONFIRM_MERGE_TITLE: &str = "Merge pull request";
@@ -32,6 +37,7 @@ pub const JOB_PR_MARK_READY: &str = "Marking pull request ready";
 pub const JOB_PR_RERUN_CHECKS: &str = "Re-running failed checks";
 pub const JOB_PR_RERUN_JOB: &str = "Re-running check job";
 pub const JOB_PR_REVIEWERS: &str = "Requesting pull request reviewers";
+pub const JOB_PR_REVIEWERS_REMOVE: &str = "Removing pull request reviewers";
 pub const JOB_PR_LABELS: &str = "Updating pull request labels";
 pub const JOB_PR_CHECKOUT: &str = "Checking out pull request";
 pub const PR_MERGE_FAILED: &str = "Could not merge the pull request";
@@ -41,6 +47,7 @@ pub const PR_MARK_READY_FAILED: &str = "Could not mark the pull request ready";
 pub const PR_RERUN_CHECKS_FAILED: &str = "Could not re-run the failed checks";
 pub const PR_RERUN_JOB_FAILED: &str = "Could not re-run the check job";
 pub const PR_REVIEWERS_FAILED: &str = "Could not request reviewers";
+pub const PR_REVIEWERS_REMOVE_FAILED: &str = "Could not remove reviewers";
 pub const PR_LABELS_FAILED: &str = "Could not update the labels";
 pub const PR_CHECKOUT_FAILED: &str = "Could not check out the pull request";
 pub const PR_ACTION_UNCONFIRMED: &str = "The provider did not confirm the pull request action";
@@ -57,3 +64,25 @@ pub fn pr_action_subject(reference: &str, title: &str) -> String {
 }
 
 pub const PR_ACTION_FAILED_TO_START: &str = "Pull request action could not start";
+
+pub const PR_MERGE_OPTIONS_FAILED: &str = "Could not load GitHub merge options";
+pub const PR_MERGE_CHECKING: &str = "Checking merge options…";
+pub const PR_MERGE_UNAVAILABLE: &str =
+    "Could not verify merge options. Refresh or open the pull request on GitHub.";
+pub const PR_MERGE_BLOCKED: &str = "GitHub has no available merge action for this pull request";
+pub const PR_AUTO_QUEUE: &str = "Enable auto-merge via queue";
+pub const PR_AUTO_QUEUE_WARNING: &str = "GitHub will add this pull request to the merge queue when it meets the requirements. The queue chooses the merge method.";
+pub const PR_AUTO_MERGE: &str = "Enable auto-merge (merge commit)";
+pub const PR_AUTO_SQUASH: &str = "Enable auto-merge (squash)";
+pub const PR_AUTO_REBASE: &str = "Enable auto-merge (rebase)";
+pub const PR_DISABLE_AUTO: &str = "Disable auto-merge";
+pub const PR_ENQUEUE: &str = "Add to merge queue";
+pub const PR_DEQUEUE: &str = "Leave merge queue";
+pub const PR_AUTO_WARNING: &str = "GitHub will merge this pull request when its requirements are met. This may happen immediately.";
+pub const PR_DISABLE_WARNING: &str =
+    "GitHub will stop waiting to merge this pull request automatically.";
+pub const PR_ENQUEUE_WARNING: &str =
+    "GitHub will use the queue’s merge method and merge when the required checks pass.";
+pub const PR_DEQUEUE_WARNING: &str = "GitHub will remove this pull request from the merge queue.";
+pub const PR_SCHEDULE_JOB: &str = "Updating GitHub merge settings";
+pub const PR_SCHEDULE_FAILED: &str = "Could not update GitHub merge settings";

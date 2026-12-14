@@ -104,6 +104,8 @@ impl TextViewDefaults {
 pub(crate) type TableActionsFn =
     dyn Fn(&TableData, &mut Window, &mut App) -> AnyElement + Send + Sync;
 
+pub(crate) type ImageClickFn = dyn Fn(gpui::ImageSource, &mut Window, &mut App) + Send + Sync;
+
 pub(crate) type ImageSourceFn = dyn Fn(&gpui::SharedUri) -> gpui::ImageSource + Send + Sync;
 
 pub(crate) type LinkClickHandlerFn =
@@ -168,6 +170,7 @@ pub struct TextView {
     code_block_highlighter: Option<Arc<CodeBlockHighlighterFn>>,
     table_actions: Option<Arc<TableActionsFn>>,
     link_click_handler: Option<Arc<LinkClickHandlerFn>>,
+    image_click: Option<Arc<ImageClickFn>>,
     image_source: Option<Arc<ImageSourceFn>>,
     reveal_handler: Option<Rc<RevealHandlerFn>>,
     markdown_extensions: Arc<MarkdownExtensions>,
@@ -218,6 +221,7 @@ impl TextView {
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
+            image_click: None,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
@@ -245,6 +249,7 @@ impl TextView {
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
+            image_click: None,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
@@ -272,6 +277,7 @@ impl TextView {
             code_block_highlighter: None,
             table_actions: None,
             link_click_handler: None,
+            image_click: None,
             image_source: None,
             reveal_handler: None,
             markdown_extensions: Arc::default(),
@@ -433,6 +439,15 @@ impl TextView {
         self.table_actions = Some(Arc::new(move |table, window, cx| {
             f(table, window, cx).into_any_element()
         }));
+        self
+    }
+
+    /// Handle primary clicks on images. Auxiliary clicks still follow enclosing links.
+    pub fn on_image_click<F>(mut self, handler: F) -> Self
+    where
+        F: Fn(gpui::ImageSource, &mut Window, &mut App) + Send + Sync + 'static,
+    {
+        self.image_click = Some(Arc::new(handler));
         self
     }
 
@@ -754,6 +769,7 @@ impl Element for TextView {
             state.code_block_highlighter = code_block_highlighter;
             state.table_actions = self.table_actions.clone();
             state.link_click_handler = self.link_click_handler.clone();
+            state.image_click = self.image_click.clone();
             state.image_source = self.image_source.clone();
             state.set_markdown_extensions(self.markdown_extensions.clone(), cx);
             if let Some(motion) = &self.motion {
@@ -3546,6 +3562,37 @@ mod tests {
         assert!(!clicks[0].1.is_right_click() && !clicks[0].1.is_middle_click());
         assert!(clicks[1].1.is_middle_click());
         assert!(clicks[2].1.is_right_click());
+        assert_eq!(cx.opened_url(), None);
+    }
+
+    #[gpui::test]
+    fn image_preview_handles_primary_click_without_opening_the_link(cx: &mut TestAppContext) {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        struct PreviewRoot(Arc<AtomicBool>);
+        impl Render for PreviewRoot {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicked = self.0.clone();
+                TextView::markdown("preview", r#"[<img src="https://example.com/image.png" width="64" height="64">](https://example.com/link)"#)
+                    .on_image_click(move |source, _, _| {
+                        if let gpui::ImageSource::Resource(gpui::Resource::Uri(uri)) = source {
+                            clicked.store(uri.as_ref() == "https://example.com/image.png", Ordering::Relaxed);
+                        }
+                    })
+            }
+        }
+        cx.update(crate::init);
+        let clicked = Arc::new(AtomicBool::new(false));
+        let captured = clicked.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| PreviewRoot(captured));
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        let position = point(px(12.), px(12.));
+        cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        assert!(clicked.load(Ordering::Relaxed));
         assert_eq!(cx.opened_url(), None);
     }
 

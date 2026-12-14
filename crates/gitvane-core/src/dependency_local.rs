@@ -18,10 +18,10 @@ use shared_types::{
     DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
     DependencyInsightSettings, DependencyInsightStatus, DependencyInventory,
     DependencyInventoryDiff, DependencyInventoryOutcome, DependencyInventoryRead, DependencyNode,
-    DependencyPolicyState, DependencyReadLimit, DependencyRelation, DependencyRevision,
-    DependencyUnavailable, DependencyUnsupportedReason, Ecosystem, PackageSource,
-    ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, WorkingFileRead,
-    WorkingFileUnavailable,
+    DependencyNotice, DependencyPolicyState, DependencyReadLimit, DependencyRelation,
+    DependencyRevision, DependencyUnavailable, DependencyUnsupportedReason, Ecosystem,
+    PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion,
+    WorkingFileRead, WorkingFileUnavailable,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dependency_reads::{fetch_dependency_inventory, origin_documents};
@@ -79,6 +79,9 @@ pub struct DependencyDiffSummary {
     pub online: bool,
     pub files: Vec<DependencyFileSummary>,
     pub insights: Vec<DependencyInsight>,
+    pub notices: Vec<DependencyNotice>,
+    pub incomplete: Option<DependencyReadLimit>,
+    pub unavailable: Option<DependencyUnavailable>,
 }
 
 pub fn is_dependency_source(path: &str) -> bool {
@@ -261,7 +264,6 @@ pub async fn diff_summary<R, F>(
     read: &R,
     repository: &Path,
     head_revision: &str,
-    base_revision: Option<&str>,
     paths: &[String],
     directory: &Path,
     settings: &DependencyInsightSettings,
@@ -270,9 +272,16 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    let scope = diff_scope(head_revision, base_revision, settings);
-    let (_, head) = routed_pair(read, repository, &scope, directory, settings).await?;
-    Ok(summarize(paths, head, settings))
+    let scope = diff_scope(head_revision, None, settings);
+    let (head, notices, incomplete, unavailable) =
+        match routed_read(read, repository, &scope, directory, settings).await {
+            Ok(routed) => (routed.head, routed.notices, routed.incomplete, None),
+            Err(Error::RevisionNotFound { .. }) => {
+                (Vec::new(), Vec::new(), None, Some(DependencyUnavailable::Revision))
+            }
+            Err(error) => return Err(error),
+        };
+    Ok(summarize(paths, SummaryRead { head, notices, incomplete, unavailable }, settings))
 }
 
 pub async fn working_tree_summary(
@@ -285,13 +294,17 @@ pub async fn working_tree_summary(
     let documents =
         run_blocking(WORKING_OPERATION, move || working_documents(&worktree, &wanted)).await?;
     let (directory, owned) = (directory.to_path_buf(), settings.clone());
-    let (_, head) = run_blocking(WORKING_OPERATION, move || {
-        let rows =
-            revision::reject_notices(revision::analyze(&documents, &owned.enabled_ecosystems)?)?;
-        match_read_pair(&directory, &owned, &[], &rows)
+    let (head, notices) = run_blocking(WORKING_OPERATION, move || {
+        let (rows, notices) = revision::analyze(&documents, &owned.enabled_ecosystems)?;
+        let (_, head) = match_read_pair(&directory, &owned, &[], &rows)?;
+        Ok((head, notices))
     })
     .await?;
-    Ok(summarize(paths, head, settings))
+    Ok(summarize(
+        paths,
+        SummaryRead { head, notices, incomplete: None, unavailable: None },
+        settings,
+    ))
 }
 
 fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
@@ -339,12 +352,23 @@ fn working_documents(worktree: &Path, paths: &[String]) -> Result<BTreeMap<Strin
     Ok(documents)
 }
 
+struct SummaryRead {
+    head: Vec<DependencyInsight>,
+    notices: Vec<DependencyNotice>,
+    incomplete: Option<DependencyReadLimit>,
+    unavailable: Option<DependencyUnavailable>,
+}
+
 fn summarize(
     paths: &[String],
-    head: Vec<DependencyInsight>,
+    read: SummaryRead,
     settings: &DependencyInsightSettings,
 ) -> DependencyDiffSummary {
+    let SummaryRead { head, notices, incomplete, unavailable } = read;
     DependencyDiffSummary {
+        notices,
+        incomplete,
+        unavailable,
         online: online_scan_available(settings),
         files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
         insights: head
@@ -393,30 +417,39 @@ where
 {
     let typed = DependencyRevision::try_new(revision.to_owned())?;
     match fetch_dependency_inventory(read, typed, ecosystems.to_vec()).await? {
-        DependencyInventoryOutcome::Ready(read) => match read.incomplete {
-            Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
-            Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
-            None => Ok(read),
-        },
+        DependencyInventoryOutcome::Ready(read) => Ok(read),
         DependencyInventoryOutcome::Unavailable { reason } => {
             Err(unavailable(reason, repository, revision))
         }
     }
 }
 
-pub async fn routed_pair<R, F>(
-    read: &R,
-    repository: &Path,
-    scope: &DependencyAnalysisScope,
-    directory: &Path,
-    settings: &DependencyInsightSettings,
-) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)>
-where
-    R: Fn(ReadOperation) -> F,
-    F: Future<Output = Result<ReadResult>>,
-{
-    let (base, head, _) = routed_read(read, repository, scope, directory, settings).await?;
-    Ok((base, head))
+pub struct RoutedRead {
+    pub base: Vec<DependencyInsight>,
+    pub head: Vec<DependencyInsight>,
+    pub inventory: DependencyInventory,
+    pub incomplete: Option<DependencyReadLimit>,
+    pub notices: Vec<DependencyNotice>,
+}
+
+pub fn require_complete(incomplete: Option<DependencyReadLimit>) -> Result<()> {
+    match incomplete {
+        Some(DependencyReadLimit::TreeListing) => Err(revision::invalid(INCOMPLETE_TREE)),
+        Some(DependencyReadLimit::Documents) => Err(revision::invalid(DOCUMENT_LIMIT)),
+        None => Ok(()),
+    }
+}
+
+pub fn require_readable(notices: &[DependencyNotice]) -> Result<()> {
+    let unreadable = notices.iter().find_map(|notice| match notice {
+        DependencyNotice::UnreadableManifest { manifest, detail } => Some((manifest, detail)),
+        DependencyNotice::AmbiguousLockfiles { .. }
+        | DependencyNotice::UnreadableLockfile { .. } => None,
+    });
+    match unreadable {
+        Some((manifest, detail)) => Err(revision::invalid_at(manifest, detail)),
+        None => Ok(()),
+    }
 }
 
 pub async fn routed_read<R, F>(
@@ -425,7 +458,7 @@ pub async fn routed_read<R, F>(
     scope: &DependencyAnalysisScope,
     directory: &Path,
     settings: &DependencyInsightSettings,
-) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>, DependencyInventory)>
+) -> Result<RoutedRead>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
@@ -436,25 +469,31 @@ where
         revision_read(read, repository, &scope.head_revision, &scope.ecosystems),
         async {
             match &scope.base_revision {
-                Some(revision) => revision_read(read, repository, revision, &scope.ecosystems)
-                    .await
-                    .map(|read| read.direct),
-                None => Ok(Vec::new()),
+                Some(revision) => {
+                    revision_read(read, repository, revision, &scope.ecosystems).await.map(Some)
+                }
+                None => Ok(None),
             }
         },
     )
     .await;
     let (head, base) = (head?, base?);
     requests().checkpoint(&generation)?;
+    let (base_rows, base_incomplete, base_notices) = match base {
+        Some(read) => (read.direct, read.incomplete, read.notices),
+        None => (Vec::new(), None, Vec::new()),
+    };
+    let incomplete = head.incomplete.or(base_incomplete);
     let (directory, settings) = (directory.to_path_buf(), settings.clone());
-    let inventory = head.inventory;
+    let DependencyInventoryRead { inventory, direct, mut notices, .. } = head;
+    notices.extend(base_notices);
     let (base, head) = tokio::task::spawn_blocking(move || {
-        match_read_pair(&directory, &settings, &base, &head.direct)
+        match_read_pair(&directory, &settings, &base_rows, &direct)
     })
     .await
     .map_err(|error| invalid(&format!("{MATCH_WORKER}: {error}")))??;
     requests().checkpoint(&generation)?;
-    Ok((base, head, inventory))
+    Ok(RoutedRead { base, head, inventory, incomplete, notices })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -614,6 +653,8 @@ where
     .await;
     match (base?, head?) {
         (DependencyInventoryOutcome::Ready(base), DependencyInventoryOutcome::Ready(head)) => {
+            require_readable(&base.notices)?;
+            require_readable(&head.notices)?;
             let incomplete = base.incomplete.or(head.incomplete);
             let diff = diff_inventories(
                 (&base.inventory, &base.direct),
@@ -645,6 +686,7 @@ where
     let rows = move |revision: String| async move {
         match matched_with(read, directory, settings_ref, revision.clone()).await? {
             DependencyInventoryOutcome::Ready(inventory) => {
+                require_readable(&inventory.notices)?;
                 Ok((inventory.direct, inventory.incomplete))
             }
             DependencyInventoryOutcome::Unavailable { reason } => {
@@ -735,15 +777,17 @@ where
     if scope.base_revision.is_none() {
         return Err(invalid(BASE_REQUIRED));
     }
-    let (base, head) = routed_pair(read, repository, scope, directory, settings).await?;
-    compare_pair(&base, &head)
+    let routed = routed_read(read, repository, scope, directory, settings).await?;
+    require_readable(&routed.notices)?;
+    compare_pair(&routed.base, &routed.head, routed.incomplete)
 }
 
 pub fn compare_pair(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
+    incomplete: Option<DependencyReadLimit>,
 ) -> Result<DependencyComparison> {
-    dependency_insights::compare::compare_dependencies_with(base, head, None)
+    dependency_insights::compare::compare_dependencies_with(base, head, incomplete)
 }
 
 pub fn corpus_status(

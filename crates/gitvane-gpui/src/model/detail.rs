@@ -125,11 +125,6 @@ pub struct StatCells {
 }
 
 impl LineCounts {
-    pub fn saturating(additions: i64, deletions: i64) -> Self {
-        let clamp = |value: i64| value.clamp(0, i64::from(u32::MAX)) as u32;
-        Self { additions: clamp(additions), deletions: clamp(deletions) }
-    }
-
     pub fn cells(self) -> StatCells {
         let total = u64::from(self.additions) + u64::from(self.deletions);
         if total == 0 {

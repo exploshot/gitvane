@@ -15,6 +15,7 @@ pub enum SendOutcome {
     Unconfirmed,
     Rejected,
     Invalid,
+    HeadChanged,
 }
 
 pub enum DeliveryPresence {
@@ -53,7 +54,7 @@ fn conflict_reason(
     if matches!(record.state, PullRequestState::Merged | PullRequestState::Closed) {
         return Some(OutboxConflictReason::Closed);
     }
-    (entry.expected_head != record.head_oid.as_str()).then_some(OutboxConflictReason::ForcePushed)
+    None
 }
 
 async fn move_entry(
@@ -134,6 +135,17 @@ pub async fn replay_outbox(
     let mut held_threads: HashSet<String> = HashSet::new();
     for entry in entries {
         let mut entry = entry;
+        if entry.operation.is_scheduled_merge()
+            && matches!(
+                entry.state,
+                OutboxState::Queued | OutboxState::Sending | OutboxState::Uncertain
+            )
+        {
+            let reason = OutboxConflictReason::Validation;
+            move_entry(store, clock, &entry, OutboxState::Conflict(reason)).await?;
+            report.conflicts.push((entry.idempotency_key, reason));
+            continue;
+        }
         if let Some(thread) = entry.operation.thread_id() {
             if held_threads.contains(thread) {
                 continue;
@@ -197,6 +209,12 @@ pub async fn replay_outbox(
             }
             Ok(SendOutcome::Rejected) => {
                 let reason = OutboxConflictReason::Rejected;
+                advance(store, clock, &sending, OutboxState::Conflict(reason)).await?;
+                hold_thread(&mut held_threads, &entry);
+                report.conflicts.push((entry.idempotency_key, reason));
+            }
+            Ok(SendOutcome::HeadChanged) => {
+                let reason = OutboxConflictReason::ForcePushed;
                 advance(store, clock, &sending, OutboxState::Conflict(reason)).await?;
                 hold_thread(&mut held_threads, &entry);
                 report.conflicts.push((entry.idempotency_key, reason));

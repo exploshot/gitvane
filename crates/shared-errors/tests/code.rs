@@ -483,6 +483,11 @@ fn representative_variants_carry_their_code_and_class() {
         (Error::RemoteCleanupLockPoisoned, "remote_cleanup_lock_poisoned", ErrorClass::Internal),
         (Error::RemoteReopenGuardPoisoned, "remote_reopen_guard_poisoned", ErrorClass::Internal),
         (
+            Error::DashboardStatusMemoPoisoned,
+            "dashboard_status_memo_poisoned",
+            ErrorClass::Internal,
+        ),
+        (
             Error::RemoteDaemonArtifactIncompatible {
                 target: "x86_64-unknown-linux-musl".into(),
                 protocol_mismatch: None,

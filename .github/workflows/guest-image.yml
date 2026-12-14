@@ -66,6 +66,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ngg-guest-image-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   GUEST_IMAGE_DEV_REGISTRY: https://registry.example
 
@@ -89,6 +93,7 @@ jobs:
     concurrency:
       group: ${{ matrix.engine_group }}
       cancel-in-progress: false
+      queue: max
     timeout-minutes: 360
     outputs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}

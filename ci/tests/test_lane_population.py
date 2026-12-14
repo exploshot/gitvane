@@ -795,7 +795,7 @@ class LaneWiring(unittest.TestCase):
                 continue
             with self.subTest(lane=name):
                 if name == 'repositoryLeaseTests':
-                    self.assertEqual(expression, 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust)')
+                    self.assertEqual(expression, 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, timeoutMs, repositoryLeaseRust)')
                     self.assertIn("repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", body)
                     continue
                 self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
@@ -820,7 +820,7 @@ class LaneWiring(unittest.TestCase):
                 continue
             with self.subTest(lane=name):
                 if name == 'repositoryLeaseTests':
-                    self.assertEqual(runners[name], 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, repositoryLeaseRust)')
+                    self.assertEqual(runners[name], 'this.verifyRepositoryLeaseTests(source, runId, sizing.cargoJobs, timeoutMs, repositoryLeaseRust)')
                     self.assertIn("repositoryLeaseRust = rust.withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", body)
                     checked += 1
                     continue

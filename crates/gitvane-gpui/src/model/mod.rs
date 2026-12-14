@@ -100,6 +100,7 @@ mod pull_request_preview;
 mod pull_requests;
 mod queue;
 mod rebase;
+mod recency_cache;
 mod ref_folders;
 mod release;
 mod remote_host;
@@ -112,7 +113,6 @@ mod review_actions;
 mod review_drafts;
 mod review_insight;
 mod review_marks;
-mod review_timeline;
 mod revision_browser;
 mod rows;
 mod saved_pull_requests;
@@ -142,8 +142,10 @@ mod working_tree;
 mod worktree_health;
 mod worktree_modal;
 
+use std::collections::BTreeMap;
 use std::fmt::Display;
 
+use crate::copy;
 use chrono::TimeZone;
 use workspace_runtime::dashboard::{DashboardFailure, DashboardSnapshot};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentFilter, select_recents};
@@ -212,7 +214,7 @@ pub use conflicts::{
 };
 pub use consequence::{ConsequenceRead, ConsequenceView};
 pub use constellation::{
-    AnalysisState, CARD_GUTTERS, CardNote, CardRows, CardThread, Constellation,
+    AnalysisState, CARD_GUTTERS, CardHunk, CardNote, CardRows, CardThread, Constellation,
     ConstellationSession, DetailLevel, FRAME_HEADER_PX, FoldView, NEAR_DIFF_LINES, NodeProgress,
     ReviewMode, diff_text,
 };
@@ -240,7 +242,7 @@ pub use dependency_insights::{
     DependencyInventoryRowView, DependencyInventoryView, DependencyLineView, DependencyLoad,
     DependencyOriginView, DependencyRowView, DependencySelection, DependencySettled,
     DependencySort, DependencyStatus, DependencyStep, RiskGroup, SeverityBand, StatusNote,
-    ecosystem_tone, read_omission, severity_style,
+    ecosystem_tone, read_notices, read_omission, severity_style,
 };
 pub use dependency_policy_form::{
     AdvisoryCardView, ChangelogLineView, POLICY_DAYS_STEP, POLICY_DURATIONS, POLICY_KINDS,
@@ -255,15 +257,15 @@ pub use detail::{
 pub use diff::{
     Anchoring, CommentTarget, ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffMode,
     DiffModel, DiffRow, DiffStatus, DiscardTarget, FileHeader, FileLocation, FilePaths, GapRow,
-    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, flatten, image_change_line,
-    image_preview, is_image_path,
+    ImageDimensions, ImageNotice, ImagePreview, LineAnchor, ReadyImage, TokenCache, flatten,
+    image_change_line, image_preview, is_image_path,
 };
 pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
 pub use diff_pane::DiffPane;
 pub use diff_range::{LineRange, RangeGesture, RangeSource};
 pub use diff_syntax::{
-    Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
-    syntax_ranges, text_runs, word_emphasis,
+    Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_emphases,
+    syntax_language, text_runs, word_emphasis,
 };
 pub use diff_threads::{ThreadBlock, card_thread_block};
 pub use edge_router::{CORNER_RADIUS_PX, EdgeLabels, arrow_bounds, place_labels, rounded_polyline};
@@ -352,7 +354,8 @@ pub use local_review::{
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
     ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
-    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, tracker_rows,
+    guest_layer_rows, has_trackers, layer_rows, model_provider_rows, snapshot_usage_rows,
+    tracker_rows,
 };
 pub use management::{
     BRANCH_INPUT, ConsequenceRequest, DEFAULT_STALE_AFTER_DAYS, DraftEdit, HealthTableRow,
@@ -408,27 +411,28 @@ pub use preview_comparison::{ComparisonAction, ComparisonView};
 pub use preview_runtime::PreviewRuntimeState;
 pub use provider_card::{CardValue, CardView, PillCardBody, ProviderReference, colour_code};
 pub use provider_review::{
-    BranchSide, CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability,
-    ReviewCheck, ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
+    CheckRun, GroupFile, IssueMenuEntry, ProviderReviewModel, ReviewAvailability, ReviewCheck,
+    ReviewCheckState, ReviewHeader, ReviewKey, ReviewLookup, ReviewRow, ReviewSideTab,
     ReviewTarget, ReviewThread, ReviewThreadComment, ReviewThreadState, ReviewThreadsStatus,
-    patch_download_name,
+    StatusEffect, files_failure_reportable, patch_download_name, prepare_files, read_files,
+    split_status_diagnostics,
 };
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
     control_block, merge_button_label, merge_method_label,
 };
-pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
+pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };
 pub use pull_requests::{
-    CiCounts, LabelView, MergeabilityView, OfflineMarks, PillView, PullRequestBarAction,
+    CiCounts, LabelView, OfflineMark, OfflineMarks, PillView, PullRequestBarAction,
     PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestHead,
     PullRequestNotice, PullRequestRowDetail, PullRequestRowView, RepositoryOfflineMarks,
-    ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, filter_label, is_browsable,
-    notice_text, pull_request_notices, row_has_conflicts, row_offline_texts, state_pill,
-    sync_failure_detail, updated_ago,
+    ReviewSummary, ReviewerView, RowChange, RowCi, ViewerSignals, ci_status_kind, filter_label,
+    is_browsable, notice_text, pull_request_notices, row_has_conflicts, row_offline_texts,
+    row_review_pending, state_pill, sync_failure_detail, updated_ago,
 };
 pub use queue::{
     PullRequestSummaryState, QueueGroup, QueueItem, QueueKind, QueueTarget, SourceState,
@@ -555,6 +559,14 @@ fn invalid(reason: &str) -> shared_errors::Error {
     shared_errors::Error::Validation { reason: reason.to_owned() }
 }
 
+fn watch_summary(failure: &DashboardFailure) -> &'static str {
+    if failure.code == shared_errors::Error::DashboardStatusMemoPoisoned.code() {
+        copy::STATUS_MEMO_FAILED
+    } else {
+        copy::WATCH_FAILED
+    }
+}
+
 fn failure_text(failure: &DashboardFailure) -> String {
     format!("{}: {}", failure.code, failure.detail)
 }
@@ -566,7 +578,7 @@ pub struct DashboardModel {
     pub refreshing: bool,
     pub checking: bool,
     pub recent_failure: Option<String>,
-    pub watch_failure: Option<String>,
+    pub watch_failures: BTreeMap<String, (&'static str, String)>,
     pub rows_loaded: bool,
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,
@@ -583,7 +595,7 @@ impl DashboardModel {
             refreshing: false,
             checking: false,
             recent_failure: None,
-            watch_failure: None,
+            watch_failures: BTreeMap::new(),
             rows_loaded: false,
             empty: Some(EmptyReason::Loading),
             total_rows: 0,
@@ -622,7 +634,13 @@ impl DashboardModel {
             refreshing: snapshot.refreshing,
             checking: snapshot.checking(),
             recent_failure: snapshot.recent_failure.as_ref().map(failure_text),
-            watch_failure: snapshot.watch_failure.as_ref().map(failure_text),
+            watch_failures: snapshot
+                .watch_failures
+                .iter()
+                .map(|(source, failure)| {
+                    (source.clone(), (watch_summary(failure), failure_text(failure)))
+                })
+                .collect(),
             rows_loaded: queue_settled && has_local_rows,
             empty: selection.empty,
             total_rows: selection.total,

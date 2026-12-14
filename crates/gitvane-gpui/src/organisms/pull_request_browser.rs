@@ -7,6 +7,7 @@ use crate::atoms::{ClickHandler, caps_title, scrollbar_frame, viewport_rows};
 use crate::element_ids::{PR_BROWSER_ID, PR_BROWSER_LIST_ID};
 use crate::model::{
     PrDensity, PullRequestRowView, RepositoryOfflineMarks, reveal_span, row_offline_texts,
+    row_review_pending,
 };
 use crate::molecules::{PullRequestRowOptions, pull_request_row};
 use crate::theme;
@@ -117,6 +118,7 @@ pub fn pull_request_browser(
                         row,
                         PullRequestRowOptions {
                             offline: row_offline_texts(offline, row, now_seconds),
+                            review_pending: row_review_pending(offline, row),
                             ..PullRequestRowOptions::dashboard(shows_repository, density)
                         },
                         selected == Some(row.key.as_str()),

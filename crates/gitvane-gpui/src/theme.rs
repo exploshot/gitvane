@@ -680,6 +680,8 @@ pub const JOB_HISTORY_LIMIT: usize = 12;
 pub const MESSAGE_INSIGHTS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 pub const WATCH_REFRESH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(20);
 pub const WATCH_REFRESH_MAX_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+pub const REPO_PR_SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
+pub const REPO_PR_AUTO_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
 pub const MESSAGE_INSIGHTS_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(250);
 pub const MESSAGE_INSIGHTS_MAX_RETRIES: u32 = 30;
 pub const READ_FAILURE_RETRIES: u32 = 1;
@@ -729,6 +731,9 @@ pub const REF_ROW_HEAD_BAR_PX: f32 = 2.0;
 pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
 pub const DETAIL_LIST_CHILD_INDEX: usize = 2;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
+pub const REVIEW_PARSED_FILES_CAPACITY: usize = 64;
+pub const SYNTAX_SIDE_BYTES_LIMIT: usize = 262_144;
+pub const SYNTAX_PARSE_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
 pub const PR_FILTER_POPOVER_WIDTH_PX: f32 = 520.0;
@@ -850,6 +855,7 @@ pub const CONFLICT_HUNKS_MAX_HEIGHT_PX: f32 = 120.0;
 pub const ISSUE_ID_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_STATE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_PRIORITY_WIDTH_PX: f32 = 84.0;
+pub const IMAGE_PREVIEW_PRIORITY: usize = 2;
 pub const ISSUE_ASSIGNEE_WIDTH_PX: f32 = 56.0;
 pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;
@@ -859,12 +865,6 @@ pub const REPO_PR_REVIEWER_AVATARS_MAX: usize = 3;
 pub const REPO_PR_ROW_LABELS_MAX: usize = 2;
 pub const REVIEW_THREAD_PREVIEW_GRAPHEMES: usize = 70;
 pub const REPO_PR_COMPACT_META_MAX_FRACTION: f32 = 0.45;
-pub const REVIEW_SUMMARY_LABELS_MAX: usize = 4;
-pub const REVIEW_DESCRIPTION_CLAMP_PX: f32 = 128.0;
-pub const REVIEW_DESCRIPTION_FADE_PX: f32 = 44.0;
-pub const REVIEW_FADE_ANGLE_DEG: f32 = 180.0;
-pub const REVIEW_BRANCH_COPIED_DURATION: std::time::Duration =
-    std::time::Duration::from_millis(1400);
 pub const REBASE_ACTION_WIDTH_PX: f32 = 80.0;
 pub const REBASE_WHEN_WIDTH_PX: f32 = 120.0;
 pub const REBASE_MESSAGE_MIN_HEIGHT_PX: f32 = 56.0;
@@ -876,6 +876,7 @@ pub const MULTIPLAN_STEP_COLUMN_WIDTH_PX: f32 = 264.0;
 pub const MULTIPLAN_TITLE_MIN_WIDTH_PX: f32 = 120.0;
 pub const MULTIPLAN_GOAL_MIN_WIDTH_PX: f32 = 160.0;
 pub const MULTIPLAN_LABEL_LINES: usize = 2;
+pub const MULTIPLAN_FAR_LABEL_LINES: usize = 1;
 pub const FLOW_NODE_LABEL_LINES: usize = 1;
 pub const MULTIPLAN_RELATES_DASH_PX: (f32, f32) = (2.0, 4.0);
 pub const MULTIPLAN_LEGEND_SWATCH_PX: f32 = 20.0;
@@ -885,11 +886,13 @@ pub const MULTIPLAN_MOTION_MS: u64 = 280;
 pub const MULTIPLAN_REVISION_SLIDER_WIDTH_PX: f32 = 280.0;
 pub const MULTIPLAN_BAND_GAP_ROWS: usize = 1;
 pub const MULTIPLAN_NEXT_LIMIT: usize = 5;
-pub const MULTIPLAN_DIMMED_OPACITY: f32 = 0.35;
+pub const MULTIPLAN_DIMMED_OPACITY: f32 = 0.7;
 pub const MULTIPLAN_UNDIMMED_OPACITY: f32 = 1.0;
 pub const MULTIPLAN_EDGE_LABEL_MAX_CHARS: usize = 48;
 pub const MULTIPLAN_COLUMN_GAP_PX: f32 = 48.0;
 pub const MULTIPLAN_GRAPH_HEIGHT_PX: f32 = 560.0;
+pub const MULTIPLAN_NEARBY_MAX_HEIGHT_PX: f32 = 320.0;
+pub const MULTIPLAN_FAR_TEXT_SCALE: f32 = 0.8;
 pub const MULTIPLAN_QUEUE_WIDTH_PX: f32 = 320.0;
 pub const MULTIPLAN_COLUMN_HEADER_PX: f32 = 24.0;
 pub const MULTIPLAN_STEP_CIRCLE_PX: f32 = 20.0;
@@ -1099,3 +1102,6 @@ pub trait ThemeStyle: Styled + Sized {
 }
 
 impl<T: Styled + Sized> ThemeStyle for T {}
+
+pub const PULL_REQUEST_SYNC_CONCURRENCY: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::MIN.saturating_add(3);

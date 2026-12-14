@@ -27,6 +27,7 @@ pub enum PrStaleReason {
     RefreshInProgress,
     // see NGG-322: a Partial row past the stall bound, resumable
     RefreshStalled,
+    Expired,
     Authentication,
     RateLimited,
     Provider,

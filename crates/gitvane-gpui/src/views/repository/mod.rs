@@ -77,20 +77,20 @@ use crate::model::{
     Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
     ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
     OperationAction, OperationsModel, OutboxList, OwnershipGapsModel, PRIMARY_FIELD, PageEffect,
-    PageRequest, PaletteStep, PurgeAction, RangeSummary, RebaseDraft, RefRowView, RefSection,
-    RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, ReviewTarget, RowView, RunDraft,
-    SECTION_COUNT, SavedRow, SectionStates, SelectionChecks, SelectionGesture, SidebarTarget,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAttention,
-    StackModel, StackPlanModel, StashCommand, StashDropStep, StashPart, StashPreview, SwitcherMenu,
-    TaskBase, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, commit_prefix, contains_revision,
-    current_worktree, message_notices, next_hit, reorder_block, row_scroll_offset_px,
-    saved_view_id, short_oid, sidebar_sections, sidebar_stops, stash_label, tracker_index,
-    unavailable_line, watch_start_effect, with_saved_views, with_worktree_readouts, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    PageRequest, PaletteStep, PullRequestKeys, PurgeAction, RangeSummary, RebaseDraft, RefRowView,
+    RefSection, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
+    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, ReviewTarget, RowView, RunDraft, SECTION_COUNT, SavedRow, SectionStates,
+    SelectionChecks, SelectionGesture, SidebarTarget, SourceEditModel, SourceEffect, SourcePhase,
+    SplitDrag, SplitLayout, SplitSide, StackAttention, StackModel, StackPlanModel, StashCommand,
+    StashDropStep, StashPart, StashPreview, SwitcherMenu, TaskBase, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, commit_prefix, contains_revision, current_worktree, message_notices, next_hit,
+    reorder_block, row_scroll_offset_px, saved_view_id, short_oid, sidebar_sections, sidebar_stops,
+    stash_label, tracker_index, unavailable_line, watch_start_effect, with_saved_views,
+    with_worktree_readouts, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::model::{ComposerAction, Unavailable};
 use crate::model::{GRAPH_HEAT_REQUEST_DELAY, GraphHeat, HeatRequest};
@@ -264,6 +264,7 @@ pub struct RepositoryView {
     code_search: CodeSearchModel,
     branch_contains: ContainsFilter,
     branch_contains_debounce: Option<Task<()>>,
+    repo_pr_search_debounce: Option<Task<()>>,
     compare_form: CompareForm,
     compare_subject: Option<String>,
     compare_file: Option<usize>,
@@ -397,6 +398,7 @@ pub struct RepositoryView {
     outbox: OutboxList,
     local_review: LocalReviewModel,
     pull_requests_focus: FocusHandle,
+    list_keys: PullRequestKeys,
     management_focus: FocusHandle,
     worktrees_modal: worktrees_modal::WorktreesModalState,
     submodule_modal: modal_focus::ModalFocus,
@@ -469,6 +471,7 @@ impl RepositoryView {
             code_search: CodeSearchModel::default(),
             branch_contains: ContainsFilter::default(),
             branch_contains_debounce: None,
+            repo_pr_search_debounce: None,
             compare_form: CompareForm::default(),
             compare_subject: None,
             compare_file: None,
@@ -602,6 +605,7 @@ impl RepositoryView {
             outbox: OutboxList::default(),
             local_review: LocalReviewModel::default(),
             pull_requests_focus: cx.focus_handle(),
+            list_keys: PullRequestKeys::default(),
             management_focus: cx.focus_handle(),
             worktrees_modal: worktrees_modal::WorktreesModalState::new(cx),
             submodule_modal: modal_focus::ModalFocus::new(cx),
@@ -1386,7 +1390,7 @@ impl RepositoryView {
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason, cx: &mut Context<Self>) {
         let group = self.notice_group(REPOSITORY_UNAVAILABLE_GROUP);
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group_except(&group, unavailable_line(reason), cx)
+            messages.dismiss_group_except(&group, &[unavailable_line(reason)], cx)
         });
         self.selection_checks.cancel();
         self.cancel_flights(cx);
@@ -2162,7 +2166,7 @@ impl RepositoryView {
         match self.compare_files.apply(generation, outcome) {
             Some(Ok(())) if self.compare_files.entries().is_empty() => {
                 let generation = self.diff.generation();
-                self.diff.apply(generation, Ok(Vec::new()));
+                self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));
             }
             Some(Ok(())) => {
                 if let Some(error) = self.compare_files.take_ancestry_error() {
@@ -2385,7 +2389,7 @@ impl RepositoryView {
         };
         let repository = Some(self.repository_label.clone());
         self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group_except(&group, code, cx);
+            messages.dismiss_group_except(&group, &[code], cx);
             messages.push_keyed_in(
                 key,
                 MessageSeverity::Error,
@@ -2406,7 +2410,7 @@ impl RepositoryView {
     fn show_first_commit_file(&mut self, cx: &mut Context<Self>) {
         let Some(file) = self.detail.select(0) else {
             let generation = self.diff.generation();
-            self.diff.apply(generation, Ok(Vec::new()));
+            self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));
             return;
         };
         let path = file.path.to_string();

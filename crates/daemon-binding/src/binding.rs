@@ -942,6 +942,7 @@ pub struct DaemonReadBinding {
     agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
     data_dir: workspace_runtime::app_data::DataDirectory,
+    open_reviews: Arc<workspace_runtime::open_reviews::OpenReviews>,
 }
 
 struct JobOwner {
@@ -1125,6 +1126,7 @@ impl DaemonReadBinding {
             agent_run_host: None,
             preview_mapping_store: None,
             data_dir,
+            open_reviews: Arc::default(),
         }
     }
 
@@ -1977,6 +1979,7 @@ impl DaemonReadBinding {
             scheduler: self.scheduler.clone(),
             app_data_dir: self.data_dir.path()?.to_path_buf(),
             store,
+            open_reviews: Arc::clone(&self.open_reviews),
         };
         execute_snapshot_operation(target, &linked, None, SpendCaller::Daemon, operation)
             .await

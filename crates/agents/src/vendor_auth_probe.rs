@@ -858,12 +858,13 @@ pub fn codex_login_stamp(profile_root: &Path, profile: &Path) -> Result<Option<C
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    let Some(bytes) =
-        read_credential_in_directory(&directory, credential_name(AccountToolKind::Codex))?
+    let Some((_, bytes)) = read_file_snapshot(&directory, credential_name(AccountToolKind::Codex))?
     else {
         return Ok(None);
     };
-    let auth: CodexAuth = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    let document: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| Error::ModelProviderLoginCredentialPending)?;
+    let auth: CodexAuth = serde_json::from_value(document).map_err(|_| unavailable())?;
     Ok(non_empty(auth.tokens.and_then(|tokens| tokens.0.access_token))
         .map(|token| CodexLoginStamp(Sha256::digest(token.as_bytes()).into())))
 }

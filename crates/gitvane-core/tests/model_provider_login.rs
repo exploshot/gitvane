@@ -210,8 +210,9 @@ async fn exercise_terminal_login() {
     use std::sync::Arc;
     use tokio::time::{Duration, sleep, timeout};
     let root = tempfile::tempdir().expect("store root");
-    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
-    let profiles = root.path().join("profiles");
+    let root_path = root.path().canonicalize().expect("canonical store root");
+    let store = Arc::new(store::open_app_sql_store(&root_path).expect("store"));
+    let profiles = root_path.join("profiles");
     for expected in [Phase::SignedIn, Phase::Cancelled, Phase::Failed] {
         let status = begin_login(Arc::clone(&store), &profiles, AccountToolKind::Codex, None)
             .await
@@ -282,9 +283,10 @@ fn codex_loopback_login_server_line_does_not_force_terminal_fallback() {
 #[test]
 fn codex_login_stamp_rejects_unreadable_tokens_and_foreign_profiles() {
     let root = tempfile::tempdir().expect("root");
-    let profile = root.path().join("account-1");
+    let root_path = root.path().canonicalize().expect("canonical root");
+    let profile = root_path.join("account-1");
     std::fs::create_dir(&profile).expect("profile");
-    let stamp = |profile: &Path| agents::codex_login_stamp(root.path(), profile);
+    let stamp = |profile: &Path| agents::codex_login_stamp(&root_path, profile);
     assert!(stamp(&profile).expect("absent").is_none());
     std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":7}}"#).expect("write");
     assert!(stamp(&profile).is_err());
@@ -293,5 +295,25 @@ fn codex_login_stamp_rejects_unreadable_tokens_and_foreign_profiles() {
     std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":"t"}}"#)
         .expect("write");
     assert!(stamp(&profile).expect("stamp").is_some());
-    assert!(stamp(root.path()).is_err());
+    assert!(stamp(&root_path).is_err());
+}
+
+#[test]
+fn codex_login_stamp_reports_a_partial_write_as_not_yet_complete() {
+    let root = tempfile::tempdir().expect("root");
+    let root_path = root.path().canonicalize().expect("canonical root");
+    let profile = root_path.join("account-1");
+    std::fs::create_dir(&profile).expect("profile");
+    for partial in [&b""[..], b"{", br#"{"tokens":{"access_to"#] {
+        std::fs::write(profile.join("auth.json"), partial).expect("write");
+        assert!(matches!(
+            agents::codex_login_stamp(&root_path, &profile),
+            Err(Error::ModelProviderLoginCredentialPending)
+        ));
+    }
+    std::fs::write(profile.join("auth.json"), br#"{"tokens":{"access_token":7}}"#).expect("write");
+    assert!(!matches!(
+        agents::codex_login_stamp(&root_path, &profile),
+        Err(Error::ModelProviderLoginCredentialPending)
+    ));
 }

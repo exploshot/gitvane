@@ -307,6 +307,8 @@ pub enum Error {
     ModelProviderLoginFailed,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
+    #[error("model provider login credential is not yet complete")]
+    ModelProviderLoginCredentialPending,
     #[error("a GitVane account connection is already in progress")]
     GitVaneAccountBusy,
     #[error("this installation is already connected to a GitVane account; disconnect first")]

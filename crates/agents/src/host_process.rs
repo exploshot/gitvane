@@ -1,3 +1,4 @@
+use rustix::process::{Pid, Signal, kill_process_group};
 use shared_errors::{Error, Result};
 use std::ffi::OsString;
 use std::path::Path;
@@ -8,6 +9,7 @@ use tokio::sync::mpsc;
 
 const HOST_PROCESS_READ_BYTES: usize = 2_048;
 const HOST_PROCESS_OUTPUT_UPDATES: usize = 8;
+const HOST_PROCESS_NEW_GROUP: i32 = 0;
 
 pub struct HostProcess {
     pub child: Child,
@@ -40,7 +42,12 @@ fn start_bounded_host_process_with_output(
     include_stderr: bool,
 ) -> Result<HostProcess> {
     let mut command = Command::new(program);
-    command.args(arguments).current_dir(directory).env_clear().envs(environment);
+    command
+        .args(arguments)
+        .current_dir(directory)
+        .env_clear()
+        .envs(environment)
+        .process_group(HOST_PROCESS_NEW_GROUP);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = command.spawn().map_err(|_| Error::ModelProviderLoginUnavailable)?;
     let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
@@ -81,4 +88,18 @@ fn start_bounded_host_process_with_output(
     }
     drop(sender);
     Ok(HostProcess { child, output })
+}
+
+pub async fn kill_host_process_group(child: &mut Child) -> Result<()> {
+    if let Some(raw) = child.id() {
+        let group = i32::try_from(raw)
+            .ok()
+            .and_then(Pid::from_raw)
+            .ok_or(Error::ModelProviderLoginFailed)?;
+        match kill_process_group(group, Signal::KILL) {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+            Err(_) => return Err(Error::ModelProviderLoginFailed),
+        }
+    }
+    child.kill().await.map_err(|_| Error::ModelProviderLoginFailed)
 }

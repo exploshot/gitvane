@@ -17,6 +17,8 @@ pub(crate) trait ReadQuery: GraphQLQuery {}
 impl ReadQuery for PullRequestHoverReview {}
 impl ReadQuery for PullRequestMergeOptions {}
 impl ReadQuery for RepositoryCollaborators {}
+impl ReadQuery for RepositoryAssignableUsers {}
+impl ReadQuery for RepositoryViewerPermission {}
 impl ReadQuery for PullRequestTimeline {}
 impl ReadQuery for PullRequestConversationProbe {}
 impl ReadQuery for PullRequestSyncPage {}
@@ -232,6 +234,19 @@ pub(crate) struct PullRequestMergeOptions;
     query_path = "graphql/github/repository_collaborators.graphql"
 )]
 pub(crate) struct RepositoryCollaborators;
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/repository_assignable_users.graphql"
+)]
+pub(crate) struct RepositoryAssignableUsers;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "graphql/octokit/schema.graphql",
+    query_path = "graphql/github/repository_viewer_permission.graphql"
+)]
+pub(crate) struct RepositoryViewerPermission;
 
 #[derive(GraphQLQuery)]
 #[graphql(

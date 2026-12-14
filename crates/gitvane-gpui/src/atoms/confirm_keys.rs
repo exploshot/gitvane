@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ElementId, Window, div, px};
+use gpui::{AnyElement, App, ElementId, Window, div, px};
 
 use crate::shortcuts::{
     CONFIRM_DIALOG_ID, CancelDialog, ConfirmDialog, DIALOG_CONTEXT, ShortcutRegistry,
@@ -27,11 +27,17 @@ pub struct ConfirmKeys {
     id: &'static str,
     confirm: Option<KeyAction>,
     cancel: KeyAction,
+    panel: AnyElement,
 }
 
 impl ConfirmKeys {
-    pub fn new(id: &'static str, confirm: Option<KeyAction>, cancel: KeyAction) -> Self {
-        Self { id, confirm, cancel }
+    pub fn new(
+        id: &'static str,
+        confirm: Option<KeyAction>,
+        cancel: KeyAction,
+        panel: impl IntoElement,
+    ) -> Self {
+        Self { id, confirm, cancel, panel: panel.into_any_element() }
     }
 }
 
@@ -45,14 +51,14 @@ impl RenderOnce for ConfirmKeys {
             })
             .read(cx)
             .clone();
-        let Self { confirm, cancel, .. } = self;
+        let Self { confirm, cancel, panel, .. } = self;
         div()
             .key_context(DIALOG_CONTEXT)
             .track_focus(&handle)
             .on_action(move |_: &CancelDialog, window, cx| cancel(window, cx))
             .when_some(confirm, |keys, confirm| {
                 keys.on_action(move |_: &ConfirmDialog, window, cx| confirm(window, cx))
-                    .child(ConfirmHint)
             })
+            .child(panel)
     }
 }

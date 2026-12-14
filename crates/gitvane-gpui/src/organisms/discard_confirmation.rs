@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, ConfirmKeys, KeyAction, SharedClickHandler, button, muted_text,
-    press_if, secondary_button, section_title,
+    ButtonKind, ClickHandler, ConfirmHint, ConfirmKeys, KeyAction, SharedClickHandler, button,
+    muted_text, press_if, secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::ConfirmationIds;
@@ -74,7 +74,7 @@ pub fn labelled_confirmation(
         let on_cancel = Rc::clone(&on_cancel);
         Rc::new(move |window, cx| on_cancel(&ClickEvent::default(), window, cx))
     };
-    danger_panel()
+    let panel = danger_panel()
         .debug_selector(|| ids.selector.to_owned())
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(text.title))
@@ -105,14 +105,11 @@ pub fn labelled_confirmation(
                             on_confirm(event, window, cx)
                         }),
                     )
-                    .child(ConfirmKeys::new(
-                        ids.selector,
-                        confirm_key,
-                        cancel_key,
-                    )),
+                    .child(ConfirmHint),
                 )
                 .child(secondary_button(ids.cancel_id, cancel_label, move |event, window, cx| {
                     on_cancel(event, window, cx)
                 })),
-        )
+        );
+    div().child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key, panel))
 }

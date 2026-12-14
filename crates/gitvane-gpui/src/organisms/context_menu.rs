@@ -18,6 +18,7 @@ use crate::element_ids::{
 use crate::model::{ContextAction, ContextItem, HighlightStep, ManagementConfirmation, Picker};
 use crate::molecules::{menu_highlight, menu_row, menu_separator, reason_menu_row};
 use crate::organisms::{FocusTrap, discard_confirmation, modal_frame};
+use crate::shortcuts::{CancelDialog, DIALOG_CONTEXT};
 use crate::theme;
 use gpui_base::v_flex;
 
@@ -212,6 +213,7 @@ pub fn confirmation_modal(
 ) -> AnyElement {
     let confirm = Rc::clone(on_action);
     let cancel = Rc::clone(on_action);
+    let escape = Rc::clone(on_action);
     let panel = discard_confirmation(
         CONTEXT_CONFIRMATION,
         text.title,
@@ -221,5 +223,12 @@ pub fn confirmation_modal(
         Box::new(move |_, _, cx| confirm(ContextAction::Confirm, cx)),
         Box::new(move |_, _, cx| cancel(ContextAction::Cancel, cx)),
     );
-    deferred(modal_frame(panel).trap_focus(focus)).with_priority(1).into_any_element()
+    deferred(
+        modal_frame(panel)
+            .trap_focus(focus)
+            .key_context(DIALOG_CONTEXT)
+            .on_action(move |_: &CancelDialog, _, cx| escape(ContextAction::Dismiss, cx)),
+    )
+    .with_priority(1)
+    .into_any_element()
 }

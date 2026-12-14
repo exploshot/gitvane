@@ -112,9 +112,9 @@ pub const ISSUE_OPEN_IN_PROVIDER_ID: &str = "issues-open-in-provider";
 
 pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
-pub const DIALOG_CONTEXT: &str = "Dialog";
-const OUTSIDE_DIALOG: &str = "!Dialog";
-const DIALOG_SCOPE: &str = "Dialog || (Dialog > Input)";
+pub const DIALOG_CONTEXT: &str = "ConfirmPanel";
+const OUTSIDE_DIALOG: &str = "!ConfirmPanel";
+const DIALOG_SCOPE: &str = "ConfirmPanel || (ConfirmPanel > Input)";
 pub const TAB_OWNER_CONTEXT: &str = "TabOwner";
 pub const TEXT_FIELD_TAB_OWNER_CONTEXT: &str = "TextField TabOwner";
 pub const REPOSITORY_CONTEXT: &str = "RepositoryView";
@@ -281,6 +281,7 @@ pub struct ShortcutSpec {
     default: Chord,
     aliases: &'static [Chord],
     pub context: Option<&'static str>,
+    exclusive_with: Option<&'static str>,
     action: ActionFactory,
 }
 
@@ -302,6 +303,7 @@ macro_rules! group_spec {
                 default,
                 aliases: &[],
                 context: None,
+                exclusive_with: None,
                 action: action_of::<A>,
             }
         }
@@ -323,6 +325,11 @@ impl ShortcutSpec {
 
     fn scoped(mut self, context: &'static str) -> Self {
         self.context = Some(context);
+        self
+    }
+
+    fn exclusive_with(mut self, peer: &'static str) -> Self {
+        self.exclusive_with = Some(peer);
         self
     }
 
@@ -474,13 +481,15 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
         )
         .outside_text(),
         repo::<CommitStaged>(COMMIT_STAGED_ID, copy::SHORTCUT_COMMIT_LABEL, primary("enter"))
-            .scoped(OUTSIDE_DIALOG),
+            .scoped(OUTSIDE_DIALOG)
+            .exclusive_with(CONFIRM_DIALOG_ID),
         workspace::<ConfirmDialog>(
             CONFIRM_DIALOG_ID,
             copy::SHORTCUT_CONFIRM_DIALOG_LABEL,
             primary("enter"),
         )
-        .scoped(DIALOG_SCOPE),
+        .scoped(DIALOG_SCOPE)
+        .exclusive_with(COMMIT_STAGED_ID),
         workspace::<CancelDialog>(
             CANCEL_DIALOG_ID,
             copy::SHORTCUT_CANCEL_DIALOG_LABEL,
@@ -695,7 +704,9 @@ impl ShortcutRegistry {
             .iter()
             .map(|spec| {
                 let own = saved.iter().find(|(id, _)| *id == spec.id).map(|(_, chord)| chord);
-                let collides = saved.iter().any(|(_, chord)| chord.as_ref() == Some(&spec.default));
+                let collides = saved.iter().any(|(saved_id, chord)| {
+                    chord.as_ref() == Some(&spec.default) && spec.exclusive_with != Some(*saved_id)
+                });
                 let chord = match own {
                     Some(chord) => chord.clone(),
                     None if collides => None,
@@ -724,6 +735,7 @@ impl ShortcutRegistry {
                 && REVIEW_FIXED_KEYS.iter().any(|fixed| fixed.keys.contains(&keystroke.as_str())))
                 || self.entries.iter().any(|entry| {
                     entry.id != id
+                        && spec.exclusive_with != Some(entry.id)
                         && (entry.chord.as_ref() == Some(chord)
                             || (!entry.changed && entry.aliases.contains(chord)))
                 })

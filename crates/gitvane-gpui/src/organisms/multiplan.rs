@@ -148,7 +148,8 @@ fn programme_page(
         Some(frame) => frame,
         None => &view.graph,
     };
-    let empty = view.graph.nodes().next().is_none() && tab.lens == MultiplanLens::All && editable;
+    let empty =
+        view.graph.nodes().next().is_none() && *tab.shown_lens() == MultiplanLens::All && editable;
     let editor = (tab.popover == Some(MultiplanPopover::Window))
         .then(|| window_editor(tab, on).into_any_element());
     let add = |kind| add_popover(kind, tab, handlers.nearby_search, on);
@@ -446,13 +447,13 @@ fn lens_tabs(tab: &MultiplanTab, on: &Act) -> impl IntoElement + use<> {
     ]
     .map(|(lens, label)| (lens, label.to_owned(), None));
     let repositories = tab
-        .repositories()
+        .shown_repositories()
         .into_iter()
         .map(|label| (MultiplanLens::Repository(label.name.clone()), label.name, label.path));
     div().flex().flex_none().h_auto().gap_2().scroll_x(MULTIPLAN_LENS_ROW_ID).children(
         fixed.into_iter().chain(repositories).map(|(lens, label, path)| {
             button(
-                if tab.lens == lens { ButtonKind::Secondary } else { ButtonKind::Ghost },
+                if *tab.shown_lens() == lens { ButtonKind::Secondary } else { ButtonKind::Ghost },
                 prefixed_id(MULTIPLAN_LENS_PREFIX, &label),
                 label,
                 press(tap(on, MultiplanAction::Lens(lens))),

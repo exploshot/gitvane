@@ -235,6 +235,7 @@ struct GraphMotion {
 #[derive(Debug, Clone)]
 struct PastRevision {
     revision: i64,
+    lens: MultiplanLens,
     view: MultiplanAnalysisView,
 }
 
@@ -912,12 +913,14 @@ impl MultiplanTab {
         if self.wanted != Some(analysis.snapshot.multiplan.revision) {
             return Ok(());
         }
-        let view = MultiplanAnalysisView::build(analysis, &self.lens)?;
+        let lens = known_lens(self.shown_lens(), analysis);
+        let view = MultiplanAnalysisView::build(analysis, &lens)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
         }
         let before = self.shown().map(|shown| shown.graph.clone());
-        self.past = Some(PastRevision { revision: analysis.snapshot.multiplan.revision, view });
+        self.past =
+            Some(PastRevision { revision: analysis.snapshot.multiplan.revision, lens, view });
         self.approval_pr = None;
         self.begin_motion(before);
         self.revalidate_graph_focus();
@@ -1055,25 +1058,22 @@ impl MultiplanTab {
         self.graph_focus = Some(next);
     }
 
-    fn known_lens(&self, analysis: &MultiplanAnalysis) -> MultiplanLens {
-        match &self.lens {
-            MultiplanLens::Repository(name)
-                if !analysis.graph.nodes.iter().any(|pr| &repository_label(pr).name == name) =>
-            {
-                MultiplanLens::All
-            }
-            lens => lens.clone(),
-        }
+    pub fn shown_lens(&self) -> &MultiplanLens {
+        self.past.as_ref().map_or(&self.lens, |past| &past.lens)
     }
 
     pub fn set_lens(&mut self, lens: MultiplanLens) -> Result<()> {
-        if let Some(view) = self.analysis.as_mut() {
-            view.with_lens(&lens)?;
+        let head = self.analysis.as_mut().map(|view| {
+            let head = known_lens(&lens, &view.source);
+            view.with_lens(&head).map(|()| head)
+        });
+        if let Some(head) = head {
+            self.lens = head?;
         }
         if let Some(past) = self.past.as_mut() {
             past.view.with_lens(&lens)?;
+            past.lens = lens;
         }
-        self.lens = lens;
         self.revalidate_graph_focus();
         Ok(())
     }
@@ -1203,13 +1203,13 @@ impl MultiplanTab {
     }
 
     pub fn repositories(&self) -> Vec<MultiplanRepositoryLabel> {
-        let mut labels: Vec<MultiplanRepositoryLabel> = Vec::new();
-        for label in self.snapshot.iter().flat_map(|snapshot| &snapshot.prs).map(repository_label) {
-            if !labels.iter().any(|known| known.name == label.name) {
-                labels.push(label);
-            }
-        }
-        labels
+        distinct_repositories(self.snapshot.as_ref())
+    }
+
+    pub fn shown_repositories(&self) -> Vec<MultiplanRepositoryLabel> {
+        distinct_repositories(
+            shown_view(&self.past, &self.analysis).map(|view| &view.source.snapshot),
+        )
     }
 
     pub fn toggle_window_enabled(&mut self) {
@@ -1554,7 +1554,7 @@ impl MultiplanTab {
     }
 
     pub fn set_analysis(&mut self, analysis: &MultiplanAnalysis) -> Result<()> {
-        let lens = self.known_lens(analysis);
+        let lens = known_lens(&self.lens, analysis);
         let view = MultiplanAnalysisView::build(analysis, &lens)?;
         if self.current.as_deref() != Some(view.id.as_str()) {
             return Err(invalid(copy::MULTIPLAN_LOAD_FAILED));
@@ -1594,6 +1594,27 @@ impl MultiplanTab {
         self.prune_nearby();
         self.retain_open_drafts(current, advanced);
         self.rebuild_approval()
+    }
+}
+
+fn distinct_repositories(snapshot: Option<&MultiplanSnapshot>) -> Vec<MultiplanRepositoryLabel> {
+    let mut labels: Vec<MultiplanRepositoryLabel> = Vec::new();
+    for label in snapshot.iter().flat_map(|snapshot| &snapshot.prs).map(repository_label) {
+        if !labels.iter().any(|known| known.name == label.name) {
+            labels.push(label);
+        }
+    }
+    labels
+}
+
+fn known_lens(lens: &MultiplanLens, analysis: &MultiplanAnalysis) -> MultiplanLens {
+    match lens {
+        MultiplanLens::Repository(name)
+            if !analysis.graph.nodes.iter().any(|pr| &repository_label(pr).name == name) =>
+        {
+            MultiplanLens::All
+        }
+        lens => lens.clone(),
     }
 }
 

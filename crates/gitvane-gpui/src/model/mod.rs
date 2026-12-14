@@ -385,8 +385,8 @@ pub use multiplan_panel::{
 pub use multiplan_scene::{MultiplanLens, MultiplanScene, MultiplanSceneCard};
 pub use node_canvas::{
     Anchor, CULL_MARGIN_PX, CanvasBounds, CardEdge, HALF, MINIMAP_MIN_MARK_PX, Minimap, PanZoom,
-    Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, canvas_centre, dashed, hit_test,
-    minimap_frame, route_bounds, step_target, visible_indices,
+    Point2, Rect, Scene, SceneEdge, SceneFrame, UNIT_SCALE, Viewport, canvas_centre, dashed,
+    hit_test, minimap_frame, route_bounds, step_target, visible_indices,
 };
 pub use operations::{
     INTEGRATION_COMMIT_PAGE_SIZE, IntegrationDialog, IntegrationOption, MovedCommitsPage,

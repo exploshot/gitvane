@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,6 +8,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestFilter, DashboardPullRequests, HiddenByFilter, dashboard_default_filter,
 };
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
+use gitvane_core::pull_request_teams::ConnectionViewerTeams;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
@@ -15,6 +17,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::CiInsights;
+use shared_types::ViewerTeams;
 use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
@@ -138,6 +141,7 @@ pub struct PullRequestPanel {
     state_filter: PullRequestStateFilter,
     focus: FocusHandle,
     pull_requests: Option<DashboardPullRequests>,
+    viewer_teams: HashMap<String, ViewerTeams>,
     now_seconds: i64,
     filter: DashboardPullRequestFilter,
     state: PullRequestCardState,
@@ -191,6 +195,7 @@ impl PullRequestPanel {
             state_filter: PullRequestStateFilter::default(),
             focus: cx.focus_handle(),
             pull_requests: None,
+            viewer_teams: HashMap::new(),
             now_seconds: 0,
             filter: DashboardPullRequestFilter::default(),
             state: PullRequestCardState::Loading,
@@ -314,6 +319,7 @@ impl PullRequestPanel {
             self.state = PullRequestCardState::from_pull_requests(
                 pull_requests,
                 self.filter,
+                &self.viewer_teams,
                 self.now_seconds,
             )
             .with_sort(self.sort)
@@ -377,13 +383,15 @@ impl PullRequestPanel {
         self.sweep_pending |= sweep_when_needed;
         let generation = self.generation;
         let loading = self.runtime.load(self.inbox_filter.clone(), self.state_filter.query_state());
+        let teams = self.runtime.viewer_teams();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
+            let teams = teams.await;
             let Some(panel) = this.upgrade() else {
                 return;
             };
             let needs_sweep =
-                panel.update(cx, |panel, cx| panel.finish_reload(generation, outcome, cx));
+                panel.update(cx, |panel, cx| panel.finish_reload(generation, outcome, teams, cx));
             if needs_sweep {
                 panel.update(cx, |panel, cx| panel.sweep(cx));
             }
@@ -395,10 +403,21 @@ impl PullRequestPanel {
         &mut self,
         generation: u64,
         outcome: Result<(DashboardPullRequests, i64)>,
+        teams: Result<Vec<ConnectionViewerTeams>>,
         cx: &mut Context<Self>,
     ) -> bool {
         if generation != self.generation {
             return false;
+        }
+        match teams {
+            Ok(stored) => {
+                self.viewer_teams =
+                    stored.into_iter().map(|record| (record.connection_id, record.teams)).collect();
+            }
+            Err(error) => {
+                self.viewer_teams.clear();
+                self.report_error(copy::REPO_PR_TEAMS_UNAVAILABLE, &error, cx);
+            }
         }
         let sweep_requested = std::mem::take(&mut self.sweep_pending);
         match outcome {

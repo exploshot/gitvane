@@ -1159,11 +1159,10 @@ impl Render for PullRequestPanel {
             (None, None) if loading => pull_request_detail_loading(),
             (None, None) => pull_request_detail_empty(),
         };
-        let dragging = self.drag.is_some();
         let split_handle = |id: &'static str, side: SplitSide| {
             split_pane_handle(
                 id,
-                dragging,
+                self.drag.is_some_and(|drag| drag.side() == side),
                 side.axis(),
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.begin_drag(side, event, cx)

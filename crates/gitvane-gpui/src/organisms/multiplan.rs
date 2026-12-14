@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Entity, FocusHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, Entity, FocusHandle, MouseButton, SharedString, Stateful, div, px, rgb,
+};
 use gpui_base::slider::SliderState;
 use gpui_component::input::InputState;
 
@@ -18,17 +20,17 @@ use crate::element_ids::{
     MULTIPLAN_DELETE_CONFIRMATION, MULTIPLAN_DELETE_ID, MULTIPLAN_EMPTY_SELECTOR,
     MULTIPLAN_GOAL_APPLY_ID, MULTIPLAN_GOAL_CANCEL_ID, MULTIPLAN_GOAL_ID, MULTIPLAN_GOAL_OPEN_ID,
     MULTIPLAN_GOAL_SELECTOR, MULTIPLAN_GRAPH_SELECTOR, MULTIPLAN_LENS_PREFIX,
-    MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX, MULTIPLAN_NEARBY_SELECTOR,
-    MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX, MULTIPLAN_QUEUE_ACTION_PREFIX,
-    MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX, MULTIPLAN_QUEUE_SEARCH_ID,
-    MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID, MULTIPLAN_REFRESH_ID,
-    MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID, MULTIPLAN_REVISION_SELECTOR,
-    MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX, MULTIPLAN_STACK_OPEN_ID,
-    MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID, MULTIPLAN_TITLE_ID,
-    MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR, MULTIPLAN_WINDOW_APPLY_ID,
-    MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX, MULTIPLAN_WINDOW_ENABLED_ID,
-    MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR, MULTIPLAN_WINDOW_START_ID,
-    MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
+    MULTIPLAN_LENS_ROW_ID, MULTIPLAN_NEARBY_LIST_ID, MULTIPLAN_NEARBY_ROW_PREFIX,
+    MULTIPLAN_NEARBY_SELECTOR, MULTIPLAN_NODE_PREFIX, MULTIPLAN_PRESENCE_PREFIX,
+    MULTIPLAN_QUEUE_ACTION_PREFIX, MULTIPLAN_QUEUE_LIST_ID, MULTIPLAN_QUEUE_ROW_PREFIX,
+    MULTIPLAN_QUEUE_SEARCH_ID, MULTIPLAN_QUEUE_SELECTOR, MULTIPLAN_QUEUE_TOGGLE_ID,
+    MULTIPLAN_REFRESH_ID, MULTIPLAN_RELEASE_OFFLINE_ID, MULTIPLAN_RETRY_ID,
+    MULTIPLAN_REVISION_SELECTOR, MULTIPLAN_STACK_CANCEL_ID, MULTIPLAN_STACK_CHOICE_PREFIX,
+    MULTIPLAN_STACK_OPEN_ID, MULTIPLAN_STACK_REPOSITORY_PREFIX, MULTIPLAN_TAKE_OFFLINE_ID,
+    MULTIPLAN_TITLE_ID, MULTIPLAN_TOTALS_SELECTOR, MULTIPLAN_VIEW_SELECTOR,
+    MULTIPLAN_WINDOW_APPLY_ID, MULTIPLAN_WINDOW_CHIP_ID, MULTIPLAN_WINDOW_DAY_PREFIX,
+    MULTIPLAN_WINDOW_ENABLED_ID, MULTIPLAN_WINDOW_END_ID, MULTIPLAN_WINDOW_SELECTOR,
+    MULTIPLAN_WINDOW_START_ID, MULTIPLAN_WINDOW_ZONE_ID, prefixed_id,
 };
 use crate::model::{
     CanvasBounds, DetailLevel, EdgeLabels, MultiplanAction, MultiplanAnalysisView,
@@ -273,7 +275,7 @@ fn graph_node(
         state: (detail != DetailLevel::Mid)
             .then(|| node.row.pills.first().map(|pill| (pill.tone, pill.label.as_str())))
             .flatten(),
-        scale: if far { scale.max(theme::MULTIPLAN_FAR_TEXT_SCALE) } else { scale },
+        scale: if far { theme::MULTIPLAN_SUMMARY_SCALE } else { scale },
         label_lines: if far {
             theme::MULTIPLAN_FAR_LABEL_LINES
         } else {
@@ -434,7 +436,7 @@ fn chain_opacity(chain: Option<&BTreeSet<usize>>, slot: usize) -> f32 {
     }
 }
 
-fn lens_tabs(tab: &MultiplanTab, on: &Act) -> Div {
+fn lens_tabs(tab: &MultiplanTab, on: &Act) -> impl IntoElement + use<> {
     let fixed = [
         (MultiplanLens::All, copy::MULTIPLAN_LENS_ALL),
         (MultiplanLens::NeedsMe, copy::MULTIPLAN_LENS_NEEDS_ME),
@@ -447,17 +449,18 @@ fn lens_tabs(tab: &MultiplanTab, on: &Act) -> Div {
         .repositories()
         .into_iter()
         .map(|label| (MultiplanLens::Repository(label.name.clone()), label.name, label.path));
-    div().flex().flex_wrap().gap_2().children(fixed.into_iter().chain(repositories).map(
-        |(lens, label, path)| {
+    div().flex().flex_none().h_auto().gap_2().scroll_x(MULTIPLAN_LENS_ROW_ID).children(
+        fixed.into_iter().chain(repositories).map(|(lens, label, path)| {
             button(
                 if tab.lens == lens { ButtonKind::Secondary } else { ButtonKind::Ghost },
                 prefixed_id(MULTIPLAN_LENS_PREFIX, &label),
                 label,
                 press(tap(on, MultiplanAction::Lens(lens))),
             )
+            .flex_none()
             .when_some(path, |item, path| item.hint(path))
-        },
-    ))
+        }),
+    )
 }
 
 fn create_form(tab: &MultiplanTab, on: &Act) -> Div {
@@ -645,14 +648,25 @@ fn window_chip(
     .debug_selector(|| MULTIPLAN_WINDOW_SELECTOR.to_owned())
 }
 
+fn search_field(search: &Entity<InputState>) -> Div {
+    let state = search.clone();
+    div()
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            let handle = state.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        })
+        .child(input_field(search))
+}
+
 fn add_popover(kind: ButtonKind, tab: &MultiplanTab, search: &Entity<InputState>, on: &Act) -> Div {
     let rows = tab.nearby();
     let panel = (tab.popover == Some(MultiplanPopover::Add)).then(|| {
         surface(SurfaceVariant::Standard)
             .debug_selector(|| MULTIPLAN_NEARBY_SELECTOR.to_owned())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .p_3()
             .gap_2()
-            .child(input_field(search))
+            .child(search_field(search))
             .children((tab.nearby_loaded && rows.is_empty()).then(|| {
                 muted_text(if tab.nearby_query_is_empty() {
                     copy::MULTIPLAN_NEARBY_EMPTY

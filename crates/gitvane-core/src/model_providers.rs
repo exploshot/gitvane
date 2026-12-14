@@ -44,6 +44,7 @@ const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(900);
+const LOGIN_CREDENTIAL_POLL: Duration = Duration::from_secs(1);
 const LOGIN_BROWSER_POLL: Duration = Duration::from_millis(100);
 const LOGIN_BROWSER_URL_MAX_BYTES: usize = 8_192;
 const LOGIN_BROWSER_SCRIPT: &str = "#!/bin/sh\nset -eu\nprintf '%s' \"$1\" > \"$GITVANE_BROWSER_URL_FILE.pending\"\nmv \"$GITVANE_BROWSER_URL_FILE.pending\" \"$GITVANE_BROWSER_URL_FILE\"\n";
@@ -63,6 +64,7 @@ const CODEX_AUTHORIZE_PATH: &str = "/oauth/authorize";
 const CODEX_CALLBACK_PATH: &str = "/auth/callback";
 const CODEX_LOGIN_PATH: &str = "/auth/login";
 const LOCAL_CALLBACK_ORIGIN: &str = "http://localhost:";
+const LOOPBACK_CALLBACK_ORIGIN: &str = "http://127.0.0.1:";
 const DEFAULT_CLAUDE_LABEL: &str = "Claude Code";
 const DEFAULT_CODEX_LABEL: &str = "Codex";
 
@@ -835,7 +837,10 @@ fn local_callback(url: &url::Url, path: &str) -> bool {
     }
     let Ok(callback) = url::Url::parse(&redirect) else { return false };
     let Some(port) = callback.port() else { return false };
-    redirect == format!("{LOCAL_CALLBACK_ORIGIN}{port}{path}")
+    port != 0
+        && (redirect == format!("{LOCAL_CALLBACK_ORIGIN}{port}{path}")
+            || (path == CODEX_CALLBACK_PATH
+                && redirect == format!("{LOOPBACK_CALLBACK_ORIGIN}{port}{path}")))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1009,7 +1014,7 @@ pub async fn begin_login(
             AccountRegistryMutation::Add(profile.clone()),
         )
     {
-        remove_incomplete_profile(&store, &profile, &directory)?;
+        remove_incomplete_profile(&store, &profile, profile_root, &directory)?;
         return Err(error);
     }
     let status = ModelProviderLoginStatus {
@@ -1028,26 +1033,27 @@ pub async fn begin_login(
     jobs.retain(|_, job| job.status.phase == ModelProviderLoginPhase::Running);
     jobs.insert(account_id.clone(), LoginJob { status: status.clone(), cancel });
     drop(jobs);
+    let profile_root = profile_root.to_path_buf();
     tokio::spawn(async move {
-        let result = run_login(tool, &directory, &account_id, receiver).await;
-        let phase = match result {
-            Ok(LoginExit::SignedIn) => ModelProviderLoginPhase::SignedIn,
-            Ok(LoginExit::Cancelled) => ModelProviderLoginPhase::Cancelled,
-            Err(_) => ModelProviderLoginPhase::Failed,
+        let result = run_login(tool, &profile_root, &directory, &account_id, receiver).await;
+        let (phase, failure) = match result {
+            Ok(LoginExit::SignedIn) => (ModelProviderLoginPhase::SignedIn, None),
+            Ok(LoginExit::Cancelled) => (ModelProviderLoginPhase::Cancelled, None),
+            Err(error) => (ModelProviderLoginPhase::Failed, Some(error)),
         };
         let cleanup = if created && phase != ModelProviderLoginPhase::SignedIn {
-            remove_incomplete_profile(&store, &profile, &directory)
+            remove_incomplete_profile(&store, &profile, &profile_root, &directory)
         } else {
             Ok(())
         };
+        let failure = failure.or(cleanup.err());
+        let phase = if failure.is_some() { ModelProviderLoginPhase::Failed } else { phase };
         match login_lock() {
             Ok(mut jobs) => {
                 if let Some(job) = jobs.get_mut(&account_id) {
-                    job.status.phase =
-                        if cleanup.is_ok() { phase } else { ModelProviderLoginPhase::Failed };
-                    if job.status.phase == ModelProviderLoginPhase::Failed {
-                        job.status.code = Some(Error::ModelProviderLoginFailed.code().to_owned());
-                    }
+                    job.status.terminal_fallback = false;
+                    job.status.phase = phase;
+                    job.status.code = failure.map(|error| error.code().to_owned());
                 }
             }
             Err(error) => eprintln!("model provider login status failed: {error}"),
@@ -1059,8 +1065,12 @@ pub async fn begin_login(
 fn remove_incomplete_profile(
     store: &Arc<SqlStore>,
     profile: &AccountProfile,
+    profile_root: &Path,
     directory: &Path,
 ) -> Result<()> {
+    if agents::vendor_sign_in(profile.tool, profile_root, directory)?.signed_in {
+        return Ok(());
+    }
     for _ in 0..MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS {
         let (registry, revision) = store.load_configured_account_registry_revision()?;
         if !registry.accounts().iter().any(|account| account.id == profile.id) {
@@ -1106,14 +1116,47 @@ enum LoginExit {
     Cancelled,
 }
 
+struct TerminalLogin {
+    initial: Option<agents::CodexLoginStamp>,
+    pending: Option<agents::CodexLoginStamp>,
+}
+
+impl TerminalLogin {
+    fn new(tool: AccountToolKind, profile_root: &Path, profile: &Path) -> Result<Option<Self>> {
+        if tool != AccountToolKind::Codex {
+            return Ok(None);
+        }
+        let initial = agents::codex_login_stamp(profile_root, profile)?;
+        Ok(Some(Self { initial, pending: None }))
+    }
+
+    fn completed(&mut self, profile_root: &Path, profile: &Path) -> Result<bool> {
+        let current = agents::codex_login_stamp(profile_root, profile)?;
+        let stable = current.is_some() && current != self.initial && current == self.pending;
+        self.pending = current;
+        Ok(stable)
+    }
+}
+
+async fn hand_off_login(url: String) -> Result<bool> {
+    Ok(tokio::task::spawn_blocking(move || open::that(url))
+        .await
+        .map_err(|_| login_error())?
+        .is_err())
+}
+
 async fn run_login(
     tool: AccountToolKind,
+    profile_root: &Path,
     profile: &Path,
     account_id: &str,
     mut cancel: watch::Receiver<bool>,
 ) -> Result<LoginExit> {
     let (_, args, _) = login_program(tool);
     let program = tool_executable(tool)?.ok_or(Error::ModelProviderLoginUnavailable)?;
+    let mut terminal = TerminalLogin::new(tool, profile_root, profile)?;
+    let mut credential_poll = tokio::time::interval(LOGIN_CREDENTIAL_POLL);
+    credential_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let browser = LoginBrowserHandoff::new(profile)?;
     let process = agents::start_bounded_host_process(
         &program,
@@ -1124,29 +1167,34 @@ async fn run_login(
     let mut child = process.child;
     let mut output = process.output;
     let mut captured = String::new();
-    let mut opened = false;
+    let mut browser_attempted = false;
     let mut fallback = false;
     let mut output_open = true;
+    let mut child_running = true;
     let mut browser_poll = tokio::time::interval(LOGIN_BROWSER_POLL);
     let deadline = tokio::time::sleep(LOGIN_TIMEOUT);
     tokio::pin!(deadline);
     loop {
+        if fallback && child_running {
+            set_terminal_fallback(account_id, true)?;
+            child.kill().await.map_err(|_| login_error())?;
+            child_running = false;
+        }
         tokio::select! {
+            _ = credential_poll.tick(), if fallback => {
+                if let Some(watch) = terminal.as_mut()
+                    && watch.completed(profile_root, profile)?
+                {
+                    return Ok(LoginExit::SignedIn);
+                }
+            }
             _ = browser_poll.tick() => {
-                if let Some(url) = browser.take_url()? {
+                if !browser_attempted && let Some(url) = browser.take_url()? {
                     if automatic_login_url(tool, &url) {
-                        if !opened {
-                            opened = true;
-                            if fallback {
-                                fallback = false;
-                                set_terminal_fallback(account_id, false)?;
-                            }
-                            tokio::task::spawn_blocking(move || open::that(url)).await
-                                .map_err(|_| login_error())?.map_err(|_| login_error())?;
-                        }
-                    } else if !opened {
-                        fallback = true;
-                        set_terminal_fallback(account_id, true)?;
+                        browser_attempted = true;
+                        fallback = hand_off_login(url).await? && terminal.is_some();
+                    } else {
+                        fallback = terminal.is_some();
                     }
                 }
             }
@@ -1161,26 +1209,20 @@ async fn run_login(
                 child.kill().await.map_err(|_| login_error())?;
                 return Err(login_error());
             }
-            chunk = output.recv(), if output_open => {
+            chunk = output.recv(), if output_open && child_running => {
                 if let Some(chunk) = chunk {
                     let chunk = chunk?;
                     if captured.len() < LOGIN_OUTPUT_LIMIT {
                         let remaining = LOGIN_OUTPUT_LIMIT - captured.len();
                         captured.push_str(&String::from_utf8_lossy(&chunk[..chunk.len().min(remaining)]));
-                        if !opened {
+                        if !browser_attempted {
                             match classify_login_output(tool, &captured) {
                                 LoginOutput::Open(url) => {
-                                    opened = true;
-                                    if fallback {
-                                        fallback = false;
-                                        set_terminal_fallback(account_id, false)?;
-                                    }
-                                    tokio::task::spawn_blocking(move || open::that(url)).await
-                                        .map_err(|_| login_error())?.map_err(|_| login_error())?;
+                                    browser_attempted = true;
+                                    fallback = hand_off_login(url).await? && terminal.is_some();
                                 }
                                 LoginOutput::Untrusted if !fallback => {
-                                    fallback = true;
-                                    set_terminal_fallback(account_id, true)?;
+                                    fallback = terminal.is_some();
                                 }
                                 LoginOutput::Untrusted | LoginOutput::Pending => {}
                             }
@@ -1190,7 +1232,7 @@ async fn run_login(
                     output_open = false;
                 }
             }
-            exit = child.wait() => {
+            exit = child.wait(), if child_running => {
                 if !exit.map_err(|_| login_error())?.success() {
                     return Err(login_error());
                 }

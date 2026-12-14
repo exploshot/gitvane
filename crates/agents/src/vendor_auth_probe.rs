@@ -850,6 +850,24 @@ fn replace_selected_cli_credential_with_hooks(
     }
 }
 
+#[derive(PartialEq, Eq)]
+pub struct CodexLoginStamp([u8; 32]);
+
+pub fn codex_login_stamp(profile_root: &Path, profile: &Path) -> Result<Option<CodexLoginStamp>> {
+    if profile.parent() != Some(profile_root) {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    let Some(bytes) =
+        read_credential_in_directory(&directory, credential_name(AccountToolKind::Codex))?
+    else {
+        return Ok(None);
+    };
+    let auth: CodexAuth = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    Ok(non_empty(auth.tokens.and_then(|tokens| tokens.0.access_token))
+        .map(|token| CodexLoginStamp(Sha256::digest(token.as_bytes()).into())))
+}
+
 pub fn read_selected_cli_credential(
     tool: AccountToolKind,
     profile_root: &Path,
@@ -902,6 +920,7 @@ struct CodexAuth {
 #[derive(Deserialize)]
 struct CodexTokens {
     id_token: Option<String>,
+    access_token: Option<String>,
 }
 
 #[derive(Deserialize)]

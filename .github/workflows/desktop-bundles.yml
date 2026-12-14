@@ -48,7 +48,6 @@ jobs:
     timeout-minutes: 180
     env:
       TAILNET_ENGINE: ${{ matrix.engine }}
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -102,9 +101,12 @@ jobs:
           APPLE_APP_STORE_CONNECT_API_KEY: ${{ secrets.APPLE_APP_STORE_CONNECT_API_KEY }}
           MACOS_SDK: ${{ github.workspace }}/dist/macos-sdk
           GITVANE_ACCOUNT_RELAY_URL_BUILD: ${{ vars.GITVANE_ACCOUNT_RELAY_URL_BUILD }}
+          DAGGER_BROKER_URL: ${{ vars.DAGGER_BROKER_URL }}
+          DAGGER_BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
+          DAGGER_TRUST: trusted
         run: |
           set -euo pipefail
-          make gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+          dagger-lease --repo exploshot/next-git-gui --job-id "${{ github.run_id }}-${{ github.job }}" --require -- make gpui-bundle GPUI_BUNDLE_TARGET="${{ matrix.target }}" DAGGER_RUN='dagger --mod ci call --progress plain'
           test "$(cat "dist/gpui-bundle-${{ matrix.target }}/source-revision.txt")" = "$GITHUB_SHA"
           (cd "dist/gpui-bundle-${{ matrix.target }}" && sha256sum -c SHA256SUMS)
 

@@ -100,7 +100,6 @@ jobs:
       aarch64_pins: ${{ steps.registry.outputs.aarch64_pins }}
     env:
       TAILNET_ENGINE: ${{ matrix.engine }}
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
       DAGGER_VERSION: 0.21.12
       DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
       DAGGER_DOWNLOAD_RETRIES: 3
@@ -142,9 +141,13 @@ jobs:
           "$tools/dagger" version
 
       - name: Build native guest image
+        env:
+          DAGGER_BROKER_URL: ${{ vars.DAGGER_BROKER_URL }}
+          DAGGER_BROKER_TOKEN: ${{ secrets.DAGGER_BROKER_TOKEN }}
+          DAGGER_TRUST: trusted
         run: |
           printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --cache-slot=b --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
-          make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --cache-slot=b --progress plain'
+          dagger-lease --repo exploshot/next-git-gui --job-id "${{ github.run_id }}-${{ github.job }}" --require -- make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --cache-slot=b --progress plain'
 
       - name: Verify guest image
         env:

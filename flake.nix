@@ -3,6 +3,7 @@
 
   inputs = {
     self.submodules = true;
+    crane.url = "github:ipetkov/crane/v0.24.0";
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     rust-overlay.url = "github:oxalica/rust-overlay";
@@ -10,7 +11,7 @@
     flake-utils.url = "github:numtide/flake-utils";
   };
 
-  outputs = { self, nixpkgs, nixpkgs-unstable, rust-overlay, flake-utils }:
+  outputs = { self, crane, nixpkgs, nixpkgs-unstable, rust-overlay, flake-utils }:
     flake-utils.lib.eachSystem
       [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]
       (system:
@@ -74,15 +75,17 @@
         in
         {
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
-            gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs; };
+            gitvane-daemon = import ./nix/gitvane-daemon.nix { inherit pkgs crane; };
             gitvane-resources = import ./nix/gitvane-resources.nix {
               inherit pkgs;
               daemonBundle = self.packages.${system}.gitvane-daemon;
               cloudHypervisor = self.packages.${system}.cloud-hypervisor-sidecar;
               virtiofsd = self.packages.${system}.virtiofsd-sidecar;
             };
+            gitvane-gpui-deps = self.packages.${system}.gitvane-gpui.cargoArtifacts;
+            gitvane-daemon-deps = self.packages.${system}.gitvane-daemon.cargoArtifacts;
             gitvane-gpui = import ./nix/gitvane-gpui.nix {
-              inherit pkgs rustToolchain;
+              inherit pkgs crane rustToolchain;
               resources = self.packages.${system}.gitvane-resources;
               runtimeLibraries = linuxGpuiDeps;
               buildCommit = self.shortRev or (pkgs.lib.removeSuffix "-dirty" (self.dirtyShortRev or ""));

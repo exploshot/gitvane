@@ -24,8 +24,8 @@ pub(super) struct DetailProps {
     pub model: Rc<DetailModel>,
     pub scroll: ScrollHandle,
     pub layout: SplitLayout,
-    pub issue_prefixes: Vec<String>,
-    pub issue_provider_path: Option<String>,
+    pub issue_prefixes: Rc<[String]>,
+    pub issue_provider_path: Option<Rc<str>>,
     pub focus: FocusHandle,
 }
 
@@ -90,13 +90,13 @@ impl RepositoryView {
         if !matches!(self.state, RepositoryState::Ready(_)) {
             return;
         }
-        let binding = self.settings.issue_binding();
+        let (issue_prefixes, issue_provider_path) = self.settings.shared_issue_binding();
         let props = DetailProps {
             model: Rc::clone(&self.detail),
             scroll: self.detail_scroll.clone(),
             layout: self.inspector,
-            issue_prefixes: binding.prefixes.to_vec(),
-            issue_provider_path: binding.provider_path.map(str::to_owned),
+            issue_prefixes,
+            issue_provider_path,
             focus: self.files_focus.clone(),
         };
         match self.history_scopes.detail.clone() {

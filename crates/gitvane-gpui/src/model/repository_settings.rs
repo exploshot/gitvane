@@ -195,9 +195,9 @@ pub struct RepositorySettingsModel {
     accounts: Option<Vec<ProviderAccount>>,
     trackers: Vec<TrackerConnection>,
     bindings: Vec<RepositoryTrackerBinding>,
-    issue_prefixes: Vec<String>,
+    issue_prefixes: Rc<[String]>,
     lookup_report: Option<String>,
-    provider: Option<ProviderRepository>,
+    provider_path: Option<Rc<str>>,
     grants: Option<Rc<[RepositoryGrantRow]>>,
     unreadable: usize,
     reported_unreadable: usize,
@@ -290,11 +290,13 @@ impl RepositorySettingsModel {
     }
 
     pub fn set_bindings(&mut self, bindings: Vec<RepositoryTrackerBinding>) {
+        let mut prefixes = self.issue_prefixes.to_vec();
         for prefix in bindings.iter().flat_map(|binding| &binding.prefixes) {
-            if !self.issue_prefixes.contains(prefix) {
-                self.issue_prefixes.push(prefix.clone());
+            if !prefixes.contains(prefix) {
+                prefixes.push(prefix.clone());
             }
         }
+        self.issue_prefixes = prefixes.into();
         self.bindings = bindings;
     }
 
@@ -309,13 +311,17 @@ impl RepositorySettingsModel {
     }
 
     pub fn set_provider(&mut self, provider: Option<ProviderRepository>) {
-        self.provider = provider;
+        self.provider_path = provider.map(|provider| Rc::from(provider.full_path));
+    }
+
+    pub fn shared_issue_binding(&self) -> (Rc<[String]>, Option<Rc<str>>) {
+        (Rc::clone(&self.issue_prefixes), self.provider_path.clone())
     }
 
     pub fn issue_binding(&self) -> ReferenceBinding<'_> {
         ReferenceBinding {
             prefixes: &self.issue_prefixes,
-            provider_path: self.provider.as_ref().map(|provider| provider.full_path.as_str()),
+            provider_path: self.provider_path.as_deref(),
         }
     }
 

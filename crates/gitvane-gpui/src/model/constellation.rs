@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{SharedString, TouchPhase};
 use review_analysis::{HunkWalk, WalkEdge, WalkStack, WalkUnit};
-use shared_types::{ReviewAnalysisPage, ReviewNodeId, ReviewRelationKind};
+use shared_types::{DiffLine, ReviewAnalysisPage, ReviewNodeId, ReviewRelationKind};
 
 use crate::copy;
 use crate::model::ThreadBlock;
@@ -14,6 +14,7 @@ use crate::model::node_canvas::{
     MINIMAP_WIDTH_PX, Point2, Rect, Scene, SceneEdge, SceneFrame, Viewport, hit_test, step_target,
 };
 use crate::model::review_drafts::line_in;
+use crate::model::{Emphasis, syntax_emphases, syntax_language};
 use crate::theme;
 
 pub const ZOOM_MIN: f32 = 0.2;
@@ -68,6 +69,20 @@ pub fn diff_text(content: &str) -> Cow<'_, str> {
         Cow::Owned(trimmed.replace('\t', &" ".repeat(theme::DIFF_TAB_WIDTH)))
     } else {
         Cow::Borrowed(trimmed)
+    }
+}
+
+pub struct CardHunk {
+    pub path: String,
+    pub lines: Vec<DiffLine>,
+    pub emphases: Vec<Emphasis>,
+}
+
+impl CardHunk {
+    pub fn new(path: &str, lines: Vec<DiffLine>) -> Self {
+        let emphases =
+            syntax_emphases(syntax_language(path), &lines, |line| diff_text(&line.content));
+        Self { path: path.to_owned(), lines, emphases }
     }
 }
 

@@ -19,10 +19,10 @@ use shared_types::{
     AdvisoryIdentifier, AdvisoryRangeKind, AdvisorySeverity, AdvisorySeverityScale,
     AdvisoryVersionRange, DependencyComparison, DependencyIdentity, DependencyInsight,
     DependencyInsightFailureReason, DependencyInsightStatus, DependencyInventoryOutcome,
-    DependencyInventoryRead, DependencyNode, DependencyOrigin, DependencyOriginOutcome,
-    DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState, DependencyReadLimit,
-    DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup, PolicyKind, PolicyScope,
-    ReleaseAvailability, ReleaseState, waiver_cap,
+    DependencyInventoryRead, DependencyNode, DependencyNotice, DependencyOrigin,
+    DependencyOriginOutcome, DependencyPolicy, DependencyPolicyDraft, DependencyPolicyState,
+    DependencyReadLimit, DependencyRelation, DependencyUnavailable, Ecosystem, PolicyGroup,
+    PolicyKind, PolicyScope, ReleaseAvailability, ReleaseState, waiver_cap,
 };
 
 use super::dependency_compare::{
@@ -38,7 +38,7 @@ use super::dependency_policy_form::{
     TimelineEntryView, VersionRowView, policy_card,
 };
 use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
-use super::{LoadGate, invalid};
+use super::{LoadGate, Notice, invalid};
 use crate::atoms::{BadgeTone, IconName};
 use crate::copy;
 use crate::model::insights::day_label;
@@ -261,7 +261,6 @@ pub struct DependencyDetailLoad {
 pub struct DependencyLoad {
     pub generation: u64,
     pub head: String,
-    pub base: Option<String>,
     pub paths: Vec<String>,
 }
 
@@ -389,9 +388,45 @@ fn file_state(file: &DependencyFileSummary) -> (DependencyStatus, String) {
     (state, copy::dependency_summary_line(file.dependencies, file.advisories, clear))
 }
 
-fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
-    let (status, summary) = file_state(file);
-    DependencyRowView { path: file.path.clone(), status, summary }
+fn unavailable_status(reason: DependencyUnavailable) -> DependencyStatus {
+    let label = match reason {
+        DependencyUnavailable::Revision => copy::DEPENDENCY_LABEL_REVISION_MISSING,
+        DependencyUnavailable::Path | DependencyUnavailable::Repository => {
+            copy::DEPENDENCY_LABEL_ABSENT
+        }
+    };
+    let text = match reason {
+        DependencyUnavailable::Path => copy::DEPENDENCY_STATUS_PATH_UNAVAILABLE,
+        DependencyUnavailable::Repository => copy::DEPENDENCY_STATUS_REPOSITORY_UNAVAILABLE,
+        DependencyUnavailable::Revision => copy::DEPENDENCY_STATUS_REVISION_UNAVAILABLE,
+    };
+    short_status(text, label, BadgeTone::Neutral, IconName::GitBranch)
+}
+
+fn unreadable_manifest<'a>(
+    summary: &'a DependencyDiffSummary,
+    path: &str,
+) -> Option<&'a DependencyNotice> {
+    summary.notices.iter().find(|notice| {
+        matches!(notice, DependencyNotice::UnreadableManifest { manifest, .. } if manifest == path)
+    })
+}
+
+fn row_view(file: &DependencyFileSummary, summary: &DependencyDiffSummary) -> DependencyRowView {
+    let (status, line) = match (summary.unavailable, unreadable_manifest(summary, &file.path)) {
+        (Some(reason), _) => (unavailable_status(reason), unavailable_line(reason).to_owned()),
+        (None, Some(notice)) => (
+            short_status(
+                copy::DEPENDENCY_STATUS_MANIFEST_UNREADABLE,
+                copy::DEPENDENCY_LABEL_MANIFEST_UNREADABLE,
+                BadgeTone::Neutral,
+                IconName::FileMinus,
+            ),
+            copy::dependency_notice_line(notice),
+        ),
+        (None, None) => file_state(file),
+    };
+    DependencyRowView { path: file.path.clone(), status, summary: line }
 }
 
 fn release_text(releases: &ReleaseAvailability) -> String {
@@ -740,9 +775,9 @@ impl DependencyInsightsModel {
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
-        let (head, base) = self.scope.clone()?;
+        let head = self.scope.as_ref()?.0.clone();
         let (generation, paths) = self.begin_paths(changed)?;
-        Some(DependencyLoad { generation, head, base, paths })
+        Some(DependencyLoad { generation, head, paths })
     }
 
     pub fn begin_working(&mut self, changed: &[String]) -> Option<(u64, Vec<String>)> {
@@ -811,14 +846,33 @@ impl DependencyInsightsModel {
     }
 
     pub fn take_failure_report(&mut self) -> Option<Vec<String>> {
-        let lines = failure_lines(&self.summary.as_ref()?.insights)
-            .filter(|_| !self.summary_failure_reported)?;
+        let summary = self.summary.as_ref()?;
+        if self.summary_failure_reported {
+            return None;
+        }
+        let omitted: Vec<String> = summary
+            .notices
+            .iter()
+            .map(copy::dependency_notice_line)
+            .chain(summary.incomplete.map(|limit| limit_omission(limit).to_owned()))
+            .collect();
+        let lines = match failure_lines(&summary.insights) {
+            Some(mut lines) => {
+                lines.extend(omitted);
+                lines
+            }
+            None if omitted.is_empty() => return None,
+            None => omitted,
+        };
         self.summary_failure_reported = true;
         Some(lines)
     }
 
     pub fn changed_rows(&self) -> Vec<DependencyRowView> {
-        self.summary.iter().flat_map(|summary| summary.files.iter().map(row_view)).collect()
+        self.summary
+            .iter()
+            .flat_map(|summary| summary.files.iter().map(|file| row_view(file, summary)))
+            .collect()
     }
 
     pub fn detail_view(&self, selected: &str) -> Option<DependencyDetailView> {
@@ -1446,11 +1500,42 @@ fn inventory_row_view(
     }
 }
 
+pub fn read_notices(read: &DependencyInventoryRead) -> Vec<Notice> {
+    let (skipped, lockfile): (Vec<_>, Vec<_>) = read
+        .notices
+        .iter()
+        .partition(|notice| matches!(notice, DependencyNotice::UnreadableManifest { .. }));
+    let group = |summary: &str, notices: Vec<&DependencyNotice>| {
+        (!notices.is_empty()).then(|| {
+            Notice::warning(
+                summary,
+                notices.into_iter().map(copy::dependency_notice_line).collect(),
+            )
+        })
+    };
+    let omission = read_omission(read)
+        .map(|text| Notice::warning(copy::DEPENDENCY_OMISSION_NOTICE, vec![text.to_owned()]));
+    [
+        group(copy::DEPENDENCY_LOCKFILE_NOTICE, lockfile),
+        group(copy::DEPENDENCY_MANIFEST_NOTICE, skipped),
+        omission,
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 pub fn read_omission(read: &DependencyInventoryRead) -> Option<&'static str> {
     match read.incomplete {
-        Some(DependencyReadLimit::TreeListing) => Some(copy::DEPENDENCY_OMITTED_TREE_LISTING),
-        Some(DependencyReadLimit::Documents) => Some(copy::DEPENDENCY_OMITTED_DOCUMENTS),
+        Some(limit) => Some(limit_omission(limit)),
         None => read.inventory.truncated.then_some(copy::DEPENDENCY_OMITTED_PACKAGES),
+    }
+}
+
+fn limit_omission(limit: DependencyReadLimit) -> &'static str {
+    match limit {
+        DependencyReadLimit::TreeListing => copy::DEPENDENCY_OMITTED_TREE_LISTING,
+        DependencyReadLimit::Documents => copy::DEPENDENCY_OMITTED_DOCUMENTS,
     }
 }
 

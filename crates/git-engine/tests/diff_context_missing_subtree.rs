@@ -7,6 +7,7 @@ use git_engine::{get_diff, get_diff_context};
 use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{DiffContextRequest, DiffFile, DiffTarget};
+use test_support::stage;
 
 const NESTED_DIRECTORY: &str = "nested/deep";
 const EXISTING_FILE: &str = "nested/deep/existing.txt";
@@ -43,12 +44,6 @@ fn text(changed: bool) -> String {
             }
         })
         .collect()
-}
-
-fn stage(repo: &Repository, relative: &str) {
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(relative)).unwrap();
-    index.write().unwrap();
 }
 
 impl Fixture {

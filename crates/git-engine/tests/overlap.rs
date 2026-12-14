@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use git2::Repository;
+use test_support::stage;
 
 const FILE: &str = "tracked.txt";
 const BASE: &str = "one\ntwo\nthree\n";
@@ -8,12 +9,6 @@ const EDITED: &str = "one\nchanged\nthree\n";
 const RENAMED: &str = "renamed.txt";
 const RANGE_GAP: &str = "unchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\nunchanged\n";
 const INSERTED: &str = "new\none\ntwo\nthree\n";
-
-fn stage(repo: &Repository, path: &str) {
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-}
 
 #[test]
 fn committed_and_uncommitted_lines_are_unioned_in_base_coordinates() {

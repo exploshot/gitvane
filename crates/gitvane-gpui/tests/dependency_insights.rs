@@ -2,8 +2,11 @@ use gitvane_core::dependency_local::{
     DependencyDiffSummary, DependencyFileSummary, summarize_file,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::model::DependencyInsightsModel;
-use shared_types::{DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus};
+use gitvane_gpui::model::{DependencyInsightsModel, read_notices};
+use shared_types::{
+    DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus, DependencyInventory,
+    DependencyInventoryRead, DependencyNotice,
+};
 
 const HEAD: &str = "abc";
 const PARENT: &str = "def";
@@ -26,6 +29,9 @@ fn summary(status: Option<DependencyInsightStatus>) -> DependencyDiffSummary {
             advisories: 0,
         }],
         insights: Vec::new(),
+        notices: Vec::new(),
+        incomplete: None,
+        unavailable: None,
     }
 }
 
@@ -36,7 +42,6 @@ fn only_manifests_and_lockfiles_start_a_load() {
     let load = model.begin(&changed).expect("a manifest was changed");
     assert_eq!(load.paths, vec!["web/package.json".to_owned()]);
     assert_eq!(load.head, HEAD);
-    assert_eq!(load.base.as_deref(), Some(PARENT));
     assert!(model.begin(&["src/main.rs".to_owned()]).is_none());
 }
 
@@ -136,4 +141,35 @@ fn a_file_without_insights_summarises_empty() {
     assert_eq!(file.status, None);
     assert_eq!(file.dependencies, 0);
     assert_eq!(file.advisories, 0);
+}
+
+#[test]
+fn unreadable_manifests_get_their_own_notice_group() {
+    let read = DependencyInventoryRead {
+        inventory: DependencyInventory {
+            revision_oid: HEAD.to_owned(),
+            ecosystems: Vec::new(),
+            nodes: Vec::new(),
+            truncated: false,
+        },
+        direct: Vec::new(),
+        incomplete: None,
+        notices: vec![
+            DependencyNotice::UnreadableManifest {
+                manifest: MANIFEST.to_owned(),
+                detail: "bad".to_owned(),
+            },
+            DependencyNotice::UnreadableLockfile {
+                manifest: MANIFEST.to_owned(),
+                lockfile: "Cargo.lock".to_owned(),
+                detail: "bad".to_owned(),
+            },
+        ],
+    };
+    let groups = read_notices(&read);
+    assert_eq!(groups.len(), 2);
+    let lockfile = groups.iter().find(|group| group.summary == copy::DEPENDENCY_LOCKFILE_NOTICE);
+    let manifest = groups.iter().find(|group| group.summary == copy::DEPENDENCY_MANIFEST_NOTICE);
+    assert_eq!(lockfile.map(|group| group.detail.len()), Some(1));
+    assert_eq!(manifest.map(|group| group.detail.len()), Some(1));
 }

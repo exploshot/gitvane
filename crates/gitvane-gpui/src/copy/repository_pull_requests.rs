@@ -14,7 +14,6 @@ pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull 
 pub const REPO_PR_NUMBER_INVALID: &str = "provider returned a non-positive pull request number";
 pub const REPO_PR_SYNC: &str = "Sync";
 pub const REPO_PR_STALE_REMOTE_CODE: &str = "stale-remote";
-pub const REPO_PR_TRUNCATED_CODE: &str = "truncated";
 pub const REPO_PR_AMBIGUOUS: &str = "Multiple provider repositories match this checkout";
 pub const REPO_PR_AMBIGUOUS_PREFIX: &str = "Candidate repositories: ";
 pub const REPO_PR_AMBIGUOUS_SEPARATOR: &str = ", ";
@@ -39,6 +38,7 @@ pub const REPO_PR_NOT_LINKED_UNVERIFIED: &str =
     "This repository is not visible to the connected account.";
 pub const REPO_PR_NOT_LINKED_SIGN_IN: &str =
     "Sign in again to the provider account for this repository to see its pull requests.";
+pub const REPO_PR_NOT_LINKED_CREDENTIAL_STORE: &str = "The system credential store is unavailable. Unlock it or restart it to see this repository’s pull requests.";
 pub const REPO_PR_LOAD_FAILED: &str = "Could not load repository pull requests";
 pub const REPO_PR_SYNC_FAILED: &str = "Could not sync repository pull requests";
 pub const REPO_PR_CI_FAILED: &str = "Could not load CI trends";
@@ -82,6 +82,7 @@ pub const REPO_PR_LOCAL_CREATE: &str = "Create local pull request";
 pub const REPO_PR_LOCAL_CREATE_FAILED: &str = "The local pull request could not be created";
 pub const JOB_CREATING_LOCAL_PR: &str = "Creating local pull request";
 pub const REPO_PR_LOCAL_INCOMPLETE: &str = "Base, head and title are all required";
+pub const REPO_PR_LOCAL_TITLE_TOO_LONG: &str = "The title is too long";
 pub const REPO_PR_LOCAL_SAME_BRANCH: &str = "Base and head must differ";
 pub const REPO_PR_LOCAL_BUSY: &str = "The local pull request reference is busy; try again";
 pub const REPO_PR_LOCAL_EXISTS: &str = "A local pull request with this id already exists";
@@ -116,10 +117,14 @@ pub const PR_QUERY_DESC_SORT: &str = "Sort order";
 pub const REPO_PR_STATE_OPEN: &str = "Open";
 pub const REPO_PR_STATE_CLOSED: &str = "Closed";
 pub const REPO_PR_STATE_MERGED: &str = "Merged";
+pub const REPO_PR_STATE_ALL: &str = "All";
+pub const REPO_PR_EMPTY_ALL: &str =
+    "No pull requests are cached. Sync this repository to load them.";
 pub const REPO_PR_STATE_LOCKED: &str = "Locked";
 pub const REPO_PR_NO_MATCH: &str = "No pull requests match";
 pub const REPO_PR_CLEAR_FILTERS: &str = "Clear filters";
 pub const REPO_PR_SHOW_OPEN_ONLY: &str = "Show open only";
+pub const REPO_PR_SHOW_ALL_STATES: &str = "Show all states";
 pub const REPO_PR_COUNT_PARTIAL_SUFFIX: &str = "+";
 pub const REPO_PR_VIEWER_UNAVAILABLE: &str =
     "Could not read provider accounts; review filters are unavailable";
@@ -273,13 +278,7 @@ pub const REPO_PR_SCOPE_CUSTOM: &str = "Custom";
 pub const PR_VIEW_REMOVE: &str = "\u{d7}";
 pub const PR_VIEW_REFUSED_PREFIX: &str = "A saved view cannot hold this qualifier: ";
 pub const PR_VIEW_EMPTY_QUERY: &str = "Enter a filter before saving a view.";
-pub const PR_VIEW_NOT_SHOWN_PREFIX: &str = "Saved views not shown in this list: ";
-pub const PR_VIEW_NOT_SHOWN_SEPARATOR: &str = ", ";
 
 pub fn pr_view_refused(qualifier: &str) -> String {
     format!("{PR_VIEW_REFUSED_PREFIX}{qualifier}")
-}
-
-pub fn pr_views_not_shown(names: &[String]) -> String {
-    format!("{PR_VIEW_NOT_SHOWN_PREFIX}{}", names.join(PR_VIEW_NOT_SHOWN_SEPARATOR))
 }

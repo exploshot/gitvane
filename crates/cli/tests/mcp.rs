@@ -396,6 +396,7 @@ fn mcp_hides_pr_browser_commands() {
         "pr.rerun-checks",
         "pr.rerun-job",
         "pr.request-reviewers",
+        "pr.remove-reviewers",
         "pr.labels",
         "pr.checkout",
     ] {
@@ -2097,6 +2098,7 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "pr.rerun-checks",
         "pr.rerun-job",
         "pr.request-reviewers",
+        "pr.remove-reviewers",
         "pr.labels",
         "pr.checkout",
     ] {
@@ -3193,11 +3195,13 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.rerun-checks",
         "pr.rerun-job",
         "pr.request-reviewers",
+        "pr.remove-reviewers",
         "pr.labels",
         "pr.checkout",
-        "pr.pin",
-        "pr.unpin",
-        "pr.snapshot-sync",
+        "pr.cache.pin",
+        "pr.cache.unpin",
+        "pr.cache.evict",
+        "pr.cache.sync",
         "pr.outbox-flush",
         "pr.outbox-retry",
         "pr.outbox-discard",
@@ -3275,6 +3279,8 @@ fn initialize_and_list_match_the_clap_tree() {
     for name in expected {
         assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
     }
+    let list_sync = actual.iter().find(|tool| tool["name"] == "pr.sync").unwrap();
+    assert!(list_sync["inputSchema"]["properties"]["number"].is_null());
     for advertised in [
         "repo.identity",
         "repo.state",

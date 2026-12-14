@@ -31,10 +31,10 @@ use crate::model::{
     LocalPullRequestGroup, ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
     RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
-    RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory, ShellNavigation,
-    ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag, TabEntry, TabKey,
-    TabModel, TabRect, TabStatus, TaskBase, not_linked_line, palette_entries, repository_display,
-    shell_entries, unavailable_line, unavailable_reason,
+    ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory,
+    ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag,
+    TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, not_linked_line, palette_entries,
+    repository_display, shell_entries, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -50,13 +50,14 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewFit, ReviewMarkRead,
-    ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
+    PullRepository, PushRepository, RefreshRepositories, ReviewApprove, ReviewComment, ReviewFit,
+    ReviewMarkRead, ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
     ReviewPreviousCheckError, ReviewPreviousFile, ReviewPreviousStack, ReviewPreviousThread,
-    ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles, ReviewToggleCheckWrap,
-    ReviewToggleNode, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
-    StageSelected, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut,
-    ZoomReset, rebind_keys,
+    ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
+    ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ShortcutRegistry, ShowAgents,
+    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
+    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -81,7 +82,9 @@ use shared_types::{
     CommitMoveDirection, RepositoryUnavailableReason, WorkspaceSession, WorkspaceTab,
 };
 use store::{SqlStore, get_workspace_session, put_workspace_session};
+use tokio::sync::broadcast;
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
+use workspace_runtime::pull_request_sync_coordinator::{ProviderState, SaasState, SyncEvent};
 use workspace_runtime::recent_repositories::{RemoteRecentTarget, remote_recent_target};
 
 const DASHBOARD_TABS: usize = 1;
@@ -424,8 +427,60 @@ impl AppShell {
         if let Some(remote) = runtime.remote() {
             self.watch_remote_health(remote.subscribe_repository_events(), cx);
         }
+        if let Some(events) = runtime.subscribe_sync_events() {
+            self.watch_sync_faults(events, runtime.clone(), cx);
+        }
         self.repository_runtime = Some(runtime);
         self
+    }
+
+    fn watch_sync_faults(
+        &self,
+        mut events: broadcast::Receiver<SyncEvent>,
+        runtime: RepositoryRuntime,
+        cx: &mut Context<Self>,
+    ) {
+        let messages = self.messages.clone();
+        cx.spawn(async move |_this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                let mut batch = SyncBatch::default();
+                match events.recv().await {
+                    Ok(event) => batch.push(event),
+                    Err(broadcast::error::RecvError::Lagged(missed)) => batch.missed += missed,
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+                let closed = loop {
+                    match events.try_recv() {
+                        Ok(event) => batch.push(event),
+                        Err(broadcast::error::TryRecvError::Lagged(missed)) => {
+                            batch.missed += missed
+                        }
+                        Err(broadcast::error::TryRecvError::Empty) => break false,
+                        Err(broadcast::error::TryRecvError::Closed) => break true,
+                    }
+                };
+                if batch.missed > 0 {
+                    match runtime.sync_state_events() {
+                        Ok(current) => {
+                            batch.states.clear();
+                            for event in current {
+                                batch.push(event);
+                            }
+                        }
+                        Err(error) => {
+                            messages.update(cx, |messages, cx| {
+                                messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx)
+                            });
+                        }
+                    }
+                }
+                announce_sync_batch(&messages, batch, cx);
+                if closed {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     fn watch_remote_health(&self, repository_events: RepositoryEvents, cx: &mut Context<Self>) {
@@ -583,6 +638,15 @@ impl AppShell {
 
     fn open_repository_views(&self) -> Vec<Entity<RepositoryView>> {
         self.tabs.tabs().iter().filter_map(OpenRepository::view).cloned().collect()
+    }
+
+    fn refresh_offline_marks(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.refresh_offline_marks(cx));
+        }
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, |panel, cx| panel.refresh_offline_marks(cx));
+        }
     }
 
     fn reload_pull_request_lists(&self, repository: &ProviderRepository, cx: &mut Context<Self>) {
@@ -752,12 +816,14 @@ impl AppShell {
             }
             ReviewEvent::OpenRepository => this.open_repository_picker(cx),
             ReviewEvent::OpenReview(target) => this.open_review(target.clone(), cx),
+            ReviewEvent::StepReview(target) => this.step_review(&key, target.clone(), cx),
             ReviewEvent::OpenPreview { common, number } => {
                 this.preview_review(common.clone(), *number, review.clone(), cx)
             }
             ReviewEvent::PullRequestsResynced(repository) => {
                 this.reload_pull_request_lists(repository, cx)
             }
+            ReviewEvent::OfflineStateChanged => this.refresh_offline_marks(cx),
         })
         .detach();
         if let Err(error) = self.push_tab(TabBody::Review { key: review, view }, label) {
@@ -765,6 +831,23 @@ impl AppShell {
         }
         self.select_page(ShellPage::Workspace, cx);
         self.tab_changed(cx);
+    }
+
+    fn step_review(&mut self, from: &TabKey, target: ReviewTarget, cx: &mut Context<Self>) {
+        let next = TabKey::Review(target.key());
+        let slot = self.tabs.index_of(from).filter(|_| self.tabs.index_of(&next).is_none());
+        self.open_review(target, cx);
+        let Some(opened) = self.tabs.index_of(&next) else {
+            self.review_origins.remove(&next);
+            return;
+        };
+        if let Some(slot) = slot {
+            self.tabs.move_tab(opened, slot);
+        }
+        if let Some(origin) = self.review_origins.remove(from) {
+            self.review_origins.insert(next, origin);
+        }
+        self.close_tab_for(from, cx);
     }
 
     fn preview_review(
@@ -1399,6 +1482,20 @@ impl AppShell {
             window.focus(&this.root_focus, cx);
         });
         self.window_observers = Some((resized, deactivated, focus_lost));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::REPO_PR_AUTO_SYNC_INTERVAL).await;
+                let Some(shell) = this.upgrade() else {
+                    return;
+                };
+                shell.update(cx, |shell, cx| {
+                    if let Some(view) = shell.shown_repository_view().cloned() {
+                        view.update(cx, |view, cx| view.sync_pull_requests_quietly(cx));
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn tab_pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -2483,6 +2580,7 @@ impl Render for AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .key_context(TEXT_FIELD_CONTEXT)
                     .track_focus(footer.shortcuts_focus())
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.footer.update(cx, |footer, cx| footer.shortcuts_key(event, window, cx))
@@ -2566,6 +2664,7 @@ impl Render for AppShell {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == KEY_ESCAPE {
                     this.cancel_tab_drag(cx);
+                    this.review_or(ReviewAction::SetVerdictMenu(false), cx, |_, _| {});
                     if this.close_chrome_menus() {
                         cx.notify();
                     }
@@ -2659,6 +2758,22 @@ impl Render for AppShell {
             .on_action(Self::review_listener::<ReviewToggleNode>(ReviewAction::ToggleNode, cx))
             .on_action(Self::review_listener::<ReviewFit>(ReviewAction::Fit, cx))
             .on_action(Self::review_listener::<ReviewMarkRead>(ReviewAction::MarkRead, cx))
+            .on_action(Self::review_listener::<ReviewApprove>(
+                ReviewAction::OpenSubmit(ReviewVerdict::Approve),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewRequestChanges>(
+                ReviewAction::OpenSubmit(ReviewVerdict::RequestChanges),
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewComment>(
+                ReviewAction::OpenConversationComment,
+                cx,
+            ))
+            .on_action(Self::review_listener::<ReviewSubmit>(
+                ReviewAction::SetVerdictMenu(true),
+                cx,
+            ))
             .on_action(Self::review_listener::<ReviewNextCheckError>(
                 ReviewAction::NextCheckLogError,
                 cx,
@@ -2811,5 +2926,62 @@ impl AppShell {
 
     pub fn qa_open_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
         self.select_page(page, cx);
+    }
+}
+
+fn provider_state_notice(state: ProviderState) -> Option<&'static str> {
+    match state {
+        ProviderState::Ok => None,
+        ProviderState::RateLimited => Some(copy::REVIEW_SYNC_RATE_LIMITED),
+        ProviderState::Offline => Some(copy::REVIEW_SYNC_OFFLINE),
+    }
+}
+
+fn saas_state_notice(state: SaasState) -> Option<&'static str> {
+    match state {
+        SaasState::Ok => None,
+        SaasState::Down => Some(copy::REVIEW_SYNC_SAAS_DOWN),
+        SaasState::Disabled => Some(copy::REVIEW_SYNC_SAAS_DISABLED),
+    }
+}
+
+#[derive(Default)]
+struct SyncBatch {
+    faults: Vec<String>,
+    item_failures: Vec<(String, Arc<Error>)>,
+    states: Vec<&'static str>,
+    missed: u64,
+}
+
+impl SyncBatch {
+    fn push(&mut self, event: SyncEvent) {
+        match event {
+            SyncEvent::Fault { reason } => self.faults.push(reason),
+            SyncEvent::ListItemFailed { key, error } => {
+                self.item_failures.push((copy::review_list_item_name(key.number), error))
+            }
+            SyncEvent::ProviderState(state) => self.states.extend(provider_state_notice(state)),
+            SyncEvent::SaasState(state) => self.states.extend(saas_state_notice(state)),
+            _ => {}
+        }
+    }
+}
+
+fn announce_sync_batch(messages: &Entity<MessageCentre>, batch: SyncBatch, cx: &mut AsyncApp) {
+    let SyncBatch { faults, item_failures, states, missed } = batch;
+    messages.update(cx, |messages, cx| {
+        if missed > 0 {
+            messages.push_warning(copy::review_sync_notices_missed(missed), cx);
+        }
+        for reason in faults {
+            let error = Error::Validation { reason };
+            messages.push_error(copy::REVIEW_SYNC_FAULT, &error, cx);
+        }
+        let failures: Vec<(&str, &Error)> =
+            item_failures.iter().map(|(name, error)| (name.as_str(), &**error)).collect();
+        messages.push_batch_errors(copy::REVIEW_LIST_SYNC_FAILED, &failures, cx);
+    });
+    for notice in states {
+        messages.update(cx, |messages, cx| messages.push_warning(notice, cx));
     }
 }

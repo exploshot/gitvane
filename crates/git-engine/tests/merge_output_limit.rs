@@ -1,6 +1,7 @@
 use git2::{Repository, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use test_support::commit_file_at;
 
 const BRANCH: &str = "oversized-driver";
 const OUTPUT_LINES: usize = 300;
@@ -56,20 +57,4 @@ fn merge_driver_stderr_is_capped() {
             limit: EXPECTED_MERGE_OUTPUT_LIMIT_BYTES
         })
     ));
-}
-
-fn commit_file_at(repo: &Repository, path: &str, content: &str) {
-    let workdir = repo.workdir().unwrap();
-    std::fs::write(workdir.join(path), content).unwrap();
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
-    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
-    let signature = git2::Signature::now("merge fixture", "merge@example.invalid").unwrap();
-    let parents = match repo.head() {
-        Ok(head) => vec![head.peel_to_commit().unwrap()],
-        Err(_) => Vec::new(),
-    };
-    let parent_refs = parents.iter().collect::<Vec<_>>();
-    repo.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &parent_refs).unwrap();
 }

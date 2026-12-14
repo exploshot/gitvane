@@ -1,8 +1,9 @@
 use crate::common;
 
 use std::path::Path;
+use test_support::{TEST_AUTHOR_EMAIL, TEST_AUTHOR_NAME, signature};
 
-use git2::{Repository, Signature, WorktreeAddOptions};
+use git2::{Repository, WorktreeAddOptions};
 
 use common::bare_remote::{BareRemoteFixture, MAIN_REF, TRACKED_FILE};
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
@@ -12,10 +13,6 @@ use shared_types::{PullPolicy, PullRequest};
 const FEATURE_BRANCH: &str = "feature";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const MAIN_ROOT_COUNT: usize = 2;
-
-fn signature() -> Signature<'static> {
-    Signature::now("Test Author", "author@example.test").expect("signature must be constructible")
-}
 
 fn init_repo(root: &Path) -> Repository {
     std::fs::create_dir_all(root).expect("scratch dir must be creatable");
@@ -27,8 +24,15 @@ fn init_repo(root: &Path) -> Repository {
     let tree_oid = index.write_tree().expect("tree must be writable from index");
     {
         let tree = repo.find_tree(tree_oid).expect("written tree must be findable");
-        repo.commit(Some("HEAD"), &signature(), &signature(), "initial commit", &tree, &[])
-            .expect("initial commit must succeed");
+        repo.commit(
+            Some("HEAD"),
+            &signature(TEST_AUTHOR_NAME, TEST_AUTHOR_EMAIL),
+            &signature(TEST_AUTHOR_NAME, TEST_AUTHOR_EMAIL),
+            "initial commit",
+            &tree,
+            &[],
+        )
+        .expect("initial commit must succeed");
     }
     repo
 }

@@ -11,13 +11,19 @@ use providers::contract::{
     dto as domain, identity,
     inbox::{PullRequestInboxCursor, PullRequestInboxPage},
     sync::{MAX_SYNC_CURSOR_HISTORY, PullRequestSyncCursor, PullRequestSyncPage, SyncPageBudget},
-    time::{Clock, Timestamp},
+    time::{Clock, SystemClock, Timestamp},
 };
-use providers::github::GithubAdapter;
+use providers::github::{GithubAdapter, GithubCheckRunPage};
 use providers::github_account_emails::EmailLoginsOutcome;
-use providers::github_conversation::GithubConversation;
-use providers::github_mutations::{MinimizeClassifier, MutatedNode, ReactionContent};
-use providers::github_review_comment::{GithubCommentDetail, GithubThreadDetail};
+use providers::github_conversation::{
+    GithubConversation, GithubConversationChange, GithubConversationDelta,
+};
+use providers::github_mutations::{
+    MinimizeClassifier, MutatedNode, ReactionContent, ReviewThreadDraft,
+};
+use providers::github_review_comment::{
+    GithubCommentDetail, GithubReviewThread, GithubThreadDetail,
+};
 use providers::gitlab::{GitlabAdapter, GitlabCachedChangeSize, GitlabChangeSize, GitlabDraftNote};
 use providers::oauth::config::OAuthClientConfig;
 use providers::oauth::secret::OAuthCredentialStore;
@@ -45,7 +51,7 @@ use shared_types::provider::{
     ProviderPullRequestActionReceipt, ProviderReactRequest, ProviderReaction, ProviderReplyRequest,
     ProviderRepository, ProviderResolveThreadRequest, ProviderReviewAction, ProviderReviewComment,
     ProviderReviewReceipt, ProviderStartPendingRequest, ProviderSubmitPendingRequest,
-    ProviderTokenKind,
+    ProviderThreadAnchor, ProviderTokenKind,
 };
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -59,9 +65,9 @@ use crate::pull_request_teams::{TeamMembershipSource, refresh_viewer_teams};
 use crate::pull_requests::sync_pull_requests_impl;
 use crate::review_drafts::ConnectedAccountIdentity;
 
-const THREADS_SINCE_FIELD: &str = "threads since";
-const GITHUB_CONVERSATION_UNVALIDATED: &str =
-    "GitHub review threads carry no conditional validator";
+const CHECK_VALIDATOR_MALFORMED: &str = "check validator is not a runs and statuses pair";
+const UNCONDITIONAL_NOT_MODIFIED: &str = "unconditional request answered not modified";
+const CHECK_VALIDATOR_DELIMITER: char = '\n';
 const GITHUB_CONVERSATION_SINGLE_PAGE: &str =
     "GitHub conversations load as one page; no further page exists";
 const GITHUB_REVIEW_SUMMARY_UNDATED: &str = "GitHub review summary has no submission time";
@@ -104,6 +110,8 @@ const CONFIRMED_MARK_READY_DETAIL: &str = "The provider confirmed the pull reque
 const CONFIRMED_RERUN_DETAIL: &str = "The provider confirmed the failed checks were rerun";
 const CONFIRMED_RERUN_JOB_DETAIL: &str = "The provider confirmed the job was rerun";
 const CONFIRMED_REVIEWERS_DETAIL: &str = "The provider confirmed the requested reviewers";
+const CONFIRMED_REVIEWERS_REMOVED_DETAIL: &str =
+    "The provider confirmed the reviewers were removed";
 const CONFIRMED_LABELS_DETAIL: &str = "The provider confirmed the labels";
 const GITLAB_REVIEW_PATH_MISSING: &str = "Review comment path is absent from the GitLab diff";
 const GITLAB_REVIEW_PATH_DUPLICATE: &str = "GitLab diff repeats a review comment path";
@@ -133,6 +141,11 @@ fn invalid(reason: &str) -> Error {
 pub struct VerifiedConnection {
     pub version: ServerVersion,
     pub compatibility: Option<ProviderCompatibility>,
+}
+
+pub struct ProviderCheckPages {
+    pub runs: ProviderCheckPage,
+    pub statuses: ProviderCheckPage,
 }
 
 pub enum Adapter {
@@ -606,29 +619,6 @@ impl Adapter {
         })
     }
 
-    pub async fn files_if_changed(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-        cursor: PageCursor,
-        validator: Option<&str>,
-    ) -> Result<ConditionalFetch<ProviderFilePage>, Error> {
-        let fetched = match self {
-            Self::GitHub(adapter) => {
-                adapter.changed_files_if_changed(repository, number, cursor, validator).await?
-            }
-            Self::GitLab(adapter) => {
-                adapter.changed_files_if_changed(repository, number, cursor, validator).await?
-            }
-        };
-        fetched.try_map(|page| {
-            Ok(ProviderFilePage {
-                items: page.items.into_iter().map(file_dto).collect(),
-                next_cursor: page.next.map(|url| url.to_string()),
-            })
-        })
-    }
-
     pub async fn comments(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -648,24 +638,79 @@ impl Adapter {
         repository: &identity::RepositoryIdentity,
         number: u64,
         cursor: PageCursor,
-        since: Option<&str>,
+        since: Option<i64>,
         validator: Option<&str>,
     ) -> Result<ConditionalFetch<ProviderCommentPage>, Error> {
-        let since = since.map(|raw| Timestamp::parse(raw, THREADS_SINCE_FIELD)).transpose()?;
+        let since = since.map(Timestamp::from_epoch_seconds).transpose()?;
         match self {
             Self::GitHub(adapter) => {
-                if validator.is_some() {
-                    return Err(Error::Validation {
-                        reason: GITHUB_CONVERSATION_UNVALIDATED.to_owned(),
-                    });
-                }
-                let value = github_comment_page(adapter, repository, number, cursor).await?;
-                Ok(ConditionalFetch::Fresh { value, validator: None })
+                github_comment_delta(adapter, repository, number, cursor, since.as_ref()).await
             }
             Self::GitLab(adapter) => adapter
-                .discussions_if_changed(repository, number, cursor, since.as_ref(), validator)
+                .discussions_since(repository, number, cursor, since.as_ref(), validator)
                 .await?
                 .try_map(gitlab_comment_page),
+        }
+    }
+
+    pub async fn checks_if_changed(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        request: &domain::ChangeRequest,
+        validator: Option<&str>,
+    ) -> Result<ConditionalFetch<ProviderCheckPages>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                let source = source_repository(self.scope(), repository, request)?;
+                let (runs_tag, statuses_tag) = split_check_validator(validator)?;
+                let runs =
+                    adapter.check_runs_if_changed(&source, &request.head_oid, runs_tag).await?;
+                let statuses = adapter
+                    .commit_statuses_if_changed(&source, &request.head_oid, statuses_tag)
+                    .await?;
+                if let (
+                    ConditionalFetch::NotModified { server_at: runs_at },
+                    ConditionalFetch::NotModified { server_at: statuses_at },
+                ) = (&runs, &statuses)
+                {
+                    return Ok(ConditionalFetch::NotModified {
+                        server_at: runs_at.iter().chain(statuses_at).copied().max(),
+                    });
+                }
+                let (runs, runs_tag, runs_at) = match runs {
+                    ConditionalFetch::Fresh { value, validator, server_at } => {
+                        (value, validator, server_at)
+                    }
+                    ConditionalFetch::NotModified { .. } => {
+                        fresh_check_runs(adapter, &source, &request.head_oid).await?
+                    }
+                };
+                let (statuses, statuses_tag, statuses_at) = match statuses {
+                    ConditionalFetch::Fresh { value, validator, server_at } => {
+                        (value, validator, server_at)
+                    }
+                    ConditionalFetch::NotModified { .. } => {
+                        fresh_commit_statuses(adapter, &source, &request.head_oid).await?
+                    }
+                };
+                Ok(ConditionalFetch::Fresh {
+                    value: ProviderCheckPages {
+                        runs: check_page(runs.page, runs.errors),
+                        statuses: check_page(statuses, Vec::new()),
+                    },
+                    validator: join_check_validator(runs_tag, statuses_tag),
+                    server_at: runs_at.into_iter().chain(statuses_at).max(),
+                })
+            }
+            Self::GitLab(_) => {
+                let runs = self.checks(repository, request, PageCursor::First, false).await?;
+                let statuses = self.checks(repository, request, PageCursor::First, true).await?;
+                Ok(ConditionalFetch::Fresh {
+                    value: ProviderCheckPages { runs, statuses },
+                    validator: None,
+                    server_at: Some(SystemClock.unix_seconds()?),
+                })
+            }
         }
     }
 
@@ -705,17 +750,7 @@ impl Adapter {
                 }
             }
         };
-        Ok(ProviderCheckPage {
-            items: page.items.into_iter().map(check_dto).collect(),
-            next_cursor: page.next.map(|url| url.to_string()),
-            diagnostics: errors
-                .into_iter()
-                .map(|(run_id, error)| ProviderCheckDiagnostic {
-                    run_id,
-                    message: error.to_string(),
-                })
-                .collect(),
-        })
+        Ok(check_page(page, errors))
     }
 
     pub async fn change_request_commit_oids(
@@ -828,6 +863,7 @@ fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
         deletions: value.deletions,
         binary: value.binary,
         patch: value.patch,
+        blob_oid: value.blob_oid,
     }
 }
 
@@ -1127,6 +1163,75 @@ pub struct ReviewSubmission {
     pub comments: Vec<domain::DraftComment>,
 }
 
+fn pending_review_holds(
+    threads: &[GithubReviewThread],
+    review_id: &str,
+    draft: &domain::DraftComment,
+) -> bool {
+    threads.iter().flat_map(|thread| &thread.comments).any(|held| {
+        held.detail.review_id.as_deref() == Some(review_id)
+            && held.comment.body == draft.body
+            && held.detail.start_line == draft.start_line
+            && held.comment.anchor.as_ref().is_some_and(|anchor| {
+                anchor.path == draft.path
+                    && anchor.side == draft.side
+                    && anchor.line == Some(draft.line)
+            })
+    })
+}
+
+async fn submit_viewer_pending_review(
+    adapter: &GithubAdapter,
+    repository: &identity::RepositoryIdentity,
+    submission: ReviewSubmission,
+    pending: ProviderPendingReview,
+    threads: &[GithubReviewThread],
+) -> Result<ProviderReviewReceipt, Error> {
+    let ReviewSubmission { number, expected_head, verdict, body, comments, .. } = submission;
+    if pending.commit_oid != expected_head {
+        return Err(invalid(PENDING_REVIEW_HEAD_MISMATCH));
+    }
+    for comment in &comments {
+        if pending_review_holds(threads, &pending.review_id, comment) {
+            continue;
+        }
+        let side = diff_side_dto(comment.side);
+        let anchor = ProviderThreadAnchor::Line {
+            side,
+            line: comment.line,
+            start_line: comment.start_line,
+            start_side: comment.start_line.map(|_| side),
+        };
+        let outcome = adapter
+            .create_review_thread(
+                repository,
+                number,
+                &expected_head,
+                ReviewThreadDraft { path: &comment.path, anchor: &anchor, body: &comment.body },
+                Some(&pending.review_id),
+            )
+            .await?;
+        if matches!(outcome, domain::WriteOutcome::Uncertain { .. }) {
+            return Ok(receipt(outcome, CONFIRMED_COMMENT_DETAIL, |node| node.id));
+        }
+    }
+    let body = Some(body.as_str()).filter(|body| !body.trim().is_empty());
+    Ok(receipt(
+        adapter
+            .submit_pending_review(
+                repository,
+                number,
+                &expected_head,
+                &pending.review_id,
+                verdict,
+                body,
+            )
+            .await?,
+        CONFIRMED_REVIEW_DETAIL,
+        |node| node.id,
+    ))
+}
+
 pub async fn submit_review(
     adapter: &Adapter,
     can_review: bool,
@@ -1140,23 +1245,46 @@ pub async fn submit_review(
     }
     let repository = repository_identity(adapter.scope(), repository)?;
     match adapter {
-        Adapter::GitHub(adapter) => Ok(receipt(
-            adapter
-                .submit_review(
-                    &repository,
-                    number,
-                    &expected_head,
-                    domain::ReviewDraft {
-                        body,
-                        verdict,
-                        commit_oid: Some(expected_head.clone()),
-                        comments,
-                    },
-                )
-                .await?,
-            CONFIRMED_REVIEW_DETAIL,
-            |review| review.id,
-        )),
+        Adapter::GitHub(adapter) => {
+            let GithubConversation { threads, pending_review, .. } =
+                adapter.conversation(&repository, number).await?;
+            match pending_review {
+                Some(pending) => {
+                    submit_viewer_pending_review(
+                        adapter,
+                        &repository,
+                        ReviewSubmission {
+                            number,
+                            expected_head,
+                            expected_base,
+                            verdict,
+                            body,
+                            comments,
+                        },
+                        pending_review_dto(pending)?,
+                        &threads,
+                    )
+                    .await
+                }
+                None => Ok(receipt(
+                    adapter
+                        .submit_review(
+                            &repository,
+                            number,
+                            &expected_head,
+                            domain::ReviewDraft {
+                                body,
+                                verdict,
+                                commit_oid: Some(expected_head.clone()),
+                                comments,
+                            },
+                        )
+                        .await?,
+                    CONFIRMED_REVIEW_DETAIL,
+                    |review| review.id,
+                )),
+            }
+        }
         Adapter::GitLab(adapter) => {
             match verdict {
                 domain::ReviewVerdict::Commented => {}
@@ -1441,9 +1569,12 @@ pub async fn write_review_comment(
                     &repository,
                     request.number,
                     &request.expected_head,
-                    &request.path,
-                    &request.anchor,
-                    &request.body,
+                    ReviewThreadDraft {
+                        path: &request.path,
+                        anchor: &request.anchor,
+                        body: &request.body,
+                    },
+                    None,
                 )
                 .await?
         }
@@ -1551,6 +1682,7 @@ fn action_confirmed_detail(action: &ProviderPullRequestAction) -> &'static str {
         ProviderPullRequestAction::RerunFailedChecks => CONFIRMED_RERUN_DETAIL,
         ProviderPullRequestAction::RerunJob { .. } => CONFIRMED_RERUN_JOB_DETAIL,
         ProviderPullRequestAction::RequestReviewers { .. } => CONFIRMED_REVIEWERS_DETAIL,
+        ProviderPullRequestAction::RemoveReviewers { .. } => CONFIRMED_REVIEWERS_REMOVED_DETAIL,
         ProviderPullRequestAction::SetLabels { .. } => CONFIRMED_LABELS_DETAIL,
     }
 }
@@ -2514,13 +2646,103 @@ async fn github_comment_page(
     if cursor != PageCursor::First {
         return Err(Error::Validation { reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned() });
     }
-    let mut conversation = adapter.conversation(repository, number).await?;
+    github_page(adapter.conversation(repository, number).await?)
+}
+
+fn github_page(mut conversation: GithubConversation) -> Result<ProviderCommentPage, Error> {
     let pending_review = conversation.pending_review.take().map(pending_review_dto);
     Ok(ProviderCommentPage {
         items: conversation_dtos(conversation)?,
         pending_review: pending_review.transpose()?,
         next_cursor: None,
     })
+}
+
+async fn github_comment_delta(
+    adapter: &GithubAdapter,
+    repository: &identity::RepositoryIdentity,
+    number: u64,
+    cursor: PageCursor,
+    since: Option<&Timestamp>,
+) -> Result<ConditionalFetch<ProviderCommentPage>, Error> {
+    if cursor != PageCursor::First {
+        return Err(Error::Validation { reason: GITHUB_CONVERSATION_SINGLE_PAGE.to_owned() });
+    }
+    match adapter.conversation_since(repository, number, since).await? {
+        GithubConversationChange::Unchanged { server_at } => {
+            Ok(ConditionalFetch::NotModified { server_at: Some(server_at) })
+        }
+        GithubConversationChange::Changed(delta) => {
+            let GithubConversationDelta { conversation, server_at } = *delta;
+            Ok(ConditionalFetch::Fresh {
+                value: github_page(conversation)?,
+                validator: None,
+                server_at: Some(server_at),
+            })
+        }
+    }
+}
+
+fn check_page(page: Page<domain::CheckRun>, errors: Vec<(String, Error)>) -> ProviderCheckPage {
+    ProviderCheckPage {
+        items: page.items.into_iter().map(check_dto).collect(),
+        next_cursor: page.next.map(|url| url.to_string()),
+        diagnostics: errors
+            .into_iter()
+            .map(|(run_id, error)| ProviderCheckDiagnostic { run_id, message: error.to_string() })
+            .collect(),
+    }
+}
+
+fn split_check_validator(validator: Option<&str>) -> Result<(Option<&str>, Option<&str>), Error> {
+    let Some(validator) = validator else {
+        return Ok((None, None));
+    };
+    match validator.split_once(CHECK_VALIDATOR_DELIMITER) {
+        Some((runs, statuses)) if !runs.is_empty() && !statuses.is_empty() => {
+            Ok((Some(runs), Some(statuses)))
+        }
+        _ => Err(Error::Validation { reason: CHECK_VALIDATOR_MALFORMED.to_owned() }),
+    }
+}
+
+fn join_check_validator(runs: Option<String>, statuses: Option<String>) -> Option<String> {
+    match (runs, statuses) {
+        (Some(runs), Some(statuses)) => {
+            Some(format!("{runs}{CHECK_VALIDATOR_DELIMITER}{statuses}"))
+        }
+        _ => None,
+    }
+}
+
+async fn fresh_check_runs(
+    adapter: &GithubAdapter,
+    source: &identity::RepositoryIdentity,
+    head_oid: &str,
+) -> Result<(GithubCheckRunPage, Option<String>, Option<i64>), Error> {
+    match adapter.check_runs_if_changed(source, head_oid, None).await? {
+        ConditionalFetch::Fresh { value, validator, server_at } => {
+            Ok((value, validator, server_at))
+        }
+        ConditionalFetch::NotModified { .. } => {
+            Err(Error::Validation { reason: UNCONDITIONAL_NOT_MODIFIED.to_owned() })
+        }
+    }
+}
+
+async fn fresh_commit_statuses(
+    adapter: &GithubAdapter,
+    source: &identity::RepositoryIdentity,
+    head_oid: &str,
+) -> Result<(Page<domain::CheckRun>, Option<String>, Option<i64>), Error> {
+    match adapter.commit_statuses_if_changed(source, head_oid, None).await? {
+        ConditionalFetch::Fresh { value, validator, server_at } => {
+            Ok((value, validator, server_at))
+        }
+        ConditionalFetch::NotModified { .. } => {
+            Err(Error::Validation { reason: UNCONDITIONAL_NOT_MODIFIED.to_owned() })
+        }
+    }
 }
 
 fn gitlab_comment_page(page: Page<domain::ReviewThread>) -> Result<ProviderCommentPage, Error> {

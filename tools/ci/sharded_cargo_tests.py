@@ -28,6 +28,7 @@ TEST_SUMMARY = re.compile(
     r'^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; '
     r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
 )
+EXECUTED_LINE = re.compile(r'^LANE_TARGET (\S+) executed=(\d+)$', re.MULTILINE)
 LOG_TIME = re.compile(r' <\d+\.\d{3}s>$')
 LOG_BENCH = re.compile(r'\s*\d[\d,]* ns/iter \(\+/- \d[\d,]*\)(?: = \d+ MB/s)?')
 TARGET_ROOT = Path('/src/target').resolve()
@@ -42,6 +43,8 @@ MIN_TEST_BINARIES = {
 }
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
+UNBUILT_FEATURE_GATED_TEST_TARGETS = frozenset({('gitvane-gpui', 'qa_bridge_protocol'),
+                                                ('store', 'multiwriter_soak')})
 SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})
 
 
@@ -60,11 +63,15 @@ def package_metadata():
     return {package['id']: package for package in document['packages']}
 
 
-def declared_test_targets(packages):
+def test_targets(packages, gated):
     return {(package['name'], target['name'])
             for package in packages.values() if package['name'] != EXCLUDED_PACKAGE
             for target in package['targets']
-            if 'test' in target['kind'] and not target.get('required-features')}
+            if 'test' in target['kind'] and bool(target.get('required-features')) == gated}
+
+
+def declared_test_targets(packages):
+    return test_targets(packages, False)
 
 
 def test_names(executable, cwd):
@@ -285,6 +292,10 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
         declared = declared_test_targets(packages)
         if not declared:
             raise ValueError(f'{mode}: cargo metadata declared no integration test targets')
+        unbuilt = test_targets(packages, True) - built_test_targets
+        if unbuilt != UNBUILT_FEATURE_GATED_TEST_TARGETS:
+            raise ValueError(f'{mode}: unbuilt feature-gated test targets {sorted(unbuilt)} '
+                             f'differ from {sorted(UNBUILT_FEATURE_GATED_TEST_TARGETS)}')
         lost = declared - built_test_targets
         if lost:
             raise ValueError(f'{mode}: declared integration test targets not built: '
@@ -490,6 +501,7 @@ def run_binary(binary, names, unprivileged, shard_env=None):
                               result.stdout, 'missing final test summary')
         return False, 0, 0, 0
     passed, failed, ignored, measured, filtered = map(int, summaries[-1])
+    print(f'LANE_TARGET {key} executed={passed + ignored}', flush=True)
     accounted = passed + failed + ignored + measured
     if outcomes is None:
         report_binary_failure(key, result.returncode, summaries,
@@ -617,6 +629,26 @@ def run_serial(path):
                          f'expected {selected}; {failures} binaries failed')
 
 
+def check_executed(path, log):
+    manifest = json.loads(Path(path).read_text())
+    if manifest['mode'] != 'workspace' or not manifest['binaries']:
+        raise ValueError('executed-count check requires a populated workspace manifest')
+    executed = Counter()
+    for key, count in EXECUTED_LINE.findall(Path(log).read_text()):
+        executed[key] += int(count)
+    executed.update(f'{test["package"]}/{test["target"]}' for test in manifest['rootTests'])
+    offenders = []
+    for binary in manifest['binaries']:
+        key = f'{binary["package"]}/{binary["target"]}'
+        if executed[key] != len(binary['names']):
+            offenders.append(f'{key}: expected {len(binary["names"])}, executed {executed[key]}')
+    print(f'LANE_POPULATION executed targets={len(manifest["binaries"])} '
+          f'offenders={len(offenders)} excluded={sorted(UNBUILT_FEATURE_GATED_TEST_TARGETS)}')
+    if offenders:
+        raise ValueError('declared test targets ran fewer tests than listed:\n'
+                         + '\n'.join(offenders))
+
+
 def main(arguments):
     if len(arguments) >= 3 and arguments[0] == 'prepare':
         if arguments[2] == 'workspace' and len(arguments) == 4:
@@ -634,8 +666,10 @@ def main(arguments):
         run_root(arguments[1])
     elif len(arguments) == 2 and arguments[0] == 'run-serial':
         run_serial(arguments[1])
+    elif len(arguments) == 3 and arguments[0] == 'check-executed':
+        check_executed(arguments[1], arguments[2])
     else:
-        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [ROOT_TESTS_JSON] | run PATH INDEX COUNT | run-root PATH | run-serial PATH')
+        raise ValueError('usage: sharded_cargo_tests.py prepare PATH MODE [ROOT_TESTS_JSON] | run PATH INDEX COUNT | run-root PATH | run-serial PATH | check-executed PATH LOG')
 
 
 if __name__ == '__main__':

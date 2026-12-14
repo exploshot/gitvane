@@ -295,7 +295,7 @@ fn provider_wired(
         ProviderEnvironment::from_store(Arc::clone(database), SpendCaller::ManualRefresh).unwrap(),
     );
     let cache = Arc::new(store::open_gui_cache_store(data).unwrap());
-    runtime.with_providers(environment, cache)
+    runtime.with_providers(environment, cache, data.to_path_buf())
 }
 
 fn fixture_with(faults: Faults) -> Fixture {

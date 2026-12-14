@@ -486,6 +486,39 @@ endif
                 checked += 1
         self.assertEqual(checked, len(cases))
 
+    def test_command_line_verify_minutes_beat_the_file_and_are_validated(self):
+        cases = (
+            ('60', 0, "--verify-minutes='60'"),
+            ('', 0, "--verify-minutes='30'"),
+            ('abc', 2, 'Invalid .env.dagger assignment'),
+            ('1.5', 2, 'Invalid .env.dagger assignment'),
+            ('060', 2, 'Invalid .env.dagger assignment'),
+        )
+        checked = 0
+        for value, status, expected in cases:
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+                (root / 'tools/ci').mkdir(parents=True)
+                for name in ('gate.py', 'read_dagger_var.py'):
+                    shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+                subprocess.run(['git', 'init', '-q', str(root)], check=True)
+                (root / '.env.dagger').write_text('GATE_VERIFY_MINUTES=30\n')
+                (root / 'probe.mk').write_text(
+                    'print-sizing:\n\t@echo "$(GATE_SIZING_ARGS)"\n')
+                environment = os.environ.copy()
+                environment.pop('DOCKER_HOST', None)
+                override = [f'GATE_VERIFY_MINUTES={value}'] if value else []
+                result = subprocess.run(
+                    ['make', '-f', 'Makefile', '-f', 'probe.mk', 'print-sizing',
+                     'DAGGER_ENGINE=tcp://fixture.invalid:1234', *override],
+                    cwd=root, env=environment, capture_output=True, text=True,
+                    check=False)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(expected, result.stdout + result.stderr)
+                checked += 1
+        self.assertEqual(checked, len(cases))
+
     def test_engine_inputs_are_quoted_in_parse_time_shell_calls(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

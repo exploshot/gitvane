@@ -1,5 +1,6 @@
 use crate::common;
 use crate::git_directory_case::{CaseSensitivity, path_is_within_directory};
+use test_support::stage;
 
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -79,12 +80,6 @@ fn set_mode(path: &Path, mode: u32) {
 
 fn on_disk_execute_bits(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & EXECUTE_MASK
-}
-
-fn stage(repo: &Repository, path: &str) {
-    let mut index = repo.index().unwrap();
-    index.add_path(std::path::Path::new(path)).unwrap();
-    index.write().unwrap();
 }
 
 fn assert_bound_git_metadata_refused(repo_dir: &Path, path: &str) {

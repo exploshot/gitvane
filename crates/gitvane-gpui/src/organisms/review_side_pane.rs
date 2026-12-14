@@ -24,17 +24,17 @@ use crate::element_ids::{
     REVIEW_PROVIDER_PENDING_REQUEST_CHANGES_ID, REVIEW_SIDE_BODY_ID, REVIEW_SIDE_SELECTOR,
     REVIEW_SIDE_TAB_ANALYSIS_ID, REVIEW_SIDE_TAB_CHECKS_ID, REVIEW_SIDE_TAB_OVERVIEW_ID,
     REVIEW_SIDE_TAB_PENDING_ID, REVIEW_SIDE_TAB_THREADS_ID, REVIEW_SIDE_TABS_ID,
-    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR, SCROLL_FRAME_SUFFIX, review_check_bar_id,
-    review_check_browser_id, review_check_id, review_group_file_id, review_group_id,
-    review_pending_body_id, review_pending_cancel_id, review_pending_delete_id,
-    review_pending_edit_id, review_pending_field_id, review_pending_recovery_id,
-    review_pending_save_id, review_stack_layer_id, review_thread_id,
+    REVIEW_STACK_CLOSE_ID, REVIEW_THREADS_COMPOSE_ID, REVIEW_THREADS_EMPTY_SELECTOR,
+    SCROLL_FRAME_SUFFIX, review_check_bar_id, review_check_browser_id, review_check_id,
+    review_group_file_id, review_group_id, review_pending_body_id, review_pending_cancel_id,
+    review_pending_delete_id, review_pending_edit_id, review_pending_field_id,
+    review_pending_recovery_id, review_pending_save_id, review_stack_layer_id, review_thread_id,
 };
 use crate::model::{
-    AnalysisState, CheckRun, CiInsightsBody, ComparisonView, DraftPhase, DraftRecovery,
-    DraftRecoveryAction, GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck,
-    ReviewCheckState, ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewThread,
-    ReviewThreadState, ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
+    AnalysisState, CheckRun, CiInsightsBody, DraftPhase, DraftRecovery, DraftRecoveryAction,
+    GroupFile, OwnershipRows, PendingControls, PendingRow, ReviewCheck, ReviewCheckState,
+    ReviewGroupRow, ReviewIntent, ReviewSideTab, ReviewStackLayer, ReviewThread, ReviewThreadState,
+    ReviewThreadsStatus, ThreadUi, grouped_threads, updated_ago,
 };
 use crate::molecules::{
     CentreTabView, DraftEditor, ThreadAction, ThreadFace, ThreadIntent, changed_file_row,
@@ -42,10 +42,7 @@ use crate::molecules::{
     section_caption, thread_header,
 };
 use crate::organisms::provider_review::{ReviewAction, ReviewHandler};
-use crate::organisms::{
-    RepositoryPullRequestsHandler, ci_insights_content, danger_tint_panel, dismissable_overlay,
-    preview_comparison_panel,
-};
+use crate::organisms::{ci_insights_content, danger_tint_panel, dismissable_overlay};
 use crate::shortcuts::{REVIEW_NEXT_THREAD_KEY, REVIEW_PREVIOUS_THREAD_KEY};
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -85,7 +82,6 @@ pub struct ReviewSide<'a> {
     pub selected_file: Option<usize>,
     pub analysis_state: &'a AnalysisState,
     pub ownership: &'a OwnershipRows,
-    pub comparison: Option<(&'a ComparisonView, &'a RepositoryPullRequestsHandler)>,
 }
 
 fn tab_view(tab: ReviewSideTab, props: &ReviewSide<'_>) -> CentreTabView {
@@ -309,7 +305,21 @@ fn threads_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyEle
             on_action,
         )
     });
-    pending.into_iter().chain(thread_list_rows(props, on_action)).collect()
+    pending
+        .into_iter()
+        .chain(thread_list_rows(props, on_action))
+        .chain(std::iter::once(conversation_composer(on_action)))
+        .collect()
+}
+
+fn conversation_composer(on_action: &ReviewHandler) -> AnyElement {
+    button(
+        ButtonKind::Secondary,
+        REVIEW_THREADS_COMPOSE_ID,
+        copy::REVIEW_CONVERSATION_COMMENT,
+        press(action_click(on_action, ReviewAction::OpenConversationComment)),
+    )
+    .into_any_element()
 }
 
 fn thread_list_rows(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Vec<AnyElement> {
@@ -859,18 +869,12 @@ fn pending_body(props: &ReviewSide<'_>, on_action: &ReviewHandler) -> Div {
 pub fn review_side_pane(
     width: f32,
     props: &ReviewSide<'_>,
-    summary: Div,
-    overview: Div,
+    overview: AnyElement,
     on_action: &ReviewHandler,
 ) -> Div {
     let scroller = || div().flex_1().min_h_0().scroll_y(REVIEW_SIDE_BODY_ID);
     let content = match props.tab {
-        ReviewSideTab::Overview => scroller()
-            .child(overview)
-            .children(
-                props.comparison.map(|(view, handler)| preview_comparison_panel(view, handler)),
-            )
-            .into_any_element(),
+        ReviewSideTab::Overview => div().flex_1().min_h_0().child(overview).into_any_element(),
         ReviewSideTab::Threads => scrollbar_frame(
             (ElementId::from(REVIEW_SIDE_BODY_ID), SCROLL_FRAME_SUFFIX),
             props.scroll,
@@ -889,7 +893,6 @@ pub fn review_side_pane(
     };
     super::provider_review::pane(width)
         .debug_selector(|| REVIEW_SIDE_SELECTOR.to_owned())
-        .child(summary)
         .child(tab_bar(props, on_action))
         .child(content)
         .children((props.tab == ReviewSideTab::Pending).then(|| pending_footer(props, on_action)))

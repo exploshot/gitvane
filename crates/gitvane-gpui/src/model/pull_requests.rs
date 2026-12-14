@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{
@@ -21,18 +22,18 @@ use shared_types::pull_request_ipc::{
 };
 use store::team_organizations;
 
-use crate::atoms::{AvatarSource, BadgeTone};
+use crate::atoms::{AvatarSource, BadgeTone, StatusKind};
 use crate::copy;
+use crate::model::FilterChip;
 use crate::model::TooltipCard;
 use crate::model::link_references;
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, RowFacts, has_reviewed};
-use crate::model::repository_pull_requests::{PullRequestStateFilter, StateCounts, count_text};
+use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
 };
-use crate::model::{FilterChip, ReviewTarget};
 use crate::theme;
 
 const LABEL_COLOR_HEX_DIGITS: usize = 6;
@@ -62,6 +63,7 @@ pub struct OfflineMark {
     pub ready: bool,
     pub queued: usize,
     pub conflicts: usize,
+    pub reviewing: bool,
 }
 
 pub type OfflineMarks = std::collections::HashMap<u64, OfflineMark>;
@@ -83,6 +85,10 @@ pub fn row_has_conflicts(marks: &RepositoryOfflineMarks, row: &PullRequestRowVie
     row_mark(marks, row).is_some_and(|mark| mark.has_conflicts())
 }
 
+pub fn row_review_pending(marks: &RepositoryOfflineMarks, row: &PullRequestRowView) -> bool {
+    row_mark(marks, row).is_some_and(|mark| mark.reviewing)
+}
+
 pub fn row_offline_texts(
     marks: &RepositoryOfflineMarks,
     row: &PullRequestRowView,
@@ -99,6 +105,7 @@ impl OfflineMark {
     pub fn texts(&self, now_seconds: i64) -> Vec<String> {
         [
             self.ready.then(|| copy::OFFLINE_READY.to_owned()),
+            self.reviewing.then(|| copy::OFFLINE_REVIEW_SUBMITTING.to_owned()),
             self.synced_at.map(|synced| copy::offline_synced(&updated_ago(now_seconds, synced))),
             (self.queued > 0).then(|| copy::offline_queued(self.queued)),
             self.has_conflicts().then(|| copy::offline_conflicts(self.conflicts)),
@@ -211,6 +218,7 @@ fn bucket_heading(bucket: PrInboxBucket) -> &'static str {
 pub struct ReviewerView {
     pub login: String,
     pub team: bool,
+    pub removable: bool,
     pub avatar: Option<AvatarSource>,
     pub state: Option<PillView>,
 }
@@ -253,6 +261,16 @@ pub(super) fn ci_tone(rollup: &str) -> BadgeTone {
     }
 }
 
+pub fn ci_status_kind(rollup: &str) -> StatusKind {
+    match ci_state(&rollup.to_lowercase()) {
+        CiState::Success => StatusKind::Success,
+        CiState::Failure => StatusKind::Failure,
+        CiState::Running => StatusKind::Running,
+        CiState::Pending => StatusKind::Pending,
+        CiState::Neutral | CiState::Unknown => StatusKind::Neutral,
+    }
+}
+
 fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
     let title = TooltipCard::titled(rollup.clone());
     let card = match counts {
@@ -262,7 +280,27 @@ fn row_ci(rollup: String, counts: Option<CiCounts>) -> RowCi {
             .row(copy::REPO_PR_CHECKS_PENDING, pending.to_string()),
         None => title,
     };
-    RowCi { tone: ci_tone(&rollup), pill: ci_pill(rollup), card, counts }
+    RowCi {
+        tone: ci_tone(&rollup),
+        status: ci_status_kind(&rollup),
+        pill: ci_pill(rollup),
+        card,
+        counts,
+    }
+}
+
+pub(super) fn checks_ci(passed: i64, failed: i64, pending: i64) -> Option<RowCi> {
+    let (rollup, tone) = if failed > 0 {
+        (copy::REVIEW_CHECK_FAILED, BadgeTone::Danger)
+    } else if pending > 0 {
+        (copy::REVIEW_CHECK_RUNNING, BadgeTone::Info)
+    } else if passed > 0 {
+        (copy::REVIEW_CHECK_PASSED, BadgeTone::Success)
+    } else {
+        return None;
+    };
+    let counts = Some(CiCounts::new(passed, failed, pending));
+    Some(RowCi { tone, ..row_ci(rollup.to_owned(), counts) })
 }
 
 fn label_color(color: &str) -> Option<u32> {
@@ -286,9 +324,9 @@ fn is_self_reviewed(pull_request: &NormalizedPullRequest) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestBarAction {
-    OpenReview(ReviewTarget),
-    OpenInBrowser(ReviewTarget),
-    TakeOffline(ReviewTarget),
+    OpenReview,
+    OpenInBrowser,
+    TakeOffline,
     SetOverflow(bool),
     Copy(String),
     Merge(ProviderMergeMethod),
@@ -298,6 +336,9 @@ pub enum PullRequestBarAction {
     Checkout,
     RerunChecks,
     SetMergeMenu(bool),
+    EditReviewerDraft(String),
+    AddReviewer,
+    RemoveReviewer(String),
     Confirm,
     Cancel,
 }
@@ -365,6 +406,7 @@ pub struct ViewerSignals {
     pub authored: bool,
     pub reviewed: bool,
     pub assigned: bool,
+    pub stacked_on: bool,
 }
 
 impl ViewerSignals {
@@ -405,19 +447,12 @@ impl ViewerSignals {
                 .iter()
                 .flatten()
                 .any(|assignee| is_viewer(&assignee.login)),
+            stacked_on: false,
         }
     }
 }
 
 impl PullRequestRowView {
-    pub fn matches(&self, query: &str) -> bool {
-        let needle = query.to_lowercase();
-        [self.title.clone(), self.repository.clone(), self.reference.clone()]
-            .into_iter()
-            .chain(self.author.clone())
-            .any(|haystack| haystack.to_lowercase().contains(&needle))
-    }
-
     pub fn is_open(&self) -> bool {
         self.detail.state == Some(PrQueryState::Open)
     }
@@ -433,6 +468,7 @@ pub struct LabelView {
 pub struct RowCi {
     pub pill: PillView,
     pub tone: BadgeTone,
+    pub status: StatusKind,
     pub card: TooltipCard,
     pub counts: Option<CiCounts>,
 }
@@ -487,10 +523,12 @@ pub struct PullRequestRowDetail {
     pub created: Option<String>,
     pub created_absolute: Option<String>,
     pub mergeability: Option<PillView>,
+    pub conflicts: Option<PullRequestMergeability>,
     pub decision: Option<PillView>,
     pub description: Option<String>,
     pub draft: bool,
     pub failed_checks: Option<i64>,
+    pub checks_unknown: bool,
     pub stack_designation: Option<String>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
@@ -499,6 +537,14 @@ pub struct PullRequestRowDetail {
 }
 
 impl PullRequestRowDetail {
+    pub fn refresh_mergeability(&mut self) {
+        let blocked = self.draft
+            || self.checks_unknown
+            || self.ci.as_ref().is_some_and(|ci| ci.tone == BadgeTone::Danger)
+            || self.decision.as_ref().is_some_and(|decision| decision.tone == BadgeTone::Danger);
+        self.mergeability = Some(mergeability_pill(self.conflicts, blocked));
+    }
+
     pub fn is_inline_pill(&self, pill: &PillView) -> bool {
         self.ci.as_ref().is_some_and(|ci| &ci.pill == pill)
             || self
@@ -511,17 +557,11 @@ impl PullRequestRowDetail {
 pub struct ReviewSummary {
     pub created: Option<String>,
     pub created_absolute: Option<String>,
-    pub mergeability: Option<MergeabilityView>,
+    pub conflicts: Option<PullRequestMergeability>,
     pub labels: Option<Vec<LabelView>>,
     pub reviewers: Option<Vec<ReviewerView>>,
     pub ci: Option<RowCi>,
     pub change: Option<RowChange>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MergeabilityView {
-    pub pill: PillView,
-    pub card: TooltipCard,
 }
 
 impl ReviewSummary {
@@ -529,33 +569,12 @@ impl ReviewSummary {
         Self {
             created: detail.created.clone(),
             created_absolute: detail.created_absolute.clone(),
-            mergeability: detail.mergeability.as_ref().map(|pill| MergeabilityView {
-                pill: pill.clone(),
-                card: mergeability_card(detail, pill),
-            }),
+            conflicts: detail.conflicts,
             labels: detail.labels.clone(),
             reviewers: detail.reviewers.clone(),
             ci: detail.ci.clone(),
             change: detail.change,
         }
-    }
-}
-
-fn mergeability_card(detail: &PullRequestRowDetail, pill: &PillView) -> TooltipCard {
-    let mut card = TooltipCard::titled(pill.label.clone());
-    if detail.draft {
-        card = card.row(copy::REVIEW_MERGE_BLOCKER, copy::REVIEW_MERGE_BLOCKER_DRAFT);
-    }
-    if let Some(ci) = detail.ci.as_ref().filter(|ci| ci.tone == BadgeTone::Danger) {
-        let reason = match detail.failed_checks.filter(|failed| *failed > 0) {
-            Some(failed) => copy::review_merge_blocker_checks(failed),
-            None => ci.pill.label.clone(),
-        };
-        card = card.row(copy::REVIEW_MERGE_BLOCKER, reason);
-    }
-    match detail.decision.as_ref().filter(|pill| pill.tone == BadgeTone::Danger) {
-        Some(decision) => card.row(copy::REVIEW_MERGE_BLOCKER, decision.label.clone()),
-        None => card,
     }
 }
 
@@ -571,7 +590,7 @@ pub struct PullRequestGroupView {
 pub struct PullRequestCardView {
     pub filter: DashboardPullRequestFilter,
     pub state: PullRequestStateFilter,
-    pub state_counts: StateCounts,
+    pub state_counts: [Option<String>; PullRequestStateFilter::PROVIDER_STATES.len()],
     pub counts: DashboardPullRequestCounts,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
@@ -657,8 +676,11 @@ pub(super) fn row_view(
         reference_urls: reference_urls.clone(),
         repository_can_write: None,
         head: row_head(&inbox.pull_request),
-        facts: RowFacts::of(&inbox.pull_request),
-        detail: row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref()),
+        facts: RowFacts::of(&inbox.pull_request, &inbox.repository_full_path),
+        detail: PullRequestRowDetail {
+            draft: inbox.is_draft,
+            ..row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref())
+        },
         avatar_origin: origin,
         viewer: ViewerSignals::default(),
     }
@@ -698,16 +720,14 @@ pub(super) fn row_detail(
     let assignees = display.assignees.as_ref().map(|assignees| {
         assignees.iter().map(|assignee| reviewer_view(assignee, origin)).collect()
     });
-    let blocked = display.draft == Some(true)
-        || display.ci_rollup.as_ref().is_some_and(|rollup| ci_tone(rollup) == BadgeTone::Danger)
-        || pull_request.review_decision == Some(PrReviewDecision::ChangesRequested);
     let mut detail = PullRequestRowDetail {
         created: display.created_at.map(|created| updated_ago(now_seconds, created)),
         created_absolute: display
             .created_at
             .and_then(|created| created.checked_mul(MILLIS_PER_SECOND))
             .and_then(absolute_label),
-        mergeability: Some(mergeability_pill(display.mergeability, blocked)),
+        mergeability: None,
+        conflicts: display.mergeability,
         state: Some(pull_request.state.clone()),
         checks,
         comments: display.comment_count.map(copy::repo_pr_comments),
@@ -723,6 +743,7 @@ pub(super) fn row_detail(
             .map(|text| link_references(text, reference_urls)),
         draft: display.draft == Some(true),
         failed_checks: display.ci_failure_count,
+        checks_unknown: false,
         stack_designation: gitvane_core::pull_requests::stack_designation(
             display.stack_name.as_deref(),
             display.stack_position,
@@ -736,6 +757,7 @@ pub(super) fn row_detail(
         self_reviewed: is_self_reviewed(pull_request),
         summary: None,
     };
+    detail.refresh_mergeability();
     detail.summary = Some(Arc::new(ReviewSummary::from_detail(&detail)));
     detail
 }
@@ -781,6 +803,8 @@ fn reviewer_view(reviewer: &PullRequestReviewerDisplay, origin: &AvatarOrigin) -
     ReviewerView {
         login: reviewer.login.clone(),
         team: reviewer.kind == Some(PullRequestReviewerDisplayKind::Team),
+        removable: reviewer.kind != Some(PullRequestReviewerDisplayKind::Team)
+            && matches!(reviewer.state, None | Some(PullRequestReviewerDisplayState::Requested)),
         avatar: reviewer
             .avatar_url
             .as_ref()
@@ -815,9 +839,23 @@ pub(super) fn row_head(pull_request: &NormalizedPullRequest) -> Option<PullReque
         .map(|branch| PullRequestHead { branch, oid: pull_request.head_oid.clone() })
 }
 
+fn inbox_signals(
+    row: &DashboardPullRequestRow,
+    teams: &HashMap<String, ViewerTeams>,
+) -> ViewerSignals {
+    let inbox = &row.inbox_row;
+    let viewer = match &row.account {
+        DashboardPullRequestAccount::Connected { login, .. } => Some(login.as_str()),
+        DashboardPullRequestAccount::Unavailable { .. } => None,
+    };
+    let scope = TeamScope::of(teams.get(&inbox.connection_id), &inbox.repository_full_path);
+    ViewerSignals::of(&inbox.pull_request, viewer, &scope)
+}
+
 fn group_view(
     group: &DashboardPullRequestGroup,
     shows_account_login: bool,
+    teams: &HashMap<String, ViewerTeams>,
     now_seconds: i64,
 ) -> PullRequestGroupView {
     PullRequestGroupView {
@@ -826,13 +864,18 @@ fn group_view(
         rows: group
             .rows
             .iter()
-            .map(|row| row_view(row, shows_account_login, now_seconds))
+            .map(|row| PullRequestRowView {
+                viewer: inbox_signals(row, teams),
+                ..row_view(row, shows_account_login, now_seconds)
+            })
             .collect(),
         shows_empty_line: group.shows_empty_line(),
     }
 }
 
-fn state_counts(counts: &PrInboxStateCounts) -> StateCounts {
+fn state_counts(
+    counts: &PrInboxStateCounts,
+) -> [Option<String>; PullRequestStateFilter::PROVIDER_STATES.len()] {
     [counts.open, counts.closed, counts.merged].map(|count| Some(count_text(count, false)))
 }
 
@@ -840,6 +883,7 @@ impl PullRequestCardState {
     pub fn from_pull_requests(
         pull_requests: &DashboardPullRequests,
         filter: DashboardPullRequestFilter,
+        teams: &HashMap<String, ViewerTeams>,
         now_seconds: i64,
     ) -> Self {
         if !pull_requests.accounts_exist {
@@ -852,7 +896,9 @@ impl PullRequestCardState {
             counts: pull_requests.counts,
             groups: pull_requests
                 .groups_for(filter)
-                .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
+                .map(|group| {
+                    group_view(group, pull_requests.shows_account_login, teams, now_seconds)
+                })
                 .collect(),
             chips: Vec::new(),
             team_lines: collect_notices(pull_requests.groups_for(filter), true)

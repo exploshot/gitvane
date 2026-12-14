@@ -1,11 +1,11 @@
 use std::path::Path;
-use std::sync::Once;
 
-use git2::{ConfigLevel, Repository, Signature};
+use git2::Repository;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
     StashApplyRequest, StashDropRequest, StashListing, StashPopRequest, StashSaveRequest,
 };
+use test_support::{configure_identity, isolate_ambient_git_config, signature, write_file};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -16,7 +16,6 @@ const UNTRACKED_FILE: &str = "untracked.txt";
 const UNTRACKED_BODY: &str = "untracked\n";
 const STASH_BODY: &str = "stash content\n";
 const WORKTREE_BODY: &str = "worktree content\n";
-const NO_CONFIG_SEARCH_PATH: &str = "";
 const MERGE_BASE_BODY: &str = "line one\nline two\nline three\n";
 const STASH_LINE_BODY: &str = "stash line one\nline two\nline three\n";
 const HEAD_LINE_BODY: &str = "head line one\nline two\nline three\n";
@@ -26,28 +25,12 @@ const NOTES_BASE_BODY: &str = "note one\nnote two\nnote three\n";
 const NOTES_STASH_BODY: &str = "stash note one\nnote two\nnote three\n";
 const NOTES_HEAD_BODY: &str = "note one\nnote two\nhead note three\n";
 
-static ISOLATE_CONFIG: Once = Once::new();
-
-fn isolate_ambient_git_config() {
-    ISOLATE_CONFIG.call_once(|| {
-        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
-            unsafe {
-                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
-            }
-        }
-    });
-}
-
-fn signature() -> Signature<'static> {
-    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
-}
-
 fn commit(repository: &Repository, message: &str) -> git2::Oid {
     let mut index = repository.index().unwrap();
     index.read(true).unwrap();
     let tree_oid = index.write_tree().unwrap();
     let tree = repository.find_tree(tree_oid).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     let parents = match repository.head() {
         Ok(head) => vec![head.peel_to_commit().unwrap()],
         Err(_) => Vec::new(),
@@ -74,20 +57,6 @@ fn stage_file_change(fixture: &Fixture, relative: &str, body: &str) {
     index.write().unwrap();
 }
 
-fn write_file(root: &Path, relative: &str, body: &str) {
-    let target = root.join(relative);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(target, body).unwrap();
-}
-
-fn configure_identity(repository: &Repository) {
-    let mut config = repository.config().unwrap();
-    config.set_str("user.name", AUTHOR_NAME).unwrap();
-    config.set_str("user.email", AUTHOR_EMAIL).unwrap();
-}
-
 struct Fixture {
     directory: tempfile::TempDir,
     repository: Repository,
@@ -98,7 +67,7 @@ impl Fixture {
         isolate_ambient_git_config();
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
-        configure_identity(&repository);
+        configure_identity(&repository, AUTHOR_NAME, AUTHOR_EMAIL);
         write_file(directory.path(), README_FILE, README_BODY);
         let mut index = repository.index().unwrap();
         index.add_path(Path::new(README_FILE)).unwrap();

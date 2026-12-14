@@ -13,6 +13,7 @@ use std::{
 };
 
 use git2::{Oid, Repository, Signature};
+pub use test_support::write_file;
 
 const HEAD_REF: &str = "HEAD";
 const TEST_AUTHOR: &str = "Test Author";
@@ -52,12 +53,6 @@ pub fn scratch_repo_path(name: &str) -> PathBuf {
 
 pub fn test_signature() -> Signature<'static> {
     Signature::now(TEST_AUTHOR, TEST_EMAIL).unwrap()
-}
-
-pub fn write_file(repo_path: &Path, relative: &str, content: &str) {
-    let target = repo_path.join(relative);
-    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-    std::fs::write(target, content).unwrap();
 }
 
 pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {

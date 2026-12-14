@@ -416,8 +416,11 @@ pub const CONSEQUENCE_TRUNCATED: &str =
 pub const CONSEQUENCE_BLOCKERS_HEADING: &str = "This operation cannot proceed:";
 pub const BLOCKER_WORKTREE_IS_CURRENT: &str = "This is the current worktree and cannot be removed.";
 pub const BLOCKER_WORKTREE_LOCKED: &str = "The worktree is locked. Unlock it before removing it.";
-pub const BLOCKER_DIRTY_WORKTREE: &str =
-    "The worktree has uncommitted changes or contains a nested repository.";
+pub const BLOCKER_DIRTY_WORKTREE: &str = "The worktree has uncommitted changes.";
+
+pub fn blocker_nested_repository(path: &str, reason: &impl std::fmt::Display) -> String {
+    format!("The worktree contains a nested repository at {path}: {reason}.")
+}
 
 pub fn consequence_heading(label: &str, count: usize) -> String {
     format!("{label}: {count}")

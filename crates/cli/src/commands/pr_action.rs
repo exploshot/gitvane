@@ -61,6 +61,8 @@ pub const RERUN_JOB_NAMES: ActionNames =
     ActionNames { command: "pr.rerun-job", preview: "pr.rerun-job-preview" };
 pub const REQUEST_REVIEWERS_NAMES: ActionNames =
     ActionNames { command: "pr.request-reviewers", preview: "pr.request-reviewers-preview" };
+pub const REMOVE_REVIEWERS_NAMES: ActionNames =
+    ActionNames { command: "pr.remove-reviewers", preview: "pr.remove-reviewers-preview" };
 pub const LABELS_NAMES: ActionNames =
     ActionNames { command: "pr.labels", preview: "pr.labels-preview" };
 

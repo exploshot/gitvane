@@ -131,7 +131,7 @@ fn highlights(
 ) -> Vec<(Range<usize>, HighlightStyle)> {
     let changed = word_background(origin);
     text_runs(text, emphasis)
-        .into_iter()
+        .iter()
         .filter_map(|run| {
             let marked = changed.filter(|_| run.changed);
             (run.syntax.is_some() || marked.is_some()).then(|| {
@@ -140,7 +140,7 @@ fn highlights(
                     background_color: marked,
                     ..HighlightStyle::default()
                 };
-                (run.range, style)
+                (run.range.clone(), style)
             })
         })
         .collect()

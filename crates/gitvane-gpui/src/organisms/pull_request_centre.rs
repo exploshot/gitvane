@@ -15,8 +15,8 @@ use crate::element_ids::{
     pull_request_sort_option_id,
 };
 use crate::model::{
-    PrFacet, PrListSort, PullRequestCardState, PullRequestCardView, PullRequestRowView,
-    RepositoryOfflineMarks, SavedAction, filter_label,
+    PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
+    PullRequestRowView, PullRequestStateFilter, RepositoryOfflineMarks, SavedAction, filter_label,
 };
 use crate::molecules::{
     DropdownAlign, FacetOptionItem, OverflowItem, SwitcherPanel, empty_state, facet_option_row,
@@ -81,12 +81,13 @@ fn list(
     on_action: &SavedHandler,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
 ) -> AnyElement {
+    let query = PrListQuery::parse(inputs.query);
     let groups: Vec<BrowserGroup<'_>> = view
         .groups
         .iter()
         .map(|group| BrowserGroup {
             caption: Some(group.heading),
-            rows: group.rows.iter().filter(|row| row.matches(inputs.query)).collect(),
+            rows: group.rows.iter().filter(|row| query.admits(row)).collect(),
         })
         .filter(|group| !group.rows.is_empty())
         .collect();
@@ -249,7 +250,13 @@ fn header(
                 actions: menu_actions(PrFacet::Scope),
             },
             states: card.map(|view| {
-                states(view.state, &view.state_counts, on_action, SavedAction::SetState)
+                states(
+                    &PullRequestStateFilter::PROVIDER_STATES,
+                    view.state,
+                    &view.state_counts,
+                    on_action,
+                    SavedAction::SetState,
+                )
             }),
             filters: HeaderDropdown {
                 id: PR_FILTERS_ID,

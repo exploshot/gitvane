@@ -211,7 +211,12 @@ impl RepositoryView {
             | AccountAction::CancelSignIn
             | AccountAction::OpenVerification
             | AccountAction::CopyCode
-            | AccountAction::CycleScope => {}
+            | AccountAction::CycleScope
+            | AccountAction::ConnectGitVane
+            | AccountAction::CancelGitVane
+            | AccountAction::DisconnectGitVane
+            | AccountAction::OpenGitVaneVerification
+            | AccountAction::CopyGitVaneCode => {}
             AccountAction::RemoveRemaining => self.remove_remaining(cx),
         }
         cx.notify();

@@ -191,7 +191,7 @@ fn linked_row(
         head: row_head(pull_request),
         detail,
         viewer: signals,
-        facts: RowFacts::of(pull_request),
+        facts: RowFacts::of(pull_request, &repository.full_path),
     })
 }
 

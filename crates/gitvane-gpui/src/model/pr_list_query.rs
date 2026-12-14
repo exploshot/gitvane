@@ -333,7 +333,7 @@ pub(super) fn has_reviewed(state: Option<PullRequestReviewerDisplayState>) -> bo
 }
 
 impl RowFacts {
-    pub(super) fn of(pull_request: &NormalizedPullRequest) -> Self {
+    pub(super) fn of(pull_request: &NormalizedPullRequest, repository_path: &str) -> Self {
         let display = &pull_request.display;
         let reviewers: Vec<ReviewerFact> = display
             .reviewers
@@ -349,6 +349,7 @@ impl RowFacts {
             reviewers.iter().map(|reviewer| reviewer.state).collect();
         let mut search_text = String::new();
         let texts = std::iter::once(pull_request.title.as_str())
+            .chain(std::iter::once(repository_path))
             .chain(pull_request.author.as_deref())
             .chain(display.labels.iter().flatten().map(|label| label.name.as_str()));
         search_text.push_str(&pull_request.number.to_string());

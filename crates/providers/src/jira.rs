@@ -44,7 +44,6 @@ const FIX_VERSIONS: &str = "Fix versions";
 const SPRINT: &str = "Sprint";
 const ORIGINAL_ESTIMATE: &str = "Original estimate";
 const TIME_TRACKING: &str = "Time tracking";
-const PDM_FEEDBACK: &str = "PDM Feedback required?";
 const TRIAGE_INDEX: &str = "key,updated";
 const TRIAGE_FIELDS: &str = "*all";
 const ATTACHMENT_LIMIT: usize = 64;
@@ -1138,7 +1137,6 @@ fn triage_metadata(row: &Value, page: &Value) -> Result<JiraDetails> {
             (None, None) => None,
         },
     );
-    add(PDM_FEEDBACK, custom(PDM_FEEDBACK).or_else(|| custom("PDM Feedback required")));
     Ok(JiraDetails {
         rendering_version: JiraDetails::CURRENT_RENDERING,
         story_points,

@@ -1108,7 +1108,6 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
     issue["fields"]["components"] = json!([{"name":"Cloud"},{"name":"Backend"}]);
     issue["fields"]["fixVersions"] = json!([{"name":"2.1"}]);
     issue["fields"]["customfield_28042"] = json!([{"name":"Sprint 42"}]);
-    issue["fields"]["customfield_39084"] = json!({"value":"Yes"});
     issue["fields"]["timetracking"] = json!({
         "originalEstimate":"3h","timeSpent":"1h","remainingEstimate":"2h"
     });
@@ -1132,8 +1131,7 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
             200,
             json!({"names":{
             "customfield_28041":"Story point estimate",
-            "customfield_28042":"Sprint",
-            "customfield_39084":"PDM feedback required?"
+            "customfield_28042":"Sprint"
         },"issues":[issue]}),
         ),
         Reply { status: 200, content_type: "image/png", body: bytes.clone() },
@@ -1161,7 +1159,6 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
             ("Sprint", "Sprint 42"),
             ("Original estimate", "3h"),
             ("Time tracking", "1h logged · 2h remaining"),
-            ("PDM Feedback required?", "Yes"),
         ]
     );
     assert_eq!(jira.attachments.len(), 3);

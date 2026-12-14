@@ -4,7 +4,7 @@ import { guestImage } from './guest_image.js'
 import { nixPackage } from './nix_package.js'
 import { sidecarBundle } from './sidecar_bundle.js'
 import { AUTO_SIZING, sizeGate, sizeOptimizedTestJobs, sizeReleaseBuild, sizeRustTestThreads, type EngineCapacity } from './resource-sizing.js'
-import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, LIGHT_LANE_NAMES, LINUX_CLIPPY_LANE, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { DEFAULT_VERIFY_MINUTES, VERIFY_TIMEOUT_MS, verifyLanes, verifyTimeoutMs } from './verify-lanes.js'
 import shardPaths from './sharded_cargo_paths.json' with { type: 'json' }
 
@@ -167,6 +167,7 @@ const MUSL_TEST_TARGETS: Record<string, string | undefined> = { aarch64: MUSL_TA
 const MUSL_ZIG_TARGETS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: 'aarch64-linux-musl', [MUSL_TARGET_X86_64]: 'x86_64-linux-musl' }
 const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: '-mno-outline-atomics' }
 const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
+const LINUX_CLIPPY_CACHE = `${CARGO_CACHE_PREFIX}-linux-clippy-x86_64`
 const TEST_BINARY_ARCHITECTURES = ['x86_64', 'aarch64']
 const TEST_BINARY_PLATFORMS: Record<string, Platform | undefined> = { x86_64: ENGINE_PLATFORM_AMD64, aarch64: ENGINE_PLATFORM_ARM64 }
 const TEST_BINARY_ARCH_UNSUPPORTED = 'test binaries support x86_64, aarch64, or native architecture'
@@ -1347,6 +1348,13 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .stdout()
   }
 
+  private async linuxClippy(source: Directory, runId: string, cargoJobs: number): Promise<string> {
+    return this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, LINUX_CLIPPY_CACHE, ENGINE_PLATFORM_AMD64)), runId)
+      .withExec(CLIPPY_ALL_TARGETS)
+      .withExec(CLIPPY_PRODUCTION_TARGETS)
+      .stdout()
+  }
+
   private async productionCheck(source: Directory, runId: string, cargoJobs: number): Promise<string> {
     return PRODUCTION_CHECKS.reduce(
       (container, selection) => container.withExec([...CARGO_SNAPSHOT, 'check', '--locked', ...selection]),
@@ -1403,7 +1411,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const baseLaneNames = tests
       ? VERIFY_LANE_NAMES
       : FAST_VERIFY_LANE_NAMES
-    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'> = macosSdk === undefined
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | typeof LINUX_CLIPPY_LANE | 'macosClippy'> = macosSdk === undefined
       ? baseLaneNames
       : [...baseLaneNames, 'macosClippy']
     const skippedMacosClippy = macosSdk === undefined ? '\n\n[macosClippy] SKIPPED\nno macOS SDK' : ''
@@ -1490,10 +1498,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ? undefined
       : () => this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)
     const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)
+    const linuxClippyRunner = () => this.linuxClippy(source, runId, sizing.cargoJobs)
     const lanes = laneNames.map(name => ({ name, run: async () => {
       const started = Date.now()
       try {
-        const runner = name === PRODUCTION_CHECK_LANE ? productionCheckRunner : name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
+        const runner = name === PRODUCTION_CHECK_LANE ? productionCheckRunner : name === LINUX_CLIPPY_LANE ? linuxClippyRunner : name === 'macosClippy' ? macosClippyRunner : laneRunners[name]
         if (runner === undefined) throw new Error('macOS Clippy requires a macOS SDK')
         const output = await runner()
         return `${laneTiming(name, started)}\n${output}`

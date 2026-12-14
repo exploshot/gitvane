@@ -470,7 +470,8 @@ class LaneWiring(unittest.TestCase):
         verify = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
         self.assertIn('      : FAST_VERIFY_LANE_NAMES\n', verify)
         self.assertIn('const productionCheckRunner = () => this.productionCheck(source, runId, sizing.cargoJobs)', verify)
-        self.assertIn('name === PRODUCTION_CHECK_LANE ? productionCheckRunner', verify)
+        self.assertIn('name === PRODUCTION_CHECK_LANE ? productionCheckRunner : name === LINUX_CLIPPY_LANE ? linuxClippyRunner', verify)
+        self.assertIn('this.linuxClippy(source, runId, sizing.cargoJobs)', verify)
 
     def test_musl_clippy_lints_and_proves_the_gated_file_compiled(self):
         body = self.lane('muslClippy')

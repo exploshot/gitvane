@@ -18,9 +18,11 @@ export const LIGHT_LANE_NAMES: ReadonlySet<string> = new Set<(typeof VERIFY_LANE
 
 export const PRODUCTION_CHECK_LANE = 'productionCheck'
 
-export const FAST_VERIFY_LANE_NAMES = [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE] as const
+export const LINUX_CLIPPY_LANE = 'linuxClippy'
 
-export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'>([
+export const FAST_VERIFY_LANE_NAMES = [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE, LINUX_CLIPPY_LANE, 'ciTests'] as const
+
+export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | typeof LINUX_CLIPPY_LANE | 'macosClippy'>([
   'rust',
   'muslClippy',
   'muslDaemonTests',
@@ -29,4 +31,5 @@ export const CARGO_LANE_NAMES = new Set<(typeof VERIFY_LANE_NAMES)[number] | typ
   'gitCredentialAttributes',
   'licenseAudit',
   PRODUCTION_CHECK_LANE,
+  LINUX_CLIPPY_LANE,
 ])

@@ -335,7 +335,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
             set(cargo_lanes),
             {'rust', 'muslClippy', 'muslDaemonTests', 'macosClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'licenseAudit'},
         )
-        self.assertIn('  PRODUCTION_CHECK_LANE,\n', names.group(1))
+        self.assertIn('  PRODUCTION_CHECK_LANE,\n  LINUX_CLIPPY_LANE,\n', names.group(1))
         self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))
         sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
         self.assertIn('concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)', sizing)

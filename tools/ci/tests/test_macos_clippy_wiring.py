@@ -60,7 +60,7 @@ class MacosClippyWiringTests(unittest.TestCase):
         signature = re.search(r'async verify\(([^\n]+)\): Promise<string>', source)
         self.assertIsNotNone(signature)
         self.assertIn('macosSdk?: Directory', signature.group(1))
-        self.assertIn("const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | 'macosClippy'>", source)
+        self.assertIn("const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number] | typeof PRODUCTION_CHECK_LANE | typeof LINUX_CLIPPY_LANE | 'macosClippy'>", source)
         self.assertIn("macosSdk === undefined\n      ? baseLaneNames\n      : [...baseLaneNames, 'macosClippy']", source)
         self.assertIn('this.macosClippy(source, macosSdk, runId, sizing.cargoJobs)', source)
         self.assertIn("name === 'macosClippy' ? macosClippyRunner : laneRunners[name]", source)

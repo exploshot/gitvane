@@ -8,6 +8,7 @@ mod foreign_commits;
 mod format;
 mod inspect;
 mod issue_cache_migration;
+mod jira_progress_window_migration;
 mod keyspace;
 mod metrics;
 mod multiplan_goal_migration;

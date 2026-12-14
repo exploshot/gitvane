@@ -107,18 +107,14 @@ pub(crate) struct Progress {
     reviewed: BTreeMap<String, i64>,
     selected: Option<String>,
     synced_at: i64,
+    window: IssueWindow,
 }
 
 impl Progress {
-    fn snapshot(
-        self,
-        issues: Vec<TrackerIssuePreview>,
-        window: IssueWindow,
-        freshness: Freshness,
-    ) -> Snapshot {
+    fn snapshot(self, issues: Vec<TrackerIssuePreview>, freshness: Freshness) -> Snapshot {
         Snapshot {
             freshness,
-            window,
+            window: self.window,
             jql: self.jql,
             issues,
             reviewed: self.reviewed,
@@ -249,7 +245,7 @@ fn load_view(cache: &StoreHandle, keys: &ViewKeys, progress: Progress) -> Result
     let view = keys.view(&progress.jql);
     let manifest_key = keys.entry(&view, MANIFEST_TAG, "");
     let Some(bytes) = issue_cache_store::get(cache, &manifest_key)? else {
-        return Ok(progress.snapshot(Vec::new(), IssueWindow::default(), Freshness::NeedsResync));
+        return Ok(progress.snapshot(Vec::new(), Freshness::NeedsResync));
     };
     let manifest: Manifest = issue_cache_store::decode(&bytes)?;
     let ids: BTreeSet<_> = manifest.ids.iter().collect();
@@ -266,14 +262,14 @@ fn load_view(cache: &StoreHandle, keys: &ViewKeys, progress: Progress) -> Result
         && ids.len() == progress.keys.len()
         && entries.iter().all(Option::is_some);
     if !complete {
-        return Ok(progress.snapshot(Vec::new(), manifest.window, Freshness::NeedsResync));
+        return Ok(progress.snapshot(Vec::new(), Freshness::NeedsResync));
     }
     let issues = entries
         .iter()
         .flatten()
         .map(|bytes| issue_cache_store::decode(bytes))
         .collect::<Result<Vec<TrackerIssuePreview>>>()?;
-    Ok(progress.snapshot(issues, manifest.window, Freshness::Fresh))
+    Ok(progress.snapshot(issues, Freshness::Fresh))
 }
 
 pub async fn sync_window(
@@ -318,6 +314,7 @@ pub async fn sync_window(
                 None => Progress { jql: jql.clone(), ..Progress::default() },
             };
             progress.synced_at = jiff::Timestamp::now().as_millisecond();
+            progress.window = window;
             progress.selected = progress.selected.filter(|id| keyset.contains(id));
             progress.keys.clone_from(&keyset);
             let mut writes = WriteSet::new();
@@ -325,7 +322,7 @@ pub async fn sync_window(
             writes.put_if(&JIRA_PROGRESS, &key, revision, &progress)?;
             Ok((writes, progress))
         })?;
-        Ok(progress.snapshot(issues, window, Freshness::Fresh))
+        Ok(progress.snapshot(issues, Freshness::Fresh))
     })
     .await
 }

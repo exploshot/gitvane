@@ -14,8 +14,12 @@ const STORED_VALUE_FORMAT: u8 = 1;
 const RECORD_VERSION: u64 = 7;
 const KEY_SUFFIXES: [[u8; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
 
-fn stored() -> Vec<u8> {
-    [RECORD_VERSION.to_be_bytes().as_slice(), &[STORED_VALUE_FORMAT, 0, 0]].concat()
+const LEGACY_PROGRESS_PAYLOAD: [u8; 5] = [0, 0, 0, 0, 0];
+
+fn stored(prefix: &[u8]) -> Vec<u8> {
+    let payload =
+        if prefix == JIRA_PROGRESS_PREFIX { LEGACY_PROGRESS_PAYLOAD.as_slice() } else { &[0, 0] };
+    [RECORD_VERSION.to_be_bytes().as_slice(), &[STORED_VALUE_FORMAT], payload].concat()
 }
 
 fn keys_under(path: &std::path::Path, prefix: &[u8]) -> Vec<Vec<u8>> {
@@ -57,7 +61,7 @@ fn retired_jira_cache_prefixes_are_dropped_and_durable_jira_records_survive_on_o
             for prefix in retired.into_iter().chain(surviving) {
                 for suffix in KEY_SUFFIXES {
                     let key = [prefix, suffix.as_slice()].concat();
-                    table.insert(key.as_slice(), stored().as_slice()).expect("seed");
+                    table.insert(key.as_slice(), stored(prefix).as_slice()).expect("seed");
                 }
             }
         }

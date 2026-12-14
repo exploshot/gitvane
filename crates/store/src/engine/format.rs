@@ -14,6 +14,7 @@ use super::{
     dependency_policy_migration::migrate_dependency_policies,
     flow_execution_runs_migration::record_flow_node_runs,
     issue_cache_migration::clear_retired_issue_caches,
+    jira_progress_window_migration::append_default_jira_progress_window,
     keyspace::RecordKey,
     multiplan_goal_migration::append_absent_multiplan_goal,
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
@@ -30,7 +31,7 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 19;
+pub const ENGINE_FORMAT: u32 = 20;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -64,6 +65,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     upgrade_pull_request_snapshot_manifests,
     backfill_pull_request_snapshot_body_bytes,
     clear_retired_issue_caches,
+    append_default_jira_progress_window,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

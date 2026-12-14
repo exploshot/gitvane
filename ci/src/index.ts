@@ -109,6 +109,7 @@ const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
+const EXECUTED_LOG = '/tmp/executed.log'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
@@ -1049,7 +1050,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       || Number(serialPopulation[0][3]) + Number(serialPopulation[0][4]) !== inventory.serialSelected) {
       throw new Error('serial budget population does not equal the discovered inventory')
     }
-    return `${output}\n${serial}`
+    const combined = `${output}\n${serial}`
+    await frozen.withNewFile(EXECUTED_LOG, combined).withExec(['python3', SHARDED_CARGO_TESTS, 'check-executed', manifest, EXECUTED_LOG]).stdout()
+    return combined
   }
 
   private async verifyRepositoryLeaseTests(source: Directory, runId: string, cargoJobs: number, timeoutMs: number, prepared?: Container): Promise<string> {

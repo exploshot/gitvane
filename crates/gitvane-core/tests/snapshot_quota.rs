@@ -232,6 +232,14 @@ async fn pinning_and_touching_steer_which_snapshot_budget_enforcement_evicts() {
         ],
     )
     .await;
+    let none = HashSet::new();
+
+    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, FIRST_NUMBER), true)
+        .await
+        .expect("pin");
+    sql.touch_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), 5)
+        .await
+        .expect("touch");
     let mut bytes = 0;
     for number in [FIRST_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
         bytes += sql
@@ -241,14 +249,6 @@ async fn pinning_and_touching_steer_which_snapshot_budget_enforcement_evicts() {
     }
     assert!(bytes > 0);
     let budget = bytes - 1;
-    let none = HashSet::new();
-
-    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, FIRST_NUMBER), true)
-        .await
-        .expect("pin");
-    sql.touch_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), 5)
-        .await
-        .expect("touch");
     let evicted =
         enforce_with_budget(&sql, directory.path(), &none, budget).await.expect("enforce");
 

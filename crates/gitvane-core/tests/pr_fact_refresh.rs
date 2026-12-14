@@ -249,9 +249,11 @@ async fn gitlab_target_change_resets_pending_conflict_retry_deadline() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(
             vec![
-                response(json!([pending])),
+                response(json!([pending.clone()])),
                 response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
                 response(gitlab_complete_changes()),
+                response(json!([pending.clone()])),
+                response(pending),
                 response(json!([retargeted.clone()])),
                 response(retargeted),
             ]
@@ -283,6 +285,15 @@ async fn gitlab_target_change_resets_pending_conflict_retry_deadline() {
     let population = targets.targets.len();
     assert!(population >= 1);
     assert_eq!(population, 1);
+    sync_pull_requests_for_adapter_refreshing_facts(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
     let stale_deadline = TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS * 10;
     set_conflict_retry_after(&sql, stale_deadline).await;
 
@@ -311,7 +322,7 @@ async fn gitlab_target_change_resets_pending_conflict_retry_deadline() {
         changed.facts.conflict_retry_after,
         Some(TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS)
     );
-    assert_eq!(transport.requests.lock().unwrap().len(), 5);
+    assert_eq!(transport.requests.lock().unwrap().len(), 7);
     assert!(transport.replies.lock().unwrap().is_empty());
 }
 

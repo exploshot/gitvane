@@ -2,17 +2,18 @@ use std::collections::HashSet;
 use std::mem::{Discriminant, discriminant};
 
 use shared_errors::{Error, Result};
+use shared_types::WorkspaceReview;
 use shared_types::pr_query::PrQueryState;
 use shared_types::provider::{
     ProviderKind, ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions,
     ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
-    ProviderReviewSubmit,
+    ProviderRepository, ProviderReviewSubmit,
 };
 
 use crate::copy;
 use crate::model::{
     ManagementConfirmation, PullRequestBarAction, PullRequestRowView, ReviewForm, ReviewTarget,
-    ReviewVerdict,
+    ReviewVerdict, offered_verdicts, verdict_block,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,14 +144,7 @@ pub struct PullRequestBarView {
     pub local_repository_open: bool,
     pub review_open: bool,
     pub verdict_menu_open: bool,
-    pub verdict: Option<VerdictDraft>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerdictDraft {
-    pub verdict: ReviewVerdict,
-    pub body: String,
-    pub blocked: Option<&'static str>,
+    pub verdict: ReviewForm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,7 +159,14 @@ pub struct PullRequestCheckoutTarget {
 pub enum PullRequestCommand {
     Action(ProviderPullRequestActionRequest),
     Checkout(PullRequestCheckoutTarget),
-    Review(ProviderReviewSubmit),
+    Review(Box<ReviewCommand>),
+}
+
+#[derive(Debug, Clone)]
+pub struct ReviewCommand {
+    pub submit: ProviderReviewSubmit,
+    pub verdict: ReviewVerdict,
+    pub review: WorkspaceReview,
 }
 
 impl PullRequestCommand {
@@ -318,37 +319,34 @@ pub fn control_block(
     }
 }
 
+pub fn verdict_control_block(
+    verdict: ReviewVerdict,
+    row: &PullRequestRowView,
+    bar: &PullRequestBarView,
+) -> Option<&'static str> {
+    control_block(PullRequestControl::Review, row, bar).or_else(|| {
+        verdict_block(verdict, row.is_open(), Some(offered_verdicts(row.provider_kind)))
+    })
+}
+
+fn pinned(row: &PullRequestRowView) -> Result<(ProviderRepository, String)> {
+    let head = row
+        .head
+        .as_ref()
+        .ok_or_else(|| Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() })?;
+    Ok((ReviewTarget::from_row(row).repository()?, head.oid.clone()))
+}
+
 fn action_request(
     row: &PullRequestRowView,
     action: ProviderPullRequestAction,
 ) -> Result<PullRequestCommand> {
-    let head = row
-        .head
-        .as_ref()
-        .ok_or_else(|| Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() })?;
+    let (repository, expected_head) = pinned(row)?;
     Ok(PullRequestCommand::Action(ProviderPullRequestActionRequest {
-        repository: ReviewTarget::from_row(row).repository()?,
+        repository,
         number: row.number,
-        expected_head: head.oid.clone(),
+        expected_head,
         action,
-    }))
-}
-
-fn review_command(
-    row: &PullRequestRowView,
-    verdict: ReviewVerdict,
-    form: &ReviewForm,
-) -> Result<PullRequestCommand> {
-    let head = row
-        .head
-        .as_ref()
-        .ok_or_else(|| Error::Validation { reason: copy::PR_ACTION_NO_HEAD.to_owned() })?;
-    Ok(PullRequestCommand::Review(ProviderReviewSubmit {
-        repository: ReviewTarget::from_row(row).repository()?,
-        number: row.number,
-        expected_head: head.oid.clone(),
-        action: verdict.action(),
-        body: form.body().to_owned(),
     }))
 }
 
@@ -398,11 +396,7 @@ impl PullRequestBarState {
             local_repository_open,
             review_open: false,
             verdict_menu_open: self.verdict_menu_open,
-            verdict: self.verdict.verdict().map(|verdict| VerdictDraft {
-                verdict,
-                body: self.verdict.body().to_owned(),
-                blocked: self.verdict.block(),
-            }),
+            verdict: self.verdict.clone(),
         }
     }
 
@@ -566,10 +560,13 @@ impl PullRequestBarState {
             }
             PullRequestBarAction::OpenVerdict(verdict) => {
                 self.verdict_menu_open = false;
-                match control_block(PullRequestControl::Review, row, &view) {
+                match verdict_control_block(verdict, row, &view) {
                     Some(reason) => PullRequestBarEffect::Refused(reason),
                     None => {
                         self.verdict.open(verdict);
+                        self.verdict.set_approval_without_body(
+                            row.provider_kind == Some(ProviderKind::GitLab),
+                        );
                         PullRequestBarEffect::None
                     }
                 }
@@ -583,16 +580,28 @@ impl PullRequestBarState {
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::SubmitVerdict => {
-                if let Some(reason) = self.verdict.block() {
+                let Some(verdict) = self.verdict.verdict() else {
+                    return PullRequestBarEffect::Refused(copy::REVIEW_VERDICT_REQUIRED);
+                };
+                if let Some(reason) =
+                    verdict_control_block(verdict, row, &view).or_else(|| self.verdict.block())
+                {
                     return PullRequestBarEffect::Refused(reason);
                 }
-                let command = self
-                    .verdict
-                    .verdict()
-                    .ok_or_else(|| Error::Validation {
-                        reason: copy::REVIEW_VERDICT_REQUIRED.to_owned(),
-                    })
-                    .and_then(|verdict| review_command(row, verdict, &self.verdict));
+                let command = pinned(row).and_then(|(repository, expected_head)| {
+                    let body = self.verdict.begin_submit()?;
+                    Ok(PullRequestCommand::Review(Box::new(ReviewCommand {
+                        submit: ProviderReviewSubmit {
+                            repository,
+                            number: row.number,
+                            expected_head,
+                            action: verdict.action(),
+                            body,
+                        },
+                        verdict,
+                        review: ReviewTarget::from_row(row).workspace_review(),
+                    })))
+                });
                 self.run(PullRequestControl::Review, row, &view, command)
             }
             PullRequestBarAction::Confirm => match self.pending.take() {

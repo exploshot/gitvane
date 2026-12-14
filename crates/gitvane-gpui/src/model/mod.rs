@@ -419,7 +419,8 @@ pub use provider_review::{
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
-    VerdictDraft, admin_merge_label, control_block, merge_button_label, merge_method_label,
+    ReviewCommand, admin_merge_label, control_block, merge_button_label, merge_method_label,
+    verdict_control_block,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
@@ -476,11 +477,11 @@ pub use repository_settings::{
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub(crate) use review_actions::refused;
-pub use review_actions::{ReviewForm, ReviewVerdict, body_block, verdict_block};
+pub use review_actions::{ReviewForm, ReviewVerdict, body_block, offered_verdicts, verdict_block};
 pub use review_drafts::{
     ComposerSurface, DraftBinding, DraftCommentEdit, DraftComposer, DraftPhase, DraftRecovery,
     DraftRecoveryAction, DraftRecoveryRequest, DraftSave, DraftSnapshot, DraftSubmit,
-    PendingControls, PendingRow, ReviewDrafts, SubmitRoute,
+    PendingControls, PendingRow, ReviewDrafts, SubmitRoute, snapshot_route,
 };
 pub use review_insight::{
     ReviewGroupRow, ReviewGroups, ReviewIntent, ReviewStackLayer, ReviewStackNav,

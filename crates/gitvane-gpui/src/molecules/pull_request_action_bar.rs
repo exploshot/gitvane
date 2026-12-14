@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, ReviewVerdict, admin_merge_label, control_block,
+    PullRequestRowView, ReviewVerdict, admin_merge_label, control_block, verdict_control_block,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -106,7 +106,7 @@ fn review_menu<A: Clone + 'static>(
                 reason_menu_row(
                     verdict_id(REPO_PR_VERDICT_PREFIX, verdict.slug()),
                     verdict.label(),
-                    blocked.map(SharedString::from),
+                    verdict_control_block(verdict, row, view).map(SharedString::from),
                     None,
                     false,
                     action_click(on_action, wrap(PullRequestBarAction::OpenVerdict(verdict))),
@@ -115,19 +115,7 @@ fn review_menu<A: Clone + 'static>(
             .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
-    let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
-    let trigger = button(
-        ButtonKind::Secondary,
-        id.clone(),
-        control.label(),
-        press_if(
-            blocked.is_none(),
-            action_click(
-                on_action,
-                wrap(PullRequestBarAction::SetVerdictMenu(!view.verdict_menu_open)),
-            ),
-        ),
-    );
+    let trigger = control_button(control, ButtonKind::Secondary, blocked, wrap, on_action);
     dropdown_host(
         verdict_id(REPO_PR_VERDICT_PREFIX, REPO_PR_VERDICT_MENU_SLUG),
         trigger,

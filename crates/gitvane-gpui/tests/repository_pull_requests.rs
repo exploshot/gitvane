@@ -533,12 +533,13 @@ mod github_merge {
         ));
         assert!(matches!(bar.apply(Click::SubmitVerdict, &row, true), Effect::Refused(_)));
         bar.apply(Click::OpenVerdict(ReviewVerdict::Approve), &row, true);
-        let Effect::Run(PullRequestCommand::Review(submit)) =
+        let Effect::Run(PullRequestCommand::Review(command)) =
             bar.apply(Click::SubmitVerdict, &row, true)
         else {
             panic!("expected a review submission")
         };
-        assert_eq!(submit.action, ProviderReviewAction::Approve);
+        assert_eq!(command.submit.action, ProviderReviewAction::Approve);
+        assert!(matches!(bar.apply(Click::SubmitVerdict, &row, true), Effect::Refused(_)));
         row.viewer.authored = true;
         assert!(!PullRequestControl::Review.applies_to(&row));
     }

@@ -1,5 +1,5 @@
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderReviewAction;
+use shared_types::provider::{ProviderKind, ProviderReviewAction};
 use shared_types::review_draft_ipc::ReviewDraftVerdictDto;
 
 use crate::copy;
@@ -70,6 +70,20 @@ pub fn verdict_block(
         .map(|_| copy::REVIEW_VERDICT_NOT_OFFERED)
 }
 
+pub fn offered_verdicts(kind: Option<ProviderKind>) -> &'static [ProviderReviewAction] {
+    match kind {
+        Some(ProviderKind::GitHub) => &[
+            ProviderReviewAction::Comment,
+            ProviderReviewAction::Approve,
+            ProviderReviewAction::RequestChanges,
+        ],
+        Some(ProviderKind::GitLab) => {
+            &[ProviderReviewAction::Comment, ProviderReviewAction::Approve]
+        }
+        _ => &[ProviderReviewAction::Comment],
+    }
+}
+
 pub fn body_block(verdict: ReviewVerdict, body: &str) -> Option<&'static str> {
     if body.len() > MAX_REVIEW_BODY_BYTES {
         Some(copy::REVIEW_BODY_TOO_LONG)
@@ -85,6 +99,7 @@ pub struct ReviewForm {
     verdict: Option<ReviewVerdict>,
     body: String,
     summary_optional: bool,
+    approval_without_body: bool,
 }
 
 impl ReviewForm {
@@ -114,8 +129,18 @@ impl ReviewForm {
         self.summary_optional = optional;
     }
 
+    pub fn set_approval_without_body(&mut self, required: bool) {
+        self.approval_without_body = required;
+    }
+
     pub fn block(&self) -> Option<&'static str> {
         let verdict = self.verdict?;
+        if self.approval_without_body
+            && verdict == ReviewVerdict::Approve
+            && !self.body.trim().is_empty()
+        {
+            return Some(copy::REVIEW_APPROVAL_BODY_UNSUPPORTED);
+        }
         match body_block(verdict, &self.body) {
             Some(copy::REVIEW_COMMENT_BODY_REQUIRED) if self.summary_optional => None,
             block => block,

@@ -8,7 +8,8 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
 use crate::model::{
-    PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome, replay_held,
+    PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome, ReviewCommand, SubmitRoute,
+    replay_held, snapshot_route,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
@@ -29,16 +30,37 @@ pub fn pull_request_command_work(
             let checkout = runtime.checkout_pull_request(path.to_path_buf(), target);
             Ok(Box::pin(async move { checkout.await.map(|()| PullRequestCommandOutcome::Done) }))
         }
-        PullRequestCommand::Review(submit) => {
-            let repository = submit.repository.clone();
-            let number = submit.number;
-            let queueing = runtime.queue_provider_review(submit);
+        PullRequestCommand::Review(command) => {
+            let ReviewCommand { submit, verdict, review } = *command;
+            let loading = runtime.load_review_drafts(review);
             let runtime = runtime.clone();
             Ok(Box::pin(async move {
-                let pull_request_id = queueing.await?;
-                let report =
-                    runtime.replay_pull_request_outbox(repository, pull_request_id, number).await?;
-                replay_held(report).map(|()| PullRequestCommandOutcome::Done)
+                let snapshot = loading.await?;
+                match snapshot_route(
+                    snapshot.binding.as_ref(),
+                    snapshot.draft.as_ref(),
+                    &submit,
+                    verdict,
+                ) {
+                    SubmitRoute::Draft(plan) => {
+                        let confirmed = runtime.submit_review_draft(*plan).await?;
+                        confirmed.then_some(PullRequestCommandOutcome::Done).ok_or_else(|| {
+                            Error::Validation { reason: copy::REVIEW_SUBMIT_UNCONFIRMED.to_owned() }
+                        })
+                    }
+                    SubmitRoute::Plain => {
+                        let repository = submit.repository.clone();
+                        let number = submit.number;
+                        let pull_request_id = runtime.queue_provider_review(submit).await?;
+                        let report = runtime
+                            .replay_pull_request_outbox(repository, pull_request_id, number)
+                            .await?;
+                        replay_held(report).map(|()| PullRequestCommandOutcome::Done)
+                    }
+                    SubmitRoute::Refused(reason) => {
+                        Err(Error::Validation { reason: reason.to_owned() })
+                    }
+                }
             }))
         }
     }

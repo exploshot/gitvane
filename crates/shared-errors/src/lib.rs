@@ -309,6 +309,8 @@ pub enum Error {
     ModelProviderLoginBusy,
     #[error("a GitVane account connection is already in progress")]
     GitVaneAccountBusy,
+    #[error("this installation is already connected to a GitVane account; disconnect first")]
+    GitVaneAccountAlreadyConnected,
     #[error("the GitVane account relay is not configured")]
     GitVaneAccountUnconfigured,
     #[error("this installation is not connected to a GitVane account")]

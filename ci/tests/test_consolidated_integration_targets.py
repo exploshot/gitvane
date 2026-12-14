@@ -17,7 +17,7 @@ EXPECTED_MODULES = {
     'crates/store': ('store', 113),
     'crates/providers': ('providers', 62),
     'crates/shared-types': ('shared-types', 67),
-    'crates/workspace-runtime': ('workspace-runtime', 131),
+    'crates/workspace-runtime': ('workspace-runtime', 132),
     'crates/cli': ('cli', 101),
 }
 MIN_CONSOLIDATED_CRATES = 7

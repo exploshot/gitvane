@@ -48,6 +48,10 @@ impl GitVaneAccountRelay {
         })
     }
 
+    pub fn new(client: RelayClient, store: OsGitVaneAccountStore) -> Self {
+        Self { configured: Some(ConfiguredRelay { client, store }) }
+    }
+
     fn configured(&self) -> Result<&ConfiguredRelay> {
         self.configured.as_ref().ok_or(Error::GitVaneAccountUnconfigured)
     }
@@ -72,6 +76,9 @@ impl AccountRelay for GitVaneAccountRelay {
     fn enroll(&self) -> RelayFuture<'_, EnrolledAttempt> {
         Box::pin(async move {
             let relay = self.configured()?;
+            if relay.store.load()?.is_some() {
+                return Err(Error::GitVaneAccountAlreadyConnected);
+            }
             let platform = std::env::consts::OS;
             let enrollment = relay.client.enroll(platform, platform).await?;
             Ok(EnrolledAttempt {

@@ -59,6 +59,14 @@ const GITVANE_DISCONNECT_OPERATION: &str = "account.gitvane.disconnect";
 const GITVANE_DISCONNECTED_TEXT: &str = "GitVane account disconnected\n";
 const GITVANE_BROWSER_UNAVAILABLE: &str =
     "Could not open a browser; open the address above manually\n";
+const GITVANE_STATE_UNCONFIGURED: &str = "not configured";
+const GITVANE_STATE_DISCONNECTED: &str = "disconnected";
+const GITVANE_STATE_PENDING: &str = "waiting for approval";
+const GITVANE_STATE_CONNECTED: &str = "connected";
+const GITVANE_STATE_REVOKED: &str = "revoked";
+const GITVANE_STATE_DENIED: &str = "denied";
+const GITVANE_STATE_EXPIRED: &str = "expired";
+const GITVANE_STATE_CANCELLED: &str = "cancelled";
 const GITVANE_STDERR_OPERATION: &str = "write_gitvane_enrollment_prompt";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -207,8 +215,21 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
     }
 }
 
+fn gitvane_state_label(state: GitVaneConnectionState) -> &'static str {
+    match state {
+        GitVaneConnectionState::Unconfigured => GITVANE_STATE_UNCONFIGURED,
+        GitVaneConnectionState::Disconnected => GITVANE_STATE_DISCONNECTED,
+        GitVaneConnectionState::Pending => GITVANE_STATE_PENDING,
+        GitVaneConnectionState::Connected => GITVANE_STATE_CONNECTED,
+        GitVaneConnectionState::Revoked => GITVANE_STATE_REVOKED,
+        GitVaneConnectionState::Denied => GITVANE_STATE_DENIED,
+        GitVaneConnectionState::Expired => GITVANE_STATE_EXPIRED,
+        GitVaneConnectionState::Cancelled => GITVANE_STATE_CANCELLED,
+    }
+}
+
 fn gitvane_status_text(status: &GitVaneAccountStatus) -> String {
-    let mut text = format!("{:?}", status.state);
+    let mut text = gitvane_state_label(status.state).to_owned();
     if let Some(device_id) = &status.device_id {
         text.push_str(&format!("  device {device_id}"));
     }

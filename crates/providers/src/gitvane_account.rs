@@ -2,31 +2,32 @@ use std::sync::Arc;
 
 use reqwest::{
     Method, Request, StatusCode, Url,
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue},
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
-use shared_types::gitvane_account::MIN_POLL_INTERVAL_SECONDS;
 
 use crate::credential_store;
-use crate::oauth::device::{MAX_DEVICE_LIFETIME_SECONDS, sanitized, valid_user_code};
-use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, USER_AGENT_VALUE};
+use crate::credential_store::{Keychain, SystemKeychain};
+use crate::oauth::device::{
+    ACCESS_DENIED, AUTHORIZATION_PENDING, EXPIRED_TOKEN, SLOW_DOWN, checked_lifetime, sanitized,
+    valid_user_code,
+};
+use crate::oauth::form::{JSON_CONTENT_TYPE, MAX_OAUTH_RESPONSE_BYTES, insert_json_client_headers};
 use crate::oauth::secret::OAuthSecret;
 use crate::transport::HttpTransport;
 
 pub const ACCOUNT_RELAY_URL_ENV: &str = "GITVANE_ACCOUNT_RELAY_URL";
 const KEYCHAIN_SERVICE: &str = "com.gitvane.account.device-token.v1";
 const CREDENTIAL_SEPARATOR: char = '\n';
+const CREDENTIAL_SEPARATOR_BYTE: u8 = b'\n';
+const ERASED_BYTE: u8 = 0;
 const MAX_DEVICE_ID_BYTES: usize = 64;
 const DEVICE_ID_DASH: char = '-';
 const API_VERSION_SEGMENT: &str = "v1";
 const DEVICES_SEGMENT: &str = "devices";
 const ENROLL_SEGMENT: &str = "enroll";
 const TOKEN_SEGMENT: &str = "token";
-const PENDING_CODE: &str = "authorization_pending";
-const SLOW_DOWN_CODE: &str = "slow_down";
-const DENIED_CODE: &str = "access_denied";
-const EXPIRED_CODE: &str = "expired_token";
 const VERIFICATION_ORIGIN_CODE: &str = "verification_uri_origin";
 const BEARER_PREFIX: &str = "Bearer ";
 const INVALID_ORIGIN: &str = "GitVane account relay url is invalid";
@@ -36,14 +37,20 @@ const MALFORMED_CREDENTIAL: &str = "stored GitVane device credential is malforme
 const INVALID_DEVICE_ID: &str = "GitVane device id is invalid";
 
 #[derive(Debug, Clone)]
-pub struct RelayOrigin(Url);
+pub struct RelayOrigin {
+    url: Url,
+    account: String,
+}
 
 impl RelayOrigin {
     pub fn parse(raw: &str) -> Result<Self> {
         let invalid = || Error::Validation { reason: INVALID_ORIGIN.to_owned() };
         let url = Url::parse(raw).map_err(|_| invalid())?;
+        let account = match (url.host_str(), url.port_or_known_default()) {
+            (Some(host), Some(port)) => format!("{host}:{port}"),
+            _ => return Err(invalid()),
+        };
         let acceptable = matches!(url.scheme(), "http" | "https")
-            && url.host_str().is_some()
             && url.username().is_empty()
             && url.password().is_none()
             && url.query().is_none()
@@ -52,18 +59,15 @@ impl RelayOrigin {
         if !acceptable {
             return Err(invalid());
         }
-        Ok(Self(url))
+        Ok(Self { url, account })
     }
 
-    pub fn keychain_account(&self) -> String {
-        match (self.0.host_str(), self.0.port_or_known_default()) {
-            (Some(host), Some(port)) => format!("{host}:{port}"),
-            _ => self.0.as_str().to_owned(),
-        }
+    pub fn keychain_account(&self) -> &str {
+        &self.account
     }
 
     fn endpoint(&self, segments: &[&str]) -> Result<Url> {
-        let mut url = self.0.clone();
+        let mut url = self.url.clone();
         url.path_segments_mut()
             .map_err(|_| Error::Validation { reason: INVALID_ORIGIN.to_owned() })?
             .pop_if_empty()
@@ -72,9 +76,9 @@ impl RelayOrigin {
     }
 
     fn contains(&self, candidate: &Url) -> bool {
-        candidate.scheme() == self.0.scheme()
-            && candidate.host_str() == self.0.host_str()
-            && candidate.port_or_known_default() == self.0.port_or_known_default()
+        candidate.scheme() == self.url.scheme()
+            && candidate.host_str() == self.url.host_str()
+            && candidate.port_or_known_default() == self.url.port_or_known_default()
             && candidate.username().is_empty()
             && candidate.password().is_none()
     }
@@ -185,8 +189,7 @@ impl RelayClient {
     ) -> Result<Reply> {
         let mut request = Request::new(method, self.origin.endpoint(segments)?);
         let headers = request.headers_mut();
-        headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
-        headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+        insert_json_client_headers(headers);
         if let Some(token) = bearer {
             let mut value = HeaderValue::from_str(&format!("{BEARER_PREFIX}{}", token.expose()))
                 .map_err(|_| malformed())?;
@@ -226,14 +229,12 @@ impl RelayClient {
                 code: VERIFICATION_ORIGIN_CODE.to_owned(),
             });
         }
-        let expires_in_seconds = Some(wire.expires_in)
-            .filter(|seconds| (1..=MAX_DEVICE_LIFETIME_SECONDS).contains(seconds))
-            .and_then(|seconds| u32::try_from(seconds).ok())
-            .ok_or_else(malformed)?;
-        let interval_seconds = u32::try_from(wire.interval.max(MIN_POLL_INTERVAL_SECONDS))
-            .ok()
-            .filter(|interval| *interval < expires_in_seconds)
-            .ok_or_else(malformed)?;
+        let (expires_in_seconds, interval_seconds) =
+            checked_lifetime(wire.expires_in, wire.interval)
+                .and_then(|(expires, interval)| {
+                    Some((u32::try_from(expires).ok()?, u32::try_from(interval).ok()?))
+                })
+                .ok_or_else(malformed)?;
         if !valid_user_code(&wire.user_code) {
             return Err(malformed());
         }
@@ -267,10 +268,10 @@ impl RelayClient {
             }
             StatusCode::TOO_MANY_REQUESTS => Ok(RelayPoll::SlowDown),
             StatusCode::BAD_REQUEST => match reply.code().as_str() {
-                PENDING_CODE => Ok(RelayPoll::Pending),
-                SLOW_DOWN_CODE => Ok(RelayPoll::SlowDown),
-                DENIED_CODE => Ok(RelayPoll::Denied),
-                EXPIRED_CODE => Ok(RelayPoll::Expired),
+                AUTHORIZATION_PENDING => Ok(RelayPoll::Pending),
+                SLOW_DOWN => Ok(RelayPoll::SlowDown),
+                ACCESS_DENIED => Ok(RelayPoll::Denied),
+                EXPIRED_TOKEN => Ok(RelayPoll::Expired),
                 _ => Err(reply.rejected()),
             },
             _ => Err(reply.rejected()),
@@ -311,16 +312,26 @@ pub struct DeviceCredential {
 
 pub struct OsGitVaneAccountStore {
     account: String,
+    keychain: Arc<dyn Keychain>,
 }
 
 impl OsGitVaneAccountStore {
     pub fn new(origin: &RelayOrigin) -> Self {
-        Self { account: origin.keychain_account() }
+        Self::with_keychain(origin, Arc::new(SystemKeychain))
+    }
+
+    pub fn with_keychain(origin: &RelayOrigin, keychain: Arc<dyn Keychain>) -> Self {
+        Self { account: origin.keychain_account().to_owned(), keychain }
     }
 
     pub fn load(&self) -> Result<Option<DeviceCredential>> {
         let corrupt = || Error::Validation { reason: MALFORMED_CREDENTIAL.to_owned() };
-        let Some(bytes) = credential_store::read(KEYCHAIN_SERVICE, &self.account)? else {
+        let Some(bytes) = credential_store::read_fresh_with(
+            KEYCHAIN_SERVICE,
+            &self.account,
+            self.keychain.clone(),
+        )?
+        else {
             return Ok(None);
         };
         let text = String::from_utf8(bytes).map_err(|_| corrupt())?;
@@ -332,12 +343,22 @@ impl OsGitVaneAccountStore {
     }
 
     pub fn save(&self, credential: &DeviceCredential) -> Result<()> {
-        let secret =
-            format!("{}{CREDENTIAL_SEPARATOR}{}", credential.device_id, credential.token.expose());
-        credential_store::write(KEYCHAIN_SERVICE, &self.account, secret.as_bytes())
+        let mut secret = Vec::new();
+        secret.extend_from_slice(credential.device_id.as_bytes());
+        secret.push(CREDENTIAL_SEPARATOR_BYTE);
+        secret.extend_from_slice(credential.token.expose().as_bytes());
+        let written = credential_store::write_with(
+            KEYCHAIN_SERVICE,
+            &self.account,
+            &secret,
+            self.keychain.clone(),
+        );
+        secret.fill(ERASED_BYTE);
+        std::hint::black_box(&mut secret);
+        written
     }
 
     pub fn delete(&self) -> Result<()> {
-        credential_store::delete(KEYCHAIN_SERVICE, &self.account)
+        credential_store::delete_with(KEYCHAIN_SERVICE, &self.account, self.keychain.clone())
     }
 }

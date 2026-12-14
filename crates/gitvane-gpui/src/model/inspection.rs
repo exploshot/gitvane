@@ -106,7 +106,9 @@ impl InspectionModel {
         if !self.gate.admits(generation) {
             return InspectionEffect::Stale;
         }
-        match outcome.and_then(|entries| entries.iter().map(history_row).collect()) {
+        match outcome
+            .and_then(|entries| entries.iter().map(history_row).collect::<Result<Vec<_>>>())
+        {
             Ok(rows) => {
                 self.rows = rows.into();
                 self.status = InspectionStatus::Ready;

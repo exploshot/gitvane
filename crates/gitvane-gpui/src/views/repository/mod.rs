@@ -3524,7 +3524,6 @@ impl RepositoryView {
                     glyph: IconName::Server,
                     title: remote.name.clone().into(),
                     detail: None,
-                    working: ScopedView::new(parent, messages, RepositoryView::working_pane, cx),
                     tooltip: remote.name.clone().into(),
                     meta: None,
                     pick: SwitcherPick::Remote,

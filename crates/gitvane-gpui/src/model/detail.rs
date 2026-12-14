@@ -449,7 +449,7 @@ impl DetailModel {
         }
         match outcome {
             Ok(stats) => {
-                self.truncation = merge_stats(Rc::make_mut(&mut self.files), &stats);
+                self.truncation = merge_stats(Rc::make_mut(&mut self.files).as_mut_slice(), &stats);
                 DetailEffect::Applied
             }
             Err(error) => DetailEffect::Failed(error.to_string()),

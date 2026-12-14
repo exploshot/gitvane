@@ -857,6 +857,9 @@ pub enum ProviderPullRequestAction {
     RequestReviewers {
         reviewers: Vec<String>,
     },
+    RemoveReviewers {
+        reviewers: Vec<String>,
+    },
     SetLabels {
         labels: Vec<String>,
     },

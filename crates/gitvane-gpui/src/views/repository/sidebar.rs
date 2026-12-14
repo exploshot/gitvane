@@ -48,10 +48,7 @@ impl RepositoryView {
             focus: self.sidebar_focus_handle.clone(),
             filter,
             can_drop: Rc::new(move |source: &str, target: &str, cx: &App| {
-                match parent.read_with(cx, |view, _| view.can_drop_branch(source, target)) {
-                    Ok(allowed) => allowed,
-                    Err(_parent_released) => false,
-                }
+                parent.upgrade().is_some_and(|view| view.read(cx).can_drop_branch(source, target))
             }),
         };
         match self.history_scopes.sidebar.clone() {

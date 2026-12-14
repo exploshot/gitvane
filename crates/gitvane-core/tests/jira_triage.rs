@@ -94,7 +94,7 @@ async fn jira_queue_retains_successive_edits_and_recovers_interrupted_comments_o
     };
     store::put_tracker_connection(&db, &jira).unwrap();
     let intake = IssueIntake::new(db.clone());
-    let run = |action| intake.jira_queue(jira.clone(), action);
+    let run = |action| async { intake.jira_queue(jira.clone(), action).await.map(|run| run.queue) };
     let edit = |field, value: &str| {
         Action::Enqueue(JiraEdit {
             key: "PROJ-123".into(),

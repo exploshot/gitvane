@@ -13,6 +13,11 @@ Environment (nothing secret on the command line):
                             and answers 403 on a mismatch). UNSET MEANS UNTRUSTED for the fallback decision
                             (fail closed): only DAGGER_TRUST=trusted may use DAGGER_FALLBACK_URL
   DAGGER_LEASE_WAIT         seconds to wait for a slot (default 120)
+  DAGGER_LEASE_PROXY        optional proxy for the broker calls AND the engine: socks5://host:port (SOCKS5, name
+                            resolved by the proxy) or http://host:port (HTTP CONNECT), e.g. the userspace
+                            tailscaled of tools/ci/tailnet_ci.py on 127.0.0.1:1055 (it serves both on that port).
+                            No credentials in the URL. Unset: ALL_PROXY / all_proxy is honoured only when it is
+                            socks5://; HTTP_PROXY and friends are never read. Unset and no ALL_PROXY: direct.
 
 Flow: POST /lease (long poll) -> export _EXPERIMENTAL_DAGGER_RUNNER_HOST=<engine_url> -> check the engine is
 reachable from THIS host (TCP connect) -> run the command -> DELETE /lease on every way out (exit, failure,
@@ -28,6 +33,12 @@ back (DAGGER_TRUST=trusted: DAGGER_FALLBACK_URL, else no remote engine; anything
 It never loops. A reachable engine is confirmed with POST /lease/<id>/engine-ok, which ends a client-reported
 cooldown (the broker places one canary request on a cooling engine every few minutes for this).
 
+With a proxy the dagger CLI cannot reach tailnet engines itself, so the client runs a TCP relay on
+127.0.0.1:<ephemeral> (loopback bind, loopback peers only) that tunnels each connection through the proxy to the
+leased engine, and exports _EXPERIMENTAL_DAGGER_RUNNER_HOST=tcp://127.0.0.1:<port>. The reachability check uses the
+same proxied path. The relay lives exactly as long as the lease and is closed on every way out. Without a proxy
+nothing changes.
+
 Exit status is the command's (128+N when killed by signal N); 75 with --require when no engine was obtained.
 The token is never printed or placed in the command's environment. C2: it is validated against a strict
 character set when loaded; a malformed value (inner newline, spaces, ...) is refused with a generic message,
@@ -35,10 +46,14 @@ and no exception text is ever logged.
 """
 import re
 import http.client
+import ipaddress
 import json
 import os
 import signal
+import select
 import socket
+import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -54,18 +69,203 @@ def log(msg):
     print(f"dagger-lease: {msg}", file=sys.stderr, flush=True)
 
 
+def parse_proxy(value):
+    """'socks5://h:p' | 'socks5h://h:p' | 'http://h:p' -> (kind, host, port); '' -> None. ValueError otherwise
+    (the value is never echoed: it could carry credentials)."""
+    if not value:
+        return None
+    u = urllib.parse.urlsplit(value)
+    try:
+        port = u.port
+    except ValueError:
+        raise ValueError("bad proxy") from None
+    if u.scheme not in ("socks5", "socks5h", "http") or not u.hostname or not port or u.username or u.password \
+            or u.path not in ("", "/") or u.query or u.fragment:
+        raise ValueError("bad proxy")
+    return ("http" if u.scheme == "http" else "socks5"), u.hostname, port
+
+
+def proxy_from_env(env):
+    v = env.get("DAGGER_LEASE_PROXY")
+    if v:
+        return parse_proxy(v)
+    for k in ("ALL_PROXY", "all_proxy"):  # only a socks5 ALL_PROXY: it is meant for every protocol
+        v = env.get(k, "")
+        if v.lower().startswith(("socks5://", "socks5h://")):
+            return parse_proxy(v)
+    return None
+
+
+def _recv_exact(s, n):
+    out = b""
+    while len(out) < n:
+        chunk = s.recv(n - len(out))
+        if not chunk:
+            raise ConnectionError("proxy closed the connection")
+        out += chunk
+    return out
+
+
+def open_conn(host, port, proxy=None, timeout=10.0):
+    """Connected socket to host:port, directly or through the proxy (the proxy resolves host). OSError on failure."""
+    if not proxy:
+        return socket.create_connection((host, port), timeout=timeout)
+    kind, ph, pp = proxy
+    s = socket.create_connection((ph, pp), timeout=timeout)
+    try:
+        if kind == "socks5":
+            s.sendall(b"\x05\x01\x00")
+            if _recv_exact(s, 2) != b"\x05\x00":
+                raise ConnectionError("proxy refused SOCKS5 no-auth")
+            try:
+                ip = ipaddress.ip_address(host)
+                addr = (b"\x01" if ip.version == 4 else b"\x04") + ip.packed
+            except ValueError:
+                name = host.encode("idna")
+                if len(name) > 255:
+                    raise ConnectionError("host name too long") from None
+                addr = b"\x03" + bytes([len(name)]) + name
+            s.sendall(b"\x05\x01\x00" + addr + struct.pack("!H", port))
+            head = _recv_exact(s, 4)
+            if head[0] != 5 or head[1] != 0:
+                raise ConnectionError("proxy could not connect")
+            if head[3] == 3:
+                _recv_exact(s, _recv_exact(s, 1)[0] + 2)
+            elif head[3] in (1, 4):
+                _recv_exact(s, (4 if head[3] == 1 else 16) + 2)
+            else:
+                raise ConnectionError("bad proxy reply")
+        else:
+            target = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            s.sendall(f"CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n".encode("ascii"))
+            buf = b""
+            while not buf.endswith(b"\r\n\r\n"):
+                if len(buf) > 8192:
+                    raise ConnectionError("proxy reply too long")
+                buf += _recv_exact(s, 1)
+            parts = buf.split(b" ", 2)
+            if len(parts) < 2 or parts[1] != b"200":
+                raise ConnectionError("proxy refused CONNECT")
+        s.settimeout(None)
+        return s
+    except BaseException:
+        s.close()
+        raise
+
+
+def _loopback(addr):
+    try:
+        return ipaddress.ip_address(addr[0]).is_loopback
+    except ValueError:
+        return False
+
+
+class Relay:
+    """127.0.0.1:<ephemeral> -> (through the proxy) -> host:port. Loopback bind, loopback peers only."""
+
+    def __init__(self, proxy, host, port):
+        self.proxy, self.host, self.port = proxy, host, port
+        self.closed = threading.Event()
+        self.lock = threading.Lock()
+        self.conns = set()
+        self.ls = socket.socket()
+        try:
+            self.ls.bind(("127.0.0.1", 0))
+            self.ls.listen(16)
+            self.ls.settimeout(0.3)
+        except OSError:
+            self.ls.close()
+            raise
+        self.url = f"tcp://127.0.0.1:{self.ls.getsockname()[1]}"
+        self.thread = threading.Thread(target=self._accept, daemon=True)
+        self.thread.start()
+
+    def _track(self, s):
+        with self.lock:
+            if self.closed.is_set():
+                s.close()
+                return False
+            self.conns.add(s)
+            return True
+
+    def _accept(self):
+        while not self.closed.is_set():
+            try:
+                c, addr = self.ls.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if not _loopback(addr) or not self._track(c):
+                c.close()
+                continue
+            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+
+    def _serve(self, c):
+        up = None
+        try:
+            up = open_conn(self.host, self.port, self.proxy)
+            if not self._track(up):
+                return
+            live = [c, up]
+            while live and not self.closed.is_set():
+                ready, _, _ = select.select(live, [], [], 1.0)
+                for src in ready:
+                    data = src.recv(65536)
+                    dst = up if src is c else c
+                    if data:
+                        dst.sendall(data)
+                    else:
+                        live.remove(src)
+                        dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        finally:
+            for s in (c, up):
+                if s is not None:
+                    with self.lock:
+                        self.conns.discard(s)
+                    s.close()
+
+    def close(self):
+        self.closed.set()
+        try:
+            self.ls.close()
+        except OSError:
+            pass
+        with self.lock:
+            conns, self.conns = list(self.conns), set()
+        for s in conns:
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            s.close()
+        self.thread.join(2.0)
+
+
 class Broker:
-    def __init__(self, url, token, timeout=10):
+    def __init__(self, url, token, timeout=10, proxy=None):
         u = urllib.parse.urlsplit(url)
         if u.scheme not in ("http", "https") or not u.hostname:
             raise ValueError("DAGGER_BROKER_URL must be http(s)://host[:port]")
-        self.u, self.token, self.timeout = u, token, timeout
+        self.u, self.token, self.timeout, self.proxy = u, token, timeout, proxy
 
     def call(self, method, path, body=None, timeout=None):
         """One request on a fresh connection (the broker closes idle keep-alives after 2 s).
         Returns (status, parsed json or {}, headers); status 0 on a transport error."""
         cls = http.client.HTTPSConnection if self.u.scheme == "https" else http.client.HTTPConnection
-        c = cls(self.u.hostname, self.u.port, timeout=timeout or self.timeout)
+        proxy, tls = self.proxy, self.u.scheme == "https"
+
+        class Conn(cls):
+            def connect(self):
+                if not proxy:
+                    return super().connect()
+                self.sock = open_conn(self.host, self.port, proxy, self.timeout)
+                if tls:
+                    self.sock = ssl.create_default_context().wrap_socket(self.sock, server_hostname=self.host)
+
+        c = Conn(self.u.hostname, self.u.port, timeout=timeout or self.timeout)
         data = json.dumps(body).encode() if body is not None else None
         try:
             c.request(method, path, body=data, headers={
@@ -85,14 +285,14 @@ class Broker:
             c.close()
 
 
-def reachable(engine_url, timeout=5.0, tries=2):
-    """TCP connect to tcp://host:port from this host: the path the dagger CLI will use."""
+def reachable(engine_url, timeout=5.0, tries=2, proxy=None):
+    """TCP connect to tcp://host:port, through the proxy if any: the path the dagger CLI (via the relay) will use."""
     u = urllib.parse.urlsplit(engine_url)
     if u.scheme != "tcp" or not u.hostname or not u.port:
         return True  # not a tcp engine (unix://, docker-container://): nothing to probe
     for _ in range(tries):
         try:
-            with socket.create_connection((u.hostname, u.port), timeout=timeout):
+            with open_conn(u.hostname, u.port, proxy, timeout):
                 return True
         except OSError:
             pass
@@ -108,6 +308,7 @@ class Lease:
         self.broker, self.id, self.engine = broker, d["lease_id"], d["engine"]
         self.url, self.ttl = d["engine_url"], d.get("ttl", 120)
         self.stop = threading.Event()
+        self.relay = None
         LIVE.append(self)  # N-C6: only after every attribute release() needs exists
         self.thread = threading.Thread(target=self._beat, daemon=True)
         self.thread.start()
@@ -127,6 +328,8 @@ class Lease:
 
     def release(self):
         self.stop.set()
+        if self.relay:
+            self.relay.close()
         if not self.done:
             self.done = True
             self.broker.call("DELETE", f"/lease/{self.id}")
@@ -161,12 +364,12 @@ def acquire(broker, repo, job_id, runner, wait, trust, exclude, deadline_pad=15)
     return None, f"HTTP {st}" + (f" ({obj['error']})" if obj.get("error") else "")
 
 
-def pick_engine(broker, repo, job_id, runner, wait, trust):
+def pick_engine(broker, repo, job_id, runner, wait, trust, proxy=None):
     """Lease an engine that this host can reach. Returns (Lease|None, engine_url|None, note)."""
     lease, why = acquire(broker, repo, job_id, runner, wait, trust, ())
     if not lease:
         return None, None, why
-    if reachable(lease.url):
+    if reachable(lease.url, proxy=proxy):
         lease.ok()
         return lease, lease.url, ""
     first = lease.engine
@@ -181,7 +384,7 @@ def pick_engine(broker, repo, job_id, runner, wait, trust):
         lease2.release()
         lease.release()
         return None, None, f"broker handed out {first} again; not reported"
-    if not reachable(lease2.url):
+    if not reachable(lease2.url, proxy=proxy):
         lease2.release()
         lease.release()
         return None, None, f"engines {first} and {lease2.engine} both unreachable (this host's network?); not reported"
@@ -236,10 +439,17 @@ def main(argv, env=os.environ):
         log("bad wait")
         return 2
     fallback = env.get("DAGGER_FALLBACK_URL", "")
+    try:
+        proxy = proxy_from_env(env)
+        bad_proxy = False
+    except ValueError:  # never echo the value
+        proxy, bad_proxy = None, True
+        log("DAGGER_LEASE_PROXY must be socks5://host:port or http://host:port (no credentials); no leased engine")
 
     child_env = {k: v for k, v in env.items() if k not in ("DAGGER_BROKER_TOKEN", "DAGGER_BROKER_TOKEN_FILE")}
     child_env.pop(RUNNER_VAR, None)  # never inherit a stale engine from the caller
     proc = None
+    relay = None
 
     def forward(signum, _frame):
         if proc is None:  # still leasing: stop, the finally below releases
@@ -253,9 +463,12 @@ def main(argv, env=os.environ):
     old = {s: signal.signal(s, forward) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
         engine_url, note = None, ""
-        if broker_url and token and repo:
+        if bad_proxy:
+            lease, note = None, "invalid proxy setting"
+        elif broker_url and token and repo:
             try:
-                lease, engine_url, note = pick_engine(Broker(broker_url, token), repo, job_id, runner, wait, trust)
+                lease, engine_url, note = pick_engine(Broker(broker_url, token, proxy=proxy), repo, job_id, runner,
+                                                      wait, trust, proxy)
             except ValueError:  # bad DAGGER_BROKER_URL; the text of an exception is never logged (C2)
                 lease, note = None, "DAGGER_BROKER_URL must be http(s)://host[:port]"
         else:
@@ -272,6 +485,20 @@ def main(argv, env=os.environ):
                 return EX_TEMPFAIL
             else:
                 log("running without a remote engine")
+        if engine_url and proxy:
+            eu = urllib.parse.urlsplit(engine_url)
+            if eu.scheme == "tcp" and eu.hostname and eu.port:
+                try:
+                    relay = Relay(proxy, eu.hostname, eu.port)
+                except OSError:
+                    log("cannot start the local engine relay")
+                    if args.get("require"):
+                        return EX_TEMPFAIL
+                    engine_url = None
+                else:
+                    if lease:
+                        lease.relay = relay  # lives exactly as long as the lease
+                    engine_url = relay.url
         if engine_url:
             child_env[RUNNER_VAR] = engine_url
         try:
@@ -291,6 +518,8 @@ def main(argv, env=os.environ):
             signal.signal(s, signal.SIG_IGN)
         for l in list(LIVE):
             l.release()
+        if relay:  # also the fallback engine's relay, which has no lease
+            relay.close()
         for s, h in old.items():
             signal.signal(s, h)
 

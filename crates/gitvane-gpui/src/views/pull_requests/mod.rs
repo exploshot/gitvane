@@ -33,7 +33,7 @@ use crate::messages::{
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
     MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
-    PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
+    PrListQuery, PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
     PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
@@ -825,11 +825,12 @@ impl PullRequestPanel {
         let PullRequestCardState::Ready(view) = &self.state else {
             return Vec::new();
         };
+        let query = PrListQuery::parse(&self.query);
         view.groups
             .iter()
             .map(|group| BrowserGroup {
                 caption: Some(group.heading),
-                rows: group.rows.iter().filter(|row| row.matches(&self.query)).collect(),
+                rows: group.rows.iter().filter(|row| query.admits(row)).collect(),
             })
             .filter(|group| !group.rows.is_empty())
             .collect()

@@ -451,14 +451,6 @@ impl ViewerSignals {
 }
 
 impl PullRequestRowView {
-    pub fn matches(&self, query: &str) -> bool {
-        let needle = query.to_lowercase();
-        [self.title.clone(), self.repository.clone(), self.reference.clone()]
-            .into_iter()
-            .chain(self.author.clone())
-            .any(|haystack| haystack.to_lowercase().contains(&needle))
-    }
-
     pub fn is_open(&self) -> bool {
         self.detail.state == Some(PrQueryState::Open)
     }
@@ -658,6 +650,11 @@ pub(super) fn row_view(
         ),
     };
     let inbox = &row.inbox_row;
+    let viewer = match &row.account {
+        DashboardPullRequestAccount::Connected { login, .. } => Some(login.as_str()),
+        DashboardPullRequestAccount::Unavailable { .. } => None,
+    };
+    let scope = TeamScope::of(None, &inbox.repository_full_path);
     let reference_urls = row
         .repository_web_url
         .as_deref()
@@ -687,7 +684,7 @@ pub(super) fn row_view(
             ..row_detail(&inbox.pull_request, &origin, now_seconds, reference_urls.as_deref())
         },
         avatar_origin: origin,
-        viewer: ViewerSignals::default(),
+        viewer: ViewerSignals::of(&inbox.pull_request, viewer, &scope),
     }
 }
 

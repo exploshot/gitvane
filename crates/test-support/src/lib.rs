@@ -15,8 +15,8 @@ const TREE_FIXTURE_NAME: &str = "Fixture";
 const TREE_FIXTURE_EMAIL: &str = "fixture@example.test";
 const TREE_FIXTURE_SECONDS: i64 = 1;
 const TREE_FIXTURE_OFFSET_MINUTES: i32 = 0;
-const TEST_AUTHOR_NAME: &str = "Test Author";
-const TEST_AUTHOR_EMAIL: &str = "author@example.test";
+pub const TEST_AUTHOR_NAME: &str = "Test Author";
+pub const TEST_AUTHOR_EMAIL: &str = "author@example.test";
 
 static ISOLATE_CONFIG: Once = Once::new();
 

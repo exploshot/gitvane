@@ -35,8 +35,25 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(list(jobs), ['verify'])
         self.assertEqual(jobs['verify']['concurrency'], {
             'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False, 'queue': 'max'})
-        self.assertEqual(jobs['verify']['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         'tcp://internal-host.example:1235')
+
+    def test_engine_steps_lease_after_tailnet_join(self):
+        leased = []
+        for path in sorted(WORKFLOWS.glob('*.yml')):
+            workflow = yaml.safe_load(path.read_text())
+            self.assertIn('DAGGER_BROKER_URL', workflow['env'])
+            for name, job in workflow['jobs'].items():
+                steps = job['steps']
+                names = [step.get('name') for step in steps]
+                runs = [index for index, step in enumerate(steps)
+                        if 'dagger-lease ' in step.get('run', '')
+                        and '--require' in step['run']]
+                if not runs:
+                    continue
+                leased.append((path.name, name))
+                self.assertEqual(len(runs), 1)
+                self.assertLess(names.index('Join tailnet'), names.index('Prepare dagger-lease'))
+                self.assertLess(names.index('Prepare dagger-lease'), runs[0])
+        self.assertGreaterEqual(len(leased), 3)
 
     def test_no_workflow_uses_actions_artifacts(self):
         paths = sorted(WORKFLOWS.glob('*.yml'))

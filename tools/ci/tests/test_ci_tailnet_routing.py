@@ -79,13 +79,9 @@ class CiTailnetRoutingTests(unittest.TestCase):
         verify_join = verify['steps'][2]
         self.assertIn('--engine "tcp://internal-host.example:1235"',
                       verify_join['run'])
-        self.assertEqual(verify['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         'tcp://internal-host.example:1235')
         guest = self.workflows['guest-image.yml']['jobs']['guest-image']
         self.assertIn('--engine "$TAILNET_ENGINE"', guest['steps'][2]['run'])
         self.assertEqual(guest['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')
-        self.assertEqual(guest['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'],
-                         '${{ matrix.engine }}')
 
     def test_registry_steps_use_proxy_when_action_fails(self):
         names = {
@@ -142,9 +138,7 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertEqual({entry['engine']: entry['engine_group'] for entry in entries},
                          ENGINE_GROUPS)
         verify = self.workflows['verify.yml']['jobs']['verify']
-        engine = verify['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST']
-        self.assertEqual(verify['concurrency']['group'],
-                         ENGINE_GROUPS[engine])
+        self.assertIn(verify['concurrency']['group'], ENGINE_GROUPS.values())
 
 
 if __name__ == '__main__':

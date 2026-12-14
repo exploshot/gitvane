@@ -22,6 +22,7 @@ use shared_types::saved_pr_view_ipc::SavedPrViewInput;
 use shared_types::{PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
 
 use super::ci_insights::CiInsightsBody;
+use super::commit_card::{CardMove, cursor_target};
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
 use super::pr_list_query::{
@@ -1405,21 +1406,18 @@ impl RepositoryPullRequestsModel {
         self.ci = None;
     }
 
-    pub fn select_adjacent(&mut self, forward: bool) -> Option<(ProviderRepository, u64)> {
+    pub fn select_cursor(&mut self, movement: CardMove) -> Option<(ProviderRepository, u64)> {
         let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
             return None;
         };
         let numbers: Vec<u64> = view.visible(&self.filter).iter().map(|row| row.number).collect();
-        let last = numbers.len().checked_sub(1)?;
         let current =
             self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
-        let next = match (current, forward) {
-            (Some(index), true) => index.saturating_add(1).min(last),
-            (Some(index), false) => index.saturating_sub(1),
-            (None, true) => 0,
-            (None, false) => last,
+        let target = match (movement, current) {
+            (CardMove::Previous, None) => numbers.len().checked_sub(1)?,
+            _ => cursor_target(movement, current, numbers.len())?,
         };
-        self.select(numbers.get(next).copied()?)
+        self.select(numbers.get(target).copied()?)
     }
 
     pub fn refresh_ci(&mut self) -> Option<(ProviderRepository, u64)> {

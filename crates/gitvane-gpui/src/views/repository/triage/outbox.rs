@@ -1,6 +1,6 @@
 use gpui::{Context, Div, Window, div, prelude::*, px};
 use gpui_base::{h_flex, v_flex};
-use shared_types::jira_outbox::{JiraEntry, JiraField, JiraQueueAction};
+use shared_types::jira_outbox::{JiraEntry, JiraEntryError, JiraField, JiraQueueAction};
 use shared_types::outbox::{OutboxConflictReason, OutboxState};
 
 use super::{Editor, RepositoryView};
@@ -9,6 +9,18 @@ use crate::{copy, theme};
 
 fn attention(entry: &JiraEntry) -> bool {
     matches!(entry.state, OutboxState::Uncertain | OutboxState::Conflict(_))
+}
+
+fn new_failures(previous: &[JiraEntry], current: &[JiraEntry]) -> Vec<(String, JiraEntryError)> {
+    current
+        .iter()
+        .filter_map(|entry| {
+            let error = entry.error?;
+            let known =
+                previous.iter().any(|prior| prior.id == entry.id && prior.error == entry.error);
+            (!known).then(|| (entry.edit.key.clone(), error))
+        })
+        .collect()
 }
 
 fn field_label(field: JiraField) -> &'static str {
@@ -93,8 +105,16 @@ impl RepositoryView {
                             .any(|entry| entry.id == id && attention(entry)),
                         _ => false,
                     };
+                    let failures = new_failures(&state.inbox.queue.entries, &queue.entries);
                     if state.inbox.queue != queue {
                         state.inbox.set_queue(queue);
+                    }
+                    for (key, error) in failures {
+                        view.warn(
+                            copy::JIRA_QUEUE_ENTRY_FAILED,
+                            Some(copy::jira_entry_failure(&key, error)),
+                            cx,
+                        );
                     }
                     if sent || reconcile {
                         view.refresh_triage(cx);
@@ -183,9 +203,6 @@ impl RepositoryView {
                     display(&edit.base),
                     display(remote),
                 )));
-            }
-            if let Some(reason) = &entry.error {
-                description = description.child(muted_text(reason.clone()));
             }
             let mut row = h_flex().items_center().gap_2().py_1().child(description);
             if self.triage.queue_busy {

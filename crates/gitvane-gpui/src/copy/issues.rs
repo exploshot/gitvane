@@ -1,3 +1,5 @@
+use shared_types::jira_outbox::JiraEntryError;
+
 pub const ISSUES_TITLE: &str = "Issues";
 pub const ISSUES_NO_CONNECTION: &str = "No issue tracker connected";
 pub const ISSUES_CONNECT: &str = "Connect";
@@ -248,7 +250,10 @@ pub const JIRA_QUEUE_UNDO: &str = "Undo last · Z";
 pub const JIRA_QUEUE_KEEP: &str = "Keep mine";
 pub const JIRA_QUEUE_REMOTE: &str = "Use Jira";
 pub const JIRA_QUEUE_EMPTY: &str = "No pending changes";
-pub const JIRA_QUEUE_BUSY: &str = "Updating outbox…";
+pub const JIRA_QUEUE_ENTRY_FAILED: &str = "A queued Jira change needs attention";
+pub const JOB_UPDATING_JIRA_OUTBOX: &str = "Updating Jira outbox";
+pub const JOB_SYNCING_JIRA: &str = "Syncing Jira";
+pub const JOB_LOADING_JIRA_LINKS: &str = "Loading Jira issue links";
 pub const JIRA_QUEUE_FAILED: &str = "Could not update the Jira outbox";
 pub const JIRA_QUEUE_UNCERTAIN: &str = "Delivery unknown. Check Jira before retrying.";
 pub const JIRA_QUEUE_RESEND: &str = "Queue again";
@@ -264,6 +269,19 @@ pub fn jira_queue_title(count: usize, attention: usize, automatic: bool) -> Stri
     } else {
         format!("{count} pending · {mode}")
     }
+}
+pub fn jira_entry_failure(key: &str, error: JiraEntryError) -> String {
+    let reason = match error {
+        JiraEntryError::InvalidEdit => "The change is not valid",
+        JiraEntryError::Interrupted => "Check Jira before retrying this interrupted update",
+        JiraEntryError::CheckFailed => "Could not check the current Jira issue",
+        JiraEntryError::PreviewUnavailable => "Jira returned an unreadable answer for the issue",
+        JiraEntryError::Rejected => "Jira rejected this update",
+        JiraEntryError::Unconfirmed => "Check Jira before retrying this unconfirmed update",
+        JiraEntryError::TransitionUnavailable => "Choose an available Jira transition",
+        JiraEntryError::FieldChanged => "The field changed in Jira",
+    };
+    format!("{key}  ·  {reason}")
 }
 pub fn jira_conflict_values(base: &str, remote: &str) -> String {
     format!("Previously {base}  ·  Jira now {remote}")

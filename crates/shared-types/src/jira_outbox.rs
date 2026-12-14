@@ -37,13 +37,25 @@ pub struct JiraEdit {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JiraEntryError {
+    InvalidEdit,
+    Interrupted,
+    CheckFailed,
+    PreviewUnavailable,
+    Rejected,
+    Unconfirmed,
+    TransitionUnavailable,
+    FieldChanged,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JiraEntry {
     pub id: u64,
     pub edit: JiraEdit,
     pub state: OutboxState,
     pub remote: Option<String>,
-    pub error: Option<String>,
+    pub error: Option<JiraEntryError>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

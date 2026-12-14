@@ -3,7 +3,9 @@ use std::sync::Arc;
 use providers::issue_tracker::validate_issue_id;
 use providers::jira::JiraClient;
 use shared_errors::{Error, Result};
-use shared_types::jira_outbox::{JiraEdit, JiraEntry, JiraField, JiraQueue, JiraQueueAction};
+use shared_types::jira_outbox::{
+    JiraEdit, JiraEntry, JiraEntryError, JiraField, JiraQueue, JiraQueueAction,
+};
 use shared_types::outbox::{OutboxConflictReason as Conflict, OutboxState};
 use shared_types::{TrackerConnection, TrackerIssueOutcome, TrackerUnavailableReason};
 use store::jira_triage;
@@ -11,12 +13,7 @@ use store::jira_triage;
 use super::{TrackerService, blocking_store, invalid};
 
 const INVALID_EDIT: &str = "invalid pending Jira change";
-const INTERRUPTED: &str = "Check Jira before retrying this interrupted update";
-const CHECK_FAILED: &str = "Could not check the current Jira issue";
-const REJECTED: &str = "Jira rejected this update";
-const UNKNOWN: &str = "Check Jira before retrying this unconfirmed update";
 const TRANSITION_UNAVAILABLE: &str = "Choose an available Jira transition";
-const CHANGED: &str = "The field changed in Jira";
 const FIELD_LIMIT: usize = 8192;
 const COMMENT_LIMIT: usize = 262144;
 
@@ -89,9 +86,9 @@ fn requeue(queue: &mut JiraQueue, id: u64, keep_mine: bool) -> Result<()> {
     Ok(())
 }
 
-fn failed(entry: &mut JiraEntry, state: OutboxState, message: &str) {
+fn failed(entry: &mut JiraEntry, state: OutboxState, reason: JiraEntryError) {
     entry.state = state;
-    entry.error = Some(message.to_owned());
+    entry.error = Some(reason);
 }
 
 async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) -> Result<()> {
@@ -103,10 +100,17 @@ async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) ->
             reason: TrackerUnavailableReason::PermissionDenied,
             ..
         } => {
-            failed(entry, OutboxState::Conflict(Conflict::Rejected), CHECK_FAILED);
+            failed(entry, OutboxState::Conflict(Conflict::Rejected), JiraEntryError::CheckFailed);
             return Ok(());
         }
-        _ => return Err(invalid(CHECK_FAILED)),
+        TrackerIssueOutcome::SignInRequired { .. } | TrackerIssueOutcome::Unavailable { .. } => {
+            failed(
+                entry,
+                OutboxState::Conflict(Conflict::Rejected),
+                JiraEntryError::PreviewUnavailable,
+            );
+            return Ok(());
+        }
     };
     if edit.field != JiraField::Comment {
         let current = edit.field.current(&issue);
@@ -116,7 +120,7 @@ async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) ->
         }
         if current != edit.base {
             entry.remote = Some(current);
-            failed(entry, OutboxState::Conflict(Conflict::HeadMoved), CHANGED);
+            failed(entry, OutboxState::Conflict(Conflict::HeadMoved), JiraEntryError::FieldChanged);
             return Ok(());
         }
     }
@@ -157,12 +161,12 @@ fn record_failure(entry: &mut JiraEntry, error: Error) {
         | Error::ProviderPermissionDenied { .. }
         | Error::RateLimited { .. }
         | Error::ProviderResponse { status_code: 400..=407 | 409..=451, .. } => {
-            failed(entry, OutboxState::Conflict(Conflict::Rejected), REJECTED)
+            failed(entry, OutboxState::Conflict(Conflict::Rejected), JiraEntryError::Rejected)
         }
         Error::Validation { .. } | Error::ProviderResponseField { .. } => {
-            failed(entry, OutboxState::Conflict(Conflict::Validation), INVALID_EDIT)
+            failed(entry, OutboxState::Conflict(Conflict::Validation), JiraEntryError::InvalidEdit)
         }
-        _ => failed(entry, OutboxState::Uncertain, UNKNOWN),
+        _ => failed(entry, OutboxState::Uncertain, JiraEntryError::Unconfirmed),
     }
 }
 
@@ -180,7 +184,7 @@ impl TrackerService {
         if queue.entries.iter().any(|entry| entry.state == OutboxState::Sending) {
             for entry in &mut queue.entries {
                 if entry.state == OutboxState::Sending {
-                    failed(entry, OutboxState::Uncertain, INTERRUPTED);
+                    failed(entry, OutboxState::Uncertain, JiraEntryError::Interrupted);
                 }
             }
             queue =
@@ -236,7 +240,7 @@ impl TrackerService {
                     failed(
                         entry,
                         OutboxState::Conflict(Conflict::Validation),
-                        TRANSITION_UNAVAILABLE,
+                        JiraEntryError::TransitionUnavailable,
                     );
                 }
             }

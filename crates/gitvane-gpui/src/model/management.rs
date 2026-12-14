@@ -1238,14 +1238,18 @@ impl ManagementModel {
         })
     }
 
-    pub fn sync_team_document(&self) -> Result<TeamDocumentSyncPlan, ManagementRefusal> {
-        let (Some(document), Some(remote_name)) =
-            (single_word(&self.drafts[PRIMARY_FIELD]), single_word(&self.drafts[SECONDARY_FIELD]))
-        else {
-            return Err(ManagementRefusal::TeamDocumentSpec);
-        };
+    fn team_document_name(&self) -> Result<&str, ManagementRefusal> {
+        let document =
+            single_word(&self.drafts[PRIMARY_FIELD]).ok_or(ManagementRefusal::TeamDocumentSpec)?;
         git_engine::validated_team_document_identifier(document)
             .map_err(|_| ManagementRefusal::TeamDocumentSpec)?;
+        Ok(document)
+    }
+
+    pub fn sync_team_document(&self) -> Result<TeamDocumentSyncPlan, ManagementRefusal> {
+        let document = self.team_document_name()?;
+        let remote_name = single_word(&self.drafts[SECONDARY_FIELD])
+            .ok_or(ManagementRefusal::TeamDocumentSpec)?;
         Ok(RequestPlan {
             request: TeamDocumentSyncRequest {
                 remote_name: remote_name.to_owned(),
@@ -1257,12 +1261,8 @@ impl ManagementModel {
     }
 
     pub fn create_team_document(&self) -> Result<TeamDocumentCreatePlan, ManagementRefusal> {
-        let document =
-            single_word(&self.drafts[PRIMARY_FIELD]).ok_or(ManagementRefusal::TeamDocumentSpec)?;
-        git_engine::validated_team_document_identifier(document)
-            .map_err(|_| ManagementRefusal::TeamDocumentSpec)?;
         Ok(RequestPlan {
-            request: document.to_owned(),
+            request: self.team_document_name()?.to_owned(),
             job: copy::JOB_CREATING_TEAM_DOCUMENT,
             failure: copy::TEAM_DOCUMENT_CREATE_FAILED,
         })

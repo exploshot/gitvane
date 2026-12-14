@@ -24,6 +24,7 @@ use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatch
 use gitvane_core::pull_request_snapshots::{
     ProviderOfflineSyncer, SnapshotServiceTarget, execute_snapshot_operation,
 };
+use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
 use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
@@ -235,6 +236,11 @@ impl PullRequestRuntime {
             repositories: None,
             team_documents,
         }
+    }
+
+    pub fn viewer_teams(&self) -> RuntimeFuture<Vec<ConnectionViewerTeams>> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { load_stored_viewer_teams(&environment).await })
     }
 
     pub fn presence_tick(&self, programme: Option<String>) -> RuntimeFuture<PresenceTick> {

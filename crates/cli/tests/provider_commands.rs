@@ -64,6 +64,7 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "browse"],
         &["gv", "pr", "start"],
         &["gv", "pr", "merge"],
+        &["gv", "pr", "merge-options"],
         &["gv", "pr", "enable-auto-merge"],
         &["gv", "pr", "disable-auto-merge"],
         &["gv", "pr", "enqueue"],

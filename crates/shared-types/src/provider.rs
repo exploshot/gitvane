@@ -826,7 +826,8 @@ pub struct ProviderReviewReceipt {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ProviderMergeMode {
     #[default]
     Direct,

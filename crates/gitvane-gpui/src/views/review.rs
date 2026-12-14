@@ -1596,6 +1596,8 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
+        let merge_bar_hidden = matches!(action, ReviewAction::Merge | ReviewAction::AutoMerge)
+            && (self.mode != ReviewMode::Files || self.model.side_tab() != ReviewSideTab::Overview);
         let loaded_only = matches!(
             action,
             ReviewAction::OpenConversationComment
@@ -1608,6 +1610,7 @@ impl ReviewView {
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
             && self.model.form().verdict().is_none()
             && permitted
+            && !merge_bar_hidden
             && (!loaded_only || self.model.availability() == ReviewAvailability::Ready)
     }
 

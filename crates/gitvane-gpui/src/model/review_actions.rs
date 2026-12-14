@@ -102,7 +102,15 @@ pub struct ReviewForm {
     approval_without_body: bool,
 }
 
+pub fn approval_rejects_body(kind: Option<ProviderKind>) -> bool {
+    kind == Some(ProviderKind::GitLab)
+}
+
 impl ReviewForm {
+    pub fn for_provider(kind: Option<ProviderKind>) -> Self {
+        Self { approval_without_body: approval_rejects_body(kind), ..Self::default() }
+    }
+
     pub fn open(&mut self, verdict: ReviewVerdict) {
         self.verdict = Some(verdict);
         self.body.clear();

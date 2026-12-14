@@ -10,7 +10,7 @@ use shared_types::provider::{
     ProviderRepository, ProviderReviewSubmit,
 };
 
-use super::review_actions::offered_verdicts;
+use super::review_actions::{approval_rejects_body, offered_verdicts};
 use crate::copy;
 use crate::model::{
     ManagementConfirmation, PullRequestBarAction, PullRequestRowView, ReviewForm, ReviewTarget,
@@ -564,9 +564,8 @@ impl PullRequestBarState {
                     Some(reason) => PullRequestBarEffect::Refused(reason),
                     None => {
                         self.verdict.open(verdict);
-                        self.verdict.set_approval_without_body(
-                            row.provider_kind == Some(ProviderKind::GitLab),
-                        );
+                        self.verdict
+                            .set_approval_without_body(approval_rejects_body(row.provider_kind));
                         PullRequestBarEffect::None
                     }
                 }

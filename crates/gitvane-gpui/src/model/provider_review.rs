@@ -556,6 +556,7 @@ impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
         let mut diff = DiffModel::default();
         diff.set_anchoring(Anchoring::Commenting);
+        let form = ReviewForm::for_provider(target.provider_kind);
         Self {
             target,
             gate: LoadGate::default(),
@@ -569,7 +570,7 @@ impl ProviderReviewModel {
             issue_options: Vec::new(),
             issue_options_loaded: false,
             offered: None,
-            form: ReviewForm::default(),
+            form,
             files: Vec::new(),
             files_cursor: None,
             files_capped: false,

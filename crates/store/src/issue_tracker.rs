@@ -242,7 +242,6 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     validate_id(id)?;
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, id)?;
     let id = id.to_owned();
-    let purged = id.clone();
     let durable = store.durable_handle();
     store.write_blocking(payload_bytes_of(&id)?, move || {
         durable.commit_optimistic(|snapshot| {
@@ -262,8 +261,7 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
             writes.delete(&TRACKER_CONNECTIONS, &plain_key(&id))?;
             Ok((writes, ()))
         })
-    })?;
-    crate::issue_cache_store::purge_connection(store, &purged)
+    })
 }
 
 struct DirectoryPin {

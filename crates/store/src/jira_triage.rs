@@ -9,7 +9,7 @@ use shared_types::{JiraDetails, TrackerConnection, TrackerIssuePreview, TrackerS
 
 use crate::engine::{JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::issue_cache_store::{self, Entry, JIRA_SCOPE, cache_key, scope};
+use crate::issue_cache_store::{self, Entry, JIRA_SCOPE, cache_key, connection_scope};
 use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "jira_triage";
@@ -57,6 +57,7 @@ struct Manifest {
 }
 
 struct ViewKeys {
+    connection_id: String,
     scope: Vec<u8>,
     stamp: Vec<u8>,
 }
@@ -64,7 +65,8 @@ struct ViewKeys {
 impl ViewKeys {
     fn new(connection: &TrackerConnection, version: TrackerPreviewVersion) -> Self {
         Self {
-            scope: scope(&[JIRA_SCOPE, &connection.connection_id]),
+            connection_id: connection.connection_id.clone(),
+            scope: connection_scope(JIRA_SCOPE, &connection.connection_id),
             stamp: cache_key(&[
                 &version.key_bytes(),
                 &JiraDetails::CURRENT_RENDERING.to_le_bytes(),
@@ -73,8 +75,8 @@ impl ViewKeys {
         }
     }
 
-    fn view(jql: &str) -> Vec<u8> {
-        cache_key(&[jql.as_bytes()])
+    fn view(&self, jql: &str) -> Vec<u8> {
+        cache_key(&[self.connection_id.as_bytes(), jql.as_bytes()])
     }
 
     fn entry(&self, view: &[u8], tag: &[u8], issue_id: &str) -> Vec<u8> {
@@ -239,8 +241,11 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
 }
 
 fn load_view(cache: &StoreHandle, keys: &ViewKeys, progress: Progress) -> Result<Snapshot> {
-    let view = ViewKeys::view(&progress.jql);
-    let Some(bytes) = issue_cache_store::get(cache, keys.entry(&view, MANIFEST_TAG, ""))? else {
+    let view = keys.view(&progress.jql);
+    let manifest_key = keys.entry(&view, MANIFEST_TAG, "");
+    let Some(bytes) =
+        issue_cache_store::get_many(cache, &[manifest_key])?.into_iter().flatten().next()
+    else {
         return Ok(progress.snapshot(Vec::new(), IssueWindow::default(), Freshness::NeedsResync));
     };
     let manifest: Manifest = issue_cache_store::decode(&bytes)?;
@@ -289,7 +294,7 @@ pub async fn sync_window(
         if keyset.len() != issues.len() {
             return Err(invalid());
         }
-        let view = ViewKeys::view(&jql);
+        let view = keys.view(&jql);
         let manifest =
             Manifest { window, ids: issues.iter().map(|issue| issue.issue_id.clone()).collect() };
         let mut entries = vec![Entry {

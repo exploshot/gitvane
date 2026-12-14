@@ -127,7 +127,6 @@ fn credential_update(
         }
         Ok((writes, ()))
     })?;
-    crate::issue_cache_store::purge_connection(store, connection_id)?;
     Ok(TrackerCredentialUpdate { _file: file })
 }
 

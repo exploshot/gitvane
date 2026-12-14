@@ -576,15 +576,16 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 
 impl SqlStore {
     pub fn attach_issue_cache(&self, cache: Arc<StoreHandle>) -> Result<()> {
-        self.issue_cache.set(cache).map_err(|_| Error::IssueCacheAlreadyAttached)
+        self.issue_cache.set(Arc::clone(&cache)).map_err(|_| Error::IssueCacheAlreadyAttached)?;
+        crate::issue_cache_store::reconcile(self, &cache)
     }
 
-    pub(crate) fn attached_issue_cache(&self) -> Option<Arc<StoreHandle>> {
-        self.issue_cache.get().map(Arc::clone)
+    pub fn issue_cache_attached(&self) -> bool {
+        self.issue_cache.get().is_some()
     }
 
     pub(crate) fn issue_cache(&self) -> Result<Arc<StoreHandle>> {
-        self.attached_issue_cache().ok_or(Error::IssueCacheUnavailable)
+        self.issue_cache.get().map(Arc::clone).ok_or(Error::IssueCacheUnavailable)
     }
 
     pub(crate) fn durable(&self) -> &DurableEngine {

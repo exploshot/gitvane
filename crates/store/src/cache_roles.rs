@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use redb::ReadableDatabase;
 use redb::{Database, ReadableTable, TableHandle};
@@ -30,7 +30,6 @@ const CACHE_PATH_SUBJECT: &str = "cache_path";
 const CACHE_ROLE_SUBJECT: &str = "cache_role";
 const QUARANTINE_PREFIX: &str = "cache-quarantine-";
 static CLI_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
-static CLI_ISSUE_CACHE: OnceLock<Arc<StoreHandle>> = OnceLock::new();
 static DAEMON_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,20 +144,6 @@ pub fn open_cache_store(
     let (database, cleanup) = open_cache_store_report(app_data_dir, instance)?;
     report_compaction(&cleanup.compaction)?;
     Ok((database, cleanup))
-}
-
-pub fn open_peer_sql_store_with_issue_cache(app_data_dir: &Path) -> Result<crate::SqlStore> {
-    let store = crate::open_peer_sql_store(app_data_dir)?;
-    store.attach_issue_cache(cli_issue_cache(app_data_dir)?)?;
-    Ok(store)
-}
-
-fn cli_issue_cache(app_data_dir: &Path) -> Result<Arc<StoreHandle>> {
-    if let Some(cache) = CLI_ISSUE_CACHE.get() {
-        return Ok(Arc::clone(cache));
-    }
-    let (database, _) = open_cache_store(app_data_dir, &CacheInstance::cli()?)?;
-    Ok(Arc::clone(CLI_ISSUE_CACHE.get_or_init(|| Arc::new(database))))
 }
 
 pub fn open_cache_store_report(

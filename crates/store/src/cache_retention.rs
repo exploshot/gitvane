@@ -98,11 +98,7 @@ pub(crate) fn put(
         subtract_total(&mut totals, repository, previous)?;
         subtract_total(&mut totals, GLOBAL_TOTAL_KEY, previous)?;
     }
-    let repository_total =
-        match totals.get(repository).map_err(store_err("get_total", CACHE_RETENTION_SUBJECT))? {
-            Some(value) => value.value(),
-            None => 0,
-        };
+    let repository_total = total_or_zero(&totals, repository)?;
     let global_total = required_total(&totals, GLOBAL_TOTAL_KEY)?;
     totals
         .insert(repository, checked_add(repository_total, bytes)?)
@@ -154,10 +150,11 @@ pub(crate) fn put(
     Ok(())
 }
 
-pub(crate) fn digest_key(format: u32, parts: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn digest_key(format: u32, parts: &[impl AsRef<[u8]>]) -> Vec<u8> {
     let mut digest = Sha256::new();
     digest.update(format.to_le_bytes());
     for part in parts {
+        let part = part.as_ref();
         digest.update((part.len() as u64).to_le_bytes());
         digest.update(part);
     }
@@ -223,17 +220,21 @@ pub(crate) fn replace_prefix(
     Ok(true)
 }
 
+fn total_or_zero(
+    totals: &impl ReadableTable<&'static [u8], u64>,
+    key: &[u8],
+) -> Result<u64, Error> {
+    Ok(totals
+        .get(key)
+        .map_err(store_err("get_total", CACHE_RETENTION_SUBJECT))?
+        .map_or(0, |value| value.value()))
+}
+
 fn scope_total(transaction: &WriteTransaction, repository_id: &[u8]) -> Result<u64, Error> {
     let totals = transaction
         .open_table(CACHE_TOTAL_BYTES_TABLE)
         .map_err(store_err("open_totals", CACHE_RETENTION_SUBJECT))?;
-    let total = totals
-        .get(Sha256::digest(repository_id).as_slice())
-        .map_err(store_err("get_total", CACHE_RETENTION_SUBJECT))?;
-    match total {
-        Some(value) => Ok(value.value()),
-        None => Ok(0),
-    }
+    total_or_zero(&totals, Sha256::digest(repository_id).as_slice())
 }
 
 fn scope_budget_bytes(kind: u8) -> u64 {

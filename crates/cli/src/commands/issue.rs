@@ -566,7 +566,7 @@ pub fn tracker_connect_output(persistence: TrackerPersistence) -> Result<Output,
 }
 
 fn tracker_service() -> Result<TrackerService, Failure> {
-    let store = Arc::new(store::open_peer_sql_store_with_issue_cache(&data_dir::app_data_dir()?)?);
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     Ok(TrackerService::new(store))
 }
 
@@ -1187,7 +1187,7 @@ where
 }
 
 async fn run_provider(command: ProviderIssueCommand) -> Result<Output, Failure> {
-    let store = Arc::new(store::open_peer_sql_store_with_issue_cache(&data_dir::app_data_dir()?)?);
+    let store = Arc::new(store::open_peer_sql_store(&data_dir::app_data_dir()?)?);
     match command {
         ProviderIssueCommand::List {
             connection_id,

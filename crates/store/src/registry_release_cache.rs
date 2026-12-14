@@ -18,8 +18,7 @@ struct CachedReleases {
 }
 
 fn cache_key(parts: &[&str]) -> Vec<u8> {
-    let parts: Vec<&[u8]> = parts.iter().map(|part| part.as_bytes()).collect();
-    digest_key(CACHE_FORMAT_VERSION, &parts)
+    digest_key(CACHE_FORMAT_VERSION, parts)
 }
 
 pub fn get_registry_release_cache(

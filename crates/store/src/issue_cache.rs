@@ -9,7 +9,7 @@ use shared_types::{TrackerConnection, TrackerIssueListOutcome};
 use crate::durable_engine::DurableEngine;
 use crate::engine::{ISSUE_MARKS, RecordKey, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::issue_cache_store::{self, Entry, cache_key, scope};
+use crate::issue_cache_store::{self, Entry, cache_key, connection_scope, scope};
 use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "issue_cache";
@@ -145,7 +145,9 @@ impl CacheKey {
 
     fn cache_scope(&self) -> Vec<u8> {
         match self {
-            Self::Tracker { connection, .. } => scope(&[TRACKER, &connection.connection_id]),
+            Self::Tracker { connection, .. } => {
+                connection_scope(TRACKER, &connection.connection_id)
+            }
             Self::Forge { account, remote_id, .. } => scope(&[FORGE, account, remote_id]),
         }
     }
@@ -194,10 +196,17 @@ impl PageKeys {
     }
 }
 
+pub fn purge(store: &SqlStore, connection_id: &str) -> Result<()> {
+    issue_cache_store::purge_connection(&store.issue_cache()?, connection_id)
+}
+
 pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Option<T>> {
     let source = key.clone();
     key.access(store, move |cache, keys, cursor| {
-        issue_cache_store::get(cache, keys.key(cursor.as_deref()))?
+        issue_cache_store::get_many(cache, &[keys.key(cursor.as_deref())])?
+            .into_iter()
+            .flatten()
+            .next()
             .map(|bytes| {
                 let page: T = issue_cache_store::decode(&bytes)?;
                 page.next(&source)?;
@@ -209,16 +218,30 @@ pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Opti
 }
 
 pub async fn save<T: IssuePage>(store: &SqlStore, key: &CacheKey, page: &T) -> Result<()> {
-    page.next(key)?;
+    let next = page.next(key)?;
     let value = issue_cache_store::encode(page)?;
+    let source = key.clone();
     key.access(store, move |cache, keys, cursor| {
-        let entry = Entry { key: keys.key(cursor.as_deref()), value };
-        match cursor {
-            Some(_) => issue_cache_store::put(cache, &keys.scope, &entry),
-            None => issue_cache_store::replace(cache, &keys.scope, &keys.query, vec![entry])?
-                .then_some(())
-                .ok_or_else(|| store_failure(OPERATION, SUBJECT, OVERSIZED)),
+        let page_key = keys.key(cursor.as_deref());
+        let chain_kept = cursor.is_some() || {
+            let existing = issue_cache_store::get_many(cache, &[page_key.clone()])?
+                .into_iter()
+                .flatten()
+                .next();
+            match existing {
+                Some(bytes) => issue_cache_store::decode::<T>(&bytes)
+                    .and_then(|known| known.next(&source))
+                    .is_ok_and(|known| known == next),
+                None => false,
+            }
+        };
+        let entry = Entry { key: page_key, value };
+        if chain_kept {
+            return issue_cache_store::put(cache, &keys.scope, &entry);
         }
+        issue_cache_store::replace(cache, &keys.scope, &keys.query, vec![entry])?
+            .then_some(())
+            .ok_or_else(|| store_failure(OPERATION, SUBJECT, OVERSIZED))
     })
     .await
 }

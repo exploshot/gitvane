@@ -1,7 +1,9 @@
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
 use store::issue_cache::{CacheKey, invalidate, load, mark, marks, save};
 
-use crate::sql_support::{open_store_with_cache_handle, open_store_with_issue_cache, scratch};
+use crate::sql_support::{
+    open_store, open_store_with_cache_handle, open_store_with_issue_cache, scratch,
+};
 
 fn forge(account: &str, remote_id: &str, cursor: Option<&str>) -> CacheKey {
     CacheKey::Forge {
@@ -58,6 +60,98 @@ async fn forge_pages_and_marks_survive_reopen_and_stay_scoped_to_the_account_and
     assert!(marks(&db, &first.scope()).await.unwrap().is_empty());
 }
 
+fn cached_rows(cache: &store::StoreHandle) -> u64 {
+    use redb::{ReadableDatabase, ReadableTableMetadata, TableDefinition};
+    let table: TableDefinition<&[u8], &[u8]> = TableDefinition::new("issue_cache_v1");
+    let read = cache.begin_read().unwrap();
+    match read.open_table(table) {
+        Ok(table) => table.len().unwrap(),
+        Err(redb::TableError::TableDoesNotExist(_)) => 0,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[cfg(unix)]
+fn jira_connection() -> shared_types::TrackerConnection {
+    shared_types::TrackerConnection {
+        connection_id: "work".into(),
+        base_url: "https://fixture.atlassian.net/".into(),
+        label: "Work".into(),
+        source: shared_types::TrackerSource::Jira,
+    }
+}
+
+#[cfg(unix)]
+fn tracker_key(db: &store::SqlStore, repository: &std::path::Path) -> CacheKey {
+    CacheKey::Tracker {
+        connection: jira_connection(),
+        repository: repository.to_str().unwrap().to_owned(),
+        prefix: "APP".into(),
+        assigned: false,
+        offset: 0,
+        version: store::tracker_preview_version(db, "work").unwrap().unwrap(),
+    }
+}
+
+#[cfg(unix)]
+fn tracker_page() -> shared_types::TrackerIssueListOutcome {
+    shared_types::TrackerIssueListOutcome::Fresh {
+        issues: Vec::new(),
+        records: Vec::new(),
+        lookup_failures: Vec::new(),
+        next_offset: Some(20),
+        fetched_at_millis: 42,
+    }
+}
+
+#[cfg(unix)]
+fn attach(db: &store::SqlStore, directory: &std::path::Path) -> std::sync::Arc<store::StoreHandle> {
+    let cache =
+        std::sync::Arc::new(store::open_or_create(&directory.join("issue-cache.redb")).unwrap());
+    db.attach_issue_cache(std::sync::Arc::clone(&cache)).unwrap();
+    cache
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn removing_a_tracker_connection_leaves_nothing_after_purge() {
+    let directory = scratch();
+    let (db, cache) = open_store_with_cache_handle(directory.path());
+    let repo = directory.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    store::put_tracker_connection(&db, &jira_connection()).unwrap();
+    save(&db, &tracker_key(&db, &repo), &tracker_page()).await.unwrap();
+    assert!(cached_rows(&cache) > 0);
+    store::remove_tracker_connection(&db, "work").unwrap();
+    store::issue_cache::purge(&db, "work").unwrap();
+    assert_eq!(cached_rows(&cache), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn attaching_the_cache_purges_connections_changed_while_it_was_detached() {
+    let directory = scratch();
+    let repo = directory.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    {
+        let db = open_store(directory.path());
+        store::put_tracker_connection(&db, &jira_connection()).unwrap();
+        let cache = attach(&db, directory.path());
+        save(&db, &tracker_key(&db, &repo), &tracker_page()).await.unwrap();
+        assert!(cached_rows(&cache) > 1);
+    }
+    let db = open_store(directory.path());
+    drop(store::begin_tracker_credential_update(&db, "work").unwrap());
+    let cache = attach(&db, directory.path());
+    assert_eq!(cached_rows(&cache), 1);
+    assert!(
+        load::<shared_types::TrackerIssueListOutcome>(&db, &tracker_key(&db, &repo))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn tracker_credential_replacement_purges_cached_pages_and_fences_old_responses() {
@@ -104,17 +198,8 @@ async fn tracker_credential_replacement_purges_cached_pages_and_fences_old_respo
     std::fs::rename(&moved, &repo).unwrap();
     assert!(load::<TrackerIssueListOutcome>(&db, &before).await.unwrap().is_some());
     drop(begin_tracker_credential_update(&db, "work").unwrap());
-    let cached_rows = {
-        use redb::{ReadableDatabase, ReadableTable, TableDefinition};
-        let table: TableDefinition<&[u8], &[u8]> = TableDefinition::new("issue_cache_v1");
-        let read = cache.begin_read().unwrap();
-        match read.open_table(table) {
-            Ok(table) => table.len().unwrap(),
-            Err(redb::TableError::TableDoesNotExist(_)) => 0,
-            Err(error) => panic!("{error}"),
-        }
-    };
-    assert_eq!(cached_rows, 0);
+    store::issue_cache::purge(&db, "work").unwrap();
+    assert_eq!(cached_rows(&cache), 0);
     assert!(save(&db, &before, &page).await.is_err());
     assert!(load::<TrackerIssueListOutcome>(&db, &key(false)).await.unwrap().is_none());
     assert!(marks(&db, &before.scope()).await.unwrap().is_empty());

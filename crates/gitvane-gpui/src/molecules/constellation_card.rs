@@ -8,7 +8,6 @@ use gpui::{
 use gpui_base::{InteractiveElementExt as _, v_flex};
 use gpui_component::scroll::ScrollableElement;
 use review_analysis::WalkUnit;
-use shared_types::DiffLine;
 
 use crate::atoms::{
     IconName, RangeAction, TooltipExt, hover_wash, icon, range_background, ranged,
@@ -21,8 +20,8 @@ use crate::element_ids::{
     constellation_title_id,
 };
 use crate::model::{
-    CARD_GUTTERS, CardEdge, CardNote, CardThread, DetailLevel, Emphasis, FoldView, LineAnchor,
-    LineRange, NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text, syntax_language,
+    CARD_GUTTERS, CardEdge, CardHunk, CardNote, CardThread, DetailLevel, FoldView, LineAnchor,
+    LineRange, NEAR_DIFF_LINES, NodeProgress, RangeGesture, Rect, diff_text,
 };
 use crate::molecules::{ThreadAction, icon_label, inline_thread, review_mark_toggle};
 use crate::theme::{self, ThemeStyle};
@@ -65,7 +64,7 @@ pub struct ConstellationCard<'a> {
     pub selected: bool,
     pub rect: Rect,
     pub fold: Option<CardFold>,
-    pub lines: Option<&'a [DiffLine]>,
+    pub lines: Option<&'a CardHunk>,
     pub folded: bool,
     pub hunk_open: bool,
     pub actions: CardActions,
@@ -134,16 +133,16 @@ fn thread_row(props: &ConstellationCard<'_>, thread: &CardThread) -> AnyElement 
         .into_any_element()
 }
 
-fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
+fn diff_block(props: &ConstellationCard<'_>, hunk: &CardHunk) -> Div {
+    let lines = &hunk.lines;
+    let emphases = &hunk.emphases;
     let shown = if props.hunk_open { lines.len() } else { lines.len().min(NEAR_DIFF_LINES) };
-    let language = syntax_language(&props.node.path);
     let shown_lines = &lines[..shown];
     let anchor = |note_line: i64| {
         shown_lines.iter().position(|line| line.new_lineno.map(i64::from) == Some(note_line))
     };
     let rows = shown_lines.iter().enumerate().flat_map(|(position, line)| {
         let text = SharedString::from(diff_text(&line.content).into_owned());
-        let emphasis = Emphasis::highlighted(language, None);
         let at = LineAnchor { file: props.index, hunk: CARD_RANGE_HUNK, index: position as u32 };
         let marked =
             props.review.range.marks(at, line.origin, line.old_lineno, line.new_lineno, None);
@@ -151,7 +150,7 @@ fn diff_block(props: &ConstellationCard<'_>, lines: &[DiffLine]) -> Div {
             &[line.new_lineno.or(line.old_lineno); CARD_GUTTERS],
             Some(line.origin),
             text,
-            &emphasis,
+            &emphases[position],
         )
         .when(marked, |content| content.bg(rgb(range_background(Some(line.origin)))));
         let row = div().flex_none().h(px(theme::ROW_H_DENSE_PX)).flex().child(content);

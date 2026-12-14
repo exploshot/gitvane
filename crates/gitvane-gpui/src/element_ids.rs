@@ -2372,6 +2372,7 @@ pub fn review_check_id(index: usize) -> SharedString {
 
 pub const REVIEW_VERDICT_PREFIX: &str = "review-verdict-";
 pub const REVIEW_CONVERSATION_COMMENT_ID: &str = "review-conversation-comment";
+pub const REVIEW_THREADS_COMPOSE_ID: &str = "review-threads-compose";
 pub const REVIEW_PROVIDER_PENDING_ID: &str = "review-provider-pending";
 pub const REVIEW_PROVIDER_PENDING_EDIT_ID: &str = "review-provider-pending-edit";
 pub const REVIEW_PROVIDER_PENDING_DELETE_ID: &str = "review-provider-pending-delete";

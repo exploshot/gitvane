@@ -1265,7 +1265,7 @@ pub enum RepositorySurface {
     Worktrees,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct LoadGate {
     latest: Arc<AtomicU64>,
     settled: u64,

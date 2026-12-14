@@ -136,7 +136,7 @@ impl RepositoryView {
         self.show_worktree(Some(InspectedWorktree { path: target, _following: following }));
         self.graph_selected = None;
         self.graph_members.clear();
-        self.detail.reset();
+        self.detail_mut().reset();
         self.load_working(WorkingTarget::Inspected, cx);
         cx.notify();
         true

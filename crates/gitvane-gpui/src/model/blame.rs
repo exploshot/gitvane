@@ -49,7 +49,7 @@ impl BlameLine {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct BlameModel {
     gate: LoadGate,
     target: Option<Before>,

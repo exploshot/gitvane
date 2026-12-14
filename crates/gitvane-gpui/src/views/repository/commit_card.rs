@@ -205,7 +205,7 @@ impl RepositoryView {
             || keystroke.modifiers.shift
             || keystroke.modifiers.platform);
         if unmodified && matches!(keystroke.key.as_str(), "left" | "right") {
-            if self.detail.is_tree() && self.detail.fold_cursor(keystroke.key == "left") {
+            if self.detail.is_tree() && self.detail_mut().fold_cursor(keystroke.key == "left") {
                 cx.notify();
             }
             return;
@@ -220,7 +220,7 @@ impl RepositoryView {
         match self.detail.row(target) {
             Some(DetailRow::File { index, .. }) => self.select_file(index, cx),
             Some(DetailRow::Directory { .. }) => {
-                self.detail.set_cursor(target);
+                self.detail_mut().set_cursor(target);
                 cx.notify();
             }
             None => return,

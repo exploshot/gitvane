@@ -48,7 +48,7 @@ pub enum InspectionEffect {
     Failed(String),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct InspectionModel {
     gate: LoadGate,
     status: InspectionStatus,

@@ -74,13 +74,6 @@ impl HistorySidebar {
 
 impl EventEmitter<HistorySidebarEvent> for HistorySidebar {}
 
-macro_rules! forward {
-    ($entity:expr; ($($arg:ident: $ty:ty),*) => $event:expr) => {{
-        let entity = $entity.clone();
-        Rc::new(move |$($arg: $ty,)* cx: &mut App| entity.update(cx, |_, cx| cx.emit($event)))
-    }};
-}
-
 impl Render for HistorySidebar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let props = &self.props;

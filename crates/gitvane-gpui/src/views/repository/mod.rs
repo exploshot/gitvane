@@ -29,6 +29,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
 
+use self::history_detail::HistoryDetail;
 use self::history_sidebar::HistorySidebar;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
@@ -99,23 +100,22 @@ use crate::model::{SidebarEdit, SidebarFocus, SidebarLayout};
 use crate::molecules::{
     BranchNameDraft, CentreTabView, ColumnGesture, ColumnGestureHandler, ContextRequest,
     DismissHandler, DropdownAlign, FindBarHandlers, FindKey, GapAction, InsightsToggleAction,
-    OverflowItem, OverflowMenu, RowContext, Segment, Switcher, SwitcherChoice, SwitcherPanel,
-    centre_bar, centre_tab, choice_row, dropdown_host, file_selector, find_bar, find_key,
-    hunk_actions, menu_row, mode_pill, overflow_menu, segmented_control, switcher_button,
-    switcher_dropdown, switcher_item_id, tab_track,
+    OverflowItem, OverflowMenu, Segment, Switcher, SwitcherChoice, SwitcherPanel, centre_bar,
+    centre_tab, choice_row, dropdown_host, file_selector, find_bar, find_key, hunk_actions,
+    menu_row, mode_pill, overflow_menu, segmented_control, switcher_button, switcher_dropdown,
+    switcher_item_id, tab_track,
 };
 use crate::organisms::{
     AgentMarkers, AuthorFields, BinPick, CardHover, CloseAction, CodeSearchReveal,
-    CommandPanelState, CommitAction, CommitComposer, CommitDetail, CommitFocus, CommitGraph,
-    CommitGraphHandlers, CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens,
-    DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileContent, FileText,
-    FocusAction, FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction,
-    InsightsClear, LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers,
-    RecoveryNotice, RefAct, SourceActions, SourceEditor, StashPage, ToolbarHandler,
-    ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction,
-    WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen,
-    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
-    compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel, modal_frame,
+    CommandPanelState, CommitAction, CommitComposer, CommitFocus, CommitGraph, CommitGraphHandlers,
+    CommitReorder, CommitSelect, CompareRun, ComposerHandlers, DependencyLens, DetailIntent,
+    DiffTools, DiffViewer, FileContent, FileText, FocusAction, FocusTrap, GraphInsightsProps,
+    GraphIssueCard, HunkAction, HunkStepAction, InsightsClear, LayoutAction, LineAction,
+    MenuHandler, ModeAction, RecoveryHandlers, RecoveryNotice, RefAct, SourceActions, SourceEditor,
+    StashPage, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_graph, commit_rows_scope,
+    compare_form_panel, consequence_confirmation, diff_viewer, modal_frame,
     repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
@@ -142,6 +142,8 @@ const REPOSITORY_UNAVAILABLE_GROUP: &str = "repository-unavailable";
 const WORKING_STATS_GROUP_SUFFIX: &str = ":working-stats";
 const SECONDS_PER_MINUTE: i32 = 60;
 
+#[macro_use]
+mod forward;
 mod amend_notices;
 mod commands;
 mod commit_card;
@@ -153,6 +155,7 @@ mod dependencies;
 mod dependency_tab;
 mod diff_pane;
 mod file_blame;
+mod history_detail;
 mod history_purge;
 mod history_sidebar;
 mod host;
@@ -230,7 +233,7 @@ struct ScrollAnchor {
 struct HistoryScopes {
     rows: Entity<ScopedView<RepositoryView>>,
     sidebar: Option<Entity<HistorySidebar>>,
-    detail: Entity<ScopedView<RepositoryView>>,
+    detail: Option<Entity<HistoryDetail>>,
 }
 
 impl HistoryScopes {
@@ -242,7 +245,7 @@ impl HistoryScopes {
         Self {
             rows: ScopedView::new(parent, messages, RepositoryView::history_rows, cx),
             sidebar: None,
-            detail: ScopedView::new(parent, messages, RepositoryView::history_detail, cx),
+            detail: None,
         }
     }
 }
@@ -329,7 +332,7 @@ pub struct RepositoryView {
     diff: DiffModel,
     review_diff: DiffModel,
     diff_scroll: ScrollHandle,
-    detail: DetailModel,
+    detail: Rc<DetailModel>,
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     conflict_hunk_scroll: ScrollHandle,
@@ -537,7 +540,7 @@ impl RepositoryView {
             diff: DiffModel::default(),
             review_diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
-            detail: DetailModel::default(),
+            detail: Rc::default(),
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             conflict_hunk_scroll: ScrollHandle::new(),
@@ -637,7 +640,11 @@ impl RepositoryView {
             workers: workers::WorkersState::new(),
             _watching: None,
         };
-        cx.observe(&cx.entity(), |this, _, cx| this.push_history_sidebar(cx)).detach();
+        cx.observe(&cx.entity(), |this, _, cx| {
+            this.push_history_sidebar(cx);
+            this.push_history_detail(cx);
+        })
+        .detach();
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
         view.finish_stack_jobs_on_release(cx);
@@ -1424,8 +1431,8 @@ impl RepositoryView {
         self.divergence_requested.clear();
         self.diff.reset();
         self.review_diff.reset();
-        self.detail.inspection_mut().close();
-        self.detail.blame_mut().disable();
+        self.detail_mut().inspection_mut().close();
+        self.detail_mut().blame_mut().disable();
         self.close_panels();
         self.close_subviews();
         self.repository_pull_requests.close();
@@ -2060,7 +2067,7 @@ impl RepositoryView {
         self.shown_stash = None;
         self.graph_selected = None;
         self.graph_members.clear();
-        self.detail.reset();
+        self.detail_mut().reset();
         self.diff.reset();
         self.dependencies_mut(DiffSlot::History).clear();
     }
@@ -2281,7 +2288,7 @@ impl RepositoryView {
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
         let Some((node, _)) = self.graph.detail(sha) else {
-            self.detail.mark_commit_missing(sha);
+            self.detail_mut().mark_commit_missing(sha);
             self.settle_commit_diff(DiffModel::fail);
             return;
         };
@@ -2289,16 +2296,17 @@ impl RepositoryView {
         let now = match now_seconds() {
             Ok(now) => now,
             Err(error) => {
-                self.detail.mark_clock_failed();
+                self.detail_mut().mark_clock_failed();
                 self.settle_commit_diff(DiffModel::fail);
                 push_note(&self.messages, copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx);
                 return;
             }
         };
-        let generation = self.detail.begin(CommitHeader {
+        let header = CommitHeader {
             picture: self.graph.picture_of(&node.author.email),
             ..CommitHeader::new(node, now)
-        });
+        };
+        let generation = self.detail_mut().begin(header);
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.commit_files(self.path.clone(), sha.to_owned(), parents.clone());
         let messages = self.messages.clone();
@@ -2334,10 +2342,14 @@ impl RepositoryView {
         outcome: Result<Vec<shared_types::DiffFileStats>>,
         cx: &mut Context<Self>,
     ) {
-        if let DetailEffect::Failed(detail) = self.detail.apply_stats(generation, outcome) {
+        if let DetailEffect::Failed(detail) = self.detail_mut().apply_stats(generation, outcome) {
             push_note(&self.messages, copy::DETAIL_STATS_FAILED, Some(detail), cx);
         }
         cx.notify();
+    }
+
+    fn detail_mut(&mut self) -> &mut DetailModel {
+        Rc::make_mut(&mut self.detail)
     }
 
     fn detail_intent(&mut self, intent: DetailIntent, cx: &mut Context<Self>) {
@@ -2348,13 +2360,13 @@ impl RepositoryView {
                     self.choose_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
                 None => {
-                    self.detail.inspection_mut().mark_outside_window();
+                    self.detail_mut().inspection_mut().mark_outside_window();
                     cx.notify();
                 }
             },
             DetailIntent::CopyHash(sha) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(sha.clone()));
-                self.detail.mark_copied(&sha);
+                self.detail_mut().mark_copied(&sha);
                 cx.notify();
             }
             DetailIntent::ToggleInspector => {
@@ -2362,11 +2374,11 @@ impl RepositoryView {
                 cx.notify();
             }
             DetailIntent::ToggleTree => {
-                self.detail.toggle_tree();
+                self.detail_mut().toggle_tree();
                 cx.notify();
             }
             DetailIntent::ToggleDirectory(path) => {
-                self.detail.toggle_directory(&path);
+                self.detail_mut().toggle_directory(&path);
                 cx.notify();
             }
         }
@@ -2378,7 +2390,7 @@ impl RepositoryView {
         outcome: Result<Vec<DiffFileSummary>>,
         cx: &mut Context<Self>,
     ) {
-        match self.detail.apply(generation, outcome) {
+        match self.detail_mut().apply(generation, outcome) {
             DetailEffect::Failed(detail) => {
                 self.settle_commit_diff(DiffModel::fail);
                 push_note(&self.messages, copy::DETAIL_LOAD_FAILED, Some(detail), cx)
@@ -2433,7 +2445,7 @@ impl RepositoryView {
     }
 
     fn show_first_commit_file(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.detail.select(0) else {
+        let Some(file) = self.detail_mut().select(0) else {
             let generation = self.diff.generation();
             self.diff.apply(generation, Ok(Vec::<DiffFile>::new()));
             return;
@@ -2494,7 +2506,7 @@ impl RepositoryView {
     }
 
     fn set_diff_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
-        self.detail.inspection_mut().close();
+        self.detail_mut().inspection_mut().close();
         self.diff.set_mode(mode);
         self.reload_blame(cx);
         match (mode, self.revision_file()) {
@@ -2532,11 +2544,11 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return;
         }
-        let Some(file) = self.detail.select(index) else {
+        let Some(file) = self.detail_mut().select(index) else {
             return;
         };
         let (title, path) = (file.title.clone(), file.path.to_string());
-        self.detail.inspection_mut().close();
+        self.detail_mut().inspection_mut().close();
         self.dismiss_blame_card();
         self.reload_blame(cx);
         self.open_diff(cx);
@@ -5381,18 +5393,19 @@ impl RepositoryView {
             .sidebar
             .clone()
             .map(|sidebar| sidebar.cached(Self::pane_style(self.sidebar.rendered_width())));
-        let detail = self
-            .history_scopes
-            .detail
-            .clone()
-            .cached(Self::pane_style(self.inspector.rendered_width()));
+        let detail = match self.shows_working_column() {
+            true => Some(self.working_pane(cx)),
+            false => self.history_scopes.detail.clone().map(|detail| {
+                detail.cached(Self::pane_style(self.inspector.rendered_width())).into_any_element()
+            }),
+        };
         let layout = div().flex().flex_1().min_h_0().children(sidebar).child(split_gutter(handle));
         match &self.shown_stash {
             Some(preview) => layout.child(self.stash_centre(preview, cx)),
             None => layout
                 .child(self.workbench(bar, body, dock, cx))
                 .child(split_gutter(inspector_handle))
-                .child(detail),
+                .children(detail),
         }
     }
 
@@ -5556,55 +5569,6 @@ impl RepositoryView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
         Some(rows.into_any_element())
-    }
-
-    fn history_detail(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let entity = cx.entity();
-        let (_, on_issue, on_issue_hover) = self.card_actions(&entity);
-        let on_file: FileAction = Self::bind(&entity, Self::select_file);
-        let on_file_context: RowContext = {
-            let entity = entity.clone();
-            Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.open_file_menu(index, position, cx));
-            })
-        };
-        let on_intent = Self::bind(&cx.entity(), Self::detail_intent);
-        let detail = if self.shows_working_column() {
-            inspector_panel(
-                &self.inspector,
-                self.working_title(),
-                &on_intent,
-                self.status_column(cx).into_any_element(),
-            )
-        } else {
-            let panel = commit_detail(
-                &CommitDetail {
-                    model: &self.detail,
-                    scroll: &self.detail_scroll,
-                    layout: &self.inspector,
-                    issue_binding: self.settings.issue_binding(),
-                },
-                &DetailActions {
-                    on_file,
-                    on_file_context,
-                    on_intent,
-                    on_issue: Rc::clone(&on_issue),
-                    on_issue_hover: Rc::clone(&on_issue_hover),
-                },
-            );
-            panel
-                .track_focus(&self.files_focus)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        window.focus(&this.files_focus, cx)
-                    }),
-                )
-                .on_key_down(
-                    cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_key(event, cx)),
-                )
-        };
-        Some(detail.into_any_element())
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {

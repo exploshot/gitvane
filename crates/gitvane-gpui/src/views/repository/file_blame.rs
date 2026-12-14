@@ -19,14 +19,14 @@ use crate::theme;
 impl RepositoryView {
     pub(super) fn toggle_history(&mut self, cx: &mut Context<Self>) {
         if self.detail.inspection().is_open() {
-            self.detail.inspection_mut().close();
+            self.detail_mut().inspection_mut().close();
             cx.notify();
             return;
         }
         let Some((path, revision)) = self.revision_file() else {
             return;
         };
-        let request = self.detail.inspection_mut().begin(path, revision);
+        let request = self.detail_mut().inspection_mut().begin(path, revision);
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
         let loading = self.runtime.file_history(self.path.clone(), request);
@@ -46,7 +46,7 @@ impl RepositoryView {
         outcome: Result<Vec<FileHistoryEntry>>,
         cx: &mut Context<Self>,
     ) {
-        let effect = self.detail.inspection_mut().apply(generation, outcome);
+        let effect = self.detail_mut().inspection_mut().apply(generation, outcome);
         self.report_inspection(effect, cx);
     }
 
@@ -59,7 +59,7 @@ impl RepositoryView {
 
     pub(super) fn toggle_blame(&mut self, cx: &mut Context<Self>) {
         if self.detail.blame().enabled() {
-            self.detail.blame_mut().disable();
+            self.detail_mut().blame_mut().disable();
             self.dismiss_blame_card();
             cx.notify();
             return;
@@ -67,7 +67,7 @@ impl RepositoryView {
         let Some((path, revision)) = self.revision_file() else {
             return;
         };
-        self.detail.inspection_mut().close();
+        self.detail_mut().inspection_mut().close();
         self.load_blame(Before { revision, path }, cx);
     }
 
@@ -79,7 +79,7 @@ impl RepositoryView {
             Some((path, revision)) if self.detail.blame().targets(&path, &revision) => {}
             Some((path, revision)) => self.load_blame(Before { revision, path }, cx),
             None => {
-                self.detail.blame_mut().disable();
+                self.detail_mut().blame_mut().disable();
                 self.dismiss_blame_card();
             }
         }
@@ -87,7 +87,7 @@ impl RepositoryView {
 
     fn load_blame(&mut self, target: Before, cx: &mut Context<Self>) {
         self.dismiss_blame_card();
-        let request = self.detail.blame_mut().begin(target);
+        let request = self.detail_mut().blame_mut().begin(target);
         self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let generation = request.generation;
         let loading = self.runtime.file_blame(self.path.clone(), request);
@@ -103,7 +103,7 @@ impl RepositoryView {
 
     fn apply_blame(&mut self, generation: u64, outcome: Result<FileBlame>, cx: &mut Context<Self>) {
         let now = epoch_seconds(SystemTime::now());
-        let effect = self.detail.blame_mut().apply(generation, outcome, now);
+        let effect = self.detail_mut().blame_mut().apply(generation, outcome, now);
         self.report_inspection(effect, cx);
     }
 

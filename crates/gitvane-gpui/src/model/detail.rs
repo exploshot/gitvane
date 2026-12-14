@@ -306,7 +306,7 @@ pub enum DetailEffect {
     Failed(String),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DetailModel {
     gate: LoadGate,
     status: DetailStatus,

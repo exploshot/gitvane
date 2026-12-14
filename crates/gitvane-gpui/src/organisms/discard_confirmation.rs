@@ -1,8 +1,11 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use std::rc::Rc;
+
+use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, button, muted_text, press_if, secondary_button, section_title,
+    ButtonKind, ClickHandler, ConfirmKeys, KeyAction, button, confirm_label, muted_text, press_if,
+    secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::ConfirmationIds;
@@ -59,8 +62,21 @@ pub fn labelled_confirmation(
     on_cancel: ClickHandler,
 ) -> Div {
     let danger = rgb(theme::palette().danger);
+    let on_confirm: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)> = Rc::from(on_confirm);
+    let on_cancel: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)> = Rc::from(on_cancel);
+    let confirm_key: Option<KeyAction> = consequence.confirmable.then(|| {
+        let on_confirm = Rc::clone(&on_confirm);
+        Rc::new(move |window: &mut Window, cx: &mut App| {
+            on_confirm(&ClickEvent::default(), window, cx)
+        }) as KeyAction
+    });
+    let cancel_key: KeyAction = {
+        let on_cancel = Rc::clone(&on_cancel);
+        Rc::new(move |window, cx| on_cancel(&ClickEvent::default(), window, cx))
+    };
     danger_panel()
         .debug_selector(|| ids.selector.to_owned())
+        .child(ConfirmKeys::new(ids.selector, confirm_key, cancel_key))
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
@@ -84,7 +100,7 @@ pub fn labelled_confirmation(
                 .child(button(
                     ButtonKind::Secondary,
                     ids.confirm_id,
-                    text.confirm,
+                    confirm_label(text.confirm),
                     press_if(consequence.confirmable, move |event, window, cx| {
                         on_confirm(event, window, cx)
                     }),

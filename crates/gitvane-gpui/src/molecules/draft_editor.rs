@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, ElementId, KeyDownEvent, div};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, TooltipExt, action_click, button, edit_action, press_if, text_input,
+    ActionHandler, ButtonKind, TooltipExt, action_click, button, confirm_label, edit_action,
+    is_confirm_chord, press_if, text_input,
 };
 use crate::element_ids::KEY_ESCAPE;
 use gpui_base::v_flex;
@@ -38,8 +39,17 @@ pub fn draft_editor<A: Clone + 'static>(
     let dismiss = std::rc::Rc::clone(on_action);
     let dismissal = editor.cancel.clone();
     let busy = editor.busy;
+    let submit = std::rc::Rc::clone(on_action);
+    let submission = editor.save.clone();
+    let submittable = editor.blocked.is_none() && !busy;
     v_flex()
         .gap_2()
+        .capture_key_down(move |event: &KeyDownEvent, _, cx| {
+            if submittable && is_confirm_chord(&event.keystroke) {
+                submit(submission.clone(), cx);
+                cx.stop_propagation();
+            }
+        })
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == KEY_ESCAPE && !busy {
                 dismiss(dismissal.clone(), cx);
@@ -67,7 +77,7 @@ pub fn draft_editor<A: Clone + 'static>(
                     button(
                         ButtonKind::Primary,
                         editor.save_id,
-                        editor.save_label,
+                        confirm_label(editor.save_label),
                         press_if(
                             editor.blocked.is_none() && !busy,
                             action_click(on_action, editor.save),

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::jira_outbox::JiraQueue;
-use shared_types::{TrackerConnection, TrackerIssuePreview, TrackerSource};
+use shared_types::{JiraDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
 
 use crate::engine::{JIRA_ISSUES, JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
 use crate::error::{store_err, store_failure};
@@ -14,6 +14,8 @@ use crate::{SqlStore, TrackerPreviewVersion};
 const OPERATION: &str = "jira_triage";
 const INVALID_VIEW: &str = "invalid Jira triage view";
 const STALE: &str = "Jira connection changed during triage";
+const MALFORMED_RENDERING: &str = "Jira renderingVersion is not an unsigned integer";
+const MISSING_WINDOW: &str = "cached Jira issues have no window";
 
 pub const DEFAULT_ISSUE_LIMIT: usize = 1000;
 pub const MAX_ISSUE_LIMIT: usize = 10000;
@@ -46,6 +48,49 @@ struct CachedIssues<T> {
     issues: T,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Freshness {
+    #[default]
+    Fresh,
+    StaleRendering,
+}
+
+fn has_stale_rendering(body: &serde_json::Value) -> Result<bool> {
+    let current = u64::from(JiraDetails::CURRENT_RENDERING);
+    let Some(issues) = body.get("issues").and_then(serde_json::Value::as_array) else {
+        return Ok(false);
+    };
+    for jira in issues.iter().filter_map(|issue| issue.pointer("/details/jira")) {
+        let stale = match jira.get("renderingVersion") {
+            None => jira.is_object(),
+            Some(version) => {
+                version.as_u64().ok_or_else(|| {
+                    store_failure(OPERATION, JIRA_ISSUES.name(), MALFORMED_RENDERING)
+                })? < current
+            }
+        };
+        if stale {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn decode_issues(body: &str) -> Result<(CachedIssues<Vec<TrackerIssuePreview>>, Freshness)> {
+    let failure = || store_err(OPERATION, JIRA_ISSUES.name());
+    let mut tree: serde_json::Value = serde_json::from_str(body).map_err(failure())?;
+    if has_stale_rendering(&tree)? {
+        let window = tree
+            .get_mut("window")
+            .map(serde_json::Value::take)
+            .ok_or_else(|| store_failure(OPERATION, JIRA_ISSUES.name(), MISSING_WINDOW))?;
+        let window = serde_json::from_value(window).map_err(failure())?;
+        return Ok((CachedIssues { window, issues: Vec::new() }, Freshness::StaleRendering));
+    }
+    let cached = serde_json::from_value(tree).map_err(failure())?;
+    Ok((cached, Freshness::Fresh))
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub window: IssueWindow,
@@ -54,6 +99,7 @@ pub struct Snapshot {
     pub reviewed: BTreeMap<String, i64>,
     pub selected: Option<String>,
     pub synced_at: i64,
+    pub freshness: Freshness,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -66,8 +112,14 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    fn snapshot(self, issues: Vec<TrackerIssuePreview>, window: IssueWindow) -> Snapshot {
+    fn snapshot(
+        self,
+        issues: Vec<TrackerIssuePreview>,
+        window: IssueWindow,
+        freshness: Freshness,
+    ) -> Snapshot {
         Snapshot {
+            freshness,
             window,
             jql: self.jql,
             issues,
@@ -194,15 +246,13 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
             .into_iter()
             .map(|(key, progress)| {
                 let body = snapshot.get(&JIRA_ISSUES, &key)?.ok_or_else(invalid)?;
-                let cached: CachedIssues<Vec<TrackerIssuePreview>> =
-                    serde_json::from_str(&body.value)
-                        .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
+                let (cached, freshness) = decode_issues(&body.value)?;
                 if !IssueWindow::valid_limit(cached.window.limit)
                     || cached.issues.len() > cached.window.limit
                 {
                     return Err(invalid());
                 }
-                Ok(progress.value.snapshot(cached.issues, cached.window))
+                Ok(progress.value.snapshot(cached.issues, cached.window, freshness))
             })
             .collect()
     })
@@ -250,7 +300,7 @@ pub async fn sync_window(
             writes.put(&JIRA_ISSUES, &key, &body)?;
             Ok((writes, progress))
         })?;
-        Ok(progress.snapshot(issues, window))
+        Ok(progress.snapshot(issues, window, Freshness::Fresh))
     })
     .await
 }

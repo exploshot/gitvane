@@ -196,6 +196,7 @@ pub const TRIAGE_HIDE: &str = "Hide triaged";
 pub fn triage_progress(reviewed: usize, total: usize, age: String) -> String {
     format!("{reviewed}/{total} triaged  ·  Synced {age}")
 }
+pub const TRIAGE_STALE: &str = "Saved results need a refresh";
 pub const TRIAGE_JQL_LABEL: &str = "Edit JQL";
 pub const TRIAGE_REFRESH: &str = "Refresh · R";
 
@@ -226,6 +227,17 @@ pub const TRIAGE_PROJECT: &str = "Project key";
 pub const TRIAGE_ADD: &str = "Add project";
 pub fn attachment_label(name: &str, size: u64) -> String {
     format!("{name}  ·  {size} B")
+}
+
+pub const fn jira_field_label(kind: shared_types::JiraFieldKind) -> &'static str {
+    match kind {
+        shared_types::JiraFieldKind::Parent => "Parent",
+        shared_types::JiraFieldKind::Components => "Components",
+        shared_types::JiraFieldKind::FixVersions => "Fix versions",
+        shared_types::JiraFieldKind::Sprint => "Sprint",
+        shared_types::JiraFieldKind::OriginalEstimate => "Original estimate",
+        shared_types::JiraFieldKind::TimeTracking => "Time tracking",
+    }
 }
 
 pub const TRIAGE_MORE: &str = "More fields";

@@ -823,11 +823,12 @@ impl RepositoryView {
         panel
             .child(limits.child(muted_text(format!("{}    {}", view.jql, inbox.query))))
             .child(body)
-            .child(h_flex().gap_2().child(muted_text(copy::triage_progress(
-                inbox.reviewed_count,
-                view.issues.len(),
-                age,
-            ))))
+            .child(h_flex().gap_2().child(muted_text(match view.freshness {
+                store::jira_triage::Freshness::Fresh => {
+                    copy::triage_progress(inbox.reviewed_count, view.issues.len(), age)
+                }
+                store::jira_triage::Freshness::StaleRendering => copy::TRIAGE_STALE.to_owned(),
+            })))
             .child(muted_text(copy::TRIAGE_KEYS))
     }
 }
@@ -1134,7 +1135,9 @@ impl RepositoryView {
         pane = pane.child(self.triage_section(copy::TRIAGE_DETAILS, fields, cx));
         if let Some(data) = jira.filter(|data| !data.more_fields.is_empty()) {
             let fields = v_flex().gap_2().children(
-                data.more_fields.iter().map(|(name, value)| property(name.clone(), value.clone())),
+                data.more_fields
+                    .iter()
+                    .map(|(kind, value)| property(copy::jira_field_label(*kind), value.clone())),
             );
             pane = pane.child(self.triage_section(copy::TRIAGE_MORE, fields, cx));
         }

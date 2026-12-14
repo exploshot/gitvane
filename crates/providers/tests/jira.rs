@@ -1149,16 +1149,16 @@ async fn triage_upgrades_cached_issues_with_site_points_media_and_local_png() {
     let jira = details.jira.as_ref().expect("Jira fields");
     assert_eq!(jira.story_points.as_deref(), Some("2.5"));
     let fields: Vec<_> =
-        jira.more_fields.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        jira.more_fields.iter().map(|(kind, value)| (*kind, value.as_str())).collect();
     assert_eq!(
         fields,
         [
-            ("Parent", "PROJ-9 · Rollout"),
-            ("Components", "Cloud, Backend"),
-            ("Fix versions", "2.1"),
-            ("Sprint", "Sprint 42"),
-            ("Original estimate", "3h"),
-            ("Time tracking", "1h logged · 2h remaining"),
+            (shared_types::JiraFieldKind::Parent, "PROJ-9 · Rollout"),
+            (shared_types::JiraFieldKind::Components, "Cloud, Backend"),
+            (shared_types::JiraFieldKind::FixVersions, "2.1"),
+            (shared_types::JiraFieldKind::Sprint, "Sprint 42"),
+            (shared_types::JiraFieldKind::OriginalEstimate, "3h"),
+            (shared_types::JiraFieldKind::TimeTracking, "1h logged · 2h remaining"),
         ]
     );
     assert_eq!(jira.attachments.len(), 3);

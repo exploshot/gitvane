@@ -48,7 +48,9 @@ use crate::model::{
     ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
     split_status_diagnostics, sync_outcome, thread_slot,
 };
-use crate::model::{CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile};
+use crate::model::{
+    CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
+};
 use crate::molecules::{
     CardReview, DraftEditor, DraftEditorExtra, GapAction, ThreadAction, ThreadIntent, draft_editor,
     hovercard_host, keyed_hover, preview_runtime_hovercard,
@@ -1576,11 +1578,16 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
+        let loaded_only = matches!(
+            action,
+            ReviewAction::OpenConversationComment | ReviewAction::SetVerdictMenu(true)
+        );
         let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
         self.thread_compose.is_none()
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
             && self.model.form().verdict().is_none()
             && permitted
+            && (!loaded_only || self.model.availability() == ReviewAvailability::Ready)
     }
 
     fn set_mode(&mut self, mode: ReviewMode, cx: &mut Context<Self>) {

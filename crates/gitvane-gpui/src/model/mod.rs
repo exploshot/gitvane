@@ -421,7 +421,7 @@ pub use pull_request_actions::{
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
     control_block, merge_button_label, merge_method_label,
 };
-pub use pull_request_keys::{EscapeStep, PullRequestKey, escape_step};
+pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{
     PreviewAction, PreviewModel, PreviewPanelView, PreviewSide, PreviewTarget,
 };

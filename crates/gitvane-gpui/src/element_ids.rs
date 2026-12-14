@@ -49,6 +49,7 @@ pub const KEY_ENTER: &str = "enter";
 pub const KEY_SPACE: &str = "space";
 pub const KEY_TAB: &str = "tab";
 pub const KEY_SLASH: &str = "/";
+pub const KEY_G: &str = "g";
 pub const KEY_J: &str = "j";
 pub const KEY_K: &str = "k";
 pub const KEY_UP: &str = "up";

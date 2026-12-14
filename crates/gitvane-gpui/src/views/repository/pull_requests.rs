@@ -26,9 +26,9 @@ use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AccountViews, CardMove, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity,
-    PrFacet, PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestCommand, PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
+    AccountViews, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet,
+    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
+    PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
     sync_outcome,
 };
@@ -756,6 +756,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if self.pull_request_search_focused(window, cx) {
+            self.list_keys.reset();
             if self.suggestion_key(event.keystroke.key.as_str(), cx) {
                 cx.stop_propagation();
                 cx.notify();
@@ -773,7 +774,9 @@ impl RepositoryView {
             cx.notify();
             return;
         }
-        if !typing_in_field(window, cx) {
+        if typing_in_field(window, cx) {
+            self.list_keys.reset();
+        } else {
             self.list_key(event, cx);
         }
     }
@@ -796,7 +799,7 @@ impl RepositoryView {
     }
 
     fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(key) = PullRequestKey::of(&event.keystroke) else {
+        let Some(key) = self.list_keys.resolve(&event.keystroke) else {
             return;
         };
         match key {
@@ -818,9 +821,8 @@ impl RepositoryView {
                 self.open_selected_review(cx);
             }
             PullRequestKey::Move(movement) => {
-                let forward = movement == CardMove::Next;
                 if let Some((repository, number)) =
-                    self.repository_pull_requests.select_adjacent(forward)
+                    self.repository_pull_requests.select_cursor(movement)
                 {
                     self.load_ci_insights(repository, number, cx);
                 }

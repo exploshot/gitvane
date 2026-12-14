@@ -194,7 +194,13 @@ fn main() {
         })
         .detach();
         gpui_component::init(cx);
-        gitvane_gpui::description_images::install(image_providers, handle.clone(), cx);
+        let messages = cx.new(|_| MessageCentre::new());
+        gitvane_gpui::description_images::install(
+            image_providers,
+            handle.clone(),
+            messages.clone(),
+            cx,
+        );
         capture_component_bindings(cx);
         theme::apply(&settings.appearance, cx);
         if let Err(error) = registry.bind(cx) {
@@ -217,7 +223,6 @@ fn main() {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let messages = cx.new(|_| MessageCentre::new());
             let sweep_messages = messages.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Some(detail) = sweep_failure_inbox.recv().await {

@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,25 +27,57 @@ use crate::{
 const MAX_DESCRIPTION_IMAGES: usize = 12;
 const MAX_CACHED_IMAGES: usize = 24;
 const CACHE_TTL: Duration = Duration::from_secs(300);
+const REPORTED_LIMIT: usize = 64;
 const MESSAGE_GROUP: &str = "description-image:";
+
+#[derive(Default)]
+struct Reported {
+    order: VecDeque<u64>,
+    members: HashMap<u64, HashSet<u64>>,
+}
+
+impl Reported {
+    fn record(&mut self, group: u64, member: u64) -> bool {
+        let fresh = !self.members.contains_key(&group);
+        if fresh {
+            self.order.push_back(group);
+            if self.order.len() > REPORTED_LIMIT
+                && let Some(evicted) = self.order.pop_front()
+            {
+                self.members.remove(&evicted);
+            }
+        }
+        self.members.entry(group).or_default().insert(member);
+        fresh
+    }
+
+    fn count(&self, group: u64) -> usize {
+        self.members.get(&group).map_or(0, HashSet::len)
+    }
+}
+
+fn digest(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
 
 struct ImageRuntime {
     providers: Arc<ProviderService>,
     handle: Handle,
+    messages: Entity<MessageCentre>,
+    reported: Reported,
 }
 
 impl Global for ImageRuntime {}
 
-pub fn install(providers: Arc<ProviderService>, handle: Handle, cx: &mut App) {
-    cx.set_global(ImageRuntime { providers, handle });
-}
-
-struct ImageMessages(Entity<MessageCentre>);
-
-impl Global for ImageMessages {}
-
-pub fn route_failures(messages: Entity<MessageCentre>, cx: &mut App) {
-    cx.set_global(ImageMessages(messages));
+pub fn install(
+    providers: Arc<ProviderService>,
+    handle: Handle,
+    messages: Entity<MessageCentre>,
+    cx: &mut App,
+) {
+    cx.set_global(ImageRuntime { providers, handle, messages, reported: Reported::default() });
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -82,17 +114,19 @@ impl DescriptionImages {
 
     fn report(&self, resource: &Resource, loaded: &Option<Loaded>, cx: &mut App) {
         let Some(Err(error)) = loaded else { return };
-        let Some(messages) = cx.try_global::<ImageMessages>().map(|routed| routed.0.clone()) else {
-            return;
-        };
-        let mut hasher = DefaultHasher::new();
-        (self, resource).hash(&mut hasher);
-        let group = format!("{MESSAGE_GROUP}{:x}", hasher.finish());
-        let key = MessageKey::bare(group, MessageKind::ImageLoadFailed);
         let detail = error.to_string();
+        let group = digest(&(self, &detail));
+        let runtime = cx.global_mut::<ImageRuntime>();
+        if !runtime.reported.record(group, digest(resource)) {
+            return;
+        }
+        let messages = runtime.messages.clone();
+        let key =
+            MessageKey::bare(format!("{MESSAGE_GROUP}{group:x}"), MessageKind::ImageLoadFailed);
         cx.defer(move |cx| {
+            let failed = cx.global::<ImageRuntime>().reported.count(group);
             messages.update(cx, |messages, cx| {
-                messages.push_keyed(key, copy::IMAGE_LOAD_FAILED, Some(detail), cx)
+                messages.push_keyed(key, copy::description_images_failed(failed), Some(detail), cx)
             });
         });
     }
@@ -232,6 +266,10 @@ fn unavailable() -> ImageCacheError {
     ImageCacheError::Asset(copy::IMAGE_LOAD_FAILED.into())
 }
 
+fn over_limit() -> ImageCacheError {
+    ImageCacheError::Asset(copy::DESCRIPTION_IMAGE_LIMIT.into())
+}
+
 impl ImageCache for Document {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
         let loaded = self.fetch(resource, window, cx);
@@ -246,7 +284,7 @@ impl Document {
             return window.use_asset::<ImgResourceLoader>(resource, cx);
         };
         if !self.images.contains(&image) && self.images.len() >= MAX_DESCRIPTION_IMAGES {
-            return Some(Err(unavailable()));
+            return Some(Err(over_limit()));
         }
         self.images.insert(image.clone());
         let request = Request { scope: self.scope.clone(), image };

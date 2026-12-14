@@ -46,6 +46,12 @@ pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
 pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
 pub const DESCRIPTION_IMAGE_UNSUPPORTED: &str =
     "Description images load only through a GitHub connection";
+pub const DESCRIPTION_IMAGE_LIMIT: &str = "A description loads at most twelve images";
+
+pub fn description_images_failed(count: usize) -> String {
+    format!("Could not load {count} description image(s)")
+}
+
 pub const IMAGE_KEY_SEPARATOR: &str = ":";
 pub const IMAGE_SWIPE_LABEL: &str = "Reveal after image";
 pub const IMAGE_ABSENT: &str = "No image";

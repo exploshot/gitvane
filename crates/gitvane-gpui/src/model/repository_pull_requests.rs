@@ -24,6 +24,7 @@ use shared_types::{PULL_REQUEST_LIST_LIMIT, StaleRemoteUrl, ViewerTeams};
 
 use super::ci_insights::CiInsightsBody;
 use super::commit_card::{CardMove, cursor_target};
+use super::conversation::ConversationComment;
 use super::local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
 use super::menu_highlight::HighlightStep;
 use super::pr_list_query::{
@@ -524,6 +525,7 @@ pub struct RepositoryPullRequestsModel {
     selected: Option<u64>,
     marked: BTreeSet<u64>,
     ci: Option<CiInsightsBody>,
+    conversation: Option<Vec<ConversationComment>>,
     bar: PullRequestBarState,
     local_form: LocalPullRequestForm,
     preview: PreviewModel,
@@ -761,6 +763,7 @@ impl RepositoryPullRequestsModel {
             self.selected = None;
             self.marked.clear();
             self.ci = None;
+            self.conversation = None;
             self.page_failed = false;
         }
         self.search_pages_left = search_budget(&self.filter.parsed);
@@ -907,6 +910,7 @@ impl RepositoryPullRequestsModel {
     pub fn deselect(&mut self) {
         self.selected = None;
         self.ci = None;
+        self.conversation = None;
         self.bar.reset();
     }
 
@@ -1459,12 +1463,14 @@ impl RepositoryPullRequestsModel {
         self.selected = Some(number);
         self.bar.reset();
         self.ci = Some(CiInsightsBody::Loading);
+        self.conversation = None;
         Some((repository, number))
     }
 
     pub fn clear_selection(&mut self) {
         self.selected = None;
         self.ci = None;
+        self.conversation = None;
     }
 
     pub fn select_cursor(&mut self, movement: CardMove) -> Option<(ProviderRepository, u64)> {
@@ -1489,6 +1495,16 @@ impl RepositoryPullRequestsModel {
     pub fn apply_ci(&mut self, number: u64, body: CiInsightsBody) {
         if self.selected == Some(number) {
             self.ci = Some(body);
+        }
+    }
+
+    pub fn conversation(&self) -> Option<&[ConversationComment]> {
+        self.conversation.as_deref()
+    }
+
+    pub fn apply_conversation(&mut self, number: u64, comments: Vec<ConversationComment>) {
+        if self.selected == Some(number) {
+            self.conversation = Some(comments);
         }
     }
 

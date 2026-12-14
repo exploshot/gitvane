@@ -1411,6 +1411,7 @@ prefixed_id!(repo_pr_view_teams_unknown_id, REPO_PR_VIEW_TEAMS_UNKNOWN_PREFIX, u
 prefixed_id!(repo_pr_view_remove_id, REPO_PR_VIEW_REMOVE_PREFIX, usize);
 prefixed_id!(repo_pr_query_suggestion_id, REPO_PR_QUERY_SUGGESTION_PREFIX, usize);
 prefixed_id!(repo_pr_reviewer_suggestion_id, REPO_PR_REVIEWER_SUGGESTION_PREFIX, usize);
+prefixed_id!(repo_pr_conversation_comment_id, REPO_PR_CONVERSATION_COMMENT_PREFIX, usize);
 prefixed_id!(repo_pr_facet_id, REPO_PR_FACET_PREFIX, usize);
 
 pub fn repo_pr_facet_option_id(facet: usize, option: usize) -> SharedString {
@@ -2203,6 +2204,7 @@ pub const REPO_PR_DETAIL_SPLIT_HANDLE_ID: &str = "repo-pr-detail-split-handle";
 pub const REPO_PR_OPEN_REVIEW_ID: &str = "repo-pr-open-review";
 pub const REPO_PR_ASIDE_SELECTOR: &str = "repo-pr-aside";
 pub const REPO_PR_DETAIL_ID: &str = "repo-pr-detail";
+pub const REPO_PR_CONVERSATION_COMMENT_PREFIX: &str = "repo-pr-conversation-comment-";
 pub const REPO_PR_DETAIL_SCROLL_ID: &str = "repo-pr-detail-scroll";
 const REPO_PR_STATE_PREFIX: &str = "repo-pr-state-";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";

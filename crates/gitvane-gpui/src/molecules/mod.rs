@@ -20,6 +20,7 @@ mod commit_row;
 mod conflict_pane;
 mod constellation_card;
 mod context_gap;
+mod conversation_comment_row;
 mod dashboard_panel;
 mod dependency_facet_row;
 mod dependency_hovercard;
@@ -141,6 +142,7 @@ pub use constellation_card::{
     CardActions, CardFold, CardReview, ConstellationCard, ResizeBegin, constellation_card,
 };
 pub use context_gap::{GapAction, context_gap};
+pub use conversation_comment_row::conversation_comment_row;
 pub use dashboard_panel::{
     PanelHeader, PanelState, dashboard_panel, dashboard_row, panel, panel_title, skeleton,
 };

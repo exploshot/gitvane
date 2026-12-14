@@ -16,13 +16,15 @@ use crate::element_ids::{
     REPO_PR_REVIEWER_SUGGESTIONS_ID, repo_pr_reviewer_suggestion_id, verdict_id,
 };
 use crate::model::{
-    CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxConflictView, PreviewPanelView,
-    PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsAction, ReviewVerdict, ReviewerView, control_block, initials, state_pill,
+    CiInsightsBody, ComparisonView, ConversationComment, ManagementConfirmation,
+    OutboxConflictView, PreviewPanelView, PreviewSide, PullRequestBarAction, PullRequestBarView,
+    PullRequestControl, PullRequestRowView, RepositoryPullRequestsAction, ReviewVerdict,
+    ReviewerView, control_block, initials, state_pill,
 };
 use crate::molecules::{
-    DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button, dropdown_host,
-    empty_state, outbox_conflict_row, pull_request_action_bar,
+    DropdownAlign, SwitcherChoice, assignee_stack, choice_row, control_button,
+    conversation_comment_row, dropdown_host, empty_state, outbox_conflict_row,
+    pull_request_action_bar,
 };
 use crate::organisms::{
     RepositoryPullRequestsHandler, ReviewSubmitDialog, ci_insights_panel, discard_confirmation,
@@ -42,6 +44,7 @@ pub struct PullRequestDetail<'a> {
     pub ci: Option<&'a CiInsightsBody>,
     pub preview: Option<&'a PreviewPanelView>,
     pub comparison: Option<&'a ComparisonView>,
+    pub conversation: Option<&'a [ConversationComment]>,
     pub bar: PullRequestBarView,
     pub confirmation: Option<ManagementConfirmation>,
     pub outbox: Option<OutboxConflicts<'a>>,
@@ -70,6 +73,20 @@ fn outbox_section(conflicts: &OutboxConflicts<'_>) -> Option<Div> {
             copy::OUTBOX_SECTION,
             v_flex().gap_2().children(
                 conflicts.views.iter().map(|view| outbox_conflict_row(view, conflicts.on_action)),
+            ),
+        )
+    })
+}
+
+fn conversation_section(comments: &[ConversationComment]) -> Option<Div> {
+    (!comments.is_empty()).then(|| {
+        section(
+            copy::REPO_PR_SECTION_CONVERSATION,
+            v_flex().gap_2().children(
+                comments
+                    .iter()
+                    .enumerate()
+                    .map(|(index, comment)| conversation_comment_row(index, comment)),
             ),
         )
     })
@@ -390,6 +407,7 @@ pub fn pull_request_detail(
         ),
         div()
             .children(sections(row, &detail.bar, on_action))
+            .children(detail.conversation.and_then(conversation_section))
             .children(detail.outbox.as_ref().and_then(outbox_section))
             .children(detail.ci.map(|ci| ci_insights_panel(ci, on_action)))
             .children(

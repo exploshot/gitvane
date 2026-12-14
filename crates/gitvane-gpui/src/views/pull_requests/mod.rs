@@ -34,16 +34,17 @@ use crate::messages::{
     failure_detail,
 };
 use crate::model::{
-    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
-    MergeShortcutKind, MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey,
-    OutboxList, PrFacet, PrListQuery, PrListSort, PullRequestBarAction, PullRequestBarEffect,
-    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys,
-    PullRequestNotice, PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState,
-    QuestionAction, QueueItem, Rect, RepositoryAction, RepositoryOfflineMarks,
-    RepositoryPullRequestsAction, ReviewTarget, ReviewerPool, SavedPullRequests, SourceState,
-    SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
-    has_review_targets, is_browsable, local_pull_request_count, pull_request_notices,
-    review_targets, row_has_conflicts, sync_failure_detail,
+    AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, ConversationComment, EscapeStep,
+    LocalPullRequestGroup, MergeShortcutKind, MultiplanAction, MultiplanChoice, MultiplanLoad,
+    MultiplanTab, OutboxKey, OutboxList, PrFacet, PrListQuery, PrListSort, PullRequestBarAction,
+    PullRequestBarEffect, PullRequestBarState, PullRequestCardState, PullRequestCommand,
+    PullRequestKey, PullRequestKeys, PullRequestNotice, PullRequestRowView, PullRequestStateFilter,
+    PullRequestSummaryState, QuestionAction, QueueItem, Rect, RepositoryAction,
+    RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget, ReviewerPool,
+    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
+    conversation_comments, cursor_target, escape_step, filter_chips, has_review_targets,
+    is_browsable, local_pull_request_count, pull_request_notices, review_targets,
+    row_has_conflicts, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OutboxConflicts,
@@ -173,6 +174,7 @@ pub struct PullRequestPanel {
     drag: Option<SplitDrag>,
     bar: PullRequestBarState,
     ci: Option<CiInsightsBody>,
+    conversation: Option<Vec<ConversationComment>>,
     offline: RepositoryOfflineMarks,
     offline_generation: u64,
     outbox: OutboxList,
@@ -230,6 +232,7 @@ impl PullRequestPanel {
             drag: None,
             bar: PullRequestBarState::default(),
             ci: None,
+            conversation: None,
             offline: RepositoryOfflineMarks::new(),
             offline_generation: 0,
             outbox: OutboxList::default(),
@@ -707,11 +710,53 @@ impl PullRequestPanel {
         });
     }
 
+    fn load_conversation(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
+        let loading = ReviewTarget::from_row(row).repository().and_then(|repository| {
+            Ok(self.runtime.repositories()?.provider_review_comments(repository, row.number))
+        });
+        let loading = match loading {
+            Ok(loading) => loading,
+            Err(error) => {
+                self.report_ci_failure(&error, cx);
+                return;
+            }
+        };
+        let key = row.key.clone();
+        self.spawn_tracked(
+            copy::JOB_LOADING_REPO_PR_CONVERSATION,
+            loading,
+            cx,
+            move |panel, outcome, cx| {
+                if panel.selected.as_deref() != Some(key.as_str()) {
+                    return;
+                }
+                match outcome {
+                    Ok(page) => panel.conversation = Some(conversation_comments(page)),
+                    Err(error) => panel.report_conversation_failure(&error, cx),
+                }
+            },
+        );
+    }
+
+    fn report_conversation_failure(&self, error: &Error, cx: &mut Context<Self>) {
+        let key = MessageKey::bare(copy::PR_CI_GROUP, MessageKind::PullRequestNotice);
+        self.messages.update(cx, |messages, cx| {
+            messages.push_keyed(
+                key,
+                copy::REPO_PR_CONVERSATION_FAILED,
+                Some(failure_detail(error)),
+                cx,
+            )
+        });
+    }
+
     fn load_ci(&mut self, cx: &mut Context<Self>) {
         self.ci = None;
+        self.conversation = None;
         let Some(row) = self.selected_row() else {
             return;
         };
+        self.load_conversation(&row, cx);
         let key = row.key.clone();
         let loading = self.ci_loading(&row);
         let loading = match loading {
@@ -943,6 +988,7 @@ impl PullRequestPanel {
                     EscapeStep::ClearSelection => {
                         self.selected = None;
                         self.ci = None;
+                        self.conversation = None;
                     }
                     EscapeStep::Leave => return,
                 }
@@ -1172,6 +1218,7 @@ impl Render for PullRequestPanel {
                     ci: self.ci.as_ref(),
                     preview: None,
                     comparison: None,
+                    conversation: self.conversation.as_deref(),
                     bar: self.bar.view_for(row, false),
                     confirmation: self.bar.confirmation(row),
                     outbox: Some(OutboxConflicts {

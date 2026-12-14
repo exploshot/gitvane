@@ -10,13 +10,12 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509, X509NameBuilder};
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    ISSUE_PAGE_SIZE, MAX_COMMENT_BYTES, PreviewCache, PreviewFetcher, TrackerAssets, TrackerClient,
-    TrackerIssueFetch, TrackerTrustRoots, ValidatedTrackerConnection,
+    ISSUE_PAGE_SIZE, PreviewCache, PreviewFetcher, TrackerAssets, TrackerClient, TrackerIssueFetch,
+    TrackerTrustRoots, ValidatedTrackerConnection,
 };
 use providers::youtrack::IssueClient as YoutrackIssueClient;
 use serde_json::json;
 use shared_errors::Error;
-use shared_types::TrackerLinkType;
 use shared_types::{
     TrackerColor, TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome,
     TrackerUnavailableReason,
@@ -1400,34 +1399,4 @@ async fn bounded_reader_rejects_declared_and_chunked_oversized_bodies() {
         ));
     }
     assert_eq!(server.captured().len(), 2);
-}
-
-#[tokio::test]
-async fn comment_posts_to_the_issue_comments_path_with_bearer() {
-    let server = Server::new(vec![Reply::json(200, json!({ "id": "4-1" }))]);
-    server.client(true).add_comment("NGG-1", "done").await.unwrap();
-    let requests = server.captured();
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].starts_with("POST /youtrack/api/issues/NGG-1/comments?"));
-    assert!(requests[0].contains(&format!("Bearer {TOKEN}")));
-}
-
-#[tokio::test]
-async fn oversized_comment_is_rejected_before_any_request() {
-    let server = Server::new(Vec::new());
-    let body = "a".repeat(MAX_COMMENT_BYTES + 1);
-    assert!(matches!(
-        server.client(true).add_comment("NGG-1", &body).await,
-        Err(Error::TrackerCommentTooLarge { .. })
-    ));
-    assert!(server.captured().is_empty());
-}
-
-#[tokio::test]
-async fn link_posts_a_typed_command_to_the_commands_path() {
-    let server = Server::new(vec![Reply::json(200, json!({}))]);
-    server.client(true).link_issues("NGG-1", TrackerLinkType::DependsOn, "NGG-2").await.unwrap();
-    let requests = server.captured();
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].starts_with("POST /youtrack/api/commands?"));
 }

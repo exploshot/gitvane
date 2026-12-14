@@ -3,12 +3,15 @@ use serde_json::{Value, json};
 use shared_errors::{Error, Result};
 use shared_types::{NewTrackerIssue, TrackerFieldUpdate, TrackerLinkType};
 
-use super::{REQUEST_LIMIT, TrackerClient, failure, read_body, validate_issue_id, validate_prefix};
+use super::{
+    REQUEST_CAPACITY_UNAVAILABLE, REQUEST_LIMIT, TrackerClient, failure, read_body,
+    validate_issue_id, validate_prefix,
+};
 use crate::issue_retry_after;
 use crate::wire::{self, invalid};
 
 pub const MAX_COMMENT_BYTES: usize = 4000;
-const MAX_DESCRIPTION_BYTES: usize = 65_536;
+pub const MAX_DESCRIPTION_BYTES: usize = 65_536;
 const MAX_SUMMARY_BYTES: usize = 256;
 const MAX_FIELD_VALUE_BYTES: usize = 128;
 const MAX_DURATION_BYTES: usize = 64;
@@ -24,7 +27,8 @@ const USER_KIND: &str = "SingleUserIssueCustomField";
 const ID_ONLY: &str = "id";
 const ISSUE_ID_ONLY: &str = "idReadable";
 const WORK_ITEM_FIELDS: &str = "id,duration(minutes)";
-const WRITE_CAPACITY: &str = "issue tracker request capacity unavailable";
+const DESCRIPTION_TOO_LARGE: &str = "issue tracker description is too large";
+const DURATION_UNITS: [char; 4] = ['w', 'd', 'h', 'm'];
 const WRITE_UNREACHABLE: &str = "could not reach issue tracker";
 const WRITE_REJECTED: &str = "issue tracker rejected the request";
 const WRITE_FAILED: &str = "issue tracker write failed";
@@ -42,6 +46,26 @@ pub fn validate_comment(body: &str) -> Result<()> {
     }
     if body.len() > MAX_COMMENT_BYTES {
         return Err(Error::TrackerCommentTooLarge { bytes: body.len(), limit: MAX_COMMENT_BYTES });
+    }
+    Ok(())
+}
+
+fn validate_duration(duration: &str) -> Result<()> {
+    let mut tokens = 0usize;
+    for token in duration.split_whitespace() {
+        let digits = token.trim_end_matches(DURATION_UNITS);
+        let unit = &token[digits.len()..];
+        let valid = unit.chars().count() == 1
+            && !digits.is_empty()
+            && digits.bytes().all(|byte| byte.is_ascii_digit())
+            && digits.bytes().any(|byte| byte != b'0');
+        if !valid {
+            return Err(invalid(DURATION_REFUSED));
+        }
+        tokens += 1;
+    }
+    if tokens == 0 {
+        return Err(invalid(DURATION_REFUSED));
     }
     Ok(())
 }
@@ -97,7 +121,7 @@ fn creation_body(issue: &NewTrackerIssue) -> Result<Value> {
     });
     if let Some(description) = &issue.description {
         if description.len() > MAX_DESCRIPTION_BYTES {
-            return Err(invalid("issue tracker description is too large"));
+            return Err(invalid(DESCRIPTION_TOO_LARGE));
         }
         body["description"] = Value::String(description.clone());
     }
@@ -135,19 +159,18 @@ impl TrackerClient {
     pub async fn log_work(&self, issue_id: &str, duration: &str, text: Option<&str>) -> Result<()> {
         validate_issue_id(issue_id)?;
         let duration = single_line(duration, MAX_DURATION_BYTES, "duration")?;
+        validate_duration(duration)?;
         let mut body = json!({ "duration": { "presentation": duration } });
         if let Some(text) = text {
             body["text"] =
                 Value::String(single_line(text, MAX_WORK_TEXT_BYTES, "work text")?.to_owned());
         }
-        let response = self
-            .post(&format!("api/issues/{issue_id}/timeTracking/workItems"), WORK_ITEM_FIELDS, &body)
-            .await?;
-        let value = read_body(response).await.map_err(|_| failure(WRITE_RESPONSE_INVALID))?;
-        let minutes = wire::present(wire::object(&value, "duration")?, "minutes")?.as_u64();
-        if minutes.is_none_or(|minutes| minutes == 0) {
-            return Err(invalid(DURATION_REFUSED));
-        }
+        self.post(
+            &format!("api/issues/{issue_id}/timeTracking/workItems"),
+            WORK_ITEM_FIELDS,
+            &body,
+        )
+        .await?;
         Ok(())
     }
 
@@ -180,7 +203,8 @@ impl TrackerClient {
     }
 
     async fn post(&self, path: &str, fields: &str, body: &Value) -> Result<Response> {
-        let _permit = REQUEST_LIMIT.acquire().await.map_err(|_| failure(WRITE_CAPACITY))?;
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint(path)?;
         let payload = serde_json::to_vec(body).map_err(|_| invalid(WRITE_REJECTED))?;
         let response = self

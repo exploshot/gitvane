@@ -2456,7 +2456,7 @@ pub enum TrackerWrite {
 }
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TrackerWriteOutcome {
     Applied,
     Created { issue_id: String },
@@ -2484,16 +2484,7 @@ pub async fn tracker_write_impl(
             table: "issue tracker connections",
             detail: connection_id.to_owned(),
         })?;
-    let missing_credential =
-        || Error::MissingCredential { host: connection.base_url.clone(), username: None };
     let outcome = match (connection.source, write) {
-        (TrackerSource::Jira, TrackerWrite::Comment { issue_id, body }) => {
-            issue_tracker::validate_issue_id(&issue_id)?;
-            issue_tracker::validate_comment(&body)?;
-            let client = JiraClient::from_keychain(&connection)?.ok_or_else(missing_credential)?;
-            client.comment(&issue_id, &body).await?;
-            TrackerWriteOutcome::Applied
-        }
         (TrackerSource::Jira, write) => {
             return Err(Error::TrackerWriteUnsupported {
                 tracker: JIRA_TRACKER_NAME,
@@ -2501,7 +2492,10 @@ pub async fn tracker_write_impl(
             });
         }
         (TrackerSource::YouTrack, write) => {
-            let client = service.client(&connection)?.ok_or_else(missing_credential)?;
+            let client = service.client(&connection)?.ok_or_else(|| Error::MissingCredential {
+                host: connection.base_url.clone(),
+                username: None,
+            })?;
             youtrack_write(&client, write).await?
         }
     };

@@ -52,7 +52,6 @@ const ISSUE_SET_COMMAND: &str = "issue.set";
 const ISSUE_TIME_COMMAND: &str = "issue.time";
 const ISSUE_LINK_COMMAND: &str = "issue.link";
 const ISSUE_CREATE_COMMAND: &str = "issue.create";
-const ISSUE_FILE_LIMIT_BYTES: usize = 65_536;
 const ISSUE_FILE_UNREADABLE: &str = "issue text file is unreadable";
 const ISSUE_APPLIED: &str = "Issue updated\n";
 
@@ -709,7 +708,7 @@ pub async fn run(command: IssueCommand, global: &GlobalArgs) -> Result<Output, F
 }
 
 fn issue_file(path: &std::path::Path) -> Result<String, Failure> {
-    read_text_file(path, ISSUE_FILE_LIMIT_BYTES, ISSUE_FILE_UNREADABLE)
+    read_text_file(path, providers::issue_tracker::MAX_DESCRIPTION_BYTES, ISSUE_FILE_UNREADABLE)
 }
 
 async fn run_write(

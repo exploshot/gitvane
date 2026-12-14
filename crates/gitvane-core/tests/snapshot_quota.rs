@@ -218,6 +218,47 @@ async fn eviction_skips_a_snapshot_pinned_after_planning_and_tolerates_a_removed
     assert!(!cached(&sql, &repository, OPEN_NUMBER).await);
 }
 
+#[tokio::test]
+async fn pinning_and_touching_steer_which_snapshot_budget_enforcement_evicts() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let repository = seed_snapshots(
+        &sql,
+        [
+            (FIRST_NUMBER, false, 1),
+            (OPEN_NUMBER, false, 2),
+            (OLDEST_NUMBER, false, 3),
+            (NEWER_NUMBER, false, 4),
+        ],
+    )
+    .await;
+    let mut bytes = 0;
+    for number in [FIRST_NUMBER, OPEN_NUMBER, OLDEST_NUMBER, NEWER_NUMBER] {
+        bytes += sql
+            .pull_request_snapshot_body_bytes(snapshot_key(&repository, number))
+            .await
+            .expect("bytes");
+    }
+    assert!(bytes > 0);
+    let budget = bytes - 1;
+    let none = HashSet::new();
+
+    sql.set_pull_request_snapshot_pinned(snapshot_key(&repository, FIRST_NUMBER), true)
+        .await
+        .expect("pin");
+    sql.touch_pull_request_snapshot(snapshot_key(&repository, OPEN_NUMBER), 5)
+        .await
+        .expect("touch");
+    let evicted =
+        enforce_with_budget(&sql, directory.path(), &none, budget).await.expect("enforce");
+
+    assert_eq!(evicted.snapshots, vec![snapshot_key(&repository, OLDEST_NUMBER)]);
+    for survivor in [FIRST_NUMBER, OPEN_NUMBER, NEWER_NUMBER] {
+        assert!(cached(&sql, &repository, survivor).await);
+    }
+    assert!(!cached(&sql, &repository, OLDEST_NUMBER).await);
+}
+
 fn create_sandbox(app_data_dir: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::fs::DirBuilderExt;
     let sandbox = app_data_dir.join(SANDBOX_ROOT).join(HOST).join(REMOTE_ID);

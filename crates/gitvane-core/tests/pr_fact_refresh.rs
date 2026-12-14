@@ -241,6 +241,81 @@ async fn github_base_change_resets_pending_conflict_retry_deadline() {
 }
 
 #[tokio::test]
+async fn gitlab_target_change_resets_pending_conflict_retry_deadline() {
+    let mut pending = gitlab_merge_request("checking", "checking", false);
+    pending.as_object_mut().unwrap().remove("has_conflicts");
+    let mut retargeted = pending.clone();
+    retargeted["diff_refs"]["start_sha"] = json!(TEST_OTHER_OID);
+    let transport = Arc::new(ScriptedTransport {
+        replies: Mutex::new(
+            vec![
+                response(json!([pending])),
+                response(json!([{"diff": "@@ -1 +1 @@\n-old\n+new\n"}])),
+                response(gitlab_complete_changes()),
+                response(json!([retargeted.clone()])),
+                response(retargeted),
+            ]
+            .into(),
+        ),
+        requests: Mutex::new(Vec::new()),
+    });
+    let connected = connection_with_transport(transport.clone());
+    let repository = ProviderRepository {
+        connection_id: connected.account.connection_id.clone(),
+        remote_id: "42".to_owned(),
+        full_path: "example/project".to_owned(),
+        web_url: "https://gitlab.com/example/project".to_owned(),
+        can_write: false,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+
+    sync_pull_requests_for_adapter(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    let population = targets.targets.len();
+    assert!(population >= 1);
+    assert_eq!(population, 1);
+    let stale_deadline = TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS * 10;
+    set_conflict_retry_after(&sql, stale_deadline).await;
+
+    sync_pull_requests_for_adapter_refreshing_facts(
+        &sql,
+        &connected.adapter,
+        &connected.account,
+        &repository,
+        &FixedClock,
+    )
+    .await
+    .unwrap();
+    let changed = sql
+        .find_pull_request_by_provider_repository_and_number(
+            targets.targets[0].provider_repository_id.clone(),
+            7,
+        )
+        .await
+        .unwrap()
+        .expect("merge request after target change");
+    assert_eq!(
+        changed.facts.conflict_target_oid.as_ref().map(store::CommitOid::as_str),
+        Some(TEST_OTHER_OID)
+    );
+    assert_eq!(
+        changed.facts.conflict_retry_after,
+        Some(TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS)
+    );
+    assert_eq!(transport.requests.lock().unwrap().len(), 5);
+    assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn pull_request_sync_clock_failure_records_failed_state_at_last_valid_time() {
     let transport = Arc::new(ScriptedTransport {
         replies: Mutex::new(vec![response(json!([])), github_page(json!("MERGEABLE"))].into()),

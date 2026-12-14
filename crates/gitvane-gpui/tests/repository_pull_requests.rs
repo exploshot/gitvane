@@ -490,6 +490,7 @@ mod github_merge {
         PullRequestBarAction as Click, PullRequestBarEffect as Effect, PullRequestBarState,
         PullRequestCommand, PullRequestHead,
     };
+    use shared_errors::Error;
     use shared_types::provider::{
         ProviderKind, ProviderMergeMethod as Method, ProviderMergeMode as Mode,
         ProviderMergeOptions as Options, ProviderPullRequestAction as Action,

@@ -652,8 +652,7 @@ fn search_field(search: &Entity<InputState>) -> Div {
     let state = search.clone();
     div()
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            let handle = state.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
+            state.update(cx, |state, cx| state.focus(window, cx));
         })
         .child(input_field(search))
 }

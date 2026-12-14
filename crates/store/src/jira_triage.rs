@@ -144,22 +144,35 @@ fn next_revision(revision: u64) -> Result<u64> {
         .ok_or_else(|| store_failure(OPERATION, JIRA_QUEUE.name(), "Jira queue revision exhausted"))
 }
 
+fn jira_queue(
+    snapshot: &crate::engine::Snapshot,
+    id: &str,
+) -> Result<Option<(RecordVersion, JiraQueue)>> {
+    if !crate::issue_tracker::stored_connection(snapshot, id)?
+        .is_some_and(|connection| connection.source == TrackerSource::Jira)
+    {
+        return Ok(None);
+    }
+    let (version, queue) = read_queue(snapshot, &RecordKey::new().text(id))?;
+    if queue.entries.iter().any(|entry| !entry.state.is_finished()) {
+        return Err(Error::JiraQueuePending);
+    }
+    Ok(Some((version, queue)))
+}
+
+pub(crate) fn refuse_pending_queue(snapshot: &crate::engine::Snapshot, id: &str) -> Result<()> {
+    jira_queue(snapshot, id).map(drop)
+}
+
 pub(crate) fn clear(
     snapshot: &crate::engine::Snapshot,
     writes: &mut WriteSet,
     id: &str,
 ) -> Result<()> {
-    if crate::issue_tracker::stored_connection(snapshot, id)?
-        .is_some_and(|connection| connection.source == TrackerSource::Jira)
-    {
-        let key = RecordKey::new().text(id);
-        let (version, previous) = read_queue(snapshot, &key)?;
-        if previous.entries.iter().any(|entry| !entry.state.is_finished()) {
-            return Err(Error::JiraQueuePending);
-        }
+    if let Some((version, previous)) = jira_queue(snapshot, id)? {
         let empty =
             JiraQueue { revision: next_revision(previous.revision)?, ..JiraQueue::default() };
-        writes.put_if(&JIRA_QUEUE, &key, version, &empty)?;
+        writes.put_if(&JIRA_QUEUE, &RecordKey::new().text(id), version, &empty)?;
     }
     crate::issue_cache::clear_marks(writes, id)?;
     clear_views(writes, id)

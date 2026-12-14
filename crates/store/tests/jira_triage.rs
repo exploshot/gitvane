@@ -257,3 +257,36 @@ async fn an_expanded_jira_window_survives_a_missing_manifest() {
     let loaded = load(db, connection()).await.unwrap();
     assert_eq!(loaded[0].window, window);
 }
+
+#[tokio::test]
+async fn removal_update_refuses_a_pending_queue_before_touching_the_fence_or_connection() {
+    use shared_types::jira_outbox::{JiraEdit, JiraEntry, JiraField};
+    use shared_types::outbox::OutboxState;
+    use store::jira_triage::{queue, save_queue};
+
+    let root = tempfile::tempdir().unwrap();
+    let db = Arc::new(open_app_sql_store(root.path()).unwrap());
+    put_tracker_connection(&db, &connection()).unwrap();
+    let mut pending = queue(db.clone(), connection()).await.unwrap();
+    pending.entries.push(JiraEntry {
+        id: 1,
+        edit: JiraEdit {
+            key: issue().issue_id,
+            field: JiraField::Priority,
+            base: "Normal".into(),
+            value: "High".into(),
+            created_at: 1,
+        },
+        state: OutboxState::Queued,
+        remote: None,
+        error: None,
+    });
+    save_queue(db.clone(), connection(), pending).await.unwrap();
+    let fence = tracker_preview_version(&db, "work").unwrap();
+    assert!(matches!(
+        store::begin_tracker_removal_update(&db, "work"),
+        Err(shared_errors::Error::Validation { reason }) if reason.contains("pending Jira changes")
+    ));
+    assert_eq!(tracker_preview_version(&db, "work").unwrap(), fence);
+    assert_eq!(store::get_tracker_connection(&db, "work").unwrap(), Some(connection()));
+}

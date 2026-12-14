@@ -100,6 +100,8 @@ pub fn begin_tracker_removal_update(
     store: &SqlStore,
     connection_id: &str,
 ) -> Result<TrackerCredentialUpdate> {
+    crate::issue_tracker::validate_id(connection_id)?;
+    crate::jira_triage::refuse_pending_queue(&store.durable().snapshot()?, connection_id)?;
     begin_update(store, connection_id, CREDENTIAL_NAMESPACE)
         .map(|file| TrackerCredentialUpdate { _file: file })
 }

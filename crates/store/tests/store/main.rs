@@ -61,6 +61,8 @@ mod issue_cache;
 mod issue_cache_migration;
 #[path = "../issue_tracker.rs"]
 mod issue_tracker;
+#[path = "../jira_progress_window_migration.rs"]
+mod jira_progress_window_migration;
 #[path = "../jira_triage.rs"]
 mod jira_triage;
 #[path = "../job_sequence_ledger.rs"]

@@ -769,13 +769,11 @@ impl PullRequestPanel {
             PullRequestBarEffect::SearchReviewers(query) => {
                 let pool = ReviewerPool::of(self.row_refs(), &row);
                 let revision = self.bar.begin_reviewer_search(pool);
-                let work = self
-                    .runtime
-                    .repositories()
-                    .map(|runtime| runtime.reviewer_candidates(&row, query));
+                let runtime = self.runtime.repositories();
+                let row = row.clone();
                 spawn_reviewer_search(
                     revision,
-                    work,
+                    move || runtime.map(|runtime| runtime.reviewer_candidates(&row, query)),
                     self.messages.clone(),
                     |panel: &mut Self| &mut panel.bar,
                     Self::bar_action,

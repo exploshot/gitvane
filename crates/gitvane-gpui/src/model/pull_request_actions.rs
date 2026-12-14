@@ -688,6 +688,10 @@ impl PullRequestBarState {
         self.reviewer_revision
     }
 
+    pub fn is_current_reviewer_revision(&self, revision: u64) -> bool {
+        revision == self.reviewer_revision
+    }
+
     pub fn finish_reviewer_search(
         &mut self,
         revision: u64,

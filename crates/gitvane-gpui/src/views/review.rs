@@ -2370,9 +2370,11 @@ impl ReviewView {
                     None => self.model.target().reviewer_pool(row),
                 };
                 let revision = self.bar.begin_reviewer_search(pool);
+                let runtime = self.runtime.clone();
+                let row = row.clone();
                 spawn_reviewer_search(
                     revision,
-                    Ok(self.runtime.reviewer_candidates(row, query)),
+                    move || Ok(runtime.reviewer_candidates(&row, query)),
                     self.messages.clone(),
                     |view: &mut Self| &mut view.bar,
                     Self::pull_request_bar_action,

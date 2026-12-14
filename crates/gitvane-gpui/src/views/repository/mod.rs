@@ -3944,6 +3944,11 @@ impl RepositoryView {
             RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),
             RepositoryShortcut::MoveCommit(direction) => self.move_selected_commit(direction, cx),
             RepositoryShortcut::DiffHunk { forward } => self.step_diff_hunk(forward, cx),
+            RepositoryShortcut::PullRequestMerge(kind) => {
+                if self.subview == RepositorySubview::PullRequests {
+                    self.pull_request_bar_action(kind.bar_action(), cx)
+                }
+            }
         }
     }
 

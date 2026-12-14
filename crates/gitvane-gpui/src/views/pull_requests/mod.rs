@@ -35,15 +35,15 @@ use crate::messages::{
 };
 use crate::model::{
     AskAction, AskField, CanvasBounds, CardMove, CiInsightsBody, EscapeStep, LocalPullRequestGroup,
-    MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey, OutboxList, PrFacet,
-    PrListQuery, PrListSort, PullRequestBarAction, PullRequestBarEffect, PullRequestBarState,
-    PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
-    PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
-    Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
-    ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
-    cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
-    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
-    sync_failure_detail,
+    MergeShortcutKind, MultiplanAction, MultiplanChoice, MultiplanLoad, MultiplanTab, OutboxKey,
+    OutboxList, PrFacet, PrListQuery, PrListSort, PullRequestBarAction, PullRequestBarEffect,
+    PullRequestBarState, PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys,
+    PullRequestNotice, PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState,
+    QuestionAction, QueueItem, Rect, RepositoryAction, RepositoryOfflineMarks,
+    RepositoryPullRequestsAction, ReviewTarget, ReviewerPool, SavedPullRequests, SourceState,
+    SplitDrag, SplitLayout, SplitSide, check_items, cursor_target, escape_step, filter_chips,
+    has_review_targets, is_browsable, local_pull_request_count, pull_request_notices,
+    review_targets, row_has_conflicts, sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OutboxConflicts,
@@ -745,6 +745,12 @@ impl PullRequestPanel {
     fn selected_row(&self) -> Option<PullRequestRowView> {
         let key = self.selected.as_deref()?;
         self.rows().into_iter().find(|row| row.key == key)
+    }
+
+    pub fn merge_shortcut(&mut self, kind: MergeShortcutKind, cx: &mut Context<Self>) {
+        if !self.multiplan.selected {
+            self.bar_action(kind.bar_action(), cx)
+        }
     }
 
     fn bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {

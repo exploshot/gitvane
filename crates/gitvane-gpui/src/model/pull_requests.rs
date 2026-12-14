@@ -334,6 +334,21 @@ fn is_self_reviewed(pull_request: &NormalizedPullRequest) -> bool {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeShortcutKind {
+    Merge,
+    AutoMerge,
+}
+
+impl MergeShortcutKind {
+    pub fn bar_action(self) -> PullRequestBarAction {
+        match self {
+            Self::Merge => PullRequestBarAction::MergeShortcut,
+            Self::AutoMerge => PullRequestBarAction::AutoMergeShortcut,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestBarAction {
     OpenReview,

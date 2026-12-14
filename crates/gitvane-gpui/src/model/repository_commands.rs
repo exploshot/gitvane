@@ -10,6 +10,7 @@ use super::operations::OperationAction;
 use super::rebase::short_oid;
 use gpui::SharedString;
 
+use super::MergeShortcutKind;
 use crate::copy;
 use crate::element_ids;
 use crate::messages::MessageSeverity;
@@ -277,6 +278,7 @@ pub enum RepositoryShortcut {
     Unstage,
     MoveCommit(CommitMoveDirection),
     DiffHunk { forward: bool },
+    PullRequestMerge(MergeShortcutKind),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

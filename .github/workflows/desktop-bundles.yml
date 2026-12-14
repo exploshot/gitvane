@@ -44,6 +44,7 @@ jobs:
     concurrency:
       group: ${{ matrix.engine_group }}
       cancel-in-progress: false
+      queue: max
     timeout-minutes: 180
     env:
       TAILNET_ENGINE: ${{ matrix.engine }}

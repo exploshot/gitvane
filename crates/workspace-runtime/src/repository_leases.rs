@@ -24,7 +24,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LOCK: &str = "gitvane-lease.lock";
 const ARBITER: &str = "gitvane-lease-arbiter";
 const CHECKOUT_COORDINATION: &str = "gitvane-lease-checkout-coordination";
-const BACKUP_RETENTION: usize = 5;
+pub const BACKUP_RETENTION: usize = 5;
+const BACKUP_SUFFIX_BYTES: usize = 8;
+const BACKUP_SUFFIX_HEX_DIGITS: usize = BACKUP_SUFFIX_BYTES * 2;
 const ARBITER_ATTEMPTS: usize = 50;
 const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
@@ -1101,25 +1103,36 @@ fn recorded_worktree_belongs(worktree: &Path, common: &Path) -> bool {
     }
 }
 
-fn prune_backups(backend: &RepositoryLocalLeaseBackend, source_name: &str) -> LeaseResult<()> {
+fn backup_stamp(name: &str, prefix: &str) -> Option<u128> {
+    let (stamp, suffix) = name.strip_prefix(prefix)?.split_once('-')?;
+    let suffix_valid = suffix.len() == BACKUP_SUFFIX_HEX_DIGITS
+        && suffix.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    let stamp_valid = !stamp.is_empty() && stamp.bytes().all(|byte| byte.is_ascii_digit());
+    if suffix_valid && stamp_valid { stamp.parse().ok() } else { None }
+}
+
+fn prune_backups(
+    backend: &RepositoryLocalLeaseBackend,
+    source_name: &str,
+    written: &str,
+) -> LeaseResult<()> {
     let prefix = format!("{source_name}.backup-");
     let mut stamped: Vec<(u128, String)> = Vec::new();
     for entry in std::fs::read_dir(&backend.common).map_err(state_error)? {
-        let name = entry.map_err(state_error)?.file_name();
-        let Some(name) = name.to_str() else {
+        let entry = entry.map_err(state_error)?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
             continue;
         };
-        let Some(stamp) = name
-            .strip_prefix(prefix.as_str())
-            .and_then(|rest| rest.split_once('-'))
-            .and_then(|(stamp, _)| stamp.parse::<u128>().ok())
-        else {
+        if name == written || !entry.file_type().map_err(state_error)?.is_file() {
             continue;
-        };
-        stamped.push((stamp, name.to_owned()));
+        }
+        if let Some(stamp) = backup_stamp(name, prefix.as_str()) {
+            stamped.push((stamp, name.to_owned()));
+        }
     }
     stamped.sort_unstable();
-    let excess = stamped.len().saturating_sub(BACKUP_RETENTION);
+    let excess = stamped.len().saturating_sub(BACKUP_RETENTION.saturating_sub(1));
     for (_, name) in stamped.iter().take(excess) {
         backend.unlink(name)?;
     }
@@ -1282,7 +1295,7 @@ fn backup_file(
     };
     regular(&control)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(state_error)?.as_nanos();
-    let mut random = [0_u8; 8];
+    let mut random = [0_u8; BACKUP_SUFFIX_BYTES];
     getrandom::fill(&mut random).map_err(|_| LeaseError::RandomUnavailable)?;
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     let name = format!("{source_name}.backup-{stamp}-{suffix}");
@@ -1305,7 +1318,7 @@ fn backup_file(
         return Err(error);
     }
     backend.directory.sync_all().map_err(state_error)?;
-    prune_backups(backend, source_name)?;
+    prune_backups(backend, source_name, name.as_str())?;
     Ok(Some(backend.common.join(name)))
 }
 

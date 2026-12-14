@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::repository_leases::{RepositoryLeaseDiagnosis, RepositoryLocalLeaseBackend};
+use workspace_runtime::repository_leases::{
+    BACKUP_RETENTION, RepositoryLeaseDiagnosis, RepositoryLocalLeaseBackend,
+};
 #[cfg(feature = "lease-test-support")]
 use workspace_runtime::repository_leases::{RepositoryLeaseTestHook, RepositoryLeaseTestPhase};
 use workspace_runtime::repository_scope::{
@@ -569,6 +571,15 @@ fn repair_refuses_live_holder() {
     child.wait().unwrap();
 }
 
+fn plant_foreign_record(main: &Path) -> Vec<u8> {
+    let (_root, source) = repository();
+    backend(&source).try_acquire(request(&source)).unwrap().release().unwrap();
+    let control = std::fs::read(source.join(".git").join(CONTROL)).unwrap();
+    std::fs::copy(source.join(".git").join(LOCK), main.join(".git").join(LOCK)).unwrap();
+    std::fs::write(main.join(".git").join(CONTROL), &control).unwrap();
+    control
+}
+
 #[test]
 fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
     let (_root, main) = repository();
@@ -593,10 +604,24 @@ fn record_of_removed_linked_worktree_is_healthy_for_the_main_checkout() {
         )
         .unwrap();
     holder.release().unwrap();
+    let main_backend = backend(&main);
+    assert_eq!(main_backend.current_record().unwrap().worktree_path(), linked.as_path());
     std::fs::remove_dir_all(&linked).unwrap();
     std::fs::remove_dir_all(main.join(".git").join("worktrees").join("lane")).unwrap();
 
-    let main_backend = backend(&main);
     assert_eq!(main_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Healthy);
+    assert!(main.join(".git").join(CONTROL).is_file());
+    main_backend.try_acquire(request(&main)).unwrap().release().unwrap();
     assert!(backups(&main).is_empty());
+    assert!(lock_backups(&main).is_empty());
+
+    let mut newest = Vec::new();
+    for _ in 0..BACKUP_RETENTION + 2 {
+        newest = plant_foreign_record(&main);
+        assert_eq!(main_backend.diagnose().unwrap(), RepositoryLeaseDiagnosis::Foreign);
+        main_backend.try_acquire(request(&main)).unwrap().release().unwrap();
+    }
+    assert_eq!(backups(&main).len(), BACKUP_RETENTION);
+    assert_eq!(lock_backups(&main).len(), BACKUP_RETENTION);
+    assert!(backups(&main).iter().any(|path| std::fs::read(path).unwrap() == newest));
 }

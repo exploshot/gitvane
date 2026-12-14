@@ -21,10 +21,18 @@ use crate::model::{
     sign_in_line, token_kind_text,
 };
 use crate::molecules::{
-    SelectState, cycle_row, empty_state, labeled_input, select_row, settings_group,
+    DeviceCodeActions, DeviceCodeIds, SelectState, cycle_row, device_code_panel, empty_state,
+    labeled_input, select_row, settings_group,
 };
 use crate::theme;
 use gpui_base::v_flex;
+
+const SIGN_IN_CODE_IDS: DeviceCodeIds = DeviceCodeIds {
+    code_selector: ACCOUNT_SIGN_IN_CODE_SELECTOR,
+    open: ACCOUNT_SIGN_IN_OPEN_ID,
+    copy: ACCOUNT_SIGN_IN_COPY_ID,
+    cancel: ACCOUNT_SIGN_IN_CANCEL_ID,
+};
 
 fn field_row(
     form: &AccountForm,
@@ -130,45 +138,29 @@ fn sign_in_panel(
             .children(note)
             .child(div().flex().gap_3().children(buttons));
     };
-    let code = status.user_code.as_ref().map(|code| {
-        div()
-            .debug_selector(|| ACCOUNT_SIGN_IN_CODE_SELECTOR.to_owned())
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE))
-            .child(section_title(code.clone()))
-            .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE_HELP))
-    });
-    let expires =
-        status.expires_in_seconds.map(|seconds| muted_text(copy::account_expires(seconds)));
-    let verification = status.verification_url.is_some().then(|| {
-        text_action(
-            ACCOUNT_SIGN_IN_OPEN_ID,
-            copy::ACCOUNT_SIGN_IN_OPEN_VERIFICATION,
-            press(action_click(on_action, AccountAction::OpenVerification)),
-        )
-    });
-    let copy_code = status.user_code.is_some().then(|| {
-        text_action(
-            ACCOUNT_SIGN_IN_COPY_ID,
-            copy::ACCOUNT_SIGN_IN_COPY_CODE,
-            press(action_click(on_action, AccountAction::CopyCode)),
-        )
-    });
+    let actions = DeviceCodeActions {
+        open: press_if(
+            status.verification_url.is_some(),
+            action_click(on_action, AccountAction::OpenVerification),
+        ),
+        copy: press_if(
+            status.user_code.is_some(),
+            action_click(on_action, AccountAction::CopyCode),
+        ),
+        cancel: press(action_click(on_action, AccountAction::CancelSignIn)),
+    };
     panel
         .children(sign_in_line(status.state).map(|line| {
             div()
                 .debug_selector(|| ACCOUNT_SIGN_IN_NOTE_SELECTOR.to_owned())
                 .child(muted_text(line))
         }))
-        .children(code)
-        .children(expires)
-        .child(div().flex().gap_3().children(copy_code).children(verification).child(text_action(
-            ACCOUNT_SIGN_IN_CANCEL_ID,
-            copy::MODEL_ACTION_CANCEL,
-            press(action_click(on_action, AccountAction::CancelSignIn)),
-        )))
+        .child(device_code_panel(
+            &SIGN_IN_CODE_IDS,
+            status.user_code.as_deref(),
+            status.expires_in_seconds,
+            actions,
+        ))
 }
 
 fn connection_form(

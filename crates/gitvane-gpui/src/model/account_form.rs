@@ -130,6 +130,11 @@ pub enum AccountAction {
     BindPrefixes,
     ClearPrefixes,
     RemoveRemaining,
+    ConnectGitVane,
+    CancelGitVane,
+    DisconnectGitVane,
+    OpenGitVaneVerification,
+    CopyGitVaneCode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

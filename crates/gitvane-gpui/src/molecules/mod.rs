@@ -28,6 +28,7 @@ mod dependency_policy_row;
 mod dependency_row;
 mod dependency_status_pills;
 mod derivation_editor;
+mod device_code_panel;
 mod directory_row;
 mod draft_editor;
 mod ecosystem_editor;
@@ -155,6 +156,7 @@ pub use dependency_row::{
 };
 pub use dependency_status_pills::{dependency_status_pills, severity_badge, update_badge};
 pub use derivation_editor::derivation_editor;
+pub use device_code_panel::{DeviceCodeActions, DeviceCodeIds, device_code_panel};
 pub use directory_row::directory_row;
 pub use draft_editor::{DraftEditor, DraftEditorExtra, draft_editor};
 pub use ecosystem_editor::ecosystem_editor;

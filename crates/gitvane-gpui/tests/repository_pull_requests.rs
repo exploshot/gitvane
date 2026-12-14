@@ -508,7 +508,7 @@ mod github_merge {
     }
 
     fn set_mode(bar: &mut PullRequestBarState, row: &PullRequestRowView, mode: Mode) {
-        let revision = bar.begin_merge_options(row).expect("request");
+        let revision = bar.begin_merge_options(row, true).expect("request");
         let methods = match mode {
             Mode::Direct | Mode::EnableAuto => vec![Method::Squash],
             _ => vec![],
@@ -563,9 +563,9 @@ mod github_merge {
         let mut row = row();
         let mut bar = PullRequestBarState::default();
         let click = Click::Merge(Method::Squash);
-        let old = bar.begin_merge_options(&row).unwrap();
+        let old = bar.begin_merge_options(&row, false).unwrap();
         bar.reset();
-        let current = bar.begin_merge_options(&row).unwrap();
+        let current = bar.begin_merge_options(&row, false).unwrap();
         bar.finish_merge_options(
             old,
             Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
@@ -579,9 +579,9 @@ mod github_merge {
         set_mode(&mut bar, &row, Mode::Blocked);
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Direct);
-        assert!(bar.begin_merge_options(&row).is_none());
+        assert!(bar.begin_merge_options(&row, false).is_none());
         bar.finish(true);
-        let refreshing = bar.begin_merge_options(&row).unwrap();
+        let refreshing = bar.begin_merge_options(&row, false).unwrap();
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         bar.finish_merge_options(
             refreshing,
@@ -601,15 +601,22 @@ mod github_merge {
     fn merge_options_fetch_once_per_head_until_head_changes() {
         let mut row = row();
         let mut bar = PullRequestBarState::default();
-        let first = bar.begin_merge_options(&row).unwrap();
-        assert!(bar.begin_merge_options(&row).is_none());
+        let first = bar.begin_merge_options(&row, false).unwrap();
+        assert!(bar.begin_merge_options(&row, false).is_none());
         bar.finish_merge_options(
             first,
             Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
         );
-        assert!(bar.begin_merge_options(&row).is_none());
+        assert!(bar.begin_merge_options(&row, false).is_none());
         row.head.as_mut().unwrap().oid = "def".into();
-        assert!(bar.begin_merge_options(&row).is_some());
+        assert!(bar.begin_merge_options(&row, false).is_some());
+        let blocked = bar.begin_merge_options(&row, false);
+        assert!(blocked.is_none());
+        set_mode(&mut bar, &row, Mode::Blocked);
+        assert!(bar.begin_merge_options(&row, false).is_some());
+        set_mode(&mut bar, &row, Mode::Direct);
+        assert!(bar.begin_merge_options(&row, false).is_none());
+        assert!(bar.begin_merge_options(&row, true).is_some());
     }
 
     #[test]
@@ -617,7 +624,7 @@ mod github_merge {
         let mut row = row();
         row.provider_kind = Some(ProviderKind::GitLab);
         let mut bar = PullRequestBarState::default();
-        assert!(bar.begin_merge_options(&row).is_none());
+        assert!(bar.begin_merge_options(&row, false).is_none());
         row.detail.failed_checks = Some(1);
         assert!(matches!(bar.apply(Click::Merge(Method::Squash), &row, false), Effect::Refused(_)));
         row.detail.failed_checks = Some(0);

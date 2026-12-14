@@ -335,7 +335,7 @@ impl PullRequestPanel {
         self.leave_multiplan();
         self.local_selected = false;
         self.rebuild();
-        self.refresh_merge_options(cx);
+        self.refresh_merge_options(false, cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -492,7 +492,7 @@ impl PullRequestPanel {
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();
-        self.refresh_merge_options(cx);
+        self.refresh_merge_options(false, cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -671,15 +671,15 @@ impl PullRequestPanel {
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
-        self.refresh_merge_options(cx);
+        self.refresh_merge_options(false, cx);
         self.load_outbox(cx);
         self.load_ci(cx);
         cx.notify();
     }
 
-    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+    fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(row) = self.selected_row() else { return };
-        let Some(revision) = self.bar.begin_merge_options(&row) else { return };
+        let Some(revision) = self.bar.begin_merge_options(&row, force) else { return };
         let work = self.runtime.repositories().map(|runtime| runtime.merge_options(&row));
         spawn_merge_options(
             revision,
@@ -784,7 +784,7 @@ impl PullRequestPanel {
                 self.messages.clone(),
                 |panel: &mut Self, delivered, cx| {
                     panel.bar.finish(delivered);
-                    panel.refresh_merge_options(cx);
+                    panel.refresh_merge_options(true, cx);
                     if delivered {
                         panel.sweep(cx);
                     }

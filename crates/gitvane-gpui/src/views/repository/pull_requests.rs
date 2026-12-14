@@ -380,7 +380,7 @@ impl RepositoryView {
                 }
                 Ok(()) if !view.repository_pull_requests.admits(generation) => {}
                 Ok(()) => {
-                    view.refresh_merge_options(cx);
+                    view.refresh_merge_options(true, cx);
                     view.refresh_offline_marks(cx);
                     view.announce_pull_request_notices(cx);
                     view.backfill_open_count(cx);
@@ -708,7 +708,7 @@ impl RepositoryView {
             match applied {
                 Ok(()) => {
                     if view.repository_pull_requests.admits(generation) {
-                        view.refresh_merge_options(cx);
+                        view.refresh_merge_options(false, cx);
                     }
                     view.announce_pull_request_notices(cx);
                 }
@@ -903,9 +903,10 @@ impl RepositoryView {
         });
     }
 
-    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+    fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else { return };
-        let Some(revision) = self.repository_pull_requests.bar_mut().begin_merge_options(&row)
+        let Some(revision) =
+            self.repository_pull_requests.bar_mut().begin_merge_options(&row, force)
         else {
             return;
         };
@@ -924,7 +925,7 @@ impl RepositoryView {
         number: u64,
         cx: &mut Context<Self>,
     ) {
-        self.refresh_merge_options(cx);
+        self.refresh_merge_options(false, cx);
         let loading = self.runtime.repository_ci_insights(repository, number);
         spawn_ci_insights(
             self.jobs.clone(),
@@ -1047,7 +1048,7 @@ impl RepositoryView {
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
                     view.repository_pull_requests.bar_mut().finish(delivered);
-                    view.refresh_merge_options(cx);
+                    view.refresh_merge_options(true, cx);
                     if delivered {
                         view.load_repository_pull_requests(true, cx);
                     }

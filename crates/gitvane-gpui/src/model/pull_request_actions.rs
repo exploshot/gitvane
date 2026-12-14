@@ -630,14 +630,16 @@ impl PullRequestBarView {
 }
 
 impl PullRequestBarState {
-    pub fn begin_merge_options(&mut self, row: &PullRequestRowView) -> Option<u64> {
+    pub fn begin_merge_options(&mut self, row: &PullRequestRowView, force: bool) -> Option<u64> {
         let eligible = row.provider_kind == Some(ProviderKind::GitHub)
             && row.is_open()
             && !row.detail.draft
             && !row.account_unavailable
             && row.head.is_some();
         let current = self.target.as_ref().is_some_and(|target| target.matches(row));
-        if eligible && current && (self.loading || self.options.is_some()) {
+        let settled =
+            self.options.as_ref().is_some_and(|options| options.mode != ProviderMergeMode::Blocked);
+        if eligible && current && !force && (self.loading || settled) {
             return None;
         }
         self.revision = self.revision.wrapping_add(1);

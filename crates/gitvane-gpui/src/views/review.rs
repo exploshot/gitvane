@@ -304,9 +304,9 @@ impl ReviewView {
         }
     }
 
-    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+    fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(row) = self.model.pull_request_row().cloned() else { return };
-        let Some(revision) = self.bar.begin_merge_options(&row) else { return };
+        let Some(revision) = self.bar.begin_merge_options(&row, force) else { return };
         spawn_merge_options(
             revision,
             Ok(self.runtime.merge_options(&row)),
@@ -465,7 +465,7 @@ impl ReviewView {
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
                             view.load_status(generation, 0, cx);
-                            view.refresh_merge_options(cx);
+                            view.refresh_merge_options(true, cx);
                         }
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -2379,7 +2379,7 @@ impl ReviewView {
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
                     view.bar.finish(delivered);
-                    view.refresh_merge_options(cx);
+                    view.refresh_merge_options(true, cx);
                     if delivered {
                         view.refresh(cx);
                     }

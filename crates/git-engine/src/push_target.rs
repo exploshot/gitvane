@@ -23,6 +23,7 @@ const SIMPLE: &str = "simple";
 const UPSTREAM: &str = "upstream";
 const TRACKING: &str = "tracking";
 const CURRENT: &str = "current";
+const NOTHING: &str = "nothing";
 const DETACHED_HEAD: &str = "push needs a branch: HEAD is detached";
 const INVALID_BRANCH_NAME: &str = "push branch name is not a valid local branch";
 const UNBORN_HEAD: &str = "push needs a branch: HEAD is unborn";
@@ -36,31 +37,82 @@ pub fn publish_push_target(
 ) -> Result<PushRefspecRequest, Error> {
     let repo = open_repository(repo_path)?;
     let (branch_ref, branch) = current_branch(&repo)?;
-    let upstream = branch_upstream_config(&repo, &branch_ref, &branch, PUSH, environment)?
-        .filter(|(remote, _)| remote != LOCAL_REMOTE);
+    let upstream = branch_upstream_config(&repo, &branch_ref, &branch, PUSH, environment)?;
+    let upstream_branch = upstream
+        .as_ref()
+        .map(|(remote, merge_ref)| upstream_branch_name(&branch, remote, merge_ref))
+        .transpose()?;
     let upstream_remote = upstream.as_ref().map(|(remote, _)| remote.clone());
-    let remote_name = match remote_name {
-        Some(remote) => remote.to_owned(),
-        None => match push_remote(&repo, &branch, upstream_remote, environment)? {
-            Some(remote) => remote,
-            None => default_remote(&repo)?,
-        },
+    let (remote_name, tracked) = match remote_name {
+        Some(remote) => (remote.to_owned(), None),
+        None => {
+            let resolved = match push_remote(&repo, &branch, upstream_remote, environment)? {
+                Some(remote) => remote,
+                None => default_remote(&repo)?,
+            };
+            let tracked = upstream
+                .as_ref()
+                .zip(upstream_branch)
+                .map(|((remote, _), tracked_branch)| (remote.as_str(), tracked_branch));
+            (resolved, tracked)
+        }
     };
     reject_mapped_push(&repo, &remote_name, environment)?;
     let push_default = configured_pull_value(&repo, PUSH_DEFAULT_CONFIG, environment)?;
-    let kept_upstream_branch = match (&upstream, push_default.as_deref()) {
-        (Some((remote, merge_ref)), Some(UPSTREAM | TRACKING)) if *remote == remote_name => {
-            merge_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX)
-        }
-        _ => None,
-    };
+    let destination_branch =
+        destination_branch(push_default.as_deref(), &branch, &remote_name, tracked, true)?;
     Ok(PushRefspecRequest {
-        destination_branch: kept_upstream_branch.unwrap_or(&branch).to_owned(),
         remote_name,
         source_branch: branch_ref,
+        destination_branch,
         expected_remote_oid: None,
         no_verify: false,
     })
+}
+
+fn upstream_branch_name<'a>(
+    branch: &str,
+    upstream_remote: &str,
+    merge_ref: &'a str,
+) -> Result<&'a str, Error> {
+    let upstream_branch = merge_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX).ok_or_else(|| {
+        validation(format!("branch {branch} upstream {merge_ref} is not a branch"))
+    })?;
+    if upstream_remote == LOCAL_REMOTE {
+        return Err(validation(format!("branch {branch} tracks a local branch, not a remote")));
+    }
+    Ok(upstream_branch)
+}
+
+fn destination_branch(
+    push_default: Option<&str>,
+    branch: &str,
+    remote_name: &str,
+    upstream: Option<(&str, &str)>,
+    publish: bool,
+) -> Result<String, Error> {
+    match push_default {
+        None | Some(SIMPLE) => match upstream {
+            Some((remote, upstream_branch))
+                if !publish && remote == remote_name && upstream_branch != branch =>
+            {
+                Err(validation(format!(
+                    "branch {branch} tracks {upstream_branch}; push.default=simple refuses the name mismatch"
+                )))
+            }
+            _ => Ok(branch.to_owned()),
+        },
+        Some(UPSTREAM | TRACKING) => match upstream {
+            Some((remote, _)) if remote != remote_name => Err(validation(format!(
+                "branch {branch} pushes to {remote_name} but tracks {remote}; push.default=upstream refuses"
+            ))),
+            Some((_, upstream_branch)) => Ok(upstream_branch.to_owned()),
+            None => Ok(branch.to_owned()),
+        },
+        Some(CURRENT) => Ok(branch.to_owned()),
+        Some(NOTHING) => Err(validation(format!("push.default={NOTHING} refuses every push"))),
+        Some(other) => Err(validation(format!("push.default={other} is not supported"))),
+    }
 }
 
 fn current_branch(repo: &Repository) -> Result<(String, String), Error> {
@@ -99,35 +151,18 @@ pub fn configured_push_target(
     else {
         return Err(validation(format!("branch {branch} has no configured upstream")));
     };
-    let upstream_branch = merge_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX).ok_or_else(|| {
-        validation(format!("branch {branch} upstream {merge_ref} is not a branch"))
-    })?;
-    if upstream_remote == LOCAL_REMOTE {
-        return Err(validation(format!("branch {branch} tracks a local branch, not a remote")));
-    }
+    let upstream_branch = upstream_branch_name(branch, &upstream_remote, &merge_ref)?;
     let remote_name = push_remote(&repo, branch, Some(upstream_remote.clone()), environment)?
         .ok_or_else(|| validation(NO_PUBLISH_REMOTE.to_owned()))?;
     reject_mapped_push(&repo, &remote_name, environment)?;
-    let triangular = remote_name != upstream_remote;
     let push_default = configured_pull_value(&repo, PUSH_DEFAULT_CONFIG, environment)?;
-    let destination_branch = match push_default.as_deref() {
-        None | Some(SIMPLE) if triangular || upstream_branch == branch => branch.to_owned(),
-        None | Some(SIMPLE) => {
-            return Err(validation(format!(
-                "branch {branch} tracks {upstream_branch}; push.default=simple refuses the name mismatch"
-            )));
-        }
-        Some(UPSTREAM | TRACKING) if triangular => {
-            return Err(validation(format!(
-                "branch {branch} pushes to {remote_name} but tracks {upstream_remote}; push.default=upstream refuses"
-            )));
-        }
-        Some(UPSTREAM | TRACKING) => upstream_branch.to_owned(),
-        Some(CURRENT) => branch.to_owned(),
-        Some(other) => {
-            return Err(validation(format!("push.default={other} is not supported")));
-        }
-    };
+    let destination_branch = destination_branch(
+        push_default.as_deref(),
+        branch,
+        &remote_name,
+        Some((&upstream_remote, upstream_branch)),
+        false,
+    )?;
     Ok(PushRefspecRequest {
         remote_name,
         source_branch: branch_ref.to_owned(),

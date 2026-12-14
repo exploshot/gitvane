@@ -455,6 +455,29 @@ fn push_set_upstream_keeps_the_upstream_target_under_push_default_upstream() {
 }
 
 #[test]
+fn push_set_upstream_refuses_push_default_nothing_and_unknown_values() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "refused-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", fixture.head, true, "tracking fixture")
+        .unwrap();
+    let mut branch = fixture.repo.branch("ci/refused", &commit, false).unwrap();
+    branch.set_upstream(Some("origin/main")).unwrap();
+    fixture.repo.set_head("refs/heads/ci/refused").unwrap();
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+
+    for value in ["nothing", "bogus"] {
+        fixture.repo.config().unwrap().set_str("push.default", value).unwrap();
+        let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);
+        assert_ne!(exit, 0, "{value}: {reply}");
+        assert!(bare.find_reference("refs/heads/ci/refused").is_err());
+    }
+}
+
+#[test]
 fn push_set_upstream_normalizes_a_fully_qualified_branch_destination() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

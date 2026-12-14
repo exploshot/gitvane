@@ -24,6 +24,7 @@ pub const PR_ACTION_BUSY: &str = "Another pull request action is running";
 pub const PR_ACTION_ACCOUNT_UNAVAILABLE: &str = "The account for this pull request is unavailable";
 pub const PR_ACTION_NO_HEAD: &str = "The head commit of this pull request is not known yet";
 pub const PR_ACTION_NOT_OPEN: &str = "The pull request is not open";
+pub const PR_ACTION_OWN_PULL_REQUEST: &str = "You cannot review your own pull request";
 pub const PR_ACTION_NOT_CLOSED: &str = "The pull request is not closed";
 pub const PR_ACTION_NOT_DRAFT: &str = "The pull request is not a draft";
 pub const PR_ACTION_DRAFT: &str = "Mark the draft ready before merging";

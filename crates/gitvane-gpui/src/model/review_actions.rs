@@ -73,14 +73,14 @@ pub fn verdict_block(
 pub fn body_block(verdict: ReviewVerdict, body: &str) -> Option<&'static str> {
     if body.len() > MAX_REVIEW_BODY_BYTES {
         Some(copy::REVIEW_BODY_TOO_LONG)
-    } else if verdict == ReviewVerdict::Comment && body.trim().is_empty() {
+    } else if verdict != ReviewVerdict::Approve && body.trim().is_empty() {
         Some(copy::REVIEW_COMMENT_BODY_REQUIRED)
     } else {
         None
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReviewForm {
     verdict: Option<ReviewVerdict>,
     body: String,

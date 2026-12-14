@@ -25,6 +25,7 @@ use store::team_organizations;
 use crate::atoms::{AvatarSource, BadgeTone, StatusKind};
 use crate::copy;
 use crate::model::FilterChip;
+use crate::model::ReviewVerdict;
 use crate::model::TooltipCard;
 use crate::model::link_references;
 use crate::model::person_picture::login_picture;
@@ -340,6 +341,11 @@ pub enum PullRequestBarAction {
     EditReviewerDraft(String),
     AddReviewer,
     RemoveReviewer(String),
+    SetVerdictMenu(bool),
+    OpenVerdict(ReviewVerdict),
+    TypeVerdictBody(String),
+    SubmitVerdict,
+    CancelVerdict,
     Confirm,
     Cancel,
 }

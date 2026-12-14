@@ -7,7 +7,9 @@ use shared_types::provider::ProviderMergeOptions;
 use crate::copy;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageSeverity};
-use crate::model::{PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome};
+use crate::model::{
+    PullRequestBarState, PullRequestCommand, PullRequestCommandOutcome, replay_held,
+};
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
 
 pub fn pull_request_command_work(
@@ -26,6 +28,18 @@ pub fn pull_request_command_work(
             })?;
             let checkout = runtime.checkout_pull_request(path.to_path_buf(), target);
             Ok(Box::pin(async move { checkout.await.map(|()| PullRequestCommandOutcome::Done) }))
+        }
+        PullRequestCommand::Review(submit) => {
+            let repository = submit.repository.clone();
+            let number = submit.number;
+            let queueing = runtime.queue_provider_review(submit);
+            let runtime = runtime.clone();
+            Ok(Box::pin(async move {
+                let pull_request_id = queueing.await?;
+                let report =
+                    runtime.replay_pull_request_outbox(repository, pull_request_id, number).await?;
+                replay_held(report).map(|()| PullRequestCommandOutcome::Done)
+            }))
         }
     }
 }

@@ -419,7 +419,7 @@ pub use provider_review::{
 pub use pull_request_actions::{
     MERGE_METHODS, PendingWrite, PullRequestBarEffect, PullRequestBarState, PullRequestBarView,
     PullRequestCheckoutTarget, PullRequestCommand, PullRequestCommandOutcome, PullRequestControl,
-    admin_merge_label, control_block, merge_button_label, merge_method_label,
+    VerdictDraft, admin_merge_label, control_block, merge_button_label, merge_method_label,
 };
 pub use pull_request_keys::{EscapeStep, PullRequestKey, PullRequestKeys, escape_step};
 pub use pull_request_preview::{

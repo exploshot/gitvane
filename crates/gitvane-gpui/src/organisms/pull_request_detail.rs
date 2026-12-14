@@ -6,21 +6,23 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
     action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, meta_text,
-    muted_text, press, press_if, surface, text_input,
+    muted_text, press, press_if, section_title, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_ACTION_CONFIRMATION, REPO_PR_ASIDE_SELECTOR, REPO_PR_DESCRIPTION_ID,
     REPO_PR_DETAIL_EMPTY_SELECTOR, REPO_PR_DETAIL_ID, REPO_PR_DETAIL_SCROLL_ID,
-    REPO_PR_OPEN_BROWSER_ID, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX, verdict_id,
+    REPO_PR_OPEN_BROWSER_ID, REPO_PR_REVIEWER_INPUT_ID, REPO_PR_REVIEWER_REMOVE_PREFIX,
+    REVIEW_SUBMIT_BODY_ID, REVIEW_SUBMIT_CANCEL_ID, REVIEW_SUBMIT_CONFIRM_ID, verdict_id,
 };
 use crate::model::{
     CiInsightsBody, ComparisonView, ManagementConfirmation, OutboxConflictView, PreviewPanelView,
     PreviewSide, PullRequestBarAction, PullRequestBarView, PullRequestControl, PullRequestRowView,
-    RepositoryPullRequestsAction, ReviewerView, control_block, initials, state_pill,
+    RepositoryPullRequestsAction, ReviewerView, VerdictDraft, control_block, initials, state_pill,
 };
 use crate::molecules::{
-    assignee_stack, control_button, empty_state, outbox_conflict_row, pull_request_action_bar,
+    DraftEditor, assignee_stack, control_button, draft_editor, empty_state, outbox_conflict_row,
+    pull_request_action_bar,
 };
 use crate::organisms::{
     RepositoryPullRequestsHandler, ci_insights_panel, discard_confirmation, pr_preview_panel,
@@ -368,7 +370,45 @@ pub fn pull_request_detail(
             ),
     )
     .children(detail.confirmation.as_ref().map(|text| action_confirmation(text, on_action)))
+    .children(
+        detail.bar.verdict.as_ref().map(|draft| verdict_dialog(draft, detail.bar.busy, on_action)),
+    )
     .into_any_element()
+}
+
+fn verdict_dialog(
+    draft: &VerdictDraft,
+    busy: bool,
+    on_action: &RepositoryPullRequestsHandler,
+) -> AnyElement {
+    let editor = draft_editor(
+        DraftEditor {
+            field: REVIEW_SUBMIT_BODY_ID.into(),
+            save_id: REVIEW_SUBMIT_CONFIRM_ID.into(),
+            cancel_id: REVIEW_SUBMIT_CANCEL_ID.into(),
+            placeholder: copy::REVIEW_BODY_PLACEHOLDER,
+            save_label: copy::REVIEW_SUBMIT_CONFIRM,
+            cancel_label: copy::CANCEL,
+            buffer: &draft.body,
+            height_px: theme::REVIEW_BODY_MIN_HEIGHT_PX,
+            blocked: draft.blocked,
+            busy,
+            readonly: busy,
+            type_text: |text| {
+                RepositoryPullRequestsAction::bar(PullRequestBarAction::TypeVerdictBody(text))
+            },
+            save: RepositoryPullRequestsAction::bar(PullRequestBarAction::SubmitVerdict),
+            cancel: RepositoryPullRequestsAction::bar(PullRequestBarAction::CancelVerdict),
+            extra: None,
+        },
+        on_action,
+    );
+    scrim_modal(
+        surface(SurfaceVariant::Menu)
+            .gap_2()
+            .child(section_title(draft.verdict.dialog_title()))
+            .child(editor),
+    )
 }
 
 fn action_confirmation(

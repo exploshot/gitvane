@@ -13,11 +13,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_ACTION_PREFIX, REPO_PR_MERGE_METHODS_ID, REPO_PR_MORE_ID, REPO_PR_OPEN_REVIEW_ID,
-    choice_id, verdict_id,
+    REPO_PR_VERDICT_MENU_SLUG, REPO_PR_VERDICT_PREFIX, choice_id, verdict_id,
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, admin_merge_label, control_block,
+    PullRequestRowView, ReviewVerdict, admin_merge_label, control_block,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -89,6 +89,52 @@ fn overflow_menu<A: Clone + 'static>(
         theme::MENU_WIDTH_PX,
         DropdownAlign::End,
         move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetOverflow(false)), cx),
+    )
+}
+
+fn review_menu<A: Clone + 'static>(
+    row: &PullRequestRowView,
+    view: &PullRequestBarView,
+    wrap: fn(PullRequestBarAction) -> A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let control = PullRequestControl::Review;
+    let blocked = control_block(control, row, view);
+    let panel = view.verdict_menu_open.then(|| {
+        v_flex()
+            .children(ReviewVerdict::ALL.into_iter().map(|verdict| {
+                reason_menu_row(
+                    verdict_id(REPO_PR_VERDICT_PREFIX, verdict.slug()),
+                    verdict.label(),
+                    blocked.map(SharedString::from),
+                    None,
+                    false,
+                    action_click(on_action, wrap(PullRequestBarAction::OpenVerdict(verdict))),
+                )
+            }))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
+    let trigger = button(
+        ButtonKind::Secondary,
+        id.clone(),
+        control.label(),
+        press_if(
+            blocked.is_none(),
+            action_click(
+                on_action,
+                wrap(PullRequestBarAction::SetVerdictMenu(!view.verdict_menu_open)),
+            ),
+        ),
+    );
+    dropdown_host(
+        verdict_id(REPO_PR_VERDICT_PREFIX, REPO_PR_VERDICT_MENU_SLUG),
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetVerdictMenu(false)), cx),
     )
 }
 
@@ -263,6 +309,10 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         .gap_2()
         .children(primary)
         .children((!view.review_open).then_some(open_review))
+        .children(
+            (PullRequestControl::Review.applies_to(row) && !view.review_open)
+                .then(|| review_menu(row, view, wrap, on_action)),
+        )
         .children(Checkout.applies_to(row).then(|| {
             control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
         }))

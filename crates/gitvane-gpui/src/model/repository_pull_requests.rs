@@ -116,13 +116,6 @@ fn segment_counts(
     })
 }
 
-fn team_scope<'a>(
-    stored: &'a HashMap<String, ViewerTeams>,
-    repository: &ProviderRepository,
-) -> TeamScope<'a> {
-    TeamScope::of(stored.get(&repository.connection_id), &repository.full_path)
-}
-
 fn stacked_on_parents(
     mut row: PullRequestRowView,
     pull_request: &NormalizedPullRequest,
@@ -147,53 +140,107 @@ fn stacked_on_parents(
     row
 }
 
-fn linked_row(
-    pull_request: &NormalizedPullRequest,
-    repository: &ProviderRepository,
-    viewer: Option<&str>,
-    scope: &TeamScope<'_>,
-    origin: &AvatarOrigin,
+#[derive(Default)]
+struct AccountMaps {
+    viewers: HashMap<String, String>,
+    viewer_teams: HashMap<String, ViewerTeams>,
+    provider_kinds: HashMap<String, ProviderKind>,
+}
+
+impl AccountMaps {
+    fn context<'a>(
+        &'a self,
+        repository: &'a ProviderRepository,
+        open_pull_requests: &'a [NormalizedPullRequest],
+        now_seconds: i64,
+    ) -> RowContext<'a> {
+        let kind = self.provider_kinds.get(&repository.connection_id).copied();
+        RowContext {
+            repository,
+            viewer: self.viewers.get(&repository.connection_id).map(String::as_str),
+            scope: TeamScope::of(
+                self.viewer_teams.get(&repository.connection_id),
+                &repository.full_path,
+            ),
+            origin: match kind {
+                Some(kind) => AvatarOrigin::for_connection(kind, &repository.web_url),
+                None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
+            },
+            kind,
+            open_pull_requests,
+            now_seconds,
+        }
+    }
+}
+
+struct RowContext<'a> {
+    repository: &'a ProviderRepository,
+    viewer: Option<&'a str>,
+    scope: TeamScope<'a>,
+    origin: AvatarOrigin,
     kind: Option<ProviderKind>,
+    open_pull_requests: &'a [NormalizedPullRequest],
     now_seconds: i64,
-) -> Result<PullRequestRowView> {
-    let number = u64::try_from(pull_request.number)
-        .ok()
-        .filter(|number| *number > 0)
-        .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
-    let signals = ViewerSignals::of(pull_request, viewer, scope);
-    let requested = signals
-        .review_requested
-        .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
-    let reference_urls = kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
-    let detail = row_detail(pull_request, origin, now_seconds, reference_urls.as_deref());
-    let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
-    let decision = detail.decision.clone();
-    let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
-    let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
-    Ok(PullRequestRowView {
-        key: format!("{REPO_PR_ROW_PREFIX}{number}"),
-        connection_id: repository.connection_id.clone(),
-        repository_remote_id: repository.remote_id.clone(),
-        title: pull_request.title.clone(),
-        repository: repository.full_path.clone(),
-        number,
-        reference: format!("{} #{number}", repository.full_path),
-        pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
-        author: Some(author_text(pull_request.author.as_deref())),
-        author_picture: author_picture(pull_request, origin),
-        avatar_origin: origin.clone(),
-        account: None,
-        account_unavailable: false,
-        updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
-        web_url: None,
-        repository_web_url: Some(repository.web_url.clone()),
-        reference_urls,
-        repository_can_write: Some(repository.can_write),
-        head: row_head(pull_request),
-        detail,
-        viewer: signals,
-        facts: RowFacts::of(pull_request, &repository.full_path),
-    })
+}
+
+impl RowContext<'_> {
+    fn rows<'i>(
+        &self,
+        items: impl IntoIterator<Item = &'i NormalizedPullRequest>,
+    ) -> Result<Vec<PullRequestRowView>> {
+        items
+            .into_iter()
+            .map(|item| {
+                self.row(item)
+                    .map(|row| stacked_on_parents(row, item, self.open_pull_requests, self.viewer))
+            })
+            .collect()
+    }
+
+    fn row(&self, pull_request: &NormalizedPullRequest) -> Result<PullRequestRowView> {
+        let Self { repository, viewer, scope, origin, kind, now_seconds, .. } = self;
+        let number = u64::try_from(pull_request.number)
+            .ok()
+            .filter(|number| *number > 0)
+            .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
+        let signals = ViewerSignals::of(pull_request, *viewer, scope);
+        let requested = signals
+            .review_requested
+            .then(|| PillView::new(copy::PR_YOUR_REVIEW_REQUESTED, BadgeTone::Accent));
+        let reference_urls =
+            kind.map(|kind| Arc::new(ReferenceUrls::new(kind, &repository.web_url)));
+        let detail = row_detail(pull_request, origin, *now_seconds, reference_urls.as_deref());
+        let draft = detail.draft.then(|| PillView::new(copy::PR_DRAFT, BadgeTone::Neutral));
+        let decision = detail.decision.clone();
+        let ci = detail.ci.as_ref().map(|ci| ci.pill.clone());
+        let size = detail.change.map(|change| change_pill(change.additions, change.deletions));
+        Ok(PullRequestRowView {
+            key: format!("{REPO_PR_ROW_PREFIX}{number}"),
+            connection_id: repository.connection_id.clone(),
+            repository_remote_id: repository.remote_id.clone(),
+            title: pull_request.title.clone(),
+            repository: repository.full_path.clone(),
+            number,
+            reference: format!("{} #{number}", repository.full_path),
+            pills: [requested, draft, decision, ci, size].into_iter().flatten().collect(),
+            author: Some(author_text(pull_request.author.as_deref())),
+            author_picture: author_picture(pull_request, origin),
+            avatar_origin: origin.clone(),
+            account: None,
+            account_unavailable: false,
+            updated: pull_request
+                .provider_updated_at
+                .map(|updated| updated_ago(*now_seconds, updated)),
+            web_url: None,
+            repository_web_url: Some(repository.web_url.clone()),
+            reference_urls,
+            repository_can_write: Some(repository.can_write),
+            head: row_head(pull_request),
+            detail,
+            viewer: signals,
+            facts: RowFacts::of(pull_request, &repository.full_path),
+        })
+    }
 }
 
 pub fn local_row(record: &LocalPullRequest) -> LocalRowView {
@@ -497,10 +544,8 @@ pub struct RepositoryPullRequestsModel {
     open_backfill: bool,
     open_pull_requests: Vec<NormalizedPullRequest>,
     views: PrSavedViews,
-    viewers: HashMap<String, String>,
-    viewer_teams: HashMap<String, ViewerTeams>,
+    accounts: AccountMaps,
     viewer_teams_loaded: bool,
-    provider_kinds: HashMap<String, ProviderKind>,
 }
 
 impl RepositoryPullRequestsModel {
@@ -747,7 +792,7 @@ impl RepositoryPullRequestsModel {
 
     fn viewer_login(&self) -> Option<&str> {
         let repository = self.repository.as_ref()?;
-        self.viewers.get(&repository.connection_id).map(String::as_str)
+        self.accounts.viewers.get(&repository.connection_id).map(String::as_str)
     }
 
     pub fn open_count(&self) -> OpenCount {
@@ -782,8 +827,9 @@ impl RepositoryPullRequestsModel {
     fn teams_unknown(&self) -> bool {
         self.viewer_teams_loaded
             && self.repository.as_ref().is_some_and(|repository| {
-                self.provider_kinds.get(&repository.connection_id) == Some(&ProviderKind::GitHub)
-                    && !self.viewer_teams.contains_key(&repository.connection_id)
+                self.accounts.provider_kinds.get(&repository.connection_id)
+                    == Some(&ProviderKind::GitHub)
+                    && !self.accounts.viewer_teams.contains_key(&repository.connection_id)
             })
     }
 
@@ -845,28 +891,18 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn set_viewer_teams(&mut self, stored: Vec<ConnectionViewerTeams>) {
-        self.viewer_teams =
+        self.accounts.viewer_teams =
             stored.into_iter().map(|record| (record.connection_id, record.teams)).collect();
         self.viewer_teams_loaded = true;
     }
 
     pub fn set_viewers(&mut self, accounts: &[ProviderAccount]) {
-        self.viewers = accounts
+        self.accounts.viewers = accounts
             .iter()
             .map(|account| (account.connection_id.clone(), account.login.clone()))
             .collect();
-        self.provider_kinds =
+        self.accounts.provider_kinds =
             accounts.iter().map(|account| (account.connection_id.clone(), account.kind)).collect();
-    }
-
-    fn avatar_origin(
-        provider_kinds: &HashMap<String, ProviderKind>,
-        repository: &ProviderRepository,
-    ) -> AvatarOrigin {
-        match provider_kinds.get(&repository.connection_id) {
-            Some(kind) => AvatarOrigin::for_connection(*kind, &repository.web_url),
-            None => AvatarOrigin::Unavailable(AvatarUnavailable::ConnectionUnavailable),
-        }
     }
 
     pub fn deselect(&mut self) {
@@ -1019,18 +1055,10 @@ impl RepositoryPullRequestsModel {
         else {
             return Ok(());
         };
-        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let scope = team_scope(&self.viewer_teams, repository);
-        let origin = Self::avatar_origin(&self.provider_kinds, repository);
-        let kind = self.provider_kinds.get(&repository.connection_id).copied();
-        let rows = page
-            .items
-            .iter()
-            .map(|item| {
-                linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
-                    .map(|row| stacked_on_parents(row, item, &self.open_pull_requests, viewer))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let rows = self
+            .accounts
+            .context(repository, &self.open_pull_requests, now_seconds)
+            .rows(&page.items)?;
         let (targets, bases) = preview_inputs(&page.items)?;
         let mut fresh = Vec::new();
         for (item, row) in page.items.iter().zip(rows) {
@@ -1235,19 +1263,10 @@ impl RepositoryPullRequestsModel {
     }
 
     fn linked_view(&self, linked: &LinkedPullRequests, now_seconds: i64) -> Result<LinkedView> {
-        let viewer = self.viewers.get(&linked.repository.connection_id).map(String::as_str);
-        let scope = team_scope(&self.viewer_teams, &linked.repository);
-        let origin = Self::avatar_origin(&self.provider_kinds, &linked.repository);
-        let kind = self.provider_kinds.get(&linked.repository.connection_id).copied();
-        let rows = linked
-            .page
-            .items
-            .iter()
-            .map(|item| {
-                linked_row(item, &linked.repository, viewer, &scope, &origin, kind, now_seconds)
-                    .map(|row| stacked_on_parents(row, item, &linked.open_pull_requests, viewer))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let rows = self
+            .accounts
+            .context(&linked.repository, &linked.open_pull_requests, now_seconds)
+            .rows(&linked.page.items)?;
         Ok(LinkedView {
             rows,
             freshness: freshness_view(&linked.page.freshness),
@@ -1387,17 +1406,8 @@ impl RepositoryPullRequestsModel {
             .iter()
             .filter(|item| view.rows.iter().all(|row| i32::try_from(row.number) != Ok(item.number)))
             .collect();
-        let viewer = self.viewers.get(&repository.connection_id).map(String::as_str);
-        let scope = team_scope(&self.viewer_teams, repository);
-        let origin = Self::avatar_origin(&self.provider_kinds, repository);
-        let kind = self.provider_kinds.get(&repository.connection_id).copied();
-        let rows = fresh
-            .iter()
-            .map(|item| {
-                linked_row(item, repository, viewer, &scope, &origin, kind, now_seconds)
-                    .map(|row| stacked_on_parents(row, item, &self.open_pull_requests, viewer))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let rows =
+            self.accounts.context(repository, &self.open_pull_requests, now_seconds).rows(fresh)?;
         let (targets, bases) = preview_inputs(&page.items)?;
         self.preview.extend_targets(targets);
         self.comparison.bases.extend(bases);

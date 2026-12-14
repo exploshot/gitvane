@@ -8,7 +8,7 @@ use gpui::{
     App, AsyncApp, ClipboardItem, Context, Div, Entity, Focusable, InteractiveElement,
     KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
-use shared_errors::{Error, Result};
+use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 use shared_types::{BranchRef, PrSyncSummary, RefKind};
 
@@ -26,11 +26,10 @@ use crate::jobs::retry_superseded;
 use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    AccountViews, ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet,
-    PreviewAction, PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand,
-    PullRequestKey, PullRequestStateFilter, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, escape_step, near_end,
-    sync_outcome,
+    ComparisonView, EscapeStep, HighlightStep, OutboxKey, PrDensity, PrFacet, PreviewAction,
+    PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
+    PullRequestStateFilter, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositorySettingsTab, RepositorySubview, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -443,17 +442,6 @@ impl RepositoryView {
         });
     }
 
-    fn apply_pull_request_views(
-        &mut self,
-        outcome: Result<Option<AccountViews>>,
-        cx: &mut Context<Self>,
-    ) {
-        match outcome {
-            Ok(loaded) => self.repository_pull_requests.apply_account_views(loaded),
-            Err(error) => self.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
-        }
-    }
-
     fn reload_pull_request_views(&mut self, cx: &mut Context<Self>) {
         let Some((generation, connection_id)) = self.repository_pull_requests.views_request()
         else {
@@ -462,7 +450,10 @@ impl RepositoryView {
         let loading = self.runtime.pr_views(connection_id);
         self.spawn_tracked(copy::JOB_LOADING_SAVED, loading, cx, move |view, outcome, cx| {
             if view.repository_pull_requests.admits(generation) {
-                view.apply_pull_request_views(outcome, cx);
+                match outcome {
+                    Ok(loaded) => view.repository_pull_requests.apply_account_views(loaded),
+                    Err(error) => view.report_operation_error(copy::SAVED_LOAD_FAILED, &error, cx),
+                }
             }
         });
     }

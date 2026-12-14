@@ -48,37 +48,16 @@ struct BuiltInView {
 
 const OPEN_SCOPE: ViewScope = ViewScope::Set(PullRequestStateFilter::Open);
 
+const fn open_view(name: &'static str, query: &'static str, counts_teams: bool) -> BuiltInView {
+    BuiltInView { name, query, scope: OPEN_SCOPE, counts_teams }
+}
+
 const BUILT_IN_VIEWS: [BuiltInView; 6] = [
-    BuiltInView {
-        name: copy::PR_VIEW_REVIEW_REQUESTED_NAME,
-        query: copy::PR_VIEW_REVIEW_REQUESTED_QUERY,
-        scope: OPEN_SCOPE,
-        counts_teams: true,
-    },
-    BuiltInView {
-        name: copy::PR_VIEW_MY_TEAMS_NAME,
-        query: copy::PR_VIEW_MY_TEAMS_QUERY,
-        scope: OPEN_SCOPE,
-        counts_teams: true,
-    },
-    BuiltInView {
-        name: copy::PR_VIEW_MINE_NAME,
-        query: copy::PR_VIEW_MINE_QUERY,
-        scope: OPEN_SCOPE,
-        counts_teams: false,
-    },
-    BuiltInView {
-        name: copy::PR_VIEW_DRAFTS_NAME,
-        query: copy::PR_VIEW_DRAFTS_QUERY,
-        scope: OPEN_SCOPE,
-        counts_teams: false,
-    },
-    BuiltInView {
-        name: copy::PR_VIEW_FAILING_CI_NAME,
-        query: copy::PR_VIEW_FAILING_CI_QUERY,
-        scope: OPEN_SCOPE,
-        counts_teams: false,
-    },
+    open_view(copy::PR_VIEW_REVIEW_REQUESTED_NAME, copy::PR_VIEW_REVIEW_REQUESTED_QUERY, true),
+    open_view(copy::PR_VIEW_MY_TEAMS_NAME, copy::PR_VIEW_MY_TEAMS_QUERY, true),
+    open_view(copy::PR_VIEW_MINE_NAME, copy::PR_VIEW_MINE_QUERY, false),
+    open_view(copy::PR_VIEW_DRAFTS_NAME, copy::PR_VIEW_DRAFTS_QUERY, false),
+    open_view(copy::PR_VIEW_FAILING_CI_NAME, copy::PR_VIEW_FAILING_CI_QUERY, false),
     BuiltInView {
         name: copy::PR_VIEW_ALL_NAME,
         query: copy::PR_VIEW_ALL_QUERY,

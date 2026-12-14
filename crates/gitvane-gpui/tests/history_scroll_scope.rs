@@ -55,10 +55,11 @@ fn scrolling_the_history_list_does_not_notify_the_repository_view() {
         delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLL_PIXELS))),
         ..ScrollEvent::default()
     });
+    let notified = notifications.get();
     support::redraw(window);
     assert!(
         support::bounds(window, commit_row_selector(&oldest)).is_some(),
         "the wheel did not move the history list"
     );
-    assert_eq!(notifications.get(), 0, "a wheel tick notified the repository view");
+    assert_eq!(notified, 0, "a wheel tick notified the repository view");
 }

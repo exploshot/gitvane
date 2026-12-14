@@ -126,7 +126,7 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::diff_images::load_diff_images;
-use crate::views::scoped_view::{ScopeUnavailable, ScopedView};
+use crate::views::scoped_view::ScopedView;
 use gpui_base::{h_flex, v_flex};
 use worktree_inspection::{InspectedWorktree, WorkingTarget};
 
@@ -5394,11 +5394,7 @@ impl RepositoryView {
         StyleRefinement::default().flex_none().w(px(width)).h_full()
     }
 
-    fn history_rows(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Result<AnyElement, ScopeUnavailable> {
+    fn history_rows(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let entity = cx.entity();
         let found = self.graph.find_hits(self.find.query());
         let on_commit: CommitSelect = {
@@ -5553,14 +5549,10 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        Ok(rows.into_any_element())
+        Some(rows.into_any_element())
     }
 
-    fn history_detail(
-        &self,
-        _window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Result<AnyElement, ScopeUnavailable> {
+    fn history_detail(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let entity = cx.entity();
         let (_, on_issue, on_issue_hover) = self.card_actions(&entity);
         let on_file: FileAction = Self::bind(&entity, Self::select_file);
@@ -5606,16 +5598,12 @@ impl RepositoryView {
                     cx.listener(|this, event: &KeyDownEvent, _, cx| this.files_key(event, cx)),
                 )
         };
-        Ok(detail.into_any_element())
+        Some(detail.into_any_element())
     }
 
-    fn history_sidebar(
-        &self,
-        _window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Result<AnyElement, ScopeUnavailable> {
+    fn history_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let RepositoryState::Ready(data) = &self.state else {
-            return Err(ScopeUnavailable);
+            return None;
         };
         let entity = cx.entity();
         let select_entity = entity.clone();
@@ -5692,7 +5680,7 @@ impl RepositoryView {
             },
             &actions,
         );
-        Ok(sidebar.into_any_element())
+        Some(sidebar.into_any_element())
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {

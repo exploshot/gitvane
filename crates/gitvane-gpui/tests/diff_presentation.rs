@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,8 +9,8 @@ use gitvane_gpui::element_ids::{
     diff_line_selector,
 };
 use gitvane_gpui::model::{
-    Anchoring, DiffLayout, DiffModel, DiffRow, Emphasis, LineAnchor, SyntaxKind, SyntaxLanguage,
-    TextRun, TokenCache, changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs,
+    Anchoring, DiffLayout, DiffModel, DiffRow, LineAnchor, SyntaxKind, SyntaxLanguage, TextRun,
+    TokenCache, changed_word_ranges, flatten, syntax_emphases, syntax_language, text_runs,
     word_emphasis,
 };
 use gitvane_gpui::molecules::GapAction;
@@ -33,21 +34,26 @@ const BODY_LINES: usize = 40;
 const GUTTERS_PER_LINE: f32 = 2.0;
 const PINNED_SCROLL_ROWS: f32 = 5.0;
 const LONG_LINE_BYTES: usize = 5000;
-const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 14] = [
-    ("src/a.rs", Some(SyntaxLanguage::Rust)),
-    ("a.ts", Some(SyntaxLanguage::JavaScript)),
-    ("a.mjs", Some(SyntaxLanguage::JavaScript)),
-    ("a.cjs", Some(SyntaxLanguage::JavaScript)),
-    ("a.js", Some(SyntaxLanguage::JavaScript)),
-    ("a.JSON", Some(SyntaxLanguage::Json)),
-    ("Cargo.toml", Some(SyntaxLanguage::Config)),
-    ("ci.yaml", Some(SyntaxLanguage::Config)),
-    ("ci.yml", Some(SyntaxLanguage::Config)),
+const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 19] = [
+    ("src/a.rs", Some("rust")),
+    ("a.ts", Some("typescript")),
+    ("a.tsx", Some("tsx")),
+    ("a.mjs", Some("javascript")),
+    ("a.cjs", Some("javascript")),
+    ("a.js", Some("javascript")),
+    ("a.JSON", Some("json")),
+    ("Cargo.toml", Some("toml")),
+    ("ci.yaml", Some("yaml")),
+    ("ci.yml", Some("yaml")),
+    ("src/Program.cs", Some("csharp")),
+    ("README.md", Some("markdown")),
     ("Makefile", None),
     ("notes.txt", None),
     ("dir.rs/readme", None),
     ("archive.tar.gz", None),
     ("", None),
+    ("a.unknownext", None),
+    ("a.", None),
 ];
 
 fn text_line(origin: DiffLineOrigin, number: u32, text: &str) -> DiffLine {
@@ -107,9 +113,14 @@ fn ready(files: Vec<DiffFile>) -> DiffModel {
 }
 
 fn kinds(text: &str, language: SyntaxLanguage) -> Vec<(SyntaxKind, String)> {
-    syntax_ranges(text, language)
-        .into_iter()
-        .map(|entry| (entry.kind, text[entry.range].to_owned()))
+    let lines = [text_line(DiffLineOrigin::Context, 1, text)];
+    let emphasis = syntax_emphases(Some(language), &lines, |line| {
+        Cow::Borrowed(line.content.trim_end_matches(['\r', '\n']))
+    });
+    emphasis[0]
+        .syntax()
+        .iter()
+        .map(|entry| (entry.kind, text[entry.range.clone()].to_owned()))
         .collect()
 }
 
@@ -126,63 +137,45 @@ fn the_language_follows_the_file_extension() {
 
 #[test]
 fn rust_tokens_cover_keywords_numbers_and_trailing_comments() {
-    let found = kinds("let x = 42u8; // done", SyntaxLanguage::Rust);
-    assert_eq!(
-        found,
-        vec![
-            (SyntaxKind::Keyword, "let".to_owned()),
-            (SyntaxKind::Number, "42u8".to_owned()),
-            (SyntaxKind::Comment, "// done".to_owned()),
-        ]
-    );
+    let found = kinds("let x = 42u8; // done", "rust");
+    assert!(found.contains(&(SyntaxKind::Keyword, "let".to_owned())), "{found:?}");
+    assert!(found.contains(&(SyntaxKind::Number, "42u8".to_owned())), "{found:?}");
+    assert!(found.contains(&(SyntaxKind::Comment, "// done".to_owned())), "{found:?}");
 }
 
 #[test]
-fn strings_close_on_their_quote_and_unterminated_ones_drop_the_line() {
-    let found = kinds(r#"call("a\"b", 'c')"#, SyntaxLanguage::Rust);
-    assert_eq!(found.len(), 2);
-    assert!(found.iter().all(|(kind, _)| *kind == SyntaxKind::String));
-    assert_eq!(found[0].1, r#""a\"b""#);
-    assert!(kinds(r#"let s = "open"#, SyntaxLanguage::Rust).is_empty());
+fn csharp_diff_lines_highlight_keywords_numbers_strings_and_comments() {
+    let found = kinds(r#"public static int Count = 42; // "total""#, "csharp");
+    assert!(found.contains(&(SyntaxKind::Keyword, "public".to_owned())), "{found:?}");
+    assert!(found.contains(&(SyntaxKind::Number, "42".to_owned())), "{found:?}");
+    assert!(found.iter().any(|(kind, _)| *kind == SyntaxKind::Comment), "{found:?}");
 }
 
 #[test]
-fn json_has_only_double_quoted_strings_and_literal_keywords() {
-    let found = kinds(r#"{"a": true, 'x'}"#, SyntaxLanguage::Json);
-    assert_eq!(
-        found,
-        vec![(SyntaxKind::String, r#""a""#.to_owned()), (SyntaxKind::Keyword, "true".to_owned()),]
-    );
+fn typescript_tsx_and_markdown_highlight_through_tree_sitter() {
+    let typescript = kinds("const ratio: number = total / count;", "typescript");
+    assert!(typescript.contains(&(SyntaxKind::Keyword, "const".to_owned())), "{typescript:?}");
+    let tsx = kinds("const a = <b>{1}</b>; // x", "tsx");
+    assert!(tsx.iter().any(|(kind, _)| *kind == SyntaxKind::Comment), "{tsx:?}");
+    let markdown = kinds("# Heading", "markdown");
+    assert!(markdown.iter().any(|(kind, _)| *kind == SyntaxKind::Keyword), "{markdown:?}");
 }
 
 #[test]
-fn config_comments_need_leading_whitespace() {
-    let commented = kinds("key = 1 # note", SyntaxLanguage::Config);
-    assert_eq!(commented.last(), Some(&(SyntaxKind::Comment, "# note".to_owned())));
-    assert_eq!(commented.len(), 2);
-    assert!(kinds("colour = a#b", SyntaxLanguage::Config).is_empty());
+fn a_multiline_string_highlights_across_the_lines_of_one_side() {
+    let lines = [
+        text_line(DiffLineOrigin::Context, 1, "let s = \"a"),
+        text_line(DiffLineOrigin::Context, 2, "b\";"),
+    ];
+    let emphasis = syntax_emphases(Some("rust"), &lines, |line| {
+        Cow::Borrowed(line.content.trim_end_matches(['\r', '\n']))
+    });
+    assert!(emphasis[1].syntax().iter().any(|entry| entry.kind == SyntaxKind::String));
 }
 
 #[test]
-fn ambiguous_javascript_and_block_comments_drop_the_line() {
-    assert!(kinds("const a = /b+/.test(c);", SyntaxLanguage::JavaScript).is_empty());
-    assert!(kinds("/* open", SyntaxLanguage::Rust).is_empty());
-    assert_eq!(kinds("const a = `t`;", SyntaxLanguage::JavaScript).len(), 2);
-}
-
-#[test]
-fn numbers_take_radix_fraction_exponent_and_suffix() {
-    for text in ["0xff_u32", "1.5e3", "0b101", "7_000"] {
-        let found = kinds(text, SyntaxLanguage::Rust);
-        assert_eq!(found, vec![(SyntaxKind::Number, text.to_owned())], "{text}");
-    }
-    assert!(kinds("12abc", SyntaxLanguage::Rust).is_empty());
-}
-
-#[test]
-fn an_oversized_line_gets_no_tokens() {
+fn an_oversized_line_gets_no_word_ranges() {
     let long = "a".repeat(LONG_LINE_BYTES);
-    assert!(syntax_ranges(&long, SyntaxLanguage::Rust).is_empty());
     assert_eq!(changed_word_ranges(&long, "b"), (None, None));
 }
 
@@ -212,7 +205,12 @@ fn replacements_pair_by_position_inside_a_hunk() {
 
 #[test]
 fn runs_tile_the_text_and_carry_syntax_and_change() {
-    let emphasis = Emphasis::highlighted(Some(SyntaxLanguage::Rust), Some(4..5));
+    let lines = [text_line(DiffLineOrigin::Context, 1, "let a = 1;")];
+    let emphasis = syntax_emphases(Some("rust"), &lines, |line| {
+        Cow::Borrowed(line.content.trim_end_matches(['\r', '\n']))
+    })
+    .remove(0)
+    .with_changed(Some(4..5));
     let runs = text_runs("let a = 1;", &emphasis);
     assert!(runs.len() >= 4, "{runs:?}");
     assert_eq!(runs.first().map(|run| run.range.start), Some(0));
@@ -248,7 +246,7 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
         .collect();
         assert_eq!(views.len(), 2);
         for view in views {
-            assert!(!view.emphasis.syntax("let b = 1;").is_empty());
+            assert!(!view.emphasis.syntax().is_empty());
             assert_eq!(view.emphasis.changed, Some(4..5));
         }
     }
@@ -269,7 +267,7 @@ fn a_typescript_diff_line_with_a_division_still_highlights() {
     let highlighted: Vec<_> = rows
         .iter()
         .filter_map(|row| match row {
-            DiffRow::Unified(view) => Some(view.emphasis.syntax(text).len()),
+            DiffRow::Unified(view) => Some(view.emphasis.syntax().len()),
             _ => None,
         })
         .collect();

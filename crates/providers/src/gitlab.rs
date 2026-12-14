@@ -1422,6 +1422,9 @@ impl GitlabAdapter {
         expected_head: &str,
         action: &ProviderPullRequestAction,
     ) -> Result<PreparedAction> {
+        if action.is_scheduled_merge() {
+            return Err(wire::invalid(GITHUB_MERGE_ONLY));
+        }
         if matches!(
             action,
             ProviderPullRequestAction::Merge { method: ProviderMergeMethod::Rebase }

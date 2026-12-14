@@ -40,7 +40,7 @@ use super::pull_request_preview::{
 use super::pull_requests::{
     OfflineMarks, PillView, PullRequestBarAction, PullRequestRowView, RepositoryOfflineMarks,
     TeamScope, ViewerSignals, author_picture, author_text, change_pill, row_detail, row_head,
-    updated_ago,
+    open_offline_synced_at, updated_ago,
 };
 use super::repository::LoadGate;
 use super::reviewer_suggestions::ReviewerPool;

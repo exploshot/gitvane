@@ -189,7 +189,7 @@ use crate::model::{
 use crate::preview_host::{self, PreviewHost};
 use crate::pull_requests::{
     OfflineSet, ProviderRequestMode, load_offline_marks, load_outbox_entries, open_review_snapshot,
-    provider_offline_syncer, resolve_outbox_operation, sync_listed_pull_requests, take_offline_set,
+    provider_offline_syncer, release_offline_set, resolve_outbox_operation, sync_listed_pull_requests, take_offline_set,
 };
 use crate::remote::RemoteRuntime;
 use workspace_runtime::pull_request_offline::OfflineReport;
@@ -1232,6 +1232,13 @@ impl RepositoryRuntime {
                 vec![(repository.connection_id, repository.remote_id)],
             )
             .await
+        })
+    }
+
+    pub fn release_offline(&self, set: OfflineSet) -> RuntimeFuture<OfflineRelease> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            release_offline_set(&providers?.environment, set).await
         })
     }
 

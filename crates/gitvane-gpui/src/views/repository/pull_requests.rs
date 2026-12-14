@@ -30,7 +30,7 @@ use crate::model::{
     PreviewSide, PullRequestBarAction, PullRequestBarEffect, PullRequestCommand, PullRequestKey,
     PullRequestRowView, PullRequestStateFilter, RepositoryPullRequestsAction,
     RepositoryPullRequestsBody, RepositorySettingsTab, RepositorySubview, ReviewTarget,
-    ReviewerPool, escape_step, near_end, sync_outcome,
+    ReviewerPool, conversation_comments, escape_step, near_end, sync_outcome,
 };
 use crate::molecules::{QueryBoxActions, QueryBoxProps, pr_query_box};
 use crate::organisms::{
@@ -970,6 +970,28 @@ impl RepositoryView {
         );
     }
 
+    fn load_conversation(
+        &mut self,
+        repository: ProviderRepository,
+        number: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let loading = self.runtime.provider_review_comments(repository, number);
+        self.spawn_tracked(
+            copy::JOB_LOADING_REPO_PR_CONVERSATION,
+            loading,
+            cx,
+            move |view, outcome, cx| match outcome {
+                Ok(page) => view
+                    .repository_pull_requests
+                    .apply_conversation(number, conversation_comments(page)),
+                Err(error) => {
+                    view.report_operation_error(copy::REPO_PR_CONVERSATION_FAILED, &error, cx)
+                }
+            },
+        );
+    }
+
     fn load_ci_insights(
         &mut self,
         repository: ProviderRepository,
@@ -977,6 +999,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         self.refresh_merge_options(false, cx);
+        self.load_conversation(repository.clone(), number, cx);
         let loading = self.runtime.repository_ci_insights(repository, number);
         spawn_ci_insights(
             self.jobs.clone(),
@@ -1146,6 +1169,7 @@ impl RepositoryView {
                     ci: model.ci(),
                     preview: preview.as_ref(),
                     comparison: comparison.as_ref(),
+                    conversation: model.conversation(),
                     bar: model.bar().view_for(row, true),
                     confirmation: model.bar().confirmation(row),
                     outbox: Some(OutboxConflicts {

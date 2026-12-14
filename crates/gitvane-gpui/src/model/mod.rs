@@ -24,6 +24,7 @@ mod conflicts;
 mod consequence;
 mod constellation;
 mod context_menu;
+mod conversation;
 mod coupling;
 mod dependency_compare;
 mod dependency_config;
@@ -224,6 +225,7 @@ pub use context_menu::{
     ContextMenu, ContextTarget, Inspection, Picker, PrimaryRef, RefView, TipCommit,
     apply_patch_plan, effect, items, submit,
 };
+pub use conversation::{ConversationComment, conversation_comments};
 pub use coupling::{Notice, coupling_notices};
 pub use dependency_compare::{
     DeltaKind, DependencyCompareSummary, DependencyDeltaDetailView, DependencyDeltaRowView,

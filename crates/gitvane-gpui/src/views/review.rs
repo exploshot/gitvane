@@ -3460,6 +3460,7 @@ impl Render for ReviewView {
                     ci: None,
                     preview: None,
                     comparison: comparison.as_ref(),
+                    conversation: None,
                     bar: PullRequestBarView {
                         review_open: true,
                         ..self.bar.view_for(row, self.linked.is_some())

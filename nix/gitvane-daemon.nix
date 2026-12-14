@@ -18,6 +18,8 @@ build {
   pname = package;
   cargoArgs = [ "--package" package "--bins" ];
   dontFixup = true;
+  doNotRemoveReferencesToVendorDir = true;
+  doNotRemoveReferencesToRustToolchain = true;
   nativeBuildInputs = [ staticPkgs.pkg-config pkgs.python3 ];
   buildInputs = [ staticPkgs.openssl staticPkgs.zlib ];
   env = {
@@ -31,6 +33,8 @@ build {
     "CFLAGS_${builtins.replaceStrings [ "-" ] [ "_" ] target}" = "-mno-outline-atomics";
   };
   postInstall = ''
+    removeReferencesToRustToolchain "$out"
+    removeReferencesToVendoredSources "$out" "$cargoVendorDir"
     bundle="$out/daemon-bundles/${target}"
     mkdir -p "$bundle"
     mv "$out/bin/${package}" "$bundle/${package}"

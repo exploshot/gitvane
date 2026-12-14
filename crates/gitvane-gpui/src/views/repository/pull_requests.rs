@@ -577,19 +577,6 @@ impl RepositoryView {
             }));
     }
 
-    pub(super) fn schedule_pull_request_auto_sync(&mut self, cx: &mut Context<Self>) {
-        self.repo_pr_auto_sync =
-            Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                loop {
-                    cx.background_executor().timer(theme::REPO_PR_AUTO_SYNC_INTERVAL).await;
-                    let Some(view) = this.upgrade() else {
-                        return;
-                    };
-                    view.update(cx, |view, cx| view.refresh_pull_requests_on_focus(cx));
-                }
-            }));
-    }
-
     pub(super) fn walk_repository_pull_request_search(&mut self, cx: &mut Context<Self>) {
         if let Some(next) = self.repository_pull_requests.begin_search_walk() {
             self.spawn_repository_pull_requests_page(next, cx);

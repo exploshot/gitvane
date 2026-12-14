@@ -3,6 +3,7 @@ pub const PR_NAV_PROGRAMMES: &str = "Programmes";
 pub const PR_NAV_FILTERS: &str = "Filters";
 pub const PR_NAV_VIEWS: &str = "Views";
 pub const PR_SYNCING: &str = "Syncing…";
+pub const PR_STATE_NOT_QUERYABLE: &str = "All states is not available for the dashboard inbox";
 pub const PR_LOAD_FAILED: &str = "Could not load pull requests";
 pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
 pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";

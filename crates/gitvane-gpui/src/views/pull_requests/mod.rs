@@ -379,12 +379,14 @@ impl PullRequestPanel {
     }
 
     fn reload(&mut self, sweep_when_needed: bool, cx: &mut Context<Self>) {
+        let Some(query_state) = self.state_filter.query_state() else {
+            let unsupported = Error::Validation { reason: copy::PR_STATE_NOT_QUERYABLE.to_owned() };
+            self.report_error(copy::PR_LOAD_FAILED, &unsupported, cx);
+            return;
+        };
         self.generation += 1;
         self.sweep_pending |= sweep_when_needed;
         let generation = self.generation;
-        let Some(query_state) = self.state_filter.query_state() else {
-            return;
-        };
         let loading = self.runtime.load(self.inbox_filter.clone(), query_state);
         let teams = self.runtime.viewer_teams();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

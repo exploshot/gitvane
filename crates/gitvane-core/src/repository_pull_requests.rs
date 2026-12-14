@@ -238,9 +238,16 @@ async fn map_connected(
     let Some(account) =
         listing.accounts.iter().find(|view| view.provider_account_id == linked.provider_account_id)
     else {
-        return Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(
-            NotLinkedReason::UnconnectedAccount,
-        )));
+        let store_locked = listing.unavailable.iter().any(|entry| {
+            entry.credential_store_reason.is_some()
+                && entry.provider_account_id.as_deref() == Some(linked.provider_account_id.as_str())
+        });
+        let reason = if store_locked {
+            NotLinkedReason::CredentialStoreUnavailable
+        } else {
+            NotLinkedReason::UnconnectedAccount
+        };
+        return Ok(Resolved::Settled(RepositoryPullRequests::NotLinked(reason)));
     };
     let mapped = map_linked_provider_repository_impl(
         environment.provider().as_ref(),

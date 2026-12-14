@@ -13,7 +13,7 @@ use crate::jobs::{JobAction, JobOutcome};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, SidebarKey, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal,
-    import_issues, is_browsable, submission_notice,
+    import_issues, is_browsable, not_linked_line, submission_notice,
 };
 use crate::organisms::{
     IntentAction, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
@@ -118,6 +118,9 @@ impl RepositoryView {
             StackAction::CloseImportReview => self.stack.close_import_review(),
             StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
+            StackAction::CheckoutRemote(index) => {
+                self.run_stack(self.stack.remote_checkout_plan(index), cx)
+            }
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
             StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
             StackAction::OpenPullRequest(index) => {
@@ -351,7 +354,15 @@ impl RepositoryView {
                             data.listing.discovery_state,
                             StackDiscoveryState::RepositoryUnavailable
                         );
+                        let remote_unavailable = data.remote.unavailable;
                         view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                        if let Some(reason) = remote_unavailable {
+                            view.warn(
+                                copy::STACK_REMOTE_LOAD_FAILED,
+                                Some(not_linked_line(reason).to_owned()),
+                                cx,
+                            );
+                        }
                         view.warn_unavailable_trunk(cx);
                         for detail in view.stack.take_failures() {
                             view.warn(copy::STACK_OPERATION_FAILED_LINE, Some(detail), cx);

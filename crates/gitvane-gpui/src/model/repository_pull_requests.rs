@@ -5,6 +5,7 @@ use std::sync::Arc;
 use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::provider_commands::ReferenceUrls;
 use gitvane_core::pull_request_teams::ConnectionViewerTeams;
+use gitvane_core::remote_stacks::pull_request_parents;
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, REPOSITORY_PULL_REQUEST_PAGE_SIZE, RepositoryPullRequests,
 };
@@ -122,16 +123,7 @@ fn stacked_on_parents(
     open_pull_requests: &[NormalizedPullRequest],
     viewer: Option<&str>,
 ) -> PullRequestRowView {
-    let parents: Vec<String> = pull_request
-        .display
-        .base_branch
-        .as_deref()
-        .into_iter()
-        .flat_map(|base| {
-            open_pull_requests.iter().filter(move |parent| {
-                parent.id != pull_request.id && parent.display.head_branch.as_deref() == Some(base)
-            })
-        })
+    let parents: Vec<String> = pull_request_parents(pull_request, open_pull_requests)
         .filter_map(|parent| parent.author.as_deref())
         .map(str::to_lowercase)
         .collect();

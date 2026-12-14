@@ -412,6 +412,36 @@ pub async fn resolve_linked_repository(
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum OpenPullRequests {
+    Listed(Vec<NormalizedPullRequest>),
+    NotLinked(NotLinkedReason),
+}
+
+pub async fn load_open_pull_requests(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<OpenPullRequests> {
+    match resolve_or_unavailable(environment, path).await? {
+        Resolved::Settled(RepositoryPullRequests::NotLinked(reason)) => {
+            Ok(OpenPullRequests::NotLinked(reason))
+        }
+        Resolved::Settled(_) | Resolved::Local(_) => {
+            Ok(OpenPullRequests::NotLinked(NotLinkedReason::UnrecognizedRemotes))
+        }
+        Resolved::Connected(mapped, _) => {
+            let scope = linked_scope(environment, &mapped.repository).await?;
+            let open = environment
+                .store()
+                .read_pull_request_cache_filtered(scope, Some(store::PullRequestState::Open), None)
+                .await?;
+            Ok(OpenPullRequests::Listed(
+                open.items.into_iter().map(normalize_pull_request).collect(),
+            ))
+        }
+    }
+}
+
 pub async fn load_repository_pull_requests(
     environment: &ProviderEnvironment,
     path: PathBuf,

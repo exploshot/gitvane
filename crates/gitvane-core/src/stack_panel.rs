@@ -19,6 +19,7 @@ use workspace_runtime::jobs::MutationInterruption;
 use crate::conflict_agent;
 use crate::provider_commands::change_request_browser_url_impl;
 use crate::provider_service::ProviderService;
+use crate::remote_stacks::RemoteStackReadout;
 use crate::stack_commands::{self, ReparentStackPlan, STACK_SERVICES, StackExecutionScope};
 use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_plan;
@@ -46,6 +47,7 @@ pub struct StackPanelData {
     pub summaries: Vec<StackBranchSummary>,
     pub reconciliations: Vec<StackReconciliation>,
     pub restore_points: Vec<StackRestorePoint>,
+    pub remote: RemoteStackReadout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,6 +188,7 @@ pub async fn read_stack_panel(
             summaries: Vec::new(),
             reconciliations: Vec::new(),
             restore_points,
+            remote: RemoteStackReadout::default(),
         });
     };
     let latest_operation =
@@ -220,6 +223,7 @@ pub async fn read_stack_panel(
         summaries,
         reconciliations,
         restore_points,
+        remote: RemoteStackReadout::default(),
     })
 }
 

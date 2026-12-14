@@ -52,13 +52,15 @@ use gitvane_core::pull_request_issue_links::{
 use gitvane_core::pull_request_snapshots::{LedgerSyncBudget, ProviderSnapshotSources};
 use gitvane_core::pull_request_sync::SyncProgressSender;
 use gitvane_core::pull_request_teams::{ConnectionViewerTeams, load_stored_viewer_teams};
+use gitvane_core::remote_stacks::{RemoteStackReadout, read_remote_stacks};
 use gitvane_core::remote_worktrees::remote_worktree_listing;
 use gitvane_core::repository_provider_links::{
     resolve_ownership_provider_kind, start_pull_request_url_for_local,
 };
 use gitvane_core::repository_pull_requests::{
-    RepositoryPullRequests, load_repository_pull_requests, load_repository_pull_requests_page,
-    repository_ci_insights, resolve_linked_repository, sync_repository_pull_requests,
+    NotLinkedReason, RepositoryPullRequests, load_repository_pull_requests,
+    load_repository_pull_requests_page, repository_ci_insights, resolve_linked_repository,
+    sync_repository_pull_requests,
 };
 use gitvane_core::review_analysis::current_review_analysis_scope;
 use gitvane_core::review_analysis_start::{
@@ -2329,8 +2331,19 @@ impl RepositoryRuntime {
         wanted: Option<String>,
     ) -> RuntimeFuture<StackPanelData> {
         let session = Arc::clone(&self.session);
+        let providers = self.providers.clone();
         run_read_on(&self.handle, async move {
-            stack_panel::read_stack_panel(&session, path, wanted).await
+            let mut data = stack_panel::read_stack_panel(&session, path.clone(), wanted).await?;
+            data.remote = match providers {
+                Some(providers) => {
+                    read_remote_stacks(&providers.environment, path, &data.listing).await?
+                }
+                None => RemoteStackReadout {
+                    stacks: Vec::new(),
+                    unavailable: Some(NotLinkedReason::UnconnectedAccount),
+                },
+            };
+            Ok(data)
         })
     }
 

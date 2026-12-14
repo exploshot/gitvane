@@ -6,7 +6,7 @@ pub const STACK_EMPTY_REASON: &str =
 pub const STACK_EMPTY_HEADING: &str = "Give related branches a path forward.";
 pub const STACK_EMPTY_EXPLAINER: &str = "A stack connects branches in order from the trunk: review each branch, restack when a parent moves, and submit pull requests from one place.";
 pub const STACK_EMPTY_CANDIDATES_REASON: &str =
-    "Local stack candidates are ready to adopt. You can also create or import a stack.";
+    "Stack candidates are ready. You can also create or import a stack.";
 pub const STACK_EMPTY_IMPORTABLE_REASON: &str =
     "An importable stack was detected. Review its metadata or create a native stack.";
 pub const STACK_ACTION_DISMISS_IMPORT: &str = "Not now";
@@ -18,7 +18,7 @@ pub const STACK_IMPORT_FROZEN_EXPLANATION: &str =
 pub const STACK_CHAIN_SEPARATOR: &str = " → ";
 pub const STACK_RAIL_TITLE: &str = "Stacks";
 pub const STACK_BUILT_ON: &str = "Built on";
-pub const STACK_CANDIDATES: &str = "Discovered local stack candidates";
+pub const STACK_CANDIDATES: &str = "Discovered stack candidates";
 pub const STACK_OPERATIONS: &str = "Operations";
 pub const STACK_NO_SELECTION_TITLE: &str = "No stack selected";
 pub const STACK_NO_SELECTION_DETAIL: &str = "Select a stack to inspect its branches.";
@@ -95,6 +95,8 @@ pub const STACK_ACTION_ADOPT: &str = "Adopt stack";
 pub const STACK_ACTION_ADOPT_INTO: &str = "Update saved stack";
 pub const STACK_CANDIDATE_MAX_ADOPT_OVERLAPS: usize = 1;
 pub const STACK_ACTION_CHECKOUT: &str = "Check out";
+pub const STACK_ACTION_CHECKOUT_REMOTE: &str = "Check out tip";
+pub const STACK_REMOTE_LOAD_FAILED: &str = "Remote stacks unavailable";
 pub const STACK_ACTION_REVIEW_MERGE: &str = "Review upstream merge";
 pub const STACK_ACTION_ADOPT_TIP: &str = "Adopt tip";
 pub const STACK_ACTION_OPEN_DIFF: &str = "Diff";
@@ -444,6 +446,10 @@ pub fn stack_import_membership_note(count: usize) -> String {
 
 pub fn stack_membership_detail(keep: &str, existing: &str, imported: &str) -> String {
     format!("{keep} (existing: {existing}, imported: {imported})")
+}
+
+pub fn stack_remote_detail(count: usize, authors: &str) -> String {
+    format!("Remote only: {count} open pull requests by {authors}")
 }
 
 pub fn stack_candidate_overlap(names: &str) -> String {

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use gitvane_core::ci_finished::{CHECK_FAILURE_STATES, CHECK_NEUTRAL_STATES, CHECK_SUCCESS_STATES};
+use gitvane_core::remote_stacks::RemoteStack;
 use gitvane_core::stack_commands::{ReparentStackPlan, STACK_UPSTREAM_MERGE_SCAN_LIMIT};
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use gitvane_core::stack_plan::owned_branches;
@@ -71,6 +72,7 @@ pub enum StackAction {
     Restore(usize),
     Recover(usize),
     Adopt(usize),
+    CheckoutRemote(usize),
     Import(usize),
     ReviewImport(usize),
     ToggleMembership(usize),
@@ -628,6 +630,23 @@ fn candidate_row(
         ),
     };
     StackCandidateRow { branches, detail, actions }
+}
+
+fn remote_candidate_row(index: usize, stack: &RemoteStack) -> StackCandidateRow {
+    let branches = std::iter::once(stack.trunk_branch.as_str())
+        .chain(stack.branches.iter().map(|branch| branch.branch_name.as_str()))
+        .map(str::to_owned)
+        .collect();
+    let authors: BTreeSet<&str> =
+        stack.branches.iter().filter_map(|branch| branch.author.as_deref()).collect();
+    StackCandidateRow {
+        branches,
+        detail: copy::stack_remote_detail(
+            stack.branches.len(),
+            &authors.into_iter().collect::<Vec<_>>().join(copy::STACK_BRANCH_SEPARATOR),
+        ),
+        actions: vec![(StackAction::CheckoutRemote(index), copy::STACK_ACTION_CHECKOUT_REMOTE)],
+    }
 }
 
 fn outcome_label(outcome: &StackNodeOutcome) -> &'static str {
@@ -2339,7 +2358,7 @@ impl StackModel {
     }
 
     fn empty_state(&self, data: &StackPanelData) -> StackEmpty {
-        let candidates = !data.listing.candidates.is_empty();
+        let candidates = !data.listing.candidates.is_empty() || !data.remote.stacks.is_empty();
         let importable = self.visible_imports().any(|(_, offer)| !offer.preview.stacks.is_empty());
         StackEmpty {
             title: match candidates {
@@ -2620,6 +2639,13 @@ impl StackModel {
                 .iter()
                 .enumerate()
                 .map(|(index, candidate)| candidate_row(index, candidate))
+                .chain(
+                    data.remote
+                        .stacks
+                        .iter()
+                        .enumerate()
+                        .map(|(index, stack)| remote_candidate_row(index, stack)),
+                )
                 .collect(),
             rejected: data
                 .listing
@@ -3320,6 +3346,16 @@ impl StackModel {
             _ => return Err(StackRefusal::AmbiguousAdopt),
         };
         Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned(), into_stack_id))
+    }
+
+    pub fn remote_checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let tip = self
+            .data
+            .as_ref()
+            .and_then(|data| data.remote.stacks.get(index))
+            .and_then(|stack| stack.branches.last())
+            .ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::Checkout(tip.branch_name.clone()))
     }
 
     pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {

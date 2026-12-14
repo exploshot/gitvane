@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use git2::{ErrorCode, ObjectType, Oid, Repository, StatusOptions};
-use shared_errors::Error;
+use shared_errors::{Error, NestedReason};
 
 use crate::{
     repository::git_err,
@@ -18,58 +18,9 @@ use crate::{
 
 const ALL_REFERENCES_GLOB: &str = "refs/*";
 const REMOTE_REFERENCES_GLOB: &str = "refs/remotes/*";
-const REMOTE_REFERENCES_PREFIX: &[u8] = b"refs/remotes/";
 const LINKED_WORKTREES_DIRECTORY: &str = "worktrees";
 const LINKED_HEAD_FILE: &str = "HEAD";
 const SYMBOLIC_HEAD_PREFIX: &str = "ref:";
-
-pub(crate) enum NestedReason {
-    UntrackedRepository,
-    UnignoredRepository,
-    NotDirectory,
-    MissingGitlinkFile,
-    WorkdirMismatch,
-    HeadNotRecorded,
-    Modified,
-    AdminModules,
-    NestedRepository,
-    UnpushedCommits,
-    DuplicateGitdir,
-    UnaccountedModules,
-    Unreadable(Error),
-}
-
-impl From<Error> for NestedReason {
-    fn from(error: Error) -> Self {
-        Self::Unreadable(error)
-    }
-}
-
-impl fmt::Display for NestedReason {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UntrackedRepository => formatter.write_str("untracked nested repository"),
-            Self::UnignoredRepository => formatter.write_str("unignored nested repository"),
-            Self::NotDirectory => formatter.write_str("submodule path is not a directory"),
-            Self::MissingGitlinkFile => formatter.write_str("submodule checkout has no gitfile"),
-            Self::WorkdirMismatch => formatter.write_str("submodule gitdir points elsewhere"),
-            Self::HeadNotRecorded => {
-                formatter.write_str("submodule HEAD differs from the recorded commit")
-            }
-            Self::Modified => formatter.write_str("submodule has uncommitted changes"),
-            Self::AdminModules => formatter.write_str("submodule has nested submodule data"),
-            Self::NestedRepository => formatter.write_str("submodule contains a nested repository"),
-            Self::UnpushedCommits => formatter.write_str("submodule has unpushed commits"),
-            Self::DuplicateGitdir => formatter.write_str("submodules share one gitdir"),
-            Self::UnaccountedModules => {
-                formatter.write_str("module data not belonging to a clean submodule")
-            }
-            Self::Unreadable(error) => {
-                write!(formatter, "submodule could not be verified: {error}")
-            }
-        }
-    }
-}
 
 pub(crate) struct NestedBlock {
     pub(crate) path: PathBuf,
@@ -117,7 +68,7 @@ fn unpushed_commits(repo: &Repository) -> Result<bool, Error> {
     let mut walk = repo.revwalk().map_err(walk_error)?;
     for reference in repo.references_glob(ALL_REFERENCES_GLOB).map_err(walk_error)? {
         let reference = reference.map_err(walk_error)?;
-        if reference.name_bytes().starts_with(REMOTE_REFERENCES_PREFIX) {
+        if reference.is_remote() {
             continue;
         }
         match reference.peel(ObjectType::Commit) {
@@ -135,7 +86,7 @@ fn unpushed_commits(repo: &Repository) -> Result<bool, Error> {
 }
 
 fn linked_worktree_heads(repo: &Repository) -> Result<Vec<Oid>, Error> {
-    let directory = repo.path().join(LINKED_WORKTREES_DIRECTORY);
+    let directory = repo.commondir().join(LINKED_WORKTREES_DIRECTORY);
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

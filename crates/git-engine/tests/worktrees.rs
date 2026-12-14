@@ -4792,7 +4792,7 @@ fn remove_worktree_refuses_clean_populated_submodule_without_deleting_anything()
         consequence
             .blockers
             .iter()
-            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::NestedRepository { .. }))
     );
 
     let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
@@ -4837,7 +4837,7 @@ fn remove_worktree_refuses_admin_modules_directory_without_deleting_anything() {
         consequence
             .blockers
             .iter()
-            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::NestedRepository { .. }))
     );
 
     let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)
@@ -4951,7 +4951,7 @@ fn preview_and_remove_worktree_refuse_admin_modules_symlink() {
         consequence
             .blockers
             .iter()
-            .any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::NestedRepository { .. }))
     );
 
     let error = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, 0)

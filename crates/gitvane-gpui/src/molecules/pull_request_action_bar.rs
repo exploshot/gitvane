@@ -100,16 +100,18 @@ fn merge_methods_panel<A: Clone + 'static>(
     let admin_offset = MERGE_METHODS.len();
     v_flex()
         .children(
-            MERGE_METHODS.into_iter().enumerate().filter(|(_, method)| view.allows(*method)).map(
-                |(index, method)| {
+            MERGE_METHODS
+                .into_iter()
+                .enumerate()
+                .filter(|(_, method)| view.selects_method() && view.allows(*method))
+                .map(|(index, method)| {
                     menu_row(
                         choice_id(REPO_PR_MERGE_METHODS_ID, index),
                         view.menu_label(method),
                         false,
                         press(action_click(on_action, wrap(PullRequestBarAction::Merge(method)))),
                     )
-                },
-            ),
+                }),
         )
         .children(
             MERGE_METHODS
@@ -173,13 +175,20 @@ fn merge_split<A: Clone + 'static>(
         press(action_click(on_action, wrap(view.primary_action()))),
     )
     .debug_selector(move || selector.clone());
-    if (view.allowed.into_iter().filter(|allowed| *allowed).count() <= 1 && !view.admin_direct)
-        || !matches!(
-            view.mode,
-            shared_types::provider::ProviderMergeMode::Direct
-                | shared_types::provider::ProviderMergeMode::EnableAuto
-        )
-    {
+    let method_rows = if view.selects_method() {
+        view.allowed.into_iter().filter(|allowed| *allowed).count()
+    } else {
+        0
+    };
+    let admin_rows = if view.admin_direct {
+        view.allowed.into_iter().filter(|allowed| *allowed).count()
+    } else {
+        0
+    };
+    let primary_rows = usize::from(
+        view.selects_method() || view.mode == shared_types::provider::ProviderMergeMode::Blocked,
+    );
+    if method_rows + admin_rows <= primary_rows {
         return div().flex_shrink_0().child(primary);
     }
     let chevron = pressable(

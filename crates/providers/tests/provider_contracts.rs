@@ -4141,10 +4141,29 @@ mod github_merge_controls {
         let (github, repo, transport) = adapter(vec![admin, blocked]);
         let granted = github.merge_options(&repo, 7, HEAD).await.unwrap();
         assert!(granted.admin_direct);
+        assert_eq!(granted.mode, Mode::Blocked);
         assert_eq!(granted.methods, [MergeMethod::Squash]);
         let denied = github.merge_options(&repo, 7, HEAD).await.unwrap();
         assert!(!denied.admin_direct);
         assert_eq!(denied.mode, Mode::Blocked);
+        transport.assert_exhausted(2);
+    }
+
+    #[tokio::test]
+    async fn auto_merge_and_queue_keep_their_mode_and_carry_admin_direct() {
+        let mut auto = probe();
+        auto["data"]["repository"]["pullRequest"]["mergeStateStatus"] = json!("BLOCKED");
+        auto["data"]["repository"]["pullRequest"]["viewerCanMergeAsAdmin"] = json!(true);
+        let mut queue = auto.clone();
+        queue["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(true);
+        let (github, repo, transport) = adapter(vec![auto, queue]);
+        let enable_auto = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert_eq!(enable_auto.mode, Mode::EnableAuto);
+        assert!(enable_auto.admin_direct);
+        let enable_queue = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert_eq!(enable_queue.mode, Mode::EnableAutoQueue);
+        assert!(enable_queue.admin_direct);
+        assert_eq!(enable_queue.methods, [MergeMethod::Squash]);
         transport.assert_exhausted(2);
     }
 

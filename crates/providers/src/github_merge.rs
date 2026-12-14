@@ -125,8 +125,8 @@ fn merge_options(repo: &Repo, pull: &Pull) -> Result<ProviderMergeOptions> {
             if queue {
                 return Ok(ProviderMergeOptions {
                     mode: Mode::EnableAutoQueue,
-                    methods: Vec::new(),
-                    admin_direct: false,
+                    methods: if admin_direct { methods } else { Vec::new() },
+                    admin_direct,
                 });
             }
             Mode::EnableAuto

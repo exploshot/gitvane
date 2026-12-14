@@ -658,6 +658,10 @@ impl PullRequestBarView {
         }
     }
 
+    pub fn selects_method(&self) -> bool {
+        matches!(self.mode, ProviderMergeMode::Direct | ProviderMergeMode::EnableAuto)
+    }
+
     pub fn accepts_admin(&self, method: ProviderMergeMethod) -> bool {
         self.admin_direct && self.allows(method)
     }
@@ -687,9 +691,8 @@ impl PullRequestBarState {
             && !row.account_unavailable
             && row.head.is_some();
         let current = self.target.as_ref().is_some_and(|target| target.matches(row));
-        let settled = self.options.as_ref().is_some_and(|options| {
-            options.mode != ProviderMergeMode::Blocked || options.admin_direct
-        });
+        let settled =
+            self.options.as_ref().is_some_and(|options| options.mode != ProviderMergeMode::Blocked);
         if eligible && current && !force && (self.loading || settled) {
             return None;
         }

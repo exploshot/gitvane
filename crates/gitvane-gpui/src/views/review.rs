@@ -42,11 +42,11 @@ use crate::model::{
     OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
     PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
     RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, ReviewerPool, SplitDrag,
-    SplitLayout, SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind,
-    ThreadWrite, WriteKey, canvas_centre, failure_detail, files_failure_reportable, is_browsable,
-    node_file, ownership_window_start, patch_download_name, prepare_files, read_files, refused,
-    replay_held, split_status_diagnostics, sync_outcome, thread_slot,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
+    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
+    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
+    split_status_diagnostics, sync_outcome, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,
@@ -218,6 +218,7 @@ impl ReviewView {
         target: ReviewTarget,
         messages: Entity<MessageCentre>,
         jobs: Entity<BackgroundJobs>,
+        repository: Option<Entity<RepositoryView>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -291,6 +292,9 @@ impl ReviewView {
             }
         })
         .detach();
+        if let Some(repository) = repository {
+            view.attach_repository(repository, cx);
+        }
         view.load(cx);
         view.load_constellation(cx);
         view.probe_preview_runtime(cx);
@@ -2363,7 +2367,7 @@ impl ReviewView {
             PullRequestBarEffect::SearchReviewers(query) => {
                 let pool = match self.repository.as_ref().and_then(WeakEntity::upgrade) {
                     Some(repository) => repository.read(cx).reviewer_pool(row),
-                    None => ReviewerPool::of([row], row),
+                    None => self.model.target().reviewer_pool(row),
                 };
                 let revision = self.bar.begin_reviewer_search(pool);
                 spawn_reviewer_search(

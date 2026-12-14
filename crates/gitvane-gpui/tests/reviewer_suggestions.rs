@@ -5,7 +5,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     PullRequestBarAction, PullRequestBarEffect, PullRequestBarState, PullRequestCommand,
     PullRequestHead, PullRequestRowView, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
-    ReviewerPool, ReviewerSearchOutcome,
+    ReviewTarget, ReviewerPool, ReviewerSearchOutcome,
 };
 use pull_request_support::{NOW, pull_request, repository};
 use shared_types::provider::{ProviderPullRequestAction, ProviderReviewerCandidate};
@@ -137,4 +137,23 @@ fn reviewer_typeahead_ranks_past_reviewers_first_and_refuses_unknown_logins() {
         .map(|suggestion| suggestion.login)
         .collect();
     assert_eq!(remaining, [PAST_REVIEWER]);
+}
+
+#[test]
+fn review_without_repository_tab_suggests_past_reviewers_from_its_list() {
+    let rows = listed_rows();
+    let current = rows.iter().find(|row| row.number == CURRENT as u64).expect("current").clone();
+    let target = ReviewTarget::from_row(&current).in_list(&rows);
+    let mut bar = PullRequestBarState::default();
+    bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), &current, true);
+    let pool = target.reviewer_pool(&current);
+    let revision = bar.begin_reviewer_search(pool);
+    bar.finish_reviewer_search(revision, Ok(Vec::new()));
+    let logins: Vec<String> = bar
+        .view(true)
+        .reviewer_suggestions
+        .into_iter()
+        .map(|suggestion| suggestion.login)
+        .collect();
+    assert_eq!(logins, [PAST_REVIEWER]);
 }

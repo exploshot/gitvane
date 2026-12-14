@@ -6,9 +6,9 @@ use std::{
     thread,
 };
 
-use git2::{Oid, Repository, Signature};
+use git2::{Oid, Repository};
 use shared_types::{RebaseAction, RebasePause, RebasePlan, RebaseRecoveryPhase};
-use test_support::configure_identity;
+use test_support::{configure_identity, signature};
 
 const COMMITTER_NAME: &str = "Recovery test";
 const COMMITTER_EMAIL: &str = "recovery@example.test";
@@ -119,7 +119,7 @@ fn commit(repository: &Repository, contents: &[u8]) -> Oid {
     index.write().unwrap();
     let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = repository.head().ok().map(|head| head.peel_to_commit().unwrap());
-    let signature = Signature::now("Recovery test", "recovery@example.test").unwrap();
+    let signature = signature("Recovery test", "recovery@example.test");
     repository
         .commit(
             Some("HEAD"),

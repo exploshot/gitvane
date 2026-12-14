@@ -147,6 +147,7 @@ pub struct PullRequestPanel {
     pull_requests: Option<DashboardPullRequests>,
     viewer_teams: HashMap<String, ViewerTeams>,
     now_seconds: i64,
+    check_queue: Vec<QueueItem>,
     filter: DashboardPullRequestFilter,
     state: PullRequestCardState,
     syncing: bool,
@@ -202,6 +203,7 @@ impl PullRequestPanel {
             pull_requests: None,
             viewer_teams: HashMap::new(),
             now_seconds: 0,
+            check_queue: Vec::new(),
             filter: DashboardPullRequestFilter::default(),
             state: PullRequestCardState::Loading,
             syncing: false,
@@ -313,6 +315,7 @@ impl PullRequestPanel {
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
         self.pull_requests = None;
+        self.check_queue.clear();
         self.state = PullRequestCardState::Loading;
         self.runtime.wake_poller();
         self.reload(true, cx);
@@ -493,6 +496,7 @@ impl PullRequestPanel {
                 None => messages.dismiss_key(&hidden_key, cx),
             }
         });
+        self.check_queue = check_items(&loaded, now);
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();
@@ -638,10 +642,7 @@ impl PullRequestPanel {
     }
 
     pub fn check_items(&self) -> Vec<QueueItem> {
-        match &self.pull_requests {
-            Some(loaded) => check_items(loaded, self.now_seconds),
-            None => Vec::new(),
-        }
+        self.check_queue.clone()
     }
 
     pub fn summary_state(&self) -> Option<PullRequestSummaryState> {

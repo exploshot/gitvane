@@ -19,10 +19,10 @@ test('the production lane list starts Cargo work before other lanes', () => {
   assert.equal(VERIFY_LANE_NAMES[4], 'gitCredentialAttributes')
 })
 
-test('verify-fast pairs the workspace lane with the production feature check', () => {
-  assert.equal(FAST_VERIFY_LANE_NAMES.length, 2)
-  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE])
-  assert.ok(FAST_VERIFY_LANE_NAMES.every(name => CARGO_LANE_NAMES.has(name)))
+test('verify-fast pairs the workspace lane with the production check and the CI tests', () => {
+  assert.equal(FAST_VERIFY_LANE_NAMES.length, 3)
+  assert.deepEqual([...FAST_VERIFY_LANE_NAMES], [VERIFY_LANE_NAMES[0], PRODUCTION_CHECK_LANE, 'ciTests'])
+  assert.ok(FAST_VERIFY_LANE_NAMES.filter(name => name !== 'ciTests').every(name => CARGO_LANE_NAMES.has(name)))
   assert.ok(!VERIFY_LANE_NAMES.includes(PRODUCTION_CHECK_LANE))
 })
 

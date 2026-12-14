@@ -51,6 +51,7 @@ use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
+use crate::model::reviewer_suggestions::ReviewerPool;
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
@@ -422,6 +423,14 @@ impl ReviewTarget {
             .collect();
         self.list = (targets.len() > 1).then(|| Arc::new(ReviewList(targets)));
         self
+    }
+
+    pub fn listed_rows(&self) -> impl Iterator<Item = &PullRequestRowView> {
+        self.list.iter().flat_map(|list| list.0.iter()).filter_map(|entry| entry.source.as_deref())
+    }
+
+    pub fn reviewer_pool(&self, row: &PullRequestRowView) -> ReviewerPool {
+        ReviewerPool::of(self.listed_rows().chain([row]), row)
     }
 
     fn list_index(&self) -> Option<usize> {

@@ -29,7 +29,7 @@ use crate::model::TooltipCard;
 use crate::model::link_references;
 use crate::model::person_picture::login_picture;
 use crate::model::pr_list_query::{PrListSort, RowFacts, has_reviewed};
-use crate::model::repository_pull_requests::{PullRequestStateFilter, StateCounts, count_text};
+use crate::model::repository_pull_requests::{PullRequestStateFilter, count_text};
 use crate::model::stack::{CiState, ci_state};
 use crate::model::times::{
     MILLIS_PER_SECOND, SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE, absolute_label,
@@ -589,7 +589,7 @@ pub struct PullRequestGroupView {
 pub struct PullRequestCardView {
     pub filter: DashboardPullRequestFilter,
     pub state: PullRequestStateFilter,
-    pub state_counts: StateCounts,
+    pub state_counts: [Option<String>; PullRequestStateFilter::PROVIDER_STATES.len()],
     pub counts: DashboardPullRequestCounts,
     pub groups: Vec<PullRequestGroupView>,
     pub chips: Vec<FilterChip>,
@@ -871,10 +871,10 @@ fn group_view(
     }
 }
 
-fn state_counts(counts: &PrInboxStateCounts) -> StateCounts {
-    let [open, closed, merged] =
-        [counts.open, counts.closed, counts.merged].map(|count| Some(count_text(count, false)));
-    [open, closed, merged, None]
+fn state_counts(
+    counts: &PrInboxStateCounts,
+) -> [Option<String>; PullRequestStateFilter::PROVIDER_STATES.len()] {
+    [counts.open, counts.closed, counts.merged].map(|count| Some(count_text(count, false)))
 }
 
 impl PullRequestCardState {

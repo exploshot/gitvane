@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::sync::Arc;
 
 use clap::Subcommand;
@@ -5,6 +6,9 @@ use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginS
 use shared_errors::Error;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+};
+use shared_types::gitvane_account::{
+    GitVaneAccountStatus, GitVaneConnectionState, GitVaneEnrollment,
 };
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
@@ -49,6 +53,13 @@ const VERIFY_OPENED: &str = "Verification page opened\n";
 const COMPATIBILITY_PREFIX: &str = "  compatibility: ";
 const CALLBACK_DELIVERED: &str = "Provider callback delivered\n";
 const MODEL_LOGIN_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const GITVANE_CONNECT_OPERATION: &str = "account.gitvane.connect";
+const GITVANE_STATUS_OPERATION: &str = "account.gitvane.status";
+const GITVANE_DISCONNECT_OPERATION: &str = "account.gitvane.disconnect";
+const GITVANE_DISCONNECTED_TEXT: &str = "GitVane account disconnected\n";
+const GITVANE_BROWSER_UNAVAILABLE: &str =
+    "Could not open a browser; open the address above manually\n";
+const GITVANE_STDERR_OPERATION: &str = "write_gitvane_enrollment_prompt";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum AccountCommand {
@@ -57,11 +68,26 @@ pub enum AccountCommand {
         #[command(subcommand)]
         command: ModelAccountCommand,
     },
+    #[command(about = "Manage the GitVane account connection")]
+    Gitvane {
+        #[command(subcommand)]
+        command: GitvaneAccountCommand,
+    },
     #[command(about = "Manage provider accounts")]
     Provider {
         #[command(subcommand)]
         command: ProviderAccountCommand,
     },
+}
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum GitvaneAccountCommand {
+    #[command(about = "Connect this install to a GitVane account")]
+    Connect,
+    #[command(about = "Show the GitVane account connection")]
+    Status,
+    #[command(about = "Disconnect this install from its GitVane account")]
+    Disconnect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -178,6 +204,75 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
             }
         }
         tokio::time::sleep(MODEL_LOGIN_POLL_INTERVAL).await;
+    }
+}
+
+fn gitvane_status_text(status: &GitVaneAccountStatus) -> String {
+    let mut text = format!("{:?}", status.state);
+    if let Some(device_id) = &status.device_id {
+        text.push_str(&format!("  device {device_id}"));
+    }
+    if let Some(enrollment) = &status.enrollment {
+        text.push_str(&format!(
+            "  open {} and enter code {}",
+            enrollment.verification_url, enrollment.user_code
+        ));
+    }
+    text.push('\n');
+    text
+}
+
+fn announce_enrollment(enrollment: &GitVaneEnrollment) -> Result<(), Failure> {
+    let mut stderr = std::io::stderr();
+    let prompt =
+        format!("Open {} and enter code {}\n", enrollment.verification_url, enrollment.user_code);
+    stderr
+        .write_all(prompt.as_bytes())
+        .map_err(|error| Error::Ipc { detail: format!("{GITVANE_STDERR_OPERATION}: {error}") })?;
+    if open::that(&enrollment.verification_url).is_err() {
+        stderr.write_all(GITVANE_BROWSER_UNAVAILABLE.as_bytes()).map_err(|error| Error::Ipc {
+            detail: format!("{GITVANE_STDERR_OPERATION}: {error}"),
+        })?;
+    }
+    Ok(())
+}
+
+async fn run_gitvane(command: GitvaneAccountCommand) -> Result<Output, Failure> {
+    let service = gitvane_core::gitvane_account::account_service()?;
+    match command {
+        GitvaneAccountCommand::Status => {
+            let status = service.status().await?;
+            Output::new(GITVANE_STATUS_OPERATION, &status, gitvane_status_text(&status))
+        }
+        GitvaneAccountCommand::Disconnect => {
+            service.disconnect().await?;
+            Output::new(GITVANE_DISCONNECT_OPERATION, &(), GITVANE_DISCONNECTED_TEXT.to_owned())
+        }
+        GitvaneAccountCommand::Connect => {
+            let enrollment = service.begin().await?;
+            announce_enrollment(&enrollment)?;
+            loop {
+                let status = service.status().await?;
+                match status.state {
+                    GitVaneConnectionState::Pending => {
+                        tokio::time::sleep(MODEL_LOGIN_POLL_INTERVAL).await;
+                    }
+                    GitVaneConnectionState::Denied => {
+                        return Err(Error::GitVaneEnrollmentDenied.into());
+                    }
+                    GitVaneConnectionState::Expired => {
+                        return Err(Error::GitVaneEnrollmentExpired.into());
+                    }
+                    _ => {
+                        return Output::new(
+                            GITVANE_CONNECT_OPERATION,
+                            &status,
+                            gitvane_status_text(&status),
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -505,6 +600,7 @@ fn trusted_root(path: std::path::PathBuf) -> Result<String, Error> {
 pub async fn run(command: AccountCommand) -> Result<Output, Failure> {
     let command = match command {
         AccountCommand::Model { command } => return run_model(command).await,
+        AccountCommand::Gitvane { command } => return run_gitvane(command).await,
         AccountCommand::Provider { command } => command,
     };
     match command {

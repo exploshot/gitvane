@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use reqwest::{StatusCode, Url};
 use shared_errors::{Error, Result};
+use shared_types::gitvane_account::{MIN_POLL_INTERVAL_SECONDS, SLOW_DOWN_INCREMENT_SECONDS};
 
 use super::config::{
     GITHUB_DEVICE_CODE_URL, GITHUB_DEVICE_GRANT, GITHUB_TOKEN_URL, GITHUB_VERIFICATION_URL,
@@ -12,8 +13,6 @@ use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
 use crate::transport::HttpTransport;
 
-pub const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
-pub const SLOW_DOWN_INCREMENT_SECONDS: u64 = 5;
 pub const MAX_DEVICE_LIFETIME_SECONDS: u64 = 60 * 30;
 pub const MAX_USER_CODE_BYTES: usize = 32;
 
@@ -98,10 +97,7 @@ pub async fn request_device_code(
         value.get("device_code").and_then(serde_json::Value::as_str).ok_or_else(malformed)?;
     let user_code =
         value.get("user_code").and_then(serde_json::Value::as_str).ok_or_else(malformed)?;
-    if user_code.is_empty()
-        || user_code.len() > MAX_USER_CODE_BYTES
-        || !user_code.chars().all(|character| character.is_ascii_graphic())
-    {
+    if !valid_user_code(user_code) {
         return Err(malformed());
     }
     let verification_url = match value.get("verification_uri") {
@@ -168,13 +164,19 @@ pub async fn poll_device_token(
     }
 }
 
+pub(crate) fn valid_user_code(user_code: &str) -> bool {
+    !user_code.is_empty()
+        && user_code.len() <= MAX_USER_CODE_BYTES
+        && user_code.chars().all(|character| character.is_ascii_graphic())
+}
+
 pub fn next_interval(current: u64) -> u64 {
     current.saturating_add(SLOW_DOWN_INCREMENT_SECONDS)
 }
 
 pub const MAX_ERROR_CODE_BYTES: usize = 64;
 
-fn sanitized(code: &str) -> String {
+pub(crate) fn sanitized(code: &str) -> String {
     code.chars()
         .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
         .take(MAX_ERROR_CODE_BYTES)

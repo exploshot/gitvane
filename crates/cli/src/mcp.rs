@@ -1863,9 +1863,12 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
-    if matches!(&command, Command::Account { command: AccountCommand::Model { .. } }) {
+    if matches!(
+        &command,
+        Command::Account { command: AccountCommand::Model { .. } | AccountCommand::Gitvane { .. } }
+    ) {
         return Err(Error::Validation {
-            reason: "model account commands require a local gv session".to_owned(),
+            reason: "model and GitVane account commands require a local gv session".to_owned(),
         }
         .into());
     }

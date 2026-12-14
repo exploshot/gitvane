@@ -17,6 +17,7 @@ pub mod dependency_requests;
 pub mod feedback;
 pub mod feedback_log;
 pub mod flow_start;
+pub mod gitvane_account;
 pub mod guarded_pull_request;
 pub mod inbox_filters;
 pub mod issue_intake;

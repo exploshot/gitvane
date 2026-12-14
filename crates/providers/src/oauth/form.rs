@@ -14,8 +14,8 @@ pub const MAX_OAUTH_RESPONSE_BYTES: usize = 64 * 1024;
 pub const MAX_OAUTH_REQUEST_BYTES: usize = 8 * 1024;
 
 const FORM_CONTENT_TYPE: &str = "application/x-www-form-urlencoded";
-const JSON_CONTENT_TYPE: &str = "application/json";
-const USER_AGENT_VALUE: &str = "GitVane/0.1";
+pub(crate) const JSON_CONTENT_TYPE: &str = "application/json";
+pub(crate) const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const HTTPS_SCHEME: &str = "https";
 const ENCODING_BASE: &str = "https://encode.invalid/";
 pub const GITHUB_OAUTH_HOST: &str = "github.com";

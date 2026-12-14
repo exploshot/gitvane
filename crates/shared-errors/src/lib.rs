@@ -307,6 +307,18 @@ pub enum Error {
     ModelProviderLoginFailed,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
+    #[error("a GitVane account connection is already in progress")]
+    GitVaneAccountBusy,
+    #[error("the GitVane account relay is not configured")]
+    GitVaneAccountUnconfigured,
+    #[error("this installation is not connected to a GitVane account")]
+    GitVaneAccountNotConnected,
+    #[error("the GitVane account connection was denied")]
+    GitVaneEnrollmentDenied,
+    #[error("the GitVane account connection code expired")]
+    GitVaneEnrollmentExpired,
+    #[error("the GitVane relay refused HTTP {status_code}: {code}")]
+    GitVaneRelayRejected { status_code: u16, code: String },
     #[error("owned remote data is held by a live daemon")]
     OwnedRemoteDataBusy,
     #[error("preview draft changed since it was read")]

@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
+use gitvane_core::model_providers::{
+    ModelProviderLoginPhase, ModelProviderLoginStatus, login_failure,
+};
 use gpui::{AsyncApp, ClipboardItem, Context, Div, WeakEntity};
 use shared_errors::Error;
 use shared_types::AgentRunId;

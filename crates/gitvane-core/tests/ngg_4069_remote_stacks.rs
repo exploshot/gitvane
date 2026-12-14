@@ -1,7 +1,7 @@
 use gitvane_core::pull_requests::normalize_pull_request;
 use gitvane_core::remote_stacks::remote_only_stacks;
-use shared_types::StackListing;
 use shared_types::pull_request_ipc::NormalizedPullRequest;
+use shared_types::{StackDiscoveryState, StackListing};
 
 const TRUNK: &str = "main";
 const BRANCHES: [&str; 3] = ["feature-a", "feature-b", "feature-c"];
@@ -44,7 +44,16 @@ fn synced_fork_record_never_chains_through_normalization() {
     .map(normalize_pull_request)
     .collect();
 
-    let stacks = remote_only_stacks(&open, &StackListing::default()).expect("chain builds");
+    let stacks = remote_only_stacks(
+        &open,
+        &StackListing {
+            stacks: Vec::new(),
+            candidates: Vec::new(),
+            rejected: Vec::new(),
+            discovery_state: StackDiscoveryState::Available,
+        },
+    )
+    .expect("chain builds");
 
     assert_eq!(stacks.len(), 1);
     assert_eq!(stacks[0].branches.len(), 2);

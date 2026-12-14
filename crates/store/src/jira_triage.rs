@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::jira_outbox::JiraQueue;
-use shared_types::{TrackerConnection, TrackerIssuePreview, TrackerSource};
+use shared_types::{JiraDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
 
 use crate::engine::{JIRA_ISSUES, JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
 use crate::error::{store_err, store_failure};
@@ -44,6 +44,50 @@ impl IssueWindow {
 struct CachedIssues<T> {
     window: IssueWindow,
     issues: T,
+}
+
+#[derive(Deserialize)]
+struct CachedWindow {
+    window: IssueWindow,
+    issues: Vec<RenderingProbe>,
+}
+
+#[derive(Deserialize)]
+struct RenderingProbe {
+    details: Option<DetailsProbe>,
+}
+
+#[derive(Deserialize)]
+struct DetailsProbe {
+    jira: Option<JiraProbe>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JiraProbe {
+    #[serde(default)]
+    rendering_version: u8,
+}
+
+impl CachedWindow {
+    fn is_stale(&self) -> bool {
+        self.issues.iter().any(|issue| {
+            issue
+                .details
+                .as_ref()
+                .and_then(|details| details.jira.as_ref())
+                .is_some_and(|jira| jira.rendering_version < JiraDetails::CURRENT_RENDERING)
+        })
+    }
+}
+
+fn decode_issues(body: &str) -> Result<CachedIssues<Vec<TrackerIssuePreview>>> {
+    let probe: CachedWindow =
+        serde_json::from_str(body).map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
+    if probe.is_stale() {
+        return Ok(CachedIssues { window: probe.window, issues: Vec::new() });
+    }
+    serde_json::from_str(body).map_err(store_err(OPERATION, JIRA_ISSUES.name()))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -194,9 +238,7 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
             .into_iter()
             .map(|(key, progress)| {
                 let body = snapshot.get(&JIRA_ISSUES, &key)?.ok_or_else(invalid)?;
-                let cached: CachedIssues<Vec<TrackerIssuePreview>> =
-                    serde_json::from_str(&body.value)
-                        .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
+                let cached = decode_issues(&body.value)?;
                 if !IssueWindow::valid_limit(cached.window.limit)
                     || cached.issues.len() > cached.window.limit
                 {

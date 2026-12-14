@@ -39,17 +39,11 @@ pub struct JiraAttachment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JiraFieldKind {
-    #[serde(alias = "Parent")]
     Parent,
-    #[serde(alias = "Components")]
     Components,
-    #[serde(alias = "Fix versions")]
     FixVersions,
-    #[serde(alias = "Sprint")]
     Sprint,
-    #[serde(alias = "Original estimate")]
     OriginalEstimate,
-    #[serde(alias = "Time tracking")]
     TimeTracking,
 }
 

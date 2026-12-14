@@ -142,7 +142,7 @@ pub fn create_team_document(
         if snapshot.get(&TEAM_DOCUMENT_BINDINGS, &binding)?.is_some()
             || !changes_in(snapshot, document)?.is_empty()
         {
-            return Err(Error::TeamDocument { reason: TeamDocumentRejection::ChangeLogMoved });
+            return Err(Error::TeamDocument { reason: TeamDocumentRejection::DocumentExists });
         }
         let mut writes = WriteSet::new();
         stage_change(

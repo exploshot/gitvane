@@ -94,4 +94,6 @@ pub enum TeamDocumentRejection {
     ThreadLineZero,
     #[error("team document is not bound to the run repository")]
     OutsideRunScope,
+    #[error("team document already exists")]
+    DocumentExists,
 }

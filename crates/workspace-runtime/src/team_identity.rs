@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use crate::repository_scope::{RepositoryAdmission, repository_identity_from_directory};
+
 use serde::Serialize;
 use shared_errors::{Error, Result, TeamDocumentRejection};
 use store::{SqlStore, TeamLogHead};
@@ -133,27 +135,22 @@ fn encode_change(change: &SignedChange) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub struct DocumentCreation<'a> {
-    pub repository: &'a str,
-    pub document: &'a str,
-    pub nodes: &'a [String],
-}
-
 pub fn create_graph_document(
     store: &SqlStore,
     vault: &dyn KeyVault,
-    creation: DocumentCreation<'_>,
+    admission: &RepositoryAdmission,
+    document: &str,
 ) -> Result<ChangeSummary> {
-    git_engine::validated_team_document_identifier(creation.document)?;
+    git_engine::validated_team_document_identifier(document)?;
+    let repository = repository_identity_from_directory(admission.common())?;
     let key = local_device_key(store, vault)?;
-    let ops = creation.nodes.iter().cloned().map(GraphOp::AddNode).collect();
-    let change = SignedChange::sign(&key, creation.document, None, ops, None)?;
-    AttributedGraph::new(creation.document, LOCAL_PEER, trusted_device_set(store)?)?
+    let change = SignedChange::sign(&key, document, None, Vec::new(), None)?;
+    AttributedGraph::new(document, LOCAL_PEER, trusted_device_set(store)?)?
         .apply(change.clone())?;
     store::create_team_document(
         store,
-        creation.document,
-        creation.repository,
+        document,
+        repository.as_str(),
         &change.id().to_hex(),
         &encode_change(&change)?,
     )?;

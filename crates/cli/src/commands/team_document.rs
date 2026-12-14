@@ -14,6 +14,8 @@ use workspace_runtime::team_document_sync::{
     PeerDocumentReplica, TeamDocumentSyncRequest, peer_ref_name,
 };
 
+const CREATE_COMMAND: &str = "team-document.create";
+const CREATE_COMPLETE: &str = "Created team document";
 const SYNC_COMMAND: &str = "team-document.sync";
 const SYNC_COMPLETE: &str = "Synced team document";
 const SKIPPED_PREFIX: &str = "skipped team document refs: ";
@@ -28,6 +30,11 @@ const DEFAULT_REMOTE: &str = "origin";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum TeamDocumentCommand {
+    #[command(about = "Create a signed team document bound to this repository")]
+    Create {
+        #[arg(help = "Document identifier", value_parser = crate::parse_text)]
+        document: String,
+    },
     #[command(about = "Publish, push, fetch and merge a team document")]
     Sync {
         #[arg(help = "Document identifier", value_parser = crate::parse_text)]
@@ -59,6 +66,18 @@ pub enum TeamDocumentCommand {
 
 pub async fn run(command: TeamDocumentCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        TeamDocumentCommand::Create { document } => {
+            let store = store::open_peer_sql_store(&crate::data_dir::app_data_dir()?)?;
+            let vault = gitvane_core::team_document_endpoint::local_key_vault();
+            let created = workspace_runtime::team_identity::create_graph_document(
+                &store,
+                &vault,
+                &target.local()?.admission()?,
+                &document,
+            )?;
+            let text = format!("{CREATE_COMPLETE} {document}: {}", created.id);
+            Ok(Output::new(CREATE_COMMAND, &created, text)?)
+        }
         TeamDocumentCommand::Sync { document, remote } => {
             let request = TeamDocumentSyncRequest { remote_name: remote, document };
             let (outcome, warning) = target.local()?.team_document_sync(request).await?;

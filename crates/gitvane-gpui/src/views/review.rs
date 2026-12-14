@@ -42,11 +42,11 @@ use crate::model::{
     OwnershipGapsModel, PreviewRuntimeState, ProviderReviewModel, PullRequestBarAction,
     PullRequestBarEffect, PullRequestBarState, PullRequestBarView, PullRequestCommand,
     RangeGesture, RangeSource, Rect, ReviewDrafts, ReviewGroups, ReviewIntent, ReviewMode,
-    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, ReviewerPool, SplitDrag,
-    SplitLayout, SplitSide, StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind,
-    ThreadWrite, WriteKey, canvas_centre, failure_detail, files_failure_reportable, is_browsable,
-    node_file, ownership_window_start, patch_download_name, prepare_files, read_files, refused,
-    replay_held, split_status_diagnostics, sync_outcome, thread_slot,
+    ReviewSideTab, ReviewStackNav, ReviewTarget, ReviewVerdict, SplitDrag, SplitLayout, SplitSide,
+    StatusEffect, SubmitRoute, ThreadCompose, ThreadComposeKind, ThreadWrite, WriteKey,
+    canvas_centre, failure_detail, files_failure_reportable, is_browsable, node_file,
+    ownership_window_start, patch_download_name, prepare_files, read_files, refused, replay_held,
+    split_status_diagnostics, sync_outcome, thread_slot,
 };
 use crate::model::{
     CardHunk, CardNote, CardRows, CardThread, CommentPrompt, GroupFile, ReviewAvailability,

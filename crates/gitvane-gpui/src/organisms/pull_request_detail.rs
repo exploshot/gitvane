@@ -5,8 +5,8 @@ use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
-    action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, markdown_text,
-    meta_text, muted_text, press, press_if, surface, text_input,
+    action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, meta_text,
+    muted_text, press, press_if, surface, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -301,9 +301,15 @@ fn sections(
             .clone()
             .map(|designation| section(copy::REPO_PR_SECTION_STACK, body_text(designation))),
         detail.description.clone().map(|text| {
+            let images = crate::description_images::DescriptionImages::new(
+                &row.connection_id,
+                &row.repository_remote_id,
+                &row.repository,
+                row.head.as_ref().map(|head| (head.branch.as_str(), head.oid.as_str())),
+            );
             section(
                 copy::REPO_PR_SECTION_DESCRIPTION,
-                div().type_primary().child(markdown_text(REPO_PR_DESCRIPTION_ID, text)),
+                div().type_primary().child(images.wrap(REPO_PR_DESCRIPTION_ID, text)),
             )
         }),
     ]

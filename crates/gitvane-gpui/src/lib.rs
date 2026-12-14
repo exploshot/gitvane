@@ -2,6 +2,7 @@ pub mod agent_run_backend;
 pub mod atoms;
 pub mod avatar_images;
 pub mod copy;
+pub mod description_images;
 pub mod element_ids;
 pub mod flow_backend;
 pub mod instrumentation;

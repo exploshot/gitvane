@@ -39,6 +39,7 @@ futures-util = "=0.3.34"
 base64 = "=0.22.1"
 subtle = "=2.6.1"
 url = "=2.5.8"
+percent-encoding = "=2.3.2"
 openssl = "=0.10.81"
 notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }

@@ -179,9 +179,7 @@ pub const JIRA_APPLY_TRANSITION: &str = "Transition";
 
 pub const TRIAGE_VIEW: &str = "Next view";
 pub const TRIAGE_SYNC: &str = "Save & sync";
-pub const TRIAGE_LOADING: &str = "Syncing Jira…";
 pub const TRIAGE_FAILED: &str = "Jira operation failed";
-pub const TRIAGE_STALE: &str = "Sync failed · showing local data";
 pub const TRIAGE_JQL: &str = "JQL · project = PROJ ORDER BY updated DESC";
 pub const TRIAGE_SEARCH: &str = "Search local tickets";
 pub const TRIAGE_ASSIGN: &str = "Assign · me, account ID or unassign";
@@ -253,6 +251,8 @@ pub const JIRA_QUEUE_EMPTY: &str = "No pending changes";
 pub const JIRA_QUEUE_ENTRY_FAILED: &str = "A queued Jira change needs attention";
 pub const JOB_UPDATING_JIRA_OUTBOX: &str = "Updating Jira outbox";
 pub const JOB_SYNCING_JIRA: &str = "Syncing Jira";
+pub const JOB_LOADING_JIRA_TRIAGE: &str = "Loading Jira triage";
+pub const JOB_OPENING_JIRA_TRIAGE: &str = "Opening Jira triage";
 pub const JOB_LOADING_JIRA_LINKS: &str = "Loading Jira issue links";
 pub const JIRA_QUEUE_FAILED: &str = "Could not update the Jira outbox";
 pub const JIRA_QUEUE_UNCERTAIN: &str = "Delivery unknown. Check Jira before retrying.";

@@ -73,7 +73,6 @@ pub(super) struct Triage {
     syncing: bool,
     view_revision: u64,
     revision: u64,
-    stale: bool,
     scroll: ScrollHandle,
 }
 
@@ -111,20 +110,25 @@ impl RepositoryView {
         self.triage.busy = true;
         self.triage.focus_pending = true;
         let generation = self.triage.generation;
-        self.spawn_tracked(None, self.runtime.triage_connections(), cx, move |view, result, cx| {
-            if generation != view.triage.generation {
-                return;
-            }
-            view.triage.busy = false;
-            match result {
-                Ok(connections) => {
-                    view.triage.connections = connections;
-                    view.run_triage(TriageAction::Load, cx);
+        self.spawn_tracked(
+            copy::JOB_OPENING_JIRA_TRIAGE,
+            self.runtime.triage_connections(),
+            cx,
+            move |view, result, cx| {
+                if generation != view.triage.generation {
+                    return;
                 }
-                Err(error) => view.report_read_error(copy::TRIAGE_FAILED, &error, cx),
-            }
-            cx.notify();
-        });
+                view.triage.busy = false;
+                match result {
+                    Ok(connections) => {
+                        view.triage.connections = connections;
+                        view.run_triage(TriageAction::Load, cx);
+                    }
+                    Err(error) => view.report_read_error(copy::TRIAGE_FAILED, &error, cx),
+                }
+                cx.notify();
+            },
+        );
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(INTERVAL).await;
@@ -176,8 +180,13 @@ impl RepositoryView {
         let revision = self.triage.revision;
         let current_view = self.triage.view_revision;
         let generation = self.triage.generation;
+        let label = match action {
+            TriageAction::Sync(_) | TriageAction::SetLimit { .. } => Some(copy::JOB_SYNCING_JIRA),
+            TriageAction::Load => Some(copy::JOB_LOADING_JIRA_TRIAGE),
+            TriageAction::Mark { .. } => None,
+        };
         let work = self.runtime.triage(connection, action.clone());
-        self.spawn_tracked(None, work, cx, move |view, result, cx| {
+        self.spawn_tracked(label, work, cx, move |view, result, cx| {
             if generation != view.triage.generation {
                 return;
             }
@@ -201,7 +210,6 @@ impl RepositoryView {
             let mut snapshots = match result {
                 Ok(values) => values,
                 Err(error) => {
-                    state.stale |= syncing;
                     if syncing && view.triage.refresh_pending {
                         view.refresh_triage(cx);
                     }
@@ -226,7 +234,6 @@ impl RepositoryView {
                     }
                 }
                 TriageAction::Sync(jql) | TriageAction::SetLimit { jql, .. } => {
-                    state.stale = false;
                     if let Some(mut snapshot) = snapshots.pop() {
                         if revision != state.revision
                             && let Some(previous) = inbox.views.iter().find(|v| v.jql == jql)
@@ -331,21 +338,32 @@ impl RepositoryView {
                     let key = issue.issue_id.clone();
                     let work = self.runtime.triage_transitions(connection, key.clone());
                     self.focus_search(TRIAGE_INPUT_ID, cx);
-                    self.spawn_tracked(None, work, cx, move |view, result, cx| {
-                        if generation != view.triage.generation
-                            || view.triage.editor != Some(Editor::Status)
-                            || view.triage.inbox.current().is_none_or(|issue| issue.issue_id != key)
-                        {
-                            return;
-                        }
-                        match result {
-                            Ok(choices) => view.triage.transitions = choices,
-                            Err(error) => {
-                                view.report_read_error(copy::JIRA_TRANSITIONS_FAILED, &error, cx)
+                    self.spawn_tracked(
+                        copy::JOB_LOADING_JIRA_TRANSITIONS,
+                        work,
+                        cx,
+                        move |view, result, cx| {
+                            if generation != view.triage.generation
+                                || view.triage.editor != Some(Editor::Status)
+                                || view
+                                    .triage
+                                    .inbox
+                                    .current()
+                                    .is_none_or(|issue| issue.issue_id != key)
+                            {
+                                return;
                             }
-                        }
-                        cx.notify();
-                    });
+                            match result {
+                                Ok(choices) => view.triage.transitions = choices,
+                                Err(error) => view.report_read_error(
+                                    copy::JIRA_TRANSITIONS_FAILED,
+                                    &error,
+                                    cx,
+                                ),
+                            }
+                            cx.notify();
+                        },
+                    );
                     return;
                 }
                 String::new()
@@ -487,7 +505,6 @@ impl RepositoryView {
             }
             "v" if !state.busy && inbox.views.len() > 1 => {
                 state.view_revision = state.view_revision.wrapping_add(1);
-                state.stale = false;
                 inbox.views.rotate_left(1);
                 inbox.query.clear();
                 inbox.activate(None);
@@ -495,7 +512,6 @@ impl RepositoryView {
             }
             "t" if !state.busy && !state.queue_busy && state.connections.len() > 1 => {
                 state.view_revision = state.view_revision.wrapping_add(1);
-                state.stale = false;
                 state.connections.rotate_left(1);
                 state.inbox = Inbox::default();
                 state.queue_open = false;
@@ -657,12 +673,6 @@ impl RepositoryView {
                 }));
             }
         }
-        if state.syncing && inbox.views.is_empty() {
-            panel = panel.child(muted_text(copy::TRIAGE_LOADING));
-        }
-        if state.stale && inbox.views.is_empty() {
-            panel = panel.child(muted_text(copy::TRIAGE_STALE));
-        }
         let mut body = h_flex()
             .flex_1()
             .min_h_0()
@@ -809,29 +819,15 @@ impl RepositoryView {
                 ),
             );
         }
-        let status = if state.syncing {
-            copy::TRIAGE_LOADING
-        } else if state.stale {
-            copy::TRIAGE_STALE
-        } else if state.queue_busy {
-            copy::JIRA_QUEUE_BUSY
-        } else {
-            ""
-        };
         let age = relative_short(view.synced_at / MILLIS, epoch_seconds(SystemTime::now()));
         panel
             .child(limits.child(muted_text(format!("{}    {}", view.jql, inbox.query))))
             .child(body)
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(muted_text(copy::triage_progress(
-                        inbox.reviewed_count,
-                        view.issues.len(),
-                        age,
-                    )))
-                    .child(muted_text(status).truncate()),
-            )
+            .child(h_flex().gap_2().child(muted_text(copy::triage_progress(
+                inbox.reviewed_count,
+                view.issues.len(),
+                age,
+            ))))
             .child(muted_text(copy::TRIAGE_KEYS))
     }
 }
@@ -948,7 +944,7 @@ impl RepositoryView {
         self.triage.links_revision = self.triage.links_revision.wrapping_add(1);
         let revision = self.triage.links_revision;
         let generation = self.triage.generation;
-        self.spawn_tracked(None, work, cx, move |view, result, cx| {
+        self.spawn_tracked(copy::JOB_LOADING_JIRA_LINKS, work, cx, move |view, result, cx| {
             if generation != view.triage.generation || revision != view.triage.links_revision {
                 return;
             }

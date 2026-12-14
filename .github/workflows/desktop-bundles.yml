@@ -37,18 +37,14 @@ jobs:
       matrix:
         include:
           - target: linux
-            engine: tcp://192.0.2.147:1234
             engine_group: ngg-remote-dagger-engine
           - target: macos
-            engine: tcp://internal-host.example:1235
             engine_group: ngg-macbook-dagger-engine
     concurrency:
       group: ${{ matrix.engine_group }}
       cancel-in-progress: false
       queue: max
     timeout-minutes: 180
-    env:
-      TAILNET_ENGINE: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -70,7 +66,7 @@ jobs:
         if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback" --engine "$TAILNET_ENGINE"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-bundle-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback"
 
       - name: Install Dagger
         run: |

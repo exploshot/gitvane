@@ -56,7 +56,7 @@ jobs:
         if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}-fallback" --engine "tcp://internal-host.example:1235"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-verify-${{ github.run_id }}-${{ github.run_attempt }}-fallback"
 
       - name: Load Dagger Cloud token
         uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8

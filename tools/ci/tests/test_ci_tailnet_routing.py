@@ -13,10 +13,7 @@ TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
 TAILNET_ACTION = 'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c'
 FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"
 HTTP_PROXY = "${{ steps.tailnet_join.outcome == 'failure' && 'http://127.0.0.1:1055' || '' }}"
-ENGINE_GROUPS = {
-    'tcp://192.0.2.147:1234': 'ngg-remote-dagger-engine',
-    'tcp://internal-host.example:1235': 'ngg-macbook-dagger-engine',
-}
+ENGINE_GROUPS = {'ngg-remote-dagger-engine', 'ngg-macbook-dagger-engine'}
 
 
 class CiTailnetRoutingTests(unittest.TestCase):
@@ -74,14 +71,12 @@ class CiTailnetRoutingTests(unittest.TestCase):
         self.assertEqual(len(hostnames), EXPECTED_JOBS)
         self.assertEqual(len(set(hostnames)), len(hostnames))
 
-    def test_engine_addresses_use_direct_route_or_userspace_bridge(self):
-        verify = self.workflows['verify.yml']['jobs']['verify']
-        verify_join = verify['steps'][2]
-        self.assertIn('--engine "tcp://internal-host.example:1235"',
-                      verify_join['run'])
-        guest = self.workflows['guest-image.yml']['jobs']['guest-image']
-        self.assertIn('--engine "$TAILNET_ENGINE"', guest['steps'][2]['run'])
-        self.assertEqual(guest['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')
+    def test_leased_jobs_use_lease_proxy_not_fixed_engine(self):
+        for path, name, job in self.jobs():
+            with self.subTest(path=path, job=name):
+                fallback = job['steps'][2]
+                self.assertNotIn('--engine', fallback['run'])
+                self.assertNotIn('TAILNET_ENGINE', job.get('env', {}))
 
     def test_registry_steps_use_proxy_when_action_fails(self):
         names = {
@@ -135,10 +130,9 @@ class CiTailnetRoutingTests(unittest.TestCase):
         entries = guest['strategy']['matrix']['include']
         self.assertEqual(len(entries), len(ENGINE_GROUPS))
         self.assertGreater(len(entries), 0)
-        self.assertEqual({entry['engine']: entry['engine_group'] for entry in entries},
-                         ENGINE_GROUPS)
+        self.assertEqual({entry['engine_group'] for entry in entries}, ENGINE_GROUPS)
         verify = self.workflows['verify.yml']['jobs']['verify']
-        self.assertIn(verify['concurrency']['group'], ENGINE_GROUPS.values())
+        self.assertIn(verify['concurrency']['group'], ENGINE_GROUPS)
 
 
 if __name__ == '__main__':

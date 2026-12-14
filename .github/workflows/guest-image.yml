@@ -83,11 +83,9 @@ jobs:
       matrix:
         include:
           - arch: x86_64-linux
-            engine: tcp://192.0.2.147:1234
             engine_group: ngg-remote-dagger-engine
             output: x86_64_pins
           - arch: aarch64-linux
-            engine: tcp://internal-host.example:1235
             engine_group: ngg-macbook-dagger-engine
             output: aarch64_pins
     runs-on: [arc-next-git-gui]
@@ -100,7 +98,6 @@ jobs:
       x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
       aarch64_pins: ${{ steps.registry.outputs.aarch64_pins }}
     env:
-      TAILNET_ENGINE: ${{ matrix.engine }}
       DAGGER_VERSION: 0.21.12
       DAGGER_SHA256_LINUX_AMD64: 1c8a2949b461c488506e5e668d6e3a0ff3b90ad588fb151f9a8fe77845bc9d7f
       DAGGER_DOWNLOAD_RETRIES: 3
@@ -127,7 +124,7 @@ jobs:
         if: steps.tailnet_join.outcome == 'failure'
         env:
           TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
-        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback" --engine "$TAILNET_ENGINE"
+        run: python3 tools/ci/tailnet_ci.py start --hostname "gha-ngg-guest-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}-fallback"
 
       - name: Install Dagger
         run: |

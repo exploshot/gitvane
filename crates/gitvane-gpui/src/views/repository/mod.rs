@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -229,7 +229,7 @@ struct ScrollAnchor {
 
 struct HistoryScopes {
     rows: Entity<ScopedView<RepositoryView>>,
-    sidebar: Option<Entity<HistorySidebar>>,
+    sidebar: OnceCell<Entity<HistorySidebar>>,
     detail: Entity<ScopedView<RepositoryView>>,
 }
 
@@ -241,7 +241,7 @@ impl HistoryScopes {
     ) -> Self {
         Self {
             rows: ScopedView::new(parent, messages, RepositoryView::history_rows, cx),
-            sidebar: None,
+            sidebar: OnceCell::new(),
             detail: ScopedView::new(parent, messages, RepositoryView::history_detail, cx),
         }
     }
@@ -637,7 +637,6 @@ impl RepositoryView {
             workers: workers::WorkersState::new(),
             _watching: None,
         };
-        cx.observe(&cx.entity(), |this, _, cx| this.push_history_sidebar(cx)).detach();
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
         view.finish_stack_jobs_on_release(cx);
@@ -5377,9 +5376,7 @@ impl RepositoryView {
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         let sidebar = self
-            .history_scopes
-            .sidebar
-            .clone()
+            .history_sidebar(cx)
             .map(|sidebar| sidebar.cached(Self::pane_style(self.sidebar.rendered_width())));
         let detail = self
             .history_scopes

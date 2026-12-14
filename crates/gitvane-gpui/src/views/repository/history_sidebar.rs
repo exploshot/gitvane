@@ -53,21 +53,21 @@ pub(super) struct SidebarProps {
     pub can_fetch: bool,
     pub cursor: Option<SidebarTarget>,
     pub focus: FocusHandle,
-    pub filter: Option<Entity<InputState>>,
+    pub filter: Entity<InputState>,
     pub can_drop: BranchDropValidator,
 }
 
 pub(super) struct HistorySidebar {
-    props: Rc<SidebarProps>,
+    props: SidebarProps,
 }
 
 impl HistorySidebar {
     pub(super) fn new(props: SidebarProps) -> Self {
-        Self { props: Rc::new(props) }
+        Self { props }
     }
 
     pub(super) fn show(&mut self, props: SidebarProps, cx: &mut Context<Self>) {
-        self.props = Rc::new(props);
+        self.props = props;
         cx.notify();
     }
 }
@@ -85,10 +85,7 @@ impl Render for HistorySidebar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let props = &self.props;
         let entity = cx.entity();
-        let field = match &props.filter {
-            Some(state) => input_field(state).debug_selector(|| SIDEBAR_FILTER_ID.to_owned()),
-            None => div(),
-        };
+        let field = input_field(&props.filter).debug_selector(|| SIDEBAR_FILTER_ID.to_owned());
         let filter = div()
             .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
             .child(field)

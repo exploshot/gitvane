@@ -5,14 +5,14 @@ use gpui_component::input::InputState;
 
 use crate::atoms::{
     ButtonKind, ClickHandler, action_click, button, input_field, muted_text, press_if,
-    secondary_button,
+    scrollbar_frame, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID, PR_HEADER_SORT_ID,
-    PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID,
-    PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id, pull_request_filter_id,
-    pull_request_sort_option_id,
+    PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_CONTENT_ID, PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID,
+    PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
+    pull_request_filter_id, pull_request_sort_option_id,
 };
 use crate::model::{
     PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
@@ -323,17 +323,11 @@ pub fn pull_request_centre(
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
     Some(match multiplan_body {
-        Some(multiplan) => frame.child(
-            div()
-                .id(PR_MULTIPLAN_SCROLL_ID)
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(programme_scroll)
-                .child(multiplan),
-        ),
+        Some(multiplan) => frame.child(scrollbar_frame(
+            PR_MULTIPLAN_SCROLL_ID,
+            programme_scroll,
+            div().id(PR_MULTIPLAN_CONTENT_ID).flex().flex_col().child(multiplan),
+        )),
         None => frame
             .child(header(
                 card,

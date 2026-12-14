@@ -288,6 +288,7 @@ pub const SCROLLBAR_OVERLAY_SELECTOR: &str = "scrollbar-overlay";
 pub const PR_BROWSER_ID: &str = "pull-request-browser";
 pub const PR_SEARCH_ID: &str = "pull-request-search";
 pub const PR_SAVED_SCROLL_ID: &str = "pull-request-saved-scroll";
+pub const PR_MULTIPLAN_CONTENT_ID: &str = "pull-request-multiplan-content";
 pub const PR_MULTIPLAN_SCROLL_ID: &str = "pull-request-multiplan-scroll";
 pub const PR_DETAIL_SPLIT_HANDLE_ID: &str = "pull-request-detail-split-handle";
 pub const PR_NAV_SPLIT_HANDLE_ID: &str = "pull-request-nav-split-handle";

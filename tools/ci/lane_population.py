@@ -230,7 +230,9 @@ CONSOLIDATED_TESTS = {
     'gitvane-cli': ('gitvane_cli_integration', 1563),
 }
 AARCH64_MACHINES = ('aarch64', 'arm64')
-AARCH64_LINUX_CONSOLIDATED_TESTS = {('agents', 'agents_integration'): 585}
+AARCH64_LINUX_CONSOLIDATED_TESTS = {
+    ('agents', 'agents_integration', None, None): 585,
+}
 MACOS_CONSOLIDATED_TESTS = {'agents': 606, 'git-engine': 2492, 'shared-types': 524, 'workspace-runtime': 1882, 'gitvane-cli': 1563}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1905}
 ADDITIONAL_TESTS = (

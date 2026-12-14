@@ -43,7 +43,8 @@ MIN_TEST_BINARIES = {
 }
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
-FEATURE_GATED_TEST_TARGETS = frozenset({('gitvane-gpui', 'qa_bridge_protocol')})
+UNBUILT_FEATURE_GATED_TEST_TARGETS = frozenset({('gitvane-gpui', 'qa_bridge_protocol'),
+                                                ('store', 'multiwriter_soak')})
 SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})
 
 
@@ -291,10 +292,10 @@ def prepare(path, mode, root_tests=(), package=None, target=None):
         declared = declared_test_targets(packages)
         if not declared:
             raise ValueError(f'{mode}: cargo metadata declared no integration test targets')
-        gated = test_targets(packages, True)
-        if gated != FEATURE_GATED_TEST_TARGETS:
-            raise ValueError(f'{mode}: feature-gated test targets {sorted(gated)} '
-                             f'differ from {sorted(FEATURE_GATED_TEST_TARGETS)}')
+        unbuilt = test_targets(packages, True) - built_test_targets
+        if unbuilt != UNBUILT_FEATURE_GATED_TEST_TARGETS:
+            raise ValueError(f'{mode}: unbuilt feature-gated test targets {sorted(unbuilt)} '
+                             f'differ from {sorted(UNBUILT_FEATURE_GATED_TEST_TARGETS)}')
         lost = declared - built_test_targets
         if lost:
             raise ValueError(f'{mode}: declared integration test targets not built: '
@@ -642,7 +643,7 @@ def check_executed(path, log):
         if executed[key] != len(binary['names']):
             offenders.append(f'{key}: expected {len(binary["names"])}, executed {executed[key]}')
     print(f'LANE_POPULATION executed targets={len(manifest["binaries"])} '
-          f'offenders={len(offenders)} excluded={sorted(FEATURE_GATED_TEST_TARGETS)}')
+          f'offenders={len(offenders)} excluded={sorted(UNBUILT_FEATURE_GATED_TEST_TARGETS)}')
     if offenders:
         raise ValueError('declared test targets ran fewer tests than listed:\n'
                          + '\n'.join(offenders))

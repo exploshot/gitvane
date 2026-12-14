@@ -159,12 +159,16 @@ pub fn revert_change(
 pub fn edit_existing_document_edge(
     store: &SqlStore,
     vault: &dyn KeyVault,
+    repository: &str,
     document: &str,
     from: &str,
     to: &str,
     agent: Option<String>,
     edit: EdgeEdit,
 ) -> Result<ChangeSummary> {
+    if store::team_document_repository(store, document)?.as_deref() != Some(repository) {
+        return Err(rejected(TeamDocumentRejection::OutsideRunScope));
+    }
     let (graph, head) = load_log(store, document)?;
     if graph.changes().next().is_none() {
         return Err(rejected(TeamDocumentRejection::UnknownDocument));

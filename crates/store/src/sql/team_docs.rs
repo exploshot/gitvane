@@ -2,8 +2,8 @@ use shared_errors::{Error, Result, TeamDocumentRejection};
 use std::collections::BTreeMap;
 
 use crate::engine::{
-    RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES,
-    WriteSet,
+    RecordKey, RecordVersion, Snapshot, TEAM_CHANGE_LOG, TEAM_DOCUMENT_BINDINGS,
+    TEAM_PEER_ADDRESSES, TEAM_TRUSTED_DEVICES, WriteSet,
 };
 use crate::sql::worker::SqlStore;
 
@@ -207,4 +207,26 @@ pub fn read_team_log(store: &SqlStore, document: &str) -> Result<TeamLogRead> {
         head: head_in(&snapshot, document)?,
         changes: changes_in(&snapshot, document)?,
     })
+}
+
+pub fn bind_team_document(store: &SqlStore, document: &str, repository: &str) -> Result<()> {
+    identifier(document)?;
+    identifier(repository)?;
+    let key = RecordKey::new().text(document);
+    store.durable().commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if snapshot.get(&TEAM_DOCUMENT_BINDINGS, &key)?.is_none() {
+            writes.put(&TEAM_DOCUMENT_BINDINGS, &key, &repository.to_owned())?;
+        }
+        Ok((writes, ()))
+    })
+}
+
+pub fn team_document_repository(store: &SqlStore, document: &str) -> Result<Option<String>> {
+    identifier(document)?;
+    Ok(store
+        .durable()
+        .snapshot()?
+        .get(&TEAM_DOCUMENT_BINDINGS, &RecordKey::new().text(document))?
+        .map(|record| record.value))
 }

@@ -92,4 +92,6 @@ pub enum TeamDocumentRejection {
     RemoteNameTooLong,
     #[error("team thread line starts at 1")]
     ThreadLineZero,
+    #[error("team document is not bound to the run repository")]
+    OutsideRunScope,
 }

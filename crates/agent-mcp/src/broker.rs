@@ -169,6 +169,7 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
             TeamDocumentEdgeEdit::Link => EdgeEdit::Link,
             TeamDocumentEdgeEdit::Unlink => EdgeEdit::Unlink,
         };
+        let repository = self.tooling.context(grant.run_id()).await?.repository_identity;
         let store = Arc::clone(&editor.store);
         let vault = Arc::clone(&editor.vault);
         let request = request.clone();
@@ -177,6 +178,7 @@ impl<S: ToolingSource> ToolReadSource for WorkspaceToolReadSource<S> {
             edit_existing_document_edge(
                 &store,
                 vault.as_ref(),
+                &repository,
                 request.document.as_str(),
                 request.from.as_str(),
                 request.to.as_str(),

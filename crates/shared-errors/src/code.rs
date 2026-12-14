@@ -422,6 +422,7 @@ define_error_codes! {
     Error::TeamDocument { reason: TeamDocumentRejection::EmptyThreadBody } => "team_document_empty_thread_body", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::RemoteNameTooLong } => "team_document_remote_name_too_long", InvalidInput,
     Error::TeamDocument { reason: TeamDocumentRejection::ThreadLineZero } => "team_document_thread_line_zero", InvalidInput,
+    Error::TeamDocument { reason: TeamDocumentRejection::OutsideRunScope } => "team_document_outside_run_scope", Refused,
     Error::HistoryPurgeRefused { .. } => "history_purge_refused", Refused,
     Error::HistoryPurgeRefMoved { .. } => "history_purge_ref_moved", Conflict,
     Error::HistoryPurgePlanChanged => "history_purge_plan_changed", Conflict,

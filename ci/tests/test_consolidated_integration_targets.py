@@ -20,6 +20,7 @@ EXPECTED_MODULES = {
     'crates/workspace-runtime': ('workspace-runtime', 133),
     'crates/cli': ('cli', 101),
 }
+STANDALONE_TARGETS = {'crates/store': {'owned_remote_data'}}
 MIN_CONSOLIDATED_CRATES = 7
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
@@ -152,15 +153,20 @@ class ConsolidatedIntegrationTargets(unittest.TestCase):
                 self.assertEqual(len(sources), expected)
                 self.assertRegex(manifest, r'(?m)^autotests = false$')
                 self.assertIn(f'path = "tests/{directory}/main.rs"', manifest)
-                ungated = [target for target in tomllib.loads(manifest).get('test', []) if 'required-features' not in target]
-                self.assertEqual(len(ungated), 1)
+                standalone = STANDALONE_TARGETS.get(crate, set())
+                declared = tomllib.loads(manifest).get('test', [])
+                ungated = [target for target in declared if 'required-features' not in target]
+                self.assertEqual(len(ungated), 1 + len(standalone))
+                self.assertEqual(
+                    {Path(target['path']).stem for target in ungated if target['path'] != f'tests/{directory}/main.rs'},
+                    standalone)
                 visited = set()
                 names = repin.source_tests(tests / directory / 'main.rs', visited=visited)
                 self.assertGreater(len(names), 0)
                 modules = [path.stem for path, _ in visited if path.parent == tests.resolve()]
-                self.assertEqual(len(modules) + len(gated), expected)
+                self.assertEqual(len(modules) + len(gated) + len(standalone), expected)
                 self.assertEqual(len(set(modules)), len(modules))
-                self.assertEqual(set(modules) | gated, sources)
+                self.assertEqual(set(modules) | gated | standalone, sources)
 
     def test_account_pool_acceptance_is_in_the_agents_lane(self):
         manifest = tomllib.loads((ROOT / 'crates/agents/Cargo.toml').read_text())

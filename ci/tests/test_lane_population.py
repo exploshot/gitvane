@@ -764,7 +764,7 @@ class LaneWiring(unittest.TestCase):
         body = self.lane('repositoryLeaseTests')
         self.assertEqual(body.count('.withExec('), 1)
         self.assertIn("SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'", body)
-        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs)', body)
+        self.assertIn('this.runPreparedTestShards(prepared, LEASE_TEST_MANIFEST, RUST_TEST_SHARDS, jobs, timeoutMs)', body)
         self.assertIn('const count = Math.min(requestedCount, inventory.selectedBinaries)', self.text)
         self.assertNotIn('LEASE_TEST_SHARDS', self.text)
         self.assertIn(".withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', LEASE_TEST_MANIFEST, 'lease'])", self.text)
@@ -783,13 +783,13 @@ class LaneWiring(unittest.TestCase):
         self.assertIn('const workspaceRust = (): Container => tests', body)
         self.assertIn("? rust.withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--doc'", body)
         self.assertEqual(runners.get('rust'),
-                         'verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true })')
+                         'verifyLanes(rustSubLanes, { maxConcurrent: rustSubLanes.length, reportAll: true, timeoutMs })')
         self.assertIn('const ciToolTests = (): Promise<string> => this.withLaneRunId(', body)
         self.assertIn("{ name: 'cargo', run: runRust }", body)
         self.assertIn('return verifyLanes([', body)
         self.assertIn("{ name: 'workspace', run: () => workspaceRust().stdout() }", body)
         self.assertIn("{ name: 'acceptance', run: () => acceptance.withEnvVariable", body)
-        self.assertIn('maxConcurrent: 1, reportAll: true', body)
+        self.assertIn('maxConcurrent: 1, reportAll: true, timeoutMs', body)
         for name, expression in runners.items():
             if name == 'rust':
                 continue

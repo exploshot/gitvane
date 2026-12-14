@@ -119,7 +119,9 @@ impl ManagementTab {
             }
             Self::Worktrees | Self::Submodules => return None,
         };
-        Some(ManagementInput { fields, option_label: option, submit_label, submit })
+        let secondary = (self == Self::TeamDocuments)
+            .then_some((copy::TEAM_DOCUMENT_CREATE, ManagementAction::CreateTeamDocument));
+        Some(ManagementInput { fields, option_label: option, submit_label, submit, secondary })
     }
 }
 
@@ -135,6 +137,7 @@ pub const BRANCH_INPUT: ManagementInput = ManagementInput {
     option_label: None,
     submit_label: copy::BRANCH_CREATE,
     submit: ManagementAction::CreateBranch,
+    secondary: None,
 };
 const REMOTE_FIELDS: &[ManagementField] = &[
     field(copy::FIELD_NAME, copy::REMOTE_NAME_PLACEHOLDER),
@@ -164,6 +167,7 @@ pub struct ManagementInput {
     pub option_label: Option<&'static str>,
     pub submit_label: &'static str,
     pub submit: ManagementAction,
+    pub secondary: Option<(&'static str, ManagementAction)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +180,7 @@ pub enum ManagementAction {
     DismissBranchForm,
     AddRemote,
     SyncTeamDocument,
+    CreateTeamDocument,
     RenameRemote(usize),
     RemoveRemote(usize),
     RemoveWorktree(usize),
@@ -384,6 +389,7 @@ pub struct RequestPlan<R> {
 }
 
 pub type TeamDocumentSyncPlan = RequestPlan<TeamDocumentSyncRequest>;
+pub type TeamDocumentCreatePlan = RequestPlan<String>;
 pub type SubtreePushPlan = RequestPlan<SubtreePushRequest>;
 
 #[derive(Debug, Clone)]
@@ -1250,6 +1256,18 @@ impl ManagementModel {
         })
     }
 
+    pub fn create_team_document(&self) -> Result<TeamDocumentCreatePlan, ManagementRefusal> {
+        let document =
+            single_word(&self.drafts[PRIMARY_FIELD]).ok_or(ManagementRefusal::TeamDocumentSpec)?;
+        git_engine::validated_team_document_identifier(document)
+            .map_err(|_| ManagementRefusal::TeamDocumentSpec)?;
+        Ok(RequestPlan {
+            request: document.to_owned(),
+            job: copy::JOB_CREATING_TEAM_DOCUMENT,
+            failure: copy::TEAM_DOCUMENT_CREATE_FAILED,
+        })
+    }
+
     pub fn rename_remote(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
         let remote = self.remotes.get(index).ok_or(ManagementRefusal::RemoteName)?;
         let new_name =
@@ -1338,6 +1356,7 @@ impl ManagementModel {
             | ManagementAction::DismissBranchForm
             | ManagementAction::AddRemote
             | ManagementAction::SyncTeamDocument
+            | ManagementAction::CreateTeamDocument
             | ManagementAction::RenameRemote(_)
             | ManagementAction::RemoveRemote(_)
             | ManagementAction::RemoveWorktree(_)

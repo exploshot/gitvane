@@ -24,6 +24,8 @@ const HTTPS_SCHEME: &str = "https";
 const ATTACHMENT_HOST: &str = "github.com";
 const ATTACHMENT_ROOT: &str = "user-attachments";
 const ATTACHMENT_ASSETS: &str = "assets";
+const ATTACHMENT_ID_SEPARATOR: u8 = b'-';
+const ROOT_PATH: &str = "/";
 const DIRECT_IMAGE_HOSTS: [&str; 2] =
     ["user-images.githubusercontent.com", "private-user-images.githubusercontent.com"];
 const ATTACHMENT_REDIRECT_HOSTS: [&str; 3] = [
@@ -68,12 +70,15 @@ impl AttachmentImage {
             segments.next() == Some(ATTACHMENT_ROOT)
                 && segments.next() == Some(ATTACHMENT_ASSETS)
                 && segments.next().is_some_and(|id| {
-                    !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == ATTACHMENT_ID_SEPARATOR)
                 })
                 && segments.next().is_none()
         } else {
             DIRECT_IMAGE_HOSTS.iter().any(|direct| direct.eq_ignore_ascii_case(host))
-                && url.path().len() > 1
+                && url.path().len() > ROOT_PATH.len()
         };
         (permitted && Self::plain_https(&url)).then_some(Self { url })
     }
@@ -168,13 +173,16 @@ impl GithubAdapter {
                     .await?
             }
         };
-        let _permit =
+        let permit =
             DECODE_PERMITS.acquire().await.map_err(|_| wire::invalid(DECODE_CAPACITY_CLOSED))?;
-        tokio::task::spawn_blocking(move || normalize(&bytes)).await.map_err(|error| {
-            Error::Provider {
-                provider: ProviderKind::GitHub.label().to_owned(),
-                detail: format!("{IMAGE_TASK_FAILED}: {error}"),
-            }
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            normalize(&bytes)
+        })
+        .await
+        .map_err(|error| Error::Provider {
+            provider: ProviderKind::GitHub.label().to_owned(),
+            detail: format!("{IMAGE_TASK_FAILED}: {error}"),
         })?
     }
 

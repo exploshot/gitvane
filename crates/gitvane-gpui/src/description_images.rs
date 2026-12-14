@@ -13,7 +13,7 @@ use gpui::{
     ObjectFit, ParentElement, RenderImage, Resource, SharedString, Styled, Window, anchored,
     deferred, image_cache, img, prelude::*, rgb,
 };
-use tokio::{runtime::Handle, sync::Semaphore};
+use tokio::runtime::Handle;
 
 use crate::{
     atoms::markdown_text,
@@ -27,13 +27,10 @@ use crate::{
 const MAX_DESCRIPTION_IMAGES: usize = 12;
 const VISIBLE_DESCRIPTIONS: usize = 2;
 const MAX_CACHED_IMAGES: usize = MAX_DESCRIPTION_IMAGES * VISIBLE_DESCRIPTIONS;
-const MAX_CONCURRENT_DECODES: usize = 2;
 const CACHE_TTL: Duration = Duration::from_secs(300);
 const REPORTED_SCOPE_LIMIT: usize = 64;
 const REPORTED_DETAIL_LIMIT: usize = 16;
 const MESSAGE_GROUP: &str = "description-image:";
-
-static DECODE_PERMITS: Semaphore = Semaphore::const_new(MAX_CONCURRENT_DECODES);
 
 #[derive(Default)]
 struct Reported {
@@ -318,7 +315,6 @@ impl Asset for Request {
             })
             .await
             .map_err(|error| ImageCacheError::Asset(failure_detail(&error).into()))?;
-            let _permit = DECODE_PERMITS.acquire().await.map_err(|_| unavailable())?;
             Image::from_bytes(ImageFormat::Png, bytes).to_image_data(renderer).map_err(Into::into)
         }
     }

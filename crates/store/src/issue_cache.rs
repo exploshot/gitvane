@@ -197,7 +197,7 @@ impl PageKeys {
 }
 
 pub fn purge(store: &SqlStore, connection_id: &str) -> Result<()> {
-    issue_cache_store::purge_connection(&store.issue_cache()?, connection_id)
+    issue_cache_store::purge_connection(&*store.issue_cache()?, connection_id)
 }
 
 pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Option<T>> {

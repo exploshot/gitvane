@@ -307,7 +307,7 @@ pub async fn sync_window(
                 value: issue_cache_store::encode(issue)?,
             });
         }
-        if !issue_cache_store::replace(&store.issue_cache()?, &keys.scope, &view, entries)? {
+        if !issue_cache_store::replace(&*store.issue_cache()?, &keys.scope, &view, entries)? {
             return Err(Error::JiraResultsTooLarge);
         }
         let progress = store.durable().commit_optimistic(|snapshot| {

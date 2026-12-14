@@ -104,8 +104,11 @@ fn shrink(total: u64, bytes: u64) -> Result<u64> {
         .ok_or_else(|| Error::Validation { reason: BODY_BYTES_UNDERFLOW.to_owned() })
 }
 
-fn stored_body_size<T: SnapshotBody>(snapshot: &Snapshot, key: &RecordKey) -> Result<Option<u64>> {
-    Ok(snapshot.get(&T::KEYSPACE, key)?.map(|record| body_size(key, record.value.len())))
+fn stored_body_size<T: SnapshotBody>(snapshot: &Snapshot, key: &RecordKey) -> Result<u64> {
+    Ok(match snapshot.get(&T::KEYSPACE, key)? {
+        Some(record) => body_size(key, record.value.len()),
+        None => 0,
+    })
 }
 
 fn replaced_bytes<T: SnapshotBody>(snapshot: &Snapshot, prefix: &RecordKey) -> Result<u64> {
@@ -154,7 +157,7 @@ impl SqlStore {
             let mut writes = WriteSet::new();
             let stored = stored_total(snapshot, &record_key)?;
             let mut total = stored.bytes;
-            let mut current: BTreeMap<RecordKey, Option<u64>> = BTreeMap::new();
+            let mut current: BTreeMap<RecordKey, u64> = BTreeMap::new();
             if delta.replace {
                 total = shrink(total, replaced_bytes::<T>(snapshot, &record_key)?)?;
                 writes.delete_prefix(&T::KEYSPACE, &record_key)?;
@@ -163,22 +166,22 @@ impl SqlStore {
                 let body_record_key = body_key(&key, id);
                 let before = match current.get(&body_record_key) {
                     Some(size) => *size,
-                    None if delta.replace => None,
+                    None if delta.replace => 0,
                     None => stored_body_size::<T>(snapshot, &body_record_key)?,
                 };
-                total = shrink(total, before.unwrap_or(0))?;
+                total = shrink(total, before)?;
                 writes.delete(&T::KEYSPACE, &body_record_key)?;
-                current.insert(body_record_key, None);
+                current.insert(body_record_key, 0);
             }
             for (body_record_key, value) in &upserted {
                 let before = match current.get(body_record_key) {
                     Some(size) => *size,
-                    None if delta.replace => None,
+                    None if delta.replace => 0,
                     None => stored_body_size::<T>(snapshot, body_record_key)?,
                 };
                 let after = body_size(body_record_key, value.len());
-                total = grow(shrink(total, before.unwrap_or(0))?, after)?;
-                current.insert(body_record_key.clone(), Some(after));
+                total = grow(shrink(total, before)?, after)?;
+                current.insert(body_record_key.clone(), after);
                 writes.put(&T::KEYSPACE, body_record_key, value)?;
             }
             writes.put_if(

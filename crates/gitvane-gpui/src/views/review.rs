@@ -2358,7 +2358,7 @@ impl ReviewView {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
-                    view.bar.finish();
+                    view.bar.finish(delivered);
                     if delivered {
                         view.refresh(cx);
                     }
@@ -2366,7 +2366,7 @@ impl ReviewView {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish();
+                self.bar.finish(false);
                 self.report(command.failure_summary(), &error, cx);
             }
         }

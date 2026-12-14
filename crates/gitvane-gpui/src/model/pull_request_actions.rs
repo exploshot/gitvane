@@ -69,8 +69,6 @@ impl PullRequestControl {
     }
 }
 
-const REVIEWER_DRAFT_MAX_CHARS: usize = 64;
-
 pub const MERGE_METHODS: [ProviderMergeMethod; 3] =
     [ProviderMergeMethod::Merge, ProviderMergeMethod::Squash, ProviderMergeMethod::Rebase];
 
@@ -224,7 +222,7 @@ pub fn control_block(
                 None
             }
         }),
-        PullRequestControl::Close => {
+        PullRequestControl::Close | PullRequestControl::Reviewers => {
             write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
         }
         PullRequestControl::Reopen => write_block(row, bar).or_else(|| {
@@ -239,9 +237,6 @@ pub fn control_block(
                 None
             }
         }),
-        PullRequestControl::Reviewers => {
-            write_block(row, bar).or_else(|| (!row.is_open()).then_some(copy::PR_ACTION_NOT_OPEN))
-        }
         PullRequestControl::RerunChecks => write_block(row, bar).or_else(|| {
             (!row.detail.failed_checks.is_some_and(|failed| failed > 0))
                 .then_some(copy::PR_ACTION_NO_FAILED_CHECKS)
@@ -285,6 +280,7 @@ pub struct PullRequestBarState {
     merge_method: ProviderMergeMethod,
     pending: Option<PendingWrite>,
     reviewer_draft: String,
+    adding_reviewer: bool,
     busy: bool,
 }
 
@@ -305,8 +301,12 @@ impl PullRequestBarState {
         *self = Self::default();
     }
 
-    pub fn finish(&mut self) {
+    pub fn finish(&mut self, delivered: bool) {
         self.busy = false;
+        if delivered && self.adding_reviewer {
+            self.reviewer_draft.clear();
+        }
+        self.adding_reviewer = false;
     }
 
     pub fn confirmation(&self, row: &PullRequestRowView) -> Option<ManagementConfirmation> {
@@ -372,7 +372,7 @@ impl PullRequestBarState {
                 self.stage(PullRequestControl::Close, PendingWrite::Close, row, &view)
             }
             PullRequestBarAction::EditReviewerDraft(text) => {
-                self.reviewer_draft = text.chars().take(REVIEWER_DRAFT_MAX_CHARS).collect();
+                self.reviewer_draft = text;
                 PullRequestBarEffect::None
             }
             PullRequestBarAction::AddReviewer => {
@@ -389,9 +389,7 @@ impl PullRequestBarState {
                         ProviderPullRequestAction::RequestReviewers { reviewers: vec![login] },
                     ),
                 );
-                if matches!(effect, PullRequestBarEffect::Run(_)) {
-                    self.reviewer_draft.clear();
-                }
+                self.adding_reviewer = matches!(effect, PullRequestBarEffect::Run(_));
                 effect
             }
             PullRequestBarAction::RemoveReviewer(login) => self.run(

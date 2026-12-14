@@ -1004,7 +1004,7 @@ impl RepositoryView {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
-                    view.repository_pull_requests.bar_mut().finish();
+                    view.repository_pull_requests.bar_mut().finish(delivered);
                     if delivered {
                         view.load_repository_pull_requests(true, cx);
                     }
@@ -1012,7 +1012,7 @@ impl RepositoryView {
                 cx,
             ),
             Err(error) => {
-                self.repository_pull_requests.bar_mut().finish();
+                self.repository_pull_requests.bar_mut().finish(false);
                 push_failure(&self.messages, command.failure_summary(), &error, cx);
             }
         }

@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant,
+    ActionHandler, ButtonKind, IconButtonKind, IconName, ScrollRegion, SurfaceVariant, TooltipExt,
     action_click, avatar, badge, caps_title, edit_action, icon_button, label_badge, markdown_text,
     meta_text, muted_text, press, press_if, surface, text_input,
 };
@@ -193,24 +193,27 @@ fn reviewers_section(
                                     .as_ref()
                                     .map(|pill| badge(pill.label.clone(), pill.tone)),
                             )
-                            .when(editable, |actions| {
-                                actions.child(icon_button(
-                                    verdict_id(REPO_PR_REVIEWER_REMOVE_PREFIX, &reviewer.login),
-                                    IconName::Minus,
-                                    copy::PR_ACTION_REMOVE_REVIEWER,
-                                    IconButtonKind::Compact,
-                                    press_if(
-                                        blocked.is_none(),
-                                        action_click(
-                                            on_action,
-                                            RepositoryPullRequestsAction::bar(
-                                                PullRequestBarAction::RemoveReviewer(
-                                                    reviewer.login.clone(),
+                            .when(editable && reviewer.removable, |actions| {
+                                actions.child(
+                                    icon_button(
+                                        verdict_id(REPO_PR_REVIEWER_REMOVE_PREFIX, &reviewer.login),
+                                        IconName::Minus,
+                                        copy::PR_ACTION_REMOVE_REVIEWER,
+                                        IconButtonKind::Compact,
+                                        press_if(
+                                            blocked.is_none(),
+                                            action_click(
+                                                on_action,
+                                                RepositoryPullRequestsAction::bar(
+                                                    PullRequestBarAction::RemoveReviewer(
+                                                        reviewer.login.clone(),
+                                                    ),
                                                 ),
                                             ),
                                         ),
-                                    ),
-                                ))
+                                    )
+                                    .when_some(blocked, |button, reason| button.hint(reason)),
+                                )
                             }),
                     )
             }))

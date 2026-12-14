@@ -739,7 +739,7 @@ impl PullRequestPanel {
                 self.jobs.clone(),
                 self.messages.clone(),
                 |panel: &mut Self, delivered, cx| {
-                    panel.bar.finish();
+                    panel.bar.finish(delivered);
                     if delivered {
                         panel.sweep(cx);
                     }
@@ -747,7 +747,7 @@ impl PullRequestPanel {
                 cx,
             ),
             Err(error) => {
-                self.bar.finish();
+                self.bar.finish(false);
                 self.messages.update(cx, |messages, cx| {
                     messages.push_error(command.failure_summary(), &error, cx)
                 });

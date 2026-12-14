@@ -1564,9 +1564,20 @@ impl GitlabAdapter {
         if reviewers.is_empty() || reviewers.len() > MAX_GITLAB_ACTION_REVIEWERS {
             return Err(Error::Validation { reason: GITLAB_REVIEWERS_INVALID.to_owned() });
         }
+        let assigned_now = wire::list(current, "reviewers")?;
         let mut removed = Vec::with_capacity(reviewers.len());
         for username in reviewers {
-            removed.push(self.resolve_reviewer_id(username).await?);
+            let id = assigned_now
+                .iter()
+                .find(|reviewer| {
+                    wire::text(reviewer, "username").is_ok_and(|name| name == *username)
+                })
+                .map(|reviewer| positive_id(wire::count(reviewer, "id")?, "reviewer id"))
+                .transpose()?
+                .ok_or_else(|| Error::Validation {
+                    reason: GITLAB_REVIEWER_UNRESOLVED.to_owned(),
+                })?;
+            removed.push(id);
         }
         let remaining: Vec<u64> =
             reviewer_ids(current)?.into_iter().filter(|id| !removed.contains(id)).collect();

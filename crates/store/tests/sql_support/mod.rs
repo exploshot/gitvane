@@ -171,10 +171,18 @@ pub fn open_store(directory: &Path) -> SqlStore {
 const ISSUE_CACHE_FILE: &str = "issue-cache.redb";
 
 pub fn open_store_with_issue_cache(directory: &Path) -> SqlStore {
+    open_store_with_cache_handle(directory).0
+}
+
+pub fn open_store_with_cache_handle(
+    directory: &Path,
+) -> (SqlStore, std::sync::Arc<store::StoreHandle>) {
     let store = open_store(directory);
-    let cache = store::open_or_create(&directory.join(ISSUE_CACHE_FILE)).expect("issue cache");
-    store.attach_issue_cache(std::sync::Arc::new(cache)).expect("issue cache attached");
-    store
+    let cache = std::sync::Arc::new(
+        store::open_or_create(&directory.join(ISSUE_CACHE_FILE)).expect("issue cache"),
+    );
+    store.attach_issue_cache(std::sync::Arc::clone(&cache)).expect("issue cache attached");
+    (store, cache)
 }
 
 pub async fn seed_chain(store: &SqlStore, head: &CommitOid) {

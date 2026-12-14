@@ -1,11 +1,10 @@
 use redb::ReadableDatabase;
 use redb::{Database, TableHandle};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::ReleaseAvailability;
 
-use crate::cache_retention::REGISTRY_RELEASE_CACHE_KIND;
+use crate::cache_retention::{REGISTRY_RELEASE_CACHE_KIND, digest_key};
 use crate::error::store_err;
 use crate::schema::REGISTRY_RELEASE_CACHE_TABLE;
 
@@ -19,13 +18,8 @@ struct CachedReleases {
 }
 
 fn cache_key(parts: &[&str]) -> Vec<u8> {
-    let mut digest = Sha256::new();
-    digest.update(CACHE_FORMAT_VERSION.to_le_bytes());
-    for part in parts {
-        digest.update((part.len() as u64).to_le_bytes());
-        digest.update(part.as_bytes());
-    }
-    digest.finalize().to_vec()
+    let parts: Vec<&[u8]> = parts.iter().map(|part| part.as_bytes()).collect();
+    digest_key(CACHE_FORMAT_VERSION, &parts)
 }
 
 pub fn get_registry_release_cache(

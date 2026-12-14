@@ -1,7 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
-use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::de::DeserializeOwned;
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
 use shared_types::{TrackerConnection, TrackerIssueListOutcome};
@@ -9,15 +9,15 @@ use shared_types::{TrackerConnection, TrackerIssueListOutcome};
 use crate::durable_engine::DurableEngine;
 use crate::engine::{ISSUE_MARKS, RecordKey, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::issue_cache_store::{self, Entry, cache_key};
+use crate::issue_cache_store::{self, Entry, cache_key, scope};
 use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "issue_cache";
 const SUBJECT: &str = "issue_cache_v1";
-const SCOPE_SEPARATOR: u8 = 0;
+const OVERSIZED: &str = "issue page exceeds the cache budget";
 const INVALID: &str = "issue page does not match cache scope";
 const STALE: &str = "issue tracker connection changed";
-const TRACKER: &str = "tracker";
+const TRACKER: &str = issue_cache_store::TRACKER_SCOPE;
 const FORGE: &str = "forge";
 
 #[derive(Debug, Clone)]
@@ -144,16 +144,10 @@ impl CacheKey {
     }
 
     fn cache_scope(&self) -> Vec<u8> {
-        let (kind, parts): (&str, [&str; 2]) = match self {
-            Self::Tracker { connection, .. } => (TRACKER, [&connection.connection_id, ""]),
-            Self::Forge { account, remote_id, .. } => (FORGE, [account, remote_id]),
-        };
-        let mut scope = kind.as_bytes().to_vec();
-        for part in parts {
-            scope.push(SCOPE_SEPARATOR);
-            scope.extend_from_slice(part.as_bytes());
+        match self {
+            Self::Tracker { connection, .. } => scope(&[TRACKER, &connection.connection_id]),
+            Self::Forge { account, remote_id, .. } => scope(&[FORGE, account, remote_id]),
         }
-        scope
     }
 
     async fn access<T: Send + 'static>(
@@ -179,7 +173,7 @@ impl CacheKey {
                         (prefix.u32(u32::from(state == ProviderIssueState::Closed)), cursor)
                     }
                 };
-                let keys = PageKeys { scope, query: query.as_bytes().to_vec(), version_bytes };
+                let keys = PageKeys { scope, query: cache_key(&[query.as_bytes()]), version_bytes };
                 work(&cache, keys, cursor)
             })
             .await
@@ -195,40 +189,18 @@ struct PageKeys {
 impl PageKeys {
     fn key(&self, cursor: Option<&str>) -> Vec<u8> {
         let cursor_bytes = cursor.map_or(&[][..], str::as_bytes);
-        cache_key(&[&self.query, &self.version_bytes, &[u8::from(cursor.is_some())], cursor_bytes])
-    }
-
-    fn chain(&self, cache: &StoreHandle, first: Option<&str>) -> Result<Vec<Vec<u8>>> {
-        let mut keys = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut cursor = first.map(str::to_owned);
-        loop {
-            let key = self.key(cursor.as_deref());
-            if !seen.insert(key.clone()) {
-                return Ok(keys);
-            }
-            let Some(bytes) = issue_cache_store::get(cache, &key)? else {
-                return Ok(keys);
-            };
-            let (next, _): (Option<String>, IgnoredAny) = issue_cache_store::decode(&bytes)?;
-            keys.push(key);
-            match next {
-                Some(token) => cursor = Some(token),
-                None => return Ok(keys),
-            }
-        }
+        let page = cache_key(&[&self.version_bytes, &[u8::from(cursor.is_some())], cursor_bytes]);
+        [self.query.as_slice(), page.as_slice()].concat()
     }
 }
 
 pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Option<T>> {
     let source = key.clone();
     key.access(store, move |cache, keys, cursor| {
-        issue_cache_store::get(cache, &keys.key(cursor.as_deref()))?
+        issue_cache_store::get(cache, keys.key(cursor.as_deref()))?
             .map(|bytes| {
-                let (next, page): (Option<String>, T) = issue_cache_store::decode(&bytes)?;
-                if page.next(&source)? != next {
-                    return Err(invalid());
-                }
+                let page: T = issue_cache_store::decode(&bytes)?;
+                page.next(&source)?;
                 Ok(page)
             })
             .transpose()
@@ -237,32 +209,23 @@ pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Opti
 }
 
 pub async fn save<T: IssuePage>(store: &SqlStore, key: &CacheKey, page: &T) -> Result<()> {
-    let next = page.next(key)?;
-    let value = issue_cache_store::encode(&(&next, page))?;
+    page.next(key)?;
+    let value = issue_cache_store::encode(page)?;
     key.access(store, move |cache, keys, cursor| {
-        if cursor.is_none() {
-            let previous = issue_cache_store::get(cache, &keys.key(None))?
-                .map(|bytes| issue_cache_store::decode::<(Option<String>, IgnoredAny)>(&bytes))
-                .transpose()?;
-            if let Some(previous_next) =
-                previous.map(|(previous_next, _)| previous_next).filter(|current| *current != next)
-            {
-                let tail = keys.chain(cache, previous_next.as_deref())?;
-                issue_cache_store::remove_all(cache, &keys.scope, &tail)?;
-            }
-        }
         let entry = Entry { key: keys.key(cursor.as_deref()), value };
-        issue_cache_store::put_all(cache, &keys.scope, &[entry])
+        match cursor {
+            Some(_) => issue_cache_store::put(cache, &keys.scope, &entry),
+            None => issue_cache_store::replace(cache, &keys.scope, &keys.query, vec![entry])?
+                .then_some(())
+                .ok_or_else(|| store_failure(OPERATION, SUBJECT, OVERSIZED)),
+        }
     })
     .await
 }
 
 pub async fn invalidate(store: &SqlStore, key: &CacheKey) -> Result<()> {
-    key.access(store, |cache, keys, _| {
-        let chain = keys.chain(cache, None)?;
-        issue_cache_store::remove_all(cache, &keys.scope, &chain)
-    })
-    .await
+    key.access(store, |cache, keys, _| issue_cache_store::remove(cache, &keys.scope, &keys.query))
+        .await
 }
 
 pub async fn marks(store: &SqlStore, scope: &MarkScope) -> Result<BTreeMap<String, i64>> {

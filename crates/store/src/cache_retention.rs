@@ -16,7 +16,7 @@ pub(crate) const OWNERSHIP_GAPS_CACHE_KIND: u8 = 2;
 pub(crate) const CI_INSIGHTS_CACHE_KIND: u8 = 3;
 pub(crate) const REGISTRY_RELEASE_CACHE_KIND: u8 = 4;
 pub(crate) const ISSUE_CACHE_KIND: u8 = 5;
-pub(crate) const ISSUE_CACHE_SCOPE_BUDGET_BYTES: usize = 24 * 1024 * 1024;
+const ISSUE_CACHE_SCOPE_BUDGET_BYTES: usize = 24 * 1024 * 1024;
 const REPOSITORY_DIGEST_BYTES: usize = 32;
 const INDEX_HEADER_BYTES: usize = REPOSITORY_DIGEST_BYTES + 1;
 const CACHE_RETENTION_SUBJECT: &str = "cache_retention";
@@ -79,7 +79,7 @@ pub(crate) fn put(
     index_key.extend_from_slice(repository);
     index_key.push(kind);
     index_key.extend_from_slice(key);
-    let bytes = (key.len() + value.len() + index_key.len() + size_of::<u64>()) as u64;
+    let bytes = entry_bytes(key, value);
     let scope_budget = scope_budget_bytes(kind);
     if bytes > scope_budget {
         return Err(store_err("retention_oversized", CACHE_RETENTION_SUBJECT)(bytes));
@@ -154,30 +154,85 @@ pub(crate) fn put(
     Ok(())
 }
 
-pub(crate) fn remove(
+pub(crate) fn digest_key(format: u32, parts: &[&[u8]]) -> Vec<u8> {
+    let mut digest = Sha256::new();
+    digest.update(format.to_le_bytes());
+    for part in parts {
+        digest.update((part.len() as u64).to_le_bytes());
+        digest.update(part);
+    }
+    digest.finalize().to_vec()
+}
+
+fn entry_bytes(key: &[u8], value: &[u8]) -> u64 {
+    (key.len() + value.len() + INDEX_HEADER_BYTES + key.len() + size_of::<u64>()) as u64
+}
+
+pub(crate) fn remove_prefix(
     transaction: &WriteTransaction,
     kind: u8,
     repository_id: &[u8],
-    key: &[u8],
+    key_prefix: &[u8],
 ) -> Result<(), Error> {
-    let repository = Sha256::digest(repository_id);
-    let mut index_key = Vec::with_capacity(INDEX_HEADER_BYTES + key.len());
-    index_key.extend_from_slice(repository.as_slice());
-    index_key.push(kind);
-    index_key.extend_from_slice(key);
+    let mut index_prefix = Sha256::digest(repository_id).to_vec();
+    index_prefix.push(kind);
+    index_prefix.extend_from_slice(key_prefix);
     let mut index = transaction
         .open_table(CACHE_ENTRY_BYTES_TABLE)
         .map_err(store_err("open_index", CACHE_RETENTION_SUBJECT))?;
     let mut totals = transaction
         .open_table(CACHE_TOTAL_BYTES_TABLE)
         .map_err(store_err("open_totals", CACHE_RETENTION_SUBJECT))?;
-    let bytes = index
-        .get(index_key.as_slice())
-        .map_err(store_err("get_index", CACHE_RETENTION_SUBJECT))?
-        .map(|value| value.value());
-    match bytes {
-        Some(bytes) => evict(transaction, &mut index, &mut totals, (index_key, bytes)),
-        None => Ok(()),
+    let mut victims = Vec::new();
+    for entry in index
+        .range(index_prefix.as_slice()..)
+        .map_err(store_err("index_range", CACHE_RETENTION_SUBJECT))?
+    {
+        let (key, bytes) = entry.map_err(store_err("index_entry", CACHE_RETENTION_SUBJECT))?;
+        if !key.value().starts_with(&index_prefix) {
+            break;
+        }
+        victims.push((key.value().to_vec(), bytes.value()));
+    }
+    for victim in victims {
+        evict(transaction, &mut index, &mut totals, victim)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn replace_prefix(
+    transaction: &WriteTransaction,
+    kind: u8,
+    repository_id: &[u8],
+    key_prefix: &[u8],
+    entries: &[(Vec<u8>, Vec<u8>)],
+) -> Result<bool, Error> {
+    let budget = scope_budget_bytes(kind);
+    let incoming: u64 = entries.iter().map(|(key, value)| entry_bytes(key, value)).sum();
+    if incoming > budget {
+        return Ok(false);
+    }
+    remove_prefix(transaction, kind, repository_id, key_prefix)?;
+    let retained = scope_total(transaction, repository_id)?;
+    if retained + incoming > budget {
+        remove_prefix(transaction, kind, repository_id, &[])?;
+    }
+    for (key, value) in entries {
+        put(transaction, kind, repository_id, key, value)?;
+    }
+    Ok(true)
+}
+
+fn scope_total(transaction: &WriteTransaction, repository_id: &[u8]) -> Result<u64, Error> {
+    let totals = transaction
+        .open_table(CACHE_TOTAL_BYTES_TABLE)
+        .map_err(store_err("open_totals", CACHE_RETENTION_SUBJECT))?;
+    let total = totals
+        .get(Sha256::digest(repository_id).as_slice())
+        .map_err(store_err("get_total", CACHE_RETENTION_SUBJECT))?;
+    match total {
+        Some(value) => Ok(value.value()),
+        None => Ok(0),
     }
 }
 

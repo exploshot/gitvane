@@ -542,6 +542,12 @@ pub enum Error {
     #[error("store is closed and serves no further work")]
     StoreClosed,
 
+    #[error("no issue cache is attached to this store")]
+    IssueCacheUnavailable,
+
+    #[error("an issue cache is already attached to this store")]
+    IssueCacheAlreadyAttached,
+
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 

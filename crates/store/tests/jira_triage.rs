@@ -71,7 +71,7 @@ fn issue() -> TrackerIssuePreview {
 #[tokio::test]
 async fn jira_views_reopen_with_review_progress_and_reject_stale_sync() {
     let root = tempfile::tempdir().unwrap();
-    let db = Arc::new(open_with_cache(root.path()).unwrap());
+    let db = Arc::new(open_with_cache(root.path()));
     put_tracker_connection(&db, &connection()).unwrap();
     let version = tracker_preview_version(&db, "work").unwrap().unwrap();
     let query = "project = APP";
@@ -85,7 +85,7 @@ async fn jira_views_reopen_with_review_progress_and_reject_stale_sync() {
     db.close().await.unwrap();
     drop(db);
 
-    let db = Arc::new(open_with_cache(root.path()).unwrap());
+    let db = Arc::new(open_with_cache(root.path()));
     let saved = load(db.clone(), connection()).await.unwrap();
     assert_eq!(saved.len(), 2);
     assert_eq!(saved[0].jql, query);
@@ -176,7 +176,7 @@ async fn jira_queue_fences_concurrent_saves_restarts_and_account_replacement() {
 async fn jira_windows_survive_restart_independently_of_legacy_filters() {
     use store::jira_triage::MAX_ISSUE_LIMIT;
     let root = tempfile::tempdir().unwrap();
-    let db = Arc::new(open_with_cache(root.path()).unwrap());
+    let db = Arc::new(open_with_cache(root.path()));
     put_tracker_connection(&db, &connection()).unwrap();
     let version = tracker_preview_version(&db, "work").unwrap().unwrap();
     let window = IssueWindow { limit: 1, has_more: true };
@@ -200,7 +200,7 @@ async fn jira_windows_survive_restart_independently_of_legacy_filters() {
     }
     db.close().await.unwrap();
     drop(db);
-    let db = Arc::new(open_with_cache(root.path()).unwrap());
+    let db = Arc::new(open_with_cache(root.path()));
     let saved = load(db, connection()).await.unwrap();
     assert_eq!(saved[0].window, window);
     assert_eq!(saved[0].window.next_limit(), Some(2));
@@ -219,7 +219,11 @@ async fn jira_view_with_a_missing_cache_loads_as_needs_resync_and_resync_replace
     sync_window(db.clone(), connection(), "filter = 1".into(), vec![issue()], version, window)
         .await
         .unwrap();
-    db.attach_issue_cache(Arc::new(store::open_in_memory().unwrap())).unwrap();
+    db.close().await.unwrap();
+    drop(db);
+    let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let replacement = store::open_or_create(&root.path().join("replacement-cache.redb")).unwrap();
+    db.attach_issue_cache(Arc::new(replacement)).unwrap();
     let stale = load(db.clone(), connection()).await.unwrap();
     assert_eq!(stale.len(), 1);
     assert_eq!(stale[0].freshness, store::jira_triage::Freshness::NeedsResync);

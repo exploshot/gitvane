@@ -1,7 +1,7 @@
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
 use store::issue_cache::{CacheKey, invalidate, load, mark, marks, save};
 
-use crate::sql_support::{open_store_with_issue_cache, scratch};
+use crate::sql_support::{open_store_with_cache_handle, open_store_with_issue_cache, scratch};
 
 fn forge(account: &str, remote_id: &str, cursor: Option<&str>) -> CacheKey {
     CacheKey::Forge {
@@ -65,7 +65,7 @@ async fn tracker_credential_replacement_purges_cached_pages_and_fences_old_respo
     use store::{begin_tracker_credential_update, put_tracker_connection, tracker_preview_version};
 
     let directory = scratch();
-    let db = open_store_with_issue_cache(directory.path());
+    let (db, cache) = open_store_with_cache_handle(directory.path());
     let repo = directory.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
     let connection = TrackerConnection {
@@ -104,6 +104,17 @@ async fn tracker_credential_replacement_purges_cached_pages_and_fences_old_respo
     std::fs::rename(&moved, &repo).unwrap();
     assert!(load::<TrackerIssueListOutcome>(&db, &before).await.unwrap().is_some());
     drop(begin_tracker_credential_update(&db, "work").unwrap());
+    let cached_rows = {
+        use redb::{ReadableDatabase, ReadableTable, TableDefinition};
+        let table: TableDefinition<&[u8], &[u8]> = TableDefinition::new("issue_cache_v1");
+        let read = cache.begin_read().unwrap();
+        match read.open_table(table) {
+            Ok(table) => table.len().unwrap(),
+            Err(redb::TableError::TableDoesNotExist(_)) => 0,
+            Err(error) => panic!("{error}"),
+        }
+    };
+    assert_eq!(cached_rows, 0);
     assert!(save(&db, &before, &page).await.is_err());
     assert!(load::<TrackerIssueListOutcome>(&db, &key(false)).await.unwrap().is_none());
     assert!(marks(&db, &before.scope()).await.unwrap().is_empty());

@@ -62,10 +62,8 @@ fn key_prefixes_are_trimmed_uppercased_and_validated() {
     assert_eq!(refusals, rejected.len());
 }
 
-#[cfg(unix)]
 const ISSUE_CACHE_FILE: &str = "issue-cache.redb";
 
-#[cfg(unix)]
 fn open_with_cache(directory: &std::path::Path) -> store::SqlStore {
     let db = store::open_app_sql_store(directory).unwrap();
     let cache = store::open_or_create(&directory.join(ISSUE_CACHE_FILE)).unwrap();
@@ -73,6 +71,7 @@ fn open_with_cache(directory: &std::path::Path) -> store::SqlStore {
     db
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn offline_listing_restores_pages_marks_and_only_matching_jira_details() {
     use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueScope};

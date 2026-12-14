@@ -96,6 +96,25 @@ pub(super) fn rewrite_keyspace<V>(
     Ok(())
 }
 
+pub(super) fn clear_prefix(
+    table: &mut EngineTable<'_>,
+    prefix: &[u8],
+    subject: &str,
+) -> Result<(), Error> {
+    let mut stale = Vec::new();
+    for entry in table.range(prefix..).map_err(store_err("range", subject))? {
+        let (key, _) = entry.map_err(store_err("iter", subject))?;
+        if !key.value().starts_with(prefix) {
+            break;
+        }
+        stale.push(key.value().to_vec());
+    }
+    for key in stale {
+        table.remove(key.as_slice()).map_err(store_err("remove", subject))?;
+    }
+    Ok(())
+}
+
 pub(super) fn backfill_index<S, P, I>(
     table: &mut EngineTable<'_>,
     source: &Keyspace<S>,

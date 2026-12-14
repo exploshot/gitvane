@@ -855,6 +855,7 @@ pub const CONFLICT_HUNKS_MAX_HEIGHT_PX: f32 = 120.0;
 pub const ISSUE_ID_WIDTH_PX: f32 = 84.0;
 pub const ISSUE_STATE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_PRIORITY_WIDTH_PX: f32 = 84.0;
+pub const IMAGE_PREVIEW_PRIORITY: usize = 2;
 pub const ISSUE_ASSIGNEE_WIDTH_PX: f32 = 56.0;
 pub const ISSUE_SOURCE_WIDTH_PX: f32 = 96.0;
 pub const ISSUE_UPDATED_WIDTH_PX: f32 = 72.0;

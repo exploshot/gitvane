@@ -2118,6 +2118,7 @@ pub const REVIEW_COMPOSER_CANCEL_ID: &str = "review-composer-cancel";
 pub const REVIEW_SUBMIT_CANCEL_ID: &str = "review-submit-cancel";
 pub const REVIEW_SUBMIT_CONFIRM_ID: &str = "review-submit-confirm";
 pub const REPO_PR_DESCRIPTION_ID: &str = "repo-pr-description";
+pub const DESCRIPTION_IMAGE_PREVIEW_ID: &str = "description-image-preview";
 pub const REPO_PR_OPEN_BROWSER_ID: &str = "repo-pr-open-browser";
 const OUTBOX_CONFLICT_PREFIX: &str = "outbox-conflict-";
 const OUTBOX_ACTION_PREFIX: &str = "outbox-action-";

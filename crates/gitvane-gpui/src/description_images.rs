@@ -16,8 +16,12 @@ use shared_errors::Error;
 use tokio::runtime::Handle;
 
 use crate::{
-    atoms::markdown_text, copy, element_ids::KEY_ESCAPE, organisms::FocusTrap,
-    runtime::run_read_on, theme,
+    atoms::markdown_text,
+    copy,
+    element_ids::{DESCRIPTION_IMAGE_PREVIEW_ID, KEY_ESCAPE},
+    organisms::FocusTrap,
+    runtime::run_read_on,
+    theme,
 };
 
 const MAX_DESCRIPTION_IMAGES: usize = 12;
@@ -134,7 +138,7 @@ impl RenderOnce for Description {
         let keyboard = state.clone();
         let viewport = window.viewport_size();
         let overlay = div()
-            .id("description-image-preview")
+            .id(DESCRIPTION_IMAGE_PREVIEW_ID)
             .w(viewport.width)
             .h(viewport.height)
             .bg(rgb(theme::palette().surface))
@@ -155,7 +159,7 @@ impl RenderOnce for Description {
             });
         body.child(
             deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
-                .with_priority(2),
+                .with_priority(theme::IMAGE_PREVIEW_PRIORITY),
         )
     }
 }

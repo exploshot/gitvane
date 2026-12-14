@@ -3091,6 +3091,9 @@ async fn cut_short_jira_queue_run_returns_recorded_failure_with_the_sign_in_erro
     let port = fixture.origin.rsplit(':').next().ok_or("fixture origin has no port")?.parse()?;
     let root = tempfile::tempdir()?;
     let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    sql.attach_issue_cache(Arc::new(store::open_or_create(
+        &root.path().join("issue-cache.redb"),
+    )?))?;
     let connection = TrackerConnection {
         connection_id: "jira-cut-short".to_owned(),
         base_url: format!("https://{JIRA_PREVIEW_TEST_HOST}/"),

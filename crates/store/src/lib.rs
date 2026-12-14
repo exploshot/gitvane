@@ -242,6 +242,7 @@ pub use cache_roles::{
     CACHE_FILE_LOGICAL_BUDGET_BYTES, CACHE_RETENTION_POLICY, CacheCleanup, CacheCleanupResidue,
     CacheInstance, CacheRole, cache_aggregate_logical_budget_bytes, open_cache_store,
     open_cache_store_report, open_gui_cache_store, open_gui_cache_store_report,
+    open_peer_sql_store_with_issue_cache,
 };
 pub use ci_insights::{get_ci_check_attempts, merge_ci_check_attempts};
 pub use commit_graph::{

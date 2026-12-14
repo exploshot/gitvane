@@ -29,6 +29,7 @@ use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use workspace_runtime::repository_watch_hub::HubSubscription;
 
+use self::history_sidebar::HistorySidebar;
 use self::operations::{push_failure, push_note};
 use crate::atoms::{
     ActionHandler, ClickHandler, CodeEditor, FocusRing, IconButtonKind, IconName, IconSize,
@@ -50,9 +51,9 @@ use crate::element_ids::{
     REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID,
     REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
     REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, REVISION_BROWSER_MENU_ID,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    compare_file_id, hunk_discard_id, hunk_stage_id, hunk_unstage_id, view_menu_item_id,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, SWITCHER_SEARCH_ID, VIEW_HISTORY_ID, VIEW_MENU_ID,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id, view_menu_item_id,
 };
 use crate::instrumentation::{
     REPOSITORY_APPLY_LOAD_EVENT, REPOSITORY_FIRST_RENDER_EVENT, REPOSITORY_LOAD_SUBMITTED_EVENT,
@@ -72,7 +73,7 @@ use crate::model::{
     ContextLoad, ContextMenu, DependencyConfigDialog, DependencyInsightsModel, DetailEffect,
     DetailModel, DiffEffect, DiffLayout, DiffMode, DiffModel, DiffPane, DiffStatus, DiscardTarget,
     DivergenceKey, FileLocation, FindState, GraphColumn, GraphColumns, GraphHover, GraphInsights,
-    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HistoryPurgeModel,
     HistoryReorder, HunkAction as HunkKind, InsightsModel, IssuePill, IssuesModel, LineAnchor,
     Listing, LoadEffect, LoadGate, LocalReviewAction, LocalReviewModel, LocalReviewTab,
     ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, MenuHighlight,
@@ -110,13 +111,12 @@ use crate::organisms::{
     DetailActions, DetailIntent, DiffTools, DiffViewer, FileAction, FileContent, FileText,
     FocusAction, FocusTrap, GraphInsightsProps, GraphIssueCard, HunkAction, HunkStepAction,
     InsightsClear, LayoutAction, LineAction, MenuHandler, ModeAction, RecoveryHandlers,
-    RecoveryNotice, RefAct, SelectRef, SidebarActions, SidebarFrame, SidebarNavigation,
-    SourceActions, SourceEditor, StashPage, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
-    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen, code_search_panel,
-    commit_composer, commit_detail, commit_graph, commit_rows_scope, compare_form_panel,
-    consequence_confirmation, diff_viewer, inspector_panel, modal_frame, repository_loading_body,
-    repository_recovery, repository_sidebar, repository_toolbar_actions, revert_hunk_action,
+    RecoveryNotice, RefAct, SourceActions, SourceEditor, StashPage, ToolbarHandler,
+    ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction,
+    WorkingRowAction, WorkingRowContext, WorkingRowHover, WorkingTree, WorktreeOpen,
+    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
+    compare_form_panel, consequence_confirmation, diff_viewer, inspector_panel, modal_frame,
+    repository_loading_body, repository_recovery, repository_toolbar_actions, revert_hunk_action,
     source_editor, stash_page, step_hunk, working_tree,
 };
 use crate::pull_requests::now_seconds;
@@ -154,6 +154,7 @@ mod dependency_tab;
 mod diff_pane;
 mod file_blame;
 mod history_purge;
+mod history_sidebar;
 mod host;
 mod insights;
 mod integrations;
@@ -228,7 +229,7 @@ struct ScrollAnchor {
 
 struct HistoryScopes {
     rows: Entity<ScopedView<RepositoryView>>,
-    sidebar: Entity<ScopedView<RepositoryView>>,
+    sidebar: Option<Entity<HistorySidebar>>,
     detail: Entity<ScopedView<RepositoryView>>,
 }
 
@@ -240,7 +241,7 @@ impl HistoryScopes {
     ) -> Self {
         Self {
             rows: ScopedView::new(parent, messages, RepositoryView::history_rows, cx),
-            sidebar: ScopedView::new(parent, messages, RepositoryView::history_sidebar, cx),
+            sidebar: None,
             detail: ScopedView::new(parent, messages, RepositoryView::history_detail, cx),
         }
     }
@@ -636,6 +637,7 @@ impl RepositoryView {
             workers: workers::WorkersState::new(),
             _watching: None,
         };
+        cx.observe(&cx.entity(), |this, _, cx| this.push_history_sidebar(cx)).detach();
         view.dismiss_notices_on_release(cx);
         view.finish_operation_job_on_release(cx);
         view.finish_stack_jobs_on_release(cx);
@@ -5378,13 +5380,13 @@ impl RepositoryView {
             .history_scopes
             .sidebar
             .clone()
-            .cached(Self::pane_style(self.sidebar.rendered_width()));
+            .map(|sidebar| sidebar.cached(Self::pane_style(self.sidebar.rendered_width())));
         let detail = self
             .history_scopes
             .detail
             .clone()
             .cached(Self::pane_style(self.inspector.rendered_width()));
-        let layout = div().flex().flex_1().min_h_0().child(sidebar).child(split_gutter(handle));
+        let layout = div().flex().flex_1().min_h_0().children(sidebar).child(split_gutter(handle));
         match &self.shown_stash {
             Some(preview) => layout.child(self.stash_centre(preview, cx)),
             None => layout
@@ -5603,88 +5605,6 @@ impl RepositoryView {
                 )
         };
         Some(detail.into_any_element())
-    }
-
-    fn history_sidebar(&self, _window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let RepositoryState::Ready(data) = &self.state else {
-            return None;
-        };
-        let entity = cx.entity();
-        let select_entity = entity.clone();
-        let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
-            select_entity.update(cx, |view, cx| view.select(id, cx));
-        });
-        let on_toggle: ToggleSidebar = Self::view_action(&entity, Self::toggle_sidebar);
-        let filter = div()
-            .debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned())
-            .child(self.search_field(SIDEBAR_FILTER_ID))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == KEY_ESCAPE {
-                    if !this.filter.is_empty() {
-                        this.filter.clear();
-                        cx.notify();
-                    }
-                    cx.stop_propagation();
-                }
-            }));
-        let on_ref_context: ContextRequest = {
-            let entity = entity.clone();
-            Rc::new(move |id: &str, position: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
-            })
-        };
-        let sections = self.sidebar_sections(data);
-        let handlers = self.sidebar_handlers(cx);
-        let actions = SidebarActions {
-            select: on_select,
-            context: on_ref_context,
-            toggle: on_toggle,
-            new_branch: Self::view_action(&entity, Self::open_branch_form),
-            toggle_section: Self::bind(&entity, Self::toggle_section),
-            open_section: Self::bind(&entity, Self::open_section),
-            toggle_folder: handlers.toggle_folder,
-            fetch_remote: handlers.fetch_remote,
-            row_action: handlers.row_action,
-            stash_drop: handlers.stash_drop,
-            fetch_all: handlers.fetch_all,
-            open_menu: handlers.open_menu,
-            move_section: handlers.move_section,
-            open_section_menu: handlers.open_section_menu,
-            section_action: handlers.section_action,
-            branch_drop: handlers.branch_drop,
-        };
-        let chip = HeadChip::of(data, self.working.change_count());
-        let path = self.path.to_string_lossy();
-        let location = match (self.remote_host.as_deref(), self.shows_path()) {
-            (Some(location), _) => Some(location),
-            (None, true) => Some(path.as_ref()),
-            (None, false) => None,
-        };
-        let sidebar = repository_sidebar(
-            filter,
-            &SidebarFrame {
-                name: Some(self.repository_label.as_ref()),
-                path: location,
-                chip: chip.as_ref(),
-                sections: &sections,
-                selected: self.selected.as_deref(),
-                layout: &self.sidebar,
-                scroll: &self.sidebar_scroll,
-                section_states: &self.section_states,
-                collapsed_folders: &self.collapsed_folders,
-                confirming_stash: self.confirming_stash.as_deref(),
-                can_fetch: self.can_fetch_remotes(),
-                can_open_menu: true,
-                navigation: Some(SidebarNavigation {
-                    handle: &self.sidebar_focus_handle,
-                    cursor: self.sidebar_focus.cursor(),
-                    on_key: handlers.on_key,
-                    on_cursor: handlers.on_cursor,
-                }),
-            },
-            &actions,
-        );
-        Some(sidebar.into_any_element())
     }
 
     fn subview_body(subview: RepositorySubview, panel: Div) -> Scrollable<Div> {

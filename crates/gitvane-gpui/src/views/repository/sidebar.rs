@@ -2,89 +2,98 @@ use std::rc::Rc;
 
 use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
+use super::history_sidebar::{HistorySidebar, HistorySidebarEvent, SidebarProps};
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
+use crate::element_ids::SIDEBAR_FILTER_ID;
 use crate::model::{
-    DropPlan, ManagementAction, ManagementModel, ManagementRefusal, ManagementTab, RefSectionKind,
+    DropPlan, HeadChip, ManagementAction, ManagementModel, ManagementRefusal, ManagementTab,
     SidebarKey, SidebarStep, SidebarStop, SidebarTarget, StashDropStep, SubtreeMode, sidebar_stops,
     stash_index,
 };
-use crate::molecules::{BranchDropWiring, SectionMenu, SectionMove};
-use crate::organisms::{
-    FetchRemote, OpenHeaderMenu, RowAction, SectionActionHandler, SidebarCursorHandler,
-    SidebarKeyHandler, StashDropHandler, ToggleFolder,
-};
+use crate::molecules::BranchDropWiring;
 use crate::theme;
 
-pub(super) struct SidebarHandlers {
-    pub toggle_folder: ToggleFolder,
-    pub on_key: SidebarKeyHandler,
-    pub on_cursor: SidebarCursorHandler,
-    pub fetch_remote: FetchRemote,
-    pub row_action: RowAction,
-    pub stash_drop: StashDropHandler,
-    pub fetch_all: Rc<dyn Fn(&mut App)>,
-    pub open_menu: OpenHeaderMenu,
-    pub move_section: SectionMove,
-    pub open_section_menu: SectionMenu,
-    pub section_action: SectionActionHandler,
-    pub branch_drop: BranchDropWiring,
-}
-
 impl RepositoryView {
-    pub(super) fn sidebar_handlers(&self, cx: &mut Context<Self>) -> SidebarHandlers {
-        let entity = cx.entity();
-        SidebarHandlers {
-            on_key: Rc::new({
-                let entity = entity.clone();
-                move |event: &KeyDownEvent, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.sidebar_key(event, cx))
+    pub(super) fn push_history_sidebar(&mut self, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let location = {
+            let path = self.path.to_string_lossy();
+            match (self.remote_host.as_deref(), self.shows_path()) {
+                (Some(location), _) => Some(location.to_owned()),
+                (None, true) => Some(path.into_owned()),
+                (None, false) => None,
+            }
+        };
+        let props = SidebarProps {
+            name: self.repository_label.clone(),
+            location,
+            chip: HeadChip::of(data, self.working.change_count()),
+            sections: self.sidebar_sections(data),
+            selected: self.selected.clone(),
+            layout: self.sidebar,
+            scroll: self.sidebar_scroll.clone(),
+            section_states: self.section_states.clone(),
+            collapsed_folders: self.collapsed_folders.clone(),
+            confirming_stash: self.confirming_stash.clone(),
+            can_fetch: self.can_fetch_remotes(),
+            cursor: self.sidebar_focus.cursor().cloned(),
+            focus: self.sidebar_focus_handle.clone(),
+            filter: self.searches.get(SIDEBAR_FILTER_ID).map(|search| search.state().clone()),
+            can_drop: self.branch_drop_wiring(&cx.entity()).can_drop,
+        };
+        match self.history_scopes.sidebar.clone() {
+            Some(sidebar) => sidebar.update(cx, |sidebar, cx| sidebar.show(props, cx)),
+            None => {
+                let sidebar = cx.new(|_| HistorySidebar::new(props));
+                cx.subscribe(&sidebar, |this, _, event: &HistorySidebarEvent, cx| {
+                    this.on_history_sidebar(event, cx)
+                })
+                .detach();
+                self.history_scopes.sidebar = Some(sidebar);
+            }
+        }
+    }
+
+    fn on_history_sidebar(&mut self, event: &HistorySidebarEvent, cx: &mut Context<Self>) {
+        match event {
+            HistorySidebarEvent::Select(id) => self.select(id, cx),
+            HistorySidebarEvent::Context(id, position) => self.open_ref_menu(id, *position, cx),
+            HistorySidebarEvent::ToggleSidebar => self.toggle_sidebar(cx),
+            HistorySidebarEvent::NewBranch => self.open_branch_form(cx),
+            HistorySidebarEvent::ToggleSection(kind) => self.toggle_section(*kind, cx),
+            HistorySidebarEvent::OpenSection(kind) => self.open_section(*kind, cx),
+            HistorySidebarEvent::ToggleFolder(key) => self.toggle_folder(key, cx),
+            HistorySidebarEvent::FetchRemote(remote) => {
+                self.fetch_remotes(vec![remote.clone()], cx)
+            }
+            HistorySidebarEvent::RowAction(row) => self.pull_subtree_row(row, cx),
+            HistorySidebarEvent::StashDrop(step, row) => self.step_stash_drop(*step, row, cx),
+            HistorySidebarEvent::FetchAll => self.fetch_all_remotes(cx),
+            HistorySidebarEvent::OpenMenu(position) => self.open_header_menu(*position, cx),
+            HistorySidebarEvent::MoveSection(dragged, target) => {
+                self.move_section(*dragged, *target, cx)
+            }
+            HistorySidebarEvent::OpenSectionMenu(position) => {
+                self.open_sections_menu(*position, cx)
+            }
+            HistorySidebarEvent::SectionAction(action) => self.management_action(*action, cx),
+            HistorySidebarEvent::BranchDrop { source, target, position } => {
+                self.drop_branch(source, target, *position, cx)
+            }
+            HistorySidebarEvent::Key(event) => self.sidebar_key(event, cx),
+            HistorySidebarEvent::Cursor(target) => {
+                self.sidebar_focus.place(target.clone());
+                cx.notify();
+            }
+            HistorySidebarEvent::ClearFilter => {
+                if !self.filter.is_empty() {
+                    self.filter.clear();
+                    cx.notify();
                 }
-            }),
-            on_cursor: Rc::new({
-                let entity = entity.clone();
-                move |target: &SidebarTarget, cx: &mut App| {
-                    entity.update(cx, |view, cx| {
-                        view.sidebar_focus.place(target.clone());
-                        cx.notify();
-                    })
-                }
-            }),
-            toggle_folder: Rc::new({
-                let entity = entity.clone();
-                move |key: &str, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.toggle_folder(key, cx))
-                }
-            }),
-            fetch_remote: Rc::new({
-                let entity = entity.clone();
-                move |remote: &str, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.fetch_remotes(vec![remote.to_owned()], cx))
-                }
-            }),
-            row_action: Rc::new({
-                let entity = entity.clone();
-                move |row: &str, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.pull_subtree_row(row, cx))
-                }
-            }),
-            stash_drop: Rc::new({
-                let entity = entity.clone();
-                move |step: StashDropStep, row: &str, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.step_stash_drop(step, row, cx))
-                }
-            }),
-            fetch_all: Self::view_action(&entity, Self::fetch_all_remotes),
-            open_menu: Self::bind(&entity, Self::open_header_menu),
-            move_section: Rc::new({
-                let entity = entity.clone();
-                move |dragged: RefSectionKind, target: RefSectionKind, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.move_section(dragged, target, cx))
-                }
-            }),
-            open_section_menu: Self::bind(&entity, Self::open_sections_menu),
-            section_action: Self::bind(&entity, Self::management_action),
-            branch_drop: self.branch_drop_wiring(&entity),
+            }
         }
     }
 

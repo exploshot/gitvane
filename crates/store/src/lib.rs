@@ -38,6 +38,7 @@ mod agent_records;
 mod authorized_repository;
 mod branch_health_cache;
 mod issue_cache_store;
+pub use issue_cache_store::Reconciliation;
 mod registry_release_cache;
 pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
 pub use registry_release_cache::{get_registry_release_cache, put_registry_release_cache};

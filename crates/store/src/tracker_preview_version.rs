@@ -127,6 +127,7 @@ fn credential_update(
         }
         Ok((writes, ()))
     })?;
+    store.purge_issue_cache(connection_id)?;
     Ok(TrackerCredentialUpdate { _file: file })
 }
 

@@ -9,7 +9,7 @@ use shared_types::{JiraDetails, TrackerConnection, TrackerIssuePreview, TrackerS
 
 use crate::engine::{JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::issue_cache_store::{self, Entry, JIRA_SCOPE, cache_key, connection_scope};
+use crate::issue_cache_store::{self, Fence, JIRA_SCOPE, cache_key, scope};
 use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "jira_triage";
@@ -59,6 +59,7 @@ struct Manifest {
 struct ViewKeys {
     connection_id: String,
     scope: Vec<u8>,
+    fence: Fence,
     stamp: Vec<u8>,
 }
 
@@ -66,7 +67,11 @@ impl ViewKeys {
     fn new(connection: &TrackerConnection, version: TrackerPreviewVersion) -> Self {
         Self {
             connection_id: connection.connection_id.clone(),
-            scope: connection_scope(JIRA_SCOPE, &connection.connection_id),
+            scope: scope(&[JIRA_SCOPE, &connection.connection_id]),
+            fence: Fence {
+                connection_id: connection.connection_id.clone(),
+                stamp: version.key_bytes().to_vec(),
+            },
             stamp: cache_key(&[
                 &version.key_bytes(),
                 &JiraDetails::CURRENT_RENDERING.to_le_bytes(),
@@ -243,9 +248,7 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
 fn load_view(cache: &StoreHandle, keys: &ViewKeys, progress: Progress) -> Result<Snapshot> {
     let view = keys.view(&progress.jql);
     let manifest_key = keys.entry(&view, MANIFEST_TAG, "");
-    let Some(bytes) =
-        issue_cache_store::get_many(cache, &[manifest_key])?.into_iter().flatten().next()
-    else {
+    let Some(bytes) = issue_cache_store::get(cache, &manifest_key)? else {
         return Ok(progress.snapshot(Vec::new(), IssueWindow::default(), Freshness::NeedsResync));
     };
     let manifest: Manifest = issue_cache_store::decode(&bytes)?;
@@ -297,17 +300,16 @@ pub async fn sync_window(
         let view = keys.view(&jql);
         let manifest =
             Manifest { window, ids: issues.iter().map(|issue| issue.issue_id.clone()).collect() };
-        let mut entries = vec![Entry {
-            key: keys.entry(&view, MANIFEST_TAG, ""),
-            value: issue_cache_store::encode(&manifest)?,
-        }];
+        let mut entries =
+            vec![(keys.entry(&view, MANIFEST_TAG, ""), issue_cache_store::encode(&manifest)?)];
         for issue in &issues {
-            entries.push(Entry {
-                key: keys.entry(&view, ISSUE_TAG, &issue.issue_id),
-                value: issue_cache_store::encode(issue)?,
-            });
+            entries.push((
+                keys.entry(&view, ISSUE_TAG, &issue.issue_id),
+                issue_cache_store::encode(issue)?,
+            ));
         }
-        if !issue_cache_store::replace(&*store.issue_cache()?, &keys.scope, &view, entries)? {
+        let cache = store.issue_cache()?;
+        if !issue_cache_store::replace(&cache, &keys.scope, Some(&keys.fence), &view, &entries)? {
             return Err(Error::JiraResultsTooLarge);
         }
         let progress = store.durable().commit_optimistic(|snapshot| {

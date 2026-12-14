@@ -114,7 +114,7 @@ fn attach(db: &store::SqlStore, directory: &std::path::Path) -> std::sync::Arc<s
 
 #[cfg(unix)]
 #[tokio::test]
-async fn removing_a_tracker_connection_leaves_nothing_after_purge() {
+async fn removing_a_tracker_connection_purges_its_cached_pages() {
     let directory = scratch();
     let (db, cache) = open_store_with_cache_handle(directory.path());
     let repo = directory.path().join("repo");
@@ -123,8 +123,16 @@ async fn removing_a_tracker_connection_leaves_nothing_after_purge() {
     save(&db, &tracker_key(&db, &repo), &tracker_page()).await.unwrap();
     assert!(cached_rows(&cache) > 0);
     store::remove_tracker_connection(&db, "work").unwrap();
-    store::issue_cache::purge(&db, "work").unwrap();
     assert_eq!(cached_rows(&cache), 0);
+}
+
+#[cfg(unix)]
+async fn cache_page_in_detached_session(directory: &std::path::Path, repository: &std::path::Path) {
+    let db = open_store(directory);
+    store::put_tracker_connection(&db, &jira_connection()).unwrap();
+    let cache = attach(&db, directory);
+    save(&db, &tracker_key(&db, repository), &tracker_page()).await.unwrap();
+    assert!(cached_rows(&cache) > 0);
 }
 
 #[cfg(unix)]
@@ -133,23 +141,26 @@ async fn attaching_the_cache_purges_connections_changed_while_it_was_detached() 
     let directory = scratch();
     let repo = directory.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
-    {
-        let db = open_store(directory.path());
-        store::put_tracker_connection(&db, &jira_connection()).unwrap();
-        let cache = attach(&db, directory.path());
-        save(&db, &tracker_key(&db, &repo), &tracker_page()).await.unwrap();
-        assert!(cached_rows(&cache) > 1);
-    }
+    cache_page_in_detached_session(directory.path(), &repo).await;
     let db = open_store(directory.path());
     drop(store::begin_tracker_credential_update(&db, "work").unwrap());
     let cache = attach(&db, directory.path());
-    assert_eq!(cached_rows(&cache), 1);
-    assert!(
-        load::<shared_types::TrackerIssueListOutcome>(&db, &tracker_key(&db, &repo))
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert_eq!(db.reconcile_issue_cache().unwrap(), store::Reconciliation::Reconciled);
+    assert_eq!(cached_rows(&cache), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn attaching_the_cache_purges_connections_removed_while_it_was_detached() {
+    let directory = scratch();
+    let repo = directory.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    cache_page_in_detached_session(directory.path(), &repo).await;
+    let db = open_store(directory.path());
+    store::remove_tracker_connection(&db, "work").unwrap();
+    let cache = attach(&db, directory.path());
+    assert_eq!(db.reconcile_issue_cache().unwrap(), store::Reconciliation::Reconciled);
+    assert_eq!(cached_rows(&cache), 0);
 }
 
 #[cfg(unix)]
@@ -198,7 +209,6 @@ async fn tracker_credential_replacement_purges_cached_pages_and_fences_old_respo
     std::fs::rename(&moved, &repo).unwrap();
     assert!(load::<TrackerIssueListOutcome>(&db, &before).await.unwrap().is_some());
     drop(begin_tracker_credential_update(&db, "work").unwrap());
-    store::issue_cache::purge(&db, "work").unwrap();
     assert_eq!(cached_rows(&cache), 0);
     assert!(save(&db, &before, &page).await.is_err());
     assert!(load::<TrackerIssueListOutcome>(&db, &key(false)).await.unwrap().is_none());

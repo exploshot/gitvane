@@ -682,15 +682,9 @@ impl TrackerService {
     ) -> Result<Arc<store::TrackerCredentialUpdate>, Error> {
         let store = Arc::clone(&self.store);
         let id = connection_id.to_owned();
-        blocking_store(move || {
-            let update = store::begin_tracker_credential_update(&store, &id)?;
-            if store.issue_cache_attached() {
-                store::issue_cache::purge(&store, &id)?;
-            }
-            Ok(update)
-        })
-        .await
-        .map(Arc::new)
+        blocking_store(move || store::begin_tracker_credential_update(&store, &id))
+            .await
+            .map(Arc::new)
     }
 
     async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
@@ -1387,14 +1381,7 @@ async fn disconnect_connection(
     if previous.is_some() {
         let store = Arc::clone(&service.store);
         let connection_id = canonical.connection_id.clone();
-        blocking_store(move || {
-            store::remove_tracker_connection(&store, &connection_id)?;
-            if store.issue_cache_attached() {
-                store::issue_cache::purge(&store, &connection_id)?;
-            }
-            Ok(())
-        })
-        .await?;
+        blocking_store(move || store::remove_tracker_connection(&store, &connection_id)).await?;
     }
     Ok(())
 }

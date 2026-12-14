@@ -9,7 +9,7 @@ use shared_types::{TrackerConnection, TrackerIssueListOutcome};
 use crate::durable_engine::DurableEngine;
 use crate::engine::{ISSUE_MARKS, RecordKey, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::issue_cache_store::{self, Entry, cache_key, connection_scope, scope};
+use crate::issue_cache_store::{self, Fence, cache_key, scope};
 use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "issue_cache";
@@ -145,9 +145,7 @@ impl CacheKey {
 
     fn cache_scope(&self) -> Vec<u8> {
         match self {
-            Self::Tracker { connection, .. } => {
-                connection_scope(TRACKER, &connection.connection_id)
-            }
+            Self::Tracker { connection, .. } => scope(&[TRACKER, &connection.connection_id]),
             Self::Forge { account, remote_id, .. } => scope(&[FORGE, account, remote_id]),
         }
     }
@@ -157,9 +155,14 @@ impl CacheKey {
         store: &SqlStore,
         work: impl FnOnce(&StoreHandle, PageKeys, Option<String>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let (version, version_bytes) = match self {
-            Self::Tracker { version, .. } => (Some(*version), version.key_bytes().to_vec()),
-            Self::Forge { .. } => (None, Vec::new()),
+        let (version, version_bytes, fence) = match self {
+            Self::Tracker { version, connection, .. } => {
+                let stamp = version.key_bytes().to_vec();
+                let fence =
+                    Fence { connection_id: connection.connection_id.clone(), stamp: stamp.clone() };
+                (Some(*version), stamp, Some(fence))
+            }
+            Self::Forge { .. } => (None, Vec::new(), None),
         };
         let cache = store.issue_cache()?;
         let scope = self.cache_scope();
@@ -175,7 +178,8 @@ impl CacheKey {
                         (prefix.u32(u32::from(state == ProviderIssueState::Closed)), cursor)
                     }
                 };
-                let keys = PageKeys { scope, query: cache_key(&[query.as_bytes()]), version_bytes };
+                let keys =
+                    PageKeys { scope, fence, query: cache_key(&[query.as_bytes()]), version_bytes };
                 work(&cache, keys, cursor)
             })
             .await
@@ -184,6 +188,7 @@ impl CacheKey {
 
 struct PageKeys {
     scope: Vec<u8>,
+    fence: Option<Fence>,
     query: Vec<u8>,
     version_bytes: Vec<u8>,
 }
@@ -196,17 +201,10 @@ impl PageKeys {
     }
 }
 
-pub fn purge(store: &SqlStore, connection_id: &str) -> Result<()> {
-    issue_cache_store::purge_connection(&*store.issue_cache()?, connection_id)
-}
-
 pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Option<T>> {
     let source = key.clone();
     key.access(store, move |cache, keys, cursor| {
-        issue_cache_store::get_many(cache, &[keys.key(cursor.as_deref())])?
-            .into_iter()
-            .flatten()
-            .next()
+        issue_cache_store::get(cache, &keys.key(cursor.as_deref()))?
             .map(|bytes| {
                 let page: T = issue_cache_store::decode(&bytes)?;
                 page.next(&source)?;
@@ -223,23 +221,16 @@ pub async fn save<T: IssuePage>(store: &SqlStore, key: &CacheKey, page: &T) -> R
     let source = key.clone();
     key.access(store, move |cache, keys, cursor| {
         let page_key = keys.key(cursor.as_deref());
-        let chain_kept = cursor.is_some() || {
-            let existing = issue_cache_store::get_many(cache, &[page_key.clone()])?
-                .into_iter()
-                .flatten()
-                .next();
-            match existing {
-                Some(bytes) => issue_cache_store::decode::<T>(&bytes)
-                    .and_then(|known| known.next(&source))
-                    .is_ok_and(|known| known == next),
-                None => false,
-            }
+        let fence = keys.fence.as_ref();
+        let chain_kept = match (cursor.is_some(), issue_cache_store::get(cache, &page_key)?) {
+            (true, _) => true,
+            (false, Some(bytes)) => issue_cache_store::decode::<T>(&bytes)?.next(&source)? == next,
+            (false, None) => false,
         };
-        let entry = Entry { key: page_key, value };
         if chain_kept {
-            return issue_cache_store::put(cache, &keys.scope, &entry);
+            return issue_cache_store::put(cache, &keys.scope, fence, &page_key, &value);
         }
-        issue_cache_store::replace(cache, &keys.scope, &keys.query, vec![entry])?
+        issue_cache_store::replace(cache, &keys.scope, fence, &keys.query, &[(page_key, value)])?
             .then_some(())
             .ok_or_else(|| store_failure(OPERATION, SUBJECT, OVERSIZED))
     })

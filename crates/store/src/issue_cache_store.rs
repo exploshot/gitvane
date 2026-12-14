@@ -1,31 +1,25 @@
 use std::collections::BTreeMap;
 
 use redb::{ReadableDatabase, TableHandle, WriteTransaction};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 
 use crate::cache_retention::{self, ISSUE_CACHE_KIND, digest_key};
 use crate::error::store_err;
 use crate::issue_tracker::list_tracker_connections;
-use crate::schema::ISSUE_CACHE_TABLE;
+use crate::schema::{ISSUE_CACHE_TABLE, ISSUE_FENCE_TABLE};
 use crate::tracker_preview_version::tracker_preview_version;
 use crate::{SqlStore, StoreHandle};
 
 const CACHE_FORMAT_VERSION: u32 = 1;
 const OPERATION: &str = "issue_cache_store";
 const SCOPE_SEPARATOR: &str = "\0";
-const FENCE_SCOPE: &[u8] = b"fence";
 const ENCODE_SUBJECT: &str = "encode";
 const DECODE_SUBJECT: &str = "decode";
 pub(crate) const JIRA_SCOPE: &str = "jira";
 pub(crate) const TRACKER_SCOPE: &str = "tracker";
 const PURGED_SCOPES: [&str; 2] = [JIRA_SCOPE, TRACKER_SCOPE];
-
-pub(crate) struct Entry {
-    pub(crate) key: Vec<u8>,
-    pub(crate) value: Vec<u8>,
-}
 
 pub(crate) fn cache_key(parts: &[&[u8]]) -> Vec<u8> {
     digest_key(CACHE_FORMAT_VERSION, parts)
@@ -33,10 +27,6 @@ pub(crate) fn cache_key(parts: &[&[u8]]) -> Vec<u8> {
 
 pub(crate) fn scope(parts: &[&str]) -> Vec<u8> {
     parts.join(SCOPE_SEPARATOR).into_bytes()
-}
-
-pub(crate) fn connection_scope(kind: &str, connection_id: &str) -> Vec<u8> {
-    scope(&[kind, connection_id])
 }
 
 pub(crate) fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
@@ -55,21 +45,58 @@ fn write<T>(cache: &StoreHandle, work: impl FnOnce(&WriteTransaction) -> Result<
     Ok(output)
 }
 
-pub(crate) fn put(cache: &StoreHandle, scope: &[u8], entry: &Entry) -> Result<()> {
+#[derive(PartialEq, Eq)]
+pub(crate) struct Fence {
+    pub(crate) connection_id: String,
+    pub(crate) stamp: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reconciliation {
+    Reconciled,
+    Deferred,
+}
+
+fn write_fence(transaction: &WriteTransaction, fence: Option<&Fence>) -> Result<()> {
+    let Some(fence) = fence else {
+        return Ok(());
+    };
+    let table_name = ISSUE_FENCE_TABLE.name();
+    transaction
+        .open_table(ISSUE_FENCE_TABLE)
+        .map_err(store_err("open_table", table_name))?
+        .insert(fence.connection_id.as_str(), fence.stamp.as_slice())
+        .map_err(store_err("insert_fence", table_name))?;
+    Ok(())
+}
+
+pub(crate) fn put(
+    cache: &StoreHandle,
+    scope: &[u8],
+    fence: Option<&Fence>,
+    key: &[u8],
+    value: &[u8],
+) -> Result<()> {
     write(cache, |transaction| {
-        cache_retention::put(transaction, ISSUE_CACHE_KIND, scope, &entry.key, &entry.value)
+        cache_retention::put(transaction, ISSUE_CACHE_KIND, scope, key, value)?;
+        write_fence(transaction, fence)
     })
 }
 
 pub(crate) fn replace(
     cache: &StoreHandle,
     scope: &[u8],
+    fence: Option<&Fence>,
     prefix: &[u8],
-    entries: Vec<Entry>,
+    entries: &[(Vec<u8>, Vec<u8>)],
 ) -> Result<bool> {
-    let pairs: Vec<_> = entries.into_iter().map(|entry| (entry.key, entry.value)).collect();
     write(cache, |transaction| {
-        cache_retention::replace_prefix(transaction, ISSUE_CACHE_KIND, scope, prefix, &pairs)
+        let stored =
+            cache_retention::replace_prefix(transaction, ISSUE_CACHE_KIND, scope, prefix, entries)?;
+        if stored {
+            write_fence(transaction, fence)?;
+        }
+        Ok(stored)
     })
 }
 
@@ -80,79 +107,71 @@ pub(crate) fn remove(cache: &StoreHandle, scope: &[u8], prefix: &[u8]) -> Result
 }
 
 pub(crate) fn purge_connection(cache: &StoreHandle, connection_id: &str) -> Result<()> {
-    PURGED_SCOPES
-        .iter()
-        .try_for_each(|&kind| remove(cache, &connection_scope(kind, connection_id), &[]))?;
-    remove(cache, FENCE_SCOPE, &fence_key(connection_id))
-}
-
-#[derive(Serialize, Deserialize)]
-struct Fence {
-    connection_id: String,
-    stamp: Vec<u8>,
-}
-
-fn fence_prefix() -> Vec<u8> {
-    cache_key(&[FENCE_SCOPE])
-}
-
-fn fence_key(connection_id: &str) -> Vec<u8> {
-    [fence_prefix(), cache_key(&[connection_id.as_bytes()])].concat()
+    PURGED_SCOPES.iter().try_for_each(|&kind| remove(cache, &scope(&[kind, connection_id]), &[]))
 }
 
 fn fences(cache: &StoreHandle) -> Result<Vec<Fence>> {
-    let table_name = ISSUE_CACHE_TABLE.name();
-    let prefix = fence_prefix();
+    let table_name = ISSUE_FENCE_TABLE.name();
     let transaction = cache.begin_read().map_err(store_err("begin_read", table_name))?;
     let table =
-        transaction.open_table(ISSUE_CACHE_TABLE).map_err(store_err("open_table", table_name))?;
-    let mut found = Vec::new();
-    for row in table.range(prefix.as_slice()..).map_err(store_err("range", table_name))? {
-        let (key, value) = row.map_err(store_err("row", table_name))?;
-        if !key.value().starts_with(&prefix) {
-            break;
-        }
-        found.push(decode(value.value())?);
-    }
-    Ok(found)
+        transaction.open_table(ISSUE_FENCE_TABLE).map_err(store_err("open_table", table_name))?;
+    table
+        .range::<&str>(..)
+        .map_err(store_err("range", table_name))?
+        .map(|row| {
+            let (id, stamp) = row.map_err(store_err("row", table_name))?;
+            Ok(Fence { connection_id: id.value().to_owned(), stamp: stamp.value().to_vec() })
+        })
+        .collect()
 }
 
-pub(crate) fn reconcile(store: &SqlStore, cache: &StoreHandle) -> Result<()> {
+fn forget_fence(cache: &StoreHandle, connection_id: &str) -> Result<()> {
+    let table_name = ISSUE_FENCE_TABLE.name();
+    write(cache, |transaction| {
+        transaction
+            .open_table(ISSUE_FENCE_TABLE)
+            .map_err(store_err("open_table", table_name))?
+            .remove(connection_id)
+            .map_err(store_err("remove_fence", table_name))?;
+        Ok(())
+    })
+}
+
+pub(crate) fn reconcile(store: &SqlStore, cache: &StoreHandle) -> Result<Reconciliation> {
     let mut current = BTreeMap::new();
     for connection in list_tracker_connections(store)? {
-        if let Some(version) = tracker_preview_version(store, &connection.connection_id)? {
-            current.insert(connection.connection_id, version.key_bytes().to_vec());
+        match tracker_preview_version(store, &connection.connection_id)? {
+            Some(version) => {
+                current.insert(connection.connection_id, version.key_bytes().to_vec());
+            }
+            None => return Ok(Reconciliation::Deferred),
         }
     }
-    let fences = fences(cache)?;
-    fences
-        .iter()
-        .filter(|fence| !current.contains_key(&fence.connection_id))
-        .try_for_each(|fence| purge_connection(cache, &fence.connection_id))?;
+    let known = fences(cache)?;
+    for gone in known.iter().filter(|fence| !current.contains_key(&fence.connection_id)) {
+        purge_connection(cache, &gone.connection_id)?;
+        forget_fence(cache, &gone.connection_id)?;
+    }
     for (connection_id, stamp) in current {
         let fence = Fence { connection_id, stamp };
-        let matches = |known: &Fence| {
-            known.connection_id == fence.connection_id && known.stamp == fence.stamp
-        };
-        if fences.iter().any(matches) {
+        if known.contains(&fence) {
             continue;
         }
         purge_connection(cache, &fence.connection_id)?;
-        let key = fence_key(&fence.connection_id);
-        put(cache, FENCE_SCOPE, &Entry { key, value: encode(&fence)? })?;
+        write(cache, |transaction| write_fence(transaction, Some(&fence)))?;
     }
-    Ok(())
+    Ok(Reconciliation::Reconciled)
 }
 
-pub(crate) fn get_many(cache: &StoreHandle, keys: &[Vec<u8>]) -> Result<Vec<Option<Vec<u8>>>> {
+pub(crate) fn get(cache: &StoreHandle, key: &[u8]) -> Result<Option<Vec<u8>>> {
     let table_name = ISSUE_CACHE_TABLE.name();
     let transaction = cache.begin_read().map_err(store_err("begin_read", table_name))?;
     let table =
         transaction.open_table(ISSUE_CACHE_TABLE).map_err(store_err("open_table", table_name))?;
-    keys.iter()
-        .map(|key| {
-            let value = table.get(key.as_slice()).map_err(store_err("get", table_name))?;
-            Ok(value.map(|value| value.value().to_vec()))
-        })
-        .collect()
+    let value = table.get(key).map_err(store_err("get", table_name))?;
+    Ok(value.map(|value| value.value().to_vec()))
+}
+
+pub(crate) fn get_many(cache: &StoreHandle, keys: &[Vec<u8>]) -> Result<Vec<Option<Vec<u8>>>> {
+    keys.iter().map(|key| get(cache, key)).collect()
 }

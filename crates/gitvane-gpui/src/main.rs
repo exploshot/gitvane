@@ -5,8 +5,8 @@ use std::sync::Arc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
 use gitvane_gpui::copy::{
-    DESCRIPTOR_LIMIT_RAISE_FAILED, LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED,
-    WINDOW_BOUNDS_RESTORE_FAILED,
+    DESCRIPTOR_LIMIT_RAISE_FAILED, ISSUE_CACHE_RECONCILE_FAILED, LEGACY_STATE_DISCARDED,
+    LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{
     REMOTE_KNOWN_HOSTS_UNAVAILABLE, REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED,
@@ -90,6 +90,7 @@ fn main() {
     if let Err(error) = store.attach_issue_cache(Arc::clone(&cache)) {
         fail(STAGE_CACHE, error);
     }
+    let reconcile_failure = store.reconcile_issue_cache().err();
     let settings = match app_settings(&store) {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),
@@ -271,6 +272,11 @@ fn main() {
                 let detail = failure.to_owned();
                 messages.update(cx, |messages, cx| {
                     messages.push(REMOTE_KNOWN_HOSTS_UNAVAILABLE, Some(detail), cx)
+                });
+            }
+            if let Some(failure) = reconcile_failure {
+                messages.update(cx, |messages, cx| {
+                    messages.push(ISSUE_CACHE_RECONCILE_FAILED, Some(failure.to_string()), cx)
                 });
             }
             if let Some(failure) = descriptor_failure {

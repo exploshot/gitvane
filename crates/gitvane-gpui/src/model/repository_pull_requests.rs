@@ -418,6 +418,8 @@ pub enum RepositoryPullRequestsAction {
     ToggleMark(u64),
     TakeMarkedOffline,
     TakeRepositoryOffline,
+    AskReleaseRepositoryOffline,
+    CancelReleaseRepositoryOffline,
     ReleaseRepositoryOffline,
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
@@ -505,6 +507,7 @@ pub enum OpenCount {
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     offline: OfflineMarks,
+    release_confirming: bool,
     offline_owner: Option<(String, String)>,
     gate: LoadGate,
     loading: bool,
@@ -1296,8 +1299,20 @@ impl RepositoryPullRequestsModel {
     }
 
     pub fn repository_offline_synced_at(&self) -> Option<Option<i64>> {
-        let ready: Vec<_> = self.offline.values().filter(|mark| mark.ready).collect();
-        (!ready.is_empty()).then(|| ready.iter().filter_map(|mark| mark.synced_at).max())
+        open_offline_synced_at(
+            &self.offline,
+            self.open_pull_requests
+                .iter()
+                .map(|pull_request| u64::from(pull_request.number.unsigned_abs())),
+        )
+    }
+
+    pub fn release_confirming(&self) -> bool {
+        self.release_confirming
+    }
+
+    pub fn set_release_confirming(&mut self, confirming: bool) {
+        self.release_confirming = confirming;
     }
 
     pub fn offline(&self) -> &OfflineMarks {

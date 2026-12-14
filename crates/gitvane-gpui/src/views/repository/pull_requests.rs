@@ -144,9 +144,23 @@ impl RepositoryView {
                     ),
                 }
             }
+            RepositoryPullRequestsAction::AskReleaseRepositoryOffline => {
+                self.repository_pull_requests.set_release_confirming(true);
+            }
+            RepositoryPullRequestsAction::CancelReleaseRepositoryOffline => {
+                self.repository_pull_requests.set_release_confirming(false);
+            }
             RepositoryPullRequestsAction::ReleaseRepositoryOffline => {
-                if let Some(repository) = self.repository_pull_requests.repository().cloned() {
-                    self.release_repository_offline(repository, cx);
+                self.repository_pull_requests.set_release_confirming(false);
+                match self.repository_pull_requests.repository().cloned() {
+                    Some(repository) => self.release_repository_offline(repository, cx),
+                    None => self.report_operation_error(
+                        copy::RELEASE_OFFLINE_FAILED,
+                        &Error::Validation {
+                            reason: copy::PR_TAKE_REPOSITORY_NO_REPOSITORY.to_owned(),
+                        },
+                        cx,
+                    ),
                 }
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),

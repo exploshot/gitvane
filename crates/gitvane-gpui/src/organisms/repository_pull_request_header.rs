@@ -5,7 +5,8 @@ use super::repository_pull_requests::sync_control;
 use crate::atoms::{ActionHandler, TooltipExt, action_click, muted_text};
 use crate::copy;
 use crate::element_ids::{
-    PR_FILTERS_ID, PR_HEADER_SORT_ID, REPO_PR_PLAN_STACK_ID, REPO_PR_TAKE_MARKED_OFFLINE_ID,
+    PR_FILTERS_ID, PR_HEADER_SORT_ID, REPO_PR_PLAN_STACK_ID, REPO_PR_RELEASE_CONFIRMATION,
+    REPO_PR_RELEASE_REPOSITORY_OFFLINE_ID, REPO_PR_TAKE_MARKED_OFFLINE_ID,
     REPO_PR_TAKE_REPOSITORY_OFFLINE_ID, REPO_PR_VIEW_NAME_ID, REPO_PR_VIEW_NAMING_CANCEL_ID,
     REPO_PR_VIEW_NAMING_SELECTOR, REPO_PR_VIEW_NAMING_SUBMIT_ID, REPO_PR_VIEW_SAVE_ID,
     repo_pr_facet_id, repo_pr_facet_option_id, repo_pr_state_id, repo_pr_view_id,
@@ -21,7 +22,7 @@ use crate::molecules::{
 };
 use crate::organisms::{
     HeaderDropdown, HeaderOverflow, HeaderScope, MenuActions, PullRequestHeader, ScopeRow,
-    pull_request_header,
+    discard_confirmation, pull_request_header,
 };
 use crate::theme;
 use gpui_base::v_flex;
@@ -222,25 +223,30 @@ fn overflow(
             RepositoryPullRequestsAction::TakeMarkedOffline,
         )
     });
-    let repository =
-        model.repository().is_some().then(|| match model.repository_offline_synced_at() {
-            Some(synced) => OverflowItem {
-                id: SharedString::from(REPO_PR_TAKE_REPOSITORY_OFFLINE_ID),
-                label: SharedString::from(copy::pr_repository_offline_ready(
-                    synced.map(|at| updated_ago(now_seconds, at)).as_deref(),
-                )),
-                selected: None,
-                on_click: Box::new(action_click(
-                    on_action,
-                    RepositoryPullRequestsAction::ReleaseRepositoryOffline,
-                )),
-            },
-            None => item(
-                REPO_PR_TAKE_REPOSITORY_OFFLINE_ID,
-                copy::PR_TAKE_REPOSITORY_OFFLINE,
+    let take = model.repository().is_some().then(|| {
+        let label = match model.repository_offline_synced_at() {
+            Some(synced) => SharedString::from(copy::pr_repository_offline_ready(
+                synced.map(|at| updated_ago(now_seconds, at)).as_deref(),
+            )),
+            None => SharedString::from(copy::PR_TAKE_REPOSITORY_OFFLINE),
+        };
+        OverflowItem {
+            id: SharedString::from(REPO_PR_TAKE_REPOSITORY_OFFLINE_ID),
+            label,
+            selected: None,
+            on_click: Box::new(action_click(
+                on_action,
                 RepositoryPullRequestsAction::TakeRepositoryOffline,
-            ),
-        });
+            )),
+        }
+    });
+    let release = model.repository_offline_synced_at().map(|_| {
+        item(
+            REPO_PR_RELEASE_REPOSITORY_OFFLINE_ID,
+            copy::PR_RELEASE_REPOSITORY_OFFLINE,
+            RepositoryPullRequestsAction::AskReleaseRepositoryOffline,
+        )
+    });
     HeaderOverflow {
         items: vec![
             item(
@@ -256,7 +262,8 @@ fn overflow(
         ]
         .into_iter()
         .chain(marked)
-        .chain(repository)
+        .chain(take)
+        .chain(release)
         .collect(),
         open: model.facet_open() == Some(PrFacet::Overflow),
         actions: menu(Some(PrFacet::Overflow)),
@@ -281,6 +288,22 @@ fn naming_prompt(model: &RepositoryPullRequestsModel, on_action: &Handler) -> Op
             ),
         )
     })
+}
+
+fn release_confirmation(model: &RepositoryPullRequestsModel, on_action: &Handler) -> Option<Div> {
+    let repository = model.repository().filter(|_| model.release_confirming())?;
+    Some(discard_confirmation(
+        REPO_PR_RELEASE_CONFIRMATION,
+        copy::PR_RELEASE_OFFLINE_TITLE,
+        &repository.full_path,
+        copy::PR_RELEASE_OFFLINE_WARNING,
+        copy::PR_RELEASE_REPOSITORY_OFFLINE,
+        Box::new(action_click(on_action, RepositoryPullRequestsAction::ReleaseRepositoryOffline)),
+        Box::new(action_click(
+            on_action,
+            RepositoryPullRequestsAction::CancelReleaseRepositoryOffline,
+        )),
+    ))
 }
 
 pub fn repository_pull_request_header(
@@ -336,5 +359,9 @@ pub fn repository_pull_request_header(
         },
         on_action,
     );
-    v_flex().gap_2().child(header).children(naming_prompt(model, on_action))
+    v_flex()
+        .gap_2()
+        .child(header)
+        .children(naming_prompt(model, on_action))
+        .children(release_confirmation(model, on_action))
 }

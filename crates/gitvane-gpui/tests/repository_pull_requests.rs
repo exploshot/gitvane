@@ -17,7 +17,7 @@ use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
 use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
-use shared_types::pr_query::PrQuery;
+use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus, PrSyncSummary,

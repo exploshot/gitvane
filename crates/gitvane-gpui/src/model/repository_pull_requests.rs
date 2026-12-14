@@ -1079,6 +1079,13 @@ impl RepositoryPullRequestsModel {
         Some(repository)
     }
 
+    pub fn begin_periodic_sync(&mut self) -> Option<ProviderRepository> {
+        if self.sync_backoff {
+            return None;
+        }
+        self.begin_sync()
+    }
+
     pub fn begin_auto_sync(&mut self) -> Option<ProviderRepository> {
         if !std::mem::take(&mut self.sync_wanted) {
             return None;

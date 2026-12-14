@@ -41,6 +41,7 @@ impl GraphHover {
 
     pub fn dims_worktree(&self, head: usize) -> bool {
         let unrelated = match self.mode {
+            GraphHoverLineage::Off => false,
             GraphHoverLineage::Ancestors => self.target != head,
             GraphHoverLineage::Descendants | GraphHoverLineage::Both => self.target < head,
         };

@@ -193,6 +193,9 @@ impl GraphRows {
     }
 
     pub fn lineage_rows(&self, sha: &str, mode: GraphHoverLineage) -> Option<HashSet<usize>> {
+        if mode == GraphHoverLineage::Off {
+            return None;
+        }
         let target = self.index_of(sha)?;
         let mut lineage = HashSet::from([target]);
         if mode != GraphHoverLineage::Descendants {

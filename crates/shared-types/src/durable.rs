@@ -50,6 +50,7 @@ pub enum GraphHoverLineage {
     Ancestors,
     Descendants,
     Both,
+    Off,
 }
 
 pub const MIN_UI_FONT_SIZE_PX: u8 = 12;

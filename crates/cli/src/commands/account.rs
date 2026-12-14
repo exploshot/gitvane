@@ -197,6 +197,7 @@ fn login_text(status: &ModelProviderLoginStatus) -> String {
 }
 
 async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
+    let mut cancelled = false;
     loop {
         let status = gitvane_core::model_providers::poll_login(&account_id)?;
         match status.phase {
@@ -211,7 +212,14 @@ async fn wait_for_login(account_id: String) -> Result<Output, Failure> {
                 return Err(Error::ModelProviderLoginUnavailable.into());
             }
         }
-        tokio::time::sleep(MODEL_LOGIN_POLL_INTERVAL).await;
+        tokio::select! {
+            _ = tokio::time::sleep(MODEL_LOGIN_POLL_INTERVAL) => {}
+            signal = tokio::signal::ctrl_c(), if !cancelled => {
+                signal.map_err(|_| Error::ModelProviderLoginFailed)?;
+                gitvane_core::model_providers::cancel_login(&account_id)?;
+                cancelled = true;
+            }
+        }
     }
 }
 

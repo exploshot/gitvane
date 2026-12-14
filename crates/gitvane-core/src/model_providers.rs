@@ -1163,7 +1163,7 @@ async fn hand_off_login(url: String, terminal_available: bool) -> Result<bool> {
         .map_err(|_| login_error())?
         .is_err();
     if failed && !terminal_available {
-        return Err(login_error());
+        return Err(Error::ModelProviderLoginBrowserUnavailable);
     }
     Ok(failed)
 }
@@ -1192,6 +1192,7 @@ async fn run_login(
         login_environment(tool, profile, &program, &browser.script, &browser.url_file)?,
     )?;
     let mut child = process.child;
+    let mut group = agents::ProcessGroupGuard::new(&child)?;
     let mut output = process.output;
     let mut captured = String::new();
     let mut browser_attempted = false;
@@ -1204,7 +1205,7 @@ async fn run_login(
     loop {
         if fallback && child_running {
             set_terminal_fallback(account_id, true)?;
-            agents::kill_host_process_group(&mut child).await?;
+            group.kill_now(&mut child).await?;
             child_running = false;
         }
         tokio::select! {
@@ -1228,12 +1229,10 @@ async fn run_login(
             changed = cancel.changed() => {
                 changed.map_err(|_| login_error())?;
                 if *cancel.borrow() {
-                    agents::kill_host_process_group(&mut child).await?;
                     return Ok(LoginExit::Cancelled);
                 }
             }
             _ = &mut deadline => {
-                agents::kill_host_process_group(&mut child).await?;
                 return Err(login_error());
             }
             chunk = output.recv(), if output_open && child_running => {

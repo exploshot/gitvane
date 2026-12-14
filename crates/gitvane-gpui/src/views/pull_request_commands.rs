@@ -12,6 +12,7 @@ use crate::model::{
     ReviewCommand, ReviewerSearchOutcome, SubmitRoute, replay_held, snapshot_route,
 };
 use crate::runtime::{RepositoryRuntime, RuntimeFuture};
+use crate::theme;
 
 pub fn pull_request_command_work(
     runtime: &RepositoryRuntime,
@@ -102,14 +103,19 @@ pub fn spawn_pull_request_command<V: 'static>(
 
 pub fn spawn_reviewer_search<V: 'static>(
     revision: u64,
-    work: Result<RuntimeFuture<Vec<ProviderReviewerCandidate>>>,
+    start: impl FnOnce() -> Result<RuntimeFuture<Vec<ProviderReviewerCandidate>>> + 'static,
     messages: Entity<MessageCentre>,
     bar: fn(&mut V) -> &mut PullRequestBarState,
     pick: fn(&mut V, PullRequestBarAction, &mut Context<V>),
     cx: &mut Context<V>,
 ) {
     cx.spawn(async move |this: WeakEntity<V>, cx: &mut AsyncApp| {
-        let found = async { work?.await }.await;
+        cx.background_executor().timer(theme::REVIEWER_SEARCH_DEBOUNCE).await;
+        let Ok(true) = this.update(cx, |view, _| bar(view).is_current_reviewer_revision(revision))
+        else {
+            return;
+        };
+        let found = async { start()?.await }.await;
         if let Some(view) = this.upgrade() {
             view.update(cx, |view, cx| {
                 match bar(view).finish_reviewer_search(revision, found) {

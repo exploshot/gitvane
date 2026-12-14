@@ -250,6 +250,7 @@ pub const JIRA_QUEUE_REMOTE: &str = "Use Jira";
 pub const JIRA_QUEUE_EMPTY: &str = "No pending changes";
 pub const JIRA_QUEUE_ENTRY_FAILED: &str = "A queued Jira change needs attention";
 pub const JOB_UPDATING_JIRA_OUTBOX: &str = "Updating Jira outbox";
+pub const JOB_LOADING_JIRA_ATTACHMENT: &str = "Loading Jira attachment";
 pub const JOB_SYNCING_JIRA: &str = "Syncing Jira";
 pub const JOB_LOADING_JIRA_TRIAGE: &str = "Loading Jira triage";
 pub const JOB_OPENING_JIRA_TRIAGE: &str = "Opening Jira triage";
@@ -310,14 +311,6 @@ pub const TRIAGE_CUSTOM_LIMIT: &str = "Set limit…";
 pub const ISSUES_POINTS_SHORT: &str = "Pts";
 pub const ISSUES_PRIORITY_SHORT: &str = "Pri";
 
-pub const MEDIA_PLAY: &str = "Play video · muted";
-pub const MEDIA_PAUSE: &str = "Pause";
-pub const MEDIA_RESUME: &str = "Resume";
-pub const MEDIA_STOP: &str = "Stop";
-pub const MEDIA_LOADING: &str = "Loading preview…";
 pub const MEDIA_SHOW: &str = "Show image";
-pub const MEDIA_IMAGE_ERROR: &str = "Could not load the image. Check your Jira connection.";
-pub const MEDIA_VIDEO_ERROR: &str =
-    "Could not play this video. Check Jira access and FFmpeg 7 or later.";
 pub const MEDIA_FULLSCREEN: &str = "Fullscreen";
 pub const MEDIA_CLOSE: &str = "Close · Esc";

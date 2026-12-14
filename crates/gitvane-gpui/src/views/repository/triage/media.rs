@@ -1,18 +1,19 @@
 use super::RepositoryView;
 use crate::atoms::{muted_text, secondary_button};
-use crate::element_ids::{KEY_ESCAPE, KEY_SPACE};
+use crate::element_ids::KEY_ESCAPE;
+use crate::jobs::{BackgroundJobs, track};
+use crate::messages::MessageCentre;
 use crate::organisms::FocusTrap;
-use crate::runtime::{RepositoryRuntime, jira_media::Media};
+use crate::runtime::{RepositoryRuntime, jira_media::previewable};
 use crate::{copy, theme};
 use gpui::{
-    App, Context, Div, FocusHandle, Image, ImageFormat, KeyDownEvent, ObjectFit, RenderImage, Task,
-    Window, anchored, deferred, div, img, prelude::*, px, rgb,
+    App, Context, Div, Entity, FocusHandle, Image, ImageFormat, KeyDownEvent, ObjectFit,
+    RenderImage, Task, Window, anchored, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_base::{h_flex, v_flex};
 use shared_types::{JiraAttachment, TrackerConnection, TrackerIssuePreview};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
 
 const OVERLAY_PRIORITY: usize = 2;
 const AUTO_IMAGES: usize = 3;
@@ -39,8 +40,8 @@ impl RepositoryView {
             let mut card = v_flex().gap_1().w_full();
             let label = copy::attachment_label(&file.filename, file.size);
             if let Some(connection) = connection {
-                if let Some(kind) = Media::classify(&file.filename, file.size) {
-                    let auto = kind == Media::Image && automatic > 0;
+                if previewable(&file.filename, file.size) {
+                    let auto = automatic > 0;
                     if auto {
                         automatic -= 1;
                     }
@@ -53,7 +54,8 @@ impl RepositoryView {
                         connection: connection.clone(),
                         id: file.id.clone(),
                         filename: file.filename.clone(),
-                        kind,
+                        jobs: self.jobs.clone(),
+                        messages: self.messages.clone(),
                         auto,
                         thumbnail: file.thumbnail_png.clone(),
                     });
@@ -100,7 +102,8 @@ struct Preview {
     connection: TrackerConnection,
     id: String,
     filename: String,
-    kind: Media,
+    jobs: Entity<BackgroundJobs>,
+    messages: Entity<MessageCentre>,
     auto: bool,
     thumbnail: Option<Vec<u8>>,
 }
@@ -126,7 +129,6 @@ struct Player {
     source: Preview,
     image: Option<Arc<RenderImage>>,
     task: Option<Task<()>>,
-    pause: watch::Sender<bool>,
     failed: bool,
 }
 
@@ -137,14 +139,7 @@ impl Player {
             let _ = player.leave_fullscreen(window);
         })
         .detach();
-        let mut player = Self {
-            fullscreen: None,
-            source,
-            image: None,
-            task: None,
-            pause: watch::channel(false).0,
-            failed: false,
-        };
+        let mut player = Self { fullscreen: None, source, image: None, task: None, failed: false };
         if player.source.auto {
             player.start(cx);
         }
@@ -161,31 +156,20 @@ impl Player {
     fn start(&mut self, cx: &mut Context<Self>) {
         self.clear(cx);
         self.failed = false;
-        self.pause.send_replace(false);
-        let mut pause = self.pause.subscribe();
-        let Preview { runtime, connection, id, kind, .. } = &self.source;
-        let (runtime, connection, id, kind) =
-            (runtime.clone(), connection.clone(), id.clone(), *kind);
+        let Preview { runtime, connection, id, jobs, messages, .. } = &self.source;
+        let (runtime, connection, id) = (runtime.clone(), connection.clone(), id.clone());
+        let (jobs, messages) = (jobs.clone(), messages.clone());
         self.task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PREVIEW_DELAY).await;
-            let (send, mut frames) = mpsc::channel(1);
-            let result = runtime.jira_media(connection, id, kind, send);
-            while let Some(frame) = frames.recv().await {
-                if pause.wait_for(|paused| !*paused).await.is_err() {
-                    return;
-                }
-                let Some(player) = this.upgrade() else { return };
-                player.update(cx, |player, cx| {
-                    if let Some(old) = player.image.replace(frame) {
-                        cx.drop_image(old, None);
-                    }
-                    cx.notify();
-                });
-            }
-            let failed = result.await.is_err();
+            let loading = runtime.jira_media(connection, id);
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_JIRA_ATTACHMENT, loading, cx).await;
             if let Some(player) = this.upgrade() {
                 player.update(cx, |player, cx| {
-                    player.failed = failed;
+                    match outcome {
+                        Ok(frame) => player.image = Some(frame),
+                        Err(_) => player.failed = true,
+                    }
                     player.task = None;
                     cx.notify();
                 });
@@ -223,55 +207,10 @@ impl Player {
         cx.notify();
     }
 
-    fn toggle_pause(&self) {
-        self.pause.send_modify(|paused| *paused = !*paused);
-    }
-
     fn controls(&self, cx: &mut Context<Self>) -> Div {
-        let video = self.source.kind == Media::Video;
         let mut panel = h_flex().flex_wrap().gap_2().items_center().flex_none();
-        if self.failed {
-            panel = panel.child(muted_text(if video {
-                copy::MEDIA_VIDEO_ERROR
-            } else {
-                copy::MEDIA_IMAGE_ERROR
-            }));
-        }
-        if self.task.is_some() {
-            if self.image.is_none() {
-                panel = panel.child(muted_text(copy::MEDIA_LOADING));
-            }
-            if video {
-                let paused = *self.pause.borrow();
-                panel = panel.child(
-                    h_flex()
-                        .gap_2()
-                        .child(secondary_button(
-                            "media-pause",
-                            if paused { copy::MEDIA_RESUME } else { copy::MEDIA_PAUSE },
-                            cx.listener(|player, _, _, cx| {
-                                player.toggle_pause();
-                                cx.notify();
-                            }),
-                        ))
-                        .child(secondary_button(
-                            "media-stop",
-                            copy::MEDIA_STOP,
-                            cx.listener(|player, _, _, cx| {
-                                player.clear(cx);
-                                cx.notify();
-                            }),
-                        )),
-                );
-            }
-        } else if video || self.failed || self.image.is_none() {
-            let label = if self.failed {
-                copy::RETRY
-            } else if video {
-                copy::MEDIA_PLAY
-            } else {
-                copy::MEDIA_SHOW
-            };
+        if self.task.is_none() && (self.failed || self.image.is_none()) {
+            let label = if self.failed { copy::RETRY } else { copy::MEDIA_SHOW };
             panel = panel.child(secondary_button(
                 "media-start",
                 label,
@@ -342,13 +281,8 @@ impl Render for Player {
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|player, event: &KeyDownEvent, window, cx| {
                 cx.stop_propagation();
-                match event.keystroke.key.as_str() {
-                    KEY_ESCAPE => player.close(window, cx),
-                    KEY_SPACE if player.source.kind == Media::Video && player.task.is_some() => {
-                        player.toggle_pause();
-                        cx.notify();
-                    }
-                    _ => {}
+                if event.keystroke.key == KEY_ESCAPE {
+                    player.close(window, cx);
                 }
             }))
             .child(header)

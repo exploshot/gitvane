@@ -634,19 +634,15 @@ fn saved_filter_refresh_preserves_the_viewport_independently_of_selection() {
 }
 
 #[test]
-fn jira_preview_only_accepts_supported_bounded_media() {
-    use gitvane_gpui::runtime::jira_media::Media;
+fn jira_preview_only_accepts_supported_bounded_images() {
+    use gitvane_gpui::runtime::jira_media::previewable;
     for name in ["screenshot.jpg", "screen.PNG", "capture.webp", "export.JPEG", "test.gif"] {
-        assert_eq!(Media::classify(name, 144735), Some(Media::Image));
+        assert!(previewable(name, 144735));
     }
-    for name in ["clip.MP4", "recording.mov", "screen.webm", "bug.mkv"] {
-        assert_eq!(Media::classify(name, 64 * 1024 * 1024), Some(Media::Video));
+    for name in ["file.pdf", "script.svg", "test.mp4.exe", "unknown", "clip.MP4", "bug.mkv"] {
+        assert!(!previewable(name, 1));
     }
-    for name in ["file.pdf", "script.svg", "test.mp4.exe", "unknown"] {
-        assert_eq!(Media::classify(name, 1), None);
-    }
-    assert_eq!(Media::classify("large.jpeg", 16 * 1024 * 1024 + 1), None);
-    assert_eq!(Media::classify("large.mp4", 64 * 1024 * 1024 + 1), None);
+    assert!(!previewable("large.jpeg", 16 * 1024 * 1024 + 1));
 }
 
 #[test]

@@ -239,7 +239,7 @@ async fn jira_view_with_a_missing_cache_loads_as_needs_resync_and_resync_replace
 }
 
 #[tokio::test]
-async fn an_expanded_jira_window_survives_a_missing_manifest() {
+async fn an_expanded_jira_window_survives_a_replaced_cache() {
     const EXPANDED_LIMIT: usize = 5000;
     let root = tempfile::tempdir().unwrap();
     let db = Arc::new(open_with_cache(root.path()));

@@ -16,7 +16,6 @@ const OPERATION: &str = "jira_triage";
 const INVALID_VIEW: &str = "invalid Jira triage view";
 const STALE: &str = "Jira connection changed during triage";
 const ISSUE_TAG: &[u8] = b"issue";
-const MANIFEST_TAG: &[u8] = b"manifest";
 
 pub const DEFAULT_ISSUE_LIMIT: usize = 1000;
 pub const MAX_ISSUE_LIMIT: usize = 10000;
@@ -48,12 +47,6 @@ pub enum Freshness {
     #[default]
     Fresh,
     NeedsResync,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Manifest {
-    window: IssueWindow,
-    ids: Vec<String>,
 }
 
 struct ViewKeys {
@@ -256,25 +249,15 @@ pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result
 
 fn load_view(cache: &StoreHandle, keys: &ViewKeys, progress: Progress) -> Result<Snapshot> {
     let view = keys.view(&progress.jql);
-    let manifest_key = keys.entry(&view, MANIFEST_TAG, "");
-    let Some(bytes) = issue_cache_store::get(cache, &manifest_key)? else {
-        return Ok(progress.snapshot(Vec::new(), Freshness::NeedsResync));
-    };
-    let manifest: Manifest = issue_cache_store::decode(&bytes)?;
-    let ids: BTreeSet<_> = manifest.ids.iter().collect();
-    if !IssueWindow::valid_limit(manifest.window.limit)
-        || manifest.ids.len() > manifest.window.limit
-        || ids.len() != manifest.ids.len()
+    if !IssueWindow::valid_limit(progress.window.limit)
+        || progress.keys.len() > progress.window.limit
     {
         return Err(invalid());
     }
     let issue_keys: Vec<_> =
-        manifest.ids.iter().map(|id| keys.entry(&view, ISSUE_TAG, id)).collect();
+        progress.keys.iter().map(|id| keys.entry(&view, ISSUE_TAG, id)).collect();
     let entries = issue_cache_store::get_many(cache, &issue_keys)?;
-    let complete = ids.iter().all(|id| progress.keys.contains(*id))
-        && ids.len() == progress.keys.len()
-        && entries.iter().all(Option::is_some);
-    if !complete {
+    if !entries.iter().all(Option::is_some) {
         return Ok(progress.snapshot(Vec::new(), Freshness::NeedsResync));
     }
     let issues = entries
@@ -307,16 +290,15 @@ pub async fn sync_window(
             return Err(invalid());
         }
         let view = keys.view(&jql);
-        let manifest =
-            Manifest { window, ids: issues.iter().map(|issue| issue.issue_id.clone()).collect() };
-        let mut entries =
-            vec![(keys.entry(&view, MANIFEST_TAG, ""), issue_cache_store::encode(&manifest)?)];
-        for issue in &issues {
-            entries.push((
-                keys.entry(&view, ISSUE_TAG, &issue.issue_id),
-                issue_cache_store::encode(issue)?,
-            ));
-        }
+        let entries = issues
+            .iter()
+            .map(|issue| {
+                Ok((
+                    keys.entry(&view, ISSUE_TAG, &issue.issue_id),
+                    issue_cache_store::encode(issue)?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let cache = store.issue_cache()?;
         if !issue_cache_store::replace(&cache, &keys.scope, Some(&keys.fence), &view, &entries)? {
             return Err(Error::JiraResultsTooLarge);

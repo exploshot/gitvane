@@ -35,6 +35,15 @@ pub struct TrackerPreviewVersion {
     data: u64,
 }
 
+impl TrackerPreviewVersion {
+    pub(crate) fn key_bytes(self) -> [u8; 2 * std::mem::size_of::<u64>()] {
+        let mut bytes = [0; 2 * std::mem::size_of::<u64>()];
+        bytes[..std::mem::size_of::<u64>()].copy_from_slice(&self.credentials.to_le_bytes());
+        bytes[std::mem::size_of::<u64>()..].copy_from_slice(&self.data.to_le_bytes());
+        bytes
+    }
+}
+
 #[must_use]
 pub struct TrackerCredentialUpdate {
     #[cfg(unix)]

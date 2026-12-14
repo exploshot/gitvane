@@ -7,6 +7,7 @@ mod flow_execution_runs_migration;
 mod foreign_commits;
 mod format;
 mod inspect;
+mod issue_cache_migration;
 mod keyspace;
 mod metrics;
 mod multiplan_goal_migration;
@@ -35,7 +36,7 @@ use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
 use shared_errors::Error;
 use tokio::sync::watch;
 
-pub(crate) use self::registry::{ISSUE_MARKS, ISSUE_PAGES, JIRA_ISSUES, JIRA_PROGRESS, JIRA_QUEUE};
+pub(crate) use self::registry::{ISSUE_MARKS, JIRA_PROGRESS, JIRA_QUEUE};
 #[cfg(feature = "test-support")]
 pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
 pub use self::{

@@ -7,15 +7,18 @@ use shared_errors::{Error, Result};
 use shared_types::jira_outbox::JiraQueue;
 use shared_types::{JiraDetails, TrackerConnection, TrackerIssuePreview, TrackerSource};
 
-use crate::engine::{JIRA_ISSUES, JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
+use crate::cache_retention::ISSUE_CACHE_SCOPE_BUDGET_BYTES;
+use crate::engine::{JIRA_PROGRESS, JIRA_QUEUE, RecordKey, RecordVersion, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::{SqlStore, TrackerPreviewVersion};
+use crate::issue_cache_store::{self, Entry, cache_key};
+use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "jira_triage";
 const INVALID_VIEW: &str = "invalid Jira triage view";
 const STALE: &str = "Jira connection changed during triage";
-const MALFORMED_RENDERING: &str = "Jira renderingVersion is not an unsigned integer";
-const MISSING_WINDOW: &str = "cached Jira issues have no window";
+const ISSUE_TAG: &[u8] = b"issue";
+const MANIFEST_TAG: &[u8] = b"manifest";
+const SCOPE_TAG: &[u8] = b"jira\0";
 
 pub const DEFAULT_ISSUE_LIMIT: usize = 1000;
 pub const MAX_ISSUE_LIMIT: usize = 10000;
@@ -42,53 +45,56 @@ impl IssueWindow {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct CachedIssues<T> {
-    window: IssueWindow,
-    issues: T,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Freshness {
     #[default]
     Fresh,
-    StaleRendering,
+    NeedsResync,
 }
 
-fn has_stale_rendering(body: &serde_json::Value) -> Result<bool> {
-    let current = u64::from(JiraDetails::CURRENT_RENDERING);
-    let Some(issues) = body.get("issues").and_then(serde_json::Value::as_array) else {
-        return Ok(false);
-    };
-    for jira in issues.iter().filter_map(|issue| issue.pointer("/details/jira")) {
-        let stale = match jira.get("renderingVersion") {
-            None => jira.is_object(),
-            Some(version) => {
-                version.as_u64().ok_or_else(|| {
-                    store_failure(OPERATION, JIRA_ISSUES.name(), MALFORMED_RENDERING)
-                })? < current
-            }
-        };
-        if stale {
-            return Ok(true);
+#[derive(Serialize, Deserialize)]
+struct Manifest {
+    window: IssueWindow,
+    ids: Vec<String>,
+}
+
+struct ViewKeys {
+    scope: Vec<u8>,
+    connection_id: String,
+    base_url: String,
+    version: [u8; 2 * size_of::<u64>()],
+}
+
+impl ViewKeys {
+    fn new(connection: &TrackerConnection, version: TrackerPreviewVersion) -> Self {
+        Self {
+            scope: [SCOPE_TAG, connection.connection_id.as_bytes()].concat(),
+            connection_id: connection.connection_id.clone(),
+            base_url: connection.base_url.clone(),
+            version: version.key_bytes(),
         }
     }
-    Ok(false)
-}
 
-fn decode_issues(body: &str) -> Result<(CachedIssues<Vec<TrackerIssuePreview>>, Freshness)> {
-    let failure = || store_err(OPERATION, JIRA_ISSUES.name());
-    let mut tree: serde_json::Value = serde_json::from_str(body).map_err(failure())?;
-    if has_stale_rendering(&tree)? {
-        let window = tree
-            .get_mut("window")
-            .map(serde_json::Value::take)
-            .ok_or_else(|| store_failure(OPERATION, JIRA_ISSUES.name(), MISSING_WINDOW))?;
-        let window = serde_json::from_value(window).map_err(failure())?;
-        return Ok((CachedIssues { window, issues: Vec::new() }, Freshness::StaleRendering));
+    fn issue(&self, issue_id: &str) -> Vec<u8> {
+        cache_key(&[
+            ISSUE_TAG,
+            self.connection_id.as_bytes(),
+            &self.version,
+            &JiraDetails::CURRENT_RENDERING.to_le_bytes(),
+            issue_id.as_bytes(),
+        ])
     }
-    let cached = serde_json::from_value(tree).map_err(failure())?;
-    Ok((cached, Freshness::Fresh))
+
+    fn manifest(&self, jql: &str) -> Vec<u8> {
+        cache_key(&[
+            MANIFEST_TAG,
+            self.connection_id.as_bytes(),
+            self.base_url.as_bytes(),
+            &self.version,
+            &JiraDetails::CURRENT_RENDERING.to_le_bytes(),
+            jql.as_bytes(),
+        ])
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -173,16 +179,14 @@ pub(crate) fn clear(
 
 pub(crate) fn clear_views(writes: &mut WriteSet, id: &str) -> Result<()> {
     let prefix = RecordKey::new().text(id);
-    crate::issue_cache::clear_pages(writes, id)?;
-    writes.delete_prefix(&JIRA_PROGRESS, &prefix)?;
-    writes.delete_prefix(&JIRA_ISSUES, &prefix)
+    writes.delete_prefix(&JIRA_PROGRESS, &prefix)
 }
 
 async fn access<T: Send + 'static>(
     store: Arc<SqlStore>,
     connection: TrackerConnection,
     expected: Option<TrackerPreviewVersion>,
-    work: impl FnOnce(&SqlStore, RecordKey) -> Result<T> + Send + 'static,
+    work: impl FnOnce(&SqlStore, RecordKey, ViewKeys) -> Result<T> + Send + 'static,
 ) -> Result<T> {
     tokio::task::spawn_blocking(move || {
         let id = &connection.connection_id;
@@ -199,7 +203,8 @@ async fn access<T: Send + 'static>(
         {
             return Err(stale());
         }
-        work(&store, RecordKey::new().text(id).text(&connection.base_url))
+        let keys = ViewKeys::new(&connection, version);
+        work(&store, RecordKey::new().text(id).text(&connection.base_url), keys)
     })
     .await
     .map_err(store_err(OPERATION, JIRA_PROGRESS.name()))?
@@ -207,7 +212,7 @@ async fn access<T: Send + 'static>(
 
 pub async fn queue(store: Arc<SqlStore>, connection: TrackerConnection) -> Result<JiraQueue> {
     let key = RecordKey::new().text(&connection.connection_id);
-    access(store, connection, None, move |store, _| {
+    access(store, connection, None, move |store, _, _| {
         Ok(read_queue(&store.durable().snapshot()?, &key)?.1)
     })
     .await
@@ -219,7 +224,7 @@ pub async fn save_queue(
     mut queue: JiraQueue,
 ) -> Result<JiraQueue> {
     let key = RecordKey::new().text(&connection.connection_id);
-    access(store, connection, None, move |store, _| {
+    access(store, connection, None, move |store, _, _| {
         let (version, previous) = read_queue(&store.durable().snapshot()?, &key)?;
         if previous.revision != queue.revision {
             return Err(Error::StoreWriteConflict {
@@ -238,25 +243,44 @@ pub async fn save_queue(
 }
 
 pub async fn load(store: Arc<SqlStore>, connection: TrackerConnection) -> Result<Vec<Snapshot>> {
-    access(store, connection, None, |store, prefix| {
+    access(store, connection, None, |store, prefix, keys| {
+        let cache = store.issue_cache()?;
         let snapshot = store.durable().snapshot()?;
         let mut views = snapshot.scan_prefix(&JIRA_PROGRESS, &prefix)?;
         views.sort_by_key(|(_, record)| Reverse(record.version));
-        views
-            .into_iter()
-            .map(|(key, progress)| {
-                let body = snapshot.get(&JIRA_ISSUES, &key)?.ok_or_else(invalid)?;
-                let (cached, freshness) = decode_issues(&body.value)?;
-                if !IssueWindow::valid_limit(cached.window.limit)
-                    || cached.issues.len() > cached.window.limit
-                {
-                    return Err(invalid());
-                }
-                Ok(progress.value.snapshot(cached.issues, cached.window, freshness))
-            })
-            .collect()
+        views.into_iter().map(|(_, progress)| load_view(&cache, &keys, progress.value)).collect()
     })
     .await
+}
+
+fn load_view(cache: &StoreHandle, keys: &ViewKeys, progress: Progress) -> Result<Snapshot> {
+    let Some(bytes) = issue_cache_store::get(cache, &keys.manifest(&progress.jql))? else {
+        return Ok(progress.snapshot(Vec::new(), IssueWindow::default(), Freshness::NeedsResync));
+    };
+    let manifest: Manifest = issue_cache_store::decode(&bytes)?;
+    let ids: BTreeSet<_> = manifest.ids.iter().collect();
+    if !IssueWindow::valid_limit(manifest.window.limit)
+        || manifest.ids.len() > manifest.window.limit
+        || ids.len() != manifest.ids.len()
+    {
+        return Err(invalid());
+    }
+    let entries = issue_cache_store::get_many(
+        cache,
+        &manifest.ids.iter().map(|id| keys.issue(id)).collect::<Vec<_>>(),
+    )?;
+    let complete = ids.iter().all(|id| progress.keys.contains(*id))
+        && ids.len() == progress.keys.len()
+        && entries.iter().all(Option::is_some);
+    if !complete {
+        return Ok(progress.snapshot(Vec::new(), manifest.window, Freshness::NeedsResync));
+    }
+    let issues = entries
+        .iter()
+        .flatten()
+        .map(|bytes| issue_cache_store::decode(bytes))
+        .collect::<Result<Vec<TrackerIssuePreview>>>()?;
+    Ok(progress.snapshot(issues, manifest.window, Freshness::Fresh))
 }
 
 pub async fn sync_window(
@@ -274,30 +298,38 @@ pub async fn sync_window(
     {
         return Err(invalid());
     }
-    access(store, connection, Some(version), move |store, prefix| {
+    access(store, connection, Some(version), move |store, prefix, keys| {
         let key = prefix.text(&jql);
-        let body = serde_json::to_string(&CachedIssues { window, issues: &issues })
-            .map_err(store_err(OPERATION, JIRA_ISSUES.name()))?;
-        const ENCODING_HEADROOM: usize = 64;
-        if body.len() > crate::engine::MAX_RECORD_BYTES - ENCODING_HEADROOM {
-            return Err(Error::JiraResultsTooLarge);
-        }
-        let keys: BTreeSet<_> = issues.iter().map(|issue| issue.issue_id.clone()).collect();
-        if keys.len() != issues.len() {
+        let keyset: BTreeSet<_> = issues.iter().map(|issue| issue.issue_id.clone()).collect();
+        if keyset.len() != issues.len() {
             return Err(invalid());
         }
+        let manifest =
+            Manifest { window, ids: issues.iter().map(|issue| issue.issue_id.clone()).collect() };
+        let mut entries =
+            vec![Entry { key: keys.manifest(&jql), value: issue_cache_store::encode(&manifest)? }];
+        for issue in &issues {
+            entries.push(Entry {
+                key: keys.issue(&issue.issue_id),
+                value: issue_cache_store::encode(issue)?,
+            });
+        }
+        let total: usize = entries.iter().map(|entry| entry.key.len() + entry.value.len()).sum();
+        if total > ISSUE_CACHE_SCOPE_BUDGET_BYTES {
+            return Err(Error::JiraResultsTooLarge);
+        }
+        issue_cache_store::put_all(&store.issue_cache()?, &keys.scope, &entries)?;
         let progress = store.durable().commit_optimistic(|snapshot| {
             let mut progress = match snapshot.get(&JIRA_PROGRESS, &key)? {
                 Some(record) => record.value,
                 None => Progress { jql: jql.clone(), ..Progress::default() },
             };
             progress.synced_at = jiff::Timestamp::now().as_millisecond();
-            progress.selected = progress.selected.filter(|id| keys.contains(id));
-            progress.keys.clone_from(&keys);
+            progress.selected = progress.selected.filter(|id| keyset.contains(id));
+            progress.keys.clone_from(&keyset);
             let mut writes = WriteSet::new();
             let revision = snapshot.version(&JIRA_PROGRESS, &key)?;
             writes.put_if(&JIRA_PROGRESS, &key, revision, &progress)?;
-            writes.put(&JIRA_ISSUES, &key, &body)?;
             Ok((writes, progress))
         })?;
         Ok(progress.snapshot(issues, window, Freshness::Fresh))
@@ -313,7 +345,7 @@ pub async fn mark(
     observed_update: Option<i64>,
     selected: Option<String>,
 ) -> Result<()> {
-    access(store, connection, None, move |store, prefix| {
+    access(store, connection, None, move |store, prefix, _| {
         let view = prefix.text(&jql);
         store.durable().commit_optimistic(|snapshot| {
             let record = snapshot.get(&JIRA_PROGRESS, &view)?.ok_or_else(invalid)?;

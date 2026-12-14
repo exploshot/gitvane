@@ -13,6 +13,7 @@ use super::{
     dependency_inventory_migration::clear_dependency_inventory,
     dependency_policy_migration::migrate_dependency_policies,
     flow_execution_runs_migration::record_flow_node_runs,
+    issue_cache_migration::clear_retired_issue_caches,
     keyspace::RecordKey,
     multiplan_goal_migration::append_absent_multiplan_goal,
     pull_request_conflict_attempts_migration::append_zero_conflict_attempts,
@@ -29,7 +30,7 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 18;
+pub const ENGINE_FORMAT: u32 = 19;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_SUFFIX: &str = ".bak";
@@ -62,6 +63,7 @@ pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[
     append_zero_conflict_attempts,
     upgrade_pull_request_snapshot_manifests,
     backfill_pull_request_snapshot_body_bytes,
+    clear_retired_issue_caches,
 ];
 
 pub fn backup_path(path: &Path) -> PathBuf {

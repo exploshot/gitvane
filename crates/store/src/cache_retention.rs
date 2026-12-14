@@ -5,8 +5,8 @@ use shared_errors::Error;
 use crate::error::store_err;
 use crate::schema::{
     CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE, CI_INSIGHTS_CACHE_TABLE,
-    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, OWNERSHIP_GAPS_CACHE_TABLE,
-    REGISTRY_RELEASE_CACHE_TABLE,
+    COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, ISSUE_CACHE_TABLE,
+    OWNERSHIP_GAPS_CACHE_TABLE, REGISTRY_RELEASE_CACHE_TABLE,
 };
 use crate::{GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES};
 
@@ -15,6 +15,8 @@ pub(crate) const NODE_CACHE_KIND: u8 = 1;
 pub(crate) const OWNERSHIP_GAPS_CACHE_KIND: u8 = 2;
 pub(crate) const CI_INSIGHTS_CACHE_KIND: u8 = 3;
 pub(crate) const REGISTRY_RELEASE_CACHE_KIND: u8 = 4;
+pub(crate) const ISSUE_CACHE_KIND: u8 = 5;
+pub(crate) const ISSUE_CACHE_SCOPE_BUDGET_BYTES: usize = 24 * 1024 * 1024;
 const REPOSITORY_DIGEST_BYTES: usize = 32;
 const INDEX_HEADER_BYTES: usize = REPOSITORY_DIGEST_BYTES + 1;
 const CACHE_RETENTION_SUBJECT: &str = "cache_retention";
@@ -39,6 +41,7 @@ pub(crate) fn initialize(transaction: &WriteTransaction) -> Result<(), Error> {
             OWNERSHIP_GAPS_CACHE_TABLE,
             CI_INSIGHTS_CACHE_TABLE,
             REGISTRY_RELEASE_CACHE_TABLE,
+            ISSUE_CACHE_TABLE,
         ] {
             let values = transaction
                 .open_table(table)
@@ -77,7 +80,8 @@ pub(crate) fn put(
     index_key.push(kind);
     index_key.extend_from_slice(key);
     let bytes = (key.len() + value.len() + index_key.len() + size_of::<u64>()) as u64;
-    if bytes > REPOSITORY_CACHE_BUDGET_BYTES as u64 {
+    let scope_budget = scope_budget_bytes(kind);
+    if bytes > scope_budget {
         return Err(store_err("retention_oversized", CACHE_RETENTION_SUBJECT)(bytes));
     }
     let mut index = transaction
@@ -106,7 +110,7 @@ pub(crate) fn put(
     totals
         .insert(GLOBAL_TOTAL_KEY, checked_add(global_total, bytes)?)
         .map_err(store_err("set_total", CACHE_RETENTION_SUBJECT))?;
-    while required_total(&totals, repository)? > REPOSITORY_CACHE_BUDGET_BYTES as u64 {
+    while required_total(&totals, repository)? > scope_budget {
         let victim = index
             .range(repository..)
             .map_err(store_err("index_range", CACHE_RETENTION_SUBJECT))?
@@ -148,6 +152,40 @@ pub(crate) fn put(
         .insert(index_key.as_slice(), bytes)
         .map_err(store_err("insert_index", CACHE_RETENTION_SUBJECT))?;
     Ok(())
+}
+
+pub(crate) fn remove(
+    transaction: &WriteTransaction,
+    kind: u8,
+    repository_id: &[u8],
+    key: &[u8],
+) -> Result<(), Error> {
+    let repository = Sha256::digest(repository_id);
+    let mut index_key = Vec::with_capacity(INDEX_HEADER_BYTES + key.len());
+    index_key.extend_from_slice(repository.as_slice());
+    index_key.push(kind);
+    index_key.extend_from_slice(key);
+    let mut index = transaction
+        .open_table(CACHE_ENTRY_BYTES_TABLE)
+        .map_err(store_err("open_index", CACHE_RETENTION_SUBJECT))?;
+    let mut totals = transaction
+        .open_table(CACHE_TOTAL_BYTES_TABLE)
+        .map_err(store_err("open_totals", CACHE_RETENTION_SUBJECT))?;
+    let bytes = index
+        .get(index_key.as_slice())
+        .map_err(store_err("get_index", CACHE_RETENTION_SUBJECT))?
+        .map(|value| value.value());
+    match bytes {
+        Some(bytes) => evict(transaction, &mut index, &mut totals, (index_key, bytes)),
+        None => Ok(()),
+    }
+}
+
+fn scope_budget_bytes(kind: u8) -> u64 {
+    match kind {
+        ISSUE_CACHE_KIND => ISSUE_CACHE_SCOPE_BUDGET_BYTES as u64,
+        _ => REPOSITORY_CACHE_BUDGET_BYTES as u64,
+    }
 }
 
 fn evict(
@@ -237,6 +275,7 @@ fn value_table(kind: u8) -> Result<TableDefinition<'static, &'static [u8], &'sta
         OWNERSHIP_GAPS_CACHE_KIND => Ok(OWNERSHIP_GAPS_CACHE_TABLE),
         CI_INSIGHTS_CACHE_KIND => Ok(CI_INSIGHTS_CACHE_TABLE),
         REGISTRY_RELEASE_CACHE_KIND => Ok(REGISTRY_RELEASE_CACHE_TABLE),
+        ISSUE_CACHE_KIND => Ok(ISSUE_CACHE_TABLE),
         _ => {
             Err(store_err("retention_index_invalid", CACHE_RETENTION_SUBJECT)("unknown cache kind"))
         }

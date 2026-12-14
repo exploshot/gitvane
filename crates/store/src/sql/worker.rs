@@ -26,6 +26,7 @@ use shared_types::{
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{oneshot, watch};
 
+use crate::StoreHandle;
 use crate::durable_blob;
 use crate::durable_engine::DurableEngine;
 use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
@@ -203,6 +204,13 @@ thread_local! {
     static ON_STORE_WORKER: Cell<bool> = const { Cell::new(false) };
 }
 
+const ISSUE_CACHE_SUBJECT: &str = "issue_cache";
+const ISSUE_CACHE_POISONED: &str = "issue cache handle poisoned";
+
+fn issue_cache_poisoned() -> Error {
+    crate::error::store_failure(ISSUE_CACHE_SUBJECT, ISSUE_CACHE_SUBJECT, ISSUE_CACHE_POISONED)
+}
+
 type RunStateObserver = Box<dyn Fn(AgentRunId, RunState) -> Result<()> + Send + Sync>;
 
 pub struct SqlStore {
@@ -222,6 +230,7 @@ pub struct SqlStore {
     bus_receipt_changes: watch::Sender<u64>,
     profile_changes: ProfileChangeWatcher,
     run_state_observers: Mutex<Vec<RunStateObserver>>,
+    issue_cache: Mutex<Arc<StoreHandle>>,
     #[cfg(feature = "test-support")]
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
@@ -573,6 +582,15 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 }
 
 impl SqlStore {
+    pub fn attach_issue_cache(&self, cache: Arc<StoreHandle>) -> Result<()> {
+        *self.issue_cache.lock().map_err(|_| issue_cache_poisoned())? = cache;
+        Ok(())
+    }
+
+    pub(crate) fn issue_cache(&self) -> Result<Arc<StoreHandle>> {
+        Ok(Arc::clone(&self.issue_cache.lock().map_err(|_| issue_cache_poisoned())?))
+    }
+
     pub(crate) fn durable(&self) -> &DurableEngine {
         &self.durable
     }
@@ -902,6 +920,7 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         bus_receipt_changes,
         profile_changes,
         run_state_observers: Mutex::new(Vec::new()),
+        issue_cache: Mutex::new(Arc::new(crate::open_in_memory()?)),
         #[cfg(feature = "test-support")]
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]

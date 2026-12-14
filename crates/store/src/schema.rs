@@ -45,6 +45,8 @@ pub const GRAPH_HEAT_CACHE_TABLE: TableDefinition<(&[u8], &str), &[u8]> =
 pub const BRANCH_HEALTH_CACHE_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("branch_health_cache_v1");
 
+pub const ISSUE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("issue_cache_v1");
+
 pub const REGISTRY_RELEASE_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("registry_release_cache_v1");
 

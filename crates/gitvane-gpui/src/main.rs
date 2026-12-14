@@ -87,6 +87,9 @@ fn main() {
         Ok(cache) => Arc::new(cache),
         Err(error) => fail(STAGE_CACHE, error),
     };
+    if let Err(error) = store.attach_issue_cache(Arc::clone(&cache)) {
+        fail(STAGE_CACHE, error);
+    }
     let settings = match app_settings(&store) {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),

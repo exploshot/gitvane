@@ -1,7 +1,7 @@
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
 use store::issue_cache::{CacheKey, invalidate, load, mark, marks, save};
 
-use crate::sql_support::{open_store, scratch};
+use crate::sql_support::{open_store_with_issue_cache, scratch};
 
 fn forge(account: &str, remote_id: &str, cursor: Option<&str>) -> CacheKey {
     CacheKey::Forge {
@@ -23,7 +23,7 @@ fn page(next: Option<&str>) -> ProviderIssuePage {
 #[tokio::test]
 async fn forge_pages_and_marks_survive_reopen_and_stay_scoped_to_the_account_and_repository() {
     let directory = scratch();
-    let db = open_store(directory.path());
+    let db = open_store_with_issue_cache(directory.path());
     let first = forge("a", "project", None);
     let child = forge("a", "project", Some("next"));
     let closed = CacheKey::Forge {
@@ -37,7 +37,7 @@ async fn forge_pages_and_marks_survive_reopen_and_stay_scoped_to_the_account_and
     mark(&db, &first.scope(), "#1".into(), Some(42)).await.unwrap();
     db.close().await.unwrap();
     drop(db);
-    let db = open_store(directory.path());
+    let db = open_store_with_issue_cache(directory.path());
     let first_page = load::<ProviderIssuePage>(&db, &first).await.unwrap().unwrap();
     assert_eq!(first_page.next_cursor.as_deref(), Some("next"));
     assert_eq!(marks(&db, &closed.scope()).await.unwrap()["#1"], 42);
@@ -65,7 +65,7 @@ async fn tracker_credential_replacement_purges_cached_pages_and_fences_old_respo
     use store::{begin_tracker_credential_update, put_tracker_connection, tracker_preview_version};
 
     let directory = scratch();
-    let db = open_store(directory.path());
+    let db = open_store_with_issue_cache(directory.path());
     let repo = directory.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
     let connection = TrackerConnection {

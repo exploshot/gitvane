@@ -1,17 +1,20 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use shared_errors::{Error, Result};
 use shared_types::provider::{ProviderIssuePage, ProviderIssueState};
 use shared_types::{TrackerConnection, TrackerIssueListOutcome};
 
 use crate::durable_engine::DurableEngine;
-use crate::engine::{ISSUE_MARKS, ISSUE_PAGES, RecordKey, WriteSet};
+use crate::engine::{ISSUE_MARKS, RecordKey, WriteSet};
 use crate::error::{store_err, store_failure};
-use crate::{SqlStore, TrackerPreviewVersion};
+use crate::issue_cache_store::{self, Entry, cache_key};
+use crate::{SqlStore, StoreHandle, TrackerPreviewVersion};
 
 const OPERATION: &str = "issue_cache";
+const SUBJECT: &str = "issue_cache_v1";
+const SCOPE_SEPARATOR: u8 = 0;
 const INVALID: &str = "issue page does not match cache scope";
 const STALE: &str = "issue tracker connection changed";
 const TRACKER: &str = "tracker";
@@ -41,18 +44,12 @@ pub enum CacheKey {
     },
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub(crate) struct StoredPage {
-    next: Option<String>,
-    json: String,
-}
-
 pub trait IssuePage: Serialize + DeserializeOwned + Send + 'static {
     fn next(&self, key: &CacheKey) -> Result<Option<String>>;
 }
 
 fn invalid() -> Error {
-    store_failure(OPERATION, ISSUE_PAGES.name(), INVALID)
+    store_failure(OPERATION, SUBJECT, INVALID)
 }
 
 impl IssuePage for TrackerIssueListOutcome {
@@ -81,10 +78,6 @@ fn tracker_prefix(id: &str) -> RecordKey {
     RecordKey::new().text(TRACKER).text(id)
 }
 
-pub(crate) fn clear_pages(writes: &mut WriteSet, id: &str) -> Result<()> {
-    writes.delete_prefix(&ISSUE_PAGES, &tracker_prefix(id))
-}
-
 pub(crate) fn clear_marks(writes: &mut WriteSet, id: &str) -> Result<()> {
     writes.delete_prefix(&ISSUE_MARKS, &tracker_prefix(id))
 }
@@ -110,7 +103,7 @@ impl MarkScope {
             #[cfg(unix)]
             MarkScope::Tracker { connection, repository } => {
                 let id = &connection.connection_id;
-                let stale = || store_failure(OPERATION, ISSUE_PAGES.name(), STALE);
+                let stale = || store_failure(OPERATION, SUBJECT, STALE);
                 let (version, _credentials, _data) =
                     crate::tracker_preview_version::lock_version(&path, id)?.ok_or_else(stale)?;
                 if expected.is_some_and(|prior| prior != version)
@@ -129,11 +122,11 @@ impl MarkScope {
             #[cfg(not(unix))]
             MarkScope::Tracker { .. } => {
                 let _ = expected;
-                Err(store_failure(OPERATION, ISSUE_PAGES.name(), STALE))
+                Err(store_failure(OPERATION, SUBJECT, STALE))
             }
         })
         .await
-        .map_err(store_err(OPERATION, ISSUE_PAGES.name()))?
+        .map_err(store_err(OPERATION, SUBJECT))?
     }
 }
 
@@ -150,18 +143,33 @@ impl CacheKey {
         }
     }
 
+    fn cache_scope(&self) -> Vec<u8> {
+        let (kind, parts): (&str, [&str; 2]) = match self {
+            Self::Tracker { connection, .. } => (TRACKER, [&connection.connection_id, ""]),
+            Self::Forge { account, remote_id, .. } => (FORGE, [account, remote_id]),
+        };
+        let mut scope = kind.as_bytes().to_vec();
+        for part in parts {
+            scope.push(SCOPE_SEPARATOR);
+            scope.extend_from_slice(part.as_bytes());
+        }
+        scope
+    }
+
     async fn access<T: Send + 'static>(
         &self,
         store: &SqlStore,
-        work: impl FnOnce(&DurableEngine, RecordKey, Option<String>) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&StoreHandle, PageKeys, Option<String>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let version = match self {
-            Self::Tracker { version, .. } => Some(*version),
-            Self::Forge { .. } => None,
+        let (version, version_bytes) = match self {
+            Self::Tracker { version, .. } => (Some(*version), version.key_bytes().to_vec()),
+            Self::Forge { .. } => (None, Vec::new()),
         };
+        let cache = store.issue_cache()?;
+        let scope = self.cache_scope();
         let key = self.clone();
         self.scope()
-            .access(store, version, move |durable, prefix| {
+            .access(store, version, move |_, prefix| {
                 let (query, cursor) = match key {
                     Self::Tracker { prefix: project, assigned, offset, .. } => (
                         prefix.text(&project).u32(u32::from(assigned)),
@@ -171,29 +179,54 @@ impl CacheKey {
                         (prefix.u32(u32::from(state == ProviderIssueState::Closed)), cursor)
                     }
                 };
-                work(durable, query, cursor)
+                let keys = PageKeys { scope, query: query.as_bytes().to_vec(), version_bytes };
+                work(&cache, keys, cursor)
             })
             .await
     }
 }
 
-fn page_key(query: RecordKey, cursor: Option<&str>) -> RecordKey {
-    match cursor {
-        Some(token) => query.text(token),
-        None => query,
+struct PageKeys {
+    scope: Vec<u8>,
+    query: Vec<u8>,
+    version_bytes: Vec<u8>,
+}
+
+impl PageKeys {
+    fn key(&self, cursor: Option<&str>) -> Vec<u8> {
+        let cursor_bytes = cursor.map_or(&[][..], str::as_bytes);
+        cache_key(&[&self.query, &self.version_bytes, &[u8::from(cursor.is_some())], cursor_bytes])
+    }
+
+    fn chain(&self, cache: &StoreHandle, first: Option<&str>) -> Result<Vec<Vec<u8>>> {
+        let mut keys = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut cursor = first.map(str::to_owned);
+        loop {
+            let key = self.key(cursor.as_deref());
+            if !seen.insert(key.clone()) {
+                return Ok(keys);
+            }
+            let Some(bytes) = issue_cache_store::get(cache, &key)? else {
+                return Ok(keys);
+            };
+            let (next, _): (Option<String>, IgnoredAny) = issue_cache_store::decode(&bytes)?;
+            keys.push(key);
+            match next {
+                Some(token) => cursor = Some(token),
+                None => return Ok(keys),
+            }
+        }
     }
 }
 
 pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Option<T>> {
     let source = key.clone();
-    key.access(store, move |durable, query, cursor| {
-        let key = page_key(query, cursor.as_deref());
-        durable
-            .get(&ISSUE_PAGES, &key)?
-            .map(|record| {
-                let page: T = serde_json::from_str(&record.value.json)
-                    .map_err(store_err(OPERATION, ISSUE_PAGES.name()))?;
-                if page.next(&source)? != record.value.next {
+    key.access(store, move |cache, keys, cursor| {
+        issue_cache_store::get(cache, &keys.key(cursor.as_deref()))?
+            .map(|bytes| {
+                let (next, page): (Option<String>, T) = issue_cache_store::decode(&bytes)?;
+                if page.next(&source)? != next {
                     return Err(invalid());
                 }
                 Ok(page)
@@ -204,34 +237,30 @@ pub async fn load<T: IssuePage>(store: &SqlStore, key: &CacheKey) -> Result<Opti
 }
 
 pub async fn save<T: IssuePage>(store: &SqlStore, key: &CacheKey, page: &T) -> Result<()> {
-    let value = StoredPage {
-        next: page.next(key)?,
-        json: serde_json::to_string(page).map_err(store_err(OPERATION, ISSUE_PAGES.name()))?,
-    };
-    key.access(store, move |durable, query, cursor| {
-        let key = page_key(query, cursor.as_deref());
-        durable.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            if cursor.is_none()
-                && snapshot
-                    .get(&ISSUE_PAGES, &key)?
-                    .is_some_and(|previous| previous.value.next != value.next)
+    let next = page.next(key)?;
+    let value = issue_cache_store::encode(&(&next, page))?;
+    key.access(store, move |cache, keys, cursor| {
+        if cursor.is_none() {
+            let previous = issue_cache_store::get(cache, &keys.key(None))?
+                .map(|bytes| issue_cache_store::decode::<(Option<String>, IgnoredAny)>(&bytes))
+                .transpose()?;
+            if let Some(previous_next) =
+                previous.map(|(previous_next, _)| previous_next).filter(|current| *current != next)
             {
-                writes.delete_prefix(&ISSUE_PAGES, &key)?;
+                let tail = keys.chain(cache, previous_next.as_deref())?;
+                issue_cache_store::remove_all(cache, &keys.scope, &tail)?;
             }
-            let revision = snapshot.version(&ISSUE_PAGES, &key)?;
-            writes.put_if(&ISSUE_PAGES, &key, revision, &value)?;
-            Ok((writes, ()))
-        })
+        }
+        let entry = Entry { key: keys.key(cursor.as_deref()), value };
+        issue_cache_store::put_all(cache, &keys.scope, &[entry])
     })
     .await
 }
 
 pub async fn invalidate(store: &SqlStore, key: &CacheKey) -> Result<()> {
-    key.access(store, |durable, query, _| {
-        let mut writes = WriteSet::new();
-        writes.delete_prefix(&ISSUE_PAGES, &query)?;
-        durable.commit(writes)
+    key.access(store, |cache, keys, _| {
+        let chain = keys.chain(cache, None)?;
+        issue_cache_store::remove_all(cache, &keys.scope, &chain)
     })
     .await
 }

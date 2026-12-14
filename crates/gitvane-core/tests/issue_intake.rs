@@ -63,6 +63,16 @@ fn key_prefixes_are_trimmed_uppercased_and_validated() {
 }
 
 #[cfg(unix)]
+const ISSUE_CACHE_FILE: &str = "issue-cache.redb";
+
+#[cfg(unix)]
+fn open_with_cache(directory: &std::path::Path) -> store::SqlStore {
+    let db = store::open_app_sql_store(directory).unwrap();
+    let cache = store::open_or_create(&directory.join(ISSUE_CACHE_FILE)).unwrap();
+    db.attach_issue_cache(std::sync::Arc::new(cache)).unwrap();
+    db
+}
+
 #[tokio::test]
 async fn offline_listing_restores_pages_marks_and_only_matching_jira_details() {
     use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueScope};
@@ -106,7 +116,7 @@ async fn offline_listing_restores_pages_marks_and_only_matching_jira_details() {
     let mut second = issue("NGG-8");
     let observed = first.updated_at_millis;
     {
-        let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+        let db = Arc::new(open_with_cache(root.path()));
         store::put_tracker_connection(&db, &jira).unwrap();
         let version = store::tracker_preview_version(&db, &jira.connection_id).unwrap().unwrap();
         let mut stale_detail = second.clone();
@@ -154,7 +164,7 @@ async fn offline_listing_restores_pages_marks_and_only_matching_jira_details() {
             .unwrap();
         db.close().await.unwrap();
     }
-    let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let db = Arc::new(open_with_cache(root.path()));
     let intake = IssueIntake::new(db);
     let cursor = IssueCursor::new();
     let listing = intake

@@ -827,7 +827,7 @@ impl RepositoryView {
                 store::jira_triage::Freshness::Fresh => {
                     copy::triage_progress(inbox.reviewed_count, view.issues.len(), age)
                 }
-                store::jira_triage::Freshness::StaleRendering => copy::TRIAGE_STALE.to_owned(),
+                store::jira_triage::Freshness::NeedsResync => copy::TRIAGE_STALE.to_owned(),
             })))
             .child(muted_text(copy::TRIAGE_KEYS))
     }

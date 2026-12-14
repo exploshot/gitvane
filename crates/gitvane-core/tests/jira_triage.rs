@@ -5,6 +5,15 @@ use std::sync::Arc;
 use gitvane_core::issue_intake::{IssueIntake, TriageAction};
 use shared_types::{TrackerConnection, TrackerSource};
 
+const ISSUE_CACHE_FILE: &str = "issue-cache.redb";
+
+fn open_with_cache(directory: &std::path::Path) -> store::SqlStore {
+    let db = store::open_app_sql_store(directory).unwrap();
+    let cache = store::open_or_create(&directory.join(ISSUE_CACHE_FILE)).unwrap();
+    db.attach_issue_cache(Arc::new(cache)).unwrap();
+    db
+}
+
 #[tokio::test]
 async fn triage_resumes_offline_only_at_the_configured_origin() {
     let root = tempfile::tempdir().unwrap();
@@ -37,7 +46,7 @@ async fn triage_resumes_offline_only_at_the_configured_origin() {
     )
     .unwrap();
     {
-        let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+        let db = Arc::new(open_with_cache(root.path()));
         store::put_tracker_connection(&db, &jira).unwrap();
         store::put_tracker_connection(&db, &other).unwrap();
         let version = store::tracker_preview_version(&db, &jira.connection_id).unwrap().unwrap();
@@ -65,7 +74,7 @@ async fn triage_resumes_offline_only_at_the_configured_origin() {
             .await
             .unwrap();
     }
-    let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let db = Arc::new(open_with_cache(root.path()));
     let intake = IssueIntake::new(db);
     assert_eq!(intake.triage_connections().await.unwrap(), vec![jira.clone()]);
     let loaded = intake.triage(jira.clone(), TriageAction::Load).await.unwrap();
@@ -85,7 +94,7 @@ async fn jira_queue_retains_successive_edits_and_recovers_interrupted_comments_o
     use shared_types::outbox::{OutboxConflictReason, OutboxState};
 
     let root = tempfile::tempdir().unwrap();
-    let db = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let db = Arc::new(open_with_cache(root.path()));
     let jira = TrackerConnection {
         connection_id: "work".into(),
         label: "Work".into(),

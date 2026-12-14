@@ -82,33 +82,31 @@ fn discard(queue: &mut JiraQueue, id: u64) -> Result<()> {
     Ok(())
 }
 
-fn requeue(queue: &mut JiraQueue, id: u64, keep_mine: bool) -> Result<()> {
+#[derive(Clone, Copy)]
+enum Requeue {
+    Retry,
+    KeepMine,
+    ResendUnconfirmed,
+}
+
+fn requeue(queue: &mut JiraQueue, id: u64, mode: Requeue) -> Result<()> {
     let index = position(queue, id)?;
     let entry = &mut queue.entries[index];
-    if entry.state == OutboxState::Uncertain && entry.edit.field == JiraField::Comment {
-        return Err(Error::JiraCommentUnconfirmed);
-    }
-    match (entry.state, keep_mine) {
-        (OutboxState::Conflict(Conflict::HeadMoved), true) => {
+    let unconfirmed_comment =
+        entry.state == OutboxState::Uncertain && entry.edit.field == JiraField::Comment;
+    match (mode, entry.state) {
+        (Requeue::ResendUnconfirmed, _) if unconfirmed_comment => {}
+        (Requeue::ResendUnconfirmed, _) => return Err(invalid(INVALID_EDIT)),
+        _ if unconfirmed_comment => return Err(Error::JiraCommentUnconfirmed),
+        (Requeue::KeepMine, OutboxState::Conflict(Conflict::HeadMoved)) => {
             entry.edit.base = entry.remote.take().ok_or_else(|| invalid(INVALID_EDIT))?;
         }
         (
+            Requeue::Retry,
             OutboxState::Uncertain
             | OutboxState::Conflict(Conflict::Rejected | Conflict::Validation),
-            false,
         ) => {}
         _ => return Err(invalid(INVALID_EDIT)),
-    }
-    entry.state = OutboxState::Queued;
-    entry.error = None;
-    Ok(())
-}
-
-fn resend_unconfirmed(queue: &mut JiraQueue, id: u64) -> Result<()> {
-    let index = position(queue, id)?;
-    let entry = &mut queue.entries[index];
-    if entry.state != OutboxState::Uncertain || entry.edit.field != JiraField::Comment {
-        return Err(invalid(INVALID_EDIT));
     }
     entry.state = OutboxState::Queued;
     entry.error = None;
@@ -238,9 +236,11 @@ impl TrackerService {
             }
             JiraQueueAction::Automatic(enabled, _) => queue.automatic = enabled,
             JiraQueueAction::Discard(id) => discard(&mut queue, id)?,
-            JiraQueueAction::Retry(id) => requeue(&mut queue, id, false)?,
-            JiraQueueAction::KeepMine(id) => requeue(&mut queue, id, true)?,
-            JiraQueueAction::ResendUnconfirmed(id) => resend_unconfirmed(&mut queue, id)?,
+            JiraQueueAction::Retry(id) => requeue(&mut queue, id, Requeue::Retry)?,
+            JiraQueueAction::KeepMine(id) => requeue(&mut queue, id, Requeue::KeepMine)?,
+            JiraQueueAction::ResendUnconfirmed(id) => {
+                requeue(&mut queue, id, Requeue::ResendUnconfirmed)?
+            }
             JiraQueueAction::Check | JiraQueueAction::Publish(_) => {
                 let publish = queue.automatic || matches!(action, JiraQueueAction::Publish(_));
                 return self.process_queue(connection, queue, publish).await;
@@ -303,8 +303,8 @@ impl TrackerService {
                 continue;
             }
             if entry.state == OutboxState::Sending {
-                *saved = save(queue.clone()).await?;
-                *queue = saved.clone();
+                *saved = save(std::mem::take(queue)).await?;
+                queue.clone_from(saved);
                 let entry = &mut queue.entries[index];
                 match send(client, &entry.edit, transition).await {
                     Ok(()) => entry.state = OutboxState::Sent,
@@ -317,8 +317,8 @@ impl TrackerService {
             } else {
                 index += 1;
             }
-            *saved = save(queue.clone()).await?;
-            *queue = saved.clone();
+            *saved = save(std::mem::take(queue)).await?;
+            queue.clone_from(saved);
             if sent {
                 self.invalidate_connection(&connection.connection_id).await?;
             }

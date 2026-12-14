@@ -424,6 +424,10 @@ impl ReviewTarget {
         self
     }
 
+    pub fn listed_rows(&self) -> impl Iterator<Item = &PullRequestRowView> {
+        self.list.iter().flat_map(|list| list.0.iter()).filter_map(|entry| entry.source.as_deref())
+    }
+
     fn list_index(&self) -> Option<usize> {
         let key = self.key();
         self.list.as_ref()?.0.iter().position(|entry| entry.key() == key)

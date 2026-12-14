@@ -4,8 +4,8 @@ use std::rc::Rc;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div, rgb};
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, ConfirmKeys, KeyAction, button, confirm_label, muted_text, press_if,
-    secondary_button, section_title,
+    ButtonKind, ClickHandler, ConfirmKeys, KeyAction, SharedClickHandler, button, confirm_label,
+    muted_text, press_if, secondary_button, section_title,
 };
 use crate::copy;
 use crate::element_ids::ConfirmationIds;
@@ -62,8 +62,8 @@ pub fn labelled_confirmation(
     on_cancel: ClickHandler,
 ) -> Div {
     let danger = rgb(theme::palette().danger);
-    let on_confirm: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)> = Rc::from(on_confirm);
-    let on_cancel: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)> = Rc::from(on_cancel);
+    let on_confirm: SharedClickHandler = Rc::from(on_confirm);
+    let on_cancel: SharedClickHandler = Rc::from(on_cancel);
     let confirm_key: Option<KeyAction> = consequence.confirmable.then(|| {
         let on_confirm = Rc::clone(&on_confirm);
         Rc::new(move |window: &mut Window, cx: &mut App| {

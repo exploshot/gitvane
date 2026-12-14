@@ -11,6 +11,7 @@ use gpui::{
 use crate::theme;
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type SharedClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 pub type MoveHandler = Box<dyn Fn(&MouseMoveEvent, &mut Window, &mut App)>;

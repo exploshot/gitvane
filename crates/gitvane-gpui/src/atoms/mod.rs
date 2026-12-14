@@ -68,7 +68,8 @@ pub use log_row::log_row;
 pub use markdown_text::markdown_text;
 pub use pressable::{
     ActionHandler, ClickHandler, FocusRing, FocusWire, HoverHandler, MouseDownHandler, MoveHandler,
-    action_click, control_chrome, focus_ring, named, press, press_if, pressable,
+    SharedClickHandler, action_click, control_chrome, focus_ring, named, press, press_if,
+    pressable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate, toned_bar};
 pub use pull_request_state_icon::{pull_request_state_icon, pull_request_state_visual};

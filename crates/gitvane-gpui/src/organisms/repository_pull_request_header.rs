@@ -13,7 +13,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     NO_COUNTS, PrFacet, PrListSort, PullRequestStateFilter, RepositoryPullRequestsAction,
-    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ViewChipView,
+    RepositoryPullRequestsBody, RepositoryPullRequestsModel, ViewChipView, updated_ago,
 };
 use crate::molecules::{
     DropdownAlign, FacetOptionItem, NamePromptIds, OverflowItem, Segment, SwitcherPanel,
@@ -204,6 +204,7 @@ fn sort_dropdown(
 
 fn overflow(
     model: &RepositoryPullRequestsModel,
+    now_seconds: i64,
     on_action: &Handler,
 ) -> HeaderOverflow<RepositoryPullRequestsAction> {
     let item = |id: &'static str, label: &'static str, action: RepositoryPullRequestsAction| {
@@ -221,13 +222,25 @@ fn overflow(
             RepositoryPullRequestsAction::TakeMarkedOffline,
         )
     });
-    let repository = model.repository().is_some().then(|| {
-        item(
-            REPO_PR_TAKE_REPOSITORY_OFFLINE_ID,
-            copy::PR_TAKE_REPOSITORY_OFFLINE,
-            RepositoryPullRequestsAction::TakeRepositoryOffline,
-        )
-    });
+    let repository =
+        model.repository().is_some().then(|| match model.repository_offline_synced_at() {
+            Some(synced) => OverflowItem {
+                id: SharedString::from(REPO_PR_TAKE_REPOSITORY_OFFLINE_ID),
+                label: SharedString::from(copy::pr_repository_offline_ready(
+                    synced.map(|at| updated_ago(now_seconds, at)).as_deref(),
+                )),
+                selected: None,
+                on_click: Box::new(action_click(
+                    on_action,
+                    RepositoryPullRequestsAction::ReleaseRepositoryOffline,
+                )),
+            },
+            None => item(
+                REPO_PR_TAKE_REPOSITORY_OFFLINE_ID,
+                copy::PR_TAKE_REPOSITORY_OFFLINE,
+                RepositoryPullRequestsAction::TakeRepositoryOffline,
+            ),
+        });
     HeaderOverflow {
         items: vec![
             item(
@@ -298,7 +311,7 @@ pub fn repository_pull_request_header(
                 on_action,
             )
             .into_any_element(),
-            overflow: overflow(model, on_action),
+            overflow: overflow(model, now_seconds, on_action),
             scope: HeaderScope {
                 label: SharedString::from(
                     chips

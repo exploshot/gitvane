@@ -418,6 +418,7 @@ pub enum RepositoryPullRequestsAction {
     ToggleMark(u64),
     TakeMarkedOffline,
     TakeRepositoryOffline,
+    ReleaseRepositoryOffline,
     RefreshCi,
     EditLocal(LocalPullRequestField, String),
     SetStateFilter(PullRequestStateFilter),
@@ -1292,6 +1293,11 @@ impl RepositoryPullRequestsModel {
                 .flatten()
                 .collect();
         }
+    }
+
+    pub fn repository_offline_synced_at(&self) -> Option<Option<i64>> {
+        let ready: Vec<_> = self.offline.values().filter(|mark| mark.ready).collect();
+        (!ready.is_empty()).then(|| ready.iter().filter_map(|mark| mark.synced_at).max())
     }
 
     pub fn offline(&self) -> &OfflineMarks {

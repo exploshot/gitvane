@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / '.github' / 'workflows' / 'guest-image.yml'
 EXPECTED_JOB_COUNT = 2
 EXPECTED_ARCHITECTURES = {
-    'x86_64-linux': ('tcp://192.0.2.147:1234', 'x86_64_pins'),
-    'aarch64-linux': ('tcp://internal-host.example:1235', 'aarch64_pins'),
+    'x86_64-linux': ('ngg-remote-dagger-engine', 'x86_64_pins'),
+    'aarch64-linux': ('ngg-macbook-dagger-engine', 'aarch64_pins'),
 }
 
 
@@ -25,17 +25,18 @@ class GuestImageWorkflowTests(unittest.TestCase):
         for job in jobs.values():
             self.assertEqual(job['runs-on'], ['arc-next-git-gui'])
 
-    def test_build_matrix_uses_pinned_amd64_dagger_and_engines(self):
+    def test_build_matrix_uses_pinned_amd64_dagger_and_engine_groups(self):
         build = self.workflow['jobs']['guest-image']
         entries = build['strategy']['matrix']['include']
         self.assertEqual(len(entries), len(EXPECTED_ARCHITECTURES))
         self.assertGreater(len(entries), 0)
-        actual = {entry['arch']: (entry['engine'], entry['output']) for entry in entries}
+        actual = {entry['arch']: (entry['engine_group'], entry['output']) for entry in entries}
         self.assertEqual(actual, EXPECTED_ARCHITECTURES)
         install = next(step for step in build['steps'] if step.get('name') == 'Install Dagger')
         self.assertIn('dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz', install['run'])
         self.assertIn('$DAGGER_SHA256_LINUX_AMD64', install['run'])
-        self.assertEqual(build['env']['TAILNET_ENGINE'], '${{ matrix.engine }}')
+        self.assertNotIn('TAILNET_ENGINE', build.get('env', {}))
+        self.assertEqual(build['concurrency']['group'], '${{ matrix.engine_group }}')
         make = next(step for step in build['steps'] if step.get('name') == 'Build native guest image')
         self.assertIn('guest-image GUEST_IMAGE_ARCH=', make['run'])
 

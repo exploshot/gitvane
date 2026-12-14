@@ -116,14 +116,13 @@ def stop():
         subprocess.run([str(cli), f'--socket={control}', 'logout'],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=CONNECT_SECONDS, check=False)
-    for name in ('tailscaled',):
-        pid_file = directory / f'{name}.pid'
-        if pid_file.exists():
-            try:
-                os.kill(int(pid_file.read_text()), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            pid_file.unlink()
+    pid_file = directory / 'tailscaled.pid'
+    if pid_file.exists():
+        try:
+            os.kill(int(pid_file.read_text()), signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        pid_file.unlink()
 
 
 def main():

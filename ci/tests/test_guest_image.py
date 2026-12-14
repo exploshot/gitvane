@@ -536,15 +536,16 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
-        engine_pairs = re.findall(
-            r'- arch: (aarch64-linux|x86_64-linux)\n\s+engine: (tcp://[^\n]+)',
+        engine_groups = re.findall(
+            r'- arch: (aarch64-linux|x86_64-linux)\n\s+engine_group: ([^\n]+)',
             workflow,
         )
-        self.assertEqual(len(engine_pairs), 2)
-        self.assertEqual(set(engine_pairs), {
-            ('x86_64-linux', 'tcp://192.0.2.147:1234'),
-            ('aarch64-linux', 'tcp://internal-host.example:1235'),
+        self.assertEqual(len(engine_groups), 2)
+        self.assertEqual(set(engine_groups), {
+            ('x86_64-linux', 'ngg-remote-dagger-engine'),
+            ('aarch64-linux', 'ngg-macbook-dagger-engine'),
         })
+        self.assertNotIn('engine: tcp://', workflow)
         self.assertEqual(workflow.count('runs-on: [arc-next-git-gui]'), 2)
 
     def test_registry_publish_follows_native_build_and_validation(self):

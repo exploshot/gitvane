@@ -1,7 +1,9 @@
 use gpui::Keystroke;
 
 use super::commit_card::CardMove;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_SLASH, KEY_UP};
+use crate::element_ids::{
+    KEY_DOWN, KEY_END, KEY_ENTER, KEY_ESCAPE, KEY_G, KEY_HOME, KEY_J, KEY_K, KEY_SLASH, KEY_UP,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PullRequestKey {
@@ -11,18 +13,39 @@ pub enum PullRequestKey {
     Escape,
 }
 
-impl PullRequestKey {
-    pub fn of(keystroke: &Keystroke) -> Option<Self> {
+#[derive(Debug, Default)]
+pub struct PullRequestKeys {
+    jump_pending: bool,
+}
+
+impl PullRequestKeys {
+    pub fn reset(&mut self) {
+        self.jump_pending = false;
+    }
+
+    pub fn resolve(&mut self, keystroke: &Keystroke) -> Option<PullRequestKey> {
+        let first_g = std::mem::take(&mut self.jump_pending);
         let modifiers = &keystroke.modifiers;
-        if modifiers.control || modifiers.shift || modifiers.platform || modifiers.alt {
+        if modifiers.control || modifiers.platform || modifiers.alt {
             return None;
         }
-        match keystroke.key.as_str() {
-            KEY_DOWN => Some(Self::Move(CardMove::Next)),
-            KEY_UP => Some(Self::Move(CardMove::Previous)),
-            KEY_ENTER => Some(Self::Open),
-            KEY_SLASH => Some(Self::FocusSearch),
-            KEY_ESCAPE => Some(Self::Escape),
+        let key = keystroke.key.as_str();
+        if modifiers.shift {
+            return (key == KEY_G).then_some(PullRequestKey::Move(CardMove::Last));
+        }
+        match key {
+            KEY_DOWN | KEY_J => Some(PullRequestKey::Move(CardMove::Next)),
+            KEY_UP | KEY_K => Some(PullRequestKey::Move(CardMove::Previous)),
+            KEY_HOME => Some(PullRequestKey::Move(CardMove::First)),
+            KEY_END => Some(PullRequestKey::Move(CardMove::Last)),
+            KEY_G if first_g => Some(PullRequestKey::Move(CardMove::First)),
+            KEY_G => {
+                self.jump_pending = true;
+                None
+            }
+            KEY_ENTER => Some(PullRequestKey::Open),
+            KEY_SLASH => Some(PullRequestKey::FocusSearch),
+            KEY_ESCAPE => Some(PullRequestKey::Escape),
             _ => None,
         }
     }

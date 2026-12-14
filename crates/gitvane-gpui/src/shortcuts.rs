@@ -51,6 +51,10 @@ actions!(
         ReviewToggleNode,
         ReviewFit,
         ReviewMarkRead,
+        ReviewApprove,
+        ReviewRequestChanges,
+        ReviewComment,
+        ReviewSubmit,
         DiffPreviousHunk,
         DiffNextHunk,
         ToggleBlame,
@@ -92,6 +96,10 @@ pub const REVIEW_PREVIOUS_STACK_ID: &str = "review-previous-stack";
 pub const REVIEW_TOGGLE_NODE_ID: &str = "review-toggle-node";
 pub const REVIEW_FIT_ID: &str = "review-fit";
 pub const REVIEW_TOGGLE_REVIEWED_ID: &str = "review-toggle-reviewed";
+pub const REVIEW_APPROVE_ID: &str = "review-approve";
+pub const REVIEW_REQUEST_CHANGES_ID: &str = "review-request-changes";
+pub const REVIEW_COMMENT_ID: &str = "review-comment";
+pub const REVIEW_SUBMIT_ID: &str = "review-submit";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
@@ -368,6 +376,27 @@ const fn fixed_key<A: Action + Default>(
     ReviewFixedKey { id, keys, label, action: action_of::<A> }
 }
 
+pub struct ListKeyHint {
+    pub id: &'static str,
+    keys: &'static [&'static str],
+    pub label: &'static str,
+}
+
+impl ListKeyHint {
+    pub fn tokens(&self) -> Vec<SharedString> {
+        self.keys.iter().map(|key| display_key(key)).collect()
+    }
+}
+
+static LIST_KEY_HINTS: [ListKeyHint; 6] = [
+    ListKeyHint { id: "next", keys: &["j", "down"], label: copy::SHORTCUT_LIST_NEXT_LABEL },
+    ListKeyHint { id: "previous", keys: &["k", "up"], label: copy::SHORTCUT_LIST_PREVIOUS_LABEL },
+    ListKeyHint { id: "first", keys: &["g", "g"], label: copy::SHORTCUT_LIST_FIRST_LABEL },
+    ListKeyHint { id: "last", keys: &["shift-g", "end"], label: copy::SHORTCUT_LIST_LAST_LABEL },
+    ListKeyHint { id: "search", keys: &["/"], label: copy::SHORTCUT_LIST_SEARCH_LABEL },
+    ListKeyHint { id: "open", keys: &["enter"], label: copy::SHORTCUT_LIST_OPEN_LABEL },
+];
+
 pub const REVIEW_NEXT_THREAD_KEY: ReviewFixedKey =
     fixed_key::<ReviewNextThread>("next-thread", &["u"], copy::SHORTCUT_REVIEW_NEXT_THREAD_LABEL);
 pub const REVIEW_PREVIOUS_THREAD_KEY: ReviewFixedKey = fixed_key::<ReviewPreviousThread>(
@@ -511,6 +540,18 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             plain("m"),
         )
         .outside_text(),
+        review::<ReviewApprove>(REVIEW_APPROVE_ID, copy::SHORTCUT_REVIEW_APPROVE_LABEL, plain("a"))
+            .outside_text(),
+        review::<ReviewRequestChanges>(
+            REVIEW_REQUEST_CHANGES_ID,
+            copy::SHORTCUT_REVIEW_REQUEST_CHANGES_LABEL,
+            plain("r"),
+        )
+        .outside_text(),
+        review::<ReviewComment>(REVIEW_COMMENT_ID, copy::SHORTCUT_REVIEW_COMMENT_LABEL, plain("c"))
+            .outside_text(),
+        review::<ReviewSubmit>(REVIEW_SUBMIT_ID, copy::SHORTCUT_REVIEW_SUBMIT_LABEL, plain("v"))
+            .outside_text(),
         diff::<DiffPreviousHunk>(
             DIFF_PREVIOUS_HUNK_ID,
             copy::SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL,
@@ -702,6 +743,14 @@ impl ShortcutRegistry {
                 (*group, rows)
             })
             .filter(|(_, rows)| !rows.is_empty())
+            .collect()
+    }
+
+    pub fn list_key_hints(&self, query: &str) -> Vec<&'static ListKeyHint> {
+        let term = query.trim().to_lowercase();
+        LIST_KEY_HINTS
+            .iter()
+            .filter(|hint| term.is_empty() || hint.label.to_lowercase().contains(&term))
             .collect()
     }
 

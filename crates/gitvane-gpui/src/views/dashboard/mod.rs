@@ -46,8 +46,8 @@ use workspace_runtime::recent_repositories::{
 };
 
 use crate::model::{
-    DashboardModel, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow, SourceState,
-    cloned_remote_uri,
+    DashboardModel, PullRequestKeys, QueueGroup, QueueTarget, ReviewTarget, RowView, RunRow,
+    SourceState, cloned_remote_uri,
 };
 use crate::picker::{directory_options, picked_paths};
 use crate::remote::RemoteRuntime;
@@ -84,6 +84,7 @@ pub struct DashboardView {
     pinned: HashSet<String>,
     agent_runs: SourceState<Vec<RunRow>>,
     queue_focus: FocusHandle,
+    list_keys: PullRequestKeys,
     queue_focus_taken: bool,
     reported_failure: Option<String>,
     reported_failures: HashSet<String>,
@@ -137,6 +138,7 @@ impl DashboardView {
             pinned: HashSet::new(),
             agent_runs: SourceState::Idle,
             queue_focus: cx.focus_handle(),
+            list_keys: PullRequestKeys::default(),
             queue_focus_taken: false,
             reported_failure: None,
             reported_failures: HashSet::new(),

@@ -111,11 +111,11 @@ pub async fn run_merge_options(
     args: PullRequestMergeOptionsArgs,
 ) -> Result<Output, Failure> {
     let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
-    let service = provider_service(sql)?;
-    service.restore().await?;
     let linked = linked_account(sql, local).await?;
     let cached = linked.cached_repository(sql).await?;
     linked_write_link(sql, local, &linked, &cached, &repository).await?;
+    let service = provider_service(sql)?;
+    service.restore().await?;
     let options =
         merge_options_on_provider(&service, repository, args.number, &args.expected_head).await?;
     let report = MergeOptionsReport {

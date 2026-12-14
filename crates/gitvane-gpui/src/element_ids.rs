@@ -245,25 +245,17 @@ pub fn toast_dismiss_selector(id: u64) -> String {
 
 prefixed_id!(toast_dismiss_id, TOAST_DISMISS_PREFIX, u64);
 
-pub fn tab_repository_id(index: usize) -> SharedString {
-    format!("{TAB_REPOSITORY_PREFIX}{index}").into()
-}
+prefixed_id!(tab_repository_id, TAB_REPOSITORY_PREFIX, usize);
 
-pub fn tab_close_id(index: usize) -> SharedString {
-    format!("{TAB_CLOSE_PREFIX}{index}").into()
-}
+prefixed_id!(tab_close_id, TAB_CLOSE_PREFIX, usize);
 
 pub fn tab_menu_selected_selector(index: usize) -> String {
     format!("{TAB_MENU_SELECTED_PREFIX}{index}")
 }
 
-pub fn view_menu_item_id(view: &str) -> SharedString {
-    format!("{VIEW_MENU_ITEM_PREFIX}{view}").into()
-}
+prefixed_id!(view_menu_item_id, VIEW_MENU_ITEM_PREFIX, &str);
 
-pub fn tab_menu_repository_id(index: usize) -> SharedString {
-    format!("{TAB_MENU_REPOSITORY_PREFIX}{index}").into()
-}
+prefixed_id!(tab_menu_repository_id, TAB_MENU_REPOSITORY_PREFIX, usize);
 
 pub fn tab_local_selector(index: usize) -> String {
     format!("{TAB_LOCAL_PREFIX}{index}")
@@ -1691,9 +1683,7 @@ prefixed_id!(dependency_policy_extend_id, DEPENDENCY_POLICY_EXTEND_PREFIX, usize
 prefixed_id!(dependency_policy_remove_id, DEPENDENCY_POLICY_REMOVE_PREFIX, usize);
 prefixed_id!(dependencies_config_tab_id, DEPENDENCIES_CONFIG_TAB_PREFIX, usize);
 
-pub fn dependencies_row_id(key: PackageId) -> SharedString {
-    SharedString::from(format!("{DEPENDENCIES_ROW_PREFIX}{key}"))
-}
+prefixed_id!(dependencies_row_id, DEPENDENCIES_ROW_PREFIX, PackageId);
 
 pub const DEPENDENCIES_TABLE_ID: &str = "dependencies-table";
 pub const DEPENDENCIES_PART_HEADER: &str = "header";
@@ -2656,9 +2646,7 @@ const AGENT_RUN_CONSOLE_TAB_PREFIX: &str = "agent-run-console-tab-";
 const AGENT_TASK_KIND_PREFIX: &str = "agent-task-kind-";
 const FLOW_DECISION_PREFIX: &str = "flow-decision-";
 
-pub fn agent_run_row_id(run_id: &AgentRunId) -> SharedString {
-    SharedString::from(format!("{AGENT_RUN_ROW_PREFIX}{run_id}"))
-}
+prefixed_id!(agent_run_row_id, AGENT_RUN_ROW_PREFIX, &AgentRunId);
 
 pub fn agent_run_control_id(run_id: &AgentRunId, control: RunControl) -> SharedString {
     SharedString::from(format!("{AGENT_RUN_CONTROL_PREFIX}{}-{run_id}", control.slug()))

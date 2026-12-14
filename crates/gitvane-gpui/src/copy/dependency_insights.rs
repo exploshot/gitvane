@@ -36,7 +36,6 @@ pub const DEPENDENCY_RANGE_SEMVER: &str = "Semantic version";
 pub const DEPENDENCY_RANGE_ECOSYSTEM: &str = "Ecosystem version";
 pub const DEPENDENCY_BASE_EVIDENCE: &str = "Base revision advisory evidence";
 pub const DEPENDENCY_HEAD_EVIDENCE: &str = "Head revision advisory evidence";
-pub const DEPENDENCY_SETTINGS: &str = "Dependency settings";
 pub const DEPENDENCY_MAJOR_UPGRADE: &str = "Major upgrade available";
 pub const DEPENDENCY_COMPARE_TITLE: &str = "Compared with parent revision";
 pub const DEPENDENCY_EVIDENCE_TITLE: &str = "Advisory evidence";

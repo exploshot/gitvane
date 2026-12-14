@@ -4796,6 +4796,7 @@ impl RepositoryView {
         let on_history = Self::view_action(&entity, Self::toggle_history);
         let on_blame = Self::view_action(&entity, Self::toggle_blame);
         let on_blame_hover = Self::hover_action(&entity, Self::hover_blame_card);
+        let picture_of = |email: &str| self.graph.picture_of(email);
         let blame_card = self.blame_card_host(cx);
         let on_navigate = Self::bind(&entity, Self::detail_intent);
         let on_whitespace = Self::view_action(&entity, Self::toggle_whitespace);
@@ -4829,6 +4830,7 @@ impl RepositoryView {
                     on_blame_hover: &on_blame_hover,
                     blame_highlight: self.blame_card.hovered(),
                     blame: self.detail.blame(),
+                    picture_of: &picture_of,
                     inspection: self.detail.inspection(),
                     inspection_scroll: &self.inspection_scroll,
                     on_navigate: &on_navigate,

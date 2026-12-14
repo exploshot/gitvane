@@ -9,10 +9,11 @@ use gpui::{
 use shared_types::{DiffLineOrigin, DiffSide};
 
 use crate::atoms::{
-    ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow, RangeAction,
-    TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top, flow_width_px,
-    flow_window, focus_ring, hscrollbar, icon_button, jump_to_row, muted_text, press, press_if,
-    pressable, range_background, ranged, scrolled_rows, secondary_button, text_input, virtual_list,
+    AvatarSource, ClickHandler, HScroll, IconButtonKind, IconName, LineDecoration, LineFlow,
+    RangeAction, TokenHover, TooltipExt, decorated_diff_line, diff_line, flow_list, flow_top,
+    flow_width_px, flow_window, focus_ring, hscrollbar, icon_button, jump_to_row, muted_text,
+    press, press_if, pressable, range_background, ranged, scrolled_rows, secondary_button,
+    text_input, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -122,6 +123,7 @@ pub struct DiffTools<'a> {
     pub on_blame_hover: &'a IssueHover,
     pub blame_highlight: Option<&'a str>,
     pub blame: &'a BlameModel,
+    pub picture_of: &'a dyn Fn(&str) -> Option<AvatarSource>,
     pub inspection: &'a InspectionModel,
     pub inspection_scroll: &'a ScrollHandle,
     pub on_navigate: &'a IntentAction,
@@ -277,6 +279,7 @@ fn line_cell(tools: DiffTools, line: &BlameLine, segment_start: bool) -> Div {
         highlighted: tools.blame_highlight == Some(line.commit.sha.as_str()),
         line: line.number as usize,
         hover: tools.on_blame_hover,
+        picture: line.picture(segment_start, tools.picture_of),
     })
 }
 

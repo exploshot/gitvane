@@ -383,3 +383,7 @@ path = "tests/review_verdict_before_status.rs"
 [[test]]
 name = "review_sync_failure"
 path = "tests/review_sync_failure.rs"
+
+[[test]]
+name = "blame_picture"
+path = "tests/blame_picture.rs"

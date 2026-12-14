@@ -1735,12 +1735,14 @@ class GateSupervisorTests(unittest.TestCase):
                 'time.sleep(30)'
             )
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=LAUNCH_SILENCE_SECONDS, stream=False,
+                             silence_seconds=0.2, stream=False,
                              preserve_stderr=True,
                              command=[sys.executable, '-c', script, str(marker)])
             started = []
             detached = self.started_when(lambda _process: marker.exists() and marker.read_text(),
                                          started)
+            token = gate.SILENCE_DEADLINE.set(
+                time.monotonic() + PROCESS_START_SECONDS + args.silence_seconds)
             try:
                 with detached:
                     self.assertEqual(gate.run(args), 1)
@@ -1750,6 +1752,7 @@ class GateSupervisorTests(unittest.TestCase):
                 self.assertEqual(verdict.splitlines()[0], gate.RED)
                 self.assertIn('No command output', verdict)
             finally:
+                gate.SILENCE_DEADLINE.reset(token)
                 if marker.exists():
                     try:
                         os.killpg(int(marker.read_text()), signal.SIGKILL)

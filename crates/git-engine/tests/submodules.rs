@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, Signature, WorktreeAddOptions};
+use git2::{ConfigLevel, IndexEntry, IndexTime, Oid, Repository, WorktreeAddOptions};
 use shared_errors::{Error, SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 use shared_types::{
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleIssue, SubmoduleIssueReason, SubmoduleListing, SubmoduleMetadata,
     SubmodulePin, SubmodulePresence, SubmoduleRefusal, SubmoduleUrl, SubmoduleUrlScheme,
 };
-use test_support::{isolate_ambient_git_config, write_file};
+use test_support::{isolate_ambient_git_config, signature, write_file};
 
 const HEAD_REF: &str = "HEAD";
 const AUTHOR_NAME: &str = "Test Author";
@@ -226,15 +226,11 @@ fn write_gitmodules(root: &Path, declarations: &[Declaration<'_>]) {
     std::fs::write(root.join(GITMODULES_FILE), text).unwrap();
 }
 
-fn signature() -> Signature<'static> {
-    Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
-}
-
 fn commit(repository: &Repository, message: &str) -> Oid {
     let mut index = repository.index().unwrap();
     let tree_oid = index.write_tree().unwrap();
     let tree = repository.find_tree(tree_oid).unwrap();
-    let author = signature();
+    let author = signature(AUTHOR_NAME, AUTHOR_EMAIL);
     let parents = match repository.head() {
         Ok(head) => vec![head.peel_to_commit().unwrap()],
         Err(_) => Vec::new(),

@@ -44,6 +44,8 @@ pub const IMAGE_BEFORE: &str = "Before";
 pub const IMAGE_AFTER: &str = "After";
 pub const IMAGE_TOO_LARGE: &str = "Image too large to preview";
 pub const IMAGE_UNSUPPORTED: &str = "Preview not supported";
+pub const DESCRIPTION_IMAGE_UNSUPPORTED: &str =
+    "Description images load only through a GitHub connection";
 pub const IMAGE_KEY_SEPARATOR: &str = ":";
 pub const IMAGE_SWIPE_LABEL: &str = "Reveal after image";
 pub const IMAGE_ABSENT: &str = "No image";

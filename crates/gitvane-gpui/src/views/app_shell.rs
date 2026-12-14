@@ -18,6 +18,7 @@ use gpui_component::input::{MoveDown, MoveUp};
 use crate::atoms::{ActionHandler, FocusRing, SearchInput};
 use crate::avatar_images;
 use crate::copy;
+use crate::description_images;
 use crate::element_ids::{
     KEY_ENTER, KEY_ESCAPE, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
 };
@@ -271,6 +272,7 @@ impl AppShell {
             let dashboard = dashboard.read(cx);
             (messages.clone(), dashboard.jobs().clone(), dashboard.runtime_handle())
         };
+        description_images::route_failures(messages.clone(), cx);
         match AvatarFetcher::new() {
             Ok(fetcher) => {
                 avatar_images::install(

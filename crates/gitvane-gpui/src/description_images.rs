@@ -7,8 +7,8 @@ use gitvane_core::{provider_adapter::Adapter, provider_service::ProviderService}
 use gpui::{
     AnyImageCache, App, AppContext, Asset, Entity, FocusHandle, Global, Image, ImageCache,
     ImageCacheError, ImageCacheProvider, ImageFormat, ImageSource, ImgResourceLoader, IntoElement,
-    KeyDownEvent, ObjectFit, ParentElement, RenderImage, Resource, SharedString, Styled, Window,
-    anchored, deferred, div, image_cache, img, prelude::*, rgb,
+    ObjectFit, ParentElement, RenderImage, Resource, SharedString, Styled, Window, anchored,
+    deferred, image_cache, img, prelude::*, rgb,
 };
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
 use providers::github_blob::BlobImage;
@@ -18,8 +18,8 @@ use tokio::runtime::Handle;
 use crate::{
     atoms::markdown_text,
     copy,
-    element_ids::{DESCRIPTION_IMAGE_PREVIEW_ID, KEY_ESCAPE},
-    organisms::FocusTrap,
+    messages::{MessageCentre, MessageKey, MessageKind, failure_detail},
+    organisms::{FocusTrap, dismissable_overlay},
     runtime::run_read_on,
     theme,
 };
@@ -27,6 +27,7 @@ use crate::{
 const MAX_DESCRIPTION_IMAGES: usize = 12;
 const MAX_CACHED_IMAGES: usize = 24;
 const CACHE_TTL: Duration = Duration::from_secs(300);
+const MESSAGE_GROUP: &str = "description-image:";
 
 struct ImageRuntime {
     providers: Arc<ProviderService>,
@@ -37,6 +38,14 @@ impl Global for ImageRuntime {}
 
 pub fn install(providers: Arc<ProviderService>, handle: Handle, cx: &mut App) {
     cx.set_global(ImageRuntime { providers, handle });
+}
+
+struct ImageMessages(Entity<MessageCentre>);
+
+impl Global for ImageMessages {}
+
+pub fn route_failures(messages: Entity<MessageCentre>, cx: &mut App) {
+    cx.set_global(ImageMessages(messages));
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -71,6 +80,23 @@ impl DescriptionImages {
         BlobImage::parse(uri, self.head.as_ref().map(|(branch, _)| branch.as_str()))
     }
 
+    fn report(&self, resource: &Resource, loaded: &Option<Loaded>, cx: &mut App) {
+        let Some(Err(error)) = loaded else { return };
+        let Some(messages) = cx.try_global::<ImageMessages>().map(|routed| routed.0.clone()) else {
+            return;
+        };
+        let mut hasher = DefaultHasher::new();
+        (self, resource).hash(&mut hasher);
+        let group = format!("{MESSAGE_GROUP}{:x}", hasher.finish());
+        let key = MessageKey::bare(group, MessageKind::ImageLoadFailed);
+        let detail = error.to_string();
+        cx.defer(move |cx| {
+            messages.update(cx, |messages, cx| {
+                messages.push_keyed(key, copy::IMAGE_LOAD_FAILED, Some(detail), cx)
+            });
+        });
+    }
+
     fn cached(
         &self,
         source: ImageSource,
@@ -90,6 +116,7 @@ impl DescriptionImages {
             }
             window.get_asset::<ImgResourceLoader>(&resource, cx)
         };
+        self.report(&resource, &loaded, cx);
         loaded?.ok().map(ImageSource::Render)
     }
 }
@@ -137,26 +164,19 @@ impl RenderOnce for Description {
         let Some(preview) = state.read(cx) else { return body };
         let keyboard = state.clone();
         let viewport = window.viewport_size();
-        let overlay = div()
-            .id(DESCRIPTION_IMAGE_PREVIEW_ID)
-            .w(viewport.width)
-            .h(viewport.height)
-            .bg(rgb(theme::palette().surface))
-            .occlude()
-            .trap_focus(&preview.focus)
-            .cursor_pointer()
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                cx.stop_propagation();
-                if event.keystroke.key == KEY_ESCAPE {
-                    dismiss(&keyboard, window, cx);
-                }
-            })
-            .child(img(preview.source.clone()).size_full().object_fit(ObjectFit::Contain))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                dismiss(&state, window, cx);
-            });
+        let overlay = dismissable_overlay(
+            img(preview.source.clone())
+                .max_w(viewport.width)
+                .max_h(viewport.height)
+                .object_fit(ObjectFit::Contain),
+            move |_, window, cx| dismiss(&state, window, cx),
+        )
+        .relative()
+        .w(viewport.width)
+        .h(viewport.height)
+        .bg(rgb(theme::palette().surface))
+        .trap_focus(&preview.focus)
+        .on_escape(move |_, window, cx| dismiss(&keyboard, window, cx));
         body.child(
             deferred(anchored().position(Default::default()).snap_to_window().child(overlay))
                 .with_priority(theme::IMAGE_PREVIEW_PRIORITY),
@@ -214,6 +234,14 @@ fn unavailable() -> ImageCacheError {
 
 impl ImageCache for Document {
     fn load(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
+        let loaded = self.fetch(resource, window, cx);
+        self.scope.report(resource, &loaded, cx);
+        loaded
+    }
+}
+
+impl Document {
+    fn fetch(&mut self, resource: &Resource, window: &mut Window, cx: &mut App) -> Option<Loaded> {
         let Some(image) = self.scope.blob(resource) else {
             return window.use_asset::<ImgResourceLoader>(resource, cx);
         };
@@ -247,7 +275,9 @@ impl Asset for Request {
                 let scope = request.scope;
                 let connection = providers.connection(&scope.connection).await?;
                 let Adapter::GitHub(github) = &connection.adapter else {
-                    return Err(Error::Validation { reason: copy::IMAGE_UNSUPPORTED.to_owned() });
+                    return Err(Error::Validation {
+                        reason: copy::DESCRIPTION_IMAGE_UNSUPPORTED.to_owned(),
+                    });
                 };
                 let repo = RepositoryIdentity::new(
                     github.scope().clone(),
@@ -257,7 +287,7 @@ impl Asset for Request {
                 github.description_image(&repo, &request.image).await
             })
             .await
-            .map_err(|_| unavailable())?;
+            .map_err(|error| ImageCacheError::Asset(failure_detail(&error).into()))?;
             Image::from_bytes(ImageFormat::Png, bytes).to_image_data(renderer).map_err(Into::into)
         }
     }

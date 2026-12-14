@@ -14,7 +14,9 @@ const GITHUB: &str = "https://github.com/";
 const MAX_DIMENSION: u32 = 8_192;
 const MAX_ALLOCATION: u64 = 64 * 1024 * 1024;
 const MAX_EDGE: u32 = 1_280;
-const INVALID_IMAGE: &str = "GitHub image";
+const INVALID_IMAGE: &str = "GitHub image is not a supported or decodable image";
+const UNSUPPORTED_SCOPE: &str = "GitHub image requests are limited to the GitHub cloud API origin";
+const IMAGE_TASK_FAILED: &str = "GitHub image decoding did not complete";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlobImage {
@@ -81,7 +83,7 @@ impl GithubAdapter {
             || instance.deployment() != Deployment::Cloud
             || !is_cloud_github_api(instance.origin())
         {
-            return Err(wire::rejected("GitHub image scope"));
+            return Err(wire::invalid(UNSUPPORTED_SCOPE));
         }
         let (owner, name) = repository.locator().require_flat()?;
         let bytes = if image.owner.eq_ignore_ascii_case(owner)
@@ -99,20 +101,20 @@ impl GithubAdapter {
         };
         tokio::task::spawn_blocking(move || normalize(&bytes))
             .await
-            .map_err(|_| wire::rejected(INVALID_IMAGE))?
+            .map_err(|error| wire::invalid(&format!("{IMAGE_TASK_FAILED}: {error}")))?
     }
 }
 
 fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
     if bytes.len() > MAX_RESPONSE_BYTES {
-        return Err(wire::rejected(INVALID_IMAGE));
+        return Err(wire::invalid(INVALID_IMAGE));
     }
-    let format = image::guess_format(bytes).map_err(|_| wire::rejected(INVALID_IMAGE))?;
+    let format = image::guess_format(bytes).map_err(undecodable)?;
     if !matches!(
         format,
         ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
     ) {
-        return Err(wire::rejected(INVALID_IMAGE));
+        return Err(wire::invalid(INVALID_IMAGE));
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
@@ -120,13 +122,17 @@ fn normalize(bytes: &[u8]) -> Result<Vec<u8>> {
     limits.max_alloc = Some(MAX_ALLOCATION);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
-    let image = reader.decode().map_err(|_| wire::rejected(INVALID_IMAGE))?;
+    let image = reader.decode().map_err(undecodable)?;
     let image = if image.width().max(image.height()) > MAX_EDGE {
         image.thumbnail(MAX_EDGE, MAX_EDGE)
     } else {
         image
     };
     let mut png = Cursor::new(Vec::new());
-    image.write_to(&mut png, ImageFormat::Png).map_err(|_| wire::rejected(INVALID_IMAGE))?;
+    image.write_to(&mut png, ImageFormat::Png).map_err(undecodable)?;
     Ok(png.into_inner())
+}
+
+fn undecodable(error: image::ImageError) -> shared_errors::Error {
+    wire::invalid(&format!("{INVALID_IMAGE}: {error}"))
 }

@@ -90,6 +90,7 @@ const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const JSON_CONTENT_TYPE: &str = "application/json";
 const GITHUB_RAW_ACCEPT: &str = "application/vnd.github.raw+json";
 const GITHUB_PUBLIC_RAW: &str = "https://raw.githubusercontent.com/";
+const GITHUB_IMAGE_UNAVAILABLE: &str = "GitHub image unavailable";
 const GITHUB_ACCEPT: &str = "application/vnd.github+json";
 const GITHUB_VERSION: &str = "2022-11-28";
 pub const MAX_GITHUB_CONCURRENT_REQUESTS: usize = 2;
@@ -1407,7 +1408,7 @@ impl ApiClient {
         let response =
             self.transport.send(unauthenticated_get(&url)).await.map_err(|fault| fault.error)?;
         if response.status != StatusCode::OK {
-            return Err(invalid("GitHub image unavailable"));
+            return Err(invalid(GITHUB_IMAGE_UNAVAILABLE));
         }
         Ok(response.body)
     }

@@ -275,7 +275,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertIsNotNone(spec.loader)
         repin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(repin)
-        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = repin.populate(module)
+        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = repin.populate(module, repin.run_names(module))
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
         self.assertGreater(macos_feature[('workspace-runtime', 'lease-test-support')], 0)

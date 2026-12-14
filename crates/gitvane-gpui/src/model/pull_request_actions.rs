@@ -546,6 +546,12 @@ impl PullRequestBarState {
                 self.merge_method = method;
                 self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)
             }
+            PullRequestBarAction::MergeShortcut => {
+                self.merge_shortcut(row, view, |mode| mode == ProviderMergeMode::Direct)
+            }
+            PullRequestBarAction::AutoMergeShortcut => self.merge_shortcut(row, view, |mode| {
+                matches!(mode, ProviderMergeMode::EnableAuto | ProviderMergeMode::EnableAutoQueue)
+            }),
             PullRequestBarAction::AdminMerge(method) => {
                 self.merge_menu_open = false;
                 if !view.accepts_admin(method) {
@@ -672,6 +678,25 @@ impl PullRequestBarState {
                 self.overflow_open = false;
                 self.run(PullRequestControl::Checkout, row, &view, checkout_command(row))
             }
+        }
+    }
+
+    fn merge_shortcut(
+        &mut self,
+        row: &PullRequestRowView,
+        view: PullRequestBarView,
+        applies: fn(ProviderMergeMode) -> bool,
+    ) -> PullRequestBarEffect {
+        if !applies(view.mode) || control_block(PullRequestControl::Merge, row, &view).is_some() {
+            return PullRequestBarEffect::None;
+        }
+        match view.primary_action() {
+            PullRequestBarAction::Merge(method) if view.accepts(method) => {
+                self.merge_menu_open = false;
+                self.merge_method = method;
+                self.stage(PullRequestControl::Merge, PendingWrite::Merge(method), row, &view)
+            }
+            _ => PullRequestBarEffect::None,
         }
     }
 

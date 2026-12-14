@@ -1067,7 +1067,11 @@ impl RepositoryView {
         }
     }
 
-    fn pull_request_bar_action(&mut self, action: PullRequestBarAction, cx: &mut Context<Self>) {
+    pub(super) fn pull_request_bar_action(
+        &mut self,
+        action: PullRequestBarAction,
+        cx: &mut Context<Self>,
+    ) {
         let Some(row) = self.repository_pull_requests.selected_row().cloned() else {
             return;
         };

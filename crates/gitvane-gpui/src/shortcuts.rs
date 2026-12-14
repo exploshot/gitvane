@@ -59,6 +59,8 @@ actions!(
         ReviewRequestChanges,
         ReviewComment,
         ReviewSubmit,
+        ReviewMerge,
+        ReviewAutoMerge,
         DiffPreviousHunk,
         DiffNextHunk,
         ToggleBlame,
@@ -106,6 +108,8 @@ pub const REVIEW_APPROVE_ID: &str = "review-approve";
 pub const REVIEW_REQUEST_CHANGES_ID: &str = "review-request-changes";
 pub const REVIEW_COMMENT_ID: &str = "review-comment";
 pub const REVIEW_SUBMIT_ID: &str = "review-submit";
+pub const REVIEW_MERGE_ID: &str = "review-merge";
+pub const REVIEW_AUTO_MERGE_ID: &str = "review-auto-merge";
 pub const DIFF_PREVIOUS_HUNK_ID: &str = "diff-previous-hunk";
 pub const DIFF_NEXT_HUNK_ID: &str = "diff-next-hunk";
 pub const TOGGLE_BLAME_ID: &str = "toggle-blame";
@@ -345,6 +349,10 @@ const fn primary_shift(key: &'static str) -> Chord {
     Chord::fixed(true, false, true, key)
 }
 
+const fn shift(key: &'static str) -> Chord {
+    Chord::fixed(false, false, true, key)
+}
+
 const fn primary_alt(key: &'static str) -> Chord {
     Chord::fixed(true, true, false, key)
 }
@@ -574,6 +582,14 @@ static SPECS: LazyLock<Vec<ShortcutSpec>> = LazyLock::new(|| {
             .outside_text(),
         review::<ReviewSubmit>(REVIEW_SUBMIT_ID, copy::SHORTCUT_REVIEW_SUBMIT_LABEL, plain("v"))
             .outside_text(),
+        review::<ReviewMerge>(REVIEW_MERGE_ID, copy::SHORTCUT_REVIEW_MERGE_LABEL, shift("m"))
+            .outside_text(),
+        review::<ReviewAutoMerge>(
+            REVIEW_AUTO_MERGE_ID,
+            copy::SHORTCUT_REVIEW_AUTO_MERGE_LABEL,
+            shift("a"),
+        )
+        .outside_text(),
         diff::<DiffPreviousHunk>(
             DIFF_PREVIOUS_HUNK_ID,
             copy::SHORTCUT_DIFF_PREVIOUS_HUNK_LABEL,

@@ -28,13 +28,14 @@ use crate::messages::{
 };
 use crate::model::{
     ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, HostLookupReports,
-    LocalPullRequestGroup, ManagedPage, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
-    PaletteTarget, RemoteHealth, RemoteHealthBoard, RemoteStep, RepositoryAction, RepositoryChoice,
-    RepositoryDisplay, RepositoryShortcut, RepositoryTarget, ReviewKey, ReviewMode, ReviewTarget,
-    ReviewVerdict, RunDraft, SavedAction, SavedKind, SettingsDestination, ShellHistory,
-    ShellNavigation, ShellPage, SourceDialogAction, SourceField, SourceForm, SourceKind, TabDrag,
-    TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase, not_linked_line, palette_entries,
-    repository_display, shell_entries, unavailable_line, unavailable_reason,
+    LocalPullRequestGroup, ManagedPage, MergeShortcutKind, PaletteAction, PaletteEntry,
+    PaletteSources, PaletteStep, PaletteTarget, RemoteHealth, RemoteHealthBoard, RemoteStep,
+    RepositoryAction, RepositoryChoice, RepositoryDisplay, RepositoryShortcut, RepositoryTarget,
+    ReviewKey, ReviewMode, ReviewTarget, ReviewVerdict, RunDraft, SavedAction, SavedKind,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceField,
+    SourceForm, SourceKind, TabDrag, TabEntry, TabKey, TabModel, TabRect, TabStatus, TaskBase,
+    not_linked_line, palette_entries, repository_display, shell_entries, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control, window_resize_edges};
 use crate::organisms::{
@@ -50,14 +51,14 @@ use crate::shortcuts::{
     APP_SHELL_CONTEXT, CloseTab, CommitStaged, DiffNextHunk, DiffPreviousHunk, FetchRepository,
     FocusNext, FocusPrev, FocusSearch, MoveCommitDown, MoveCommitUp, MoveTabLeft, MoveTabRight,
     NewTab, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette, OpenSettings, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ReviewApprove, ReviewComment, ReviewFit,
-    ReviewMarkRead, ReviewNextCheckError, ReviewNextFile, ReviewNextStack, ReviewNextThread,
-    ReviewPreviousCheckError, ReviewPreviousFile, ReviewPreviousStack, ReviewPreviousThread,
-    ReviewRequestChanges, ReviewShortcutHelp, ReviewShowConstellation, ReviewShowFiles,
-    ReviewSubmit, ReviewToggleCheckWrap, ReviewToggleNode, ShortcutRegistry, ShowAgents,
-    ShowPullRequests, ShowRepository, StageSelected, TEXT_FIELD_CONTEXT,
-    TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
-    rebind_keys,
+    PullRepository, PushRepository, RefreshRepositories, ReviewApprove, ReviewAutoMerge,
+    ReviewComment, ReviewFit, ReviewMarkRead, ReviewMerge, ReviewNextCheckError, ReviewNextFile,
+    ReviewNextStack, ReviewNextThread, ReviewPreviousCheckError, ReviewPreviousFile,
+    ReviewPreviousStack, ReviewPreviousThread, ReviewRequestChanges, ReviewShortcutHelp,
+    ReviewShowConstellation, ReviewShowFiles, ReviewSubmit, ReviewToggleCheckWrap,
+    ReviewToggleNode, ShortcutRegistry, ShowAgents, ShowPullRequests, ShowRepository,
+    StageSelected, TEXT_FIELD_CONTEXT, TEXT_FIELD_TAB_OWNER_CONTEXT, ToggleBlame, UnstageSelected,
+    ZoomIn, ZoomOut, ZoomReset, rebind_keys,
 };
 use crate::theme;
 use crate::views::{
@@ -2228,6 +2229,25 @@ impl AppShell {
         })
     }
 
+    fn merge_listener<A: 'static>(
+        review: ReviewAction,
+        kind: MergeShortcutKind,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, _: &A, _, cx| match (this.shown_review(), this.navigation.page()) {
+            (Some(_), _) => this.review_or(review.clone(), cx, |_, cx| cx.propagate()),
+            (None, ShellPage::Workspace) => {
+                this.repository_shortcut(RepositoryShortcut::PullRequestMerge(kind), cx)
+            }
+            (None, ShellPage::PullRequests) => {
+                if let Some(panel) = this.dashboard.read(cx).pull_request_panel().cloned() {
+                    panel.update(cx, |panel, cx| panel.merge_shortcut(kind, cx));
+                }
+            }
+            _ => cx.propagate(),
+        })
+    }
+
     fn review_or_repository_listener<A: 'static>(
         review: ReviewAction,
         shortcut: RepositoryShortcut,
@@ -2777,6 +2797,16 @@ impl Render for AppShell {
             ))
             .on_action(Self::review_listener::<ReviewSubmit>(
                 ReviewAction::SetVerdictMenu(true),
+                cx,
+            ))
+            .on_action(Self::merge_listener::<ReviewMerge>(
+                ReviewAction::Merge,
+                MergeShortcutKind::Merge,
+                cx,
+            ))
+            .on_action(Self::merge_listener::<ReviewAutoMerge>(
+                ReviewAction::AutoMerge,
+                MergeShortcutKind::AutoMerge,
                 cx,
             ))
             .on_action(Self::review_listener::<ReviewNextCheckError>(

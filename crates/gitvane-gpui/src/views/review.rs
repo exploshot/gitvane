@@ -1596,15 +1596,21 @@ impl ReviewView {
             Some(_) => log_only,
             None => !log_only && (self.mode == ReviewMode::Constellation || !canvas_only),
         };
+        let merge_bar_hidden = matches!(action, ReviewAction::Merge | ReviewAction::AutoMerge)
+            && (self.mode != ReviewMode::Files || self.model.side_tab() != ReviewSideTab::Overview);
         let loaded_only = matches!(
             action,
-            ReviewAction::OpenConversationComment | ReviewAction::SetVerdictMenu(true)
+            ReviewAction::OpenConversationComment
+                | ReviewAction::SetVerdictMenu(true)
+                | ReviewAction::Merge
+                | ReviewAction::AutoMerge
         );
         let rerun_dismissal = matches!(action, ReviewAction::CancelRerunCheckJob);
         self.thread_compose.is_none()
             && (!self.drafts.editing() || (rerun_dismissal && self.drafts.composer().is_none()))
             && self.model.form().verdict().is_none()
             && permitted
+            && !merge_bar_hidden
             && (!loaded_only || self.model.availability() == ReviewAvailability::Ready)
     }
 
@@ -2929,6 +2935,12 @@ impl ReviewView {
             ReviewAction::SetVerdictMenu(open) => {
                 self.verdict_menu_open = open;
                 self.overflow_open = false;
+            }
+            ReviewAction::Merge => {
+                self.pull_request_bar_action(PullRequestBarAction::MergeShortcut, cx)
+            }
+            ReviewAction::AutoMerge => {
+                self.pull_request_bar_action(PullRequestBarAction::AutoMergeShortcut, cx)
             }
             ReviewAction::SetStackModal(open) => self.stack_open = open,
             ReviewAction::ToggleIssue { key, link } => self.toggle_issue(key, link, cx),

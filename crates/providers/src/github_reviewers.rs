@@ -3,7 +3,7 @@ use shared_types::provider::{ProviderReviewerCandidate, REVIEWER_CANDIDATE_LIMIT
 
 use crate::contract::identity::RepositoryIdentity;
 use crate::github::{GithubAdapter, github_login};
-use crate::github_graphql::{RepositoryAssignableUsers, repository_assignable_users as assignable};
+use crate::github_graphql::{RepositoryCollaborators, repository_collaborators as collaborators};
 use crate::wire;
 
 impl GithubAdapter {
@@ -18,7 +18,7 @@ impl GithubAdapter {
         let (owner, name) = repository.locator().require_flat()?;
         let data = self
             .client()
-            .execute_github_query::<RepositoryAssignableUsers>(assignable::Variables {
+            .execute_github_query::<RepositoryCollaborators>(collaborators::Variables {
                 owner: owner.to_owned(),
                 name: name.to_owned(),
                 query: wire::bounded_text(query, "reviewer query")?,
@@ -27,7 +27,8 @@ impl GithubAdapter {
             .await?;
         let repository = data.repository.ok_or_else(|| wire::rejected("repository"))?;
         repository
-            .assignable_users
+            .collaborators
+            .ok_or_else(|| wire::rejected("repository collaborators"))?
             .nodes
             .into_iter()
             .flatten()

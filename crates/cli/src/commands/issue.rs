@@ -30,6 +30,8 @@ use crate::target::Target;
 
 const TRACKER_TOKEN_ENV_MISSING: &str = "issue tracker token environment variable is unavailable";
 const BINDINGS_OPERATION: &str = "issue tracker bindings";
+const TRACKER_ISSUES_TABLE: &str = "issue tracker issues";
+const TRACKER_ASSETS_TABLE: &str = "issue tracker assets";
 const MAX_INLINE_TRACKER_ASSETS: usize = 8;
 const MAX_INLINE_TRACKER_BYTES: usize = 32 * 1024;
 const INLINE_ASSET_LIMIT_REACHED: &str = "inline asset limit reached";
@@ -487,7 +489,7 @@ where
         TrackerIssueOutcome::Found { issue } => issue,
         TrackerIssueOutcome::NotFound { issue_id, .. } => {
             return Err(
-                Error::RecordNotFound { table: "issue tracker issues", detail: issue_id }.into()
+                Error::RecordNotFound { table: TRACKER_ISSUES_TABLE, detail: issue_id }.into()
             );
         }
         TrackerIssueOutcome::SignInRequired { connection_id, .. } => {
@@ -506,9 +508,7 @@ where
             assignee.avatar.as_ref().is_some_and(|asset| asset.asset_id == asset_id)
         });
     if !registered {
-        return Err(
-            Error::RecordNotFound { table: "issue tracker assets", detail: asset_id }.into()
-        );
+        return Err(Error::RecordNotFound { table: TRACKER_ASSETS_TABLE, detail: asset_id }.into());
     }
     let bytes = fetch(asset_id.clone()).await?;
     let base64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
@@ -795,14 +795,8 @@ async fn run_tracker(command: TrackerCommand, global: &GlobalArgs) -> Result<Out
             tracker_connect_output(outcome)
         }
         TrackerCommand::Disconnect { connection_id } => {
-            let connection = issue_trackers::list_connections_impl(&service)
-                .await?
-                .into_iter()
-                .find(|connection| connection.connection_id == connection_id)
-                .ok_or(Error::RecordNotFound {
-                    table: "issue tracker connections",
-                    detail: connection_id,
-                })?;
+            let connection =
+                issue_trackers::require_connection_impl(&service, &connection_id).await?;
             issue_trackers::disconnect_impl(&service, connection.clone()).await?;
             Output::new(
                 "issue.tracker.disconnect",

@@ -1170,6 +1170,16 @@ pub async fn list_connections_impl(
     blocking_store(move || store::list_tracker_connections(&store)).await
 }
 
+pub async fn require_connection_impl(
+    service: &TrackerService,
+    connection_id: &str,
+) -> Result<TrackerConnection, Error> {
+    service.connection_for_id(connection_id).await?.ok_or_else(|| Error::RecordNotFound {
+        table: TRACKER_CONNECTIONS_TABLE,
+        detail: connection_id.to_owned(),
+    })
+}
+
 pub async fn jira_email_impl(
     service: &TrackerService,
     connection: &TrackerConnection,
@@ -2448,9 +2458,7 @@ pub async fn jira_read_impl(
     connection_id: &str,
     query: JiraIssueRead,
 ) -> Result<JiraIssueReadOutcome, Error> {
-    let connection = service.connection_for_id(connection_id).await?.ok_or_else(|| {
-        Error::RecordNotFound { table: TRACKER_CONNECTIONS_TABLE, detail: connection_id.to_owned() }
-    })?;
+    let connection = require_connection_impl(service, connection_id).await?;
     if connection.source != TrackerSource::Jira {
         return Err(invalid(JIRA_CONNECTION_REQUIRED));
     }
@@ -2538,9 +2546,7 @@ pub async fn tracker_write_impl(
     connection_id: &str,
     write: TrackerWrite,
 ) -> Result<TrackerWriteOutcome, Error> {
-    let connection = service.connection_for_id(connection_id).await?.ok_or_else(|| {
-        Error::RecordNotFound { table: TRACKER_CONNECTIONS_TABLE, detail: connection_id.to_owned() }
-    })?;
+    let connection = require_connection_impl(service, connection_id).await?;
     let outcome = match (connection.source, write) {
         (TrackerSource::Jira, write) => {
             return Err(Error::TrackerWriteUnsupported {

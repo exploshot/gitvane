@@ -15,6 +15,7 @@ use super::{TrackerService, blocking_store, invalid};
 const INVALID_EDIT: &str = "invalid pending Jira change";
 const FIELD_LIMIT: usize = 8192;
 const COMMENT_LIMIT: usize = 262144;
+const MAX_QUEUE_ENTRIES: usize = 128;
 
 fn predecessor(left: &JiraEdit, right: &JiraEdit) -> bool {
     left.field != JiraField::Comment && left.field == right.field && left.key == right.key
@@ -26,6 +27,9 @@ fn position(queue: &JiraQueue, id: u64) -> Result<usize> {
 
 fn enqueue(queue: &mut JiraQueue, mut edit: JiraEdit) -> Result<()> {
     validate_issue_id(&edit.key)?;
+    if queue.entries.len() >= MAX_QUEUE_ENTRIES {
+        return Err(Error::JiraQueueFull);
+    }
     if edit.base.len() > FIELD_LIMIT
         || (edit.field != JiraField::Assignee && edit.value.trim().is_empty())
         || (edit.field == JiraField::Comment && edit.value.len() > COMMENT_LIMIT)

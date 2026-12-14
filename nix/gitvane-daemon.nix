@@ -1,27 +1,25 @@
-{ pkgs }:
+{ pkgs, crane }:
 
 let
   staticPkgs = pkgs.pkgsStatic;
   target = staticPkgs.stdenv.hostPlatform.rust.rustcTarget;
   toolchainFile = (builtins.fromTOML (builtins.readFile ../rust-toolchain.toml)).toolchain;
-  toolchain = staticPkgs.buildPackages.rust-bin.fromRustupToolchain (toolchainFile // { targets = [ target ]; });
-  rustPlatform = staticPkgs.makeRustPlatform {
-    cargo = toolchain;
-    rustc = toolchain;
+  build = import ./cached-rust.nix {
+    inherit crane;
+    pkgs = staticPkgs;
+    rustToolchain = p: p.rust-bin.fromRustupToolchain (toolchainFile // { targets = [ target ]; });
   };
   package = "gitvane-daemon";
   verifier = "verify_daemon_bundle";
   profile = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).profile.daemon-release;
   guestPins = "crates/workspace-runtime/src/guest_image_pins.txt";
 in
-rustPlatform.buildRustPackage {
+build {
   pname = package;
-  version = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
-  src = pkgs.lib.cleanSource ../.;
-  cargoLock.lockFile = ../Cargo.lock;
-  cargoBuildFlags = [ "--package" package "--bins" ];
-  doCheck = false;
+  cargoArgs = [ "--package" package "--bins" ];
   dontFixup = true;
+  doNotRemoveReferencesToVendorDir = true;
+  doNotRemoveReferencesToRustToolchain = true;
   nativeBuildInputs = [ staticPkgs.pkg-config pkgs.python3 ];
   buildInputs = [ staticPkgs.openssl staticPkgs.zlib ];
   env = {
@@ -35,6 +33,8 @@ rustPlatform.buildRustPackage {
     "CFLAGS_${builtins.replaceStrings [ "-" ] [ "_" ] target}" = "-mno-outline-atomics";
   };
   postInstall = ''
+    removeReferencesToRustToolchain "$out"
+    removeReferencesToVendoredSources "$out" "$cargoVendorDir"
     bundle="$out/daemon-bundles/${target}"
     mkdir -p "$bundle"
     mv "$out/bin/${package}" "$bundle/${package}"

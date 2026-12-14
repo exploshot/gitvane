@@ -1,5 +1,7 @@
 mod branch_integration;
+mod nested_reason;
 mod worktree_path;
+pub use nested_reason::NestedReason;
 pub use worktree_path::WorktreePathState;
 use worktree_path::registered_worktree_message;
 mod merge_recovery;

@@ -939,7 +939,10 @@ fn preview_reports_blocker_for_unpushed_detached_submodule_head() {
     let preview = git_engine::preview_worktree_removal_with_branch(repo_path(&fixture), &request)
         .expect("a refused submodule state must preview as a blocker");
     assert!(
-        preview.blockers.iter().any(|blocker| matches!(blocker, ConsequenceBlocker::DirtyWorktree))
+        preview
+            .blockers
+            .iter()
+            .any(|blocker| matches!(blocker, ConsequenceBlocker::NestedRepository { .. }))
     );
     let error = git_engine::remove_worktree(repo_path(&fixture), &path, 0)
         .expect_err("an unpushed detached submodule head must prevent removal");

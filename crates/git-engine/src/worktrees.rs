@@ -16,7 +16,7 @@ use git2::{
 };
 #[cfg(unix)]
 use rustix::{fs::Access, io::Errno};
-use shared_errors::{Error, StagedDeletionCause, WorktreePathState};
+use shared_errors::{Error, NestedReason, StagedDeletionCause, WorktreePathState};
 use shared_types::{
     AgentRunId, BranchDeleteRequest, ConsequenceBlocker, DestructiveOperation,
     OperationConsequence, WorkingTreeStatus, Worktree, WorktreeLockRequest,
@@ -45,7 +45,7 @@ use crate::{
     },
     status::{get_repository_status, get_repository_status_with_checkpoint},
     submodule_removal::{
-        NestedBlock, NestedReason, SubmoduleCheckout, classify_submodule, module_gitdirs,
+        NestedBlock, SubmoduleCheckout, classify_submodule, module_gitdirs,
         refuse_staged_modules_unless_verified,
     },
     validation::{is_absent, local_branch_name_is_valid, validated_oid, validated_repo_path},
@@ -62,8 +62,7 @@ const BRANCH_CHECKED_OUT: &str = "the branch is checked out in another worktree"
 const BRANCH_KIND: &str = "branch name";
 const CURRENT_WORKTREE_BLOCKER: &str = "the worktree is the current worktree";
 const LOCKED_WORKTREE_BLOCKER: &str = "the worktree is locked";
-const DIRTY_WORKTREE_BLOCKER: &str =
-    "the worktree has uncommitted changes or contains a nested repository";
+const DIRTY_WORKTREE_BLOCKER: &str = "the worktree has uncommitted changes";
 const BRANCH_OPERATION: &str = "branch";
 const COMMONDIR_FILE: &str = "commondir";
 const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
@@ -1656,7 +1655,7 @@ fn worktree_removal_status(
     }
     if module_gitdirs(repo.path())?.is_none_or(|found| found != absorbed_gitdirs) {
         nested.get_or_insert_with(|| NestedBlock {
-            path: PathBuf::from(MODULES_DIRECTORY),
+            path: repo.path().join(MODULES_DIRECTORY),
             reason: NestedReason::UnaccountedModules,
         });
     }
@@ -2781,6 +2780,9 @@ fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
             format!("branch '{branch_name}' is not fully merged into {checked_ref}")
         }
         ConsequenceBlocker::DirtyWorktree => DIRTY_WORKTREE_BLOCKER.to_string(),
+        ConsequenceBlocker::NestedRepository { path, reason } => {
+            format!("{NESTED_REPOSITORY_BLOCKER}: {path}: {reason}")
+        }
         ConsequenceBlocker::CommitOutsideRewritableRange { commit_oid } => {
             format!("commit {commit_oid} is outside the rewritable range")
         }
@@ -5416,7 +5418,12 @@ fn worktree_removal_blockers(
             open_admitted_linked_worktree(Path::new(&state.worktree.path), STATE_OPERATION)?;
         let (nested, modified, untracked) =
             worktree_removal_status(&linked, Path::new(&state.worktree.path))?;
-        if nested.is_some() || modified + untracked > 0 {
+        if let Some(block) = nested {
+            blockers.push(ConsequenceBlocker::NestedRepository {
+                path: block.path.display().to_string(),
+                reason: block.reason,
+            });
+        } else if modified + untracked > 0 {
             blockers.push(ConsequenceBlocker::DirtyWorktree);
         }
     }

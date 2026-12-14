@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
+use gpui::{App, AppContext, Context, Entity, KeyDownEvent, Pixels, Point, point, px};
 
 use super::history_sidebar::{HistorySidebar, HistorySidebarEvent, SidebarProps};
 use super::{RepositoryState, RepositoryView};

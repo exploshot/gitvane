@@ -199,6 +199,12 @@ pub fn review_item(count: usize) -> Option<QueueItem> {
 }
 
 pub fn check_items(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<QueueItem> {
+    let listed: Vec<_> = loaded
+        .groups
+        .iter()
+        .flat_map(|group| &group.rows)
+        .map(|row| row_view(row, false, now_seconds))
+        .collect();
     loaded
         .groups
         .iter()
@@ -214,7 +220,9 @@ pub fn check_items(loaded: &DashboardPullRequests, now_seconds: i64) -> Vec<Queu
                 source: view.reference.clone(),
                 age: view.updated.clone(),
                 action: copy::QUEUE_ACTION_FAILURE.to_owned(),
-                target: QueueTarget::PullRequest(Box::new(ReviewTarget::from_row(&view))),
+                target: QueueTarget::PullRequest(Box::new(
+                    ReviewTarget::from_row(&view).in_list(&listed),
+                )),
             })
         })
         .collect()

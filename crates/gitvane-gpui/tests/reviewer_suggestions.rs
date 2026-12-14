@@ -146,7 +146,7 @@ fn review_without_repository_tab_suggests_past_reviewers_from_its_list() {
     let target = ReviewTarget::from_row(&current).in_list(&rows);
     let mut bar = PullRequestBarState::default();
     bar.apply(PullRequestBarAction::EditReviewerDraft(QUERY.to_owned()), &current, true);
-    let pool = ReviewerPool::of(target.listed_rows().chain([&current]), &current);
+    let pool = target.reviewer_pool(&current);
     let revision = bar.begin_reviewer_search(pool);
     bar.finish_reviewer_search(revision, Ok(Vec::new()));
     let logins: Vec<String> = bar

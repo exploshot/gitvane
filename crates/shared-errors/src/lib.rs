@@ -339,6 +339,8 @@ pub enum Error {
     JiraQueueChanged,
     #[error("Jira queue is full")]
     JiraQueueFull,
+    #[error("Jira is unavailable; queued changes are kept")]
+    JiraUnavailable,
     #[error("Jira may already have this comment")]
     JiraCommentUnconfirmed,
     #[error("Jira results are too large to cache")]

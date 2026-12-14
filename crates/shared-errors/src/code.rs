@@ -470,6 +470,7 @@ define_error_codes! {
     Error::JiraQueuePending => "jira_queue_pending", Conflict,
     Error::JiraQueueChanged => "jira_queue_changed", Conflict,
     Error::JiraQueueFull => "jira_queue_full", Refused,
+    Error::JiraUnavailable => "jira_unavailable", Busy,
     Error::JiraCommentUnconfirmed => "jira_comment_unconfirmed", Conflict,
     Error::JiraResultsTooLarge => "jira_results_too_large", InvalidInput,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,

@@ -120,13 +120,21 @@ async fn preflight(client: &JiraClient, entry: &mut JiraEntry, publish: bool) ->
             failed(entry, OutboxState::Conflict(Conflict::Rejected), JiraEntryError::CheckFailed);
             return Ok(());
         }
-        TrackerIssueOutcome::SignInRequired { .. } | TrackerIssueOutcome::Unavailable { .. } => {
+        TrackerIssueOutcome::Unavailable {
+            reason:
+                TrackerUnavailableReason::InvalidResponse
+                | TrackerUnavailableReason::InvalidResponseField { .. },
+            ..
+        } => {
             failed(
                 entry,
                 OutboxState::Conflict(Conflict::Rejected),
                 JiraEntryError::PreviewUnavailable,
             );
             return Ok(());
+        }
+        TrackerIssueOutcome::SignInRequired { .. } | TrackerIssueOutcome::Unavailable { .. } => {
+            return Err(Error::JiraUnavailable);
         }
     };
     if edit.field != JiraField::Comment {

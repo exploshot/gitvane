@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result};
-use shared_types::jira_outbox::{JiraQueue, JiraQueueAction};
+use shared_types::jira_outbox::JiraQueueAction;
 use shared_types::{
     JiraTransition, RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure,
     TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerProjectLookupFailure,
@@ -11,7 +11,7 @@ use workspace_runtime::reads::IssuePrefixSources;
 
 pub use crate::issue_trackers::triage::TriageAction;
 use crate::issue_trackers::{
-    JiraIssueAction, TrackerService, jira_action_admitted, list_assigned_admitted,
+    JiraIssueAction, JiraQueueRun, TrackerService, jira_action_admitted, list_assigned_admitted,
     list_connections_impl, list_open_admitted, open_issue_admitted, preview_admitted,
     put_binding_impl, sources_admitted,
 };
@@ -165,7 +165,11 @@ fn sources(
 
 impl IssueIntake {
     pub fn new(store: Arc<store::SqlStore>) -> Self {
-        Self { service: TrackerService::new(Arc::clone(&store)), store }
+        Self::with_tracker_service(Arc::clone(&store), TrackerService::new(store))
+    }
+
+    pub fn with_tracker_service(store: Arc<store::SqlStore>, service: TrackerService) -> Self {
+        Self { service, store }
     }
 
     pub async fn triage_connections(&self) -> Result<Vec<TrackerConnection>> {
@@ -186,7 +190,7 @@ impl IssueIntake {
         &self,
         connection: TrackerConnection,
         action: JiraQueueAction,
-    ) -> Result<JiraQueue> {
+    ) -> Result<JiraQueueRun> {
         self.service.jira_queue(connection, action).await
     }
 

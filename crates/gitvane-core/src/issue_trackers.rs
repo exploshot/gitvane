@@ -25,6 +25,7 @@ use workspace_runtime::reads::IssuePrefixSources;
 pub use workspace_runtime::reads::MAX_ISSUE_PREFIX_REFS;
 
 mod jira_queue;
+pub use jira_queue::JiraQueueRun;
 pub(crate) mod triage;
 
 const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this repository";

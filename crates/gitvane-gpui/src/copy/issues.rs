@@ -268,6 +268,7 @@ pub const JOB_LOADING_JIRA_TRIAGE: &str = "Loading Jira triage";
 pub const JOB_OPENING_JIRA_TRIAGE: &str = "Opening Jira triage";
 pub const JOB_LOADING_JIRA_LINKS: &str = "Loading Jira issue links";
 pub const JIRA_QUEUE_FAILED: &str = "Could not update the Jira outbox";
+pub const JIRA_QUEUE_SIGN_IN_REQUIRED: &str = "Sign in to Jira again to update the outbox";
 pub const JIRA_QUEUE_UNCERTAIN: &str = "Delivery unknown. Check Jira before retrying.";
 pub const JIRA_QUEUE_RESEND: &str = "Queue again";
 pub const JIRA_QUEUE_RESEND_COMMENT: &str = "Post again, may duplicate";

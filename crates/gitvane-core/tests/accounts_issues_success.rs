@@ -38,6 +38,7 @@ use providers::issue_tracker::{
 };
 use providers::jira::{JiraClient, JiraCredential, OsJiraCredentialStore};
 use providers::transport::{HttpTransport, ReqwestTransport, SpendCaller, TransportConfig};
+use reqwest::StatusCode;
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderIssueState, ProviderKind, ProviderProfile,
@@ -56,6 +57,7 @@ const TRACKER_LOCK_WAIT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_TIMEOUT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_HOST: &str = "fixture.atlassian.net";
 const JIRA_PREVIEW_TEST_ENDPOINT: &str = "127.0.0.1:9";
+const JIRA_BASIC_AUTH_MARKER: &str = "Basic ";
 const JIRA_TEST_EMAIL: &str = "fixture@example.com";
 const JIRA_CACHE_WAIT: Duration = Duration::from_millis(500);
 const JIRA_TIMEOUT_MARGIN: Duration = Duration::from_millis(500);
@@ -128,6 +130,16 @@ impl TlsFixture {
         tokens: Vec<&'static str>,
         reply: impl Fn(&str, &str) -> (&'static str, Vec<u8>) + Send + 'static,
     ) -> Self {
+        Self::start_with_status(tokens, move |path, origin| {
+            let (content_type, body) = reply(path, origin);
+            (StatusCode::OK, content_type, body)
+        })
+    }
+
+    fn start_with_status(
+        tokens: Vec<&'static str>,
+        reply: impl Fn(&str, &str) -> (StatusCode, &'static str, Vec<u8>) + Send + 'static,
+    ) -> Self {
         let (acceptor, root) = certificate();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -142,13 +154,17 @@ impl TlsFixture {
             while stopped.try_recv().is_err() {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let mut stream = acceptor.accept(stream).unwrap();
+                        let Ok(mut stream) = acceptor.accept(stream) else { continue };
                         let mut header = Vec::new();
-                        while !header.ends_with(b"\r\n\r\n") {
+                        let mut readable = true;
+                        while readable && !header.ends_with(b"\r\n\r\n") {
                             assert!(header.len() < MAX_REQUEST_HEADER_BYTES);
                             let mut byte = [0_u8];
-                            stream.read_exact(&mut byte).unwrap();
+                            readable = stream.read_exact(&mut byte).is_ok();
                             header.push(byte[0]);
+                        }
+                        if !readable {
+                            continue;
                         }
                         let request = String::from_utf8(header).unwrap();
                         let token =
@@ -161,15 +177,19 @@ impl TlsFixture {
                             .nth(1)
                             .unwrap()
                             .to_owned();
-                        let (content_type, body) = reply(&path, &server_origin);
+                        let (status, content_type, body) = reply(&path, &server_origin);
                         observed.lock().unwrap().push((path.clone(), token.to_owned()));
                         let response = format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                             body.len()
                         );
-                        stream.write_all(response.as_bytes()).unwrap();
-                        stream.write_all(&body).unwrap();
-                        paths.push(path);
+                        if stream
+                            .write_all(response.as_bytes())
+                            .and_then(|()| stream.write_all(&body))
+                            .is_ok()
+                        {
+                            paths.push(path);
+                        }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(Instant::now() < deadline, "TLS fixture timed out");
@@ -3035,5 +3055,94 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
     assert!(!paths.is_empty());
     assert!(paths.iter().any(|path| path.starts_with("/api/issues/NGG-7")));
     assert!(paths.iter().any(|path| path.starts_with("/asset.png")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn cut_short_jira_queue_run_returns_recorded_failure_with_the_sign_in_error()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use gitvane_core::issue_intake::IssueIntake;
+    use shared_types::jira_outbox::{
+        JiraEdit, JiraEntryError, JiraField, JiraQueueAction as Action,
+    };
+    use shared_types::outbox::OutboxState;
+
+    let fixture = TlsFixture::start_with_status(vec![JIRA_BASIC_AUTH_MARKER], |path, _| {
+        let Some(key) =
+            path.strip_prefix("/rest/api/3/issue/").and_then(|rest| rest.split('?').next())
+        else {
+            return (StatusCode::NOT_FOUND, "application/json", Vec::new());
+        };
+        if key == "PROJ-2" {
+            return (StatusCode::UNAUTHORIZED, "application/json", Vec::new());
+        }
+        let issue = serde_json::json!({
+            "key": key,
+            "fields": {
+                "project": {"key": "PROJ", "name": "Project"},
+                "summary": "Moved in Jira",
+                "updated": "2026-10-13T09:30:00.000+0200",
+                "status": {"name": "Open", "statusCategory": {"key": "new"}},
+                "priority": {"name": "Highest"}
+            }
+        });
+        (StatusCode::OK, "application/json", issue.to_string().into_bytes())
+    });
+    let port = fixture.origin.rsplit(':').next().ok_or("fixture origin has no port")?.parse()?;
+    let root = tempfile::tempdir()?;
+    let sql = Arc::new(store::open_app_sql_store(root.path())?);
+    let connection = TrackerConnection {
+        connection_id: "jira-cut-short".to_owned(),
+        base_url: format!("https://{JIRA_PREVIEW_TEST_HOST}/"),
+        label: "Jira".to_owned(),
+        source: shared_types::TrackerSource::Jira,
+    };
+    store::put_tracker_connection(&sql, &connection)?;
+    let transport = reqwest::Client::builder()
+        .no_proxy()
+        .tls_danger_accept_invalid_certs(true)
+        .resolve(JIRA_PREVIEW_TEST_HOST, std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+        .timeout(MUTATION_PREVIEW_TIMEOUT)
+        .build()?;
+    let jira_credentials = Arc::new(OsJiraCredentialStore::with_keychain(Arc::new(
+        MemoryKeychain::default(),
+    )
+        as Arc<dyn Keychain>));
+    jira_credentials.save(
+        &ValidatedTrackerConnection::new(&connection)?,
+        &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?,
+    )?;
+    let service = TrackerService::with_jira_preview_dependencies(
+        Arc::clone(&sql),
+        Arc::new(TrackerCredentials::default()),
+        Arc::new(TrackerHttp(Vec::new())),
+        jira_credentials,
+        Arc::new(move |connection, credential| {
+            JiraClient::with_client(
+                ValidatedTrackerConnection::new(connection)?,
+                credential,
+                transport.clone(),
+            )
+        }),
+    );
+    let intake = IssueIntake::with_tracker_service(Arc::clone(&sql), service);
+    let edit = |key: &str| {
+        Action::Enqueue(JiraEdit {
+            key: key.to_owned(),
+            field: JiraField::Priority,
+            base: "Medium".to_owned(),
+            value: "High".to_owned(),
+            created_at: 1,
+        })
+    };
+    intake.jira_queue(connection.clone(), edit("PROJ-1")).await?;
+    intake.jira_queue(connection.clone(), edit("PROJ-2")).await?;
+    let run = intake.jira_queue(connection, Action::Check).await?;
+    let failures: Vec<_> = run.queue.entries.iter().filter_map(|entry| entry.error).collect();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0], JiraEntryError::FieldChanged);
+    assert_eq!(run.queue.entries[1].state, OutboxState::Queued);
+    assert!(matches!(run.interrupted, Some(Error::JiraSignInRequired)));
+    fixture.finish();
     Ok(())
 }

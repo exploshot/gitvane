@@ -56,6 +56,8 @@ const TRACKER_LOCK_WAIT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_TIMEOUT: Duration = Duration::from_millis(100);
 const JIRA_PREVIEW_TEST_HOST: &str = "fixture.atlassian.net";
 const JIRA_PREVIEW_TEST_ENDPOINT: &str = "127.0.0.1:9";
+const JIRA_BASIC_AUTH_MARKER: &str = "Basic ";
+const JIRA_SLOW_REPLY: Duration = Duration::from_secs(1);
 const JIRA_TEST_EMAIL: &str = "fixture@example.com";
 const JIRA_CACHE_WAIT: Duration = Duration::from_millis(500);
 const JIRA_TIMEOUT_MARGIN: Duration = Duration::from_millis(500);
@@ -3039,13 +3041,31 @@ async fn tracker_connect_reads_and_asset_use_injected_credentials_and_trust()
 }
 
 #[tokio::test]
-async fn cut_short_jira_queue_run_returns_earlier_failure_with_the_transient_error()
+async fn cut_short_jira_queue_run_returns_recorded_failure_with_the_transient_error()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use gitvane_core::issue_intake::IssueIntake;
     use shared_types::jira_outbox::{
         JiraEdit, JiraEntryError, JiraField, JiraQueueAction as Action,
     };
     use shared_types::outbox::OutboxState;
 
+    let fixture = TlsFixture::start(JIRA_BASIC_AUTH_MARKER, |path, _| {
+        if path.contains("PROJ-2") {
+            std::thread::sleep(JIRA_SLOW_REPLY);
+        }
+        let issue = serde_json::json!({
+            "key": "PROJ",
+            "fields": {
+                "project": {"key": "PROJ", "name": "Project"},
+                "summary": "Moved in Jira",
+                "updated": "2026-10-13T09:30:00.000+0200",
+                "status": {"name": "Open", "statusCategory": {"key": "new"}},
+                "priority": {"name": "Highest"}
+            }
+        });
+        ("application/json", issue.to_string().into_bytes())
+    });
+    let port = fixture.origin.rsplit(':').next().ok_or("fixture origin has no port")?.parse()?;
     let root = tempfile::tempdir()?;
     let sql = Arc::new(store::open_app_sql_store(root.path())?);
     let connection = TrackerConnection {
@@ -3057,12 +3077,14 @@ async fn cut_short_jira_queue_run_returns_earlier_failure_with_the_transient_err
     store::put_tracker_connection(&sql, &connection)?;
     let transport = reqwest::Client::builder()
         .no_proxy()
-        .resolve(JIRA_PREVIEW_TEST_HOST, JIRA_PREVIEW_TEST_ENDPOINT.parse()?)
-        .timeout(JIRA_PREVIEW_TEST_TIMEOUT)
+        .danger_accept_invalid_certs(true)
+        .resolve(JIRA_PREVIEW_TEST_HOST, std::net::SocketAddr::from(([127, 0, 0, 1], port)))
+        .timeout(JIRA_CACHE_WAIT)
         .build()?;
-    let keychain = Arc::new(MemoryKeychain::default());
-    let jira_credentials =
-        Arc::new(OsJiraCredentialStore::with_keychain(Arc::clone(&keychain) as Arc<dyn Keychain>));
+    let jira_credentials = Arc::new(OsJiraCredentialStore::with_keychain(Arc::new(
+        MemoryKeychain::default(),
+    )
+        as Arc<dyn Keychain>));
     jira_credentials.save(
         &ValidatedTrackerConnection::new(&connection)?,
         &JiraCredential::new(JIRA_TEST_EMAIL, ApiToken::new(TRACKER_TOKEN)?)?,
@@ -3080,6 +3102,7 @@ async fn cut_short_jira_queue_run_returns_earlier_failure_with_the_transient_err
             )
         }),
     );
+    let intake = IssueIntake::with_tracker_service(Arc::clone(&sql), service);
     let edit = |key: &str| {
         Action::Enqueue(JiraEdit {
             key: key.to_owned(),
@@ -3089,14 +3112,13 @@ async fn cut_short_jira_queue_run_returns_earlier_failure_with_the_transient_err
             created_at: 1,
         })
     };
-    let mut queue = service.jira_queue(connection.clone(), edit("PROJ-1")).await?.queue;
-    queue = service.jira_queue(connection.clone(), edit("PROJ-2")).await?.queue;
-    queue.entries[0].state = OutboxState::Sending;
-    store::jira_triage::save_queue(Arc::clone(&sql), connection.clone(), queue).await?;
-    let run = service.jira_queue(connection, Action::Check).await?;
+    intake.jira_queue(connection.clone(), edit("PROJ-1")).await?;
+    intake.jira_queue(connection.clone(), edit("PROJ-2")).await?;
+    let run = intake.jira_queue(connection, Action::Check).await?;
     let failures: Vec<_> = run.queue.entries.iter().filter_map(|entry| entry.error).collect();
     assert_eq!(failures.len(), 1);
-    assert_eq!(failures[0], JiraEntryError::Interrupted);
+    assert_eq!(failures[0], JiraEntryError::FieldChanged);
+    assert_eq!(run.queue.entries[1].state, OutboxState::Queued);
     assert!(matches!(run.interrupted, Some(Error::JiraUnavailable)));
     Ok(())
 }

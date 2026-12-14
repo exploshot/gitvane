@@ -165,7 +165,11 @@ fn sources(
 
 impl IssueIntake {
     pub fn new(store: Arc<store::SqlStore>) -> Self {
-        Self { service: TrackerService::new(Arc::clone(&store)), store }
+        Self::with_tracker_service(Arc::clone(&store), TrackerService::new(store))
+    }
+
+    pub fn with_tracker_service(store: Arc<store::SqlStore>, service: TrackerService) -> Self {
+        Self { service, store }
     }
 
     pub async fn triage_connections(&self) -> Result<Vec<TrackerConnection>> {

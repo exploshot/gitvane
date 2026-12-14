@@ -133,11 +133,12 @@ impl RepositoryView {
                             cx,
                         );
                     }
-                    if let Some(error) = interrupted {
-                        view.report_operation_error(failure_summary(&error), &error, cx);
-                    } else if sent || reconcile {
+                    if let Some(error) = &interrupted {
+                        view.report_operation_error(failure_summary(error), error, cx);
+                    }
+                    if sent || reconcile {
                         view.refresh_triage(cx);
-                    } else if automatic || pending_check {
+                    } else if interrupted.is_none() && (automatic || pending_check) {
                         view.queue_action(JiraQueueAction::Check, cx);
                     }
                 }

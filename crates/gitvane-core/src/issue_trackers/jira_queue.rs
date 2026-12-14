@@ -209,7 +209,7 @@ fn record_failure(entry: &mut JiraEntry, error: Error) {
 }
 
 impl TrackerService {
-    pub async fn jira_queue(
+    pub(crate) async fn jira_queue(
         &self,
         connection: TrackerConnection,
         action: JiraQueueAction,
@@ -259,6 +259,9 @@ impl TrackerService {
             return Ok(queue.into());
         }
         let interrupted = self.run_queue(&connection, &mut queue, publish).await.err();
+        if interrupted.is_some() {
+            queue = jira_triage::queue(Arc::clone(&self.store), connection).await?;
+        }
         Ok(JiraQueueRun { queue, interrupted })
     }
 
@@ -268,7 +271,10 @@ impl TrackerService {
         queue: &mut JiraQueue,
         publish: bool,
     ) -> Result<()> {
-        let client = &self.triage_client(connection).await?;
+        let client = &self.triage_client(connection).await.map_err(|error| match error {
+            Error::MissingCredential { .. } => Error::JiraSignInRequired,
+            other => other,
+        })?;
         let save =
             |queue| jira_triage::save_queue(Arc::clone(&self.store), connection.clone(), queue);
         let mut index = 0;
@@ -298,7 +304,7 @@ impl TrackerService {
                 continue;
             }
             if entry.state == OutboxState::Sending {
-                *queue = save(queue.clone()).await?;
+                *queue = save(std::mem::take(queue)).await?;
                 let entry = &mut queue.entries[index];
                 match send(client, &entry.edit, transition).await {
                     Ok(()) => entry.state = OutboxState::Sent,
@@ -311,7 +317,7 @@ impl TrackerService {
             } else {
                 index += 1;
             }
-            *queue = save(queue.clone()).await?;
+            *queue = save(std::mem::take(queue)).await?;
             if sent {
                 self.invalidate_connection(&connection.connection_id).await?;
             }

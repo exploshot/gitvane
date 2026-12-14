@@ -69,7 +69,7 @@ impl GraphRowKey {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum GraphRow {
-    Commit(CommitRowView, RowRail),
+    Commit(Rc<CommitRowView>, RowRail),
     Wip { worktree: WorktreeRowView, rail: RowRail, anchor: Option<usize> },
 }
 
@@ -188,6 +188,7 @@ pub struct GraphModel {
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
     matched: Cell<usize>,
+    row_cache: RefCell<HashMap<usize, Rc<CommitRowView>>>,
     rows: GraphRows,
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
@@ -295,6 +296,7 @@ impl GraphModel {
     }
 
     pub fn set_worktrees(&mut self, repository: &Path, worktrees: &[Worktree]) {
+        self.row_cache.get_mut().clear();
         for row in self.refs.values_mut().flatten() {
             row.occupy(repository, worktrees);
         }
@@ -319,6 +321,7 @@ impl GraphModel {
         branches: &[BranchRef],
         uncounted: &HashSet<String>,
     ) -> ViewReconcile {
+        self.row_cache.get_mut().clear();
         self.refs.clear();
         let trackers = tracker_index(branches, uncounted);
         for branch in branches {
@@ -467,6 +470,7 @@ impl GraphModel {
             Err(error) => return classify(&error, &mut self.restarts, false),
         };
         let generation = self.begin_reload();
+        self.row_cache.get_mut().clear();
         self.staged = None;
         self.retired = Some((std::mem::take(&mut self.rows), std::mem::take(&mut self.dates)));
         self.match_count.take();
@@ -494,6 +498,7 @@ impl GraphModel {
             page.nodes.iter().map(|node| commit_date(&node.author)).collect::<Result<Vec<_>>>()?;
         let mut rows = GraphRows::starting_at(0);
         rows.append(page, Self::node_limit())?;
+        self.row_cache.get_mut().clear();
         self.rows = rows;
         self.dates = dates.into();
         self.match_count.take();
@@ -585,6 +590,7 @@ impl GraphModel {
             return PageEffect::Stale;
         }
         self.loading = false;
+        self.row_cache.get_mut().clear();
         let prepending = self.backward.take();
         let appended = outcome.and_then(|page| {
             let dates = page
@@ -855,13 +861,20 @@ impl GraphModel {
     }
 
     pub fn visible(&self, window: Range<usize>) -> Vec<(CommitRowView, RowRail)> {
+        self.windowed(window)
+            .into_iter()
+            .map(|(row, rail)| (CommitRowView::clone(&row), rail))
+            .collect()
+    }
+
+    fn windowed(&self, window: Range<usize>) -> Vec<(Rc<CommitRowView>, RowRail)> {
         let nodes = self.rows.nodes();
         let end = window.end.min(nodes.len());
         let shown = window.start.min(end)..end;
         shown
             .clone()
             .zip(self.rows.rails(shown))
-            .map(|(index, rail)| (self.row_view(index, &nodes[index]), rail))
+            .map(|(index, rail)| (self.cached_row(index, &nodes[index]), rail))
             .collect()
     }
 
@@ -878,7 +891,7 @@ impl GraphModel {
         let first = ordinals.next();
         let last = ordinals.next_back().or(first);
         let mut commits = match first.zip(last) {
-            Some((first, last)) => self.visible(first..last + 1),
+            Some((first, last)) => self.windowed(first..last + 1),
             None => Vec::new(),
         }
         .into_iter();
@@ -960,6 +973,7 @@ impl GraphModel {
         if !self.picture_gate.admits(generation) {
             return false;
         }
+        self.row_cache.get_mut().clear();
         self.picture_origin = origin;
         self.email_logins.clear();
         self.pictures.borrow_mut().clear();
@@ -974,6 +988,7 @@ impl GraphModel {
         if !self.picture_gate.admits(generation) {
             return false;
         }
+        self.row_cache.get_mut().clear();
         self.email_logins = logins;
         self.pictures.borrow_mut().clear();
         true
@@ -988,6 +1003,14 @@ impl GraphModel {
         let picture = email_picture(origin, &self.email_logins, email);
         known.insert(email.to_owned(), picture.clone());
         picture
+    }
+
+    fn cached_row(&self, index: usize, node: &CommitNode) -> Rc<CommitRowView> {
+        let mut cache = self.row_cache.borrow_mut();
+        if cache.len() >= theme::GRAPH_ROW_CACHE_LIMIT {
+            cache.clear();
+        }
+        Rc::clone(cache.entry(index).or_insert_with(|| Rc::new(self.row_view(index, node))))
     }
 
     fn row_view(&self, index: usize, node: &CommitNode) -> CommitRowView {

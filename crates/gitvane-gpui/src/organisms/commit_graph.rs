@@ -160,7 +160,7 @@ fn branch_panel(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Option<D
 fn commit_item(
     props: &CommitGraph,
     handlers: &CommitGraphHandlers,
-    view: CommitRowView,
+    view: Rc<CommitRowView>,
     rail: RowRail,
     hover: Option<&GraphHover>,
 ) -> AnyElement {
@@ -177,12 +177,15 @@ fn commit_item(
         .map(|(_, draft)| branch_name_field(draft));
     let card_hover = Rc::clone(handlers.on_card);
     let card_move = Rc::clone(handlers.on_card);
-    let move_sha = view.sha.clone();
-    let (select_sha, overflow_sha, context_sha, focus_sha) =
-        (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
-    let select_parents = view.parents.clone();
+    let (moved, selected, overflowed, contexted, focused, targeted) = (
+        Rc::clone(&view),
+        Rc::clone(&view),
+        Rc::clone(&view),
+        Rc::clone(&view),
+        Rc::clone(&view),
+        Rc::clone(&view),
+    );
     let reorder = Rc::clone(handlers.on_reorder);
-    let target_sha = view.sha.clone();
     commit_row(
         &view,
         rail,
@@ -207,17 +210,17 @@ fn commit_item(
                 let modifiers = event.modifiers();
                 let gesture =
                     SelectionGesture::of(modifiers.shift, modifiers.control || modifiers.platform);
-                select(&select_sha, &select_parents, gesture, cx)
+                select(&selected.sha, &selected.parents, gesture, cx)
             }),
-            menu: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
+            menu: Box::new(move |_, _, cx| overflow(&overflowed.sha, cx)),
             branch: Rc::clone(handlers.on_branch),
             focus: Box::new(move |hovered, window, cx| {
-                focus(&focus_sha, *hovered, cx);
-                card_hover(&focus_sha, *hovered, window.mouse_position(), cx)
+                focus(&focused.sha, *hovered, cx);
+                card_hover(&focused.sha, *hovered, window.mouse_position(), cx)
             }),
-            moved: Box::new(move |event, _, cx| card_move(&move_sha, true, event.position, cx)),
-            context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
-            reorder: Box::new(move |drag, _, cx| reorder(&drag.sha, &target_sha, cx)),
+            moved: Box::new(move |event, _, cx| card_move(&moved.sha, true, event.position, cx)),
+            context: Box::new(move |event, _, cx| request(&contexted.sha, event.position, cx)),
+            reorder: Box::new(move |drag, _, cx| reorder(&drag.sha, &targeted.sha, cx)),
             branch_drop: handlers.branch_drop.clone(),
             issue: Rc::clone(handlers.on_issue),
             issue_hover: Rc::clone(handlers.on_issue_hover),

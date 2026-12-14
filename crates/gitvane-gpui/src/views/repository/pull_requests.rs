@@ -66,6 +66,7 @@ impl RepositoryView {
                 match self.repository_pull_requests.begin_sync() {
                     Some(repository) => self.sync_repository_pull_requests(
                         repository,
+                        Some(copy::JOB_SYNCING_REPO_PRS),
                         ProviderRequestMode::Interactive,
                         cx,
                     ),
@@ -390,6 +391,7 @@ impl RepositoryView {
                     {
                         view.sync_repository_pull_requests(
                             repository,
+                            Some(copy::JOB_SYNCING_REPO_PRS),
                             ProviderRequestMode::Background,
                             cx,
                         );
@@ -608,9 +610,24 @@ impl RepositoryView {
         });
     }
 
+    pub(super) fn sync_pull_requests_quietly(&mut self, cx: &mut Context<Self>) {
+        if self.subview != RepositorySubview::PullRequests {
+            return;
+        }
+        if let Some(repository) = self.repository_pull_requests.begin_sync() {
+            self.sync_repository_pull_requests(
+                repository,
+                None,
+                ProviderRequestMode::Background,
+                cx,
+            );
+        }
+    }
+
     fn sync_repository_pull_requests(
         &mut self,
         repository: ProviderRepository,
+        job: Option<&'static str>,
         mode: ProviderRequestMode,
         cx: &mut Context<Self>,
     ) {
@@ -618,30 +635,42 @@ impl RepositoryView {
         let replayed = repository.clone();
         let syncing = self.runtime.sync_repository_pull_requests(repository, Some(sender), mode);
         self.follow_sync_progress(progress, cx);
-        self.spawn_tracked(copy::JOB_SYNCING_REPO_PRS, syncing, cx, move |view, outcome, cx| {
+        self.spawn_tracked(job, syncing, cx, move |view, outcome, cx| {
             let resync = view.repository_pull_requests.finish_sync();
             match outcome {
                 Ok(summary) => {
-                    view.replay_outbox_after_sync(replayed, &summary, cx);
                     let outcome = sync_outcome(&summary);
                     view.repository_pull_requests.record_sync(outcome.failed);
-                    view.messages.update(cx, |messages, cx| {
-                        messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
-                    });
-                    if outcome.reload && view.subview == RepositorySubview::PullRequests {
+                    if job.is_some() {
+                        view.replay_outbox_after_sync(replayed, &summary, cx);
+                    }
+                    if job.is_some() || outcome.failed {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_sync_outcome(outcome.notice, outcome.skipped, cx)
+                        });
+                    }
+                    if job.is_some()
+                        && outcome.reload
+                        && view.subview == RepositorySubview::PullRequests
+                    {
                         view.load_repository_pull_requests(false, cx);
                     }
                 }
                 Err(error) => {
                     view.repository_pull_requests.record_sync(true);
                     view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx);
-                    if view.subview == RepositorySubview::PullRequests {
+                    if job.is_some() && view.subview == RepositorySubview::PullRequests {
                         view.load_repository_pull_requests(false, cx);
                     }
                 }
             }
             if let Some(repository) = resync {
-                view.sync_repository_pull_requests(repository, ProviderRequestMode::Background, cx);
+                view.sync_repository_pull_requests(
+                    repository,
+                    job,
+                    ProviderRequestMode::Background,
+                    cx,
+                );
             }
             cx.notify();
         });

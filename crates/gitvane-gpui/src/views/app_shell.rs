@@ -1482,6 +1482,20 @@ impl AppShell {
             window.focus(&this.root_focus, cx);
         });
         self.window_observers = Some((resized, deactivated, focus_lost));
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::REPO_PR_AUTO_SYNC_INTERVAL).await;
+                let Some(shell) = this.upgrade() else {
+                    return;
+                };
+                shell.update(cx, |shell, cx| {
+                    if let Some(view) = shell.shown_repository_view().cloned() {
+                        view.update(cx, |view, cx| view.sync_pull_requests_quietly(cx));
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn tab_pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {

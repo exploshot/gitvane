@@ -1,11 +1,11 @@
 use std::path::Path;
-use std::sync::Once;
 
-use git2::{ConfigLevel, Repository, Signature};
+use git2::{Repository, Signature};
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
     StashApplyRequest, StashDropRequest, StashListing, StashPopRequest, StashSaveRequest,
 };
+use test_support::{isolate_ambient_git_config, write_file};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -16,7 +16,6 @@ const UNTRACKED_FILE: &str = "untracked.txt";
 const UNTRACKED_BODY: &str = "untracked\n";
 const STASH_BODY: &str = "stash content\n";
 const WORKTREE_BODY: &str = "worktree content\n";
-const NO_CONFIG_SEARCH_PATH: &str = "";
 const MERGE_BASE_BODY: &str = "line one\nline two\nline three\n";
 const STASH_LINE_BODY: &str = "stash line one\nline two\nline three\n";
 const HEAD_LINE_BODY: &str = "head line one\nline two\nline three\n";
@@ -25,18 +24,6 @@ const NOTES_FILE: &str = "notes.txt";
 const NOTES_BASE_BODY: &str = "note one\nnote two\nnote three\n";
 const NOTES_STASH_BODY: &str = "stash note one\nnote two\nnote three\n";
 const NOTES_HEAD_BODY: &str = "note one\nnote two\nhead note three\n";
-
-static ISOLATE_CONFIG: Once = Once::new();
-
-fn isolate_ambient_git_config() {
-    ISOLATE_CONFIG.call_once(|| {
-        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
-            unsafe {
-                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
-            }
-        }
-    });
-}
 
 fn signature() -> Signature<'static> {
     Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
@@ -72,14 +59,6 @@ fn stage_file_change(fixture: &Fixture, relative: &str, body: &str) {
     let mut index = fixture.repository.index().unwrap();
     index.add_path(Path::new(relative)).unwrap();
     index.write().unwrap();
-}
-
-fn write_file(root: &Path, relative: &str, body: &str) {
-    let target = root.join(relative);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(target, body).unwrap();
 }
 
 fn configure_identity(repository: &Repository) {

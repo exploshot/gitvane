@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git2::{Oid, Repository, Signature};
 use shared_types::{DiffFileStatus, DiffLineOrigin, DiffTarget};
+use test_support::stage;
 
 const OLD_PATH: &str = "a.txt";
 const NEW_PATH: &str = "a_renamed.txt";
@@ -79,12 +80,6 @@ fn selected_staged_rename_ranks_same_name_beyond_candidate_limit() {
     assert_eq!(selected.status, DiffFileStatus::Renamed);
     assert_eq!(selected.old_path.as_deref(), Some(old_path));
     assert_eq!(selected.new_path.as_deref(), Some(new_path));
-}
-
-fn stage(repo: &Repository, path: &str) {
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
 }
 
 fn commit(repo: &Repository, parent: Option<Oid>) -> Oid {

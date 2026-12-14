@@ -2,11 +2,12 @@ use std::cell::Cell;
 use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::Path;
-use std::sync::{Arc, Barrier, Once};
+use std::sync::{Arc, Barrier};
 use std::thread;
 
-use git2::{ConfigLevel, FileMode, Oid, Repository, Signature};
+use git2::{FileMode, Oid, Repository, Signature};
 use shared_errors::{Error, SubtreeMutationRefusal, SubtreeTrailerRejection};
+use test_support::{isolate_ambient_git_config, write_file};
 
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -14,7 +15,6 @@ const HEAD_REF: &str = "HEAD";
 const README_FILE: &str = "README.md";
 const README_BODY: &str = "root\n";
 const DISCOVERY_LIMIT: usize = 5_000;
-const NO_CONFIG_SEARCH_PATH: &str = "";
 const FETCH_REVOCATION_CHECKPOINT: usize = 4;
 const REVOCATION_FILE: &str = "lib.txt";
 const REVOCATION_PREFIX: &str = "vendor/lib";
@@ -32,18 +32,6 @@ const MINIMUM_LEAKED_COMMITS: usize = 2;
 const MINIMUM_FOREIGN_SUBTREES: usize = 1;
 const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
 
-static ISOLATE_CONFIG: Once = Once::new();
-
-fn isolate_ambient_git_config() {
-    ISOLATE_CONFIG.call_once(|| {
-        for level in [ConfigLevel::System, ConfigLevel::Global, ConfigLevel::XDG] {
-            unsafe {
-                git2::opts::set_search_path(level, NO_CONFIG_SEARCH_PATH).unwrap();
-            }
-        }
-    });
-}
-
 fn signature() -> Signature<'static> {
     Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).unwrap()
 }
@@ -60,14 +48,6 @@ fn commit(repository: &Repository, message: &str) -> Oid {
     };
     let borrowed: Vec<&git2::Commit<'_>> = parents.iter().collect();
     repository.commit(Some(HEAD_REF), &author, &author, message, &tree, &borrowed).unwrap()
-}
-
-fn write_file(root: &Path, relative: &str, body: &str) {
-    let target = root.join(relative);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(target, body).unwrap();
 }
 
 fn no_checkpoint() -> Result<(), Error> {

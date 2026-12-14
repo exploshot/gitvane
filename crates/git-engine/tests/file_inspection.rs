@@ -4,6 +4,7 @@ use std::path::Path;
 use git2::{ObjectType, Oid, Repository, Signature};
 use shared_errors::Error;
 use shared_types::DiffFileStatus;
+use test_support::stage;
 
 const OLD_PATH: &str = "before.txt";
 const NEW_PATH: &str = "after.txt";
@@ -26,12 +27,6 @@ fn commit(repo: &Repository, parents: &[Oid], subject: &str) -> Oid {
     let parents = parents.iter().map(|oid| repo.find_commit(*oid).unwrap()).collect::<Vec<_>>();
     let borrowed = parents.iter().collect::<Vec<_>>();
     repo.commit(Some("HEAD"), &signature, &signature, subject, &tree, &borrowed).unwrap()
-}
-
-fn stage(repo: &Repository, path: &str) {
-    let mut index = repo.index().unwrap();
-    index.add_path(Path::new(path)).unwrap();
-    index.write().unwrap();
 }
 
 #[test]

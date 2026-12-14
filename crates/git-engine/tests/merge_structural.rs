@@ -2,7 +2,7 @@ use git_engine::{MergeStatus, continue_merge, get_merge_conflicts, start_merge};
 use git2::{Index, Repository, RepositoryState, build::CheckoutBuilder};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use test_support::commit_file_at;
+use test_support::{commit_file_at, signature};
 
 const PATH: &str = "sample.rs";
 const BRANCH: &str = "theirs";
@@ -376,7 +376,7 @@ fn unparsable_file_remains_conflicted() {
     index.write().unwrap();
     let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
     let parent = repo.head().unwrap().peel_to_commit().unwrap();
-    let signature = git2::Signature::now("merge fixture", "merge@example.invalid").unwrap();
+    let signature = signature("merge fixture", "merge@example.invalid");
     repo.commit(Some("HEAD"), &signature, &signature, "broken", &tree, &[&parent]).unwrap();
     let outcome = start_merge(
         directory.path().to_str().unwrap(),

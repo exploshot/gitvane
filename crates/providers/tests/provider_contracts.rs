@@ -4072,7 +4072,8 @@ mod github_merge_controls {
                     "number":7,"id":"PR_test","headRefOid":HEAD,"state":"OPEN","isDraft":false,
                     "mergeStateStatus":"CLEAN","mergeable":"MERGEABLE","isInMergeQueue":false,
                     "isMergeQueueEnabled":false,"viewerCanEnableAutoMerge":true,
-                    "viewerCanDisableAutoMerge":false,"autoMergeRequest":null,
+                    "viewerCanDisableAutoMerge":false,"viewerCanMergeAsAdmin":false,
+                    "autoMergeRequest":null,
                     "baseRef":{"rules":{"pageInfo":{"hasNextPage":false},"nodes":[
                         {"kind":"PULL_REQUEST","parameters":{"__typename":"PullRequestParameters",
                             "allowedMergeMethods":["SQUASH","MERGE"]}}
@@ -4127,6 +4128,43 @@ mod github_merge_controls {
             }
         }
         transport.assert_exhausted(expected.len());
+    }
+
+    #[tokio::test]
+    async fn blocked_branch_offers_admin_direct_merge_only_to_viewers_who_can_merge_as_admin() {
+        let mut blocked = probe();
+        blocked["data"]["repository"]["pullRequest"]["mergeStateStatus"] = json!("BLOCKED");
+        blocked["data"]["repository"]["pullRequest"]["viewerCanEnableAutoMerge"] = json!(false);
+        let mut admin = blocked.clone();
+        admin["data"]["repository"]["pullRequest"]["viewerCanMergeAsAdmin"] = json!(true);
+        blocked["data"]["repository"]["pullRequest"]["viewerCanMergeAsAdmin"] = json!(false);
+        let (github, repo, transport) = adapter(vec![admin, blocked]);
+        let granted = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert!(granted.admin_direct);
+        assert_eq!(granted.mode, Mode::Blocked);
+        assert_eq!(granted.methods, [MergeMethod::Squash]);
+        let denied = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert!(!denied.admin_direct);
+        assert_eq!(denied.mode, Mode::Blocked);
+        transport.assert_exhausted(2);
+    }
+
+    #[tokio::test]
+    async fn auto_merge_and_queue_keep_their_mode_and_carry_admin_direct() {
+        let mut auto = probe();
+        auto["data"]["repository"]["pullRequest"]["mergeStateStatus"] = json!("BLOCKED");
+        auto["data"]["repository"]["pullRequest"]["viewerCanMergeAsAdmin"] = json!(true);
+        let mut queue = auto.clone();
+        queue["data"]["repository"]["pullRequest"]["isMergeQueueEnabled"] = json!(true);
+        let (github, repo, transport) = adapter(vec![auto, queue]);
+        let enable_auto = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert_eq!(enable_auto.mode, Mode::EnableAuto);
+        assert!(enable_auto.admin_direct);
+        let enable_queue = github.merge_options(&repo, 7, HEAD).await.unwrap();
+        assert_eq!(enable_queue.mode, Mode::EnableAutoQueue);
+        assert!(enable_queue.admin_direct);
+        assert_eq!(enable_queue.methods, [MergeMethod::Squash]);
+        transport.assert_exhausted(2);
     }
 
     #[tokio::test]
@@ -4269,7 +4307,7 @@ mod github_merge_controls {
 
 #[tokio::test]
 async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credentials() {
-    use providers::github_blob::BlobImage;
+    use providers::github_blob::{BlobImage, DescriptionImage};
 
     let invalid = [
         "https://github.com.invalid/group/project/blob/main/file.png",
@@ -4322,6 +4360,8 @@ async fn github_description_blobs_use_scoped_raw_bytes_and_never_forward_credent
     let public =
         BlobImage::parse("https://github.com/other/assets/blob/main/logo.png?token=redacted", None)
             .unwrap();
+    let private = DescriptionImage::Blob(private);
+    let public = DescriptionImage::Blob(public);
     for source in [&private, &public] {
         let bytes = github.description_image(&repository, source).await.unwrap();
         let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).unwrap();

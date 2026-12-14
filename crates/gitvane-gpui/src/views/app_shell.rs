@@ -801,7 +801,12 @@ impl AppShell {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let label = SharedString::from(target.footer_label());
-        let view = cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, cx));
+        let linked_repository = self
+            .open_repository_views()
+            .into_iter()
+            .find(|view| view.read(cx).is_linked_to_target(&target));
+        let view =
+            cx.new(|cx| ReviewView::new(runtime, target, messages, jobs, linked_repository, cx));
         cx.subscribe(&view, move |this, review, event: &ReviewEvent, cx| match event {
             ReviewEvent::Closed => {
                 this.close_tab_for(&key, cx);

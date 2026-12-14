@@ -162,6 +162,7 @@ fn main() {
     .with_engine(repository_runtime.clone())
     .with_cache(cache)
     .with_sign_in()
+    .map(ManagedBackend::with_gitvane_account)
     {
         Ok(backend) => backend,
         Err(error) => fail(STAGE_PROVIDERS, error),

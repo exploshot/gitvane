@@ -838,10 +838,19 @@ pub enum ProviderMergeMode {
     Blocked,
 }
 
+pub const REVIEWER_CANDIDATE_LIMIT: u32 = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderReviewerCandidate {
+    pub login: String,
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderMergeOptions {
     pub mode: ProviderMergeMode,
     pub methods: Vec<ProviderMergeMethod>,
+    pub admin_direct: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

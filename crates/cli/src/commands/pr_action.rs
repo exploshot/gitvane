@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use clap::Args;
 use gitvane_core::provider_commands::run_provider_pull_request_action_impl;
+use gitvane_core::provider_service::merge_options_on_provider;
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::provider::{
-    ProviderPullRequestAction, ProviderPullRequestActionReceipt, ProviderPullRequestActionRequest,
-    ProviderRepository,
+    ProviderMergeMethod, ProviderPullRequestAction, ProviderPullRequestActionReceipt,
+    ProviderPullRequestActionRequest, ProviderRepository,
 };
 use shared_types::{
     BranchCreateRequest, CheckoutRefusalReason, CheckoutRequest, FetchOutcome, FetchRequest,
@@ -33,6 +34,7 @@ use crate::views;
 
 const INVALID_REPOSITORY: &str = "pull request repository is invalid";
 const CHECKOUT_COMMAND: &str = "pr.checkout";
+const MERGE_OPTIONS_COMMAND: &str = "pr.merge-options";
 pub(crate) const DEFAULT_REMOTE_NAME: &str = "origin";
 const CHECKOUT_DIRTY: &str = "pull request checkout refused: the working tree has local changes";
 const REPOSITORY_HELP: &str = "Provider repository as JSON";
@@ -49,6 +51,14 @@ pub struct ActionNames {
 
 pub const MERGE_NAMES: ActionNames =
     ActionNames { command: "pr.merge", preview: "pr.merge-preview" };
+pub const ENABLE_AUTO_MERGE_NAMES: ActionNames =
+    ActionNames { command: "pr.enable-auto-merge", preview: "pr.enable-auto-merge-preview" };
+pub const DISABLE_AUTO_MERGE_NAMES: ActionNames =
+    ActionNames { command: "pr.disable-auto-merge", preview: "pr.disable-auto-merge-preview" };
+pub const ENQUEUE_NAMES: ActionNames =
+    ActionNames { command: "pr.enqueue", preview: "pr.enqueue-preview" };
+pub const DEQUEUE_NAMES: ActionNames =
+    ActionNames { command: "pr.dequeue", preview: "pr.dequeue-preview" };
 pub const CLOSE_NAMES: ActionNames =
     ActionNames { command: "pr.close", preview: "pr.close-preview" };
 pub const REOPEN_NAMES: ActionNames =
@@ -76,6 +86,46 @@ pub struct PullRequestWriteArgs {
     pub expected_head: String,
     #[arg(long, value_parser = crate::parse_text, help = CONFIRM_HELP)]
     pub confirm: Option<String>,
+}
+
+#[derive(Debug, Args, PartialEq, Eq)]
+pub struct PullRequestMergeOptionsArgs {
+    #[arg(long, value_parser = crate::parse_text, help = REPOSITORY_HELP)]
+    pub repository: String,
+    #[arg(long, help = NUMBER_HELP)]
+    pub number: u64,
+    #[arg(long, value_parser = crate::parse_text, help = EXPECTED_HEAD_HELP)]
+    pub expected_head: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct MergeOptionsReport {
+    state: &'static str,
+    methods: Vec<ProviderMergeMethod>,
+    admin_direct: bool,
+}
+
+pub async fn run_merge_options(
+    local: &Local,
+    sql: &Arc<store::SqlStore>,
+    args: PullRequestMergeOptionsArgs,
+) -> Result<Output, Failure> {
+    let repository: ProviderRepository = parse_payload(&args.repository, INVALID_REPOSITORY)?;
+    let linked = linked_account(sql, local).await?;
+    let cached = linked.cached_repository(sql).await?;
+    linked_write_link(sql, local, &linked, &cached, &repository).await?;
+    let service = provider_service(sql)?;
+    service.restore().await?;
+    let options =
+        merge_options_on_provider(&service, repository, args.number, &args.expected_head).await?;
+    let text = views::merge_options(&options);
+    let report = MergeOptionsReport {
+        state: views::merge_state(options.mode),
+        methods: options.methods,
+        admin_direct: options.admin_direct,
+    };
+    Output::new(MERGE_OPTIONS_COMMAND, &report, text)
 }
 
 #[derive(Debug, Args, PartialEq, Eq)]

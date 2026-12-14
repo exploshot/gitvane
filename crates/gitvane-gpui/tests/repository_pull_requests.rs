@@ -17,7 +17,7 @@ use gpui::{
     App, Context, IntoElement, Render, ScrollHandle, TestAppContext, Window, div, prelude::*,
 };
 use pull_request_support::{CI_LABEL, FULL_PATH, NOW, pull_request, repository};
-use shared_types::pr_query::PrQuery;
+use shared_types::pr_query::{PrQuery, PrQueryState};
 use shared_types::provider::ProviderReviewAction;
 use shared_types::pull_request_ipc::{
     PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus, PrSyncSummary,
@@ -488,7 +488,7 @@ mod github_merge {
     use super::*;
     use gitvane_gpui::model::{
         PullRequestBarAction as Click, PullRequestBarEffect as Effect, PullRequestBarState,
-        PullRequestCommand, PullRequestHead,
+        PullRequestCommand, PullRequestControl, PullRequestHead, ReviewVerdict, control_block,
     };
     use shared_errors::Error;
     use shared_types::provider::{
@@ -508,12 +508,40 @@ mod github_merge {
     }
 
     fn set_mode(bar: &mut PullRequestBarState, row: &PullRequestRowView, mode: Mode) {
-        let revision = bar.begin_merge_options(row).expect("request");
+        let revision = bar.begin_merge_options(row, true).expect("request");
         let methods = match mode {
             Mode::Direct | Mode::EnableAuto => vec![Method::Squash],
             _ => vec![],
         };
-        bar.finish_merge_options(revision, Ok(Options { mode, methods }));
+        bar.finish_merge_options(revision, Ok(Options { mode, methods, admin_direct: false }));
+    }
+
+    #[test]
+    fn open_pull_request_by_someone_else_offers_the_verdict_controls() {
+        let mut row = row();
+        row.detail.state = Some(PrQueryState::Open);
+        row.viewer.authored = false;
+        let mut bar = PullRequestBarState::default();
+        assert!(PullRequestControl::Review.applies_to(&row));
+        assert_eq!(
+            control_block(PullRequestControl::Review, &row, &bar.view_for(&row, true)),
+            None
+        );
+        assert!(matches!(
+            bar.apply(Click::OpenVerdict(ReviewVerdict::RequestChanges), &row, true),
+            Effect::None
+        ));
+        assert!(matches!(bar.apply(Click::SubmitVerdict, &row, true), Effect::Refused(_)));
+        bar.apply(Click::OpenVerdict(ReviewVerdict::Approve), &row, true);
+        let Effect::Run(PullRequestCommand::Review(command)) =
+            bar.apply(Click::SubmitVerdict, &row, true)
+        else {
+            panic!("expected a review submission")
+        };
+        assert_eq!(command.submit.action, ProviderReviewAction::Approve);
+        assert!(matches!(bar.apply(Click::SubmitVerdict, &row, true), Effect::Refused(_)));
+        row.viewer.authored = true;
+        assert!(!PullRequestControl::Review.applies_to(&row));
     }
 
     #[test]
@@ -563,12 +591,12 @@ mod github_merge {
         let mut row = row();
         let mut bar = PullRequestBarState::default();
         let click = Click::Merge(Method::Squash);
-        let old = bar.begin_merge_options(&row).unwrap();
+        let old = bar.begin_merge_options(&row, false).unwrap();
         bar.reset();
-        let current = bar.begin_merge_options(&row).unwrap();
+        let current = bar.begin_merge_options(&row, false).unwrap();
         bar.finish_merge_options(
             old,
-            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash] }),
+            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash], admin_direct: false }),
         );
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         bar.finish_merge_options(
@@ -579,7 +607,9 @@ mod github_merge {
         set_mode(&mut bar, &row, Mode::Blocked);
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         set_mode(&mut bar, &row, Mode::Direct);
-        let refreshing = bar.begin_merge_options(&row).unwrap();
+        assert!(bar.begin_merge_options(&row, false).is_none());
+        bar.finish(true);
+        let refreshing = bar.begin_merge_options(&row, false).unwrap();
         assert!(matches!(bar.apply(click.clone(), &row, true), Effect::Refused(_)));
         bar.finish_merge_options(
             refreshing,
@@ -596,11 +626,33 @@ mod github_merge {
     }
 
     #[test]
+    fn merge_options_fetch_once_per_head_until_head_changes() {
+        let mut row = row();
+        let mut bar = PullRequestBarState::default();
+        let first = bar.begin_merge_options(&row, false).unwrap();
+        assert!(bar.begin_merge_options(&row, false).is_none());
+        bar.finish_merge_options(
+            first,
+            Ok(Options { mode: Mode::Direct, methods: vec![Method::Squash], admin_direct: false }),
+        );
+        assert!(bar.begin_merge_options(&row, false).is_none());
+        row.head.as_mut().unwrap().oid = "def".into();
+        assert!(bar.begin_merge_options(&row, false).is_some());
+        let blocked = bar.begin_merge_options(&row, false);
+        assert!(blocked.is_none());
+        set_mode(&mut bar, &row, Mode::Blocked);
+        assert!(bar.begin_merge_options(&row, false).is_some());
+        set_mode(&mut bar, &row, Mode::Direct);
+        assert!(bar.begin_merge_options(&row, false).is_none());
+        assert!(bar.begin_merge_options(&row, true).is_some());
+    }
+
+    #[test]
     fn gitlab_keeps_existing_direct_merge_and_check_guards() {
         let mut row = row();
         row.provider_kind = Some(ProviderKind::GitLab);
         let mut bar = PullRequestBarState::default();
-        assert!(bar.begin_merge_options(&row).is_none());
+        assert!(bar.begin_merge_options(&row, false).is_none());
         row.detail.failed_checks = Some(1);
         assert!(matches!(bar.apply(Click::Merge(Method::Squash), &row, false), Effect::Refused(_)));
         row.detail.failed_checks = Some(0);

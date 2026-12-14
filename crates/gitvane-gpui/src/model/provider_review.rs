@@ -51,6 +51,7 @@ use crate::model::recency_cache::RecencyCache;
 use crate::model::release::natural;
 use crate::model::review_actions::{ReviewForm, ReviewVerdict, refused, verdict_block};
 use crate::model::review_drafts::line_in;
+use crate::model::reviewer_suggestions::ReviewerPool;
 use crate::model::{
     Anchoring, CardThread, CommentRef, DiffEffect, DiffModel, FileEntry, FileStats, HunkLine,
     LineCounts, LoadGate, MarkChange, PillView, PullRequestHead, PullRequestRowDetail,
@@ -424,6 +425,14 @@ impl ReviewTarget {
         self
     }
 
+    pub fn listed_rows(&self) -> impl Iterator<Item = &PullRequestRowView> {
+        self.list.iter().flat_map(|list| list.0.iter()).filter_map(|entry| entry.source.as_deref())
+    }
+
+    pub fn reviewer_pool(&self, row: &PullRequestRowView) -> ReviewerPool {
+        ReviewerPool::of(self.listed_rows().chain([row]), row)
+    }
+
     fn list_index(&self) -> Option<usize> {
         let key = self.key();
         self.list.as_ref()?.0.iter().position(|entry| entry.key() == key)
@@ -556,6 +565,7 @@ impl ProviderReviewModel {
     pub fn new(target: ReviewTarget) -> Self {
         let mut diff = DiffModel::default();
         diff.set_anchoring(Anchoring::Commenting);
+        let form = ReviewForm::for_provider(target.provider_kind);
         Self {
             target,
             gate: LoadGate::default(),
@@ -569,7 +579,7 @@ impl ProviderReviewModel {
             issue_options: Vec::new(),
             issue_options_loaded: false,
             offered: None,
-            form: ReviewForm::default(),
+            form,
             files: Vec::new(),
             files_cursor: None,
             files_capped: false,

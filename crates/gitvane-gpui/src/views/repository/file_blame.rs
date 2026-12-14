@@ -152,8 +152,15 @@ impl RepositoryView {
         });
         let actions = self.card_actions(&entity);
         Some(hovercard_host(
-            blame_hovercard(commit, self.settings.issue_binding(), &actions, on_show, on_before)
-                .into_any_element(),
+            blame_hovercard(
+                commit,
+                self.graph.picture_of(&commit.email),
+                self.settings.issue_binding(),
+                &actions,
+                on_show,
+                on_before,
+            )
+            .into_any_element(),
             theme::COMMIT_CARD_WIDTH_PX,
             self.blame_card.anchor(),
             on_hover,

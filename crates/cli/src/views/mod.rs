@@ -56,7 +56,7 @@ pub use pr::{
     saved_views as pr_saved_views, stale_remote_url as pr_stale_remote_url,
     sync_skipped as pr_sync_skipped,
 };
-pub use pr::{provider_review, provider_timeline};
+pub use pr::{merge_options, merge_state, provider_review, provider_timeline};
 pub use pr::{pull_request_list, pull_request_show};
 pub use provider_compatibility::render as provider_compatibility;
 pub use rebase::{

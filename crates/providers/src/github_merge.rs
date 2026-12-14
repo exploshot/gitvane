@@ -34,7 +34,8 @@ struct MergeTarget {
 }
 
 fn merge_options(repo: &Repo, pull: &Pull) -> Result<ProviderMergeOptions> {
-    let blocked = ProviderMergeOptions { mode: Mode::Blocked, methods: Vec::new() };
+    let blocked =
+        ProviderMergeOptions { mode: Mode::Blocked, methods: Vec::new(), admin_direct: false };
     if !matches!(pull.state, PullRequestState::OPEN) {
         return Ok(blocked);
     }
@@ -48,12 +49,12 @@ fn merge_options(repo: &Repo, pull: &Pull) -> Result<ProviderMergeOptions> {
     );
     if pull.is_in_merge_queue {
         let mode = if can_write { Mode::Dequeue } else { Mode::Blocked };
-        return Ok(ProviderMergeOptions { mode, methods: Vec::new() });
+        return Ok(ProviderMergeOptions { mode, methods: Vec::new(), admin_direct: false });
     }
     if pull.auto_merge_request.is_some() {
         let mode =
             if pull.viewer_can_disable_auto_merge { Mode::DisableAuto } else { Mode::Blocked };
-        return Ok(ProviderMergeOptions { mode, methods: Vec::new() });
+        return Ok(ProviderMergeOptions { mode, methods: Vec::new(), admin_direct: false });
     }
     if !can_write || pull.is_draft || !matches!(pull.mergeable, MergeableState::MERGEABLE) {
         return Ok(blocked);
@@ -104,10 +105,17 @@ fn merge_options(repo: &Repo, pull: &Pull) -> Result<ProviderMergeOptions> {
     if !queue && methods.is_empty() {
         return Ok(blocked);
     }
+    let admin_direct = matches!(pull.merge_state_status, MergeStateStatus::BLOCKED)
+        && pull.viewer_can_merge_as_admin
+        && !methods.is_empty();
     let mode = match pull.merge_state_status {
         MergeStateStatus::CLEAN | MergeStateStatus::HAS_HOOKS | MergeStateStatus::UNSTABLE => {
             if queue {
-                return Ok(ProviderMergeOptions { mode: Mode::Enqueue, methods: Vec::new() });
+                return Ok(ProviderMergeOptions {
+                    mode: Mode::Enqueue,
+                    methods: Vec::new(),
+                    admin_direct: false,
+                });
             }
             Mode::Direct
         }
@@ -117,14 +125,18 @@ fn merge_options(repo: &Repo, pull: &Pull) -> Result<ProviderMergeOptions> {
             if queue {
                 return Ok(ProviderMergeOptions {
                     mode: Mode::EnableAutoQueue,
-                    methods: Vec::new(),
+                    methods: if admin_direct { methods } else { Vec::new() },
+                    admin_direct,
                 });
             }
             Mode::EnableAuto
         }
-        _ => return Ok(blocked),
+        _ => Mode::Blocked,
     };
-    Ok(ProviderMergeOptions { mode, methods })
+    if mode == Mode::Blocked && !admin_direct {
+        return Ok(blocked);
+    }
+    Ok(ProviderMergeOptions { mode, methods, admin_direct })
 }
 
 impl GithubAdapter {

@@ -73,6 +73,7 @@ use crate::views::diff_images::load_diff_images;
 use crate::views::{
     RepositoryView, dependency_card_host, dependency_token_hover, drive_hover_card,
     pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+    spawn_reviewer_search,
 };
 use providers::review_capture::GITHUB_REVIEW_FILES_PAGE_CEILING;
 use review_analysis::WalkUnit;
@@ -217,6 +218,7 @@ impl ReviewView {
         target: ReviewTarget,
         messages: Entity<MessageCentre>,
         jobs: Entity<BackgroundJobs>,
+        repository: Option<Entity<RepositoryView>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -290,6 +292,9 @@ impl ReviewView {
             }
         })
         .detach();
+        if let Some(repository) = repository {
+            view.attach_repository(repository, cx);
+        }
         view.load(cx);
         view.load_constellation(cx);
         view.probe_preview_runtime(cx);
@@ -304,9 +309,9 @@ impl ReviewView {
         }
     }
 
-    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+    fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(row) = self.model.pull_request_row().cloned() else { return };
-        let Some(revision) = self.bar.begin_merge_options(&row) else { return };
+        let Some(revision) = self.bar.begin_merge_options(&row, force) else { return };
         spawn_merge_options(
             revision,
             Ok(self.runtime.merge_options(&row)),
@@ -465,7 +470,7 @@ impl ReviewView {
                             view.load_stored_issues(generation, cx);
                             view.load_linked_repository(cx);
                             view.load_status(generation, 0, cx);
-                            view.refresh_merge_options(cx);
+                            view.refresh_merge_options(true, cx);
                         }
                         Ok(false) => {}
                         Err(error) => view.report(copy::REVIEW_DIFF_FAILED, &error, cx),
@@ -2359,6 +2364,21 @@ impl ReviewView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
             PullRequestBarEffect::Run(command) => self.run_pull_request_command(command, cx),
+            PullRequestBarEffect::SearchReviewers(query) => {
+                let pool = match self.repository.as_ref().and_then(WeakEntity::upgrade) {
+                    Some(repository) => repository.read(cx).reviewer_pool(row),
+                    None => self.model.target().reviewer_pool(row),
+                };
+                let revision = self.bar.begin_reviewer_search(pool);
+                spawn_reviewer_search(
+                    revision,
+                    Ok(self.runtime.reviewer_candidates(row, query)),
+                    self.messages.clone(),
+                    |view: &mut Self| &mut view.bar,
+                    Self::pull_request_bar_action,
+                    cx,
+                );
+            }
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
@@ -2379,7 +2399,7 @@ impl ReviewView {
                 self.messages.clone(),
                 |view: &mut Self, delivered, cx| {
                     view.bar.finish(delivered);
-                    view.refresh_merge_options(cx);
+                    view.refresh_merge_options(true, cx);
                     if delivered {
                         view.refresh(cx);
                     }
@@ -3291,6 +3311,7 @@ impl Render for ReviewView {
                 busy_label: copy::THREAD_COMPOSE_BUSY,
                 confirm: ReviewAction::SubmitThreadCompose,
                 cancel: ReviewAction::CancelThreadCompose,
+                type_text: ReviewAction::TypeBody,
                 body: compose.body(),
                 submitting: compose.saving(),
                 blocked: compose.block(),
@@ -3302,6 +3323,7 @@ impl Render for ReviewView {
                 busy_label: copy::REVIEW_DRAFT_SAVING,
                 confirm: ReviewAction::SaveDraftComment,
                 cancel: ReviewAction::CancelDraftComment,
+                type_text: ReviewAction::TypeBody,
                 body: composer.body(),
                 submitting: composer.saving(),
                 blocked: composer.block(),
@@ -3313,6 +3335,7 @@ impl Render for ReviewView {
                 busy_label: copy::REVIEW_SUBMIT_CONFIRM,
                 confirm: ReviewAction::SubmitReview,
                 cancel: ReviewAction::CancelSubmit,
+                type_text: ReviewAction::TypeBody,
                 body: form.body(),
                 submitting: false,
                 blocked: form.block().or_else(|| self.model.verdict_block(verdict)),

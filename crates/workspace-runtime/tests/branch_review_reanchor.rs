@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use git2::{Oid, Repository, Signature, Time};
+use git_fixtures::commit_blobs;
+use git2::{Oid, Repository};
 use shared_errors::Result;
 use team_docs::KeyVault;
 use tempfile::TempDir;
@@ -11,7 +12,6 @@ use workspace_runtime::repository_scope::{
 
 const BRANCH: &str = "feature";
 const BRANCH_REF: &str = "refs/heads/feature";
-const MODE: i32 = 0o100644;
 const FILE: &str = "src.txt";
 const RENAMED_FILE: &str = "moved.txt";
 const BODY: &str = "note";
@@ -43,20 +43,7 @@ struct Fixture {
 }
 
 fn commit(repository: &Repository, parent: Option<Oid>, files: &[(&str, &str)]) -> Oid {
-    let mut builder = repository.treebuilder(None).expect("builder");
-    for (name, content) in files {
-        let blob = repository.blob(content.as_bytes()).expect("blob");
-        builder.insert(name, blob, MODE).expect("entry");
-    }
-    let tree = repository.find_tree(builder.write().expect("tree id")).expect("tree");
-    let parents =
-        parent.map(|oid| vec![repository.find_commit(oid).expect("parent")]).unwrap_or_default();
-    let references = parents.iter().collect::<Vec<_>>();
-    let signature =
-        Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature");
-    repository
-        .commit(Some(BRANCH_REF), &signature, &signature, "fixture", &tree, &references)
-        .expect("commit")
+    commit_blobs(repository, Some(BRANCH_REF), parent, files, "fixture")
 }
 
 fn fixture(files: &[(&str, &str)]) -> Fixture {

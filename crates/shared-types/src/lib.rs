@@ -21,6 +21,7 @@ pub use conflict_agent::{
 };
 pub mod agent_tooling;
 pub mod flow;
+pub mod gitvane_account;
 pub mod guest_artifact;
 pub mod guest_manifest;
 pub mod microvm;
@@ -1935,13 +1936,13 @@ pub use issue_source::{
     JiraDetails,
 };
 pub use issue_tracker::{
-    JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryTrackerBinding,
+    JiraTransition, MAX_REPOSITORY_ISSUE_PREFIXES, NewTrackerIssue, RepositoryTrackerBinding,
     RepositoryTrackerBindingsOutcome, TrackerAsset, TrackerAssignee, TrackerColor,
-    TrackerConnection, TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome,
-    TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue,
-    TrackerProject, TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
-    TrackerSubtaskProgress, TrackerUnavailableReason, derive_tracker_connection,
-    validate_tracker_connection,
+    TrackerConnection, TrackerField, TrackerFieldUpdate, TrackerIssueListFailure,
+    TrackerIssueListOutcome, TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment,
+    TrackerLinkType, TrackerLinkedIssue, TrackerProject, TrackerProjectLookupFailure,
+    TrackerSource, TrackerStateCategory, TrackerSubtaskProgress, TrackerUnavailableReason,
+    derive_tracker_connection, validate_tracker_connection,
 };
 
 mod repository_provider_link;

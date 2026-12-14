@@ -4,15 +4,15 @@ use gpui::{AnyElement, Div, Entity, ScrollHandle, SharedString, div, rgb};
 use gpui_component::input::InputState;
 
 use crate::atoms::{
-    ButtonKind, ClickHandler, ScrollRegion, action_click, button, input_field, muted_text,
-    press_if, secondary_button,
+    ButtonKind, ClickHandler, action_click, button, input_field, muted_text, press_if,
+    scrollbar_frame, secondary_button,
 };
 use crate::copy;
 use crate::element_ids::{
     PR_EMPTY_SELECTOR, PR_FILTERS_ID, PR_HEADER_SAVE_VIEW_ID, PR_HEADER_SORT_ID,
-    PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID, PR_SEARCH_ID,
-    PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id, pull_request_filter_id,
-    pull_request_sort_option_id,
+    PR_HIDDEN_COUNT_SELECTOR, PR_MULTIPLAN_CONTENT_ID, PR_MULTIPLAN_SCROLL_ID, PR_PLAN_STACK_ID,
+    PR_SEARCH_ID, PR_SHOW_ALL_ID, PR_SYNC_ACTION_ID, pull_request_filter_chip_id,
+    pull_request_filter_id, pull_request_sort_option_id,
 };
 use crate::model::{
     PrFacet, PrListQuery, PrListSort, PullRequestCardState, PullRequestCardView,
@@ -42,6 +42,7 @@ pub struct PullRequestCentreHandlers<'a> {
     pub search: &'a Entity<InputState>,
     pub selected: Option<&'a str>,
     pub scroll: &'a ScrollHandle,
+    pub programme_scroll: &'a ScrollHandle,
     pub multiplan_body: Option<AnyElement>,
     pub offline: &'a RepositoryOfflineMarks,
     pub now_seconds: i64,
@@ -293,6 +294,7 @@ pub fn pull_request_centre(
         search,
         selected,
         scroll,
+        programme_scroll,
         multiplan_body,
         offline,
         now_seconds,
@@ -321,15 +323,11 @@ pub fn pull_request_centre(
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
     Some(match multiplan_body {
-        Some(multiplan) => frame.child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .scroll_y(PR_MULTIPLAN_SCROLL_ID)
-                .child(multiplan),
-        ),
+        Some(multiplan) => frame.child(scrollbar_frame(
+            PR_MULTIPLAN_SCROLL_ID,
+            programme_scroll,
+            div().id(PR_MULTIPLAN_CONTENT_ID).flex().flex_col().child(multiplan),
+        )),
         None => frame
             .child(header(
                 card,

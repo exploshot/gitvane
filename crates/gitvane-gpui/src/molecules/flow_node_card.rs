@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{BadgeTone, badge_scaled};
+use crate::atoms::{BadgeTone, badge_scaled, status_dot};
 use crate::copy;
 use crate::element_ids::flow_step_id;
 use crate::model::{Rect, StepCard};
@@ -97,7 +97,7 @@ pub fn flow_node_card(props: &FlowNodeCard<'_>) -> Div {
                 props
                     .state
                     .filter(|_| props.compact)
-                    .map(|(tone, label)| badge_scaled(label.to_owned(), tone, scale)),
+                    .map(|(tone, _)| status_dot(tone.color()).flex_none()),
             );
     let meta_row = (!props.meta.is_empty()).then(|| {
         row(theme::FLOW_NODE_META_ROW_PX, theme::TEXT_10_PX).child(

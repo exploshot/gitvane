@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use agents::{LeaseError, LeaseService, SystemLeaseClock};
 use git_engine::{CredentialRequest, CredentialSource, GitCredential, TransportCheckpointPhase};
+use git_fixtures::commit_blobs;
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, JobCancelRequest, JobCancellationReason, JobId, JobPhase, PullPolicy,
@@ -42,14 +43,7 @@ impl CredentialSource for Credentials {
     }
 }
 fn commit(repo: &git2::Repository, parent: Option<git2::Oid>, body: &str) -> git2::Oid {
-    let blob = repo.blob(body.as_bytes()).unwrap();
-    let mut builder = repo.treebuilder(None).unwrap();
-    builder.insert("file.txt", blob, 0o100644).unwrap();
-    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
-    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-    let parent = parent.map(|id| repo.find_commit(id).unwrap());
-    let parents: Vec<_> = parent.iter().collect();
-    repo.commit(Some("refs/heads/main"), &signature, &signature, body, &tree, &parents).unwrap()
+    commit_blobs(repo, Some("refs/heads/main"), parent, &[("file.txt", body)], body)
 }
 struct Fixture {
     _root: tempfile::TempDir,

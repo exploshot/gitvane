@@ -14,7 +14,7 @@ pub const MAX_OAUTH_RESPONSE_BYTES: usize = 64 * 1024;
 pub const MAX_OAUTH_REQUEST_BYTES: usize = 8 * 1024;
 
 const FORM_CONTENT_TYPE: &str = "application/x-www-form-urlencoded";
-const JSON_CONTENT_TYPE: &str = "application/json";
+pub(crate) const JSON_CONTENT_TYPE: &str = "application/json";
 const USER_AGENT_VALUE: &str = "GitVane/0.1";
 const HTTPS_SCHEME: &str = "https";
 const ENCODING_BASE: &str = "https://encode.invalid/";
@@ -66,6 +66,11 @@ pub fn endpoint(raw: &str, kind: ProviderKind) -> Result<Url> {
     Ok(url)
 }
 
+pub(crate) fn insert_json_client_headers(headers: &mut reqwest::header::HeaderMap) {
+    headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
+    headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+}
+
 pub async fn post_form(
     transport: &Arc<dyn HttpTransport>,
     url: Url,
@@ -76,8 +81,7 @@ pub async fn post_form(
     let mut request = Request::new(Method::POST, url);
     let headers = request.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(FORM_CONTENT_TYPE));
-    headers.insert(ACCEPT, HeaderValue::from_static(JSON_CONTENT_TYPE));
-    headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+    insert_json_client_headers(headers);
     *request.body_mut() = Some(body.into_bytes().into());
     let response = transport.send(request).await.map_err(|fault| fault.error)?;
     if response.body.len() > MAX_OAUTH_RESPONSE_BYTES {

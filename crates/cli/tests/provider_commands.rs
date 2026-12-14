@@ -64,6 +64,11 @@ fn provider_command_tree_parses_all_requested_paths() {
         &["gv", "pr", "browse"],
         &["gv", "pr", "start"],
         &["gv", "pr", "merge"],
+        &["gv", "pr", "merge-options"],
+        &["gv", "pr", "enable-auto-merge"],
+        &["gv", "pr", "disable-auto-merge"],
+        &["gv", "pr", "enqueue"],
+        &["gv", "pr", "dequeue"],
         &["gv", "pr", "close"],
         &["gv", "pr", "reopen"],
         &["gv", "pr", "ready"],
@@ -178,6 +183,30 @@ fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
     assert!(!reply["message"].as_str().unwrap().contains("provider_account"));
     assert!(reply["message"].as_str().unwrap().contains("no provider account"));
     assert_eq!(reply.as_object().unwrap().len(), 5);
+}
+
+const REPOSITORY_JSON: &str = r#"{"connectionId":"c","remoteId":"r","fullPath":"o/r","webUrl":"https://example.test/o/r","canWrite":true}"#;
+
+#[test]
+fn pr_merge_options_refuses_an_unlinked_provider_account_with_typed_json() {
+    let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
+    common::close_gui_owner(&sql, &data_dir);
+    drop(sql);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "merge-options", "--repo"])
+        .arg(&fixture.path)
+        .args(["--repository", REPOSITORY_JSON, "--number", "1", "--expected-head"])
+        .arg("0".repeat(40))
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", data_dir)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(3), "{reply}");
+    assert_failure(&reply, "record_not_found", "not_found");
 }
 
 #[test]

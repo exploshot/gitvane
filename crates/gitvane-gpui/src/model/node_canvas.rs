@@ -19,6 +19,8 @@ pub const MINIMAP_MARGIN_PX: f32 = 16.0;
 pub const MINIMAP_MIN_MARK_PX: f32 = 3.0;
 pub const MAX_DASH_SEGMENTS: f32 = 48.0;
 const ZOOM_PERCENT: f32 = 100.0;
+pub const UNIT_SCALE: f32 = 1.0;
+const UNIT_SCALE_SNAP: f32 = 1e-4;
 
 pub const HALF: f32 = 0.5;
 
@@ -149,7 +151,9 @@ impl Viewport {
 
     pub fn zoom_at(&mut self, factor: f32, pointer: Point2, (min, max): Point2) {
         let world = self.to_world(pointer);
-        self.scale = (self.scale * factor).clamp(min, max);
+        let scaled = (self.scale * factor).clamp(min, max);
+        self.scale =
+            if (scaled - UNIT_SCALE).abs() < UNIT_SCALE_SNAP { UNIT_SCALE } else { scaled };
         self.keep_under(pointer, world);
     }
 
@@ -580,13 +584,13 @@ impl PanZoom {
 
     pub fn pinch(&mut self, delta: f32, pointer: Point2) {
         self.adjusted = true;
-        self.viewport.zoom_at(1.0 + delta, pointer, (FIT_MIN_SCALE, ZOOM_MAX_SCALE));
+        self.viewport.zoom_at(UNIT_SCALE + delta, pointer, (FIT_MIN_SCALE, ZOOM_MAX_SCALE));
         self.clamp();
     }
 
     pub fn zoom_step(&mut self, direction: isize, pointer: Point2) {
         let factor = if direction > 0 { ZOOM_STEP_FACTOR } else { ZOOM_STEP_FACTOR.recip() };
-        self.pinch(factor - 1.0, pointer);
+        self.pinch(factor - UNIT_SCALE, pointer);
     }
 
     pub fn begin_drag(&mut self, point: Point2) {

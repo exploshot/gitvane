@@ -307,6 +307,26 @@ pub enum Error {
     ModelProviderLoginFailed,
     #[error("model provider login is already running")]
     ModelProviderLoginBusy,
+    #[error("model provider login was cancelled")]
+    ModelProviderLoginCancelled,
+    #[error("the sign-in page could not be opened in a browser; open it manually or retry")]
+    ModelProviderLoginBrowserUnavailable,
+    #[error("model provider login credential is not yet complete")]
+    ModelProviderLoginCredentialPending,
+    #[error("a GitVane account connection is already in progress")]
+    GitVaneAccountBusy,
+    #[error("this installation is already connected to a GitVane account; disconnect first")]
+    GitVaneAccountAlreadyConnected,
+    #[error("the GitVane account relay is not configured")]
+    GitVaneAccountUnconfigured,
+    #[error("this installation is not connected to a GitVane account")]
+    GitVaneAccountNotConnected,
+    #[error("the GitVane account connection was denied")]
+    GitVaneEnrollmentDenied,
+    #[error("the GitVane account connection code expired")]
+    GitVaneEnrollmentExpired,
+    #[error("the GitVane relay refused HTTP {status_code}: {code}")]
+    GitVaneRelayRejected { status_code: u16, code: String },
     #[error("owned remote data is held by a live daemon")]
     OwnedRemoteDataBusy,
     #[error("preview draft changed since it was read")]
@@ -816,6 +836,12 @@ pub enum Error {
 
     #[error("feedback feature is unsupported: {feature}")]
     FeedbackUnsupported { feature: &'static str },
+
+    #[error("{tracker} issue tracker does not support {verb}")]
+    TrackerWriteUnsupported { tracker: &'static str, verb: &'static str },
+
+    #[error("issue tracker comment is {bytes} bytes; the limit is {limit}")]
+    TrackerCommentTooLarge { bytes: usize, limit: usize },
 
     #[error("feedback log is unavailable: {reason}")]
     FeedbackLogUnavailable { reason: &'static str },

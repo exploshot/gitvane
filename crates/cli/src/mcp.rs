@@ -119,6 +119,11 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.unbind",
     "issue.tracker.browse",
     "issue.provider.browse",
+    "issue.comment",
+    "issue.set",
+    "issue.time",
+    "issue.link",
+    "issue.create",
     "feedback.submit",
     "store.compact",
     "store.export",
@@ -143,6 +148,10 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "pr.create",
     "multiplan.open-pr",
     "pr.merge",
+    "pr.enable-auto-merge",
+    "pr.disable-auto-merge",
+    "pr.enqueue",
+    "pr.dequeue",
     "pr.close",
     "pr.reopen",
     "pr.ready",
@@ -1859,9 +1868,12 @@ async fn run_contained(
     global: &GlobalArgs,
     lease: Option<Arc<RepositoryLeaseHandoff>>,
 ) -> Result<Output, Failure> {
-    if matches!(&command, Command::Account { command: AccountCommand::Model { .. } }) {
+    if matches!(
+        &command,
+        Command::Account { command: AccountCommand::Model { .. } | AccountCommand::Gitvane { .. } }
+    ) {
         return Err(Error::Validation {
-            reason: "model account commands require a local gv session".to_owned(),
+            reason: "model and GitVane account commands require a local gv session".to_owned(),
         }
         .into());
     }

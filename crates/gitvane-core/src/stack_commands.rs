@@ -172,7 +172,7 @@ fn stored_stack_operation_to_dto(
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_restack_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+pub(crate) const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
 pub const STACK_CANDIDATE_STALE: &str =
     "stack candidate changed; refresh discovery before adopting";

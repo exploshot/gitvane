@@ -24,6 +24,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const LOCK: &str = "gitvane-lease.lock";
 const ARBITER: &str = "gitvane-lease-arbiter";
 const CHECKOUT_COORDINATION: &str = "gitvane-lease-checkout-coordination";
+pub const BACKUP_RETENTION: usize = 5;
+const BACKUP_SUFFIX_BYTES: usize = 8;
+const BACKUP_SUFFIX_HEX_DIGITS: usize = BACKUP_SUFFIX_BYTES * 2;
 const ARBITER_ATTEMPTS: usize = 50;
 const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
@@ -1074,14 +1077,8 @@ fn diagnose_under_arbiter(
     };
     let own_run_worktree =
         backend.run_worktree && frame.record.worktree_path() == backend.canonical;
-    let own_repository = if own_run_worktree {
-        true
-    } else {
-        match frame.record.worktree_path().to_str().map(git_engine::repository_identity) {
-            Some(Ok(identity)) => identity == backend.common,
-            Some(Err(_)) | None => false,
-        }
-    };
+    let own_repository = own_run_worktree
+        || recorded_worktree_belongs(frame.record.worktree_path(), &backend.common);
     if header.lock != state.lock {
         Ok(RepositoryLeaseDiagnosis::Malformed)
     } else if foreign_lock || !own_repository {
@@ -1094,6 +1091,52 @@ fn diagnose_under_arbiter(
     } else {
         Ok(RepositoryLeaseDiagnosis::Healthy)
     }
+}
+
+fn recorded_worktree_belongs(worktree: &Path, common: &Path) -> bool {
+    let Some(path) = worktree.to_str() else {
+        return false;
+    };
+    match git_engine::repository_identity(path) {
+        Ok(identity) => identity == common,
+        Err(_) => matches!(worktree.try_exists(), Ok(false)),
+    }
+}
+
+fn backup_stamp(name: &str, prefix: &str) -> Option<u128> {
+    let (stamp, suffix) = name.strip_prefix(prefix)?.split_once('-')?;
+    let suffix_valid = suffix.len() == BACKUP_SUFFIX_HEX_DIGITS
+        && suffix.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    let stamp_valid = !stamp.is_empty() && stamp.bytes().all(|byte| byte.is_ascii_digit());
+    if suffix_valid && stamp_valid { stamp.parse().ok() } else { None }
+}
+
+fn prune_backups(
+    backend: &RepositoryLocalLeaseBackend,
+    source_name: &str,
+    written: &str,
+) -> LeaseResult<()> {
+    let prefix = format!("{source_name}.backup-");
+    let mut stamped: Vec<(u128, String)> = Vec::new();
+    for entry in std::fs::read_dir(&backend.common).map_err(state_error)? {
+        let entry = entry.map_err(state_error)?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name == written || !entry.file_type().map_err(state_error)?.is_file() {
+            continue;
+        }
+        if let Some(stamp) = backup_stamp(name, prefix.as_str()) {
+            stamped.push((stamp, name.to_owned()));
+        }
+    }
+    stamped.sort_unstable();
+    let excess = stamped.len().saturating_sub(BACKUP_RETENTION.saturating_sub(1));
+    for (_, name) in stamped.iter().take(excess) {
+        backend.unlink(name)?;
+    }
+    Ok(())
 }
 
 fn probe_free(file: &File) -> LeaseResult<()> {
@@ -1252,7 +1295,7 @@ fn backup_file(
     };
     regular(&control)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(state_error)?.as_nanos();
-    let mut random = [0_u8; 8];
+    let mut random = [0_u8; BACKUP_SUFFIX_BYTES];
     getrandom::fill(&mut random).map_err(|_| LeaseError::RandomUnavailable)?;
     let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
     let name = format!("{source_name}.backup-{stamp}-{suffix}");
@@ -1275,6 +1318,7 @@ fn backup_file(
         return Err(error);
     }
     backend.directory.sync_all().map_err(state_error)?;
+    prune_backups(backend, source_name, name.as_str())?;
     Ok(Some(backend.common.join(name)))
 }
 

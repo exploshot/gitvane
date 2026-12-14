@@ -3,7 +3,7 @@ use gpui::prelude::*;
 use gpui::{div, px, rgb};
 use gpui_base::{h_flex, v_flex};
 
-use crate::atoms::{ClickHandler, text_action};
+use crate::atoms::{AvatarSource, ClickHandler, text_action};
 use crate::copy;
 use crate::element_ids::{
     BLAME_CARD_BEFORE_ID, BLAME_CARD_COPY_SELECTOR, BLAME_CARD_ID, BLAME_CARD_SHOW_ID,
@@ -17,6 +17,7 @@ use crate::theme;
 
 pub fn blame_hovercard(
     commit: &BlameCommit,
+    picture: Option<AvatarSource>,
     issue_binding: ReferenceBinding,
     (on_copy, on_issue, on_issue_hover): &HovercardActions,
     on_show: ClickHandler,
@@ -41,7 +42,7 @@ pub fn blame_hovercard(
         v_flex()
             .gap(px(theme::SPACE_12_PX))
             .p(px(theme::SPACE_14_PX))
-            .child(identity(&commit.initials, None, &commit.author, &commit.email))
+            .child(identity(&commit.initials, picture, &commit.author, &commit.email))
             .child(div().text_color(rgb(theme::palette().text_muted)).child(commit.when.clone()))
             .child(sha_line)
             .child(actions),

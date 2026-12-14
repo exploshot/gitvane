@@ -27,7 +27,7 @@ futures-util = { workspace = true }
 glob = { workspace = true }
 jiff = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt", "time", "net", "io-util"] }
+tokio = { workspace = true, features = ["sync", "rt", "time", "net", "io-util", "macros"] }
 tracing = { workspace = true }
 git-engine = { workspace = true }
 dependency-insights = { workspace = true }
@@ -44,6 +44,7 @@ providers = { workspace = true }
 store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time", "test-util"] }
 tempfile = { workspace = true }
+git-fixtures = { package = "test-support", path = "../test-support" }
 
 [[test]]
 name = "workspace_runtime_integration"

@@ -13,11 +13,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_ACTION_PREFIX, REPO_PR_MERGE_METHODS_ID, REPO_PR_MORE_ID, REPO_PR_OPEN_REVIEW_ID,
-    choice_id, verdict_id,
+    REPO_PR_VERDICT_MENU_SLUG, REPO_PR_VERDICT_PREFIX, choice_id, verdict_id,
 };
 use crate::model::{
     MERGE_METHODS, PullRequestBarAction, PullRequestBarView, PullRequestControl,
-    PullRequestRowView, control_block,
+    PullRequestRowView, ReviewVerdict, admin_merge_label, control_block, verdict_control_block,
 };
 use crate::theme::{self, ThemeStyle};
 use gpui_base::v_flex;
@@ -92,23 +92,92 @@ fn overflow_menu<A: Clone + 'static>(
     )
 }
 
+fn review_menu<A: Clone + 'static>(
+    row: &PullRequestRowView,
+    view: &PullRequestBarView,
+    wrap: fn(PullRequestBarAction) -> A,
+    on_action: &ActionHandler<A>,
+) -> Div {
+    let control = PullRequestControl::Review;
+    let blocked = control_block(control, row, view);
+    let panel = view.verdict_menu_open.then(|| {
+        v_flex()
+            .children(ReviewVerdict::ALL.into_iter().map(|verdict| {
+                reason_menu_row(
+                    verdict_id(REPO_PR_VERDICT_PREFIX, verdict.slug()),
+                    verdict.label(),
+                    verdict_control_block(verdict, row, view).map(SharedString::from),
+                    None,
+                    false,
+                    action_click(on_action, wrap(PullRequestBarAction::OpenVerdict(verdict))),
+                )
+            }))
+            .into_any_element()
+    });
+    let dismiss = Rc::clone(on_action);
+    let id = verdict_id(REPO_PR_ACTION_PREFIX, control.slug());
+    let selector = id.to_string();
+    let trigger = button(
+        ButtonKind::Secondary,
+        id,
+        control.label(),
+        press_if(
+            blocked.is_none(),
+            action_click(
+                on_action,
+                wrap(PullRequestBarAction::SetVerdictMenu(!view.verdict_menu_open)),
+            ),
+        ),
+    )
+    .debug_selector(move || selector.clone())
+    .when_some(blocked, |button, reason| button.hint(reason));
+    dropdown_host(
+        verdict_id(REPO_PR_VERDICT_PREFIX, REPO_PR_VERDICT_MENU_SLUG),
+        trigger,
+        panel,
+        theme::MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(wrap(PullRequestBarAction::SetVerdictMenu(false)), cx),
+    )
+}
+
 fn merge_methods_panel<A: Clone + 'static>(
     view: &PullRequestBarView,
     wrap: fn(PullRequestBarAction) -> A,
     on_action: &ActionHandler<A>,
 ) -> AnyElement {
+    let admin_offset = MERGE_METHODS.len();
     v_flex()
         .children(
-            MERGE_METHODS.into_iter().enumerate().filter(|(_, method)| view.allows(*method)).map(
-                |(index, method)| {
+            MERGE_METHODS
+                .into_iter()
+                .enumerate()
+                .filter(|(_, method)| view.selects_method() && view.allows(*method))
+                .map(|(index, method)| {
                     menu_row(
                         choice_id(REPO_PR_MERGE_METHODS_ID, index),
                         view.menu_label(method),
                         false,
                         press(action_click(on_action, wrap(PullRequestBarAction::Merge(method)))),
                     )
-                },
-            ),
+                }),
+        )
+        .children(
+            MERGE_METHODS
+                .into_iter()
+                .enumerate()
+                .filter(|(_, method)| view.accepts_admin(*method))
+                .map(|(index, method)| {
+                    menu_row(
+                        choice_id(REPO_PR_MERGE_METHODS_ID, admin_offset + index),
+                        admin_merge_label(method),
+                        false,
+                        press(action_click(
+                            on_action,
+                            wrap(PullRequestBarAction::AdminMerge(method)),
+                        )),
+                    )
+                }),
         )
         .into_any_element()
 }
@@ -152,16 +221,23 @@ fn merge_split<A: Clone + 'static>(
             .text_color(rgb(palette.accent))
             .child(view.merge_label(view.merge_method)),
         id,
-        press(action_click(on_action, wrap(PullRequestBarAction::Merge(view.merge_method)))),
+        press(action_click(on_action, wrap(view.primary_action()))),
     )
     .debug_selector(move || selector.clone());
-    if view.allowed.into_iter().filter(|allowed| *allowed).count() <= 1
-        || !matches!(
-            view.mode,
-            shared_types::provider::ProviderMergeMode::Direct
-                | shared_types::provider::ProviderMergeMode::EnableAuto
-        )
-    {
+    let method_rows = if view.selects_method() {
+        view.allowed.into_iter().filter(|allowed| *allowed).count()
+    } else {
+        0
+    };
+    let admin_rows = if view.admin_direct {
+        view.allowed.into_iter().filter(|allowed| *allowed).count()
+    } else {
+        0
+    };
+    let primary_rows = usize::from(
+        view.selects_method() || view.mode == shared_types::provider::ProviderMergeMode::Blocked,
+    );
+    if method_rows + admin_rows <= primary_rows {
         return div().flex_shrink_0().child(primary);
     }
     let chevron = pressable(
@@ -236,6 +312,10 @@ pub fn pull_request_action_bar<A: Clone + 'static>(
         .gap_2()
         .children(primary)
         .children((!view.review_open).then_some(open_review))
+        .children(
+            (PullRequestControl::Review.applies_to(row) && !view.review_open)
+                .then(|| review_menu(row, view, wrap, on_action)),
+        )
         .children(Checkout.applies_to(row).then(|| {
             control_button(Checkout, ButtonKind::Secondary, blocked(Checkout), wrap, on_action)
         }))

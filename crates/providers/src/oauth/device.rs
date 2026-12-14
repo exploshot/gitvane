@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use reqwest::{StatusCode, Url};
 use shared_errors::{Error, Result};
+use shared_types::gitvane_account::{MIN_POLL_INTERVAL_SECONDS, SLOW_DOWN_INCREMENT_SECONDS};
 
 use super::config::{
     GITHUB_DEVICE_CODE_URL, GITHUB_DEVICE_GRANT, GITHUB_TOKEN_URL, GITHUB_VERIFICATION_URL,
@@ -12,15 +13,13 @@ use super::secret::OAuthSecret;
 use crate::contract::identity::ProviderKind;
 use crate::transport::HttpTransport;
 
-pub const MIN_POLL_INTERVAL_SECONDS: u64 = 5;
-pub const SLOW_DOWN_INCREMENT_SECONDS: u64 = 5;
 pub const MAX_DEVICE_LIFETIME_SECONDS: u64 = 60 * 30;
 pub const MAX_USER_CODE_BYTES: usize = 32;
 
-const AUTHORIZATION_PENDING: &str = "authorization_pending";
-const SLOW_DOWN: &str = "slow_down";
-const ACCESS_DENIED: &str = "access_denied";
-const EXPIRED_TOKEN: &str = "expired_token";
+pub(crate) const AUTHORIZATION_PENDING: &str = "authorization_pending";
+pub(crate) const SLOW_DOWN: &str = "slow_down";
+pub(crate) const ACCESS_DENIED: &str = "access_denied";
+pub(crate) const EXPIRED_TOKEN: &str = "expired_token";
 const REJECTED_DEVICE: &str = "GitHub device authorization response is malformed";
 const REFRESH_GRANT: &str = "refresh_token";
 const BAD_REFRESH_TOKEN: &str = "bad_refresh_token";
@@ -98,10 +97,7 @@ pub async fn request_device_code(
         value.get("device_code").and_then(serde_json::Value::as_str).ok_or_else(malformed)?;
     let user_code =
         value.get("user_code").and_then(serde_json::Value::as_str).ok_or_else(malformed)?;
-    if user_code.is_empty()
-        || user_code.len() > MAX_USER_CODE_BYTES
-        || !user_code.chars().all(|character| character.is_ascii_graphic())
-    {
+    if !valid_user_code(user_code) {
         return Err(malformed());
     }
     let verification_url = match value.get("verification_uri") {
@@ -109,18 +105,14 @@ pub async fn request_device_code(
         Some(serde_json::Value::String(raw)) => endpoint(raw, ProviderKind::GitHub)?.to_string(),
         Some(_) => return Err(malformed()),
     };
-    let expires_in_seconds = value
-        .get("expires_in")
-        .and_then(serde_json::Value::as_u64)
-        .filter(|seconds| *seconds > 0 && *seconds <= MAX_DEVICE_LIFETIME_SECONDS)
-        .ok_or_else(malformed)?;
-    let interval_seconds = match value.get("interval") {
+    let expires_in =
+        value.get("expires_in").and_then(serde_json::Value::as_u64).ok_or_else(malformed)?;
+    let interval = match value.get("interval") {
         None | Some(serde_json::Value::Null) => MIN_POLL_INTERVAL_SECONDS,
-        Some(raw) => raw.as_u64().ok_or_else(malformed)?.max(MIN_POLL_INTERVAL_SECONDS),
+        Some(raw) => raw.as_u64().ok_or_else(malformed)?,
     };
-    if interval_seconds >= expires_in_seconds {
-        return Err(malformed());
-    }
+    let (expires_in_seconds, interval_seconds) =
+        checked_lifetime(expires_in, interval).ok_or_else(malformed)?;
     Ok(DeviceAuthorization {
         device_code: OAuthSecret::new(device_code)?,
         user_code: user_code.to_owned(),
@@ -168,13 +160,25 @@ pub async fn poll_device_token(
     }
 }
 
+pub(crate) fn checked_lifetime(expires_in: u64, interval: u64) -> Option<(u64, u64)> {
+    let interval = interval.max(MIN_POLL_INTERVAL_SECONDS);
+    ((1..=MAX_DEVICE_LIFETIME_SECONDS).contains(&expires_in) && interval < expires_in)
+        .then_some((expires_in, interval))
+}
+
+pub(crate) fn valid_user_code(user_code: &str) -> bool {
+    !user_code.is_empty()
+        && user_code.len() <= MAX_USER_CODE_BYTES
+        && user_code.chars().all(|character| character.is_ascii_graphic())
+}
+
 pub fn next_interval(current: u64) -> u64 {
     current.saturating_add(SLOW_DOWN_INCREMENT_SECONDS)
 }
 
 pub const MAX_ERROR_CODE_BYTES: usize = 64;
 
-fn sanitized(code: &str) -> String {
+pub(crate) fn sanitized(code: &str) -> String {
     code.chars()
         .filter(|character| character.is_ascii_alphanumeric() || *character == '_')
         .take(MAX_ERROR_CODE_BYTES)

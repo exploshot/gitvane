@@ -344,12 +344,13 @@ struct Discovery {
     unchecked_candidates: bool,
 }
 
-async fn local_discovery(
-    path: PathBuf,
+pub(crate) async fn link_discovery(
+    path: &Path,
 ) -> Result<repository_provider_links::RepositoryLinkDiscovery> {
+    let discovered = path.to_path_buf();
     run_blocking(LINK_DISCOVERY_OPERATION, move || {
-        let identity = git_engine::repository_identity(utf8(&path)?)?;
-        repository_provider_links::repository_link_discovery(&path, &identity)
+        let identity = git_engine::repository_identity(utf8(&discovered)?)?;
+        repository_provider_links::repository_link_discovery(&discovered, &identity)
     })
     .await
 }
@@ -374,7 +375,7 @@ pub(crate) async fn cached_repository(
     path: PathBuf,
 ) -> Result<Option<CachedRepository>> {
     let store = environment.store();
-    let discovery = local_discovery(path).await?;
+    let discovery = link_discovery(&path).await?;
     let ForwardRepositoryLinkResolution::Resolved { repository: linked } =
         resolve_forward_link(store, discovery).await?.resolution
     else {
@@ -422,7 +423,7 @@ pub async fn triage_links(
 }
 
 async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
-    let discovery = local_discovery(path.to_path_buf()).await?;
+    let discovery = link_discovery(path).await?;
     let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
     let mut newly_cached = false;
     let mut unchecked_candidates = false;

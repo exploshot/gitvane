@@ -27,6 +27,7 @@ const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
 const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
+const PUSH_BRANCH_REQUIRED: &str = "push to a remote requires a branch";
 const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
@@ -216,6 +217,12 @@ pub async fn push(
             };
             (request, Some(push_branch_refs(target).await?))
         }
+        (remote_name, None) if set_upstream => {
+            publish_request(target, remote_name, expected_remote_oid, no_verify).await?
+        }
+        (Some(_), None) => {
+            return Err(Error::Validation { reason: PUSH_BRANCH_REQUIRED.to_owned() }.into());
+        }
         _ => {
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;
             expect_read!(configured, ConfiguredPushTarget(configured), PUSH_COMMAND);
@@ -230,6 +237,18 @@ pub async fn push(
         }
     };
     publish(target, request, local_branches, set_upstream, token).await
+}
+
+async fn publish_request(
+    target: &Target,
+    remote_name: Option<String>,
+    expected_remote_oid: Option<String>,
+    no_verify: bool,
+) -> Result<(PushRefspecRequest, Option<Vec<BranchRef>>), Failure> {
+    let published = target.read(ReadOperation::PublishPushTarget { remote_name }).await?;
+    expect_read!(published, PublishPushTarget(published), PUSH_COMMAND);
+    let request = PushRefspecRequest { expected_remote_oid, no_verify, ..published };
+    Ok((request, Some(push_branch_refs(target).await?)))
 }
 
 pub async fn push_all_remotes(

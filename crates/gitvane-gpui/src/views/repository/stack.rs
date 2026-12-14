@@ -3,6 +3,7 @@ use std::time::SystemTime;
 
 use gpui::{App, ClipboardItem, Context, Div, KeyDownEvent};
 
+use gitvane_core::remote_stacks::RemoteStackGap;
 use shared_types::{AgentRunId, RefKind, StackDiscoveryState};
 
 use super::operations::push_note;
@@ -10,10 +11,11 @@ use super::{LoadKind, RepositoryState, RepositoryView};
 use crate::copy;
 use crate::element_ids::{INSPECTOR_SPLIT_HANDLE_ID, STACK_INPUT_ID};
 use crate::jobs::{JobAction, JobOutcome};
+use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     ConflictScope, SidebarKey, SplitSide, StackAction, StackOutcome, StackPlan, StackRefusal,
-    import_issues, is_browsable, submission_notice,
+    import_issues, is_browsable, remote_stack_notice, submission_notice,
 };
 use crate::organisms::{
     IntentAction, StackFormView, StackHandler, StackSide, StackTree, stack_panel,
@@ -118,6 +120,12 @@ impl RepositoryView {
             StackAction::CloseImportReview => self.stack.close_import_review(),
             StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
+            StackAction::CheckoutRemote(index) => {
+                self.run_stack(self.stack.remote_checkout_plan(index), cx)
+            }
+            StackAction::AdoptRemote(index) => {
+                self.run_stack(self.stack.remote_adopt_plan(index), cx)
+            }
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
             StackAction::AdoptTip(index) => self.run_stack(self.stack.adopt_tip_plan(index), cx),
             StackAction::OpenPullRequest(index) => {
@@ -332,6 +340,28 @@ impl RepositoryView {
         );
     }
 
+    fn announce_remote_stack_gap(&self, gap: Option<RemoteStackGap>, cx: &mut Context<Self>) {
+        let group = self.notice_group(copy::STACK_REMOTE_NOTICE_GROUP);
+        let notice = gap.as_ref().map(remote_stack_notice);
+        self.messages.update(cx, |messages, cx| match notice {
+            Some(notice) => {
+                messages.dismiss_group_except(&group, &[notice.code.as_str()], cx);
+                let key = MessageKey {
+                    code: Some(notice.code),
+                    ..MessageKey::bare(group, MessageKind::StackRemoteNotice)
+                };
+                messages.push_keyed_severity(
+                    key,
+                    MessageSeverity::Warning,
+                    copy::STACK_REMOTE_LOAD_FAILED,
+                    Some(notice.detail),
+                    cx,
+                );
+            }
+            None => messages.dismiss_group(&group, cx),
+        });
+    }
+
     pub(super) fn load_stacks(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
         let generation = self.stack.begin_load();
         let retry_target = wanted.clone();
@@ -351,7 +381,9 @@ impl RepositoryView {
                             data.listing.discovery_state,
                             StackDiscoveryState::RepositoryUnavailable
                         );
+                        let remote_gap = data.remote.gap.clone();
                         view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                        view.announce_remote_stack_gap(remote_gap, cx);
                         view.warn_unavailable_trunk(cx);
                         for detail in view.stack.take_failures() {
                             view.warn(copy::STACK_OPERATION_FAILED_LINE, Some(detail), cx);

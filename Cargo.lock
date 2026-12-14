@@ -11963,6 +11963,7 @@ dependencies = [
  "store",
  "team-docs",
  "tempfile",
+ "test-support",
  "tokio",
  "toml 0.8.23",
  "tracing",

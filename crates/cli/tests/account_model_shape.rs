@@ -68,3 +68,14 @@ fn model_account_verbs_parse() {
         .is_ok()
     );
 }
+
+#[test]
+fn gitvane_account_verbs_parse() {
+    for verb in ["connect", "status", "disconnect"] {
+        let parsed = Cli::try_parse_from(["gv", "account", "gitvane", verb]).expect(verb);
+        assert!(matches!(
+            parsed.command,
+            Command::Account { command: AccountCommand::Gitvane { .. } }
+        ));
+    }
+}

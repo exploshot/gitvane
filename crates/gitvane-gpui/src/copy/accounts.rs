@@ -1,4 +1,5 @@
 use shared_errors::CredentialStoreUnavailableReason;
+use shared_types::gitvane_account::GitVaneConnectionState;
 use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
 
 pub const ACCOUNT_DETAIL_SEPARATOR: &str = " - ";
@@ -110,6 +111,43 @@ pub fn sign_in_failure(state: ProviderSignInState) -> &'static str {
         ProviderSignInState::Expired => ACCOUNT_SIGN_IN_EXPIRED,
         ProviderSignInState::Denied => ACCOUNT_SIGN_IN_DENIED,
         _ => ACCOUNT_SIGN_IN_FAILED,
+    }
+}
+
+pub const ACCOUNT_GITVANE_GROUP: &str = "settings-account-gitvane";
+pub const ACCOUNT_GITVANE_TITLE: &str = "GitVane account";
+pub const ACCOUNT_GITVANE_CONNECT: &str = "Connect GitVane account";
+pub const ACCOUNT_GITVANE_DISCONNECT: &str = "Disconnect";
+pub const ACCOUNT_GITVANE_DISCONNECTED: &str = "Not connected";
+pub const ACCOUNT_GITVANE_PENDING: &str = "Waiting for your approval in the browser";
+pub const ACCOUNT_GITVANE_CONNECTED: &str = "Connected";
+pub const ACCOUNT_GITVANE_REVOKED: &str = "This device was revoked. Disconnect to clear it.";
+pub const ACCOUNT_GITVANE_FAILED: &str = "The GitVane account did not connect";
+pub const ACCOUNT_GITVANE_STATUS_FAILED: &str = "The GitVane account status could not be read";
+pub const ACCOUNT_GITVANE_DISCONNECT_FAILED: &str = "The GitVane account could not be disconnected";
+pub const ACCOUNT_GITVANE_UNAVAILABLE: &str = "GitVane account is not available in this session";
+pub const JOB_CONNECTING_GITVANE: &str = "Connecting GitVane account";
+pub const JOB_DISCONNECTING_GITVANE: &str = "Disconnecting GitVane account";
+pub const JOB_LOADING_GITVANE: &str = "Checking GitVane account";
+
+pub fn gitvane_state_line(state: GitVaneConnectionState) -> &'static str {
+    match state {
+        GitVaneConnectionState::Pending => ACCOUNT_GITVANE_PENDING,
+        GitVaneConnectionState::Connected => ACCOUNT_GITVANE_CONNECTED,
+        GitVaneConnectionState::Revoked => ACCOUNT_GITVANE_REVOKED,
+        GitVaneConnectionState::Disconnected
+        | GitVaneConnectionState::Unconfigured
+        | GitVaneConnectionState::Denied
+        | GitVaneConnectionState::Expired
+        | GitVaneConnectionState::Cancelled => ACCOUNT_GITVANE_DISCONNECTED,
+    }
+}
+
+pub fn gitvane_failure(state: GitVaneConnectionState) -> &'static str {
+    match state {
+        GitVaneConnectionState::Denied => ACCOUNT_SIGN_IN_DENIED,
+        GitVaneConnectionState::Expired => ACCOUNT_SIGN_IN_EXPIRED,
+        _ => ACCOUNT_GITVANE_FAILED,
     }
 }
 

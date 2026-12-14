@@ -118,6 +118,10 @@ name = "repository_pull_requests"
 path = "tests/repository_pull_requests.rs"
 
 [[test]]
+name = "reviewer_suggestions"
+path = "tests/reviewer_suggestions.rs"
+
+[[test]]
 name = "review_sidebar_row"
 path = "tests/review_sidebar_row.rs"
 
@@ -330,6 +334,10 @@ name = "account_change_pull_requests"
 path = "tests/account_change_pull_requests.rs"
 
 [[test]]
+name = "queue_check_items"
+path = "tests/queue_check_items.rs"
+
+[[test]]
 name = "pull_request_poll_backoff"
 path = "tests/pull_request_poll_backoff.rs"
 
@@ -384,3 +392,7 @@ path = "tests/review_verdict_before_status.rs"
 [[test]]
 name = "review_sync_failure"
 path = "tests/review_sync_failure.rs"
+
+[[test]]
+name = "blame_picture"
+path = "tests/blame_picture.rs"

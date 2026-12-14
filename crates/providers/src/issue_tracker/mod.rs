@@ -3,6 +3,9 @@ mod cache;
 mod config;
 mod credentials;
 mod parser;
+mod writes;
+
+const REQUEST_CAPACITY_UNAVAILABLE: &str = "issue tracker request capacity unavailable";
 
 pub use assets::TrackerAssets;
 pub(crate) use assets::normalize as normalize_tracker_image;
@@ -17,6 +20,7 @@ pub use config::{
     MAX_PROJECT_KEY_BYTES, ValidatedTrackerConnection, validate_issue_id, validate_prefix,
 };
 pub use parser::parse_issue_preview;
+pub use writes::{MAX_COMMENT_BYTES, MAX_WRITE_DESCRIPTION_BYTES, validate_comment};
 
 use crate::contract::auth::ApiToken;
 use crate::issue_retry_after;
@@ -192,10 +196,8 @@ impl TrackerClient {
     pub async fn list_project_short_names(
         &self,
     ) -> Result<std::result::Result<HashSet<String>, TrackerIssueListFailure>> {
-        let _permit = REQUEST_LIMIT
-            .acquire()
-            .await
-            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint("api/admin/projects")?;
         let mut names = HashSet::new();
         let mut offset = 0;
@@ -271,10 +273,8 @@ impl TrackerClient {
         if offset > ISSUE_MAX_OFFSET || !offset.is_multiple_of(ISSUE_PAGE_SIZE as u32) {
             return Err(wire::invalid("invalid issue tracker page offset"));
         }
-        let _permit = REQUEST_LIMIT
-            .acquire()
-            .await
-            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint("api/issues")?;
         let query = scope.search(project_key)?;
         let top = (ISSUE_PAGE_SIZE + 1).to_string();
@@ -360,10 +360,8 @@ impl TrackerClient {
 
     pub async fn issue_preview(&self, issue_id: &str) -> Result<TrackerIssueOutcome> {
         validate_issue_id(issue_id)?;
-        let _permit = REQUEST_LIMIT
-            .acquire()
-            .await
-            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint(&format!("api/issues/{issue_id}"))?;
         let header = self.token.bearer_header_value()?;
         let response = match self
@@ -428,10 +426,8 @@ impl TrackerClient {
         for issue_id in issue_ids {
             validate_issue_id(issue_id)?;
         }
-        let _permit = REQUEST_LIMIT
-            .acquire()
-            .await
-            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint("api/issues")?;
         let query = format!("issue ID: {}", issue_ids.join(", "));
         let top = issue_ids.len().to_string();
@@ -538,10 +534,8 @@ impl TrackerClient {
     }
 
     pub async fn verify_account(&self) -> Result<()> {
-        let _permit = REQUEST_LIMIT
-            .acquire()
-            .await
-            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let _permit =
+            REQUEST_LIMIT.acquire().await.map_err(|_| failure(REQUEST_CAPACITY_UNAVAILABLE))?;
         let url = self.connection.endpoint("api/users/me")?;
         let response = self
             .client

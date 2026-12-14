@@ -1042,11 +1042,23 @@ pub async fn begin_login(
             Err(error) => (ModelProviderLoginPhase::Failed, Some(error)),
         };
         let cleanup = if created && phase != ModelProviderLoginPhase::SignedIn {
-            remove_incomplete_profile(&store, &profile, &profile_root, &directory)
+            terminal_fallback_active(&account_id).and_then(|active| {
+                if active {
+                    Ok(())
+                } else {
+                    remove_incomplete_profile(&store, &profile, &profile_root, &directory)
+                }
+            })
         } else {
             Ok(())
         };
-        let failure = failure.or(cleanup.err());
+        let failure = match (failure, cleanup) {
+            (Some(login), Err(cleanup)) => {
+                eprintln!("model provider login cleanup failed: {cleanup}");
+                Some(login)
+            }
+            (login, cleanup) => login.or(cleanup.err()),
+        };
         let phase = if failure.is_some() { ModelProviderLoginPhase::Failed } else { phase };
         match login_lock() {
             Ok(mut jobs) => {
@@ -1093,6 +1105,15 @@ fn remove_incomplete_profile(
     Err(login_error())
 }
 
+pub fn login_failure(status: &ModelProviderLoginStatus) -> Error {
+    match status.code.as_deref() {
+        Some(code) if code == Error::ModelProviderLoginBrowserUnavailable.code() => {
+            Error::ModelProviderLoginBrowserUnavailable
+        }
+        _ => Error::ModelProviderLoginFailed,
+    }
+}
+
 pub fn poll_login(account_id: &str) -> Result<ModelProviderLoginStatus> {
     let mut jobs = login_lock()?;
     let status = jobs.get(account_id).map(|job| job.status.clone()).ok_or_else(login_error)?;
@@ -1131,18 +1152,33 @@ impl TerminalLogin {
     }
 
     fn completed(&mut self, profile_root: &Path, profile: &Path) -> Result<bool> {
-        let current = agents::codex_login_stamp(profile_root, profile)?;
+        let current = match agents::codex_login_stamp(profile_root, profile) {
+            Ok(current) => current,
+            Err(Error::ModelProviderLoginCredentialPending) => {
+                self.pending = None;
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        };
         let stable = current.is_some() && current != self.initial && current == self.pending;
         self.pending = current;
         Ok(stable)
     }
 }
 
-async fn hand_off_login(url: String) -> Result<bool> {
-    Ok(tokio::task::spawn_blocking(move || open::that(url))
+async fn hand_off_login(url: String, terminal_available: bool) -> Result<bool> {
+    let failed = tokio::task::spawn_blocking(move || open::that(url))
         .await
         .map_err(|_| login_error())?
-        .is_err())
+        .is_err();
+    if failed && !terminal_available {
+        return Err(Error::ModelProviderLoginBrowserUnavailable);
+    }
+    Ok(failed)
+}
+
+fn terminal_fallback_active(account_id: &str) -> Result<bool> {
+    Ok(login_lock()?.get(account_id).is_some_and(|job| job.status.terminal_fallback))
 }
 
 async fn run_login(
@@ -1165,6 +1201,7 @@ async fn run_login(
         login_environment(tool, profile, &program, &browser.script, &browser.url_file)?,
     )?;
     let mut child = process.child;
+    let mut group = agents::ProcessGroupGuard::new(&child)?;
     let mut output = process.output;
     let mut captured = String::new();
     let mut browser_attempted = false;
@@ -1177,7 +1214,7 @@ async fn run_login(
     loop {
         if fallback && child_running {
             set_terminal_fallback(account_id, true)?;
-            child.kill().await.map_err(|_| login_error())?;
+            group.kill_now(&mut child).await?;
             child_running = false;
         }
         tokio::select! {
@@ -1192,7 +1229,7 @@ async fn run_login(
                 if !browser_attempted && let Some(url) = browser.take_url()? {
                     if automatic_login_url(tool, &url) {
                         browser_attempted = true;
-                        fallback = hand_off_login(url).await? && terminal.is_some();
+                        fallback = hand_off_login(url, terminal.is_some()).await?;
                     } else {
                         fallback = terminal.is_some();
                     }
@@ -1201,12 +1238,10 @@ async fn run_login(
             changed = cancel.changed() => {
                 changed.map_err(|_| login_error())?;
                 if *cancel.borrow() {
-                    child.kill().await.map_err(|_| login_error())?;
                     return Ok(LoginExit::Cancelled);
                 }
             }
             _ = &mut deadline => {
-                child.kill().await.map_err(|_| login_error())?;
                 return Err(login_error());
             }
             chunk = output.recv(), if output_open && child_running => {
@@ -1219,7 +1254,7 @@ async fn run_login(
                             match classify_login_output(tool, &captured) {
                                 LoginOutput::Open(url) => {
                                     browser_attempted = true;
-                                    fallback = hand_off_login(url).await? && terminal.is_some();
+                                    fallback = hand_off_login(url, terminal.is_some()).await?;
                                 }
                                 LoginOutput::Untrusted if !fallback => {
                                     fallback = terminal.is_some();

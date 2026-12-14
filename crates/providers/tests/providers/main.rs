@@ -22,6 +22,8 @@ mod git_config_credentials;
 mod gitlab_self_managed;
 #[path = "../gitlab_token_diagnostics.rs"]
 mod gitlab_token_diagnostics;
+#[path = "../gitvane_account_relay.rs"]
+mod gitvane_account_relay;
 #[path = "../guest_layers.rs"]
 mod guest_layers;
 #[path = "../issue_preview_cache.rs"]

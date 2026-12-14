@@ -85,6 +85,7 @@ const CLI_SCHEMA_SED = 's/.* schema ([0-9]+)[[:space:]]*$/\\1/p'
 const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
 const BUILD_COMMIT_VARIABLE = 'GITVANE_BUILD_COMMIT'
 const BUILD_COMMIT_LENGTH = 10
+const ACCOUNT_RELAY_URL_BUILD_VARIABLE = 'GITVANE_ACCOUNT_RELAY_URL_BUILD'
 const SOURCE_REVISION_INVALID = 'source revision must be a 40-character lowercase Git commit ID'
 const NODE_IMAGE = 'node:22-bookworm'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
@@ -109,6 +110,9 @@ const CARGO_CLI_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-cli-build`
 const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
+const CLIPPY_DENY_WARNINGS = ['--', '-D', 'warnings']
+const CLIPPY_ALL_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', ...CLIPPY_DENY_WARNINGS]
+const CLIPPY_PRODUCTION_TARGETS = [...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--lib', '--bins', '--keep-going', ...CLIPPY_DENY_WARNINGS]
 const EXECUTED_LOG = '/tmp/executed.log'
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
 const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
@@ -247,6 +251,10 @@ function withMacosReleaseProfile(container: Container): Container {
 
 function withBuildCommit(commit: string): (container: Container) => Container {
   return container => commit === '' ? container : container.withEnvVariable(BUILD_COMMIT_VARIABLE, commit.slice(0, BUILD_COMMIT_LENGTH))
+}
+
+function withAccountRelayUrl(url: string): (container: Container) => Container {
+  return container => url === '' ? container : container.withEnvVariable(ACCOUNT_RELAY_URL_BUILD_VARIABLE, url)
 }
 
 function withDevGuestPins(devGuestPins?: File): (container: Container) => Container {
@@ -830,7 +838,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
   private async clippyBody(source: Directory): Promise<string> {
     return this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec(CLIPPY_ALL_TARGETS)
+      .withExec(CLIPPY_PRODUCTION_TARGETS)
       .stdout()
   }
 
@@ -1409,7 +1418,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     }
     rust = rust
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec(CLIPPY_ALL_TARGETS)
+      .withExec(CLIPPY_PRODUCTION_TARGETS)
     let acceptanceBase: Container | undefined
     let repositoryLeaseRust: Container | undefined
     let rustTestShards: Container | undefined
@@ -1549,12 +1559,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, buildCommit: string = ''): Promise<Directory> {
+  async cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, buildCommit: string = '', accountRelayUrl: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.cliBuildBody(source, macosSdk, buildCommit)
+    return this.cliBuildBody(source, macosSdk, buildCommit, accountRelayUrl)
   }
 
-  private async cliBuildBody(source: Directory, macosSdk: Directory, buildCommit: string): Promise<Directory> {
+  private async cliBuildBody(source: Directory, macosSdk: Directory, buildCommit: string, accountRelayUrl: string): Promise<Directory> {
     const cargoJobs = await this.probedCargoJobs(source)
     const builder = dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
@@ -1581,6 +1591,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .with(withBuildCommit(buildCommit))
+      .with(withAccountRelayUrl(accountRelayUrl))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
       .withExec(['cargo', 'zigbuild', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', CLI_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
@@ -1636,12 +1647,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
 
 
   @func()
-  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, buildCommit: string = '', devGuestPins?: File): Promise<Directory> {
+  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, buildCommit: string = '', devGuestPins?: File, accountRelayUrl: string = ''): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.cliBuildLinuxBody(source, target, buildCommit, devGuestPins)
+    return this.cliBuildLinuxBody(source, target, buildCommit, devGuestPins, accountRelayUrl)
   }
 
-  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string, devGuestPins?: File): Promise<Directory> {
+  private async cliBuildLinuxBody(source: Directory, target: string, buildCommit: string, devGuestPins: File | undefined, accountRelayUrl: string): Promise<Directory> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
     if (target === MUSL_TARGET_X86_64 || target === MUSL_TARGET_AARCH64) {
@@ -1651,6 +1662,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         .withExec(['apk', 'add', '--no-cache', 'file'])
       const builder = (cross ? this.muslCrossContainer(container, nativeTarget, target) : container)
         .with(withBuildCommit(buildCommit))
+        .with(withAccountRelayUrl(accountRelayUrl))
         .with(withDevGuestPins(devGuestPins))
         .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '-p', CLI_PACKAGE, '-p', 'git-engine', '--bins', '--target', target, ...(cross ? ['--features', CLI_MUSL_CROSS_FEATURE] : [])])
         .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB [^,]*executable, ${architecture}.*${CLI_MUSL_STATIC_LINK}'`])
@@ -1668,6 +1680,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .with(withBuildCommit(buildCommit))
+      .with(withAccountRelayUrl(accountRelayUrl))
       .with(withDevGuestPins(devGuestPins))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', STRUCTURAL_HELPER, '--target', target])
@@ -1713,15 +1726,17 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     macosSdk: Directory,
     sourceRevision: string,
+    accountRelayUrl: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision)
+    return this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
   }
 
   private async gpuiMacosReleaseBinaryBody(
     source: Directory,
     macosSdk: Directory,
     sourceRevision: string,
+    accountRelayUrl: string,
   ): Promise<Directory> {
     this.requireSourceRevision(sourceRevision)
     const cargoJobs = await this.probedReleaseCargoJobs(source)
@@ -1735,6 +1750,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .with(withMacosReleaseProfile)
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`)
       .with(withBuildCommit(sourceRevision))
+      .with(withAccountRelayUrl(accountRelayUrl))
       .withExec(['cargo', 'zigbuild', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--target', target, '--features', features])
       .withExec(['sh', '-ec', `file target/${target}/${GPUI_PROFILE}/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
     const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
@@ -1758,6 +1774,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   async gpuiLinuxReleaseBinary(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
+    accountRelayUrl: string = '',
   ): Promise<Directory> {
     await this.fetchCargoRegistry(source)
     this.requireSourceRevision(sourceRevision)
@@ -1766,6 +1783,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const builder = this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`))
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .with(withBuildCommit(sourceRevision))
+      .with(withAccountRelayUrl(accountRelayUrl))
       .withExec(['cargo', 'build', '--locked', `--${GPUI_PROFILE}`, '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
       .withExec(['sh', '-ec', `file target/${GPUI_PROFILE}/${GPUI_PACKAGE} | grep -E 'ELF 64-bit LSB.*${architecture}'`])
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: GPUI_PROFILE, features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
@@ -1778,8 +1796,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   async gpuiLinuxDeb(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     sourceRevision: string,
+    accountRelayUrl: string = '',
   ): Promise<Directory> {
-    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision)
+    const release = await this.gpuiLinuxReleaseBinary(source, sourceRevision, accountRelayUrl)
     const version = new RegExp('^version = "([^"]+)"', 'm').exec(await source.file('Cargo.toml').contents())?.[1]
     if (version === undefined) throw new Error('Cargo.toml has no package version')
     const control = ['Package: gitvane', `Version: ${version}`, `Architecture: ${GPUI_DEB_ARCHITECTURE}`, 'Maintainer: GitVane', `Depends: ${GPUI_DEB_DEPENDS}`, 'Description: GitVane desktop Git client', ''].join('\n')
@@ -1827,13 +1846,14 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     certificate?: Secret,
     certificatePassword?: Secret,
     appStoreConnectApiKey?: Secret,
+    accountRelayUrl: string = '',
   ): Promise<Directory> {
     if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
     if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
     const codesign = MACOS_CODESIGN_BUILDS[await dag.defaultPlatform()]
     if (codesign === undefined) throw new Error(MACOS_CODESIGN_PLATFORM_UNSUPPORTED)
     await this.fetchCargoRegistry(source)
-    const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision)
+    const binary = await this.gpuiMacosReleaseBinaryBody(source, macosSdk, sourceRevision, accountRelayUrl)
     const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-${codesign.triple}`
     const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
     let signer = dag.container().from(YOUTRACK_IMAGE)

@@ -40,9 +40,10 @@ use crate::model::{
     PullRequestCardState, PullRequestCommand, PullRequestKey, PullRequestKeys, PullRequestNotice,
     PullRequestRowView, PullRequestStateFilter, PullRequestSummaryState, QuestionAction, QueueItem,
     Rect, RepositoryAction, RepositoryOfflineMarks, RepositoryPullRequestsAction, ReviewTarget,
-    SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items, cursor_target,
-    escape_step, filter_chips, has_review_targets, is_browsable, local_pull_request_count,
-    pull_request_notices, review_targets, row_has_conflicts, sync_failure_detail,
+    ReviewerPool, SavedPullRequests, SourceState, SplitDrag, SplitLayout, SplitSide, check_items,
+    cursor_target, escape_step, filter_chips, has_review_targets, is_browsable,
+    local_pull_request_count, pull_request_notices, review_targets, row_has_conflicts,
+    sync_failure_detail,
 };
 use crate::organisms::{
     BrowserGroup, CanvasHandler, MultiplanDetailHandlers, MultiplanHandlers, OutboxConflicts,
@@ -58,6 +59,7 @@ use crate::runtime::RuntimeFuture;
 use crate::shortcuts::TAB_OWNER_CONTEXT;
 use crate::views::{
     pull_request_command_work, spawn_ci_insights, spawn_merge_options, spawn_pull_request_command,
+    spawn_reviewer_search,
 };
 use gpui_base::v_flex;
 use workspace_runtime::pull_request_snapshot_remote::PullRequestSnapshotOperation;
@@ -145,6 +147,7 @@ pub struct PullRequestPanel {
     pull_requests: Option<DashboardPullRequests>,
     viewer_teams: HashMap<String, ViewerTeams>,
     now_seconds: i64,
+    check_queue: Vec<QueueItem>,
     filter: DashboardPullRequestFilter,
     state: PullRequestCardState,
     syncing: bool,
@@ -164,6 +167,7 @@ pub struct PullRequestPanel {
     nearby_search: Option<SearchInput>,
     selected: Option<String>,
     scroll: ScrollHandle,
+    programme_scroll: ScrollHandle,
     detail: SplitLayout,
     nav: SplitLayout,
     drag: Option<SplitDrag>,
@@ -199,6 +203,7 @@ impl PullRequestPanel {
             pull_requests: None,
             viewer_teams: HashMap::new(),
             now_seconds: 0,
+            check_queue: Vec::new(),
             filter: DashboardPullRequestFilter::default(),
             state: PullRequestCardState::Loading,
             syncing: false,
@@ -219,6 +224,7 @@ impl PullRequestPanel {
             nearby_search: None,
             selected: None,
             scroll: ScrollHandle::new(),
+            programme_scroll: ScrollHandle::new(),
             detail: SplitLayout::new(SplitSide::PullRequest),
             nav: SplitLayout::new(SplitSide::Sidebar),
             drag: None,
@@ -309,6 +315,7 @@ impl PullRequestPanel {
 
     pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
         self.pull_requests = None;
+        self.check_queue.clear();
         self.state = PullRequestCardState::Loading;
         self.runtime.wake_poller();
         self.reload(true, cx);
@@ -335,7 +342,7 @@ impl PullRequestPanel {
         self.leave_multiplan();
         self.local_selected = false;
         self.rebuild();
-        self.refresh_merge_options(cx);
+        self.refresh_merge_options(false, cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -489,10 +496,11 @@ impl PullRequestPanel {
                 None => messages.dismiss_key(&hidden_key, cx),
             }
         });
+        self.check_queue = check_items(&loaded, now);
         self.pull_requests = Some(loaded);
         self.now_seconds = now;
         self.rebuild();
-        self.refresh_merge_options(cx);
+        self.refresh_merge_options(false, cx);
         self.refresh_offline_marks(cx);
         cx.notify();
     }
@@ -634,10 +642,7 @@ impl PullRequestPanel {
     }
 
     pub fn check_items(&self) -> Vec<QueueItem> {
-        match &self.pull_requests {
-            Some(loaded) => check_items(loaded, self.now_seconds),
-            None => Vec::new(),
-        }
+        self.check_queue.clone()
     }
 
     pub fn summary_state(&self) -> Option<PullRequestSummaryState> {
@@ -671,15 +676,15 @@ impl PullRequestPanel {
     fn select_row(&mut self, key: &str, cx: &mut Context<Self>) {
         self.selected = Some(key.to_owned());
         self.bar.reset();
-        self.refresh_merge_options(cx);
+        self.refresh_merge_options(false, cx);
         self.load_outbox(cx);
         self.load_ci(cx);
         cx.notify();
     }
 
-    fn refresh_merge_options(&mut self, cx: &mut Context<Self>) {
+    fn refresh_merge_options(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(row) = self.selected_row() else { return };
-        let Some(revision) = self.bar.begin_merge_options(&row) else { return };
+        let Some(revision) = self.bar.begin_merge_options(&row, force) else { return };
         let work = self.runtime.repositories().map(|runtime| runtime.merge_options(&row));
         spawn_merge_options(
             revision,
@@ -761,6 +766,22 @@ impl PullRequestPanel {
                 cx.write_to_clipboard(ClipboardItem::new_string(text))
             }
             PullRequestBarEffect::Run(command) => self.run_command(command, cx),
+            PullRequestBarEffect::SearchReviewers(query) => {
+                let pool = ReviewerPool::of(self.row_refs(), &row);
+                let revision = self.bar.begin_reviewer_search(pool);
+                let work = self
+                    .runtime
+                    .repositories()
+                    .map(|runtime| runtime.reviewer_candidates(&row, query));
+                spawn_reviewer_search(
+                    revision,
+                    work,
+                    self.messages.clone(),
+                    |panel: &mut Self| &mut panel.bar,
+                    Self::bar_action,
+                    cx,
+                );
+            }
             PullRequestBarEffect::Refused(reason) => {
                 self.messages.update(cx, |messages, cx| messages.push_warning(reason, cx))
             }
@@ -784,7 +805,7 @@ impl PullRequestPanel {
                 self.messages.clone(),
                 |panel: &mut Self, delivered, cx| {
                     panel.bar.finish(delivered);
-                    panel.refresh_merge_options(cx);
+                    panel.refresh_merge_options(true, cx);
                     if delivered {
                         panel.sweep(cx);
                     }
@@ -1092,6 +1113,7 @@ impl Render for PullRequestPanel {
             search: &pr_search,
             selected: self.selected.as_deref(),
             scroll: &self.scroll,
+            programme_scroll: &self.programme_scroll,
             multiplan_body: multiplan.or(local_body),
             offline: &self.offline,
             now_seconds: self.now_seconds,
@@ -1159,11 +1181,10 @@ impl Render for PullRequestPanel {
             (None, None) if loading => pull_request_detail_loading(),
             (None, None) => pull_request_detail_empty(),
         };
-        let dragging = self.drag.is_some();
         let split_handle = |id: &'static str, side: SplitSide| {
             split_pane_handle(
                 id,
-                dragging,
+                self.drag.is_some_and(|drag| drag.side() == side),
                 side.axis(),
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.begin_drag(side, event, cx)

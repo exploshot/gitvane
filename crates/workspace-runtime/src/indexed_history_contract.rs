@@ -311,6 +311,7 @@ impl ReadOperation {
             | Self::ConfiguredFetchRefspecs { .. }
             | Self::ConfiguredPullPolicy {}
             | Self::ConfiguredPushTarget {}
+            | Self::PublishPushTarget { .. }
             | Self::PushMappedRemote { .. }
             | Self::BuildRebase { .. }
             | Self::HistoryReorderPreflight { .. }
@@ -787,6 +788,7 @@ impl ReadResult {
                 | Self::ConfiguredFetchRefspecs(_)
                 | Self::ConfiguredPullPolicy(_)
                 | Self::ConfiguredPushTarget(_)
+                | Self::PublishPushTarget(_)
                 | Self::PushMappedRemote(_)
                 | Self::BuildRebase(_)
                 | Self::HistoryReorderPreflight(_)

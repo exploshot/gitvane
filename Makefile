@@ -15,7 +15,7 @@ override parse-silence = $(if $(filter file,$(origin GATE_SILENCE_SECONDS)),$(va
 override GATE_PRECOMMAND := python3 tools/ci/gate.py precommand --label make-recipe --silence-seconds $(call shell-quote,$(parse-silence)) --
 
 override DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL
+override DAGGER_SETTING_NAMES := _EXPERIMENTAL_DAGGER_RUNNER_HOST DOCKER_HOST LANE_CACHE_BUST GATE_CARGO_JOBS GATE_LANES GATE_VERIFY_MINUTES VERIFY_REPORT_ALL GITVANE_ACCOUNT_RELAY_URL_BUILD
 override DAGGER_SETTINGS := $(if $(wildcard .git $(DAGGER_ENV_FILES)),$(strip $(shell python3 tools/ci/gate.py precommand --label dagger-settings --sentinel __INVALID_DAGGER_VAR__ --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 tools/ci/read_dagger_var.py --settings $(DAGGER_SETTING_NAMES) -- $(DAGGER_ENV_FILES))))
 override read-dagger-var = $(patsubst $(1)=%,%,$(filter $(1)=%,$(DAGGER_SETTINGS)))
 override GATE_PATH_RESULT :=
@@ -84,12 +84,14 @@ override digits-only = $(if $(subst 0,,$(subst 1,,$(subst 2,,$(subst 3,,$(subst 
 override positive-integer = $(and $(filter 1,$(words $(1))),$(filter-out 0%,$(1)),$(call digits-only,$(1)))
 override GATE_VERIFY_MINUTES := $(if $(filter command line,$(origin GATE_VERIFY_MINUTES)),$(if $(call positive-integer,$(GATE_VERIFY_MINUTES)),$(GATE_VERIFY_MINUTES),__INVALID_DAGGER_VAR__),$(call read-dagger-var,GATE_VERIFY_MINUTES))
 override VERIFY_REPORT_ALL := $(call read-dagger-var,VERIFY_REPORT_ALL)
+override ACCOUNT_RELAY_URL := $(or $(GITVANE_ACCOUNT_RELAY_URL_BUILD),$(call read-dagger-var,GITVANE_ACCOUNT_RELAY_URL_BUILD))
+override ACCOUNT_RELAY_URL_ARG := $(if $(ACCOUNT_RELAY_URL),--account-relay-url=$(call shell-quote,$(ACCOUNT_RELAY_URL)),)
 override GATE_REPORT_ALL_ARG := $(if $(filter 1,$(VERIFY_REPORT_ALL)),--report-all=true,)
 override LANE_PACKAGE := $(LANE_PACKAGE)
 override LANE_TESTS := $(LANE_TESTS)
 override GATE_LANE_ARGS = $(if $(or $(LANE_PACKAGE),$(LANE_TESTS)),$(if $(and $(LANE_PACKAGE),$(LANE_TESTS)),--lane-package=$(call shell-quote,$(LANE_PACKAGE)) --lane-tests=$(call shell-quote,$(LANE_TESTS)),$(error LANE_PACKAGE and LANE_TESTS must be set together)),)
 override GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",) $(if $(GATE_VERIFY_MINUTES),--verify-minutes=$(call shell-quote,$(GATE_VERIFY_MINUTES)),)
-ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(GATE_VERIFY_MINUTES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
+ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES) $(GATE_VERIFY_MINUTES) $(LANE_CACHE_BUST) $(VERIFY_REPORT_ALL) $(ACCOUNT_RELAY_URL))$(filter-out $(addsuffix =%,$(DAGGER_SETTING_NAMES)) __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
 $(error Invalid .env.dagger assignment)
 endif
 ifneq ($(filter __MISSING_DAGGER_MAIN_WORKTREE__,$(DAGGER_SETTINGS)),)
@@ -159,9 +161,9 @@ build-cli:
 			sdk="$${MACOS_SDK:-}"; \
 			if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 			test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-			set -- cli-build --source=. --macos-sdk="$$sdk" --build-commit="$$revision" ;; \
+			set -- cli-build --source=. --macos-sdk="$$sdk" --build-commit="$$revision" $(ACCOUNT_RELAY_URL_ARG) ;; \
 		x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-unknown-linux-musl|aarch64-unknown-linux-musl) \
-			set -- cli-build-linux --source=. --target="$$target" --build-commit="$$revision" $(if $(CLI_DEV_GUEST_PINS),--dev-guest-pins="$(CLI_DEV_GUEST_PINS)") ;; \
+			set -- cli-build-linux --source=. --target="$$target" --build-commit="$$revision" $(ACCOUNT_RELAY_URL_ARG) $(if $(CLI_DEV_GUEST_PINS),--dev-guest-pins="$(CLI_DEV_GUEST_PINS)") ;; \
 		*) echo "build-cli: unsupported CLI_TARGET $$target" >&2; exit 1 ;; \
 	esac; \
 	$(GATE_PRECOMMAND) mkdir -p "dist/cli/$$target"; \
@@ -571,10 +573,10 @@ endef
 
 .PHONY: gpui-macos-binary gpui-linux-binary gpui-bundle
 gpui-macos-binary:
-	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" export --path="$$temporary/binary"; $(call GPUI_BINARY_END,macos)
+	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,macos)
 
 gpui-linux-binary:
-	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
+	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
 
 GPUI_BUNDLE_TARGET ?= linux
 
@@ -590,12 +592,12 @@ gpui-bundle:
 	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-bundle.XXXXXX); \
 	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
 	if [ "$(GPUI_BUNDLE_TARGET)" = linux ]; then \
-		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) gpui-linux-deb --source=. --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) export --path="$$temporary/bundle"; \
 	else \
 		$(GPUI_MACOS_PREPARE) secrets=''; \
 		if [ -n "$${APPLE_CERTIFICATE:-}" ]; then secrets='--certificate=env:APPLE_CERTIFICATE --certificate-password=env:APPLE_CERTIFICATE_PASSWORD'; \
 			if [ -n "$${APPLE_APP_STORE_CONNECT_API_KEY:-}" ]; then secrets="$$secrets --app-store-connect-api-key=env:APPLE_APP_STORE_CONNECT_API_KEY"; fi; fi; \
-		$(DAGGER_RUN) gpui-macos-bundle --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $$secrets export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) gpui-macos-bundle --source=. --macos-sdk="$$sdk" --source-revision="$$revision" $(ACCOUNT_RELAY_URL_ARG) $$secrets export --path="$$temporary/bundle"; \
 	fi; \
 	test "$$($(GATE_PRECOMMAND) cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
 	if [ -e "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-bundle-$(GPUI_BUNDLE_TARGET)" "$$temporary/previous"; fi; \

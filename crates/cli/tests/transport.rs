@@ -360,6 +360,34 @@ fn push_with_set_upstream_populates_tracking_ref_and_upstream_config() {
 }
 
 #[test]
+fn push_set_upstream_publishes_a_new_branch_from_mismatched_or_missing_upstream() {
+    let fixture = common::repository();
+    let bare_path = init_bare_remote(fixture.temp.path(), "publish-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", fixture.head, true, "tracking fixture")
+        .unwrap();
+    for (name, tracked) in [("ci/3941", Some("origin/main")), ("ci/3942", None)] {
+        let mut branch = fixture.repo.branch(name, &commit, false).unwrap();
+        branch.set_upstream(tracked).unwrap();
+        fixture.repo.set_head(&format!("refs/heads/{name}")).unwrap();
+
+        let (exit, reply) = json_in(&fixture.path, ["push", "--set-upstream"]);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "push", "pushRefspec");
+
+        let bare = git2::Repository::open_bare(&bare_path).unwrap();
+        let published = bare.find_reference(&format!("refs/heads/{name}")).unwrap();
+        assert_eq!(published.target(), Some(fixture.head));
+        let local = fixture.repo.find_branch(name, git2::BranchType::Local).unwrap();
+        let upstream = local.upstream().unwrap();
+        assert_eq!(upstream.get().name().unwrap(), format!("refs/remotes/origin/{name}"));
+    }
+}
+
+#[test]
 fn push_set_upstream_normalizes_a_fully_qualified_branch_destination() {
     let fixture = common::repository();
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();

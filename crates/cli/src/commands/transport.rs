@@ -27,6 +27,8 @@ const FETCH_REFSPEC_REQUIRED: &str = "remote has no configured fetch refspec";
 const PULL_POLICY_REQUIRED: &str = "pull requires --policy, pull.rebase=true, or pull.ff=only";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
 const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
+const DEFAULT_PUSH_REMOTE: &str = "origin";
+const NO_CURRENT_BRANCH: &str = "push --set-upstream needs a current branch: HEAD is detached";
 const NO_PUSH_REMOTES: &str = "repository has no remote to push to";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const UPSTREAM_FETCH_ADVISORY: &str = "upstream fetch failed";
@@ -215,6 +217,21 @@ pub async fn push(
                 no_verify,
             };
             (request, Some(push_branch_refs(target).await?))
+        }
+        (None, None) if set_upstream => {
+            let branches = push_branch_refs(target).await?;
+            let current = branches
+                .iter()
+                .find(|branch| branch.is_head)
+                .ok_or_else(|| Error::Validation { reason: NO_CURRENT_BRANCH.to_owned() })?;
+            let request = PushRefspecRequest {
+                remote_name: DEFAULT_PUSH_REMOTE.to_owned(),
+                source_branch: current.name.clone(),
+                destination_branch: current.name.clone(),
+                expected_remote_oid,
+                no_verify,
+            };
+            (request, Some(branches))
         }
         _ => {
             let configured = target.read(ReadOperation::ConfiguredPushTarget {}).await?;

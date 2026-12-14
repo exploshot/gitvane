@@ -73,6 +73,7 @@ pub enum GraphRow {
     Wip { worktree: WorktreeRowView, rail: RowRail, anchor: Option<usize> },
 }
 
+#[derive(Debug)]
 struct CachedWindow {
     range: Range<usize>,
     rows: Vec<(Rc<CommitRowView>, RowRail)>,

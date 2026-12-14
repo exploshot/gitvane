@@ -2,7 +2,7 @@ use gitvane_core::ci_finished::CiFinished;
 use gitvane_core::repository_provider_links::LocalRepositoryIdResolution;
 use shared_errors::Error;
 use shared_types::provider::{
-    ProviderMergeMode, ProviderMergeOptions, ProviderPullRequestEventKind,
+    ProviderMergeMethod, ProviderMergeMode, ProviderMergeOptions, ProviderPullRequestEventKind,
     ProviderPullRequestTimeline, ProviderReviewDetail,
 };
 use shared_types::pull_request_inbox::{PrInboxBucket, PrInboxPage, SavedPrInboxFilterPage};
@@ -135,6 +135,14 @@ pub fn merge_state(mode: ProviderMergeMode) -> &'static str {
     }
 }
 
+pub fn merge_method(method: ProviderMergeMethod) -> &'static str {
+    match method {
+        ProviderMergeMethod::Merge => "merge",
+        ProviderMergeMethod::Squash => "squash",
+        ProviderMergeMethod::Rebase => "rebase",
+    }
+}
+
 pub fn merge_options(options: &ProviderMergeOptions) -> String {
     let methods = if options.methods.is_empty() {
         NO_VALUES.to_owned()
@@ -142,7 +150,8 @@ pub fn merge_options(options: &ProviderMergeOptions) -> String {
         options
             .methods
             .iter()
-            .map(|method| format!("{method:?}").to_lowercase())
+            .copied()
+            .map(merge_method)
             .collect::<Vec<_>>()
             .join(MERGE_METHOD_SEPARATOR)
     };

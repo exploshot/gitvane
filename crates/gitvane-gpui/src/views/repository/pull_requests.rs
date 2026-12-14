@@ -610,7 +610,7 @@ impl RepositoryView {
         });
     }
 
-    pub(super) fn sync_pull_requests_quietly(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_pull_requests_quietly(&mut self, cx: &mut Context<Self>) {
         if self.subview != RepositorySubview::PullRequests {
             return;
         }
@@ -667,7 +667,7 @@ impl RepositoryView {
             if let Some(repository) = resync {
                 view.sync_repository_pull_requests(
                     repository,
-                    job,
+                    Some(copy::JOB_SYNCING_REPO_PRS),
                     ProviderRequestMode::Background,
                     cx,
                 );
